@@ -7,7 +7,9 @@
 #include <vector>
 #include <string>
 #include <fstream>
+#include <map>
 #include <sstream>
+#include <tuple>
 #include <cmath>
 
 namespace parametric {
@@ -141,6 +143,9 @@ public:
         std::vector<Vec3> positions;
         std::vector<Vec3> normals;
         std::vector<std::pair<float, float>> uvs;
+        // reuse a vertex per unique (v,vt,vn) triple; shared positions then
+        // get smooth averaged normals instead of per-face duplicates
+        std::map<std::tuple<uint32_t, uint32_t, uint32_t>, uint32_t> seen;
 
         std::string line;
         while (std::getline(file, line)) {
@@ -191,14 +196,22 @@ public:
                     }
 
                     // OBJ indices are 1-based
-                    Vertex v;
-                    v.position = positions[vi - 1];
-                    v.normal = (ni > 0 && ni <= normals.size()) ? normals[ni - 1] : Vec3{0, 0, 0};
-                    v.u = (ti > 0 && ti <= uvs.size()) ? uvs[ti - 1].first : 0;
-                    v.v = (ti > 0 && ti <= uvs.size()) ? uvs[ti - 1].second : 0;
+                    auto key = std::make_tuple(vi, ti, ni);
+                    auto it = seen.find(key);
+                    if (it != seen.end()) {
+                        faceVerts.push_back(it->second);
+                    } else {
+                        Vertex v;
+                        v.position = positions[vi - 1];
+                        v.normal = (ni > 0 && ni <= normals.size()) ? normals[ni - 1] : Vec3{0, 0, 0};
+                        v.u = (ti > 0 && ti <= uvs.size()) ? uvs[ti - 1].first : 0;
+                        v.v = (ti > 0 && ti <= uvs.size()) ? uvs[ti - 1].second : 0;
 
-                    faceVerts.push_back(static_cast<uint32_t>(mesh.vertices.size()));
-                    mesh.vertices.push_back(v);
+                        uint32_t idx = static_cast<uint32_t>(mesh.vertices.size());
+                        mesh.vertices.push_back(v);
+                        seen.emplace(key, idx);
+                        faceVerts.push_back(idx);
+                    }
                 }
 
                 // Triangulate face (fan triangulation)
