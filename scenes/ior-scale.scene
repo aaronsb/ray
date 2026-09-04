@@ -1,0 +1,43 @@
+; IOR Scale - ten identical glass spheres, IOR stepping 1.05 -> 2.40
+; A ball lens focuses at f = R*n / (2(n-1)) from center, so the caustic
+; tightens as IOR rises, snaps to a point near n = 2, then defocuses.
+; Neutral glass and a plain gray floor keep the caustic the only variable.
+
+; ============================================================================
+; Materials - one per IOR step
+; ============================================================================
+(material ior-105 (type glass) (rgb 0.98 0.98 1.0) (ior 1.05))
+(material ior-120 (type glass) (rgb 0.98 0.98 1.0) (ior 1.20))
+(material ior-135 (type glass) (rgb 0.98 0.98 1.0) (ior 1.35))
+(material ior-150 (type glass) (rgb 0.98 0.98 1.0) (ior 1.50))
+(material ior-165 (type glass) (rgb 0.98 0.98 1.0) (ior 1.65))
+(material ior-180 (type glass) (rgb 0.98 0.98 1.0) (ior 1.80))
+(material ior-195 (type glass) (rgb 0.98 0.98 1.0) (ior 1.95))
+(material ior-210 (type glass) (rgb 0.98 0.98 1.0) (ior 2.10))
+(material ior-225 (type glass) (rgb 0.98 0.98 1.0) (ior 2.25))
+(material ior-240 (type glass) (rgb 0.98 0.98 1.0) (ior 2.40))
+
+(material gray-floor (type diffuse) (rgb 0.45 0.45 0.45))
+(material marker (type diffuse) (rgb 0.85 0.3 0.15))
+
+; High sun, slightly off-axis so the caustics land just beside each sphere
+(sun (azimuth 20) (elevation 70) (intensity 1.2) (color 1.0 0.99 0.95) (ambient 0.04))
+
+(floor (y 0) gray-floor)
+
+; ============================================================================
+; The scale - radius 0.8, hovering at y 2.0, spaced 2.2 along x
+; ============================================================================
+(shape (sphere (at -9.9 2.0 0) (r 0.8)) ior-105)
+(shape (sphere (at -7.7 2.0 0) (r 0.8)) ior-120)
+(shape (sphere (at -5.5 2.0 0) (r 0.8)) ior-135)
+(shape (sphere (at -3.3 2.0 0) (r 0.8)) ior-150)
+(shape (sphere (at -1.1 2.0 0) (r 0.8)) ior-165)
+(shape (sphere (at  1.1 2.0 0) (r 0.8)) ior-180)
+(shape (sphere (at  3.3 2.0 0) (r 0.8)) ior-195)
+(shape (sphere (at  5.5 2.0 0) (r 0.8)) ior-210)
+(shape (sphere (at  7.7 2.0 0) (r 0.8)) ior-225)
+(shape (sphere (at  9.9 2.0 0) (r 0.8)) ior-240)
+
+; Small marker at the low-IOR end so left/right reads in any camera
+(shape (sphere (at -9.9 0.25 2.0) (r 0.25)) marker)

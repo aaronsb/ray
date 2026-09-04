@@ -1,0 +1,27 @@
+; Utah teapot in glass on a checker floor: a small caustics scene built on the
+; Newell patch data in assets/teapot-patches.scene. The teapot is tessellated
+; into a mesh, so it refracts in the eye pass and casts caustics through its
+; own triangles.
+
+(include "assets/teapot-patches.scene")
+
+(material glass    (type glass)   (rgb 0.96 0.98 1.0)  (ior 1.5))
+(material amber    (type glass)   (rgb 1.0 0.72 0.3)   (ior 1.6))
+(material chrome   (type metal)   (rgb 0.9 0.9 0.92)   (roughness 0.05))
+(material white    (type diffuse) (rgb 0.9 0.9 0.9))
+(material checker  (type checker) (rgb 0.85 0.85 0.85) (color2 0.2 0.2 0.2) (scale 1.0))
+
+(sun (azimuth 40) (elevation 55) (intensity 1.2) (color 1.0 0.98 0.94) (ambient 0.04))
+(floor (y 0) checker)
+
+; Render directives; see dragon.scene for one example per key
+(render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
+        (caustic-decay 0.7) (mesh-caustics on))
+
+; The patch data is Z-up and sits on z = 0, so rotate -90 about X to stand it
+; on the floor. Scale 0.6 makes it about 2 units tall.
+(instance teapot (at 0 0 0)     (scale 0.6) (rotate -90 0 0)   glass)
+(instance teapot (at -3.5 0 -2) (scale 0.45) (rotate -90 140 0) amber)
+(instance teapot (at 3.5 0 -2)  (scale 0.45) (rotate -90 -40 0) chrome)
+
+(shape (sphere (at 0 0.4 3.2) (r 0.4)) white)
