@@ -1,7 +1,7 @@
 ; Lighting Demo - Point lights and spotlights in darkness
 ; No sun - only artificial lights illuminate the scene
 
-(include "teapot.scene")
+(include "assets/teapot-patches.scene")
 
 ; No sun light (intensity 0), no sky ambient
 (sun (intensity 0) (ambient 0))
