@@ -16,6 +16,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #define FEATURE_DISPERSION      0   // Chromatic aberration (TODO)
 #define FEATURE_EMISSION        1   // Self-illuminating materials
 #define FEATURE_ACCUMULATION    1   // Temporal accumulation (progressive refinement)
+#define FEATURE_MESH_INSTANCES  1   // Instances trace as tessellated meshes (0 = Newton-Raphson patches)
 #define FEATURE_JITTER          1   // Subpixel jitter for anti-aliasing
 #define FEATURE_CSG             1   // Interval-based CSG (analytic, exact edges)
 #define FEATURE_AREA_LIGHTS     1   // Direct sampling of emissive surfaces (soft shadows)
@@ -32,7 +33,21 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(rgba8, set = 0, binding = 0) uniform image2D outputImage;  // readwrite for accumulation
 
 #if FEATURE_ACCUMULATION
-layout(rgba32f, set = 0, binding = 5) uniform image2D accumImage;  // High precision accumulator
+layout(rgba32f, set = 0, binding = 5) uniform image2D accumImage;  // High precision accumulator (parity A)
+
+// Temporal history. Colour and primary-hit position + age ping-pong between
+// parities each frame: read from the previous frame's parity, write the other.
+layout(rgba32f, set = 0, binding = 20) uniform image2D accumImageB;
+layout(rgba32f, set = 0, binding = 21) uniform image2D auxImageA;  // xyz = primary hit, w = age
+layout(rgba32f, set = 0, binding = 22) uniform image2D auxImageB;
+layout(std430, set = 0, binding = 23) readonly buffer CameraHistory {
+    vec4 prevCamPos;
+    vec4 prevCamTarget;
+    uint parity;        // Which history images hold the previous frame
+    uint totalFrames;   // Never reset; seeds the RNG
+    uint historyCap;    // Max history age this frame (small while things move)
+    uint _pad;
+} cam;
 #endif
 
 // Push constants - 128 bytes (aligned to 16)
@@ -70,7 +85,8 @@ layout(push_constant) uniform PushConstants {
     // Row 7: 16 bytes
     uint qualityLevel;       // 0=Draft, 1=Preview, 2=Final
     uint numGaussians;       // GI Gaussians count
-    uint _pad2, _pad3;
+    uint numMeshBVHNodes;    // Tessellated mesh BVH (0 = no meshes)
+    uint causticPasses;      // Effective sheet passes in the caustic hash, 8.8 fixed point
 } pc;
 
 // Quality-dependent max bounces (for dielectric/metal reflections)
@@ -119,6 +135,13 @@ struct BezierInstance {
 layout(std430, set = 0, binding = 4) readonly buffer InstanceBuffer {
     BezierInstance instances[];
 };
+
+// Tessellated mesh geometry (world space, baked instance transforms)
+#define MESH_VERTEX_BINDING 16
+#define MESH_TRI_BINDING 17
+#define MESH_BVH_BINDING 18
+#define MESH_INSTANCE_BINDING 19
+#include "includes/mesh.glsl"
 
 // CSG primitive data (must match CPU struct)
 struct CSGPrimitive {
@@ -234,65 +257,58 @@ layout(std430, set = 0, binding = 15) readonly buffer CausticHash {
 // Spatial hashing functions (shared with caustics.comp)
 #include "includes/spatial_hash.glsl"
 
-// Gaussian kernel for smooth falloff
-float causticGaussian(float distSq, float sigma) {
-    return exp(-distSq / (2.0 * sigma * sigma));
+// Gather radius in cells. The sheet pass lays deposits about one cell apart
+// from the first pass, so the radius only needs to close the gaps.
+float causticGatherRadiusCells(float passes) {
+    return clamp(2.5 * pow(max(passes, 1.0), -0.25), 1.5, 2.5);
 }
 
-// Sample caustic contribution using metaball-style blending
-// Each cell with photons is a "blob" - contributions sum together with smooth falloff
-// Like C64 metaball demos: blobs merge organically when close
-vec3 sampleCausticMap(vec3 hitPoint, vec2 jitterXZ) {
-    // Apply stochastic jitter for temporal smoothing
-    vec3 p = hitPoint + vec3(jitterXZ.x * CAUSTIC_CELL_SIZE, 0.0, jitterXZ.y * CAUSTIC_CELL_SIZE);
+// Caustic irradiance at p on a surface with normal n.
+// Photon flux accumulates per hash cell; a normalized 2D kernel over nearby
+// cell centres (distance measured in the tangent plane) turns flux into
+// irradiance. Kernel (1 - d^2/R^2)^2 integrates to pi R^2 / 3 over the disk.
+vec3 sampleCausticMap(vec3 p, vec3 n) {
+    float passes = float(pc.causticPasses) / 256.0;
+    if (passes < 0.5) return vec3(0.0);
+
+    float radiusCells = causticGatherRadiusCells(passes);
+    float R = radiusCells * CAUSTIC_CELL_SIZE;
+    float invR2 = 1.0 / (R * R);
+    int reach = int(floor(radiusCells));  // Cells centred beyond R contribute nothing
 
     ivec3 centerCell = causticGetCell3D(p);
-    vec3 totalRGB = vec3(0.0);
+    vec3 flux = vec3(0.0);
 
-    // Metaball field: sum contributions with soft falloff, then apply threshold
-    const int BLOB_RADIUS = 3;
-    const float SOFTNESS = 0.5;
-    float fieldStrength = 0.0;
-
-    // Sum field contributions from all nearby cells
-    for (int dx = -BLOB_RADIUS; dx <= BLOB_RADIUS; dx++) {
-        for (int dy = -BLOB_RADIUS; dy <= BLOB_RADIUS; dy++) {
-            for (int dz = -BLOB_RADIUS; dz <= BLOB_RADIUS; dz++) {
+    for (int dx = -reach; dx <= reach; dx++) {
+        for (int dy = -reach; dy <= reach; dy++) {
+            for (int dz = -reach; dz <= reach; dz++) {
                 ivec3 cell = centerCell + ivec3(dx, dy, dz);
 
                 uint hash = cellHash3D(cell);
-                uint storedSig = causticCells[hash * 4u + 0u];
-                uint expectedSig = cellSignature(cell);
-                if (storedSig != expectedSig) continue;
+                if (causticCells[hash * 4u + 0u] != cellSignature(cell)) continue;
 
                 uint fixedR = causticCells[hash * 4u + 1u];
                 uint fixedG = causticCells[hash * 4u + 2u];
                 uint fixedB = causticCells[hash * 4u + 3u];
+                if ((fixedR | fixedG | fixedB) == 0u) continue;
 
-                if (fixedR > 0u || fixedG > 0u || fixedB > 0u) {
-                    vec3 cellCenter = (vec3(cell) + 0.5) * CAUSTIC_CELL_SIZE;
-                    float dist = length(p - cellCenter);
+                vec3 cellCenter = (vec3(cell) + 0.5) * CAUSTIC_CELL_SIZE;
+                vec3 v = p - cellCenter;
+                v -= n * dot(v, n);  // Tangent-plane distance
+                float d2 = dot(v, v) * invR2;
+                if (d2 >= 1.0) continue;
 
-                    // Soft falloff: 1/(d² + softness) - bigger spots
-                    float contribution = 1.0 / (dist * dist + SOFTNESS);
-
-                    // Weight by caustic intensity for field strength
-                    float intensity = (float(fixedR) + float(fixedG) + float(fixedB)) / 5000.0;
-                    fieldStrength += contribution * intensity;
-
-                    // Accumulate color weighted by falloff
-                    vec3 rgb = vec3(float(fixedR), float(fixedG), float(fixedB)) / 10000.0;
-                    totalRGB += rgb * contribution;
-                }
+                float w = 1.0 - d2;
+                flux += vec3(float(fixedR), float(fixedG), float(fixedB)) * (w * w);
             }
         }
     }
 
-    // Metaball threshold - creates merge effect where blobs overlap
-    float threshold = 0.5;
-    float blobFactor = smoothstep(threshold * 0.3, threshold, fieldStrength);
-
-    return totalRGB * blobFactor * 0.08;
+    float kernelNorm = 3.0 / (3.14159265 * R * R);
+    // Every pass deposits the light's full flux, so the average over passes is the irradiance
+    vec3 irradiance = flux * kernelNorm / (CAUSTIC_FLUX_UNITS * passes);
+    // Sun tint and the same 0.85 scale the direct diffuse term uses
+    return irradiance * lights[0].color * 0.85;
 }
 #endif
 
@@ -727,8 +743,8 @@ bool hitInstance(Ray localRay, float tMin, float tMax,
     return hit;
 }
 
-bool hitAllInstances(Ray worldRay, float tMin, float tMax,
-                     out float hitT, out vec3 hitN, out uint hitInstanceId) {
+bool hitAllInstancesNR(Ray worldRay, float tMin, float tMax,
+                       out float hitT, out vec3 hitN, out uint hitInstanceId) {
     bool hit = false;
     float closestT = tMax;
 
@@ -757,6 +773,29 @@ bool hitAllInstances(Ray worldRay, float tMin, float tMax,
     }
 
     return hit;
+}
+
+// ============================================================================
+// TESSELLATED MESH TRAVERSAL
+// ============================================================================
+bool hitMeshes(Ray r, float tMin, float tMax,
+               out float hitT, out vec3 hitN, out uint hitMatId) {
+    return hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshBVHNodes,
+                        hitT, hitN, hitMatId);
+}
+
+// Instance hit dispatch: meshes by default, Newton-Raphson patches when
+// FEATURE_MESH_INSTANCES is 0. Returns the material id directly.
+bool hitAllInstances(Ray worldRay, float tMin, float tMax,
+                     out float hitT, out vec3 hitN, out uint hitMatId) {
+#if FEATURE_MESH_INSTANCES
+    return hitMeshes(worldRay, tMin, tMax, hitT, hitN, hitMatId);
+#else
+    uint instId;
+    bool hit = hitAllInstancesNR(worldRay, tMin, tMax, hitT, hitN, instId);
+    hitMatId = hit ? instances[instId].materialId : 0u;
+    return hit;
+#endif
 }
 
 // ============================================================================
@@ -923,7 +962,7 @@ void main() {
 
     // Initialize RNG - include camera position so noise pattern changes when camera moves
 #if FEATURE_ACCUMULATION
-    initRNGWithCamera(pixel, pc.frameIndex, pc.camPos);
+    initRNGWithCamera(pixel, cam.totalFrames, pc.camPos);
     // Adaptive iterations: more for first frames, fewer once accumulating
     g_newtonMaxIter = (pc.frameIndex < 4) ? NEWTON_MAX_ITER : 4;
 #else
@@ -941,6 +980,7 @@ void main() {
 #endif
 
     Ray ray = getCameraRay(uv, jitter);
+    vec3 primaryPos = ray.origin + ray.direction * 1.0e4;  // Sky: a far point along the ray
     vec3 color = vec3(0.0);
     vec3 throughput = vec3(1.0);
     bool terminated = false;  // Track if ray was properly terminated
@@ -963,14 +1003,14 @@ void main() {
 
         float t;
         vec3 normal;
-        uint instanceId;
+        uint hitMatId;
         bool hitFloorFlag = false;
 #if FEATURE_CSG
         bool hitCSGFlag = false;
         int csgMatId = 0;
 #endif
 
-        bool hitBezier = hitAllInstances(ray, EPSILON, T_MAX, t, normal, instanceId);
+        bool hitBezier = hitAllInstances(ray, EPSILON, T_MAX, t, normal, hitMatId);
 
 #if FEATURE_CSG
         // CSG object test (interval-based, exact edges)
@@ -1018,6 +1058,7 @@ void main() {
         }
 
         vec3 hitPoint = ray.origin + t * ray.direction;
+        if (bounce == 0) primaryPos = hitPoint;
 
         // Floor material (scene-defined)
         if (hitFloorFlag) {
@@ -1075,10 +1116,8 @@ void main() {
             extraLight += queryGaussianGI(hitPoint, normal, floorColor);
 #endif
 #if FEATURE_CAUSTIC_MAP
-            // Caustics from light refracted through dielectrics (stochastic Gaussian gathering)
-            vec2 causticJitter = vec2(rand() - 0.5, rand() - 0.5);
-            vec3 caustic = sampleCausticMap(hitPoint, causticJitter);
-            extraLight += caustic * floorColor;
+            // Caustics from light refracted through dielectrics
+            extraLight += sampleCausticMap(hitPoint, normal) * floorColor;
 #endif
             color += throughput * (ambient + diffuse + extraLight);
             terminated = true;
@@ -1174,9 +1213,7 @@ void main() {
 #endif
 #if FEATURE_CAUSTIC_MAP
                 // Caustics from light refracted through dielectrics
-                vec2 causticJitter = vec2(rand() - 0.5, rand() - 0.5);
-                vec3 caustic = sampleCausticMap(hitPoint, causticJitter);
-                extraLight += caustic * matColor;
+                extraLight += sampleCausticMap(hitPoint, normal) * matColor;
 #endif
 #if FEATURE_DIFFUSE_BOUNCE
                 // Quality >= 1 (Preview/Final): bounce for GI
@@ -1200,9 +1237,8 @@ void main() {
         }
 #endif
 
-        // Look up material from buffer using instance's materialId
-        BezierInstance inst = instances[instanceId];
-        Material mat = materials[inst.materialId];
+        // Material id comes straight from the hit (per-triangle for meshes)
+        Material mat = materials[hitMatId];
         uint matType = mat.type;
         vec3 baseColor = vec3(mat.r, mat.g, mat.b);
 
@@ -1351,29 +1387,59 @@ void main() {
         color = vec3(0.0);  // Discard invalid samples
     }
 
+#if FEATURE_ACCUMULATION
+    // Temporal reprojection: find where this pixel's primary hit was in the
+    // previous frame and reuse that history if the same surface was there.
+    vec3 history = vec3(0.0);
+    float age = 0.0;
+    {
+        vec3 pf = normalize(cam.prevCamTarget.xyz - cam.prevCamPos.xyz);
+        vec3 pr = normalize(cross(pf, vec3(0.0, 1.0, 0.0)));
+        vec3 pu = cross(pr, pf);
+        vec3 d = primaryPos - cam.prevCamPos.xyz;
+        float f = dot(d, pf);
+        if (f > 1.0e-4) {
+            float aspect = float(pc.width) / float(pc.height);
+            float fov = 0.8;  // Must match getCameraRay
+            float u = 0.5 + dot(d, pr) / (f * fov * aspect);
+            float v = 0.5 + dot(d, pu) / (f * fov);
+            // getCameraRay addresses pixel i as i + jitter with jitter in [-0.5, 0.5),
+            // so the pixel that owns a continuous coordinate is its nearest integer
+            ivec2 pp = ivec2(floor(vec2(u * float(pc.width), (1.0 - v) * float(pc.height)) + 0.5));
+            if (pp.x >= 0 && pp.y >= 0 && pp.x < int(pc.width) && pp.y < int(pc.height)) {
+                vec4 aux = (cam.parity == 0u) ? imageLoad(auxImageA, pp) : imageLoad(auxImageB, pp);
+                vec3 hc = (cam.parity == 0u) ? imageLoad(accumImage, pp).rgb : imageLoad(accumImageB, pp).rgb;
+                float tol = 0.02 * max(length(d), 0.5);  // Same surface within 2% of its distance
+                bool valid = aux.w > 0.5 && length(aux.xyz - primaryPos) < tol
+                          && !(any(isnan(hc)) || any(isinf(hc)));
+                if (valid) { history = hc; age = aux.w; }
+            }
+        }
+    }
+    age = min(age, float(cam.historyCap));
+#else
+    float age = 0.0;
+#endif
+
 #if FEATURE_FIREFLY_CLAMP
-    // Clamp fireflies (bright outlier pixels) - more aggressive in early frames
-    // Luminance-preserving clamp: scale color if too bright rather than hard clip
+    // Clamp fireflies (bright outlier pixels): tight while the pixel has little
+    // history, relaxing as it accumulates. Luminance-preserving.
     float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    // Adaptive threshold: tight for first few frames, relaxes as samples accumulate
-    float maxLum = (pc.frameIndex < 8) ? 4.0 : 10.0 + float(pc.frameIndex) * 0.5;
+    float maxLum = (age < 8.0) ? 4.0 : 10.0 + age * 0.5;
     if (luminance > maxLum) {
         color *= maxLum / luminance;
     }
 #endif
 
-    // Accumulation blending (in linear space, before gamma)
 #if FEATURE_ACCUMULATION
-    if (pc.frameIndex > 0) {
-        vec3 accumColor = imageLoad(accumImage, pixel).rgb;
-        // Guard against corrupted accumulation buffer
-        if (any(isnan(accumColor)) || any(isinf(accumColor))) {
-            accumColor = vec3(0.0);
-        }
-        float weight = 1.0 / float(pc.frameIndex + 1);
-        color = mix(accumColor, color, weight);
+    color = mix(history, color, 1.0 / (age + 1.0));
+    if (cam.parity == 0u) {
+        imageStore(accumImageB, pixel, vec4(color, 1.0));
+        imageStore(auxImageB, pixel, vec4(primaryPos, age + 1.0));
+    } else {
+        imageStore(accumImage, pixel, vec4(color, 1.0));
+        imageStore(auxImageA, pixel, vec4(primaryPos, age + 1.0));
     }
-    imageStore(accumImage, pixel, vec4(color, 1.0));
 #endif
 
     // Gamma correction for display

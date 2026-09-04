@@ -49,6 +49,22 @@ int main(int argc, char* argv[]) {
         "Enable Vulkan validation layers (verbose, for debugging).");
     parser.addOption(debugOption);
 
+    QCommandLineOption spinOption(
+        QStringList() << "spin",
+        "Continuously rotate the first mesh instance (object-motion test).");
+    parser.addOption(spinOption);
+
+    QCommandLineOption orbitOption(
+        QStringList() << "orbit",
+        "Continuously orbit the camera (temporal reprojection test).");
+    parser.addOption(orbitOption);
+
+    QCommandLineOption causticGridOption(
+        QStringList() << "caustic-grid",
+        "Fix the caustic light grid (e.g. 512) instead of adapting it to frame time.",
+        "size", "0");
+    parser.addOption(causticGridOption);
+
     parser.process(app);
 
     // No arguments = show help
@@ -76,6 +92,11 @@ int main(int argc, char* argv[]) {
     // Create window and renderer
     RayWindow window;
     window.setVulkanInstance(&inst);
+    // Keep device resources across unexpose. Without this, a frame that stalls
+    // past the compositor's frame-callback timeout unexposes the window, Qt
+    // destroys the device, and initResources() then returns early behind its
+    // already-initialized guard, leaving every handle null for the rebuild.
+    window.setFlags(QVulkanWindow::PersistentResources);
 
     // Enable ray tracing extensions for hardware-accelerated BVH traversal
     window.setDeviceExtensions({
@@ -90,6 +111,9 @@ int main(int argc, char* argv[]) {
         window.setScenePath(parser.value(sceneOption));
     }
 
+    window.setSpinOnStart(parser.isSet(spinOption));
+    window.setOrbitOnStart(parser.isSet(orbitOption));
+    window.setCausticGrid(parser.value(causticGridOption).toUInt());
     window.setTitle("Ray's Bouncy Castle");
     window.resize(800, 600);
 

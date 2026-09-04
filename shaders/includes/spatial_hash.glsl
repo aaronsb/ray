@@ -7,6 +7,7 @@
 // Must match in both shaders
 const float CAUSTIC_CELL_SIZE = 0.08;  // World units per cell (~8cm)
 const uint CAUSTIC_HASH_SIZE = 4194304;  // 4M cells for hash table
+const float CAUSTIC_FLUX_UNITS = 1048576.0;  // Fixed-point units per unit of flux (irradiance x area)
 
 // Get 3D cell coordinates for a world position
 ivec3 causticGetCell3D(vec3 pos) {

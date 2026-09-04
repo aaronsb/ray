@@ -24,10 +24,18 @@ layout(push_constant) uniform PushConstants {
     uint numPatches;
     uint numBVHNodes;
     uint numInstances;
-    uint _pad0;
-    // Camera position - ray grid centers near camera for focused caustics
-    float camPosX, camPosY, camPosZ;
-    float _pad1;
+    uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
+    // Light grid: centred on the refractive geometry's bounding sphere
+    float gridCenterX, gridCenterY, gridCenterZ;
+    uint numMeshBVHNodes;  // Tessellated mesh BVH (0 = no meshes)
+    uint mode;             // 0 = trace sheet vertices, 1 = splat sheet cells, 2 = decay hash
+    float gridExtent;      // Half-size of the grid in world units
+    float decay;           // mode 2: factor applied to every hash cell
+    float jitterScale;     // 0 = grid fixed at cell centres, 1 = random per-pass offset
+    // Mesh caster sheet (modes 3 and 4): one refractive mesh instance per dispatch
+    uint meshVertBase, meshVertCount, meshTriBase, meshTriCount;
+    uint meshInstance;     // Index into meshInstances
+    uint meshRecordBase;   // Index into meshSheet for this instance's vertices
 } pc;
 
 struct CSGPrimitive {
@@ -77,8 +85,29 @@ struct BezierInstance {
 };
 layout(std430, binding = 7) readonly buffer InstanceBuffer { BezierInstance instances[]; };
 
+// Tessellated mesh geometry (dragon, tessellated patch instances)
+#define MESH_VERTEX_BINDING 9
+#define MESH_TRI_BINDING 10
+#define MESH_BVH_BINDING 11
+#define MESH_INSTANCE_BINDING 12
+#include "includes/mesh.glsl"
+
 // Hardware ray tracing acceleration structure (VK_KHR_ray_query)
 layout(binding = 8) uniform accelerationStructureEXT tlas;
+
+// Caustic sheet: one record per light-grid vertex, written by the trace pass
+// and read by the splat pass. (gridWidth + 1)^2 records.
+struct SheetVertex {
+    vec3 pos;      // Landing position on the receiver
+    uint key;      // Which dielectric chain the ray went through; 0 = no hit
+    vec3 trans;    // Beer's law transmission
+    float _pad0;
+    vec3 normal;   // Receiver normal at the landing position
+    float _pad1;
+};
+layout(std430, binding = 13) buffer SheetBuffer { SheetVertex sheet[]; };
+// Mesh caster sheet: one record per vertex of every refractive mesh instance
+layout(std430, binding = 14) buffer MeshSheetBuffer { SheetVertex meshSheet[]; };
 
 // Rotation utilities (shared with ray.comp)
 #include "includes/transforms.glsl"
@@ -406,690 +435,708 @@ bool hitTorus(vec3 ro, vec3 rd, vec3 center, float majorR, float minorR,
     return true;
 }
 
-// ============================================================================
-// Bezier Instance SDF - Control point metaball approximation
-// Creates a "blobby" surface around control points for sphere tracing
-// ============================================================================
+const vec3 NO_HIT = vec3(-1000.0);
+const float T_FAR = 1.0e4;
+const int MAX_DIELECTRIC_HOPS = 4;
 
-// Blob radius computed from BVH bounds - cached per frame
-float g_blobRadius = 0.0;
+// Nearest refractive CSG primitive along the ray via the TLAS, or -1.
+// Bezier instance AABBs in the TLAS are ignored: instances are traced as
+// tessellated meshes (see hitMeshesRay).
+float nearestCSGDielectric(vec3 ro, vec3 rd, out int bestPrim) {
+    float bestT = T_FAR;
+    bestPrim = -1;
 
-// SDF using control points as metaballs (local space)
-// Control point offset from surface creates smooth envelope that captures curves
-// Returns signed distance: negative inside, positive outside
-float patchCloudSDF(vec3 p) {
-    float minDist = 1e20;
-
-    // Sample all 16 control points per patch
-    // Control points form a "cage" that smoothly envelops the surface
-    for (uint i = 0; i < pc.numPatches; i++) {
-        uint base = i * 16;
-        // All 16 control points
-        for (int j = 0; j < 16; j++) {
-            minDist = min(minDist, length(p - patchData[base + j].xyz));
-        }
-    }
-
-    return minDist - g_blobRadius;
-}
-
-// Compute SDF gradient for normal calculation
-vec3 patchCloudGradient(vec3 p) {
-    const float eps = 0.001;
-    return normalize(vec3(
-        patchCloudSDF(p + vec3(eps, 0, 0)) - patchCloudSDF(p - vec3(eps, 0, 0)),
-        patchCloudSDF(p + vec3(0, eps, 0)) - patchCloudSDF(p - vec3(0, eps, 0)),
-        patchCloudSDF(p + vec3(0, 0, eps)) - patchCloudSDF(p - vec3(0, 0, eps))
-    ));
-}
-
-// ============================================================================
-// Bezier Instance SDF hit - Bidirectional sphere tracing
-// Uses control point cloud for teapot-like caustic shapes
-// ============================================================================
-bool hitInstanceSDF(uint instIdx, vec3 ro, vec3 rd,
-                    out float tNear, out float tFar,
-                    out vec3 normalNear, out vec3 normalFar,
-                    out vec3 worldEntry, out vec3 worldExit) {
-    if (pc.numBVHNodes == 0 || pc.numPatches == 0) return false;
-
-    BezierInstance inst = instances[instIdx];
-
-    // Transform ray to local space
-    vec3 localOrigin = rotateXYZInverse(ro - inst.position, inst.rotation) / inst.scale;
-    vec3 localDir = normalize(rotateXYZInverse(rd, inst.rotation));
-
-    // Get bounds from BVH root node (local space) for bounding sphere
-    vec3 aabbMin = vec3(bvhNodes[0].minX, bvhNodes[0].minY, bvhNodes[0].minZ);
-    vec3 aabbMax = vec3(bvhNodes[0].maxX, bvhNodes[0].maxY, bvhNodes[0].maxZ);
-    vec3 aabbCenter = (aabbMin + aabbMax) * 0.5;
-    float boundRadius = length(aabbMax - aabbMin) * 0.6;  // Bounding sphere
-
-    // Compute blob radius from bounds (control point spacing)
-    // Larger radius = fuller coverage, smaller = tighter/sharper fit
-    g_blobRadius = length(aabbMax - aabbMin) * 0.12;  // ~12% of diagonal
-
-    // Bounding sphere check
-    vec3 oc = localOrigin - aabbCenter;
-    float b = dot(oc, localDir);
-    float c = dot(oc, oc) - boundRadius * boundRadius;
-    float disc = b * b - c;
-    if (disc < 0.0) return false;
-
-    float sqrtDisc = sqrt(disc);
-    float t0 = -b - sqrtDisc;
-    float t1 = -b + sqrtDisc;
-    if (t1 < 0.001) return false;
-
-    float tStart = max(t0, 0.001);
-    float tEnd = t1;
-
-    // Forward sphere trace to find entry
-    tNear = -1.0;
-    float t = tStart;
-    for (int i = 0; i < 64; i++) {
-        vec3 p = localOrigin + t * localDir;
-        float d = patchCloudSDF(p);
-        if (d < 0.0005) {
-            tNear = t;
-            break;
-        }
-        t += max(d, 0.005);  // Min step to avoid getting stuck
-        if (t > tEnd) break;
-    }
-    if (tNear < 0.0) return false;
-
-    // Backward sphere trace to find exit
-    tFar = -1.0;
-    t = tEnd;
-    for (int i = 0; i < 64; i++) {
-        vec3 p = localOrigin + t * localDir;
-        float d = patchCloudSDF(p);
-        if (d < 0.0005) {
-            tFar = t;
-            break;
-        }
-        t -= max(d, 0.005);
-        if (t <= tNear + 0.001) break;
-    }
-
-    // Fallback: march forward from entry to find exit
-    if (tFar < 0.0 || tFar <= tNear) {
-        t = tNear + 0.01;
-        bool wasInside = true;
-        for (int i = 0; i < 128; i++) {
-            vec3 p = localOrigin + t * localDir;
-            float d = patchCloudSDF(p);
-            if (d > 0.01) {  // Crossed to outside
-                // Binary search for exact crossing
-                float lo = tNear, hi = t;
-                for (int j = 0; j < 12; j++) {
-                    float mid = (lo + hi) * 0.5;
-                    if (patchCloudSDF(localOrigin + mid * localDir) < 0.0) {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                tFar = (lo + hi) * 0.5;
-                break;
-            }
-            t += 0.02;
-            if (t > tEnd) {
-                tFar = tEnd;  // Use bound as fallback
-                break;
-            }
-        }
-    }
-
-    if (tFar <= tNear) return false;
-
-    // Compute normals from SDF gradient (local space)
-    vec3 pNear = localOrigin + tNear * localDir;
-    vec3 pFar = localOrigin + tFar * localDir;
-    vec3 localNormalNear = patchCloudGradient(pNear);
-    vec3 localNormalFar = patchCloudGradient(pFar);
-
-    // Transform normals back to world space
-    normalNear = normalize(rotateXYZ(localNormalNear, inst.rotation));
-    normalFar = normalize(rotateXYZ(localNormalFar, inst.rotation));
-
-    // Transform hit points to world space
-    worldEntry = rotateXYZ(pNear * inst.scale, inst.rotation) + inst.position;
-    worldExit = rotateXYZ(pFar * inst.scale, inst.rotation) + inst.position;
-
-    // Adjust t values for world-space distance
-    tNear = length(worldEntry - ro);
-    tFar = length(worldExit - ro);
-
-    return true;
-}
-
-// Trace ray against opaque (non-dielectric) geometry using hardware ray query
-// Returns hit position or vec3(-1000) sentinel if no hit
-vec3 traceToOpaqueGeometry(vec3 ro, vec3 rd, float maxDist) {
-    float bestT = maxDist;
-
-    // Use hardware ray query for BVH traversal
     rayQueryEXT rayQuery;
-    rayQueryInitializeEXT(rayQuery, tlas,
-        gl_RayFlagsNoneEXT,
-        0xFF,
-        ro,
-        0.001,
-        rd,
-        maxDist);
+    rayQueryInitializeEXT(rayQuery, tlas, gl_RayFlagsNoneEXT, 0xFF, ro, 0.001, rd, T_FAR);
 
     while (rayQueryProceedEXT(rayQuery)) {
-        if (rayQueryGetIntersectionTypeEXT(rayQuery, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
-            int i = rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery, false);
-            if (i < 0 || i >= int(pc.numPrimitives)) continue;
+        if (rayQueryGetIntersectionTypeEXT(rayQuery, false) != gl_RayQueryCandidateIntersectionAABBEXT) continue;
+        int primIdx = rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery, false);
+        if (primIdx < 0) continue;
 
-            uint primMatId = primMaterialIds[i];
-            if (primMatId >= pc.numMaterials) continue;
-            // Skip refractive materials (IOR > 1.0) - we want opaque surfaces only
-            if (materials[primMatId].ior > 1.001) continue;
+        if (primIdx >= int(pc.numPrimitives)) continue;  // Bezier instance AABB
 
-            CSGPrimitive prim = primitives[i];
-            CSGTransform xform = transforms[i];
-            vec3 center = vec3(prim.x, prim.y, prim.z);
-            float scale = xform.scale;
+        uint primMatId = primMaterialIds[primIdx];
+        if (primMatId >= pc.numMaterials) continue;
+        if (materials[primMatId].ior <= 1.001) continue;
 
-            float t = -1.0;
-            if (prim.type == PRIM_SPHERE) {
-                t = hitSphere(ro, rd, center, prim.param0 * scale);
-            } else if (prim.type == PRIM_BOX) {
-                vec3 half_ = vec3(prim.param0, prim.param1, prim.param2) * scale;
-                float tNear, tFar;
-                vec3 nNear, nFar;
-                if (hitBox(ro, rd, center, half_, tNear, tFar, nNear, nFar)) {
-                    t = tNear;
-                }
-            } else if (prim.type == PRIM_CYLINDER) {
-                float tNear, tFar;
-                vec3 nNear, nFar;
-                if (hitCylinder(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) {
-                    t = tNear;
-                }
-            } else if (prim.type == PRIM_CONE) {
-                float tNear, tFar;
-                vec3 nNear, nFar;
-                if (hitCone(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) {
-                    t = tNear;
-                }
-            } else if (prim.type == PRIM_TORUS) {
-                float tNear, tFar;
-                vec3 nNear, nFar;
-                if (hitTorus(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) {
-                    t = tNear;
-                }
-            }
-
-            if (t > 0.001 && t < bestT) {
-                bestT = t;
-                rayQueryGenerateIntersectionEXT(rayQuery, t);
-            }
-        }
-    }
-
-    // Also check floor if enabled (not in acceleration structure)
-    if (pc.floorY > -1000.0 && abs(rd.y) > 0.001) {
-        float tFloor = (pc.floorY - ro.y) / rd.y;
-        if (tFloor > 0.001 && tFloor < bestT) {
-            bestT = tFloor;
-        }
-    }
-
-    if (bestT >= maxDist) {
-        return vec3(-1000.0);  // No hit
-    }
-
-    return ro + rd * bestT;
-}
-
-// Trace ray through dielectric, return surface hit position (vec3(-1000) if no hit)
-// Also returns: primitive index, path length through dielectric, material ID
-vec3 tracePhoton(vec3 ro, vec3 rd, out int hitPrimitive, out float pathLength, out uint matId) {
-    hitPrimitive = -1;
-    pathLength = 0.0;
-    matId = 0;
-
-    // DEBUG: Check if we have primitives at all
-    if (pc.numPrimitives == 0) {
-        return vec3(-1000.0);
-    }
-
-    // Find closest dielectric object (CSG primitive or Bezier instance)
-    float bestT = 1e10;
-    int bestPrim = -1;
-    int bestInstance = -1;  // -1 = CSG primitive, >= 0 = Bezier instance index
-
-    // Use hardware ray query to find dielectric objects (CSG primitives + Bezier instances)
-    // AABB layout: [0..numPrimitives-1] = CSG, [numPrimitives..] = Bezier instances
-    rayQueryEXT rayQuery;
-    rayQueryInitializeEXT(rayQuery, tlas,
-        gl_RayFlagsNoneEXT,  // No special flags
-        0xFF,                // Cull mask (hit all)
-        ro,                  // Ray origin
-        0.001,               // t_min
-        rd,                  // Ray direction
-        1e10);               // t_max
-
-    // Process AABB intersection candidates from hardware BVH
-    while (rayQueryProceedEXT(rayQuery)) {
-        // For AABB geometry, we get candidate intersections that need shape testing
-        if (rayQueryGetIntersectionTypeEXT(rayQuery, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
-            int primIdx = rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery, false);
-
-            // Determine if this is a CSG primitive or Bezier instance
-            if (primIdx < int(pc.numPrimitives)) {
-                // CSG primitive
-                uint primMatId = primMaterialIds[primIdx];
-                if (primMatId >= pc.numMaterials) continue;
-                // Dielectrics have real IOR > 1.0 (default is 1.0 = no refraction)
-                float ior = materials[primMatId].ior;
-                if (ior <= 1.001) continue;
-
-                CSGPrimitive prim = primitives[primIdx];
-                CSGTransform xform = transforms[primIdx];
-                vec3 center = vec3(prim.x, prim.y, prim.z);
-                float scale = xform.scale;
-
-                float t = -1.0;
-                if (prim.type == PRIM_SPHERE) {
-                    t = hitSphere(ro, rd, center, prim.param0 * scale);
-                } else if (prim.type == PRIM_BOX) {
-                    vec3 half_ = vec3(prim.param0, prim.param1, prim.param2) * scale;
-                    float tNear, tFar;
-                    vec3 nNear, nFar;
-                    if (hitBox(ro, rd, center, half_, tNear, tFar, nNear, nFar)) {
-                        t = tNear;
-                    }
-                } else if (prim.type == PRIM_CYLINDER) {
-                    float tNear, tFar;
-                    vec3 nNear, nFar;
-                    if (hitCylinder(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) {
-                        t = tNear;
-                    }
-                } else if (prim.type == PRIM_CONE) {
-                    float tNear, tFar;
-                    vec3 nNear, nFar;
-                    if (hitCone(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) {
-                        t = tNear;
-                    }
-                } else if (prim.type == PRIM_TORUS) {
-                    float tNear, tFar;
-                    vec3 nNear, nFar;
-                    if (hitTorus(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) {
-                        t = tNear;
-                    }
-                }
-
-                // If shape test passed and it's closer, confirm this intersection
-                if (t > 0.0 && t < bestT) {
-                    bestT = t;
-                    bestPrim = primIdx;
-                    bestInstance = -1;  // CSG primitive
-                    rayQueryGenerateIntersectionEXT(rayQuery, t);
-                }
-            } else {
-                // Bezier instance (primIdx >= numPrimitives)
-                uint instIdx = uint(primIdx) - pc.numPrimitives;
-                if (instIdx >= pc.numInstances) continue;
-
-                BezierInstance inst = instances[instIdx];
-                if (inst.materialId >= pc.numMaterials) continue;
-                // Dielectrics have real IOR > 1.0
-                if (materials[inst.materialId].ior <= 1.001) continue;
-
-                float tNear, tFar;
-                vec3 nNear, nFar, wEntry, wExit;
-                if (hitInstanceSDF(instIdx, ro, rd, tNear, tFar, nNear, nFar, wEntry, wExit)) {
-                    if (tNear > 0.0 && tNear < bestT) {
-                        bestT = tNear;
-                        bestPrim = int(instIdx);
-                        bestInstance = int(instIdx);  // Bezier instance
-                        rayQueryGenerateIntersectionEXT(rayQuery, tNear);
-                    }
-                }
-            }
-        }
-    }
-
-    if (bestPrim < 0 && bestInstance < 0) return vec3(-1000.0);  // Sentinel for "no hit"
-
-    hitPrimitive = bestPrim;
-
-    // Get material ID based on hit type
-    if (bestInstance >= 0) {
-        matId = instances[bestInstance].materialId;
-    } else {
-        matId = primMaterialIds[bestPrim];
-    }
-
-    // Trace through dielectric
-    float ior = materials[matId].ior > 1.0 ? materials[matId].ior : 1.5;
-
-    vec3 hitEntry, hitExit;
-    vec3 normalEntry, normalExit;
-    vec3 refracted;
-
-    // Handle Bezier instance (dielectric teapot, etc.) using SDF sphere tracing
-    if (bestInstance >= 0) {
-        float tNear, tFar;
-        vec3 nNear, nFar, wEntry, wExit;
-        hitInstanceSDF(uint(bestInstance), ro, rd, tNear, tFar, nNear, nFar, wEntry, wExit);
-
-        hitEntry = wEntry;
-        normalEntry = nNear;
-
-        refracted = refractRay(rd, normalEntry, 1.0 / ior);
-        if (length(refracted) < 0.5) return vec3(-1000.0);
-
-        // Re-trace with refracted ray to find exit point
-        float tN2, tF2;
-        vec3 nN2, nF2, wE2, wX2;
-        if (!hitInstanceSDF(uint(bestInstance), hitEntry + refracted * 0.01, refracted,
-                             tN2, tF2, nN2, nF2, wE2, wX2)) {
-            // Fallback: use original exit point
-            hitExit = wExit;
-            normalExit = nFar;
-        } else {
-            hitExit = wX2;
-            normalExit = nF2;
-        }
-
-        hitExit = hitExit + normalExit * 0.001;  // Push slightly outside
-    }
-    // Handle CSG primitives
-    else {
-        CSGPrimitive prim = primitives[bestPrim];
-        CSGTransform xform = transforms[bestPrim];
+        CSGPrimitive prim = primitives[primIdx];
+        CSGTransform xform = transforms[primIdx];
         vec3 center = vec3(prim.x, prim.y, prim.z);
         float scale = xform.scale;
 
-        hitEntry = ro + rd * bestT;
-
+        float t = -1.0;
+        float tNear, tFar;
+        vec3 nNear, nFar;
         if (prim.type == PRIM_SPHERE) {
-            float radius = prim.param0 * scale;
-            normalEntry = normalize(hitEntry - center);
-
-            refracted = refractRay(rd, normalEntry, 1.0 / ior);
-            if (length(refracted) < 0.5) return vec3(-1000.0);
-
-            float tExit = hitSphereFar(hitEntry + refracted * 0.001, refracted, center, radius);
-            if (tExit < 0.0) return vec3(-1000.0);
-
-            hitExit = hitEntry + refracted * (tExit + 0.001);
-            normalExit = normalize(hitExit - center);
+            t = hitSphere(ro, rd, center, prim.param0 * scale);
         } else if (prim.type == PRIM_BOX) {
-            vec3 half_ = vec3(prim.param0, prim.param1, prim.param2) * scale;
-            float tNear, tFar;
-            vec3 nNear, nFar;
-            hitBox(ro, rd, center, half_, tNear, tFar, nNear, nFar);
-            normalEntry = nNear;
-
-            refracted = refractRay(rd, normalEntry, 1.0 / ior);
-            if (length(refracted) < 0.5) return vec3(-1000.0);
-
-            // Use slab intersection for refracted ray exit
-            vec3 invRef = 1.0 / (refracted + vec3(1e-8));
-            vec3 t1 = (center - half_ - hitEntry) * invRef;
-            vec3 t2 = (center + half_ - hitEntry) * invRef;
-            vec3 tMax = max(t1, t2);
-            float tExit = min(min(tMax.x, tMax.y), tMax.z);
-
-            if (tExit < 0.001) return vec3(-1000.0);
-
-            hitExit = hitEntry + refracted * tExit;
-
-            // Exit normal from position
-            vec3 local = hitExit - center;
-            vec3 normHalf = abs(local) / half_;
-            if (normHalf.x >= normHalf.y && normHalf.x >= normHalf.z) {
-                normalExit = vec3(sign(local.x), 0.0, 0.0);
-            } else if (normHalf.y >= normHalf.z) {
-                normalExit = vec3(0.0, sign(local.y), 0.0);
-            } else {
-                normalExit = vec3(0.0, 0.0, sign(local.z));
-            }
-
-            hitExit = hitExit + normalExit * 0.001;
+            if (hitBox(ro, rd, center, vec3(prim.param0, prim.param1, prim.param2) * scale, tNear, tFar, nNear, nFar)) t = tNear;
         } else if (prim.type == PRIM_CYLINDER) {
-            float radius = prim.param0 * scale;
-            float height = prim.param1 * scale;
-            float tNear, tFar;
-            vec3 nNear, nFar;
-            hitCylinder(ro, rd, center, radius, height, tNear, tFar, nNear, nFar);
-            normalEntry = nNear;
-
-            refracted = refractRay(rd, normalEntry, 1.0 / ior);
-            if (length(refracted) < 0.5) return vec3(-1000.0);
-
-            float tN2, tF2;
-            vec3 nN2, nF2;
-            if (!hitCylinder(hitEntry + refracted * 0.01, refracted, center, radius, height, tN2, tF2, nN2, nF2)) {
-                return vec3(-1000.0);
-            }
-
-            hitExit = hitEntry + refracted * (tF2 + 0.01);
-            normalExit = nF2;
+            if (hitCylinder(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
         } else if (prim.type == PRIM_CONE) {
-            float radius = prim.param0 * scale;
-            float height = prim.param1 * scale;
-            float tNear, tFar;
-            vec3 nNear, nFar;
-            hitCone(ro, rd, center, radius, height, tNear, tFar, nNear, nFar);
-            normalEntry = nNear;
-
-            refracted = refractRay(rd, normalEntry, 1.0 / ior);
-            if (length(refracted) < 0.5) return vec3(-1000.0);
-
-            float tN2, tF2;
-            vec3 nN2, nF2;
-            if (!hitCone(hitEntry + refracted * 0.01, refracted, center, radius, height, tN2, tF2, nN2, nF2)) {
-                return vec3(-1000.0);
-            }
-
-            hitExit = hitEntry + refracted * (tF2 + 0.01);
-            normalExit = nF2;
+            if (hitCone(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
         } else if (prim.type == PRIM_TORUS) {
-            float majorR = prim.param0 * scale;
-            float minorR = prim.param1 * scale;
-            float tNear, tFar;
-            vec3 nNear, nFar;
-            hitTorus(ro, rd, center, majorR, minorR, tNear, tFar, nNear, nFar);
-            normalEntry = nNear;
-
-            refracted = refractRay(rd, normalEntry, 1.0 / ior);
-            if (length(refracted) < 0.5) return vec3(-1000.0);
-
-            float tN2, tF2;
-            vec3 nN2, nF2;
-            if (!hitTorus(hitEntry + refracted * 0.01, refracted, center, majorR, minorR, tN2, tF2, nN2, nF2)) {
-                return vec3(-1000.0);
-            }
-
-            hitExit = hitEntry + refracted * (tF2 + 0.01);
-            normalExit = nF2;
-        } else {
-            return vec3(-1000.0);  // Unknown primitive type
+            if (hitTorus(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
         }
-    }  // End of CSG primitive handling
 
-    // Calculate path length through dielectric for Beer's law
-    pathLength = length(hitExit - hitEntry);
-
-    // Refract out
-    vec3 exitDir = refractRay(refracted, -normalExit, ior);
-    if (length(exitDir) < 0.5) return vec3(-1000.0);
-    exitDir = normalize(exitDir);
-
-    // Trace to opaque geometry (any non-dielectric surface)
-    vec3 geoHit = traceToOpaqueGeometry(hitExit + exitDir * 0.01, exitDir, 100.0);
-
-    // DEBUG: If geometry trace fails, try simple y=0 plane to verify photons work
-    if (geoHit.x < -100.0 && exitDir.y < -0.001) {
-        float tPlane = -hitExit.y / exitDir.y;
-        if (tPlane > 0.0 && tPlane < 100.0) {
-            geoHit = hitExit + exitDir * tPlane;
+        if (t > 0.001 && t < bestT) {
+            bestT = t;
+            bestPrim = primIdx;
+            rayQueryGenerateIntersectionEXT(rayQuery, t);
         }
     }
 
-    // Fallback: use dielectric exit point projected to y=0
-    if (geoHit.x < -100.0) {
-        geoHit = vec3(hitExit.x, 0.0, hitExit.z);
-    }
-
-    return geoHit;
+    return bestPrim >= 0 ? bestT : -1.0;
 }
 
-void main() {
-    ivec2 rayIdx = ivec2(gl_GlobalInvocationID.xy);
-    if (rayIdx.x >= int(pc.gridWidth) || rayIdx.y >= int(pc.gridHeight)) return;
+// Nearest opaque CSG primitive (IOR <= 1) along the ray via the TLAS, or -1.
+float nearestCSGOpaque(vec3 ro, vec3 rd, out vec3 normal) {
+    float bestT = T_FAR;
+    bool hit = false;
+    normal = vec3(0.0, 1.0, 0.0);
 
-    // Normalized grid coordinates [-1, 1]
-    float u = (float(rayIdx.x) / float(pc.gridWidth - 1)) * 2.0 - 1.0;
-    float v = (float(rayIdx.y) / float(pc.gridHeight - 1)) * 2.0 - 1.0;
+    rayQueryEXT rayQuery;
+    rayQueryInitializeEXT(rayQuery, tlas, gl_RayFlagsNoneEXT, 0xFF, ro, 0.001, rd, T_FAR);
 
-    vec3 lightDir = normalize(vec3(pc.lightDirX, pc.lightDirY, pc.lightDirZ));
-    vec3 lightPos = vec3(pc.lightPosX, pc.lightPosY, pc.lightPosZ);
+    while (rayQueryProceedEXT(rayQuery)) {
+        if (rayQueryGetIntersectionTypeEXT(rayQuery, false) != gl_RayQueryCandidateIntersectionAABBEXT) continue;
+        int i = rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery, false);
+        if (i < 0 || i >= int(pc.numPrimitives)) continue;
 
-    // Build orthonormal basis for light
-    vec3 up = abs(lightDir.y) > 0.99 ? vec3(1, 0, 0) : vec3(0, 1, 0);
-    vec3 right = normalize(cross(up, lightDir));
-    vec3 forward = cross(lightDir, right);
+        uint primMatId = primMaterialIds[i];
+        if (primMatId >= pc.numMaterials) continue;
+        if (materials[primMatId].ior > 1.001) continue;
 
-    vec3 ro, rd;
-    float raySpacing;
+        CSGPrimitive prim = primitives[i];
+        CSGTransform xform = transforms[i];
+        vec3 center = vec3(prim.x, prim.y, prim.z);
+        float scale = xform.scale;
 
-    if (pc.lightType == LIGHT_DIRECTIONAL) {
-        // Directional: parallel rays covering area around camera
-        float extent = 50.0;  // Cover ±50 world units around camera
-        raySpacing = extent * 2.0 / float(pc.gridWidth);
+        float t = -1.0;
+        float tNear, tFar;
+        vec3 nNear = vec3(0.0, 1.0, 0.0), nFar;
+        if (prim.type == PRIM_SPHERE) {
+            t = hitSphere(ro, rd, center, prim.param0 * scale);
+            if (t > 0.0) nNear = normalize(ro + rd * t - center);
+        } else if (prim.type == PRIM_BOX) {
+            if (hitBox(ro, rd, center, vec3(prim.param0, prim.param1, prim.param2) * scale, tNear, tFar, nNear, nFar)) t = tNear;
+        } else if (prim.type == PRIM_CYLINDER) {
+            if (hitCylinder(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
+        } else if (prim.type == PRIM_CONE) {
+            if (hitCone(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
+        } else if (prim.type == PRIM_TORUS) {
+            if (hitTorus(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
+        }
 
-        // Build ray grid perpendicular to light direction, centered on camera XZ
-        // This focuses caustic computation where the camera is looking
-        vec3 camPos = vec3(pc.camPosX, pc.camPosY, pc.camPosZ);
-        vec3 gridCenter = vec3(camPos.x, 0.0, camPos.z);  // Project camera to Y=0 plane
-        float startDist = 200.0;  // Start far back along light direction
+        if (t > 0.001 && t < bestT) {
+            bestT = t;
+            hit = true;
+            normal = nNear;
+            rayQueryGenerateIntersectionEXT(rayQuery, t);
+        }
+    }
 
-        // Grid is in the plane perpendicular to lightDir
-        ro = gridCenter - lightDir * startDist + right * u * extent + forward * v * extent;
-        rd = lightDir;
-    } else if (pc.lightType == LIGHT_POINT) {
-        // Point light: rays emanate from point in hemisphere toward floor
-        float angle = 0.8;  // Cone half-angle
-        rd = normalize(lightDir + right * u * angle + forward * v * angle);
-        ro = lightPos;
-        raySpacing = angle * 2.0 / float(pc.gridWidth);
+    return hit ? bestT : -1.0;
+}
+
+// Refract a photon through one CSG primitive: entry at tEntry, analytic exit.
+// Returns false when the photon is lost (total internal reflection, no exit).
+bool refractThroughCSG(int primIdx, vec3 ro, vec3 rd, float tEntry, float ior,
+                       out vec3 exitPos, out vec3 exitDir, out float pathLength) {
+    CSGPrimitive prim = primitives[primIdx];
+    CSGTransform xform = transforms[primIdx];
+    vec3 center = vec3(prim.x, prim.y, prim.z);
+    float scale = xform.scale;
+
+    vec3 hitEntry = ro + rd * tEntry;
+    vec3 hitExit, normalEntry, normalExit, refracted;
+
+    if (prim.type == PRIM_SPHERE) {
+        float radius = prim.param0 * scale;
+        normalEntry = normalize(hitEntry - center);
+
+        refracted = refractRay(rd, normalEntry, 1.0 / ior);
+        if (length(refracted) < 0.5) return false;
+
+        float tExit = hitSphereFar(hitEntry + refracted * 0.001, refracted, center, radius);
+        if (tExit < 0.0) return false;
+
+        hitExit = hitEntry + refracted * (tExit + 0.001);
+        normalExit = normalize(hitExit - center);
+    } else if (prim.type == PRIM_BOX) {
+        vec3 half_ = vec3(prim.param0, prim.param1, prim.param2) * scale;
+        float tNear, tFar;
+        vec3 nNear, nFar;
+        hitBox(ro, rd, center, half_, tNear, tFar, nNear, nFar);
+        normalEntry = nNear;
+
+        refracted = refractRay(rd, normalEntry, 1.0 / ior);
+        if (length(refracted) < 0.5) return false;
+
+        // Slab intersection for the refracted ray's exit
+        vec3 invRef = 1.0 / (refracted + vec3(1e-8));
+        vec3 t1 = (center - half_ - hitEntry) * invRef;
+        vec3 t2 = (center + half_ - hitEntry) * invRef;
+        vec3 tMax = max(t1, t2);
+        float tExit = min(min(tMax.x, tMax.y), tMax.z);
+        if (tExit < 0.001) return false;
+
+        hitExit = hitEntry + refracted * tExit;
+
+        vec3 local = hitExit - center;
+        vec3 normHalf = abs(local) / half_;
+        if (normHalf.x >= normHalf.y && normHalf.x >= normHalf.z) {
+            normalExit = vec3(sign(local.x), 0.0, 0.0);
+        } else if (normHalf.y >= normHalf.z) {
+            normalExit = vec3(0.0, sign(local.y), 0.0);
+        } else {
+            normalExit = vec3(0.0, 0.0, sign(local.z));
+        }
+        hitExit = hitExit + normalExit * 0.001;
+    } else if (prim.type == PRIM_CYLINDER) {
+        float radius = prim.param0 * scale;
+        float height = prim.param1 * scale;
+        float tNear, tFar;
+        vec3 nNear, nFar;
+        hitCylinder(ro, rd, center, radius, height, tNear, tFar, nNear, nFar);
+        normalEntry = nNear;
+
+        refracted = refractRay(rd, normalEntry, 1.0 / ior);
+        if (length(refracted) < 0.5) return false;
+
+        float tN2, tF2;
+        vec3 nN2, nF2;
+        if (!hitCylinder(hitEntry + refracted * 0.01, refracted, center, radius, height, tN2, tF2, nN2, nF2)) return false;
+
+        hitExit = hitEntry + refracted * (tF2 + 0.01);
+        normalExit = nF2;
+    } else if (prim.type == PRIM_CONE) {
+        float radius = prim.param0 * scale;
+        float height = prim.param1 * scale;
+        float tNear, tFar;
+        vec3 nNear, nFar;
+        hitCone(ro, rd, center, radius, height, tNear, tFar, nNear, nFar);
+        normalEntry = nNear;
+
+        refracted = refractRay(rd, normalEntry, 1.0 / ior);
+        if (length(refracted) < 0.5) return false;
+
+        float tN2, tF2;
+        vec3 nN2, nF2;
+        if (!hitCone(hitEntry + refracted * 0.01, refracted, center, radius, height, tN2, tF2, nN2, nF2)) return false;
+
+        hitExit = hitEntry + refracted * (tF2 + 0.01);
+        normalExit = nF2;
+    } else if (prim.type == PRIM_TORUS) {
+        float majorR = prim.param0 * scale;
+        float minorR = prim.param1 * scale;
+        float tNear, tFar;
+        vec3 nNear, nFar;
+        hitTorus(ro, rd, center, majorR, minorR, tNear, tFar, nNear, nFar);
+        normalEntry = nNear;
+
+        refracted = refractRay(rd, normalEntry, 1.0 / ior);
+        if (length(refracted) < 0.5) return false;
+
+        float tN2, tF2;
+        vec3 nN2, nF2;
+        if (!hitTorus(hitEntry + refracted * 0.01, refracted, center, majorR, minorR, tN2, tF2, nN2, nF2)) return false;
+
+        hitExit = hitEntry + refracted * (tF2 + 0.01);
+        normalExit = nF2;
     } else {
-        // Spot light: rays within cone
-        float angle = pc.lightRadius;  // Cone half-angle in radians
-        rd = normalize(lightDir + right * u * angle + forward * v * angle);
-        ro = lightPos;
-        raySpacing = angle * 2.0 / float(pc.gridWidth);
+        return false;
     }
 
-    // Trace center ray (returns vec3(-1000) for no hit)
-    int primCenter, primRight, primUp;
-    float pathCenter, pathRight, pathUp;
-    uint matCenter, matRight, matUp;
-    vec3 hitCenter = tracePhoton(ro, rd, primCenter, pathCenter, matCenter);
+    pathLength = length(hitExit - hitEntry);
 
-    if (hitCenter.x < -100.0) return;  // Check for sentinel, not negative coords
+    exitDir = refractRay(refracted, -normalExit, ior);
+    if (length(exitDir) < 0.5) return false;
+    exitDir = normalize(exitDir);
+    exitPos = hitExit;
+    return true;
+}
 
-    // 3D spatial hash handles any position - no bounds check needed
+// Refract a photon through a closed triangle mesh: entry at tEntry with
+// interpolated normal nEntry, exit found by tracing the refracted ray from
+// inside. Returns false when the photon is lost.
+bool refractThroughMesh(vec3 ro, vec3 rd, float tEntry, vec3 nEntry, float ior,
+                        out vec3 exitPos, out vec3 exitDir, out float pathLength) {
+    vec3 entry = ro + rd * tEntry;
+    vec3 n = dot(nEntry, rd) > 0.0 ? -nEntry : nEntry;  // Face the incoming ray
 
-    // Compute area ratio using neighboring rays
-    // For directional light with XZ grid, neighbors are simply +X and +Z
-    vec3 roRight = (pc.lightType == LIGHT_DIRECTIONAL) ? ro + vec3(raySpacing, 0.0, 0.0) : ro + right * raySpacing;
-    vec3 roUp = (pc.lightType == LIGHT_DIRECTIONAL) ? ro + vec3(0.0, 0.0, raySpacing) : ro + forward * raySpacing;
+    vec3 refracted = refractRay(rd, n, 1.0 / ior);
+    if (length(refracted) < 0.5) return false;
+    refracted = normalize(refracted);
 
-    // For point/spot, direction also changes
-    vec3 rdRight = rd, rdUp = rd;
-    if (pc.lightType != LIGHT_DIRECTIONAL) {
-        float du = 1.0 / float(pc.gridWidth - 1) * 2.0;
-        float angle = (pc.lightType == LIGHT_SPOT) ? pc.lightRadius : 0.8;
-        rdRight = normalize(lightDir + right * (u + du) * angle + forward * v * angle);
-        rdUp = normalize(lightDir + right * u * angle + forward * (v + du) * angle);
+    vec3 inside = entry + refracted * 0.002;
+    float tExit;
+    vec3 nExit;
+    uint matExit;
+    if (!hitMeshesRay(inside, refracted, 0.0, T_FAR, pc.numMeshBVHNodes, tExit, nExit, matExit)) return false;
+
+    vec3 hitExit = inside + refracted * tExit;
+    vec3 outward = dot(nExit, refracted) > 0.0 ? nExit : -nExit;
+
+    exitDir = refractRay(refracted, -outward, ior);
+    if (length(exitDir) < 0.5) return false;
+    exitDir = normalize(exitDir);
+    exitPos = hitExit + outward * 0.001;
+    pathLength = tExit + 0.002;
+    return true;
+}
+
+// Trace a photon through up to MAX_DIELECTRIC_HOPS refractive objects to the
+// first opaque surface. Returns the deposit position, or NO_HIT when the photon
+// never crossed a dielectric or was lost. transmission accumulates Beer's law
+// absorption over every dielectric segment.
+// Trace a light ray through up to MAX_DIELECTRIC_HOPS refractive objects to
+// the first opaque surface. Returns the landing position, or NO_HIT when the
+// ray never crossed a dielectric or was lost. transmission accumulates Beer's
+// law absorption; key identifies the chain (first dielectric hit and hop
+// count) so that neighbouring rays through different objects are not joined
+// into one sheet.
+// meshCasters: whether a refractive mesh may be the first surface. The light
+// grid says no, because the mesh sheet pass traces those from the mesh itself.
+vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal) {
+    transmission = vec3(1.0);
+    key = 0u;
+    receiverNormal = vec3(0.0, 1.0, 0.0);
+    int hops = 0;
+
+    for (int hop = 0; hop < MAX_DIELECTRIC_HOPS; hop++) {
+        int csgPrim;
+        float tCSG = nearestCSGDielectric(ro, rd, csgPrim);
+
+        vec3 nOpaque;
+        float tOpaque = nearestCSGOpaque(ro, rd, nOpaque);
+
+        float tMesh = -1.0;
+        vec3 nMesh;
+        uint matMesh = 0;
+        if (!hitMeshesRay(ro, rd, 0.001, T_FAR, pc.numMeshBVHNodes, tMesh, nMesh, matMesh)) tMesh = -1.0;
+
+        float tFloor = -1.0;
+        if (pc.floorY > -1000.0 && abs(rd.y) > 0.001) {
+            float t = (pc.floorY - ro.y) / rd.y;
+            if (t > 0.001) tFloor = t;
+        }
+
+        // Nearest surface: 1 = CSG dielectric, 2 = mesh, 3 = opaque CSG, 4 = floor
+        float tBest = T_FAR;
+        int kind = 0;
+        if (tCSG > 0.0 && tCSG < tBest)       { tBest = tCSG;    kind = 1; }
+        if (tMesh > 0.0 && tMesh < tBest)     { tBest = tMesh;   kind = 2; }
+        if (tOpaque > 0.0 && tOpaque < tBest) { tBest = tOpaque; kind = 3; }
+        if (tFloor > 0.0 && tFloor < tBest)   { tBest = tFloor;  kind = 4; }
+        if (kind == 0) return NO_HIT;
+
+        bool meshDielectric = (kind == 2) && matMesh < pc.numMaterials && materials[matMesh].ior > 1.001;
+        if (meshDielectric && hops == 0 && !meshCasters) return NO_HIT;
+        if (kind == 3 || kind == 4 || (kind == 2 && !meshDielectric)) {
+            if (hops == 0) return NO_HIT;
+            key |= uint(hops) << 24;
+            receiverNormal = (kind == 2) ? (dot(nMesh, rd) > 0.0 ? -nMesh : nMesh)
+                           : (kind == 3) ? nOpaque : vec3(0.0, 1.0, 0.0);
+            return ro + rd * tBest;
+        }
+
+        uint matId = (kind == 1) ? primMaterialIds[csgPrim] : matMesh;
+        Material mat = materials[matId];
+        float ior = mat.ior;
+
+        vec3 exitPos, exitDir;
+        float pathLength;
+        bool ok = (kind == 1)
+            ? refractThroughCSG(csgPrim, ro, rd, tBest, ior, exitPos, exitDir, pathLength)
+            : refractThroughMesh(ro, rd, tBest, nMesh, ior, exitPos, exitDir, pathLength);
+        if (!ok) return NO_HIT;
+
+        if (hops == 0) key = 1u + ((kind == 1) ? uint(csgPrim) : (0x100000u | matMesh));
+
+        // Tint the way the eye pass does: the material colour at entry and at
+        // exit, independent of distance, so caustics match the object's look
+        vec3 tint = vec3(mat.r, mat.g, mat.b);
+        transmission *= tint * tint;
+
+        hops++;
+        ro = exitPos + exitDir * 0.01;
+        rd = exitDir;
     }
 
-    vec3 hitRight = tracePhoton(roRight, rdRight, primRight, pathRight, matRight);
-    vec3 hitUp = tracePhoton(roUp, rdUp, primUp, pathUp, matUp);
+    return NO_HIT;  // Still inside a dielectric chain after the hop limit
+}
 
-    // Require all 3 rays to trace through dielectric (can be different primitives)
-    if (hitRight.x < -100.0 || hitUp.x < -100.0) {
-        return;  // Neighbor missed dielectric entirely
-    }
+// Per-pass hash: (pass) -> three 32-bit words
+uvec3 pcg3d(uvec3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return v;
+}
 
-    // Check floor position continuity - reject if neighbors land too far apart
-    // This catches face transitions within a single primitive (esp. boxes)
-    // where neighboring rays hit different faces and refract very differently
-    float distRight = length(hitRight - hitCenter);
-    float distUp = length(hitUp - hitCenter);
-    float maxDist = raySpacing * 5.0;  // Allow some focusing but reject discontinuities
-    if (distRight > maxDist || distUp > maxDist) {
-        return;  // Floor positions too far apart - likely face transition artifact
-    }
+// Deposit flux (already in fixed-point units) at a receiver position
+void depositFlux(vec3 p, vec3 units) {
+    uvec3 fixedRGB = uvec3(clamp(units, vec3(0.0), vec3(1.0e7)));
+    if ((fixedRGB.r | fixedRGB.g | fixedRGB.b) == 0u) return;
 
-    // Compute area compression
-    vec3 dRight = hitRight - hitCenter;
-    vec3 dUp = hitUp - hitCenter;
-    float refractedArea = length(cross(dRight, dUp));
-
-    float origArea = raySpacing * raySpacing;
-
-    // Filter out degenerate cases (extreme focusing or divergence)
-    if (refractedArea < 0.0001 || refractedArea > origArea * 100.0) {
-        return;  // Skip outliers that would create bright dots
-    }
-
-    float intensity = origArea / refractedArea;
-    intensity = clamp(intensity, 0.0, 10.0);  // Tighter clamp to avoid hotspots
-
-    // For point/spot lights, also apply distance falloff
-    if (pc.lightType != LIGHT_DIRECTIONAL) {
-        float dist = length(hitCenter - lightPos);
-        intensity /= (1.0 + dist * dist * 0.01);
-    }
-
-    // Apply Beer's law for colored dielectric absorption
-    // absorption = -log(color) gives us absorption coefficient from transmission color
-    // transmitted = exp(-absorption * distance)
-    Material mat = materials[matCenter];
-    vec3 tintColor = vec3(mat.r, mat.g, mat.b);
-
-    // Convert color to absorption (avoid log(0) with small epsilon)
-    // Higher color value = less absorption = more transmission
-    vec3 absorption = -log(max(tintColor, vec3(0.01)));
-
-    // Apply Beer's law: transmission decreases exponentially with path length
-    // Scale path length for reasonable absorption (typical sphere diameter ~2)
-    float absorptionScale = 0.5;  // Tunable: higher = more color saturation
-    vec3 transmission = exp(-absorption * pathCenter * absorptionScale);
-
-    // Compute RGB contribution (scale for fixed-point storage)
-    vec3 rgbContribution = transmission * intensity * pc.lightIntensity * 1000.0;
-    uvec3 fixedRGB = uvec3(clamp(rgbContribution, vec3(0.0), vec3(1000000.0)));
-
-    if (fixedRGB.r == 0u && fixedRGB.g == 0u && fixedRGB.b == 0u) return;
-
-    // Atomic accumulate RGB to 3D spatial hash with collision validation
-    // Buffer layout: 4 uints per cell [signature, R, G, B]
-    ivec3 cell = causticGetCell3D(hitCenter);
+    ivec3 cell = causticGetCell3D(p);
     uint hash = cellHash3D(cell);
     uint sig = cellSignature(cell);
 
-    // Try to claim this bucket with our cell signature
-    // atomicCompSwap returns old value: 0 means we claimed it, sig means same cell owns it
+    // Claim the bucket for this cell, or add to it if the same cell already owns it
     uint oldSig = atomicCompSwap(causticCells[hash * 4u + 0u], 0u, sig);
-
     if (oldSig == 0u || oldSig == sig) {
-        // Bucket is ours (first claim) or same cell already owns it - add RGB
         atomicAdd(causticCells[hash * 4u + 1u], fixedRGB.r);
         atomicAdd(causticCells[hash * 4u + 2u], fixedRGB.g);
         atomicAdd(causticCells[hash * 4u + 3u], fixedRGB.b);
     }
-    // else: collision with different cell, skip this photon (prevents disco floor)
+    // else: collision with a different cell, drop (prevents disco floor)
+}
+
+// Light ray for a grid vertex at fractional grid coordinates (gx, gy) in
+// [0, gridWidth]. The whole grid shares one sub-cell jitter per pass so the
+// sheet stays a regular warped grid.
+void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
+    float u = (g.x / float(pc.gridWidth)) * 2.0 - 1.0;
+    float v = (g.y / float(pc.gridHeight)) * 2.0 - 1.0;
+
+    vec3 lightDir = normalize(vec3(pc.lightDirX, pc.lightDirY, pc.lightDirZ));
+    vec3 lightPos = vec3(pc.lightPosX, pc.lightPosY, pc.lightPosZ);
+
+    vec3 up = abs(lightDir.y) > 0.99 ? vec3(1, 0, 0) : vec3(0, 1, 0);
+    vec3 right = normalize(cross(up, lightDir));
+    vec3 forward = cross(lightDir, right);
+
+    if (pc.lightType == LIGHT_DIRECTIONAL) {
+        float extent = pc.gridExtent;
+        spacing = extent * 2.0 / float(pc.gridWidth);
+        vec3 gridCenter = vec3(pc.gridCenterX, pc.gridCenterY, pc.gridCenterZ);
+        float startDist = extent * 4.0 + 10.0;  // Behind everything the grid can touch
+        ro = gridCenter - lightDir * startDist + right * u * extent + forward * v * extent;
+        rd = lightDir;
+    } else {
+        float angle = (pc.lightType == LIGHT_SPOT) ? pc.lightRadius : 0.8;
+        spacing = angle * 2.0 / float(pc.gridWidth);
+        rd = normalize(lightDir + right * u * angle + forward * v * angle);
+        ro = lightPos;
+    }
+}
+
+uint sheetIndex(int x, int y) {
+    return uint(y) * (pc.gridWidth + 1u) + uint(x);
+}
+
+// Catmull-Rom weights for parameter t in [0, 1]
+vec4 catmullRom(float t) {
+    float t2 = t * t, t3 = t2 * t;
+    return 0.5 * vec4(-t3 + 2.0 * t2 - t,
+                      3.0 * t3 - 5.0 * t2 + 2.0,
+                      -3.0 * t3 + 4.0 * t2 + t,
+                      t3 - t2);
+}
+
+const int MAX_SUBDIV = 12;  // Sub-quads per cell edge at most
+const float MAX_CONCENTRATION = 60.0;  // Cap on irradiance gain at a focus, for looks
+
+// A torn cell's corner has no known footprint. Spread its flux over a square
+// of side `size` in the receiver's tangent plane instead of one point.
+void stampFlux(SheetVertex sv, vec3 units, float size) {
+    vec3 n = sv.normal;
+    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 t0 = normalize(cross(up, n));
+    vec3 t1 = cross(n, t0);
+    int m = clamp(int(ceil(size / CAUSTIC_CELL_SIZE)), 1, MAX_SUBDIV);
+    // Disc with (1 - r^2)^2 falloff; weights sum to 1 over the samples
+    float wsum = 0.0;
+    for (int j = 0; j < m; j++) {
+        float v = (float(j) + 0.5) / float(m) * 2.0 - 1.0;
+        for (int i = 0; i < m; i++) {
+            float u = (float(i) + 0.5) / float(m) * 2.0 - 1.0;
+            float r2 = u * u + v * v;
+            if (r2 < 1.0) { float w = 1.0 - r2; wsum += w * w; }
+        }
+    }
+    if (wsum <= 0.0) { depositFlux(sv.pos, units); return; }
+    float half_ = size * 0.5;
+    for (int j = 0; j < m; j++) {
+        float v = (float(j) + 0.5) / float(m) * 2.0 - 1.0;
+        for (int i = 0; i < m; i++) {
+            float u = (float(i) + 0.5) / float(m) * 2.0 - 1.0;
+            float r2 = u * u + v * v;
+            if (r2 >= 1.0) continue;
+            float w = 1.0 - r2;
+            depositFlux(sv.pos + t0 * (u * half_) + t1 * (v * half_), units * (w * w / wsum));
+        }
+    }
+}
+
+void traceVertex(ivec2 idx) {
+    if (idx.x > int(pc.gridWidth) || idx.y > int(pc.gridHeight)) return;
+
+    uvec3 h = pcg3d(uvec3(pc.passIndex, 0x9E3779B9u, 0x7F4A7C15u));
+    vec2 jitter = mix(vec2(0.5), vec2(h.xy & uvec2(0xFFFFFFu)) / 16777216.0, pc.jitterScale);
+
+    vec3 ro, rd;
+    float spacing;
+    lightRay(vec2(idx) + jitter, ro, rd, spacing);
+
+    vec3 transmission, normal;
+    uint key;
+    vec3 hit = tracePhoton(ro, rd, false, transmission, key, normal);
+
+    SheetVertex sv;
+    sv.pos = hit;
+    sv.key = (hit.x < -100.0) ? 0u : key;
+    sv.trans = transmission;
+    sv._pad0 = 0.0;
+    sv.normal = normal;
+    sv._pad1 = 0.0;
+    sheet[sheetIndex(idx.x, idx.y)] = sv;
+}
+
+// Splat one light-grid cell. Its four corner rays bound a quad on the
+// receiver; the cell's flux is spread over that quad by subdividing it into
+// sub-quads about one hash cell wide. Where the quad is torn (corners through
+// different chains, missing, or stretched past reason) the corners deposit as
+// points instead so no energy is lost.
+void splatCell(ivec2 idx) {
+    if (idx.x >= int(pc.gridWidth) || idx.y >= int(pc.gridHeight)) return;
+
+    vec3 ro, rd;
+    float spacing;
+    lightRay(vec2(idx) + 0.5, ro, rd, spacing);
+    // Flux through this light-grid cell (irradiance x area), in fixed-point units
+    float cellFlux = pc.lightIntensity * spacing * spacing * CAUSTIC_FLUX_UNITS;
+
+    SheetVertex c00 = sheet[sheetIndex(idx.x,     idx.y)];
+    SheetVertex c10 = sheet[sheetIndex(idx.x + 1, idx.y)];
+    SheetVertex c01 = sheet[sheetIndex(idx.x,     idx.y + 1)];
+    SheetVertex c11 = sheet[sheetIndex(idx.x + 1, idx.y + 1)];
+
+    bool intact = c00.key != 0u && c00.key == c10.key && c00.key == c01.key && c00.key == c11.key;
+    if (intact) {
+        // Stretched past this is a tear the key could not see (mesh silhouettes)
+        float maxEdge = spacing * 6.0;
+        intact = length(c10.pos - c00.pos) < maxEdge && length(c01.pos - c00.pos) < maxEdge &&
+                 length(c11.pos - c10.pos) < maxEdge && length(c11.pos - c01.pos) < maxEdge;
+    }
+
+    if (!intact) {
+        // Each vertex ray stands for a quarter of each adjacent cell; assume an
+        // unfocused footprint about half a cell wide
+        vec3 q = vec3(cellFlux * 0.25);
+        float size = spacing * 0.7;
+        if (c00.key != 0u) stampFlux(c00, q * c00.trans, size);
+        if (c10.key != 0u) stampFlux(c10, q * c10.trans, size);
+        if (c01.key != 0u) stampFlux(c01, q * c01.trans, size);
+        if (c11.key != 0u) stampFlux(c11, q * c11.trans, size);
+        return;
+    }
+
+    // Cubic sheet when the 4x4 neighbourhood is one intact chain, bilinear otherwise
+    bool cubic = idx.x >= 1 && idx.y >= 1 && idx.x + 2 <= int(pc.gridWidth) && idx.y + 2 <= int(pc.gridHeight);
+    vec3 P[16];
+    if (cubic) {
+        for (int j = 0; j < 4 && cubic; j++) {
+            for (int i = 0; i < 4; i++) {
+                SheetVertex sv = sheet[sheetIndex(idx.x - 1 + i, idx.y - 1 + j)];
+                if (sv.key != c00.key) { cubic = false; break; }
+                P[j * 4 + i] = sv.pos;
+            }
+        }
+    }
+
+    // Landed area from the bilinear quad decides the subdivision
+    float area = 0.5 * (length(cross(c10.pos - c00.pos, c01.pos - c00.pos)) +
+                        length(cross(c10.pos - c11.pos, c01.pos - c11.pos)));
+    int k = clamp(int(ceil(sqrt(area) / CAUSTIC_CELL_SIZE)), 1, MAX_SUBDIV);
+    vec3 subFlux = vec3(cellFlux / float(k * k));
+
+    // A true focus concentrates without bound; cap the gain so foci read as
+    // bright filaments rather than blown-out spots
+    float gain = spacing * spacing / max(area, 1e-8);
+    if (gain > MAX_CONCENTRATION) subFlux *= MAX_CONCENTRATION / gain;
+
+    for (int sy = 0; sy < k; sy++) {
+        float v = (float(sy) + 0.5) / float(k);
+        for (int sx = 0; sx < k; sx++) {
+            float u = (float(sx) + 0.5) / float(k);
+            vec3 p;
+            if (cubic) {
+                vec4 wu = catmullRom(u);
+                vec4 wv = catmullRom(v);
+                p = vec3(0.0);
+                for (int j = 0; j < 4; j++) {
+                    vec3 row = P[j * 4 + 0] * wu.x + P[j * 4 + 1] * wu.y + P[j * 4 + 2] * wu.z + P[j * 4 + 3] * wu.w;
+                    p += row * wv[j];
+                }
+            } else {
+                p = mix(mix(c00.pos, c10.pos, u), mix(c01.pos, c11.pos, u), v);
+            }
+            vec3 trans = mix(mix(c00.trans, c10.trans, u), mix(c01.trans, c11.trans, u), v);
+            depositFlux(p, subFlux * trans);
+        }
+    }
+}
+
+// Scale every occupied hash cell by pc.decay. Dispatched as 128x128 groups of
+// 16x16 so the linear index covers all CAUSTIC_HASH_SIZE cells exactly.
+void decayCell(uvec2 id) {
+    uint cell = id.y * 2048u + id.x;
+    if (cell >= CAUSTIC_HASH_SIZE) return;
+    if (causticCells[cell * 4u + 0u] == 0u) return;
+    for (uint k = 1u; k <= 3u; k++) {
+        causticCells[cell * 4u + k] = uint(float(causticCells[cell * 4u + k]) * pc.decay);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mesh caster sheet. The caster's own triangles are the sheet: every lit vertex
+// is traced through the mesh to the receiver, and each lit triangle is splatted
+// over the triangle its three vertices land on. Continuous within a triangle,
+// so the only tears are true silhouettes and self-shadowing.
+// ---------------------------------------------------------------------------
+
+vec3 meshWorldPos(MeshInstance inst, vec3 lp) {
+    vec4 h = vec4(lp, 1.0);
+    return vec3(dot(inst.l2w0, h), dot(inst.l2w1, h), dot(inst.l2w2, h));
+}
+
+vec3 meshWorldNormal(MeshInstance inst, vec3 ln) {
+    return normalize(vec3(dot(inst.l2w0.xyz, ln), dot(inst.l2w1.xyz, ln), dot(inst.l2w2.xyz, ln)));
+}
+
+// Direction the light travels at world point p, and irradiance there
+void lightAt(vec3 p, out vec3 L, out float E) {
+    vec3 lightDir = normalize(vec3(pc.lightDirX, pc.lightDirY, pc.lightDirZ));
+    vec3 lightPos = vec3(pc.lightPosX, pc.lightPosY, pc.lightPosZ);
+    if (pc.lightType == LIGHT_DIRECTIONAL) {
+        L = lightDir;
+        E = pc.lightIntensity;
+    } else {
+        vec3 d = p - lightPos;
+        L = normalize(d);
+        E = pc.lightIntensity / max(dot(d, d), 1e-4);
+    }
+}
+
+void traceMeshVertex(uint i) {
+    if (i >= pc.meshVertCount) return;
+    MeshInstance inst = meshInstances[pc.meshInstance];
+    MeshVertex mv = meshVerts[pc.meshVertBase + i];
+    vec3 wp = meshWorldPos(inst, mv.posNx.xyz);
+    vec3 wn = meshWorldNormal(inst, vec3(mv.posNx.w, mv.nyzUV.xy));
+
+    SheetVertex sv;
+    sv.pos = NO_HIT;
+    sv.key = 0u;
+    sv.trans = vec3(1.0);
+    sv._pad0 = 0.0;
+    sv.normal = vec3(0.0, 1.0, 0.0);
+    sv._pad1 = 0.0;
+
+    vec3 L;
+    float E;
+    lightAt(wp, L, E);
+
+    if (dot(wn, -L) > 0.0) {  // Lit side: an entry surface
+        vec3 back = wp - L * 0.003;
+        // Anything between the vertex and the light shadows it
+        float st; vec3 sn; uint sm; int sp; vec3 on;
+        bool shadowed = hitMeshesRay(back, -L, 0.001, T_FAR, pc.numMeshBVHNodes, st, sn, sm)
+                     || nearestCSGOpaque(back, -L, on) > 0.0
+                     || nearestCSGDielectric(back, -L, sp) > 0.0;
+        if (!shadowed) {
+            vec3 transmission, normal;
+            uint key;
+            vec3 hit = tracePhoton(back, L, true, transmission, key, normal);
+            if (hit.x > -100.0) {
+                sv.pos = hit;
+                sv.key = key;
+                sv.trans = transmission;
+                sv.normal = normal;
+            }
+        }
+    }
+    meshSheet[pc.meshRecordBase + i] = sv;
+}
+
+void splatMeshTriangle(uint t) {
+    if (t >= pc.meshTriCount) return;
+    MeshInstance inst = meshInstances[pc.meshInstance];
+    MeshTriangle tri = meshTris[pc.meshTriBase + t];
+
+    vec3 w0 = meshWorldPos(inst, meshVerts[tri.v0].posNx.xyz);
+    vec3 w1 = meshWorldPos(inst, meshVerts[tri.v1].posNx.xyz);
+    vec3 w2 = meshWorldPos(inst, meshVerts[tri.v2].posNx.xyz);
+    vec3 mid = (w0 + w1 + w2) / 3.0;
+
+    vec3 L;
+    float E;
+    lightAt(mid, L, E);
+
+    vec3 ng = cross(w1 - w0, w2 - w0);
+    float twiceArea = length(ng);
+    if (twiceArea < 1e-12) return;
+    ng /= twiceArea;
+    float facing = dot(ng, -L);
+    if (facing <= 0.0) return;  // Exit-side face
+
+    // Flux through the triangle: irradiance times its area seen from the light
+    float lightArea = 0.5 * twiceArea * facing;
+    float triFlux = E * lightArea * CAUSTIC_FLUX_UNITS;
+
+    SheetVertex a = meshSheet[pc.meshRecordBase + (tri.v0 - pc.meshVertBase)];
+    SheetVertex b = meshSheet[pc.meshRecordBase + (tri.v1 - pc.meshVertBase)];
+    SheetVertex c = meshSheet[pc.meshRecordBase + (tri.v2 - pc.meshVertBase)];
+
+    float worldEdge = max(length(w1 - w0), max(length(w2 - w1), length(w0 - w2)));
+    float maxEdge = worldEdge * 8.0;
+    bool intact = a.key != 0u && a.key == b.key && a.key == c.key &&
+                  length(b.pos - a.pos) < maxEdge && length(c.pos - b.pos) < maxEdge && length(a.pos - c.pos) < maxEdge;
+
+    if (!intact) {
+        vec3 q = vec3(triFlux / 3.0);
+        float size = sqrt(lightArea) * 0.8;
+        if (a.key != 0u) stampFlux(a, q * a.trans, size);
+        if (b.key != 0u) stampFlux(b, q * b.trans, size);
+        if (c.key != 0u) stampFlux(c, q * c.trans, size);
+        return;
+    }
+
+    float area = 0.5 * length(cross(b.pos - a.pos, c.pos - a.pos));
+    int k = clamp(int(ceil(sqrt(area) / CAUSTIC_CELL_SIZE)), 1, MAX_SUBDIV);
+    vec3 subFlux = vec3(triFlux / float(k * k));
+    float gain = lightArea / max(area, 1e-8);
+    if (gain > MAX_CONCENTRATION) subFlux *= MAX_CONCENTRATION / gain;
+
+    for (int sy = 0; sy < k; sy++) {
+        for (int sx = 0; sx < k; sx++) {
+            float u = (float(sx) + 0.5) / float(k);
+            float v = (float(sy) + 0.5) / float(k);
+            if (u + v > 1.0) { u = 1.0 - u; v = 1.0 - v; }  // Fold the square onto the triangle
+            vec3 p = a.pos + (b.pos - a.pos) * u + (c.pos - a.pos) * v;
+            vec3 trans = a.trans + (b.trans - a.trans) * u + (c.trans - a.trans) * v;
+            depositFlux(p, subFlux * trans);
+        }
+    }
+}
+
+void main() {
+    ivec2 idx = ivec2(gl_GlobalInvocationID.xy);
+    uint linear = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 16u) + gl_GlobalInvocationID.x;
+    if (pc.mode == 0u) {
+        traceVertex(idx);
+    } else if (pc.mode == 1u) {
+        splatCell(idx);
+    } else if (pc.mode == 2u) {
+        decayCell(gl_GlobalInvocationID.xy);
+    } else if (pc.mode == 3u) {
+        traceMeshVertex(linear);
+    } else {
+        splatMeshTriangle(linear);
+    }
 }

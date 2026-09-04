@@ -8,6 +8,10 @@
 #include <QString>
 #include <vector>
 #include "../../parametric/bezier/patch_group.h"
+#include "../../parametric/mesh/tessellate.h"
+#include "../../parametric/mesh/tri_bvh.h"
+#include "../../parametric/transform.h"
+#include <string>
 #include "../../parametric/csg/csg.h"
 #include "../../parametric/csg/csg_bvh.h"
 #include "../../parametric/materials/material.h"
@@ -71,7 +75,8 @@ struct RayPushConstants {
     // Row 7: 16 bytes
     uint32_t qualityLevel;  // 0=Draft, 1=Preview, 2=Final
     uint32_t numGaussians;  // GI Gaussians count
-    uint32_t _pad2, _pad3;
+    uint32_t numMeshBVHNodes;  // Tessellated mesh BVH (0 = no meshes)
+    uint32_t causticPasses;    // Effective sheet passes in the caustic hash, 8.8 fixed point
 };
 
 // Simple orbit camera
@@ -150,8 +155,26 @@ public:
     }
     uint32_t qualityLevel() const { return m_qualityLevel; }
 
-    void toggleRealTimeCaustics();
-    bool realTimeCaustics() const { return m_causticsRealTime; }
+    void toggleRealTimeCaustics();  // Adaptive per-frame photon batch <-> fixed 1024^2
+
+    // In-engine object editing (mesh instances)
+    void selectNextMeshInstance();
+    void rotateSelectedMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
+    void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
+    void setAutoOrbit(bool on) { m_autoOrbit = on; m_window->requestUpdate(); }
+    bool autoOrbit() const { return m_autoOrbit; }
+    void setFixedCausticGrid(uint32_t grid, bool fromCli = true) {  // 0 = adaptive
+        if (fromCli) m_causticGridFromCli = (grid != 0);
+        m_causticBatchAdaptive = (grid == 0);
+        if (grid) m_causticPhotonGrid = std::min(grid, CAUSTIC_MAX_GRID);
+    }
+    bool autoSpin() const { return m_autoSpin; }
+    uint32_t totalFrames() const { return m_totalFrames; }
+    float gpuFrameMs() const { return m_gpuFrameMs; }
+    uint32_t causticPhotonGrid() const { return m_causticPhotonGrid; }
+    uint32_t causticPasses() const { return m_causticPasses; }
+    float causticEffPasses() const { return m_causticEffPasses; }
+    float averageGpuFrameMs() const { return m_gpuMsCount ? float(m_gpuMsSum / m_gpuMsCount) : 0.0f; }
 
     // Sun position controls - only active if scene has sun (intensity > 0)
     bool hasSun() const { return m_lights.sun.intensity > 0.0f; }
@@ -206,6 +229,20 @@ private:
     VkDeviceMemory m_accumImageMemory = VK_NULL_HANDLE;
     VkImageView m_accumImageView = VK_NULL_HANDLE;
 
+    // Temporal history: second colour buffer and two primary-hit/age buffers,
+    // ping-ponged by parity (bindings 20-22), plus the previous camera (23)
+    VkImage m_accumImageB = VK_NULL_HANDLE;
+    VkDeviceMemory m_accumImageBMemory = VK_NULL_HANDLE;
+    VkImageView m_accumImageBView = VK_NULL_HANDLE;
+    VkImage m_auxImage[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkDeviceMemory m_auxImageMemory[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkImageView m_auxImageView[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
+    uint32_t m_historyParity = 0;
+    float m_prevCam[6] = {0, 0, 0, 0, 0, 0};  // Position and target of the previous frame
+    bool m_prevCamValid = false;
+
     // Patch data buffer (16 vec4s per patch)
     VkBuffer m_patchBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_patchBufferMemory = VK_NULL_HANDLE;
@@ -221,6 +258,49 @@ private:
     // Instance buffer
     VkBuffer m_instanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_instanceBufferMemory = VK_NULL_HANDLE;
+
+    // Tessellated mesh geometry (bindings 16-18)
+    VkBuffer m_meshVertexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_meshVertexBufferMemory = VK_NULL_HANDLE;
+    VkBuffer m_meshTriBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_meshTriBufferMemory = VK_NULL_HANDLE;
+    VkBuffer m_meshBVHBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_meshBVHBufferMemory = VK_NULL_HANDLE;
+    std::vector<parametric::GPUVertex> m_meshVertices;
+    std::vector<parametric::GPUTriangle> m_meshTriangles;   // BVH leaf order
+    std::vector<parametric::BVHNode> m_meshBVHNodes;
+    uint32_t m_meshBVHNodeCount = 0;
+
+    // Mesh instances: local-space meshes placed by transform (binding 19)
+    struct MeshRange {  // One local-space mesh inside the shared buffers
+        uint32_t rootNode;
+        uint32_t vertBase, vertCount;
+        uint32_t triBase, triCount;
+    };
+    std::vector<MeshRange> m_meshRanges;
+    struct MeshInstanceRecord {
+        std::string name;
+        parametric::Transform xform;
+        uint32_t rootNode;
+        uint32_t materialId;
+        uint32_t meshId;
+        bool castsCaustics;
+    };
+    std::vector<MeshInstanceRecord> m_meshInstances;
+    VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
+    int m_selectedMeshInstance = 0;
+    bool m_autoSpin = false;       // Spin the selected instance every frame
+    bool m_autoOrbit = false;      // Orbit the camera every frame (temporal reprojection test)
+    uint32_t m_totalFrames = 0;    // Frames rendered, never reset by accumulation
+
+    // GPU frame timing: a ring of timestamp query pools, read back three frames later
+    static constexpr int TIMESTAMP_RING = 3;
+    VkQueryPool m_timestampPools[TIMESTAMP_RING] = {};
+    bool m_timestampWritten[TIMESTAMP_RING] = {};
+    float m_gpuFrameMs = 0.0f;     // Most recent GPU time for photon pass + eye pass
+    double m_gpuMsSum = 0.0;
+    uint32_t m_gpuMsCount = 0;
 
     // CSG buffers
     VkBuffer m_csgPrimitiveBuffer = VK_NULL_HANDLE;
@@ -265,8 +345,24 @@ private:
     VkDeviceMemory m_causticHashBufferMemory = VK_NULL_HANDLE;
     static constexpr uint32_t CAUSTIC_HASH_CELLS = 4194304;  // 4M cells for 3D spatial hash
     static constexpr uint32_t CAUSTIC_HASH_SIZE = CAUSTIC_HASH_CELLS * 4;  // [signature, R, G, B] per cell
-    bool m_causticsNeedUpdate = true;
-    bool m_causticsRealTime = false;  // Real-time mode: update every frame
+    bool m_causticsNeedUpdate = true;    // Clear the hash and restart accumulation next frame
+    bool m_causticsActive = false;       // Scene has refractive materials to trace
+    uint32_t m_causticPasses = 0;        // Sheet passes since the last clear (seeds the jitter)
+    float m_causticEffPasses = 0.0f;     // History weight in the hash: decays on motion, +1 per pass
+    bool m_causticsDecayPending = false; // An object moved: decay the hash instead of clearing it
+    parametric::RenderSettings m_render;  // Scene render directives
+    bool m_causticGridFromCli = false;    // --caustic-grid wins over the scene's setting
+    uint32_t m_causticPhotonGrid = 128;  // Light grid per pass: grid^2 cells
+    static constexpr uint32_t CAUSTIC_MAX_GRID = 512;
+    float m_causticGridCenter[3] = {0, 0, 0};  // Bounding sphere of refractive geometry
+    float m_causticGridExtent = 10.0f;
+    void updateCausticGridBounds();
+    VkBuffer m_causticSheetBuffer = VK_NULL_HANDLE;   // (grid+1)^2 sheet vertices
+    VkDeviceMemory m_causticSheetBufferMemory = VK_NULL_HANDLE;
+    VkBuffer m_causticMeshSheetBuffer = VK_NULL_HANDLE;   // One record per vertex of every mesh instance
+    VkDeviceMemory m_causticMeshSheetBufferMemory = VK_NULL_HANDLE;
+    bool m_causticBatchAdaptive = true;  // Grow/shrink the grid to keep frame time bounded
+    uint32_t m_causticFastFrames = 0;    // Consecutive frames under budget (growth evidence)
 
     // Hardware ray tracing acceleration structures (VK_KHR_ray_query)
     // BLAS: Bottom-level AS containing CSG primitive AABBs
@@ -302,6 +398,9 @@ private:
     VkShaderModule createShaderModule(const QString& path);
     void createStorageImage();
     void createPatchBuffers();
+    void createMeshBuffers();
+    uint32_t appendLocalMesh(const parametric::Mesh& mesh);  // Returns mesh id (index into m_meshRanges)
+    void uploadMeshInstances();
     void createCSGBuffers();
     void createMaterialBuffer();
     void createLightBuffer();
@@ -311,7 +410,8 @@ private:
     void createDescriptorSet();
     void createComputePipeline();
     void createCausticsPipeline();
-    void runCausticsPass();
+    void scanCausticSources();
+    void recordCausticsPass(VkCommandBuffer cmdBuf);
     void recordComputeCommands(VkCommandBuffer cmdBuf);
 
     // Hardware ray tracing (VK_KHR_ray_query)
@@ -348,6 +448,9 @@ public:
 
     // Scene file path (empty = use default scenes/demo.scene)
     void setScenePath(const QString& path) { m_scenePath = path; }
+    void setSpinOnStart(bool on) { m_spinOnStart = on; }
+    void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
+    void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
 
 public slots:
@@ -365,6 +468,10 @@ private:
     QPointF m_lastMousePos;
     bool m_leftMousePressed = false;
     bool m_rightMousePressed = false;
+
+    bool m_spinOnStart = false;
+    bool m_orbitOnStart = false;
+    uint32_t m_causticGrid = 0;  // 0 = adaptive
 
     // Screenshot on start
     QString m_screenshotFilename;
