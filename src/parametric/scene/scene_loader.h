@@ -8,6 +8,7 @@
 #include "../materials/material.h"
 #include "../bezier/patch_group.h"
 #include "../lights/lights.h"
+#include "../mesh/mesh.h"
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -23,6 +24,19 @@ struct PatchInstance {
     float scale = 1.0f;
     float rotX = 0, rotY = 0, rotZ = 0;
     std::string materialName;
+    bool castsCaustics = true;  // (caustics off) keeps the object out of the caustic passes
+};
+
+// Rendering directives: how the renderer trades accuracy for stability.
+// (render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
+//         (caustic-decay 0.7) (mesh-caustics on))
+struct RenderSettings {
+    bool temporal = true;          // Reproject last frame's image while things move
+    uint32_t historyCap = 8;       // Frames of history kept per pixel during motion
+    bool caustics = true;          // Caustic passes at all
+    uint32_t causticGrid = 0;      // Light grid per pass; 0 = adapt to frame time
+    float causticDecay = 0.7f;     // Caustic history kept per moving frame
+    bool meshCaustics = true;      // Trace mesh casters through their own triangles
 };
 
 // Floor settings (scene-defined ground plane)
@@ -46,21 +60,58 @@ struct SceneData {
     BackgroundSettings background;
     std::map<std::string, std::vector<Patch>> patchGroups;
     std::vector<PatchInstance> patchInstances;
+    std::map<std::string, Mesh> objMeshes;   // (obj-mesh name "file.obj")
+    RenderSettings render;
 
-    // Build instances for GPU upload
+    BezierInstance toGPUInstance(const PatchInstance& inst) const {
+        BezierInstance bi;
+        bi.posX = inst.x;
+        bi.posY = inst.y;
+        bi.posZ = inst.z;
+        bi.scale = inst.scale;
+        bi.rotX = inst.rotX;
+        bi.rotY = inst.rotY;
+        bi.rotZ = inst.rotZ;
+        bi.materialId = materials.find(inst.materialName);
+        return bi;
+    }
+
+    // Patch-group instances for GPU upload (obj-mesh instances excluded)
     std::vector<BezierInstance> buildInstances() const {
         std::vector<BezierInstance> result;
         for (const auto& inst : patchInstances) {
-            BezierInstance bi;
-            bi.posX = inst.x;
-            bi.posY = inst.y;
-            bi.posZ = inst.z;
-            bi.scale = inst.scale;
-            bi.rotX = inst.rotX;
-            bi.rotY = inst.rotY;
-            bi.rotZ = inst.rotZ;
-            bi.materialId = materials.find(inst.materialName);
-            result.push_back(bi);
+            if (objMeshes.count(inst.patchGroupName)) continue;
+            result.push_back(toGPUInstance(inst));
+        }
+        return result;
+    }
+
+    // castsCaustics per instance, aligned with buildInstances()
+    std::vector<bool> buildInstanceCaustics() const {
+        std::vector<bool> result;
+        for (const auto& inst : patchInstances) {
+            if (objMeshes.count(inst.patchGroupName)) continue;
+            result.push_back(inst.castsCaustics);
+        }
+        return result;
+    }
+
+    // castsCaustics per OBJ instance, aligned with buildObjInstances()
+    std::map<std::string, std::vector<bool>> buildObjInstanceCaustics() const {
+        std::map<std::string, std::vector<bool>> result;
+        for (const auto& inst : patchInstances) {
+            if (!objMeshes.count(inst.patchGroupName)) continue;
+            result[inst.patchGroupName].push_back(inst.castsCaustics);
+        }
+        return result;
+    }
+
+    // Instances referring to loaded OBJ meshes, keyed by mesh name
+    std::map<std::string, std::vector<BezierInstance>> buildObjInstances() const {
+        std::map<std::string, std::vector<BezierInstance>> result;
+        for (const auto& inst : patchInstances) {
+            if (!objMeshes.count(inst.patchGroupName)) continue;
+            result[inst.patchGroupName].push_back(toGPUInstance(inst));
         }
         return result;
     }
@@ -129,6 +180,8 @@ private:
             processInclude(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
+        } else if (cmd == "obj-mesh") {
+            processObjMesh(expr);
         } else if (cmd == "instance") {
             processInstance(expr);
         } else if (cmd == "sun") {
@@ -141,6 +194,37 @@ private:
             processFloor(expr);
         } else if (cmd == "background") {
             processBackground(expr);
+        } else if (cmd == "render") {
+            processRender(expr);
+        }
+    }
+
+    static bool symbolOn(const SExp& v) {
+        return v.isSymbol() && (v.asSymbol() == "on" || v.asSymbol() == "true" || v.asSymbol() == "yes");
+    }
+
+    // (render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive|512)
+    //         (caustic-decay 0.7) (mesh-caustics on))
+    void processRender(const SExp& expr) {
+        RenderSettings& r = data_.render;
+        for (size_t i = 1; i < expr.size(); i++) {
+            const auto& prop = expr[i];
+            if (!prop.isList() || prop.size() < 2) continue;
+            const std::string& key = prop.head();
+            const SExp& v = prop[1];
+            if (key == "temporal") {
+                r.temporal = symbolOn(v);
+            } else if (key == "history-cap") {
+                r.historyCap = static_cast<uint32_t>(v.asNumber());
+            } else if (key == "caustics") {
+                r.caustics = symbolOn(v);
+            } else if (key == "caustic-grid") {
+                r.causticGrid = v.isSymbol() ? 0 : static_cast<uint32_t>(v.asNumber());
+            } else if (key == "caustic-decay") {
+                r.causticDecay = static_cast<float>(v.asNumber());
+            } else if (key == "mesh-caustics") {
+                r.meshCaustics = symbolOn(v);
+            }
         }
     }
 
@@ -433,6 +517,24 @@ private:
     }
 
     // (instance name (at x y z) (scale s) (rotate rx ry rz) material)
+    // (obj-mesh name "file.obj") - path relative to the scene file.
+    // Placed with the same (instance name ...) form as patch groups.
+    void processObjMesh(const SExp& expr) {
+        if (expr.size() < 3) {
+            throw std::runtime_error("obj-mesh requires a name and a file path");
+        }
+        std::string name = expr[1].asSymbol();
+        std::string path = basePath_ + expr[2].asSymbol();
+
+        Mesh mesh = Mesh::loadOBJ(path);
+        if (mesh.triangles.empty()) {
+            throw std::runtime_error("obj-mesh could not load " + path);
+        }
+        printf("  OBJ mesh:   %s - %zu verts, %zu tris\n",
+               name.c_str(), mesh.vertices.size(), mesh.triangles.size());
+        data_.objMeshes[name] = std::move(mesh);
+    }
+
     void processInstance(const SExp& expr) {
         if (expr.size() < 3) {
             throw std::runtime_error("instance requires name and material");
@@ -460,6 +562,8 @@ private:
                 inst.rotX = static_cast<float>(prop[1].asNumber()) * DEG2RAD;
                 inst.rotY = static_cast<float>(prop[2].asNumber()) * DEG2RAD;
                 inst.rotZ = static_cast<float>(prop[3].asNumber()) * DEG2RAD;
+            } else if (key == "caustics" && prop.size() >= 2) {
+                inst.castsCaustics = symbolOn(prop[1]);
             }
         }
 
