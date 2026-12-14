@@ -1,4 +1,4 @@
-# Raydemo - GPU Ray Tracing Playground
+# Ray’s Bouncy Castle 2
 
 ## Build
 
@@ -8,10 +8,10 @@ cmake --build build
 
 ## Applications
 
-### ray - RayVen (Ray Tracing Engine)
+### ray2
 
 ```bash
-./build/ray [options]
+./build/ray2 [options]
 ```
 
 **Options:**
@@ -25,7 +25,7 @@ cmake --build build
 
 **Example:**
 ```bash
-./build/ray -s scenes/caustics.scene --screenshot /tmp/test.png --frames 30
+./build/ray2 -s scenes/caustics.scene --screenshot /tmp/test.png --frames 30
 ```
 
 **Controls:**

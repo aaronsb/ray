@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(raydemo LANGUAGES CXX)
+project(ray2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,7 +39,7 @@ foreach(SHADER ${SHADERS})
     set(SHADER_SRC ${SHADER_SOURCE_DIR}/${SHADER})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
     # Collect all include files as dependencies
-    file(GLOB SHADER_INCLUDES ${SHADER_SOURCE_DIR}/includes/*.glsl)
+    file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
     add_custom_command(
         OUTPUT ${SHADER_SPV}
         COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}
@@ -99,7 +99,7 @@ endfunction()
 
 # ============ APPS ============
 
-add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
+add_demo(ray2 ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/main.cpp
     src/apps/ray/ray_renderer.cpp
     src/parametric/gi/gi_gaussian.cpp
@@ -115,3 +115,53 @@ add_executable(scenecheck
 target_include_directories(scenecheck PRIVATE
     ${CMAKE_SOURCE_DIR}/src/parametric
 )
+
+option(RAY2_DISPENSER "Include the interactive WebGL physics sandbox" ON)
+if(RAY2_DISPENSER)
+    find_package(Qt6 6.6 REQUIRED COMPONENTS WebEngineWidgets)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(web_src ${CMAKE_SOURCE_DIR}/src/apps/dispenser)
+    set(web_dir ${CMAKE_BINARY_DIR}/dispenser)
+    file(MAKE_DIRECTORY ${web_dir}/vendor)
+    foreach(file index.html demo.js vendor/rapier.mjs vendor/LICENSE)
+        configure_file(${web_src}/${file} ${web_dir}/${file} COPYONLY)
+    endforeach()
+    add_custom_command(
+        OUTPUT ${web_dir}/meshes.bin ${web_dir}/meshes.json
+        COMMAND Python3::Interpreter ${web_src}/build_meshes.py
+        WORKING_DIRECTORY ${web_dir}
+        DEPENDS ${web_src}/build_meshes.py scenes/assets/teapot-patches.scene scenes/assets/xyzrgb_dragon.obj
+        VERBATIM)
+    add_custom_target(dispenser_assets DEPENDS ${web_dir}/meshes.bin ${web_dir}/meshes.json)
+    add_dependencies(ray2 dispenser_assets)
+    target_sources(ray2 PRIVATE ${web_src}/dispenser.cpp)
+    target_link_libraries(ray2 PRIVATE Qt6::WebEngineWidgets)
+    target_compile_definitions(ray2 PRIVATE RAY2_DISPENSER)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME version COMMAND ray2 --version)
+    set_tests_properties(version PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        PASS_REGULAR_EXPRESSION "ray2 2[.]0")
+    file(GLOB scenes CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scenes/*.scene")
+    foreach(scene IN LISTS scenes)
+        get_filename_component(name "${scene}" NAME_WE)
+        add_test(NAME scene-${name} COMMAND scenecheck "${scene}")
+    endforeach()
+    find_program(SPIRV_VAL spirv-val)
+    if(SPIRV_VAL)
+        foreach(shader IN LISTS SHADER_SPV_FILES)
+            get_filename_component(name "${shader}" NAME_WE)
+            add_test(NAME shader-${name} COMMAND ${SPIRV_VAL} --target-env vulkan1.2 "${shader}")
+        endforeach()
+    endif()
+endif()
+
+if(BUILD_TESTING AND RAY2_DISPENSER)
+    find_program(NODE_EXECUTABLE node)
+    if(NODE_EXECUTABLE)
+        add_test(NAME dispenser-physics COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/dispenser.mjs)
+        set_tests_properties(dispenser-physics PROPERTIES WORKING_DIRECTORY ${web_dir})
+    endif()
+endif()

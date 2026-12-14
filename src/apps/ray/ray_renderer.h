@@ -155,6 +155,13 @@ public:
     }
     uint32_t qualityLevel() const { return m_qualityLevel; }
 
+    void setDispersion(float value) {
+        m_dispersion = value;
+        m_causticsNeedUpdate = true;
+        m_frameIndex = 0;
+        m_window->requestUpdate();
+    }
+    float dispersion() const { return m_dispersion; }
     void toggleRealTimeCaustics();  // Adaptive per-frame photon batch <-> fixed 1024^2
 
     // In-engine object editing (mesh instances)
@@ -345,6 +352,8 @@ private:
     VkDeviceMemory m_causticHashBufferMemory = VK_NULL_HANDLE;
     static constexpr uint32_t CAUSTIC_HASH_CELLS = 4194304;  // 4M cells for 3D spatial hash
     static constexpr uint32_t CAUSTIC_HASH_SIZE = CAUSTIC_HASH_CELLS * 4;  // [signature, R, G, B] per cell
+    float m_dispersion = 0;
+    bool m_causticsWereMoving = false;
     bool m_causticsNeedUpdate = true;    // Clear the hash and restart accumulation next frame
     bool m_causticsActive = false;       // Scene has refractive materials to trace
     uint32_t m_causticPasses = 0;        // Sheet passes since the last clear (seeds the jitter)
@@ -450,6 +459,7 @@ public:
     void setScenePath(const QString& path) { m_scenePath = path; }
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
+    void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
 
@@ -471,6 +481,7 @@ private:
 
     bool m_spinOnStart = false;
     bool m_orbitOnStart = false;
+    float m_initialDispersion = 0;
     uint32_t m_causticGrid = 0;  // 0 = adaptive
 
     // Screenshot on start

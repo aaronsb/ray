@@ -1,4 +1,4 @@
-// Ray's Bouncy Castle - GPU Path Tracer
+// Ray's Bouncy Castle 2 - GPU Path Tracer
 // Scene-driven ray tracing with CSG primitives and Bezier patches
 
 #include <QApplication>
@@ -10,14 +10,22 @@
 
 #include "ray_renderer.h"
 
+#ifdef RAY2_DISPENSER
+void registerDispenserScheme();
+int runDispenser();
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef RAY2_DISPENSER
+    registerDispenserScheme();
+#endif
     QApplication app(argc, argv);
-    app.setApplicationName("ray");
-    app.setApplicationVersion("1.0");
+    app.setApplicationName("ray2");
+    app.setApplicationVersion("2.0");
 
     // Parse command line arguments
     QCommandLineParser parser;
-    parser.setApplicationDescription("Ray's Bouncy Castle - GPU Path Tracer");
+    parser.setApplicationDescription("Ray's Bouncy Castle 2 - GPU Path Tracer");
     parser.addHelpOption();
     parser.addVersionOption();
 
@@ -65,7 +73,24 @@ int main(int argc, char* argv[]) {
         "size", "0");
     parser.addOption(causticGridOption);
 
+    QCommandLineOption dispersionOption("dispersion",
+        "Caustic IOR offset for red and blue (0 to 0.1, default 0).", "offset", "0");
+    parser.addOption(dispersionOption);
+#ifdef RAY2_DISPENSER
+    QCommandLineOption dispenserOption("dispenser", "Open the interactive physics and caustics sandbox.");
+    parser.addOption(dispenserOption);
+#endif
     parser.process(app);
+
+#ifdef RAY2_DISPENSER
+    if (argc == 1 || parser.isSet(dispenserOption)) return runDispenser();
+#endif
+    bool valid = false;
+    const float dispersion = parser.value(dispersionOption).toFloat(&valid);
+    if (!valid || !(dispersion >= 0 && dispersion <= 0.1f)) {
+        fprintf(stderr, "--dispersion must be between 0 and 0.1.\n");
+        return 2;
+    }
 
     // No arguments = show help
     if (argc == 1) {
@@ -73,7 +98,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    printf("=== Ray's Bouncy Castle ===\n\n");
+    printf("=== Ray's Bouncy Castle 2 ===\n\n");
 
     // Vulkan setup
     QVulkanInstance inst;
@@ -111,10 +136,11 @@ int main(int argc, char* argv[]) {
         window.setScenePath(parser.value(sceneOption));
     }
 
+    window.setDispersion(dispersion);
     window.setSpinOnStart(parser.isSet(spinOption));
     window.setOrbitOnStart(parser.isSet(orbitOption));
     window.setCausticGrid(parser.value(causticGridOption).toUInt());
-    window.setTitle("Ray's Bouncy Castle");
+    window.setTitle("Ray's Bouncy Castle 2");
     window.resize(800, 600);
 
     // Handle screenshot on start

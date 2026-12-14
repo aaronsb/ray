@@ -20,10 +20,10 @@ layout(push_constant) uniform PushConstants {
     float lightRadius;
     // Floor parameters
     float floorY;
-    // Patch data
-    uint numPatches;
-    uint numBVHNodes;
-    uint numInstances;
+    // RGB spectral pass (zero dispersion uses one full-color pass)
+    float dispersion;
+    uint band;
+    uint reserved;
     uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
     // Light grid: centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
@@ -701,6 +701,7 @@ bool refractThroughMesh(vec3 ro, vec3 rd, float tEntry, vec3 nEntry, float ior,
 // grid says no, because the mesh sheet pass traces those from the mesh itself.
 vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal) {
     transmission = vec3(1.0);
+    if (pc.dispersion > 0.0) { transmission = vec3(0.0); transmission[pc.band] = 1.0; }
     key = 0u;
     receiverNormal = vec3(0.0, 1.0, 0.0);
     int hops = 0;
@@ -744,7 +745,7 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
 
         uint matId = (kind == 1) ? primMaterialIds[csgPrim] : matMesh;
         Material mat = materials[matId];
-        float ior = mat.ior;
+        float ior = max(1.001, mat.ior + pc.dispersion * (float(pc.band) - 1.0));
 
         vec3 exitPos, exitDir;
         float pathLength;

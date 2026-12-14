@@ -1,4 +1,4 @@
-# Ray's Bouncy Castle
+# Ray's Bouncy Castle 2
 
 A GPU-accelerated path tracer using Vulkan compute shaders with support for CSG primitives, Bezier patches (Utah teapot), and physically-based materials. Scenes are defined using a clean S-expression format.
 
@@ -17,21 +17,49 @@ A GPU-accelerated path tracer using Vulkan compute shaders with support for CSG 
 
 ```bash
 # Build
-mkdir build && cd build
+mkdir -p build && cd build
 cmake ..
 cmake --build .
 
+# Interactive physics sandbox
+./ray2
+
+# Native Vulkan renderer with RGB caustics
+./ray2 --scene ../scenes/dragon.scene --dispersion 0.008
+
 # Run with demo scene
-./ray --scene ../scenes/demo.scene
+./ray2 --scene ../scenes/demo.scene
 
 # Take screenshot after 100 frames
-./ray --scene ../scenes/teapot.scene --screenshot teapot.png --frames 100
+./ray2 --scene ../scenes/teapot.scene --screenshot teapot.png --frames 100
 ```
+
+## Two rendering modes
+
+**Dispenser** opens by default or with `--dispenser`. The app embeds the
+WebGL 2 sandbox in Qt WebEngine and loads local assets without a server.
+Choose a shape and material, then click **Dispense** or **Auto drop**.
+Mixed materials enables the glass/metal ratio slider. Pause freezes physics
+while you adjust the projector and camera. Clear empties the box.
+The physics simulation uses [Rapier 0.12.0](src/apps/dispenser/vendor/LICENSE).
+The build generates triangle data from the [teapot and dragon assets](scenes/assets/README.md).
+The dragon is for research and non-commercial use with attribution to XYZ RGB Inc.
+
+**Vulkan** runs with `--scene`. Press **D** to toggle RGB caustics and **C**
+to switch between adaptive and fixed photon grids. Dispersion varies the
+refractive index of red and blue photons around each material's IOR. It
+affects the light pass only. The camera can reuse the photon map after
+64 stationary passes. Object motion, sun changes and dispersion settings
+invalidate the cache. Use **Tab** to select a mesh and **Space** to spin it.
+Physics and the 13-band light pass are available in the dispenser.
 
 ## Requirements
 
 - **CMake** 3.20 or higher
 - **Qt6** (Core, Gui, Widgets)
+- Dispenser builds also need Qt 6.6+ WebEngineWidgets, Python 3 and NumPy.
+  Use `-DRAY2_DISPENSER=OFF` for a Vulkan-only build.
+- Dispenser runtime needs WebGL 2 and EXT_color_buffer_float.
 - **Vulkan SDK** 1.2 or higher
 - **glslc** shader compiler (included with Vulkan SDK)
 - C++17 compatible compiler
@@ -40,12 +68,12 @@ cmake --build .
 
 **Arch Linux:**
 ```bash
-sudo pacman -S cmake qt6-base vulkan-devel
+sudo pacman -S cmake qt6-base qt6-webengine python-numpy vulkan-devel
 ```
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install cmake qt6-base-dev vulkan-sdk
+sudo apt install cmake qt6-base-dev qt6-webengine-dev python3-numpy vulkan-sdk
 ```
 
 **macOS:**
@@ -56,7 +84,7 @@ brew install cmake qt6 vulkan-sdk
 ## Building
 
 ```bash
-mkdir build && cd build
+mkdir -p build && cd build
 cmake ..
 cmake --build .
 ```
@@ -72,9 +100,11 @@ cmake --build .
 ### Command Line Options
 
 ```bash
-./ray [OPTIONS]
+./ray2 [OPTIONS]
 
 Options:
+  --dispenser             Open the physics sandbox
+  --dispersion <offset>   Vulkan photon IOR offset from 0 to 0.1 (default 0)
   -s, --scene <file>       Load scene file (.scene format)
   --screenshot <file>      Take screenshot and optionally exit
   --frames <count>         Frames to accumulate before screenshot (default: 30)
@@ -88,16 +118,16 @@ Options:
 
 ```bash
 # Load and display a scene
-./ray --scene scenes/demo.scene
+./ray2 --scene ../scenes/demo.scene
 
 # Render scene to image (headless mode)
-./ray --scene scenes/demo.scene --screenshot output.png --frames 200
+./ray2 --scene ../scenes/demo.scene --screenshot output.png --frames 200
 
 # Debug mode with validation layers
-./ray --scene scenes/demo.scene --debug
+./ray2 --scene ../scenes/demo.scene --debug
 
 # Interactive mode with screenshot option
-./ray --scene scenes/demo.scene --screenshot output.png --no-exit
+./ray2 --scene ../scenes/demo.scene --screenshot output.png --no-exit
 ```
 
 ### Interactive Controls
@@ -218,18 +248,11 @@ Instances: 2
 
 ## Technical Details
 
-- **Compute shader based**: No hardware ray tracing required (runs on any Vulkan 1.2 GPU)
+- **Compute shader based**: Vulkan mode requires VK_KHR_ray_query and acceleration structures
 - **Newton-Raphson intersection**: Direct ray-Bezier intersection without tessellation
 - **De Casteljau subdivision**: CPU-side patch subdivision for BVH acceleration
 - **SDF-based CSG**: Smooth boolean operations using signed distance fields
 - **Progressive accumulation**: Multi-sample anti-aliasing with temporal accumulation
-
-## Performance
-
-Typical performance on RTX 3070 (1920x1080):
-- Simple scenes (5-10 primitives): 60 fps
-- Complex CSG (40+ operations): 30-45 fps
-- Bezier patches (Utah teapot): 60+ fps with BVH
 
 ## Contributing
 
