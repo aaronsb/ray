@@ -157,7 +157,7 @@ public:
     }
 
     // Load scene from string
-    static bool loadString(const std::string& source, SceneData& data, const std::string& basePath = "") {
+    static bool loadString(const std::string& source, SceneData& data, const std::string& basePath = "", std::string* diagnostic = nullptr) {
         try {
             SceneLoader loader(data, basePath);
             auto expressions = parseSExp(source);
@@ -169,6 +169,7 @@ public:
                 if (!data.variables.count(name)) throw std::runtime_error("Unknown variable "+name);
             return true;
         } catch (const std::exception& e) {
+            if (diagnostic) *diagnostic = e.what();
             fprintf(stderr, "Scene load error: %s\n", e.what());
             return false;
         }

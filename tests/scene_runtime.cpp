@@ -1,6 +1,14 @@
 #include "../src/apps/ray/frame_policy.h"
 #include "../src/apps/ray/scene_session.h"
 #include <QApplication>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <QSplitter>
+#include <QMessageBox>
+#include <QTimer>
 #include <QKeyEvent>
 #include <QTreeWidget>
 #include <cstdio>
@@ -42,6 +50,7 @@ int main(int argc, char** argv) {
     int loads = 0;
     double radius = 0;
     QJsonArray last;
+    QPointer<QWidget> viewer;
     session.createWindow = [&](std::unique_ptr<SceneSession::Scene> scene) {
         loads++;
         if (scene->variables.count("radius"))
@@ -51,7 +60,9 @@ int main(int argc, char** argv) {
             return true;
         };
         session.ready();
-        return std::make_unique<QObject>();
+        auto widget = std::make_unique<QWidget>();
+        viewer = widget.get();
+        return widget;
     };
     CHECK(session.open("scenes/lens-study.scene"));
     CHECK(radius == 1);
@@ -71,5 +82,54 @@ int main(int argc, char** argv) {
     CHECK(session.command({"call", "batch"}));
     CHECK(last[1] == "batch");
 #endif
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const auto file = temp.filePath("test.scene");
+    QFile source(file);
+    CHECK(source.open(QIODevice::WriteOnly));
+    source.write("(var radius 1 0.1 4)\n");
+    source.close();
+    CHECK(session.open(file));
+    session.show();
+    app.processEvents();
+    auto* editor = session.findChild<QPlainTextEdit*>("sceneEditor");
+    auto* run = session.findChild<QPushButton*>("preview");
+    auto* split = session.findChild<QSplitter*>();
+    CHECK(split && split->count() == 2 && run && editor && viewer->isVisible());
+    CHECK(!editor->document()->isModified());
+    auto* original = viewer.data();
+    editor->moveCursor(QTextCursor::End);
+    editor->insertPlainText("(unfinished");
+    run->click();
+    CHECK(viewer == original && editor->document()->isModified());
+    CHECK(session.findChild<QLabel*>("diagnostics")->isVisible());
+    editor->undo();
+    editor->selectAll();
+    editor->insertPlainText("(var radius 2 0.1 4)\n");
+    run->click();
+    CHECK(radius == 2 && viewer != original);
+    CHECK(editor->document()->isModified());
+    CHECK(source.open(QIODevice::ReadOnly));
+    CHECK(source.readAll().contains("radius 1"));
+    source.close();
+    CHECK(session.save() && !editor->document()->isModified());
+    CHECK(source.open(QIODevice::ReadOnly));
+    CHECK(source.readAll().contains("radius 2"));
+    source.close();
+    editor->insertPlainText("; draft");
+    QTimer::singleShot(0, [] {
+        if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            dialog->button(QMessageBox::Cancel)->click();
+    });
+    CHECK(!session.open("scenes/lens-study.scene"));
+    CHECK(session.path == file && editor->toPlainText().contains("draft"));
+    editor->undo();
+    CHECK(session.open("scenes/lens-study.scene"));
+    CHECK(session.findChild<QPlainTextEdit*>("sceneEditor") == editor);
+    CHECK(session.findChild<QSplitter*>() == split);
+    CHECK(editor->toPlainText().contains("material lens"));
+    SceneSession direct(false, false, true);
+    direct.createWindow = [](auto) { return std::make_unique<QObject>(); };
+    CHECK(direct.open(file) && !direct.findChild<QPlainTextEdit*>());
     return 0;
 }

@@ -492,6 +492,7 @@ public:
 
 signals:
     void firstFrame();
+    void closeRequested();
 
 public slots:
     void checkScreenshotReady();

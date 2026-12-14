@@ -102,6 +102,8 @@ endfunction()
 add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/main.cpp
     src/apps/ray/scene_session.cpp
+    src/apps/ray/scene_editor.cpp
+    src/apps/ray/workspace.cpp
     src/apps/ray/ray_renderer.cpp
     src/parametric/gi/gi_gaussian.cpp
 )
@@ -176,7 +178,8 @@ if(BUILD_TESTING AND RAY_DISPENSER)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp)
+    add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
+        src/apps/ray/scene_editor.cpp src/apps/ray/workspace.cpp)
     target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets)
     if(RAY_DISPENSER)
         target_compile_definitions(scene_runtime_test PRIVATE RAY_DISPENSER)

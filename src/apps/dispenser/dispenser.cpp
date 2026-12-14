@@ -1,6 +1,7 @@
 #include "scene_json.h"
 #include "../ray/scene_session.h"
 #include <QWebEnginePage>
+#include <QVBoxLayout>
 #include <QBuffer>
 #include <QApplication>
 #include <QFile>
@@ -57,11 +58,14 @@ class DispenserAssets final : public QWebEngineUrlSchemeHandler {
 };
 
 // Keep the profile alive until the page and view have been destroyed.
-struct DispenserWindow : QObject {
+struct DispenserWindow : QWidget {
     DispenserAssets assets;
     QWebEngineProfile profile;
     QWebEngineView view;
     explicit DispenserWindow(const parametric::PhysicsScene& scene) : assets(scene), view(&profile) {
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(&view);
         profile.installUrlSchemeHandler("ray", &assets);
     }
 };
@@ -71,8 +75,8 @@ SceneSession::Window createDispenser(SceneSession& session, const parametric::Ph
     auto& view = owner->view;
     const auto title =
         session.path.isEmpty() ? QString("Gumball Dispenser") : QFileInfo(session.path).fileName();
-    view.setWindowTitle("Ray's Bouncy Castle — " + title);
-    view.resize(1100, 980);
+    owner->setWindowTitle("Ray's Bouncy Castle — " + title);
+    owner->resize(1100, 980);
     QObject::connect(&view, &QWebEngineView::titleChanged, &view, [&session](const QString& title) {
         if (title == "Ray ready")
             session.ready();
@@ -87,6 +91,5 @@ SceneSession::Window createDispenser(SceneSession& session, const parametric::Ph
         return true;
     };
     view.load(QUrl("ray://dispenser/index.html"));
-    view.show();
     return owner;
 }

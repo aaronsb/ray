@@ -80,6 +80,7 @@ int main(int argc, char* argv[]) {
                                      "duration", "5");
     parser.addOption(modeOption);
     parser.addOption(secondsOption);
+    parser.addOption({"view", "Open just the scene viewer without an editor."});
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
@@ -119,10 +120,7 @@ int main(int argc, char* argv[]) {
         }
         path = dir.absoluteFilePath(files.first());
     }
-#ifndef RAY_DISPENSER
-    if (argc == 1)
-        parser.showHelp(0);
-#endif
+
     printf("=== Ray's Bouncy Castle ===\n");
     printf("Ctrl+O open, F4 collection, F5 reload, F6/F7 previous/next, F8 inspector\n");
     printf("F1 Auto, F2 Immediate, F3 Quality, S screenshot, Esc quit\n");
@@ -135,13 +133,24 @@ int main(int argc, char* argv[]) {
         printf("Vulkan validation layers enabled\n");
     }
 
-    SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"));
+    const bool direct = parser.isSet("view") || parser.isSet(screenshotOption);
+    SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
+#ifdef RAY_DISPENSER
+    if ((parser.isSet(dispenserOption) || !parser.isSet(modeOption)) && !parser.isSet(screenshotOption))
+        session.untitledSource = "; Ctrl+Enter previews this scene. Ctrl+S saves it.\n"
+                                 "(physics (gravity 0 -9.81 0))\n"
+                                 "(projector (x -0.65) (pattern solid))\n\n"
+                                 "(body marble (shape sphere) (material glass))\n"
+                                 "(emitter chute (bodies marble) (count 4) (interval 0.6))\n"
+                                 "(on (key space) (emit chute))\n";
+#endif
     session.createWindow = [&](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
 #ifdef RAY_DISPENSER
-        if (scene->physics.active() ||
-            (session.path.isEmpty() && (parser.isSet(dispenserOption) ||
-                                        (!parser.isSet(modeOption) && !parser.isSet(screenshotOption))))) {
-            return createDispenser(session, scene->physics);
+        if (scene->physics.active()) {
+            auto sandbox = createDispenser(session, scene->physics);
+            if (direct)
+                static_cast<QWidget*>(sandbox.get())->show();
+            return sandbox;
         }
 #endif
         if (!inst.isValid() && !inst.create()) {
@@ -190,10 +199,17 @@ int main(int argc, char* argv[]) {
             QTimer::singleShot(100, &window, &RayWindow::checkScreenshotReady);
         }
 
-        session.dispatch = [&window](const QJsonArray& args) {
+        session.dispatch = [&window, &policy](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
+            if (args[0] == "mode") {
+                policy.mode = args[1] == "auto"        ? RenderMode::Auto
+                              : args[1] == "immediate" ? RenderMode::Immediate
+                                                       : RenderMode::Quality;
+                renderer->setRenderMode(policy.mode);
+                return true;
+            }
             if (args[0] == "move")
                 return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
                                           args[4].toDouble());
@@ -208,10 +224,19 @@ int main(int argc, char* argv[]) {
             return false;
         };
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
-        window.show();
-        return owner;
+        if (direct) {
+            window.show();
+            return owner;
+        }
+        QObject::connect(&window, &QWindow::windowTitleChanged, &session, &SceneSession::reportFrame);
+        QObject::connect(&window, &RayWindow::closeRequested, &session, &QWidget::close);
+        auto* container = QWidget::createWindowContainer(owner.release());
+        container->setFocusPolicy(Qt::StrongFocus);
+        return SceneSession::Window(container);
     };
     if (!session.open(path))
         return 2;
+    if (!direct)
+        session.show();
     return app.exec();
 }

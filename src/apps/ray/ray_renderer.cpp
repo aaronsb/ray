@@ -3150,7 +3150,8 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 
 void RayWindow::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape) {
-        close();
+        if (parent()) emit closeRequested();
+        else close();
     } else if (event->key() == Qt::Key_F1 && m_renderer) {
         m_renderer->setRenderMode(RenderMode::Auto);
     } else if (event->key() == Qt::Key_F2 && m_renderer) {

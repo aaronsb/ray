@@ -1,4 +1,7 @@
 #include "scene_session.h"
+#include "scene_editor.h"
+#include <QDockWidget>
+#include <QStatusBar>
 #include <QApplication>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -8,6 +11,7 @@
 #include <QKeyEvent>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -18,7 +22,9 @@
 
 using namespace parametric;
 
-SceneSession::SceneSession(bool inspect, bool listen) : inspect(inspect) {
+SceneSession::SceneSession(bool inspect, bool listen, bool direct) : direct(direct), inspect(inspect) {
+    if (!direct)
+        buildWorkspace();
     qApp->installEventFilter(this);
 #ifdef Q_OS_UNIX
     if (listen) {
@@ -43,33 +49,95 @@ void SceneSession::ready() {
         QTimer::singleShot(0, this, [this] { drainInput(); });
 }
 
-bool SceneSession::open(QString file, const Values& overrides) {
+bool SceneSession::open(QString file) {
+    if (!confirmDiscard())
+        return false;
+    QString text = untitledSource;
+    if (!file.isEmpty()) {
+        QFile source(file);
+        if (!source.open(QIODevice::ReadOnly))
+            return error(source.errorString());
+        text = QString::fromUtf8(source.readAll());
+    }
+    if (!render(file, text, {})) {
+        // Keep the source editable when a broken file is opened at startup.
+        if (!editor || window)
+            return false;
+        path = file;
+        const auto message = diagnostics->text();
+        editor->setPlainText(text);
+        updateTitle();
+        diagnostics->setText(message);
+        diagnostics->show();
+        statusBar()->showMessage(tr("Fix the scene and press Ctrl+Enter to preview"));
+        return true;
+    }
+    if (editor) {
+        editor->setPlainText(text);
+        editor->document()->setModified(false);
+        updateTitle();
+        statusBar()->showMessage(path.isEmpty() ? tr("New scene") : path, 4000);
+    }
+    return true;
+}
+
+bool SceneSession::preview(const Values& overrides) {
+    return render(path, editor ? editor->toPlainText() : renderedSource, overrides);
+}
+
+bool SceneSession::render(const QString& file, const QString& source, const Values& overrides) {
     auto scene = std::make_unique<Scene>();
     scene->overrides = overrides;
-    if (!file.isEmpty() && !SceneLoader::loadFile(file.toStdString(), *scene)) {
-        qWarning() << "Cannot load scene" << file;
-        return false;
-    }
+    const auto base = file.isEmpty() ? QDir::currentPath() : QFileInfo(file).absolutePath();
+    std::string reason;
+    if (!SceneLoader::loadString(source.toStdString(), *scene, (base + "/").toStdString(), &reason))
+        return error(tr("Scene error — %1").arg(QString::fromStdString(reason)));
 #ifndef RAY_DISPENSER
-    if (scene->physics.active()) {
-        qWarning("Physics scenes require RAY_DISPENSER=ON");
-        return false;
-    }
+    if (scene->physics.active())
+        return error(tr("Physics scenes require RAY_DISPENSER=ON"));
 #endif
+    auto oldPath = path;
+    auto oldHandler = std::move(dispatch);
+    const bool wasReady = accepting;
     accepting = false;
     if (input)
         input->setEnabled(false);
     path = file;
-    values.clear();
+    // Keep the old viewer alive until its replacement has been constructed.
+    Values nextValues;
     for (const auto& [name, v] : scene->variables)
-        values[name] = v.value;
-    if (inspect)
-        showInspector(*scene);
-    dispatch = {};
+        nextValues[name] = v.value;
+    auto info = inspect ? std::make_unique<Scene>() : nullptr;
+    if (info) {
+        info->definitions = std::move(scene->definitions);
+        info->variables = scene->variables;
+        info->physics = scene->physics;
+    }
+    const bool physics = scene->physics.active();
     auto next = createWindow(std::move(scene));
-    if (!next)
-        return false;
+    if (!next) {
+        path = oldPath;
+        dispatch = std::move(oldHandler);
+        if (wasReady)
+            ready();
+        return error(tr("Could not initialize the renderer"));
+    }
+    values = std::move(nextValues);
+    renderedSource = source;
+    if (info)
+        showInspector(*info);
     window = std::move(next);
+    if (!direct) {
+        auto* widget = qobject_cast<QWidget*>(window.get());
+        Q_ASSERT(widget);
+        physicsMenu->menuAction()->setVisible(physics);
+        renderMenu->menuAction()->setVisible(!physics);
+        viewer->addWidget(widget);
+        widget->show();
+        diagnostics->hide();
+        frameInfo->clear();
+        statusBar()->showMessage(tr("Preview updated"), 2500);
+    }
     return true;
 }
 
@@ -118,7 +186,8 @@ bool SceneSession::eventFilter(QObject*, QEvent* event) {
         const int step = key->key() == Qt::Key_F6 ? -1 : 1;
         QTimer::singleShot(0, this, [this, step] { browse(step); });
     } else if (key->key() == Qt::Key_F8 && panel)
-        panel->setVisible(!panel->isVisible());
+        (inspectorDock ? static_cast<QWidget*>(inspectorDock) : panel.get())
+            ->setVisible(inspectorDock ? !inspectorDock->isVisible() : !panel->isVisible());
     else
         return false;
     return true;
@@ -134,11 +203,14 @@ bool SceneSession::command(const QJsonArray& args) {
         if (!next.count(name))
             return false;
         next[name] = args[2].toDouble();
-        return open(path, next);
+        return preview(next);
     }
     if (op == "reload" && args.size() == 1)
         return open(path);
-    if (op == "call" || op == "spawn" || op == "emit") {
+    if (op == "mode") {
+        if (args.size() != 2 || (args[1] != "auto" && args[1] != "immediate" && args[1] != "quality"))
+            return false;
+    } else if (op == "call" || op == "spawn" || op == "emit") {
         if (args.size() != 2 || !args[1].isString())
             return false;
     } else if (op == "clear" || op == "pause" || op == "restart") {
@@ -202,7 +274,7 @@ static void describe(QTreeWidgetItem* parent, const SExp& form) {
 }
 
 void SceneSession::showInspector(const Scene& scene) {
-    panel = std::make_unique<QWidget>(nullptr, Qt::Tool);
+    panel = std::make_unique<QWidget>(nullptr, direct ? Qt::Tool : Qt::Widget);
     panel->setAttribute(Qt::WA_QuitOnClose, false);
     panel->setWindowTitle("Scene inspector — " + QFileInfo(path).fileName());
     auto* layout = new QVBoxLayout(panel.get());
@@ -256,11 +328,14 @@ void SceneSession::showInspector(const Scene& scene) {
             Values next;
             for (const auto& [name, field] : editors)
                 next[name] = field->value();
-            QTimer::singleShot(0, this, [this, next] { open(path, next); });
+            QTimer::singleShot(0, this, [this, next] { preview(next); });
         });
     }
     layout->addWidget(new QLabel("F5  Reload     F6  Previous     F7  Next"));
     panel->resize(410, 620);
-    panel->setEnabled(false);
-    panel->show();
+    panel->setEnabled(accepting);
+    if (inspectorDock)
+        inspectorDock->setWidget(panel.get());
+    else
+        panel->show();
 }

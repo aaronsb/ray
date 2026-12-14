@@ -8,20 +8,32 @@ Run these commands from the repository root.
 ./build/ray --scene scenes/lens-study.scene --mode auto --seconds 8 --inspect
 ```
 
+The default app window keeps the scene viewer and editor side by side.
+Use `--view` to open a standalone viewer. `--inspect` adds a dock to the
+workspace or a floating panel to a standalone viewer.
+
 A collection is a directory of `.scene` files. The picker lists files in name
 order. Opening a file also makes its directory the current collection.
 
 | Key | Action |
 | --- | --- |
-| Ctrl+O | Open a file |
+| Ctrl+N / Ctrl+O | New scene / open a file |
+| Ctrl+Enter | Preview unsaved source, keeping the previous render on a parse error |
+| Ctrl+S / Ctrl+Shift+S | Save / save as |
+| Ctrl+F | Search the source |
+| Ctrl+E | Show or hide the editor |
+| F11 | Toggle full screen |
 | F4 | Choose from the current collection |
 | F5 | Reload from disk, including dependencies |
 | F6 / F7 | Previous / next file, wrapping at either end |
 | F8 | Show or hide the panel when started with `--inspect` |
 
-The application stays open. Loading a scene creates a fresh rendering window,
-camera, simulation and accumulation history. A parse error leaves the current
-scene active. Diagnostics appear in the terminal.
+The workspace stays open when changing scenes. A successful preview
+replaces the viewer and resets the camera, simulation and accumulation
+history. Diagnostics appear in the editor. Saving writes the source to disk
+without restarting the simulation. Includes resolve relative to the current
+file, or the working directory for an untitled scene. The editor prompts
+before closing, reloading or changing files with unsaved edits.
 
 ## Variables and includes
 
@@ -105,6 +117,7 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/dragon.scene",
 | `["set","radius",1.2]` | Validate a declared numeric variable and rebuild the scene |
 | `["reload"]` | Reload disk defaults |
 | `["move",0,0,1,0]` | Move a Vulkan mesh instance or a spawned physics body by zero-based index, then X, Y, Z |
+| `["mode","quality"]` | Set Vulkan mode to auto, immediate or quality |
 | `["target",0,1,0]` | Change the Vulkan camera target |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |

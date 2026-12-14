@@ -21,18 +21,31 @@ mkdir -p build && cd build
 cmake ..
 cmake --build .
 
-# Interactive physics sandbox
+# Interactive editor and physics sandbox
 ./ray
 
 # Native Vulkan renderer with RGB caustics
 ./ray --scene ../scenes/dragon.scene --dispersion 0.008
 
-# Run with demo scene
-./ray --scene ../scenes/demo.scene
+# Viewer only
+./ray --view --scene ../scenes/demo.scene
 
 # Take screenshot after 100 frames
 ./ray --scene ../scenes/teapot.scene --screenshot teapot.png --frames 100
 ```
+
+## Editor workspace
+
+Ray opens a persistent Qt workspace with the viewer on the left and the
+scene source on the right. Drag the divider to resize. Use **Ctrl+Enter**
+to preview unsaved changes, **Ctrl+S** to save and **Ctrl+E** to hide or
+show the editor. Invalid edits leave the previous preview running.
+**File → New scene** creates an untitled scene. **Edit → Find** searches the source.
+The **Render** menu selects Vulkan quality modes. Physics scenes have a
+**Simulation** menu for pause, restart and clear.
+
+For a standalone viewer, run `./build/ray --view --scene scenes/demo.scene`.
+Screenshot runs also bypass the workspace.
 
 ## Browse and inspect scenes
 
@@ -127,6 +140,7 @@ cmake --build .
 ./ray [OPTIONS]
 
 Options:
+  --view                  Open just the viewer
   --dispenser             Open the physics sandbox
   --dispersion <offset>   Vulkan photon IOR offset from 0 to 0.1 (default 0)
   -s, --scene <file>       Load scene file (.scene format)
