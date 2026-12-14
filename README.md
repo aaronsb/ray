@@ -1,4 +1,4 @@
-# Ray's Bouncy Castle 2
+# Ray's Bouncy Castle
 
 A GPU-accelerated path tracer using Vulkan compute shaders with support for CSG primitives, Bezier patches (Utah teapot), and physically-based materials. Scenes are defined using a clean S-expression format.
 
@@ -22,17 +22,41 @@ cmake ..
 cmake --build .
 
 # Interactive physics sandbox
-./ray2
+./ray
 
 # Native Vulkan renderer with RGB caustics
-./ray2 --scene ../scenes/dragon.scene --dispersion 0.008
+./ray --scene ../scenes/dragon.scene --dispersion 0.008
 
 # Run with demo scene
-./ray2 --scene ../scenes/demo.scene
+./ray --scene ../scenes/demo.scene
 
 # Take screenshot after 100 frames
-./ray2 --scene ../scenes/teapot.scene --screenshot teapot.png --frames 100
+./ray --scene ../scenes/teapot.scene --screenshot teapot.png --frames 100
 ```
+
+## Browse and inspect scenes
+
+Run `./build/ray --collection scenes --inspect` from the repository root.
+**Ctrl+O** opens a file, **F4** lists scenes, **F5** reloads, **F6/F7**
+step between files, and **F8** toggles the inspector. Try
+[gumballs.scene](scenes/gumballs.scene) and press Space to drop a batch.
+See [scene controls](docs/scene-controls.md) for variables, actions, physics,
+and the optional stdin command interface.
+
+## Vulkan convergence
+
+| Key | CLI | Behavior |
+| --- | --- | --- |
+| F1 | `--mode auto` | Default. Switch to Immediate during motion and return to Quality after 250 ms of stillness. |
+| F2 | `--mode immediate` | Three ray bounces, simplified specular shading and adaptive 50–100% linear resolution. Stop after 16 stationary frames. |
+| F3 | `--mode quality` | Full resolution and progressive sampling for five seconds after each edit. |
+
+Set `--seconds 10` for longer refinement or `--seconds 0` to continue
+indefinitely. A screenshot's `--frames` takes precedence. Mode and resolution
+changes discard incompatible color history. The photon map remains reusable
+when only the camera changes. Immediate uses the existing compute renderer
+with cheaper shading and linear upscaling. The GPU timing thresholds aim
+for interactive motion and do not guarantee a particular frame rate.
 
 ## Two rendering modes
 
@@ -45,7 +69,7 @@ The physics simulation uses [Rapier 0.12.0](src/apps/dispenser/vendor/LICENSE).
 The build generates triangle data from the [teapot and dragon assets](scenes/assets/README.md).
 The dragon is for research and non-commercial use with attribution to XYZ RGB Inc.
 
-**Vulkan** runs with `--scene`. Press **D** to toggle RGB caustics and **C**
+**Vulkan** runs when the scene uses native geometry or lights. Press **D** to toggle RGB caustics and **C**
 to switch between adaptive and fixed photon grids. Dispersion varies the
 refractive index of red and blue photons around each material's IOR. It
 affects the light pass only. The camera can reuse the photon map after
@@ -58,7 +82,7 @@ Physics and the 13-band light pass are available in the dispenser.
 - **CMake** 3.20 or higher
 - **Qt6** (Core, Gui, Widgets)
 - Dispenser builds also need Qt 6.6+ WebEngineWidgets, Python 3 and NumPy.
-  Use `-DRAY2_DISPENSER=OFF` for a Vulkan-only build.
+  Use `-DRAY_DISPENSER=OFF` for a Vulkan-only build.
 - Dispenser runtime needs WebGL 2 and EXT_color_buffer_float.
 - **Vulkan SDK** 1.2 or higher
 - **glslc** shader compiler (included with Vulkan SDK)
@@ -100,7 +124,7 @@ cmake --build .
 ### Command Line Options
 
 ```bash
-./ray2 [OPTIONS]
+./ray [OPTIONS]
 
 Options:
   --dispenser             Open the physics sandbox
@@ -118,16 +142,16 @@ Options:
 
 ```bash
 # Load and display a scene
-./ray2 --scene ../scenes/demo.scene
+./ray --scene ../scenes/demo.scene
 
 # Render scene to image (headless mode)
-./ray2 --scene ../scenes/demo.scene --screenshot output.png --frames 200
+./ray --scene ../scenes/demo.scene --screenshot output.png --frames 200
 
 # Debug mode with validation layers
-./ray2 --scene ../scenes/demo.scene --debug
+./ray --scene ../scenes/demo.scene --debug
 
 # Interactive mode with screenshot option
-./ray2 --scene ../scenes/demo.scene --screenshot output.png --no-exit
+./ray --scene ../scenes/demo.scene --screenshot output.png --no-exit
 ```
 
 ### Interactive Controls

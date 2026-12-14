@@ -3,10 +3,12 @@
 // Ray - Bezier Patch Ray Tracer
 // Direct ray tracing of parametric surfaces (no tessellation)
 
+#include "frame_policy.h"
 #include <QVulkanWindow>
 #include <QElapsedTimer>
 #include <QString>
 #include <vector>
+#include <memory>
 #include "../../parametric/bezier/patch_group.h"
 #include "../../parametric/mesh/tessellate.h"
 #include "../../parametric/mesh/tri_bvh.h"
@@ -133,7 +135,7 @@ struct RayCamera {
 class RayRenderer : public QVulkanWindowRenderer {
 public:
     explicit RayRenderer(QVulkanWindow* window,
-                         const QString& scenePath = QString());
+                         const QString& scenePath, std::unique_ptr<parametric::SceneData> scene);
 
     void initResources() override;
     void initSwapChainResources() override;
@@ -144,11 +146,24 @@ public:
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
+    void setRenderMode(RenderMode mode) {
+        m_policy.mode = mode;
+        m_frameIndex = 0;
+        m_resetHistory = true;
+        m_window->requestUpdate();
+    }
+    void configureFrames(FramePolicy policy, bool screenshot) {
+        m_policy = policy;
+        m_capturePending = screenshot;
+    }
+    void finishCapture() { m_capturePending = false; }
     void markCameraMotion() {
+        m_policy.motion(m_frameTimer.elapsed());
         m_frameIndex = 0;
         m_window->requestUpdate();
     }
     void setQualityLevel(uint32_t level) {
+        m_resetHistory = true;
         m_qualityLevel = level;
         m_frameIndex = 0;  // Reset accumulation
         m_window->requestUpdate();
@@ -156,6 +171,7 @@ public:
     uint32_t qualityLevel() const { return m_qualityLevel; }
 
     void setDispersion(float value) {
+        m_resetHistory = true;
         m_dispersion = value;
         m_causticsNeedUpdate = true;
         m_frameIndex = 0;
@@ -166,6 +182,7 @@ public:
 
     // In-engine object editing (mesh instances)
     void selectNextMeshInstance();
+    bool moveMesh(int index, float x, float y, float z);
     void rotateSelectedMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setAutoOrbit(bool on) { m_autoOrbit = on; m_window->requestUpdate(); }
@@ -193,6 +210,7 @@ public:
 private:
     QVulkanWindow* m_window;
     QVulkanDeviceFunctions* m_devFuncs = nullptr;
+    std::unique_ptr<parametric::SceneData> m_scene;
     QString m_scenePath;  // Scene file path (empty = use default)
 
     // Patch data
@@ -395,6 +413,10 @@ private:
     PFN_vkGetAccelerationStructureDeviceAddressKHR m_vkGetAccelerationStructureDeviceAddressKHR = nullptr;
 
     // Frame tracking
+    FramePolicy m_policy;
+    QSize m_traceSize;
+    bool m_resetHistory = true;
+    bool m_capturePending = false;
     uint32_t m_frameIndex = 0;
     uint32_t m_qualityLevel = 2;  // 0=Draft, 1=Preview, 2=Final (default)
     bool m_needsImageTransition = true;
@@ -409,7 +431,8 @@ private:
     void createPatchBuffers();
     void createMeshBuffers();
     uint32_t appendLocalMesh(const parametric::Mesh& mesh);  // Returns mesh id (index into m_meshRanges)
-    void uploadMeshInstances();
+    void uploadMeshInstances(VkCommandBuffer cmd);
+    bool m_meshDirty = true;
     void createCSGBuffers();
     void createMaterialBuffer();
     void createLightBuffer();
@@ -456,12 +479,19 @@ public:
     }
 
     // Scene file path (empty = use default scenes/demo.scene)
-    void setScenePath(const QString& path) { m_scenePath = path; }
+    void setScene(const QString& path, std::unique_ptr<parametric::SceneData> scene) {
+        m_scenePath = path;
+        m_scene = std::move(scene);
+    }
+    void setFramePolicy(FramePolicy policy) { m_policy = policy; }
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
+
+signals:
+    void firstFrame();
 
 public slots:
     void checkScreenshotReady();
@@ -479,6 +509,7 @@ private:
     bool m_leftMousePressed = false;
     bool m_rightMousePressed = false;
 
+    FramePolicy m_policy;
     bool m_spinOnStart = false;
     bool m_orbitOnStart = false;
     float m_initialDispersion = 0;
@@ -490,5 +521,6 @@ private:
     bool m_screenshotExitAfter = false;
 
     // Scene file
+    std::unique_ptr<parametric::SceneData> m_scene;
     QString m_scenePath;
 };

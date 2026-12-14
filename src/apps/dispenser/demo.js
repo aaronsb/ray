@@ -448,7 +448,9 @@ const [models,meshBytes]=await Promise.all([
   asset('meshes.bin').then(r=>r.arrayBuffer()),
   R.init()
 ]);
-const world=new R.World({x:0,y:-9.81,z:0});
+const scene=globalThis.location?.protocol==='ray:' ? await (await asset('scene.json')).json() : null;
+const vector=([x,y,z])=>({x,y,z});
+const world=new R.World(vector(scene?.gravity??[0,-9.81,0]));
 world.timestep=1/120;
 for(let axis=0;axis<3;axis++) for(const sign of signs){
   const pos=[0,0,0],size=[2,2,2];
@@ -471,17 +473,21 @@ let automatic=false, dirty=true, elapsed=0, delay=0;
 function selection(){
   return {name:shape.value,finish:$('#material').selectedIndex,metalPercent:+$('#mix').value};
 }
-function dispense({name:requested,finish,metalPercent}=selection()){
-  const x=+$('#chute').value, y=1.57, z=-.12;
+function dispense({name:requested,finish,metalPercent,recipe,source}=selection()){
+  const [x,y,z]=source?.at??[+$('#chute').value,1.57,-.12];
   if(items.length>=limit || items.some(({body})=>{
     const p=body.translation();
     return Math.hypot(p.x-x,p.y-y,p.z-z)<.82;
   })) return false;
   const name=names.includes(requested)?requested:names[items.length%names.length];
   const faces=cuts[name], primitive=primitives[name];
-  const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x,y,z)
-    .setAngvel({x:Math.random()*4-2,y:1.4,z:Math.random()*4-2})
-    .setLinearDamping(.25).setAngularDamping(.65).setCcdEnabled(true));
+  const desc=source?.fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic();
+  if(!source?.fixed){
+    desc.setAngvel(source?vector(source.spin):{x:Math.random()*4-2,y:1.4,z:Math.random()*4-2})
+        .setLinearDamping(.25).setAngularDamping(.65).setCcdEnabled(true);
+    if(source) desc.setLinvel(...source.velocity);
+  }
+  const body=world.createRigidBody(desc.setTranslation(x,y,z));
   const model=models[name];
   const convex=points=>R.ColliderDesc.convexHull(new Float32Array(points));
   let hulls;
@@ -490,7 +496,7 @@ function dispense({name:requested,finish,metalPercent}=selection()){
     const {h,r,collider}=primitive;
     hulls=[h?collider(h,r):collider(r)];
   }else hulls=[convex(faces.points.flat().map(n=>scale*n))];
-  for(const hull of hulls) world.createCollider(hull.setRestitution(.27).setFriction(.72),body);
+  for(const hull of hulls) world.createCollider(hull.setRestitution(recipe?.restitution??.27).setFriction(recipe?.friction??.72),body);
   // Only advance the cycle when a mixed drop actually leaves the chute.
   if(finish===4){
     metalCredit+=metalPercent;
@@ -529,6 +535,7 @@ function stepPhysics(){
   let quiet=true;
   for(const item of items){
     const {body}=item;
+    if(body.isFixed()) continue;
     if(body.isSleeping() && !item.contactTime) continue;
     const linear=speed(body.linvel()), angular=speed(body.angvel());
     const slow=!body.isSleeping() && linear<1.2 && angular<7 && touching(body);
@@ -548,6 +555,7 @@ function stepPhysics(){
   pileQuiet=quiet?pileQuiet+dt:0;
   if(pileQuiet>=.65){
     for(const item of items){
+      if(item.body.isFixed()) continue;
       item.body.sleep();
       item.body.setLinearDamping(.25);
       item.body.setAngularDamping(.65);
@@ -656,11 +664,44 @@ function setAuto(on){
   automatic=on;
   $('#auto').textContent=on?'Stop auto':'Auto drop';
 }
+// Each invocation gets an independent clock. A blocked chute retains its
+// current drop while other emitters and the physics world keep advancing.
+let clock=0;
+const jobs=[], timers=[];
+function spawnRecipe(id,source){
+  const recipe=scene.bodies[id];
+  const name=names.find(n=>n.toLowerCase().replaceAll(' ','-')===recipe.shape)??'Mixed';
+  const finish=['glass','steel','gold','copper','mixed'].indexOf(recipe.material);
+  return dispense({name,finish,recipe,source,metalPercent:+$('#mix').value});
+}
+function execute(steps){
+  for(const [op,id] of steps){
+    if(op==='clear') clearScene();
+    if(op==='call') execute(scene.actions[id]);
+    if(op==='emit' && jobs.length<limit){
+      const source=scene.emitters[id];
+      jobs.push({source,next:clock+source.start,index:0});
+    }
+  }
+}
+function stepEvents(){
+  while(timers.length && timers[0].seconds<=clock) execute(timers.shift().commands);
+  for(let i=0;i<jobs.length;){
+    const job=jobs[i], s=job.source;
+    if(clock>=job.next && spawnRecipe(s.bodies[job.index%s.bodies.length],s)){
+      job.index++;
+      job.next=clock+s.interval;
+    }
+    if(job.index===s.count || items.length>=limit) jobs.splice(i,1);
+    else i++;
+  }
+  clock+=world.timestep;
+}
 function clearScene(){
   setAuto(false);
   pause(false);
   for(const {body} of items) world.removeRigidBody(body);
-  items.length=queue.length=delay=0;
+  items.length=queue.length=jobs.length=timers.length=delay=0;
   metalCredit=0;
   nextMetal=1;
   pileQuiet=0;
@@ -688,6 +729,51 @@ $('#reset').onclick=()=>{
   $('#material').selectedIndex=0;
   $('#pattern').selectedIndex=1;
   yaw=0; height=.75; distance=6.55;
+  applyDefaults();
+};
+function applyDefaults(){
+  if(!scene) return;
+  lamp.value=scene.lightX;
+  ior.value=scene.ior;
+  $('#spread').value=scene.spread;
+  $('#rainbow').checked=scene.bands===13;
+  $('#close').checked=scene.view==='close';
+  $('#pattern').selectedIndex=['grid','solid','stripes'].indexOf(scene.pattern);
+}
+function startScene(){
+  clearScene();
+  clock=0;
+  applyDefaults();
+  for(const hook of scene.hooks) if(hook.event==='start') execute(hook.commands);
+  timers.push(...scene.hooks.filter(h=>h.event==='after').sort((a,b)=>a.seconds-b.seconds));
+}
+if(scene){
+  startScene();
+  document.onkeydown=event=>{
+    if(event.repeat || event.ctrlKey || event.metaKey || event.altKey ||
+       event.target.matches('input,select,button')) return;
+    const key=event.key===' '?'space':event.key.toLowerCase();
+    for(const hook of scene.hooks) if(hook.event==='key' && hook.key===key){
+      event.preventDefault();
+      execute(hook.commands);
+    }
+  };
+}
+globalThis.rayCommand=([op,id,...args])=>{
+  if(op==='move'){
+    const item=items[id];
+    if(!item || args.length!==3 || args.some(v=>!Number.isFinite(v) || Math.abs(v)>1.6)) return false;
+    item.body.setTranslation(vector(args),true);
+    item.contactTime=item.quietTime=pileQuiet=0;
+    dirty=true;
+  }else if(op==='spawn'){
+    if(!Object.hasOwn(scene.bodies,id) || !spawnRecipe(id)) return false;
+  }else if(op==='restart') startScene();
+  else if(op==='pause') pause(!paused);
+  else if(op==='clear' || (op==='call' && Object.hasOwn(scene.actions,id)) ||
+          (op==='emit' && Object.hasOwn(scene.emitters,id))) execute([[op,id]]);
+  else return false;
+  return true;
 };
 function showMix(){
   $('#mixControl').hidden=$('#material').selectedIndex!==4;
@@ -706,12 +792,13 @@ function tick(time){
   while(elapsed>=world.timestep){
     elapsed-=world.timestep;
     delay-=world.timestep;
+    stepEvents();
     if((queue.length || automatic) && delay<=0 && dispense(queue[0])){
       if(queue.length) queue.shift();
       delay=.48;
       if(items.length===limit) setAuto(false);
     }
-    if(items.some(({body})=>!body.isSleeping())){
+    if(items.some(({body})=>!body.isFixed() && !body.isSleeping())){
       stepPhysics();
       dirty=true;
     }
@@ -727,6 +814,7 @@ function tick(time){
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
+if(scene) document.title="Ray ready";
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
 canvas.onpointermove=e=>{

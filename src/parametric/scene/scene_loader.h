@@ -4,6 +4,7 @@
 // Uses the same public API you'd use programmatically
 
 #include "sexp.h"
+#include "physics_scene.h"
 #include "../csg/csg.h"
 #include "../materials/material.h"
 #include "../bezier/patch_group.h"
@@ -52,7 +53,13 @@ struct BackgroundSettings {
 };
 
 // Complete scene data
+struct SceneVariable {
+    double value, minimum, maximum;
+};
 struct SceneData {
+    std::map<std::string, SceneVariable> variables;
+    std::map<std::string, double> overrides;
+    std::vector<SExp> definitions;
     CSGScene csg;
     MaterialLibrary materials;
     LightList lights;
@@ -62,6 +69,7 @@ struct SceneData {
     std::vector<PatchInstance> patchInstances;
     std::map<std::string, Mesh> objMeshes;   // (obj-mesh name "file.obj")
     RenderSettings render;
+    PhysicsScene physics;
 
     BezierInstance toGPUInstance(const PatchInstance& inst) const {
         BezierInstance bi;
@@ -156,6 +164,9 @@ public:
             for (const auto& expr : expressions) {
                 loader.processTopLevel(expr);
             }
+            data.physics.validate();
+            for (const auto& [name,value]:data.overrides)
+                if (!data.variables.count(name)) throw std::runtime_error("Unknown variable "+name);
             return true;
         } catch (const std::exception& e) {
             fprintf(stderr, "Scene load error: %s\n", e.what());
@@ -167,17 +178,55 @@ private:
     SceneLoader(SceneData& data, const std::string& basePath)
         : data_(data), basePath_(basePath) {}
 
-    void processTopLevel(const SExp& expr) {
-        if (!expr.isList() || expr.size() == 0) return;
+    bool hasNativeForms_ = false;
 
-        const std::string& cmd = expr.head();
+    void substitute(SExp& value) {
+        if (value.isList()) {
+            for (auto& child:value.asList()) substitute(child);
+        } else if (value.isSymbol() && value.asSymbol().rfind("$",0)==0) {
+            const auto name=value.asSymbol().substr(1);
+            auto it=data_.variables.find(name);
+            if (it==data_.variables.end()) throw std::runtime_error("Undefined variable $"+name);
+            value=SExp(it->second.value);
+        }
+    }
 
+    void processTopLevel(const SExp& source) {
+        if (!source.isList() || source.size()==0) return;
+        const auto& cmd=source.head();
+        if (cmd=="include") {
+            processInclude(source);
+            return;
+        }
+        data_.definitions.push_back(source);
+        if (cmd=="var") {
+            if (source.size()!=5 || !source[1].isSymbol() || !source[2].isNumber() ||
+                !source[3].isNumber() || !source[4].isNumber())
+                throw std::runtime_error("Expected (var name default min max)");
+            auto name=source[1].asSymbol();
+            const double lo=source[3].asNumber(), hi=source[4].asNumber();
+            const double initial=source[2].asNumber();
+            const double value=data_.overrides.count(name)?data_.overrides.at(name):initial;
+            if (name.empty() || name[0]=='$' || !std::isfinite(lo) || !std::isfinite(hi) ||
+                !(lo<=initial && initial<=hi && lo<=value && value<=hi))
+                throw std::runtime_error("Invalid range or value for "+name);
+            if (!data_.variables.emplace(name,SceneVariable{value,lo,hi}).second)
+                throw std::runtime_error("Duplicate variable "+name);
+            return;
+        }
+        SExp expr=source;
+        substitute(expr);
+        if (PhysicsScene::handles(cmd)) {
+            if (hasNativeForms_) throw std::runtime_error("Cannot mix physics and Vulkan scene forms");
+            data_.physics.parse(expr);
+            return;
+        }
+        if (data_.physics.active()) throw std::runtime_error("Unsupported physics scene form "+cmd);
+        hasNativeForms_ = true;
         if (cmd == "material") {
             processMaterial(expr);
         } else if (cmd == "shape") {
             processShape(expr);
-        } else if (cmd == "include") {
-            processInclude(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
         } else if (cmd == "obj-mesh") {

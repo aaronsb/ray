@@ -18,8 +18,8 @@
 #define FEATURE_GPU_CAUSTICS 1
 
 RayRenderer::RayRenderer(QVulkanWindow* window,
-                               const QString& scenePath)
-    : m_window(window), m_scenePath(scenePath)
+                               const QString& scenePath, std::unique_ptr<parametric::SceneData> scene)
+    : m_window(window), m_scene(std::move(scene)), m_scenePath(scenePath)
 {
 }
 
@@ -35,131 +35,121 @@ void RayRenderer::initResources() {
     m_resourcesInitialized = true;
     m_frameTimer.start();
 
-    // Try loading scene from file (empty path = empty scene)
-    bool sceneLoaded = false;
-    if (!m_scenePath.isEmpty() && QFile::exists(m_scenePath)) {
-        parametric::SceneData sceneData;
-        if (parametric::SceneLoader::loadFile(m_scenePath.toStdString(), sceneData)) {
-            printf("Loaded scene from %s\n", qPrintable(m_scenePath));
+    // The front end resolves includes and selects the renderer before Vulkan starts.
+    if (m_scene) {
+        auto& sceneData = *m_scene;
+        printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 
-            // Build instances BEFORE moving materials (buildInstances uses materials.find)
-            m_instances = sceneData.buildInstances();
-            // OBJ instances resolve their material names here too, before the library moves
-            auto objInstances = sceneData.buildObjInstances();
+        // Build instances BEFORE moving materials (buildInstances uses materials.find)
+        m_instances = sceneData.buildInstances();
+        // OBJ instances resolve their material names here too, before the library moves
+        auto objInstances = sceneData.buildObjInstances();
 
-            // Transfer data to renderer members
-            m_csgScene = std::move(sceneData.csg);
-            m_materials = std::move(sceneData.materials);
-            m_lights = std::move(sceneData.lights);
-            m_floor = sceneData.floor;
-            m_background = sceneData.background;
-            m_render = sceneData.render;
-            if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
+        // Transfer data to renderer members
+        m_csgScene = std::move(sceneData.csg);
+        m_materials = std::move(sceneData.materials);
+        m_lights = std::move(sceneData.lights);
+        m_floor = sceneData.floor;
+        m_background = sceneData.background;
+        m_render = sceneData.render;
+        if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
 
-            // Mesh geometry: one local-space BVH per mesh, placed by instance transforms
-            auto toTransform = [](const parametric::BezierInstance& inst) {
-                parametric::Transform t;
-                t.px = inst.posX; t.py = inst.posY; t.pz = inst.posZ;
-                t.scale = inst.scale;
-                t.rotation = parametric::Quat::fromEulerXYZ(inst.rotX, inst.rotY, inst.rotZ);
-                return t;
-            };
+        // Mesh geometry: one local-space BVH per mesh, placed by instance transforms
+        auto toTransform = [](const parametric::BezierInstance& inst) {
+            parametric::Transform t;
+            t.px = inst.posX; t.py = inst.posY; t.pz = inst.posZ;
+            t.scale = inst.scale;
+            t.rotation = parametric::Quat::fromEulerXYZ(inst.rotX, inst.rotY, inst.rotZ);
+            return t;
+        };
 
-            auto patches = sceneData.allPatches();
-            if (!patches.empty()) {
-                m_patchGroup.build(patches);
-                printf("  Patches:    %zu groups, %zu total patches\n",
-                       sceneData.patchGroups.size(), patches.size());
+        auto patches = sceneData.allPatches();
+        if (!patches.empty()) {
+            m_patchGroup.build(patches);
+            printf("  Patches:    %zu groups, %zu total patches\n",
+                   sceneData.patchGroups.size(), patches.size());
 
-                parametric::TessellationStats tessStats;
-                parametric::Mesh mesh =
-                    parametric::tessellatePatches(patches, 16, &tessStats);
-                uint32_t meshId = appendLocalMesh(mesh);
-                std::vector<bool> casts = sceneData.buildInstanceCaustics();
-                for (size_t i = 0; i < m_instances.size(); i++) {
-                    const auto& inst = m_instances[i];
-                    bool c = i < casts.size() ? casts[i] : true;
-                    m_meshInstances.push_back({"patches", toTransform(inst), m_meshRanges[meshId].rootNode, inst.materialId, meshId, c});
-                }
-
-                printf("  Tessellated: %zu verts, %zu tris/instance x %zu instances, "
-                       "max chord deviation %.5f\n",
-                       tessStats.vertexCount, tessStats.triangleCount,
-                       m_instances.size(), tessStats.maxDeviation);
+            parametric::TessellationStats tessStats;
+            parametric::Mesh mesh =
+                parametric::tessellatePatches(patches, 16, &tessStats);
+            uint32_t meshId = appendLocalMesh(mesh);
+            std::vector<bool> casts = sceneData.buildInstanceCaustics();
+            for (size_t i = 0; i < m_instances.size(); i++) {
+                const auto& inst = m_instances[i];
+                bool c = i < casts.size() ? casts[i] : true;
+                m_meshInstances.push_back({"patches", toTransform(inst), m_meshRanges[meshId].rootNode, inst.materialId, meshId, c});
             }
 
-            auto objCasts = sceneData.buildObjInstanceCaustics();
-            for (const auto& [name, gpuInstances] : objInstances) {
-                uint32_t meshId = appendLocalMesh(sceneData.objMeshes.at(name));
-                const auto& casts = objCasts[name];
-                for (size_t i = 0; i < gpuInstances.size(); i++) {
-                    const auto& inst = gpuInstances[i];
-                    bool c = i < casts.size() ? casts[i] : true;
-                    m_meshInstances.push_back({name, toTransform(inst), m_meshRanges[meshId].rootNode, inst.materialId, meshId, c});
-                }
-            }
-
-            m_meshBVHNodeCount = uint32_t(m_meshBVHNodes.size());
-            if (!m_meshTriangles.empty()) {
-                printf("  Mesh BVH:   %zu tris, %u nodes, %zu instances\n",
-                       m_meshTriangles.size(), m_meshBVHNodeCount, m_meshInstances.size());
-            }
-
-            printf("  Materials:  %u\n", m_materials.count());
-            printf("  Primitives: %u\n", m_csgScene.primitiveCount());
-            printf("  Nodes:      %u\n", m_csgScene.nodeCount());
-            printf("  Roots:      %u\n", m_csgScene.rootCount());
-            printf("  Instances:  %zu\n", m_instances.size());
-            printf("  Sun:        az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
-            if (m_lights.pointLightCount() > 0) {
-                printf("  Point:      %u point lights\n", m_lights.pointLightCount());
-            }
-            if (m_lights.spotLightCount() > 0) {
-                printf("  Spot:       %u spotlights\n", m_lights.spotLightCount());
-            }
-
-            // Build BVH for CSG roots
-            m_csgBVH.build(m_csgScene);
-            if (!m_csgBVH.empty()) {
-                printf("  CSG BVH:    %zu nodes\n", m_csgBVH.nodeCount());
-            }
-
-            // Find emissive CSG objects for area light sampling
-            findEmissiveLights();
-            if (!m_lights.emissiveLights.empty()) {
-                printf("  Emissive:   %u area lights\n", m_lights.emissiveCount());
-            }
-
-            // Build GI Gaussians from CSG primitives (for indirect illumination)
-            // Caustics are handled separately by GPU caustic map
-            m_giGaussians.placeOnCSG(m_csgScene, m_materials);
-
-            // Cap total gaussians to prevent GPU timeout
-            constexpr uint32_t MAX_GAUSSIANS = 4096;
-            if (m_giGaussians.count() > MAX_GAUSSIANS) {
-                m_giGaussians.truncate(MAX_GAUSSIANS);
-            }
-
-            if (m_giGaussians.count() > 0) {
-                // Compute direct lighting for Gaussians
-                m_giGaussians.computeDirectLighting(m_lights.sun,
-                                                     m_lights.pointLights,
-                                                     m_lights.spotLights);
-                // Propagate light between Gaussians (radiosity)
-                m_giGaussians.propagate(3);
-                printf("  GI Gauss:   %u gaussians\n", m_giGaussians.count());
-            }
-
-            sceneLoaded = true;
-        } else {
-            fprintf(stderr, "Failed to parse scene file: %s\n", qPrintable(m_scenePath));
+            printf("  Tessellated: %zu verts, %zu tris/instance x %zu instances, "
+                   "max chord deviation %.5f\n",
+                   tessStats.vertexCount, tessStats.triangleCount,
+                   m_instances.size(), tessStats.maxDeviation);
         }
-    } else if (!m_scenePath.isEmpty()) {
-        fprintf(stderr, "Scene file not found: %s\n", qPrintable(m_scenePath));
-    }
 
-    // Empty scene if no file loaded
-    if (!sceneLoaded) {
+        auto objCasts = sceneData.buildObjInstanceCaustics();
+        for (const auto& [name, gpuInstances] : objInstances) {
+            uint32_t meshId = appendLocalMesh(sceneData.objMeshes.at(name));
+            const auto& casts = objCasts[name];
+            for (size_t i = 0; i < gpuInstances.size(); i++) {
+                const auto& inst = gpuInstances[i];
+                bool c = i < casts.size() ? casts[i] : true;
+                m_meshInstances.push_back({name, toTransform(inst), m_meshRanges[meshId].rootNode, inst.materialId, meshId, c});
+            }
+        }
+
+        m_meshBVHNodeCount = uint32_t(m_meshBVHNodes.size());
+        if (!m_meshTriangles.empty()) {
+            printf("  Mesh BVH:   %zu tris, %u nodes, %zu instances\n",
+                   m_meshTriangles.size(), m_meshBVHNodeCount, m_meshInstances.size());
+        }
+
+        printf("  Materials:  %u\n", m_materials.count());
+        printf("  Primitives: %u\n", m_csgScene.primitiveCount());
+        printf("  Nodes:      %u\n", m_csgScene.nodeCount());
+        printf("  Roots:      %u\n", m_csgScene.rootCount());
+        printf("  Instances:  %zu\n", m_instances.size());
+        printf("  Sun:        az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
+        if (m_lights.pointLightCount() > 0) {
+            printf("  Point:      %u point lights\n", m_lights.pointLightCount());
+        }
+        if (m_lights.spotLightCount() > 0) {
+            printf("  Spot:       %u spotlights\n", m_lights.spotLightCount());
+        }
+
+        // Build BVH for CSG roots
+        m_csgBVH.build(m_csgScene);
+        if (!m_csgBVH.empty()) {
+            printf("  CSG BVH:    %zu nodes\n", m_csgBVH.nodeCount());
+        }
+
+        // Find emissive CSG objects for area light sampling
+        findEmissiveLights();
+        if (!m_lights.emissiveLights.empty()) {
+            printf("  Emissive:   %u area lights\n", m_lights.emissiveCount());
+        }
+
+        // Build GI Gaussians from CSG primitives (for indirect illumination)
+        // Caustics are handled separately by GPU caustic map
+        m_giGaussians.placeOnCSG(m_csgScene, m_materials);
+
+        // Cap total gaussians to prevent GPU timeout
+        constexpr uint32_t MAX_GAUSSIANS = 4096;
+        if (m_giGaussians.count() > MAX_GAUSSIANS) {
+            m_giGaussians.truncate(MAX_GAUSSIANS);
+        }
+
+        if (m_giGaussians.count() > 0) {
+            // Compute direct lighting for Gaussians
+            m_giGaussians.computeDirectLighting(m_lights.sun,
+                                                 m_lights.pointLights,
+                                                 m_lights.spotLights);
+            // Propagate light between Gaussians (radiosity)
+            m_giGaussians.propagate(3);
+            printf("  GI Gauss:   %u gaussians\n", m_giGaussians.count());
+        }
+
+        m_scene.reset();
+    } else {
         printf("No scene file loaded (empty scene)\n");
     }
 
@@ -506,8 +496,8 @@ void RayRenderer::startNextFrame() {
 
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
-    if (m_lastFrameTime > 0) {
-        float frameMs = (now - m_lastFrameTime) / 1000000.0f;
+    if (m_lastFrameTime > 0 || m_autoSpin || m_autoOrbit) {
+        float frameMs = m_lastFrameTime ? (now - m_lastFrameTime) / 1000000.0f : 16.67f;
         m_fps = m_fps * 0.9f + (1000.0f / frameMs) * 0.1f;  // Smoothed
         if (m_autoSpin && !m_meshInstances.empty()) {
             // 60 degrees per second about a tilted world axis
@@ -537,12 +527,18 @@ void RayRenderer::startNextFrame() {
         }
 #endif
     }
+    const bool changed = m_policy.begin(now / 1000000, m_frameIndex == 0, m_gpuFrameMs);
+    if (changed) m_resetHistory = true;
     m_lastFrameTime = now;
 
     // Update window title with resolution and FPS
     QSize sz = m_window->swapChainImageSize();
-    m_window->setTitle(QString("Ray's Bouncy Castle 2 - %1x%2 - %3 fps")
-        .arg(sz.width()).arg(sz.height()).arg(static_cast<int>(m_fps)));
+    m_traceSize = QSize(m_policy.dimension(sz.width()), m_policy.dimension(sz.height()));
+    const QString mode = m_policy.immediate ? "Immediate" : "Quality";
+    const QString prefix = m_policy.mode == RenderMode::Auto ? "Auto / " : "";
+    m_window->setTitle(QString("Ray's Bouncy Castle — %1%2 | %3×%4 | %5 fps | %6 frames")
+        .arg(prefix, mode).arg(m_traceSize.width()).arg(m_traceSize.height())
+        .arg(static_cast<int>(m_fps)).arg(m_frameIndex + 1));
 
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     recordComputeCommands(cmdBuf);
@@ -551,7 +547,13 @@ void RayRenderer::startNextFrame() {
     m_totalFrames++;
 
     m_window->frameReady();
-    m_window->requestUpdate();
+    if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
+    if (m_capturePending || m_autoOrbit || (m_autoSpin && !m_meshInstances.empty()) ||
+        m_policy.refine(m_frameTimer.elapsed(), m_frameIndex)) {
+        m_window->requestUpdate();
+    } else {
+        m_lastFrameTime = 0;
+    }
 }
 
 VkShaderModule RayRenderer::createShaderModule(const QString& path) {
@@ -600,8 +602,8 @@ void RayRenderer::createStorageImage() {
         m_auxImageView[i] = createImageView(m_auxImage[i], VK_FORMAT_R32G32B32A32_SFLOAT);
     }
     if (!m_cameraHistoryBuffer) {
-        createBuffer(48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        createBuffer(48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                      m_cameraHistoryBuffer, m_cameraHistoryBufferMemory);
     }
     m_prevCamValid = false;
@@ -726,10 +728,29 @@ uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
     return uint32_t(m_meshRanges.size() - 1);
 }
 
-void RayRenderer::uploadMeshInstances() {
-    if (!m_meshInstanceBufferMemory) return;
-    VkDevice dev = m_window->device();
+// Order small dynamic buffer updates between compute dispatches. Multiple
+// input events in one frame coalesce into a single upload.
+static void updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
+                          VkBuffer buffer,size_t size,const void* data) {
+    VkMemoryBarrier sync{};
+    sync.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    sync.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    sync.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    dev->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync,0,nullptr,0,nullptr);
+    for (size_t offset=0;offset<size;offset+=65536) {
+        dev->vkCmdUpdateBuffer(cmd,buffer,offset,std::min<size_t>(65536,size-offset),
+                               static_cast<const char*>(data)+offset);
+    }
+    sync.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    sync.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    dev->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
+}
 
+void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
+    if (!m_meshDirty || !m_meshInstanceBuffer) return;
+    m_meshDirty=false;
     std::vector<parametric::GPUMeshInstance> gpu(m_meshInstances.size());
     for (size_t i = 0; i < m_meshInstances.size(); i++) {
         const auto& rec = m_meshInstances[i];
@@ -739,12 +760,8 @@ void RayRenderer::uploadMeshInstances() {
         gpu[i].materialId = rec.materialId;
     }
 
-    size_t size = std::max(gpu.size() * sizeof(parametric::GPUMeshInstance), sizeof(parametric::GPUMeshInstance));
-    void* data;
-    m_devFuncs->vkMapMemory(dev, m_meshInstanceBufferMemory, 0, size, 0, &data);
-    if (!gpu.empty()) memcpy(data, gpu.data(), gpu.size() * sizeof(parametric::GPUMeshInstance));
-    else memset(data, 0, size);
-    m_devFuncs->vkUnmapMemory(dev, m_meshInstanceBufferMemory);
+    if (gpu.empty()) gpu.emplace_back();
+    updateStorage(m_devFuncs,cmd,m_meshInstanceBuffer,gpu.size()*sizeof(gpu[0]),gpu.data());
 }
 
 void RayRenderer::createMeshBuffers() {
@@ -764,12 +781,12 @@ void RayRenderer::createMeshBuffers() {
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_meshBVHBuffer, m_meshBVHBufferMemory);
 
-    // Instance transforms stay host-visible: they are rewritten when an object moves
+    // Upload the latest transforms before the light and eye dispatches.
     size_t instSize = std::max(m_meshInstances.size(), size_t(1)) * sizeof(parametric::GPUMeshInstance);
-    createBuffer(instSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+    createBuffer(instSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                  m_meshInstanceBuffer, m_meshInstanceBufferMemory);
-    uploadMeshInstances();
+    m_meshDirty = true;
 
     void* data;
     m_devFuncs->vkMapMemory(dev, m_meshVertexBufferMemory, 0, vertSize, 0, &data);
@@ -1789,8 +1806,7 @@ void RayRenderer::updateCausticGridBounds() {
     for (int i = 0; i < 3; i++) m_causticGridCenter[i] = 0.5f * (mn[i] + mx[i]);
     float dx = mx[0] - mn[0], dy = mx[1] - mn[1], dz = mx[2] - mn[2];
     m_causticGridExtent = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz) * 1.05f;
-    printf("  Caustics: light grid centre (%.1f, %.1f, %.1f), half-size %.1f\n",
-           m_causticGridCenter[0], m_causticGridCenter[1], m_causticGridCenter[2], m_causticGridExtent);
+
 }
 
 // Record one photon pass into the frame's command buffer, ahead of the eye pass.
@@ -2412,6 +2428,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_timestampWritten[slot] = true;
     }
 
+    if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
+    uploadMeshInstances(cmdBuf);
 #if FEATURE_GPU_CAUSTICS
     // One photon batch per frame, accumulated into the caustic hash
     recordCausticsPass(cmdBuf);
@@ -2422,8 +2440,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
 
     RayPushConstants pc{};
-    pc.width = sz.width();
-    pc.height = sz.height();
+    pc.width = m_traceSize.width();
+    pc.height = m_traceSize.height();
     pc.numPatches = m_patchGroup.subPatchCount();
     pc.numBVHNodes = m_patchGroup.bvhNodeCount();
     pc.frameIndex = m_frameIndex;
@@ -2449,7 +2467,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.bgG = m_background.g;
     pc.bgB = m_background.b;
     pc.skyAmbient = m_lights.skyAmbient();
-    pc.qualityLevel = m_qualityLevel;
+    pc.qualityLevel = m_policy.immediate ? 0 : m_qualityLevel;
     pc.numGaussians = m_giGaussians.count();  // GI gaussians only (caustics use separate buffer)
     pc.numMeshBVHNodes = m_meshBVHNodeCount;
     pc.causticPasses = static_cast<uint32_t>(m_causticEffPasses * 256.0f + 0.5f);
@@ -2462,23 +2480,24 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     {
         float cur[6] = {pc.camPosX, pc.camPosY, pc.camPosZ, pc.camTargetX, pc.camTargetY, pc.camTargetZ};
         if (!m_prevCamValid) { memcpy(m_prevCam, cur, sizeof(cur)); m_prevCamValid = true; }
-        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, pad; } hist{};
+        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, immediate; } hist{};
         memcpy(hist.prevPos, m_prevCam, 3 * sizeof(float));
         memcpy(hist.prevTarget, m_prevCam + 3, 3 * sizeof(float));
         hist.parity = m_historyParity;
         hist.totalFrames = m_totalFrames;
         // Short memory while something moves; none at all with temporal off
         hist.historyCap = (m_frameIndex == 0) ? (m_render.temporal ? m_render.historyCap : 0u) : 1000000u;
-        void* data;
-        m_devFuncs->vkMapMemory(m_window->device(), m_cameraHistoryBufferMemory, 0, sizeof(hist), 0, &data);
-        memcpy(data, &hist, sizeof(hist));
-        m_devFuncs->vkUnmapMemory(m_window->device(), m_cameraHistoryBufferMemory);
+        if (m_resetHistory) hist.historyCap = 0;
+        m_resetHistory = false;
+        hist.immediate = m_policy.immediate ? 1u : 0u;
+
+        updateStorage(m_devFuncs,cmdBuf,m_cameraHistoryBuffer,sizeof(hist),&hist);
         memcpy(m_prevCam, cur, sizeof(cur));
         m_historyParity ^= 1u;
     }
 
-    uint32_t groupCountX = (sz.width() + 15) / 16;
-    uint32_t groupCountY = (sz.height() + 15) / 16;
+    uint32_t groupCountX = (pc.width + 15) / 16;
+    uint32_t groupCountY = (pc.height + 15) / 16;
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
 
     if (pool) {
@@ -2521,7 +2540,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     VkImageBlit blit{};
     blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     blit.srcSubresource.layerCount = 1;
-    blit.srcOffsets[1] = {static_cast<int32_t>(sz.width()), static_cast<int32_t>(sz.height()), 1};
+    blit.srcOffsets[1] = {m_traceSize.width(), m_traceSize.height(), 1};
     blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     blit.dstSubresource.layerCount = 1;
     blit.dstOffsets[1] = {static_cast<int32_t>(sz.width()), static_cast<int32_t>(sz.height()), 1};
@@ -2529,7 +2548,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdBlitImage(cmdBuf,
         m_storageImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1, &blit, VK_FILTER_NEAREST);
+        1, &blit, m_traceSize == sz ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
 
     swapBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     swapBarrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
@@ -2601,6 +2620,7 @@ void RayRenderer::updateLightBuffer() {
 }
 
 void RayRenderer::toggleRealTimeCaustics() {
+    m_resetHistory = true;
     m_causticsNeedUpdate = true;
     m_frameIndex = 0;
     m_causticBatchAdaptive = !m_causticBatchAdaptive;
@@ -2625,11 +2645,24 @@ void RayRenderer::selectNextMeshInstance() {
            m_selectedMeshInstance, rec.name.c_str(), rec.xform.px, rec.xform.py, rec.xform.pz);
 }
 
+bool RayRenderer::moveMesh(int index,float x,float y,float z) {
+    if (index<0 || size_t(index)>=m_meshInstances.size()) return false;
+    auto& transform=m_meshInstances[index].xform;
+    transform.px=x;
+    transform.py=y;
+    transform.pz=z;
+    m_meshDirty = true;
+    m_causticsDecayPending=true;
+    markCameraMotion();
+    return true;
+}
+
 void RayRenderer::rotateSelectedMeshInstance(float ax, float ay, float az, float degrees) {
     if (m_meshInstances.empty()) return;
     auto& rec = m_meshInstances[m_selectedMeshInstance];
     rec.xform.rotateWorld(ax, ay, az, degrees * 3.14159265f / 180.0f);
-    uploadMeshInstances();
+    m_meshDirty = true;
+    m_policy.motion(m_frameTimer.elapsed());
     m_frameIndex = 0;               // Restart accumulation
     m_causticsDecayPending = true;  // Fade the caustic history rather than dropping it
     m_window->requestUpdate();
@@ -2642,6 +2675,7 @@ void RayRenderer::adjustSunAzimuth(float deltaDegrees) {
     if (m_lights.sun.azimuth < 0.0f) m_lights.sun.azimuth += 360.0f;
     if (m_lights.sun.azimuth >= 360.0f) m_lights.sun.azimuth -= 360.0f;
     updateLightBuffer();
+    m_resetHistory = true;
     m_causticsNeedUpdate = true;
     m_frameIndex = 0;  // Reset accumulation
     printf("Sun: az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
@@ -2654,6 +2688,7 @@ void RayRenderer::adjustSunElevation(float deltaDegrees) {
     // Clamp to 0-90 (below horizon doesn't make sense for caustics)
     m_lights.sun.elevation = std::max(0.0f, std::min(90.0f, m_lights.sun.elevation));
     updateLightBuffer();
+    m_resetHistory = true;
     m_causticsNeedUpdate = true;
     m_frameIndex = 0;  // Reset accumulation
     printf("Sun: az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
@@ -3049,13 +3084,18 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    if (m_traceSize.isValid() && m_traceSize != image.size()) {
+        image = image.copy(QRect(QPoint(0, 0), m_traceSize))
+                     .scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
     return image.save(filename);
 }
 
 // RayWindow implementation
 
 QVulkanWindowRenderer* RayWindow::createRenderer() {
-    m_renderer = new RayRenderer(this, m_scenePath);
+    m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
+    m_renderer->configureFrames(m_policy, !m_screenshotFilename.isEmpty());
     m_renderer->setAutoSpin(m_spinOnStart);
     m_renderer->setAutoOrbit(m_orbitOnStart);
     m_renderer->setFixedCausticGrid(m_causticGrid);
@@ -3111,6 +3151,12 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 void RayWindow::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape) {
         close();
+    } else if (event->key() == Qt::Key_F1 && m_renderer) {
+        m_renderer->setRenderMode(RenderMode::Auto);
+    } else if (event->key() == Qt::Key_F2 && m_renderer) {
+        m_renderer->setRenderMode(RenderMode::Immediate);
+    } else if (event->key() == Qt::Key_F3 && m_renderer) {
+        m_renderer->setRenderMode(RenderMode::Quality);
     } else if (event->key() == Qt::Key_S && m_renderer) {
         QString filename = QString("raytrace_%1.png")
             .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"));
@@ -3182,6 +3228,7 @@ void RayWindow::checkScreenshotReady() {
         }
 
         // Clear to prevent retaking
+        m_renderer->finishCapture();
         m_screenshotFilename.clear();
 
         if (m_screenshotExitAfter) {

@@ -1,8 +1,9 @@
 // scenecheck - Scene file parser and validator
-// Usage: scenecheck <file.scene> [--dump]
+// Usage: scenecheck <file.scene> [--dump|--json]
 
 #include "../../parametric/scene/scene_loader.h"
 #include "../../parametric/lights/lights.h"
+#include "../dispenser/scene_json.h"
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -11,7 +12,7 @@
 using namespace parametric;
 
 void printUsage(const char* prog) {
-    std::cerr << "Usage: " << prog << " <file.scene> [--dump]\n";
+    std::cerr << "Usage: " << prog << " <file.scene> [--dump|--json]\n";
     std::cerr << "  --dump  Print parsed scene structure\n";
 }
 
@@ -89,6 +90,12 @@ int main(int argc, char* argv[]) {
     }
 
     std::string filepath = argv[1];
+    if (argc>2 && std::string(argv[2])=="--json") {
+        SceneData scene;
+        if (!SceneLoader::loadFile(filepath,scene) || !scene.physics.active()) return 1;
+        std::cout << physicsJson(scene.physics).constData() << "\n";
+        return 0;
+    }
     bool dump = (argc > 2 && std::string(argv[2]) == "--dump");
 
     // Read file
@@ -120,6 +127,14 @@ int main(int argc, char* argv[]) {
 
     if (SceneLoader::loadFile(filepath, data)) {
         std::cout << "  Scene load: OK\n";
+        if (data.physics.active()) {
+            const auto& s=data.physics;
+            std::cout << "Physics scene: " << s.bodies.size() << " body types, "
+                      << s.emitters.size() << " emitters, " << s.actions.size()
+                      << " actions, " << s.hooks.size() << " hooks\n";
+            if (dump) std::cout << physicsJson(s).constData() << "\n";
+            return 0;
+        }
         std::cout << "\nScene summary:\n";
         std::cout << "  Materials:    " << data.materials.count() << "\n";
         std::cout << "  Primitives:   " << data.csg.primitiveCount() << "\n";

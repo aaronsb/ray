@@ -1,4 +1,4 @@
-# Ray’s Bouncy Castle 2
+# Ray’s Bouncy Castle
 
 ## Build
 
@@ -8,10 +8,10 @@ cmake --build build
 
 ## Applications
 
-### ray2
+### ray
 
 ```bash
-./build/ray2 [options]
+./build/ray [options]
 ```
 
 **Options:**
@@ -25,7 +25,7 @@ cmake --build build
 
 **Example:**
 ```bash
-./build/ray2 -s scenes/caustics.scene --screenshot /tmp/test.png --frames 30
+./build/ray -s scenes/caustics.scene --screenshot /tmp/test.png --frames 30
 ```
 
 **Controls:**

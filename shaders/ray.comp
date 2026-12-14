@@ -46,7 +46,7 @@ layout(std430, set = 0, binding = 23) readonly buffer CameraHistory {
     uint parity;        // Which history images hold the previous frame
     uint totalFrames;   // Never reset; seeds the RNG
     uint historyCap;    // Max history age this frame (small while things move)
-    uint _pad;
+    uint immediate;
 } cam;
 #endif
 
@@ -271,7 +271,7 @@ vec3 sampleCausticMap(vec3 p, vec3 n) {
     float passes = float(pc.causticPasses) / 256.0;
     if (passes < 0.5) return vec3(0.0);
 
-    float radiusCells = causticGatherRadiusCells(passes);
+    float radiusCells = cam.immediate != 0u ? 1.5 : causticGatherRadiusCells(passes);
     float R = radiusCells * CAUSTIC_CELL_SIZE;
     float invR2 = 1.0 / (R * R);
     int reach = int(floor(radiusCells));  // Cells centred beyond R contribute nothing
@@ -974,7 +974,12 @@ void main() {
 
     // Subpixel jitter for anti-aliasing
 #if FEATURE_JITTER
-    vec2 jitter = vec2(rand() - 0.5, rand() - 0.5);
+    // A per-pixel rotated R2 sequence covers the pixel more evenly than
+    // independent random offsets. Center the first interactive preview.
+    uint seed = pcgHash(uint(pixel.x) + uint(pixel.y) * pc.width);
+    vec2 shift = vec2(seed & 65535u, seed >> 16u) / 65536.0;
+    vec2 jitter = fract(shift + float(pc.frameIndex) * vec2(0.754877666, 0.569840296)) - 0.5;
+    if (cam.immediate != 0u && pc.frameIndex == 0u) jitter = vec2(0.0);
 #else
     vec2 jitter = vec2(0.0);
 #endif
@@ -1151,7 +1156,11 @@ void main() {
                 float eta = entering ? (1.0 / mat.ior) : mat.ior;
 
                 vec3 refracted = refract(ray.direction, n, eta);
-                if (length(refracted) < 0.5) {
+                bool reflected = length(refracted) < 0.5;
+#if FEATURE_FRESNEL
+                if (cam.immediate == 0u && rand() < fresnel(abs(cosTheta), mat.ior)) reflected = true;
+#endif
+                if (reflected) {
                     ray.origin = hitPoint + n * EPSILON * 2.0;
                     ray.direction = reflect(ray.direction, n);
                 } else {
@@ -1163,7 +1172,7 @@ void main() {
                 // Metal reflection with optional roughness
                 ray.origin = hitPoint + normal * EPSILON * 2.0;
 #if FEATURE_ROUGHNESS
-                if (mat.roughness > 0.001) {
+                if (cam.immediate == 0u && mat.roughness > 0.001) {
                     vec3 H = sampleGGX(normal, mat.roughness);
                     ray.direction = reflect(ray.direction, H);
                     if (dot(ray.direction, normal) < 0.0) {
@@ -1308,7 +1317,7 @@ void main() {
             ray.origin = hitPoint + normal * EPSILON * 2.0;
 
 #if FEATURE_ROUGHNESS
-            if (mat.roughness > 0.001) {
+            if (cam.immediate == 0u && mat.roughness > 0.001) {
                 vec3 H = sampleGGX(normal, mat.roughness);
                 ray.direction = reflect(ray.direction, H);
                 if (dot(ray.direction, normal) < 0.0) {
@@ -1344,7 +1353,7 @@ void main() {
 
 #if FEATURE_FRESNEL
             float F = fresnel(cosTheta, mat.ior);
-            bool doReflect = (F > 0.5);
+            bool doReflect = (cam.immediate != 0u) ? F > 0.5 : rand() < F;
 #else
             bool doReflect = false;
 #endif

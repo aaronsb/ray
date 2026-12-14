@@ -21,6 +21,7 @@ globalThis.document={querySelector:control,querySelectorAll:()=>[]};
 globalThis.Option=class {};
 globalThis.requestAnimationFrame=callback=>{frame=callback;};
 globalThis.fetch=async path=>{
+  if(path==='scene.json') return {ok:true,json:async()=>JSON.parse(await readFile(process.argv[2]))};
   const data=await readFile(path);
   return {ok:true,json:()=>JSON.parse(data),arrayBuffer:()=>Uint8Array.from(data).buffer};
 };
@@ -32,7 +33,37 @@ function empty(){
   assert.equal(control('#stats').textContent,'0 / 48');
 }
 
+if(process.argv[2]) globalThis.location={protocol:'ray:'};
 await import(pathToFileURL(process.cwd()+'/demo.js'));
+if(process.argv[2]){
+  const key=key=>document.onkeydown({key,target:{matches:()=>false},preventDefault(){}});
+  if(process.argv[3].endsWith('gumballs.scene')){
+    advance(1);
+    assert.equal(control('#stats').textContent,'1 / 48');
+    advance(110);
+    assert.equal(control('#stats').textContent,'8 / 48');
+    key('c');
+    empty();
+    key(' ');
+    advance(1);
+    assert.equal(control('#stats').textContent,'1 / 48');
+    assert.equal(rayCommand(['call','missing']),false);
+    rayCommand(['clear']);
+    assert.equal(rayCommand(['spawn','lens']),true);
+    assert.equal(rayCommand(['move',0,.7,1,0]),true);
+    advance(1);
+    assert.ok(Math.abs(centers[0]-.7)<.01);
+  }else{
+    advance(5);
+    assert.equal(control('#stats').textContent,'0 / 48');
+    advance(8);
+    assert.equal(control('#stats').textContent,'2 / 48');
+    assert.ok(centers[0]<0 && centers[4]>0);
+    rayCommand(['clear']);
+    empty();
+  }
+  process.exit(0);
+}
 empty();
 control('#shape').value='Sphere';
 control('#material').selectedIndex=4;

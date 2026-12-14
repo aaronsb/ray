@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ray2 LANGUAGES CXX)
+project(ray LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -99,8 +99,9 @@ endfunction()
 
 # ============ APPS ============
 
-add_demo(ray2 ${CMAKE_SOURCE_DIR}/src/apps/ray
+add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/main.cpp
+    src/apps/ray/scene_session.cpp
     src/apps/ray/ray_renderer.cpp
     src/parametric/gi/gi_gaussian.cpp
 )
@@ -112,12 +113,13 @@ add_executable(scenecheck
     src/apps/scenecheck/main.cpp
 )
 
+target_link_libraries(scenecheck PRIVATE Qt6::Core)
 target_include_directories(scenecheck PRIVATE
     ${CMAKE_SOURCE_DIR}/src/parametric
 )
 
-option(RAY2_DISPENSER "Include the interactive WebGL physics sandbox" ON)
-if(RAY2_DISPENSER)
+option(RAY_DISPENSER "Include the interactive WebGL physics sandbox" ON)
+if(RAY_DISPENSER)
     find_package(Qt6 6.6 REQUIRED COMPONENTS WebEngineWidgets)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(web_src ${CMAKE_SOURCE_DIR}/src/apps/dispenser)
@@ -133,17 +135,17 @@ if(RAY2_DISPENSER)
         DEPENDS ${web_src}/build_meshes.py scenes/assets/teapot-patches.scene scenes/assets/xyzrgb_dragon.obj
         VERBATIM)
     add_custom_target(dispenser_assets DEPENDS ${web_dir}/meshes.bin ${web_dir}/meshes.json)
-    add_dependencies(ray2 dispenser_assets)
-    target_sources(ray2 PRIVATE ${web_src}/dispenser.cpp)
-    target_link_libraries(ray2 PRIVATE Qt6::WebEngineWidgets)
-    target_compile_definitions(ray2 PRIVATE RAY2_DISPENSER)
+    add_dependencies(ray dispenser_assets)
+    target_sources(ray PRIVATE ${web_src}/dispenser.cpp)
+    target_link_libraries(ray PRIVATE Qt6::WebEngineWidgets)
+    target_compile_definitions(ray PRIVATE RAY_DISPENSER)
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    add_test(NAME version COMMAND ray2 --version)
+    add_test(NAME version COMMAND ray --version)
     set_tests_properties(version PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        PASS_REGULAR_EXPRESSION "ray2 2[.]0")
+        PASS_REGULAR_EXPRESSION "ray 2[.]0")
     file(GLOB scenes CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scenes/*.scene")
     foreach(scene IN LISTS scenes)
         get_filename_component(name "${scene}" NAME_WE)
@@ -158,10 +160,28 @@ if(BUILD_TESTING)
     endif()
 endif()
 
-if(BUILD_TESTING AND RAY2_DISPENSER)
+if(BUILD_TESTING AND RAY_DISPENSER)
     find_program(NODE_EXECUTABLE node)
     if(NODE_EXECUTABLE)
         add_test(NAME dispenser-physics COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/dispenser.mjs)
         set_tests_properties(dispenser-physics PROPERTIES WORKING_DIRECTORY ${web_dir})
+        foreach(example gumballs collision)
+            add_test(NAME hooks-${example} COMMAND ${CMAKE_COMMAND}
+                -DCHECK=$<TARGET_FILE:scenecheck> -DNODE=${NODE_EXECUTABLE}
+                -DSCENE=${CMAKE_SOURCE_DIR}/scenes/${example}.scene
+                -DCONFIG=${CMAKE_BINARY_DIR}/${example}.json -P ${CMAKE_SOURCE_DIR}/tests/hooks.cmake)
+            set_tests_properties(hooks-${example} PROPERTIES WORKING_DIRECTORY ${web_dir})
+        endforeach()
     endif()
+endif()
+
+if(BUILD_TESTING)
+    add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp)
+    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets)
+    if(RAY_DISPENSER)
+        target_compile_definitions(scene_runtime_test PRIVATE RAY_DISPENSER)
+    endif()
+    add_test(NAME scene-runtime COMMAND scene_runtime_test)
+    set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

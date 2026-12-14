@@ -1,5 +1,10 @@
+#include "scene_json.h"
+#include "../ray/scene_session.h"
+#include <QWebEnginePage>
+#include <QBuffer>
 #include <QApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QWebEngineProfile>
 #include <QWebEngineUrlRequestJob>
@@ -9,7 +14,7 @@
 
 // A single local origin supports ES modules and fetch without opening a port.
 void registerDispenserScheme() {
-    QWebEngineUrlScheme scheme("ray2");
+    QWebEngineUrlScheme scheme("ray");
     scheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
     scheme.setFlags(QWebEngineUrlScheme::SecureScheme | QWebEngineUrlScheme::CorsEnabled |
                     QWebEngineUrlScheme::FetchApiAllowed);
@@ -17,19 +22,31 @@ void registerDispenserScheme() {
 }
 
 class DispenserAssets final : public QWebEngineUrlSchemeHandler {
-    void requestStarted(QWebEngineUrlRequestJob *job) override {
-        static const QHash<QString, QByteArray> types {
-            {"/index.html", "text/html"}, {"/demo.js", "text/javascript"},
-            {"/vendor/rapier.mjs", "text/javascript"}, {"/meshes.json", "application/json"},
-            {"/meshes.bin", "application/octet-stream"}
-        };
+  public:
+    explicit DispenserAssets(const parametric::PhysicsScene& scene) : config(physicsJson(scene)) {}
+
+  private:
+    QByteArray config;
+    void requestStarted(QWebEngineUrlRequestJob* job) override {
+        static const QHash<QString, QByteArray> types{{"/index.html", "text/html"},
+                                                      {"/demo.js", "text/javascript"},
+                                                      {"/vendor/rapier.mjs", "text/javascript"},
+                                                      {"/meshes.json", "application/json"},
+                                                      {"/meshes.bin", "application/octet-stream"}};
         const auto url = job->requestUrl();
+        if (url.host() == "dispenser" && url.path() == "/scene.json") {
+            auto* buffer = new QBuffer(job);
+            buffer->setData(config);
+            buffer->open(QIODevice::ReadOnly);
+            job->reply("application/json", buffer);
+            return;
+        }
         const auto mime = types.value(url.path());
         if (url.host() != "dispenser" || mime.isEmpty()) {
             job->fail(QWebEngineUrlRequestJob::UrlNotFound);
             return;
         }
-        auto *file = new QFile(QCoreApplication::applicationDirPath() + "/dispenser" + url.path(), job);
+        auto* file = new QFile(QCoreApplication::applicationDirPath() + "/dispenser" + url.path(), job);
         if (!file->open(QIODevice::ReadOnly)) {
             qWarning() << file->fileName() << file->errorString();
             job->fail(QWebEngineUrlRequestJob::UrlNotFound);
@@ -39,14 +56,37 @@ class DispenserAssets final : public QWebEngineUrlSchemeHandler {
     }
 };
 
-int runDispenser() {
+// Keep the profile alive until the page and view have been destroyed.
+struct DispenserWindow : QObject {
     DispenserAssets assets;
     QWebEngineProfile profile;
-    profile.installUrlSchemeHandler("ray2", &assets);
-    QWebEngineView view(&profile);
-    view.setWindowTitle("Ray's Bouncy Castle 2 — Gumball Dispenser");
+    QWebEngineView view;
+    explicit DispenserWindow(const parametric::PhysicsScene& scene) : assets(scene), view(&profile) {
+        profile.installUrlSchemeHandler("ray", &assets);
+    }
+};
+
+SceneSession::Window createDispenser(SceneSession& session, const parametric::PhysicsScene& scene) {
+    auto owner = std::make_unique<DispenserWindow>(scene);
+    auto& view = owner->view;
+    const auto title =
+        session.path.isEmpty() ? QString("Gumball Dispenser") : QFileInfo(session.path).fileName();
+    view.setWindowTitle("Ray's Bouncy Castle — " + title);
     view.resize(1100, 980);
-    view.load(QUrl("ray2://dispenser/index.html"));
+    QObject::connect(&view, &QWebEngineView::titleChanged, &view, [&session](const QString& title) {
+        if (title == "Ray ready")
+            session.ready();
+    });
+    session.dispatch = [&view](const QJsonArray& args) {
+        const auto json = QJsonDocument(args).toJson(QJsonDocument::Compact);
+        view.page()->runJavaScript("globalThis.rayCommand(" + QString::fromUtf8(json) + ")",
+                                   [](const QVariant& result) {
+                                       if (!result.toBool())
+                                           qWarning("Rejected physics command");
+                                   });
+        return true;
+    };
+    view.load(QUrl("ray://dispenser/index.html"));
     view.show();
-    return QApplication::exec();
+    return owner;
 }
