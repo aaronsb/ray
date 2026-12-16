@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 435" width="1000" height="435" role="img" aria-labelledby="title desc">
+  <title id="title">The camera finds a point. Nearby collectors supply the bounce.</title>
+  <desc id="desc">A ceiling panel lights a red wall. A ray sampled from a collector on the floor returns red light from the wall. A camera ray hits the floor nearby, between overlapping Gaussian footprints.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; font-size:24px; fill:#152e40 }
+      .label { font-weight:600 }
+      .small { font-size:21px; fill:#415766 }
+      .cap { font-size:19px; font-weight:600; letter-spacing:2px }
+      .blue { fill:#20599e }
+      .teal { fill:#006c64 }
+      .red { fill:#b43d26 }
+      .gold { fill:#905410 }
+      .line { fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:4 }
+    </style>
+    <marker id="arrow0" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#152e40"/></marker>
+    <marker id="arrow1" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#20599e"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#02786e"/></marker>
+    <marker id="arrow3" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#c34830"/></marker>
+    <marker id="arrow4" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b76b0f"/></marker>
+    <radialGradient id="footprint">
+      <stop stop-color="#08a695" stop-opacity=".75"/>
+      <stop offset=".45" stop-color="#08a695" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#08a695" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1000" height="435" rx="14" fill="#f5f7f7"/>
+  <!-- Cross-section. The warm arrows follow the direction of light. -->
+  <path d="M95 354V47H923" fill="none" stroke="#c6d0d5" stroke-width="12"/>
+  <path d="M95 53V354" stroke="#cc573f" stroke-width="16"/>
+  <path d="M87 336H927V368H87Z" fill="#dce4e7"/>
+  <path d="M94 336H927" stroke="#536a78" stroke-width="3"/>
+  <path d="M389 54H572" stroke="#ecad45" stroke-width="15"/>
+  <text x="481" y="98" text-anchor="middle" class="label gold">Ceiling light</text>
+  <path d="M404 64 110 166" class="line" stroke="#b76b0f" marker-end="url(#arrow4)"/>
+  <path d="M109 172 425 331" class="line" stroke="#c34830" marker-end="url(#arrow3)"/>
+  <circle cx="103" cy="169" r="7" fill="#ae3c26"/>
+  <text x="139" y="116" class="red label">Red wall</text>
+  <text x="295" y="222" class="red label">One bounce</text>
+  <g fill="url(#footprint)">
+    <ellipse cx="294" cy="336" rx="162" ry="31"/>
+    <ellipse cx="434" cy="336" rx="162" ry="31"/>
+    <ellipse cx="574" cy="336" rx="162" ry="31"/>
+    <ellipse cx="714" cy="336" rx="162" ry="31"/>
+  </g>
+  <g fill="#00766d" stroke="white" stroke-width="3">
+    <circle cx="294" cy="336" r="9"/><circle cx="434" cy="336" r="9"/>
+    <circle cx="574" cy="336" r="9"/><circle cx="714" cy="336" r="9"/>
+  </g>
+  <g transform="translate(836 114) rotate(-33)">
+    <rect x="-30" y="-22" width="67" height="44" rx="7" fill="#20599e"/>
+    <path d="M-31 -10 -53 -22V22L-31 10Z" fill="#20599e"/>
+    <circle r="10" cx="8" fill="#f5f7f7"/>
+  </g>
+  <path d="M788 146 510 330" class="line" stroke="#20599e" marker-end="url(#arrow1)"/>
+  <text x="743" y="230" class="label blue">Camera ray</text>
+  <path d="M502 324 514 336 502 348 490 336Z" fill="#20599e" stroke="white" stroke-width="2"/>
+  <path d="M434 349V389H365 M502 351V389H549" fill="none" stroke="#637989" stroke-width="2"/>
+  <text x="353" y="397" text-anchor="end" class="label teal">Collector</text>
+  <text x="562" y="397" class="label blue">Visible point</text>
+</svg>

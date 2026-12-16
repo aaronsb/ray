@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 415" width="1000" height="415" role="img" aria-labelledby="title desc">
+  <title id="title">Moving sideways changes the angle more at a close surface</title>
+  <desc id="desc">Left, two eye positions at the same lateral offset from near and distant receivers. Right, a plot of normalized change versus depth for a step of 0.1 at roughness 0.18. At depths 4, 10 and 36 the change is 1.007, 0.403 and 0.112.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; font-size:24px; fill:#152e40 }
+      .label { font-weight:600 }
+      .small { font-size:21px; fill:#415766 }
+      .cap { font-size:19px; font-weight:600; letter-spacing:2px }
+      .blue { fill:#20599e }
+      .teal { fill:#006c64 }
+      .red { fill:#b43d26 }
+      .gold { fill:#905410 }
+      .line { fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:4 }
+    </style>
+    <marker id="arrow0" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#152e40"/></marker>
+    <marker id="arrow1" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#20599e"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#02786e"/></marker>
+    <marker id="arrow3" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#c34830"/></marker>
+    <marker id="arrow4" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b76b0f"/></marker>
+
+  </defs>
+  <rect width="1000" height="415" rx="14" fill="#f5f7f7"/>
+  <text x="34" y="44" class="cap">SAME SIDEWAYS STEP</text>
+  <text x="467" y="44" class="cap">CHANGE RELATIVE TO TOLERANCE</text>
+  <path d="M421 31V380" fill="none" stroke="#ccd7db" stroke-width="2"/>
+  <g class="line" stroke="#20599e">
+    <path d="M48 156H166L48 225M48 300H373L48 369" stroke-width="3"/>
+    <path d="M48 166V210 M48 310V354" stroke-width="2.8" marker-end="url(#arrow1)"/>
+  </g>
+  <path d="M166 156H108A58 58 0 0 0 115.93 185.28Z" fill="#ffd7bf" stroke="#b43d26" stroke-width="2"/>
+  <path d="M373 300H315A58 58 0 0 0 316.26 312.05Z" fill="#ffd7bf" stroke="#b43d26" stroke-width="2"/>
+  <g fill="#20599e">
+    <circle cx="48" cy="156" r="6"/><circle cx="48" cy="225" r="6"/>
+    <circle cx="48" cy="300" r="6"/><circle cx="48" cy="369" r="6"/>
+  </g>
+  <path d="M166 127V185M373 271V329" stroke="#02786e" stroke-width="9" stroke-linecap="round"/>
+  <text x="199" y="147" class="label">Near</text>
+  <text x="199" y="178" class="small">Larger turn</text>
+  <text x="346" y="254" class="label" text-anchor="end">Far</text>
+  <text x="346" y="364" class="small" text-anchor="end">Smaller turn</text>
+  <text x="48" y="111" class="small blue">Eye</text>
+  <path d="M516 90V309H958" fill="none" stroke="#687d86" stroke-width="2"/>
+  <path d="M516 120H958" stroke="#cdd8dc" stroke-width="2" stroke-dasharray="4 6"/>
+  <path d="M516 214.5H958" stroke="#b43d26" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="954" y="198" class="small red" text-anchor="end">Urgent at 0.5</text>
+  <g class="small" text-anchor="end">
+    <text x="502" y="128" class="small">1.0</text>
+    <text x="502" y="222" class="small">0.5</text>
+    <text x="502" y="317" class="small">0</text>
+  </g>
+  <path d="M516.0 118.7 L518.3 127.7 L520.6 136.0 L522.9 143.5 L525.2 150.4 L527.5 156.7 L529.8 162.6 L532.1 168.0 L534.4 173.0 L536.7 177.7 L539.0 182.1 L541.3 186.2 L543.6 190.0 L545.9 193.6 L548.2 197.0 L550.5 200.2 L552.8 203.2 L555.1 206.1 L557.4 208.8 L559.7 211.4 L562.0 213.8 L564.3 216.1 L566.6 218.4 L568.9 220.5 L571.2 222.5 L573.5 224.4 L575.8 226.2 L578.1 228.0 L580.4 229.7 L582.7 231.3 L585.0 232.9 L587.3 234.3 L589.6 235.8 L591.9 237.2 L594.2 238.5 L596.5 239.8 L598.8 241.0 L601.1 242.2 L603.4 243.4 L605.7 244.5 L608.0 245.5 L610.3 246.6 L612.6 247.6 L614.9 248.6 L617.2 249.5 L619.5 250.4 L621.8 251.3 L624.1 252.2 L626.4 253.0 L628.7 253.8 L631.0 254.6 L633.3 255.4 L635.6 256.1 L637.9 256.8 L640.2 257.5 L642.5 258.2 L644.8 258.9 L647.1 259.6 L649.4 260.2 L651.7 260.8 L654.0 261.4 L656.3 262.0 L658.6 262.6 L660.9 263.1 L663.2 263.7 L665.5 264.2 L667.8 264.7 L670.1 265.2 L672.4 265.7 L674.7 266.2 L677.0 266.7 L679.3 267.2 L681.6 267.6 L683.9 268.1 L686.2 268.5 L688.5 268.9 L690.8 269.3 L693.1 269.7 L695.4 270.1 L697.7 270.5 L700.0 270.9 L702.3 271.3 L704.6 271.7 L706.9 272.0 L709.2 272.4 L711.5 272.7 L713.8 273.1 L716.1 273.4 L718.4 273.7 L720.7 274.1 L723.0 274.4 L725.3 274.7 L727.6 275.0 L729.9 275.3 L732.2 275.6 L734.5 275.9 L736.8 276.2 L739.1 276.5 L741.4 276.7 L743.7 277.0 L746.0 277.3 L748.3 277.5 L750.6 277.8 L752.9 278.0 L755.2 278.3 L757.5 278.5 L759.8 278.8 L762.1 279.0 L764.4 279.3 L766.7 279.5 L769.0 279.7 L771.3 279.9 L773.6 280.2 L775.9 280.4 L778.2 280.6 L780.5 280.8 L782.8 281.0 L785.1 281.2 L787.4 281.4 L789.7 281.6 L792.0 281.8 L794.3 282.0 L796.6 282.2 L798.9 282.4 L801.2 282.6 L803.5 282.7 L805.8 282.9 L808.1 283.1 L810.4 283.3 L812.7 283.4 L815.0 283.6 L817.3 283.8 L819.6 284.0 L821.9 284.1 L824.2 284.3 L826.5 284.4 L828.8 284.6 L831.1 284.7 L833.4 284.9 L835.7 285.1 L838.0 285.2 L840.3 285.4 L842.6 285.5 L844.9 285.6 L847.2 285.8 L849.5 285.9 L851.8 286.1 L854.1 286.2 L856.4 286.3 L858.7 286.5 L861.0 286.6 L863.3 286.7 L865.6 286.9 L867.9 287.0 L870.2 287.1 L872.5 287.2 L874.8 287.4 L877.1 287.5 L879.4 287.6 L881.7 287.7 L884.0 287.8 L886.3 288.0 L888.6 288.1 L890.9 288.2 L893.2 288.3 L895.5 288.4 L897.8 288.5 L900.1 288.6 L902.4 288.7 L904.7 288.9 L907.0 289.0 L909.3 289.1 L911.6 289.2 L913.9 289.3 L916.2 289.4 L918.5 289.5 L920.8 289.6 L923.1 289.7 L925.4 289.8 L927.7 289.9 L930.0 290.0" stroke="#02786e" class="line"/>
+  <g fill="#02786e" stroke="white" stroke-width="2">
+    <circle cx="516" cy="118.67" r="8"/><circle cx="585" cy="232.85" r="8"/><circle cx="884" cy="287.85" r="8"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="small" x="516" y="341">4</text><text class="small" x="585" y="341">10</text><text class="small" x="884" y="341">36</text>
+    <text x="730" y="383" class="label">Depth in scene units</text>
+  </g>
+</svg>

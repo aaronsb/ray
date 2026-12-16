@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 413" width="1000" height="413" role="img" aria-labelledby="title desc">
+  <title id="title">Two broad Gaussian weights at one point</title>
+  <desc id="desc">Two collectors lie two cells apart. At half a cell from A and one and a half cells from B the weights are 0.905 and 0.407. Normalizing gives 69 and 31 percent.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; font-size:24px; fill:#152e40 }
+      .label { font-weight:600 }
+      .small { font-size:21px; fill:#415766 }
+      .cap { font-size:19px; font-weight:600; letter-spacing:2px }
+      .blue { fill:#20599e }
+      .teal { fill:#006c64 }
+      .red { fill:#b43d26 }
+      .gold { fill:#905410 }
+      .line { fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:4 }
+    </style>
+    <marker id="arrow0" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#152e40"/></marker>
+    <marker id="arrow1" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#20599e"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#02786e"/></marker>
+    <marker id="arrow3" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#c34830"/></marker>
+    <marker id="arrow4" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b76b0f"/></marker>
+
+  </defs>
+  <rect width="1000" height="413" rx="14" fill="#f5f7f7"/>
+  <text x="39" y="41" class="cap">WEIGHT</text>
+  <g stroke="#cbd6db" stroke-width="2" fill="none">
+    <path d="M80 88H920M80 201.5H920" stroke-dasharray="5 7"/>
+    <path d="M80 75V315H920"/>
+  </g>
+  <g text-anchor="end">
+    <text x="66" y="96" class="small">1</text>
+    <text x="66" y="209" class="small">0.5</text>
+    <text x="66" y="322" class="small">0</text>
+  </g>
+  <!-- exp(-0.4 d²), 142 viewBox units per cell -->
+  <path d="M80 266.00 L86 262.68 L92 259.22 L98 255.62 L104 251.87 L110 247.99 L116 243.96 L122 239.80 L128 235.52 L134 231.10 L140 226.57 L146 221.93 L152 217.18 L158 212.34 L164 207.41 L170 202.40 L176 197.33 L182 192.21 L188 187.05 L194 181.86 L200 176.66 L206 171.46 L212 166.28 L218 161.13 L224 156.02 L230 150.99 L236 146.04 L242 141.18 L248 136.44 L254 131.83 L260 127.38 L266 123.09 L272 118.98 L278 115.07 L284 111.37 L290 107.90 L296 104.67 L302 101.69 L308 98.98 L314 96.55 L320 94.41 L326 92.56 L332 91.02 L338 89.79 L344 88.88 L350 88.29 L356 88.02 L362 88.07 L368 88.45 L374 89.15 L380 90.17 L386 91.50 L392 93.15 L398 95.09 L404 97.33 L410 99.86 L416 102.65 L422 105.72 L428 109.03 L434 112.57 L440 116.35 L446 120.33 L452 124.50 L458 128.85 L464 133.35 L470 138.01 L476 142.79 L482 147.68 L488 152.66 L494 157.72 L500 162.84 L506 168.00 L512 173.19 L518 178.39 L524 183.59 L530 188.77 L536 193.92 L542 199.03 L548 204.08 L554 209.06 L560 213.96 L566 218.77 L572 223.49 L578 228.09 L584 232.59 L590 236.96 L596 241.21 L602 245.32 L608 249.30 L614 253.14 L620 256.84 L626 260.39 L632 263.80 L638 267.07 L644 270.19 L650 273.17 L656 276.01 L662 278.71 L668 281.26 L674 283.69 L680 285.98 L686 288.14 L692 290.17 L698 292.09 L704 293.88 L710 295.57 L716 297.14 L722 298.61 L728 299.98 L734 301.26 L740 302.44 L746 303.54 L752 304.56 L758 305.50 L764 306.37 L770 307.17 L776 307.91 L782 308.58 L788 309.20 L794 309.77 L800 310.29 L806 310.76 L812 311.20 L818 311.59 L824 311.94 L830 312.27 L836 312.56 L842 312.82 L848 313.06 L854 313.28 L860 313.47 L866 313.64 L872 313.80 L878 313.94 L884 314.06 L890 314.17 L896 314.27 L902 314.36 L908 314.44 L914 314.51 L920 314.57" class="line" stroke="#02786e"/>
+  <path d="M80 314.57 L86 314.51 L92 314.44 L98 314.36 L104 314.27 L110 314.17 L116 314.06 L122 313.94 L128 313.80 L134 313.64 L140 313.47 L146 313.28 L152 313.06 L158 312.82 L164 312.56 L170 312.27 L176 311.94 L182 311.59 L188 311.20 L194 310.76 L200 310.29 L206 309.77 L212 309.20 L218 308.58 L224 307.91 L230 307.17 L236 306.37 L242 305.50 L248 304.56 L254 303.54 L260 302.44 L266 301.26 L272 299.98 L278 298.61 L284 297.14 L290 295.57 L296 293.88 L302 292.09 L308 290.17 L314 288.14 L320 285.98 L326 283.69 L332 281.26 L338 278.71 L344 276.01 L350 273.17 L356 270.19 L362 267.07 L368 263.80 L374 260.39 L380 256.84 L386 253.14 L392 249.30 L398 245.32 L404 241.21 L410 236.96 L416 232.59 L422 228.09 L428 223.49 L434 218.77 L440 213.96 L446 209.06 L452 204.08 L458 199.03 L464 193.92 L470 188.77 L476 183.59 L482 178.39 L488 173.19 L494 168.00 L500 162.84 L506 157.72 L512 152.66 L518 147.68 L524 142.79 L530 138.01 L536 133.35 L542 128.85 L548 124.50 L554 120.33 L560 116.35 L566 112.57 L572 109.03 L578 105.72 L584 102.65 L590 99.86 L596 97.33 L602 95.09 L608 93.15 L614 91.50 L620 90.17 L626 89.15 L632 88.45 L638 88.07 L644 88.02 L650 88.29 L656 88.88 L662 89.79 L668 91.02 L674 92.56 L680 94.41 L686 96.55 L692 98.98 L698 101.69 L704 104.67 L710 107.90 L716 111.37 L722 115.07 L728 118.98 L734 123.09 L740 127.38 L746 131.83 L752 136.44 L758 141.18 L764 146.04 L770 150.99 L776 156.02 L782 161.13 L788 166.28 L794 171.46 L800 176.66 L806 181.86 L812 187.05 L818 192.21 L824 197.33 L830 202.40 L836 207.41 L842 212.34 L848 217.18 L854 221.93 L860 226.57 L866 231.10 L872 235.52 L878 239.80 L884 243.96 L890 247.99 L896 251.87 L902 255.62 L908 259.22 L914 262.68 L920 266.00" class="line" stroke="#c34830" stroke-dasharray="10 8"/>
+  <path d="M429 63V315" stroke="#20599e" stroke-width="2.5"/>
+  <text x="429" y="41" class="blue label" text-anchor="middle">Visible point</text>
+  <g fill="#02786e"><circle cx="358" cy="88" r="6"/><circle cx="429" cy="109.6" r="9" stroke="white" stroke-width="3"/></g>
+  <g fill="#c34830"><circle cx="642" cy="88" r="6"/><circle cx="429" cy="222.7" r="9" stroke="white" stroke-width="3"/></g>
+  <text x="455" y="99" class="teal label">0.905</text>
+  <text x="404" y="218" class="red label" text-anchor="end">0.407</text>
+  <text x="336" y="66" class="teal label" text-anchor="end">A</text>
+  <text x="660" y="66" class="red label">B</text>
+  <g stroke="#536a78" stroke-width="2"><path d="M358 311V347M429 311V347M642 311V347M358 339H642"/></g>
+  <text x="393" y="374" text-anchor="middle" class="teal label">0.5</text>
+  <text x="536" y="374" text-anchor="middle" class="red label">1.5</text>
+  <text x="920" y="375" text-anchor="end" class="small">Distance in cells</text>
+</svg>

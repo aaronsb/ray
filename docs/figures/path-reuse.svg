@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 380" width="1000" height="380" role="img" aria-labelledby="title desc">
+  <title id="title">Why a miss can matter after a move</title>
+  <desc id="desc">A light moves across an eight by eight slice of a three dimensional grid. One ray met the old light. A second ray crossed the new location when it was empty. Both collectors need an update. A third avoids both regions.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; font-size:24px; fill:#152e40 }
+      .label { font-weight:600 }
+      .small { font-size:21px; fill:#415766 }
+      .cap { font-size:19px; font-weight:600; letter-spacing:2px }
+      .blue { fill:#20599e }
+      .teal { fill:#006c64 }
+      .red { fill:#b43d26 }
+      .gold { fill:#905410 }
+      .line { fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:4 }
+    </style>
+    <marker id="arrow0" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#152e40"/></marker>
+    <marker id="arrow1" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#20599e"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#02786e"/></marker>
+    <marker id="arrow3" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#c34830"/></marker>
+    <marker id="arrow4" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b76b0f"/></marker>
+    <pattern id="grid" width="40" height="40" x="65" y="30" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#b6c4c9" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="1000" height="380" rx="14" fill="#f5f7f7"/>
+  <!-- A slice of the 8 × 8 × 8 dependency grid. -->
+  <rect x="65" y="30" width="320" height="320" fill="#fff"/>
+  <path d="M65 70h200v40H65ZM65 190h320v40H65Z" fill="#f7e1d9"/>
+  <path d="M65 310h320v40H65Z" fill="#d3ebe6"/>
+  <rect x="65" y="30" width="320" height="320" fill="url(#grid)" stroke="#b6c4c9" stroke-width="1.5"/>
+  <path d="M245 111V183" class="line" stroke="#152e40" marker-end="url(#arrow0)"/>
+  <text x="263" y="154" class="small">Move</text>
+  <g fill="#fdf2ea" stroke="#c34830" stroke-width="3">
+    <circle cx="245" cy="90" r="16" stroke-dasharray="5 3"/>
+    <circle cx="245" cy="210" r="16" fill="#f8ac8b"/>
+  </g>
+  <g stroke="#20599e" class="line" marker-end="url(#arrow1)">
+    <path d="M86 90H224"/><path d="M86 210H374" stroke-dasharray="9 6"/><path d="M86 330H374"/>
+  </g>
+  <g fill="#20599e"><circle cx="85" cy="90" r="7"/><circle cx="85" cy="210" r="7"/><circle cx="85" cy="330" r="7"/></g>
+  <g text-anchor="middle">
+    <text x="36" y="98" class="label">A</text>
+    <text x="36" y="218" class="label">B</text>
+    <text x="36" y="338" class="label">C</text>
+  </g>
+  <text x="432" y="80" class="label red">A   Refresh the old hit</text>
+  <text x="432" y="113" class="small">The light has left this path.</text>
+  <text x="432" y="200" class="label red">B   Refresh the old miss</text>
+  <text x="432" y="233" class="small">The light now occupies a cell the ray crossed.</text>
+  <text x="432" y="320" class="label teal">C   Keep the estimate</text>
+  <text x="432" y="353" class="small">All its sampled paths missed both regions.</text>
+</svg>

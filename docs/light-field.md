@@ -1,5 +1,8 @@
 # What converges in Ray?
 
+For a visual introduction, start with [Rays and splats](rays-and-splats.md)
+or [download the five-page PDF](rays-and-splats.pdf).
+
 ![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-field.png)
 
 Watch the plaster behind the [swinging pendant](../scenes/physics/pendant.scene).

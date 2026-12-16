@@ -89,6 +89,7 @@ use a Vulkan display with validation enabled. The image checks also need Pillow.
 
 | Goal | Guide |
 | --- | --- |
+| See how rays and Gaussian splats share lighting work | [Illustrated explainer](docs/rays-and-splats.md) · [PDF](docs/rays-and-splats.pdf) |
 | Explore the renderer through full-size captures | [Scene gallery](docs/gallery.md) |
 | Navigate the editor, run a capture or drive Ray over stdin | [Workspace and controls](docs/scene-controls.md) |
 | Write geometry, lights, cameras, expressions and tracks | [Scene format](docs/scene-format.md) |
