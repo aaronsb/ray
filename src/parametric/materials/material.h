@@ -3,12 +3,28 @@
 // Material data structures for GPU upload
 // Supports diffuse, metal, glass, and emissive materials
 
+#include <algorithm>
+#include <stdexcept>
 #include <vector>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 
 namespace parametric {
+
+// Library classification is independent of the GPU shading model.
+enum class MaterialFamily { Unspecified, Metals, Crystals, Amorphous, Minerals, Vegetation };
+inline constexpr std::array materialFamilyNames{
+    "unspecified", "metals", "crystals", "amorphous", "minerals", "vegetation"
+};
+
+inline MaterialFamily parseMaterialFamily(const std::string& name) {
+    for (size_t i = 0; i < materialFamilyNames.size(); ++i)
+        if (name == materialFamilyNames[i])
+            return static_cast<MaterialFamily>(i);
+    throw std::runtime_error("Unknown material family " + name);
+}
 
 // Material types (matches shader)
 enum class MaterialType : uint32_t {
@@ -16,10 +32,12 @@ enum class MaterialType : uint32_t {
     Metal = 1,
     Glass = 2,
     Emissive = 3,
-    Checker = 4,   // Checker pattern: rgb=color1, roughness/metallic/ior=color2 RGB, emissive=scale
+    Checker = 4, Noise = 5, Marble = 6, Stripes = 7,
 };
 
-// GPU Material - 32 bytes
+inline constexpr std::array materialTypeNames{"diffuse","metal","glass","emissive","checker","noise","marble","stripes"};
+
+// GPU Material - 64 bytes
 struct alignas(16) Material {
     float r, g, b;          // albedo
     uint32_t type;          // MaterialType
@@ -27,7 +45,11 @@ struct alignas(16) Material {
     float metallic;         // 0=dielectric, 1=conductor
     float ior;              // index of refraction
     float emissive;         // emission multiplier
+    float r2=0, g2=0, b2=0, frequency=1;
+    uint32_t seed=0;
+    float offsetX=0, offsetY=0, offsetZ=0;
 };
+static_assert(sizeof(Material)==64);
 
 // Material library builder
 class MaterialLibrary {
@@ -36,13 +58,32 @@ public:
     uint32_t add(const Material& mat);
 
     // Add with name for lookup
-    uint32_t add(const std::string& name, const Material& mat);
+    uint32_t add(const std::string& name, const Material& mat,
+                 MaterialFamily family = MaterialFamily::Unspecified);
+
+    MaterialFamily family(uint32_t index) const { return m_entries.at(index).family; }
+
+    // Keep declaration order so seeded selections replay across runs.
+    std::vector<std::string> members(MaterialFamily group) const {
+        std::vector<std::string> result;
+        for (const auto& entry : m_entries)
+            if (entry.family == group && !entry.name.empty())
+                result.push_back(entry.name);
+        return result;
+    }
+
+    bool contains(const std::string& name) const { return m_nameIndex.count(name) != 0; }
 
     // Lookup by name (returns 0 if not found)
     uint32_t find(const std::string& name) const;
 
     // Reverse lookup: get name for index (empty if anonymous)
     std::string nameForIndex(uint32_t idx) const;
+
+    void updatePrefix(const MaterialLibrary& source) {
+        if (source.count() > count()) throw std::runtime_error("Animated material count changed");
+        std::copy(source.m_materials.begin(), source.m_materials.end(), m_materials.begin());
+    }
 
     // Data accessor for GPU upload
     const std::vector<Material>& materials() const { return m_materials; }
@@ -52,6 +93,11 @@ public:
 
 private:
     std::vector<Material> m_materials;
+    struct Entry {
+        std::string name;
+        MaterialFamily family = MaterialFamily::Unspecified;
+    };
+    std::vector<Entry> m_entries;
     std::unordered_map<std::string, uint32_t> m_nameIndex;
 };
 
@@ -60,12 +106,15 @@ private:
 inline uint32_t MaterialLibrary::add(const Material& mat) {
     uint32_t idx = count();
     m_materials.push_back(mat);
+    m_entries.emplace_back();
     return idx;
 }
 
-inline uint32_t MaterialLibrary::add(const std::string& name, const Material& mat) {
+inline uint32_t MaterialLibrary::add(const std::string& name, const Material& mat,
+                                     MaterialFamily family) {
     uint32_t idx = add(mat);
     m_nameIndex[name] = idx;
+    m_entries[idx] = {name, family};
     return idx;
 }
 
@@ -75,14 +124,12 @@ inline uint32_t MaterialLibrary::find(const std::string& name) const {
 }
 
 inline std::string MaterialLibrary::nameForIndex(uint32_t idx) const {
-    for (const auto& [name, index] : m_nameIndex) {
-        if (index == idx) return name;
-    }
-    return "";
+    return idx < count() ? m_entries[idx].name : "";
 }
 
 inline void MaterialLibrary::clear() {
     m_materials.clear();
+    m_entries.clear();
     m_nameIndex.clear();
 }
 

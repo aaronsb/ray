@@ -4,13 +4,17 @@
 // Uses the same public API you'd use programmatically
 
 #include "sexp.h"
-#include "physics_scene.h"
+#include "scene_controls.h"
+#include "scene_math.h"
+#include "scene_track.h"
+#include "render_mode.h"
 #include "../csg/csg.h"
 #include "../materials/material.h"
 #include "../bezier/patch_group.h"
 #include "../lights/lights.h"
 #include "../mesh/mesh.h"
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,11 +35,19 @@ struct PatchInstance {
 // Rendering directives: how the renderer trades accuracy for stability.
 // (render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
 //         (caustic-decay 0.7) (mesh-caustics on))
+enum class LensSampling : uint32_t { Full, Meshes, Objects };
+
 struct RenderSettings {
+    LensSampling lensSampling = LensSampling::Full;
+    uint32_t lensSamples = 4;
+    float focusDistance = 6, aperture = 0; // axial distance and lens diameter in world units
+    float focalLength = 30; // mm on a 24 mm tall film gate
+    RenderMode mode = RenderMode::Auto;
     bool temporal = true;          // Reproject last frame's image while things move
     uint32_t historyCap = 8;       // Frames of history kept per pixel during motion
     bool caustics = true;          // Caustic passes at all
     uint32_t causticGrid = 0;      // Light grid per pass; 0 = adapt to frame time
+    float causticCellSize = 0.08f; // World-space spacing of photon deposits
     float causticDecay = 0.7f;     // Caustic history kept per moving frame
     bool meshCaustics = true;      // Trace mesh casters through their own triangles
 };
@@ -53,13 +65,23 @@ struct BackgroundSettings {
 };
 
 // Complete scene data
-struct SceneVariable {
-    double value, minimum, maximum;
-};
+
 struct SceneData {
+    // Editor overlays, keyed by canonical include path. Disk loads leave this empty.
+    std::map<std::string, std::string> includeSources;
+    SceneControls controls;
     std::map<std::string, SceneVariable> variables;
     std::map<std::string, double> overrides;
     std::vector<SExp> definitions;
+    std::map<std::string, SceneTrack> tracks;
+    std::optional<SceneCamera> camera;
+    std::set<std::string> animated;
+    bool playing(double time) const {
+        for (const auto& [name, track] : tracks)
+            if (track.loop || time < track.keys.back().time)
+                return true;
+        return false;
+    }
     CSGScene csg;
     MaterialLibrary materials;
     LightList lights;
@@ -136,8 +158,30 @@ struct SceneData {
 
 class SceneLoader {
 public:
-    // Load scene from file
-    static bool loadFile(const std::string& path, SceneData& data) {
+    // Resolve legacy flat example paths only when a unique grouped example exists.
+    static std::string resolvePath(const std::string& requested) {
+        namespace fs = std::filesystem;
+        fs::path file(requested), match;
+        std::error_code ec;
+        if (file.extension() != ".scene" || file.parent_path().filename() != "scenes" || fs::exists(file, ec))
+            return requested;
+        fs::directory_iterator end;
+        for (fs::directory_iterator it(file.parent_path(), ec); !ec && it != end; it.increment(ec)) {
+            const auto& dir = it->path();
+            if (dir.filename() == "assets" || dir.filename() == "lib" || it->is_symlink(ec))
+                continue;
+            auto candidate = dir / file.filename();
+            if (fs::is_regular_file(candidate, ec)) {
+                if (!match.empty()) return requested;
+                match = candidate;
+            }
+            ec.clear();
+        }
+        return match.empty() || ec ? requested : match.string();
+    }
+
+    static bool loadFile(const std::string& requested, SceneData& data) {
+        const auto path = resolvePath(requested);
         std::ifstream file(path);
         if (!file) return false;
 
@@ -157,73 +201,323 @@ public:
     }
 
     // Load scene from string
-    static bool loadString(const std::string& source, SceneData& data, const std::string& basePath = "", std::string* diagnostic = nullptr) {
+    static bool loadString(const std::string& source, SceneData& data, const std::string& basePath = "",
+                           std::string* diagnostic = nullptr) {
+        try {
+            return verify(parseSExp(source), data, basePath, diagnostic);
+        } catch (const std::exception& e) {
+            if (diagnostic)
+                *diagnostic = e.what();
+            fprintf(stderr, "Scene parse error: %s\n", e.what());
+            return false;
+        }
+    }
+
+    // Replay the expanded numeric declarations only. Asset loading, physics,
+    // controls and source parsing never run on the animation clock.
+    static SceneData sample(const SceneData& source, double seconds) {
+        if (!std::isfinite(seconds) || seconds < 0)
+            throw std::runtime_error("Invalid track time");
+        SceneData frame;
+        frame.variables = source.variables;
+        SceneLoader loader(frame, "");
+        loader.sampling_ = true;
+        for (const auto& [name, track] : source.tracks)
+            loader.bind(name, track, seconds);
+        for (const auto& form : source.definitions) {
+            const auto& op = form.head();
+            if (op == "let" || op == "seed" || op == "material" || op == "materials" ||
+                op == "instance" || op == "shape" || op == "render" || op == "camera" ||
+                op == "sun" || op == "light" || op == "background")
+                loader.processTopLevel(form);
+        }
+        return frame;
+    }
+
+    // Check each alternative independently with the other controls at their defaults.
+    // This catches misspelled choices even if the initial selection is valid.
+    static bool lint(const SExpList& tree, SceneData& data, const std::string& basePath = "",
+                     std::string* diagnostic = nullptr) {
+        if (!verify(tree, data, basePath, diagnostic))
+            return false;
+        try {
+            std::set<double> times;
+            for (const auto& [name, track] : data.tracks)
+                for (const auto& key : track.keys)
+                    times.insert(key.time);
+            for (double time : times)
+                sample(data, time);
+        } catch (const std::exception& e) {
+            if (diagnostic) *diagnostic = e.what();
+            return false;
+        }
+        for (const auto& [name, variable] : data.variables) {
+            for (size_t i = 0; i < variable.options.size(); ++i) {
+                if (i == variable.value)
+                    continue;
+                SceneData candidate;
+                candidate.includeSources = data.includeSources;
+                candidate.overrides[name] = i;
+                if (!verify(tree, candidate, basePath, diagnostic)) {
+                    if (diagnostic)
+                        *diagnostic = name + " option " + std::to_string(i) + ": " + *diagnostic;
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    static bool verify(const SExpList& expressions, SceneData& data, const std::string& basePath = "",
+                       std::string* diagnostic = nullptr) {
         try {
             SceneLoader loader(data, basePath);
-            auto expressions = parseSExp(source);
             for (const auto& expr : expressions) {
                 loader.processTopLevel(expr);
             }
+            data.physics.seed = loader.math_.seed();
             data.physics.validate();
-            for (const auto& [name,value]:data.overrides)
-                if (!data.variables.count(name)) throw std::runtime_error("Unknown variable "+name);
+            if (!data.physics.source.empty()) loader.resolveProjector();
+            if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
+            if (data.floor.enabled)
+                loader.requireMaterial(data.floor.materialName);
+            for (const auto& instance : data.patchInstances)
+                loader.requireMaterial(instance.materialName);
+            auto builtin = [](const std::string& m) {
+                return m == "glass" || m == "gold" || m == "steel" || m == "copper";
+            };
+            for (auto& [name, palette] : data.physics.palettes) {
+                if (palette.family) {
+                    palette.pick = data.materials.members(*palette.family);
+                    if (palette.pick.empty())
+                        throw std::runtime_error("No materials in family for palette " + name);
+                }
+                if (builtin(name) || name == "mixed" || data.materials.contains(name))
+                    throw std::runtime_error("Ambiguous palette name " + name);
+                for (auto group : {&palette.glass, &palette.metal, &palette.pick})
+                    for (const auto& m : *group)
+                        if (!builtin(m))
+                            loader.requireMaterial(m);
+            }
+            for (const auto& [name, body] : data.physics.bodies) {
+                const auto& m = body.material;
+                if (!builtin(m) && m != "mixed" && !data.physics.palettes.count(m))
+                    loader.requireMaterial(m);
+            }
+            data.controls.validate(data.physics);
+            for (const auto& [name, value] : data.overrides)
+                if (!data.variables.count(name))
+                    throw std::runtime_error("Unknown variable " + name);
             return true;
         } catch (const std::exception& e) {
-            if (diagnostic) *diagnostic = e.what();
+            if (diagnostic)
+                *diagnostic = e.what();
             fprintf(stderr, "Scene load error: %s\n", e.what());
             return false;
         }
     }
 
-private:
-    SceneLoader(SceneData& data, const std::string& basePath)
-        : data_(data), basePath_(basePath) {}
+  private:
+    SceneLoader(SceneData& data, const std::string& basePath) : data_(data), basePath_(basePath) {}
 
-    bool hasNativeForms_ = false;
+    bool hasStaticOnlyForms_ = false;
+    bool sampling_ = false;
+    std::set<std::string> dynamicNames_;
 
-    void substitute(SExp& value) {
+    void bind(const std::string& name, const SceneTrack& track, double seconds) {
+        auto value = track.sample(seconds);
+        for (size_t j = 0; j < track.width; ++j) {
+            auto id = track.width == 1 ? name : name + "." + "xyz"[j];
+            if (data_.variables.count(id) || !constants_.emplace(id, value[j]).second)
+                throw std::runtime_error("Duplicate track binding " + id);
+            dynamicNames_.insert(id);
+        }
+    }
+
+    bool animated(const SExp& form) const {
+        if (form.isSymbol()) {
+            const auto& id = form.asSymbol();
+            return !id.empty() && id.front() == '$' && dynamicNames_.count(id.substr(1));
+        }
+        if (form.isList())
+            for (const auto& part : form.asList())
+                if (animated(part)) return true;
+        return false;
+    }
+
+    SceneMath math_;
+    std::map<std::string, double> constants_;
+
+    uint32_t requireMaterial(const std::string& name) const {
+        if (!data_.materials.contains(name))
+            throw std::runtime_error("Unknown material " + name);
+        return data_.materials.find(name);
+    }
+
+    void substitute(SExp& value, std::optional<size_t> index = {}) {
         if (value.isList()) {
-            for (auto& child:value.asList()) substitute(child);
-        } else if (value.isSymbol() && value.asSymbol().rfind("$",0)==0) {
-            const auto name=value.asSymbol().substr(1);
-            auto it=data_.variables.find(name);
-            if (it==data_.variables.end()) throw std::runtime_error("Undefined variable $"+name);
-            value=SExp(it->second.value);
+            for (auto& child : value.asList())
+                substitute(child, index);
+            math_.fold(value, index);
+        } else if (value.isSymbol() && value.asSymbol().rfind("$", 0) == 0) {
+            const auto name = value.asSymbol().substr(1);
+            if (auto it = constants_.find(name); it != constants_.end()) {
+                value = SExp(it->second);
+                return;
+            }
+            auto it = data_.variables.find(name);
+            if (it == data_.variables.end())
+                throw std::runtime_error("Undefined variable $" + name);
+            value = it->second.resolve();
         }
     }
 
     void processTopLevel(const SExp& source) {
-        if (!source.isList() || source.size()==0) return;
-        const auto& cmd=source.head();
-        if (cmd=="include") {
+        if (!source.isList() || source.size() == 0)
+            throw std::runtime_error("Expected a scene form");
+        const auto& cmd = source.head();
+        if (cmd == "include") {
             processInclude(source);
             return;
         }
-        data_.definitions.push_back(source);
-        if (cmd=="var") {
-            if (source.size()!=5 || !source[1].isSymbol() || !source[2].isNumber() ||
-                !source[3].isNumber() || !source[4].isNumber())
+        if (!sampling_) data_.definitions.push_back(source);
+        if (!sampling_ && !dynamicNames_.empty() && animated(source)) {
+            if (cmd == "let")
+                dynamicNames_.insert(PhysicsScene::symbol(source[1]));
+            else if (cmd == "render") {
+                for (size_t i = 1; i < source.size(); ++i) {
+                    if (!animated(source[i])) continue;
+                    const auto& field = source[i].head();
+                    if (field != "aperture" && field != "focal-length" && field != "focus-distance")
+                        throw std::runtime_error("Cannot animate render property " + field);
+                    data_.animated.insert(field);
+                }
+            } else if (cmd == "shape" || cmd == "camera" || cmd == "instance" ||
+                       cmd == "material" || cmd == "materials" || cmd == "sun" ||
+                       cmd == "light" || cmd == "background") {
+                if (cmd == "materials" && animated(source[2]))
+                    throw std::runtime_error("Tracks cannot change material count");
+                data_.animated.insert(cmd);
+            } else
+                throw std::runtime_error("Cannot animate " + cmd);
+        }
+        if (cmd == "track") {
+            auto name = PhysicsScene::symbol(source[1]);
+            if (name.front() == '$' || data_.tracks.count(name) || data_.variables.count(name) ||
+                constants_.count(name))
+                throw std::runtime_error("Invalid or duplicate track " + name);
+            auto form = source;
+            for (size_t i = 2; i < source.size(); ++i)
+                substitute(form.asList()[i]);
+            auto it = data_.tracks.emplace(name, SceneTrack(form)).first;
+            bind(name, it->second, 0);
+            return;
+        }
+        if (cmd == "control") {
+            data_.controls.add(source);
+            return;
+        }
+        if (cmd == "seed" || cmd == "let") {
+            PhysicsScene::arity(source, cmd == "seed" ? 1 : 2);
+            SExp value = source[source.size() - 1];
+            substitute(value);
+            if (!value.isNumber())
+                throw std::runtime_error(cmd + " requires a number");
+            if (cmd == "seed")
+                math_.seed(value.asNumber());
+            else {
+                auto name = PhysicsScene::symbol(source[1]);
+                if (name.front() == '$' || data_.variables.count(name) ||
+                    !constants_.emplace(name, value.asNumber()).second)
+                    throw std::runtime_error("Invalid or duplicate constant " + name);
+            }
+            return;
+        }
+        if (cmd == "materials") {
+            if (source.size() < 4)
+                throw std::runtime_error("Expected (materials prefix count properties...)");
+            const auto prefix = PhysicsScene::symbol(source[1]);
+            SExp count = source[2];
+            substitute(count);
+            double n = PhysicsScene::number(count, 1, 4096, "materials count");
+            if (n != std::floor(n))
+                throw std::runtime_error("Material count must be an integer");
+            for (size_t i = 0; i < size_t(n); ++i) {
+                SExpList material{SExp("material"), SExp(prefix + "-" + std::to_string(i + 1))};
+                material.insert(material.end(), source.asList().begin() + 3, source.asList().end());
+                for (size_t j = 2; j < material.size(); ++j)
+                    substitute(material[j], i);
+                processMaterial(SExp(std::move(material)));
+            }
+            return;
+        }
+        if (cmd == "choice") {
+            auto name = PhysicsScene::symbol(source[1]);
+            auto v = SceneVariable::choice(source, data_.overrides);
+            if (constants_.count(name) || !data_.variables.emplace(name, v).second)
+                throw std::runtime_error("Duplicate variable " + name);
+            return;
+        }
+        if (cmd == "var") {
+            if (source.size() != 5)
                 throw std::runtime_error("Expected (var name default min max)");
-            auto name=source[1].asSymbol();
-            const double lo=source[3].asNumber(), hi=source[4].asNumber();
-            const double initial=source[2].asNumber();
-            const double value=data_.overrides.count(name)?data_.overrides.at(name):initial;
-            if (name.empty() || name[0]=='$' || !std::isfinite(lo) || !std::isfinite(hi) ||
-                !(lo<=initial && initial<=hi && lo<=value && value<=hi))
-                throw std::runtime_error("Invalid range or value for "+name);
-            if (!data_.variables.emplace(name,SceneVariable{value,lo,hi}).second)
-                throw std::runtime_error("Duplicate variable "+name);
+            auto name = PhysicsScene::symbol(source[1]);
+            auto fields = source.asList();
+            for (size_t i = 2; i < 5; ++i) {
+                substitute(fields[i]);
+                if (!fields[i].isNumber())
+                    throw std::runtime_error("Expected numeric bounds for " + name);
+            }
+            const double lo = fields[3].asNumber(), hi = fields[4].asNumber();
+            const double initial = fields[2].asNumber();
+            const double value = data_.overrides.count(name) ? data_.overrides.at(name) : initial;
+            if (name.empty() || name[0] == '$' || !std::isfinite(lo) || !std::isfinite(hi) ||
+                !(lo <= initial && initial <= hi && lo <= value && value <= hi))
+                throw std::runtime_error("Invalid range or value for " + name);
+            if (constants_.count(name) || !data_.variables.emplace(name, SceneVariable{value, lo, hi}).second)
+                throw std::runtime_error("Duplicate variable " + name);
             return;
         }
-        SExp expr=source;
-        substitute(expr);
+        SExp expr = source;
+        // Top-level names such as floor are declarations, not math calls.
+        if (cmd == "bounds") {
+            // min and max are vector properties here. Only fold their coordinates.
+            for (size_t i = 1; i < expr.size(); ++i) {
+                auto& box = expr.asList()[i];
+                for (size_t j = 1; j < box.size(); ++j) {
+                    auto& corner = box.asList()[j];
+                    for (size_t k = 1; k < corner.size(); ++k)
+                        substitute(corner.asList()[k]);
+                }
+            }
+        } else {
+            for (size_t i = 1; i < expr.size(); ++i)
+                substitute(expr.asList()[i]);
+        }
+        if (cmd == "camera") {
+            PhysicsScene::arity(expr, 2);
+            if (data_.camera || expr[1].head() != "at" || expr[2].head() != "target")
+                throw std::runtime_error("Expected one (camera (at x y z) (target x y z))");
+            SceneCamera camera{PhysicsScene::vector3(expr[1], 1e6), PhysicsScene::vector3(expr[2], 1e6)};
+            if (std::hypot(camera.eye[0] - camera.target[0], camera.eye[2] - camera.target[2]) < 1e-6)
+                throw std::runtime_error("Camera needs a nonvertical viewing direction");
+            data_.camera = camera;
+            return;
+        }
         if (PhysicsScene::handles(cmd)) {
-            if (hasNativeForms_) throw std::runtime_error("Cannot mix physics and Vulkan scene forms");
             data_.physics.parse(expr);
+            if (hasStaticOnlyForms_ && data_.physics.active())
+                throw std::runtime_error("Unsupported combination with physics");
             return;
         }
-        if (data_.physics.active()) throw std::runtime_error("Unsupported physics scene form "+cmd);
-        hasNativeForms_ = true;
+        // A physics scene can use static CSG scenery and fill lights. Bullet
+        // owns the moving mesh slots and the projector owns the photon pass.
+        if (cmd != "material" && cmd != "shape" && cmd != "background" && cmd != "light" &&
+            cmd != "floor" && cmd != "sun" && cmd != "render") {
+            if (data_.physics.active())
+                throw std::runtime_error("Unsupported physics scene form " + cmd);
+            hasStaticOnlyForms_ = true;
+        }
         if (cmd == "material") {
             processMaterial(expr);
         } else if (cmd == "shape") {
@@ -246,11 +540,16 @@ private:
             processBackground(expr);
         } else if (cmd == "render") {
             processRender(expr);
-        }
+        } else
+            throw std::runtime_error("Unknown scene form " + cmd);
     }
 
     static bool symbolOn(const SExp& v) {
-        return v.isSymbol() && (v.asSymbol() == "on" || v.asSymbol() == "true" || v.asSymbol() == "yes");
+        auto name = PhysicsScene::symbol(v);
+        if (name == "on" || name == "true" || name == "yes")
+            return true;
+        if (name=="off" || name=="false" || name=="no") return false;
+        throw std::runtime_error("Expected on or off");
     }
 
     // (render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive|512)
@@ -259,22 +558,41 @@ private:
         RenderSettings& r = data_.render;
         for (size_t i = 1; i < expr.size(); i++) {
             const auto& prop = expr[i];
-            if (!prop.isList() || prop.size() < 2) continue;
+            PhysicsScene::arity(prop, 1);
             const std::string& key = prop.head();
             const SExp& v = prop[1];
-            if (key == "temporal") {
+            if (key == "mode") {
+                r.mode = parseMode(PhysicsScene::symbol(v));
+            } else if (key == "lens-sampling") {
+                const auto sampling = PhysicsScene::choice(prop, {"full", "meshes", "objects"});
+                r.lensSampling = sampling == "objects" ? LensSampling::Objects :
+                                 sampling == "meshes" ? LensSampling::Meshes : LensSampling::Full;
+            } else if (key == "lens-samples") {
+                const double count = PhysicsScene::number(v, 2, 8, key);
+                if (count != std::floor(count))
+                    throw std::runtime_error("lens-samples requires an integer");
+                r.lensSamples = uint32_t(count);
+            } else if (key == "focus-distance") {
+                r.focusDistance = float(PhysicsScene::number(v, .001, 1e6, key));
+            } else if (key == "aperture") {
+                r.aperture = float(PhysicsScene::number(v, 0, 100, key));
+            } else if (key == "focal-length") {
+                r.focalLength = float(PhysicsScene::number(v, 5, 500, key));
+            } else if (key == "temporal") {
                 r.temporal = symbolOn(v);
             } else if (key == "history-cap") {
-                r.historyCap = static_cast<uint32_t>(v.asNumber());
+                r.historyCap = static_cast<uint32_t>(PhysicsScene::number(v, 0, 1000000, key));
             } else if (key == "caustics") {
                 r.caustics = symbolOn(v);
             } else if (key == "caustic-grid") {
-                r.causticGrid = v.isSymbol() ? 0 : static_cast<uint32_t>(v.asNumber());
+                r.causticGrid = v.isSymbol() && v.asSymbol()=="adaptive" ? 0 : static_cast<uint32_t>(PhysicsScene::number(v, 1, 512, key));
+            } else if (key == "caustic-cell-size") {
+                r.causticCellSize = float(PhysicsScene::number(v, .005, 1, key));
             } else if (key == "caustic-decay") {
-                r.causticDecay = static_cast<float>(v.asNumber());
+                r.causticDecay = static_cast<float>(PhysicsScene::number(v, 0, 1, key));
             } else if (key == "mesh-caustics") {
                 r.meshCaustics = symbolOn(v);
-            }
+            } else throw std::runtime_error("Unknown render property " + key);
         }
     }
 
@@ -433,26 +751,55 @@ private:
         data_.lights.spotLights.push_back(spot);
     }
 
-    // (floor material-name) or (floor (y -1) material-name)
+    // A source names a unique emitting sphere by its scene material.
+    void resolveProjector() {
+        auto& lamp = data_.physics;
+        lamp.sourceMaterial = requireMaterial(lamp.source);
+        const auto& material = data_.materials.materials().at(lamp.sourceMaterial);
+        if (material.type != uint32_t(MaterialType::Emissive))
+            throw std::runtime_error("Projector source requires an emissive material");
+        for (auto root : data_.csg.roots()) {
+            const auto& node = data_.csg.nodes().at(root);
+            if (node.type != uint32_t(CSGNodeType::Primitive) || node.materialId != lamp.sourceMaterial)
+                continue;
+            const auto& p = data_.csg.primitives().at(node.left);
+            if (lamp.sourcePrimitive != UINT32_MAX || p.type != uint32_t(CSGPrimType::Sphere))
+                throw std::runtime_error("Projector source must identify one sphere");
+            lamp.sourcePrimitive = node.left;
+            lamp.lightX = p.x;
+            lamp.lightY = p.y;
+            lamp.lightZ = p.z;
+            lamp.sourceRadius = p.param0 * data_.csg.transforms().at(node.left).scale;
+            lamp.intensity = 3.14159265359 * lamp.sourceRadius * lamp.sourceRadius * material.emissive;
+        }
+        if (lamp.sourceRadius <= 0)
+            throw std::runtime_error("Missing or invalid projector sphere " + lamp.source);
+    }
+
     void processFloor(const SExp& expr) {
-        FloorSettings& floor = data_.floor;
-        floor.enabled = true;  // Presence of floor element enables it
-
-        // Last element is material name
-        if (expr.size() >= 2) {
-            floor.materialName = expr[expr.size() - 1].asSymbol();
-        }
-
-        for (size_t i = 1; i < expr.size() - 1; i++) {
-            const auto& prop = expr[i];
-            if (!prop.isList() || prop.size() == 0) continue;
-
-            const std::string& key = prop.head();
-
-            if (key == "y" && prop.size() >= 2) {
-                floor.y = static_cast<float>(prop[1].asNumber());
+        auto& floor = data_.floor;
+        if (floor.enabled) throw std::runtime_error("Duplicate floor");
+        floor.enabled = true;
+        std::set<std::string> seen;
+        bool collision = false;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            if (p.isSymbol() && floor.materialName.empty()) {
+                floor.materialName = PhysicsScene::symbol(p);
+                continue;
             }
+            const auto& key = p.head();
+            PhysicsScene::arity(p, 1);
+            if (!seen.insert(key).second) throw std::runtime_error("Duplicate floor property " + key);
+            if (key == "y")
+                floor.y = float(PhysicsScene::number(p[1], -PhysicsScene::coordinateLimit,
+                                                     PhysicsScene::coordinateLimit, "floor y"));
+            else if (key == "collision")
+                collision = PhysicsScene::choice(p, {"on", "off"}) == "on";
+            else
+                throw std::runtime_error("Unknown floor property " + key);
         }
+        if (collision) data_.physics.floorY = floor.y;
     }
 
     // (background r g b) - universe color for rays that miss everything
@@ -466,26 +813,33 @@ private:
 
     // (include "file.scene")
     void processInclude(const SExp& expr) {
-        if (expr.size() < 2) {
+        if (expr.size() != 2) {
             throw std::runtime_error("include requires a filename");
         }
 
         std::string filename = expr[1].asSymbol();
-        std::string fullPath = basePath_ + filename;
+        auto fullPath = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / filename).string();
+        if (activeIncludes_.count(fullPath)) throw std::runtime_error("Recursive include " + fullPath);
 
         // Prevent infinite loops
         if (includedFiles_.count(fullPath)) {
             return; // Already included
         }
+        if (activeIncludes_.size() >= 64)
+            throw std::runtime_error("Include nesting exceeds 64 levels");
         includedFiles_.insert(fullPath);
+        activeIncludes_.insert(fullPath);
 
-        std::ifstream file(fullPath);
-        if (!file) {
-            throw std::runtime_error("Cannot open include file: " + fullPath);
+        SExpList expressions;
+        if (auto draft = data_.includeSources.find(fullPath); draft != data_.includeSources.end()) {
+            expressions = parseSExp(draft->second);
+        } else {
+            std::ifstream file(fullPath);
+            if (!file) throw std::runtime_error("Cannot open include file: " + fullPath);
+            std::stringstream buffer;
+            buffer << file.rdbuf();
+            expressions = parseSExp(buffer.str());
         }
-
-        std::stringstream buffer;
-        buffer << file.rdbuf();
 
         // Get directory for nested includes
         std::string nestedBase = fullPath;
@@ -497,13 +851,13 @@ private:
         }
 
         // Parse and process included file
-        auto expressions = parseSExp(buffer.str());
         std::string savedBase = basePath_;
         basePath_ = nestedBase;
         for (const auto& e : expressions) {
             processTopLevel(e);
         }
         basePath_ = savedBase;
+        activeIncludes_.erase(fullPath);
     }
 
     // (newell-patch name
@@ -605,7 +959,7 @@ private:
                 inst.y = static_cast<float>(prop[2].asNumber());
                 inst.z = static_cast<float>(prop[3].asNumber());
             } else if (key == "scale" && prop.size() >= 2) {
-                inst.scale = static_cast<float>(prop[1].asNumber());
+                inst.scale = float(PhysicsScene::number(prop[1], 1e-6, 1e6, "instance scale"));
             } else if (key == "rotate" && prop.size() >= 4) {
                 // Degrees to radians
                 const float DEG2RAD = 3.14159265f / 180.0f;
@@ -626,47 +980,67 @@ private:
             throw std::runtime_error("material requires a name");
         }
 
-        std::string name = expr[1].asSymbol();
-        // Default IOR=1.0 means no refraction; only glass/dielectric sets real IOR
+        const auto name = PhysicsScene::symbol(expr[1]);
+        if (data_.materials.contains(name))
+            throw std::runtime_error("Duplicate material " + name);
         Material mat = {0.8f, 0.8f, 0.8f, 0, 0.5f, 0.0f, 1.0f, 0.0f};
-
-        for (size_t i = 2; i < expr.size(); i++) {
-            const auto& prop = expr[i];
-            if (!prop.isList() || prop.size() == 0) continue;
-
-            const std::string& key = prop.head();
-
-            if (key == "type") {
-                std::string typeName = prop[1].asSymbol();
-                if (typeName == "diffuse") mat.type = static_cast<uint32_t>(MaterialType::Diffuse);
-                else if (typeName == "metal") mat.type = static_cast<uint32_t>(MaterialType::Metal);
-                else if (typeName == "glass") mat.type = static_cast<uint32_t>(MaterialType::Glass);
-                else if (typeName == "emissive") mat.type = static_cast<uint32_t>(MaterialType::Emissive);
-                else if (typeName == "checker") mat.type = static_cast<uint32_t>(MaterialType::Checker);
-            } else if (key == "color2" || key == "rgb2") {
-                // For checker: second color stored in roughness/metallic/ior
-                mat.roughness = static_cast<float>(prop[1].asNumber());
-                mat.metallic = static_cast<float>(prop[2].asNumber());
-                mat.ior = static_cast<float>(prop[3].asNumber());
-            } else if (key == "scale") {
-                // For checker: pattern scale stored in emissive
-                mat.emissive = static_cast<float>(prop[1].asNumber());
-            } else if (key == "albedo" || key == "rgb") {
-                mat.r = static_cast<float>(prop[1].asNumber());
-                mat.g = static_cast<float>(prop[2].asNumber());
-                mat.b = static_cast<float>(prop[3].asNumber());
-            } else if (key == "roughness") {
-                mat.roughness = static_cast<float>(prop[1].asNumber());
-            } else if (key == "metallic") {
-                mat.metallic = static_cast<float>(prop[1].asNumber());
-            } else if (key == "ior") {
-                mat.ior = static_cast<float>(prop[1].asNumber());
-            } else if (key == "emissive") {
-                mat.emissive = static_cast<float>(prop[1].asNumber());
-            }
+        mat.seed = math_.seed();
+        auto family = MaterialFamily::Unspecified;
+        std::set<std::string> seen;
+        for (size_t i = 2; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            const auto& key = p.head();
+            if (!seen.insert(key).second)
+                throw std::runtime_error("Duplicate " + key + " in " + name);
+            bool triple =
+                key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset";
+            PhysicsScene::arity(p, triple ? 3 : 1);
+            auto scalar = [&](size_t j = 1, double lo = 0, double hi = 1) {
+                return float(PhysicsScene::number(p[j], lo, hi, name + " " + key));
+            };
+            if (key == "base") {
+                if (i != 2)
+                    throw std::runtime_error("base must be the first property of " + name);
+                const auto base = requireMaterial(PhysicsScene::symbol(p[1]));
+                mat = data_.materials.materials().at(base);
+                family = data_.materials.family(base);
+            } else if (key == "family") {
+                family = parseMaterialFamily(PhysicsScene::symbol(p[1]));
+            } else if (key == "type") {
+                const auto& type = PhysicsScene::symbol(p[1]);
+                auto it = std::find(materialTypeNames.begin(), materialTypeNames.end(), type);
+                if (it == materialTypeNames.end())
+                    throw std::runtime_error("Unknown material type " + type);
+                mat.type = uint32_t(it - materialTypeNames.begin());
+                if (mat.type != uint32_t(MaterialType::Glass))
+                    mat.ior = 1;
+            } else if (key == "rgb" || key == "albedo") {
+                mat.r = scalar();
+                mat.g = scalar(2);
+                mat.b = scalar(3);
+            } else if (key == "rgb2" || key == "color2") {
+                mat.r2 = scalar();
+                mat.g2 = scalar(2);
+                mat.b2 = scalar(3);
+            } else if (key == "offset") {
+                mat.offsetX = scalar(1, -1e6, 1e6);
+                mat.offsetY = scalar(2, -1e6, 1e6);
+                mat.offsetZ = scalar(3, -1e6, 1e6);
+            } else if (key == "scale")
+                mat.frequency = scalar(1, 1e-6, 1e6);
+            else if (key == "roughness")
+                mat.roughness = scalar();
+            else if (key == "metallic")
+                mat.metallic = scalar();
+            else if (key == "ior")
+                mat.ior = scalar(1, 1, 100);
+            else if (key == "emissive")
+                mat.emissive = scalar(1, 0, 1e9);
+            else
+                throw std::runtime_error("Unknown material property " + key);
         }
 
-        data_.materials.add(name, mat);
+        data_.materials.add(name, mat, family);
     }
 
     // (shape geometry material-name)
@@ -677,7 +1051,7 @@ private:
 
         const SExp& geom = expr[1];
         std::string matName = expr[2].asSymbol();
-        uint32_t matId = data_.materials.find(matName);
+        uint32_t matId = requireMaterial(matName);
 
         uint32_t nodeIdx = processGeometry(geom, matId);
         data_.csg.addRoot(nodeIdx);
@@ -808,7 +1182,7 @@ private:
                 rotY = static_cast<float>(expr[i][2].asNumber()) * DEG2RAD;
                 rotZ = static_cast<float>(expr[i][3].asNumber()) * DEG2RAD;
             } else if (key == "scale" && expr[i].size() >= 2) {
-                scale = static_cast<float>(expr[i][1].asNumber());
+                scale = float(PhysicsScene::number(expr[i][1], 1e-6, 1e6, "shape scale"));
             }
         }
 
@@ -836,7 +1210,7 @@ private:
 
     SceneData& data_;
     std::string basePath_;
-    std::unordered_set<std::string> includedFiles_;
+    std::unordered_set<std::string> includedFiles_, activeIncludes_;
 };
 
 } // namespace parametric

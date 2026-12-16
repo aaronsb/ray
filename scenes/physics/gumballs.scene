@@ -1,0 +1,6 @@
+; Ray’s Test Object Gumball Dispenser
+(var case-width-cm 16 4 400)
+(include "../lib/case-scale.inc")
+(include "../lib/physics.inc")
+(include "../lib/dispenser.inc")
+(include "../lib/motion.inc")

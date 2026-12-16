@@ -38,7 +38,7 @@ struct SExp {
 
     // List helpers
     size_t size() const { return isList() ? asList().size() : 0; }
-    const SExp& operator[](size_t i) const { return asList()[i]; }
+    const SExp& operator[](size_t i) const { return asList().at(i); }
 
     // Get first element as symbol (common pattern for (op args...))
     const std::string& head() const {
@@ -89,6 +89,11 @@ public:
         return readSymbol();
     }
 
+    size_t nextOffset() {
+        skipWhitespaceAndComments();
+        return pos_;
+    }
+
     Token peek() {
         size_t saved = pos_;
         Token t = next();
@@ -128,7 +133,8 @@ private:
             }
             pos_++;
         }
-        if (pos_ < input_.size()) pos_++; // skip closing quote
+        if (pos_ == input_.size()) throw std::runtime_error("Unterminated string");
+        pos_++;
         return {TokenType::String, s, 0};
     }
 
@@ -139,7 +145,9 @@ private:
             pos_++;
         }
         std::string text = input_.substr(start, pos_ - start);
-        double num = std::stod(text);
+        size_t used;
+        double num = std::stod(text, &used);
+        if (used != text.size()) throw std::runtime_error("Invalid number " + text);
         return {TokenType::Number, text, num};
     }
 
@@ -169,16 +177,19 @@ public:
     }
 
     // Parse multiple top-level expressions
-    std::vector<SExp> parseAll() {
+    std::vector<SExp> parseAll(std::vector<size_t>* offsets = nullptr) {
         std::vector<SExp> result;
         while (tokenizer_.peek().type != TokenType::End) {
+            if (offsets) offsets->push_back(tokenizer_.nextOffset());
             result.push_back(parseExpr());
         }
         return result;
     }
 
 private:
-    SExp parseExpr() {
+    SExp parseExpr(unsigned depth = 0) {
+        if (depth > 128)
+            throw std::runtime_error("Expression nesting exceeds 128 levels");
         Token t = tokenizer_.next();
 
         switch (t.type) {
@@ -188,7 +199,7 @@ private:
                     if (tokenizer_.peek().type == TokenType::End) {
                         throw std::runtime_error("Unexpected end of input, expected )");
                     }
-                    list.push_back(parseExpr());
+                    list.push_back(parseExpr(depth + 1));
                 }
                 tokenizer_.next(); // consume ')'
                 return SExp(std::move(list));

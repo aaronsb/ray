@@ -1,8 +1,0 @@
-(include "lib/physics.inc")
-(var speed 2.5 0 6)
-(projector (x 0.25) (pattern grid))
-(emitter left (bodies lens bead) (at -1.4 1.4 0) (velocity $speed 0 0) (count 4))
-(emitter right (bodies ingot roller) (at 1.4 1.4 0) (velocity -2.5 0 0) (count 4))
-(action collide (emit left) (emit right))
-(on (after 0.5) (call collide))
-(on (key r) (clear) (call collide))

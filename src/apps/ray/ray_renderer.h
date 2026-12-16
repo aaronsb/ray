@@ -4,6 +4,9 @@
 // Direct ray tracing of parametric surfaces (no tessellation)
 
 #include "frame_policy.h"
+#include "physics.h"
+#include <QJsonArray>
+#include <QVector3D>
 #include <QVulkanWindow>
 #include <QElapsedTimer>
 #include <QString>
@@ -83,6 +86,7 @@ struct RayPushConstants {
 
 // Simple orbit camera
 struct RayCamera {
+    float filmScale = .8f;
     float distance = 18.0f;
     float azimuth = 0.3f;
     float elevation = 0.5f;
@@ -96,13 +100,30 @@ struct RayCamera {
         elevation = std::clamp(elevation, -1.5f, 1.5f);
     }
 
+    QVector3D forward() const {
+        return {-std::sin(azimuth) * std::cos(elevation), -std::sin(elevation),
+                -std::cos(azimuth) * std::cos(elevation)};
+    }
+    QVector3D right() const { return {std::cos(azimuth), 0, -std::sin(azimuth)}; }
+    QVector3D up() const { return QVector3D::crossProduct(right(), forward()); }
+    void screenPan(float dx, float dy, float height) {
+        auto delta = (up() * dy - right() * dx) * (filmScale * distance / height);
+        targetX += delta.x();
+        targetY += delta.y();
+        targetZ += delta.z();
+    }
     void zoom(float delta) {
-        distance *= (1.0f - delta * 0.1f);
+        distance *= std::exp(-delta * .1f);
         distance = std::clamp(distance, 1.0f, 50.0f);
     }
 
-    // Move camera origin (target point) - dolly (X) and truck (Y)
-    void pan(float dx, float dy) {
+    // Drag in the ground plane or constrain movement to world Y.
+    void pan(float dx, float dy, bool vertical = false) {
+        const float speed = distance * 0.01f;
+        if (vertical) {
+            targetY -= dy * speed;
+            return;
+        }
         // Forward vector (from camera to target, in XZ plane)
         float forwardX = -std::sin(azimuth);
         float forwardZ = -std::cos(azimuth);
@@ -111,11 +132,8 @@ struct RayCamera {
         float rightX = std::cos(azimuth);
         float rightZ = -std::sin(azimuth);
 
-        // dx: move along forward (towards/away from camera view direction)
-        // dy: move along right (perpendicular to view)
-        float speed = distance * 0.01f;  // Scale with distance for consistent feel
-        targetX += (forwardX * dx + rightX * dy) * speed;
-        targetZ += (forwardZ * dx + rightZ * dy) * speed;
+        targetX += (rightX * dx - forwardX * dy) * speed;
+        targetZ += (rightZ * dx - forwardZ * dy) * speed;
     }
 
     void getPosition(float& x, float& y, float& z) const {
@@ -125,7 +143,7 @@ struct RayCamera {
     }
 
     bool operator==(const RayCamera& other) const {
-        return distance == other.distance && azimuth == other.azimuth &&
+        return filmScale == other.filmScale && distance == other.distance && azimuth == other.azimuth &&
                elevation == other.elevation && targetX == other.targetX &&
                targetY == other.targetY && targetZ == other.targetZ;
     }
@@ -146,8 +164,17 @@ public:
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
+    void setLens(float focalLength, float focusDistance, float aperture) {
+        m_render.focalLength = focalLength;
+        m_render.focusDistance = focusDistance;
+        m_render.aperture = aperture;
+        m_camera.filmScale = 24.f / focalLength;
+        m_resetHistory = true;
+        markCameraMotion();
+    }
     void setRenderMode(RenderMode mode) {
         m_policy.mode = mode;
+        m_causticsNeedUpdate = true;
         m_frameIndex = 0;
         m_resetHistory = true;
         m_window->requestUpdate();
@@ -162,14 +189,6 @@ public:
         m_frameIndex = 0;
         m_window->requestUpdate();
     }
-    void setQualityLevel(uint32_t level) {
-        m_resetHistory = true;
-        m_qualityLevel = level;
-        m_frameIndex = 0;  // Reset accumulation
-        m_window->requestUpdate();
-    }
-    uint32_t qualityLevel() const { return m_qualityLevel; }
-
     void setDispersion(float value) {
         m_resetHistory = true;
         m_dispersion = value;
@@ -178,12 +197,11 @@ public:
         m_window->requestUpdate();
     }
     float dispersion() const { return m_dispersion; }
-    void toggleRealTimeCaustics();  // Adaptive per-frame photon batch <-> fixed 1024^2
+
 
     // In-engine object editing (mesh instances)
-    void selectNextMeshInstance();
     bool moveMesh(int index, float x, float y, float z);
-    void rotateSelectedMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
+    void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setAutoOrbit(bool on) { m_autoOrbit = on; m_window->requestUpdate(); }
     bool autoOrbit() const { return m_autoOrbit; }
@@ -195,16 +213,26 @@ public:
     bool autoSpin() const { return m_autoSpin; }
     uint32_t totalFrames() const { return m_totalFrames; }
     float gpuFrameMs() const { return m_gpuFrameMs; }
-    uint32_t causticPhotonGrid() const { return m_causticPhotonGrid; }
+    uint32_t causticPhotonGrid() const {
+        return m_policy.stable() && m_causticBatchAdaptive ? 384 : m_causticPhotonGrid;
+    }
     uint32_t causticPasses() const { return m_causticPasses; }
     float causticEffPasses() const { return m_causticEffPasses; }
     float averageGpuFrameMs() const { return m_gpuMsCount ? float(m_gpuMsSum / m_gpuMsCount) : 0.0f; }
 
-    // Sun position controls - only active if scene has sun (intensity > 0)
-    bool hasSun() const { return m_lights.sun.intensity > 0.0f; }
-    void adjustSunAzimuth(float deltaDegrees);
-    void adjustSunElevation(float deltaDegrees);
+    bool hasTracks() const { return bool(m_scene); }
+    bool controlTracks(bool restart) {
+        if (!m_scene) return false;
+        if (restart) m_trackTime = 0;
+        m_tracksPaused = restart ? false : !m_tracksPaused;
+        m_window->requestUpdate();
+        return true;
+    }
 
+    bool hasPhysics() const { return bool(m_physics); }
+    PhysicsWorld* physics() { return m_physics.get(); }
+    bool physicsCommand(const QJsonArray& args);
+    bool physicsKey(QKeyEvent* event);
     bool saveScreenshot(const QString& filename);
 
 private:
@@ -217,6 +245,10 @@ private:
     BezierPatchGroup m_patchGroup;
     std::vector<BezierInstance> m_instances;
     RayCamera m_camera;
+    double m_trackTime = 0;
+    bool m_tracksPaused = false;
+    void applyCamera(const parametric::SceneCamera& camera);
+    void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
     CSGScene m_csgScene;
@@ -312,10 +344,13 @@ private:
         bool castsCaustics;
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
+    std::unique_ptr<PhysicsWorld> m_physics;
+    std::map<std::string,uint32_t> m_bodyMeshes;
+    void initPhysics(const parametric::PhysicsScene&);
+    void resetPhysicsCamera();
     VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
-    int m_selectedMeshInstance = 0;
-    bool m_autoSpin = false;       // Spin the selected instance every frame
+    bool m_autoSpin = false;       // Spin the first instance every frame
     bool m_autoOrbit = false;      // Orbit the camera every frame (temporal reprojection test)
     uint32_t m_totalFrames = 0;    // Frames rendered, never reset by accumulation
 
@@ -420,7 +455,7 @@ private:
     uint32_t m_frameIndex = 0;
     uint32_t m_qualityLevel = 2;  // 0=Draft, 1=Preview, 2=Final (default)
     bool m_needsImageTransition = true;
-    bool m_resourcesInitialized = false;
+    bool m_scenePrepared = false;
     QElapsedTimer m_frameTimer;
     float m_fps = 0.0f;
     qint64 m_lastFrameTime = 0;
@@ -436,7 +471,7 @@ private:
     void createCSGBuffers();
     void createMaterialBuffer();
     void createLightBuffer();
-    void updateLightBuffer();
+
     void createEmissiveLightBuffer();
     void createGaussianBuffer();
     void createDescriptorSet();
@@ -478,7 +513,7 @@ public:
         m_screenshotExitAfter = exitAfter;
     }
 
-    // Scene file path (empty = use default scenes/demo.scene)
+    // Scene file path (empty = use default scenes/showcase/demo.scene)
     void setScene(const QString& path, std::unique_ptr<parametric::SceneData> scene) {
         m_scenePath = path;
         m_scene = std::move(scene);
@@ -492,6 +527,7 @@ public:
 
 signals:
     void firstFrame();
+    void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void closeRequested();
 
 public slots:
@@ -507,8 +543,10 @@ protected:
 private:
     RayRenderer* m_renderer = nullptr;
     QPointF m_lastMousePos;
-    bool m_leftMousePressed = false;
-    bool m_rightMousePressed = false;
+    enum class Drag { None, Orbit, Pan, Ground, Grab };
+    Drag drag = Drag::None;
+    bool pointerRay(QPointF point, bool pick);
+    void focusOutEvent(QFocusEvent*) override;
 
     FramePolicy m_policy;
     bool m_spinOnStart = false;

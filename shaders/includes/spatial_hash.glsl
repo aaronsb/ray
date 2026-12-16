@@ -5,7 +5,7 @@
 #define SPATIAL_HASH_GLSL
 
 // Must match in both shaders
-const float CAUSTIC_CELL_SIZE = 0.08;  // World units per cell (~8cm)
+layout(constant_id = 0) const float CAUSTIC_CELL_SIZE = 0.08;
 const uint CAUSTIC_HASH_SIZE = 4194304;  // 4M cells for hash table
 const float CAUSTIC_FLUX_UNITS = 1048576.0;  // Fixed-point units per unit of flux (irradiance x area)
 

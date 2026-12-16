@@ -1,6 +1,7 @@
 #include "scene_editor.h"
 #include <QFontDatabase>
 #include <QPainter>
+#include <QPlainTextDocumentLayout>
 #include <QRegularExpression>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -44,6 +45,14 @@ class SceneHighlighter final : public QSyntaxHighlighter {
 };
 } // namespace
 
+QTextDocument* SceneEditor::createSourceDocument(QObject* owner) {
+    auto* doc = new QTextDocument(owner);
+    doc->setDocumentLayout(new QPlainTextDocumentLayout(doc));
+    doc->setDocumentMargin(10);
+    new SceneHighlighter(doc);
+    return doc;
+}
+
 SceneEditor::SceneEditor(QWidget* parent) : QPlainTextEdit(parent), gutter(new QWidget(this)) {
     setObjectName("sceneEditor");
     setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -51,8 +60,7 @@ SceneEditor::SceneEditor(QWidget* parent) : QPlainTextEdit(parent), gutter(new Q
     setTabStopDistance(4 * fontMetrics().horizontalAdvance(' '));
     setStyleSheet("QPlainTextEdit { background: #151b23; color: #e2e8f1; border: 0; "
                   "selection-background-color: #345578; }");
-    document()->setDocumentMargin(10);
-    new SceneHighlighter(document());
+    setDocument(createSourceDocument(parent ? parent : this));
     gutter->installEventFilter(this);
     connect(this, &QPlainTextEdit::blockCountChanged, this, &SceneEditor::layoutGutter);
     connect(this, &QPlainTextEdit::updateRequest, this, [this] { gutter->update(); });

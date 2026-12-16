@@ -98,6 +98,9 @@ bool hitMeshTriangle(uint triIdx, vec3 ro, vec3 rd, float tMin, float tMax,
     return true;
 }
 
+// Reuse one private stack across sequential, inlined mesh queries.
+uint meshBVHStack[32];
+
 // Closest triangle hit within one instance's BVH subtree, in local space.
 // The ray parameter t is shared with world space because the local direction
 // keeps the world direction's scale (it is not renormalized).
@@ -106,12 +109,11 @@ bool hitMeshSubtree(uint rootNode, vec3 ro, vec3 rd, float tMin, float tMax,
     bool hit = false;
     float closestT = tMax;
 
-    uint stack[32];
     int stackPtr = 0;
-    stack[stackPtr++] = rootNode;
+    meshBVHStack[stackPtr++] = rootNode;
 
     while (stackPtr > 0) {
-        uint nodeIdx = stack[--stackPtr];
+        uint nodeIdx = meshBVHStack[--stackPtr];
         BVHNode node = meshBVHNodes[nodeIdx];
 
         vec3 aabbMin = vec3(node.minX, node.minY, node.minZ);
@@ -135,8 +137,8 @@ bool hitMeshSubtree(uint rootNode, vec3 ro, vec3 rd, float tMin, float tMax,
                 }
             }
         } else {
-            stack[stackPtr++] = node.rightOrCount;
-            stack[stackPtr++] = node.leftOrFirst;
+            meshBVHStack[stackPtr++] = node.rightOrCount;
+            meshBVHStack[stackPtr++] = node.leftOrFirst;
         }
     }
 
@@ -146,7 +148,7 @@ bool hitMeshSubtree(uint rootNode, vec3 ro, vec3 rd, float tMin, float tMax,
 // Closest triangle hit over every mesh instance, in world space.
 // numNodes == 0 means no mesh is loaded.
 bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numNodes,
-                  out float hitT, out vec3 hitN, out uint hitMatId) {
+                  out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance) {
     if (numNodes == 0u) return false;
 
     bool hit = false;
@@ -155,6 +157,7 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numNodes,
     uint numInstances = uint(meshInstances.length());
     for (uint i = 0u; i < numInstances; i++) {
         MeshInstance inst = meshInstances[i];
+        if (inst.rootNode == 0xffffffffu) break; // End of live physics instances
 
         vec4 roH = vec4(ro, 1.0);
         vec3 lo = vec3(dot(inst.w2l0, roH), dot(inst.w2l1, roH), dot(inst.w2l2, roH));
@@ -169,10 +172,16 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numNodes,
             // Rotation plus uniform scale: the normal only needs renormalizing
             hitN = normalize(vec3(dot(inst.l2w0.xyz, n), dot(inst.l2w1.xyz, n), dot(inst.l2w2.xyz, n)));
             hitMatId = inst.materialId;
+            hitInstance = i;
         }
     }
 
     return hit;
 }
 
+bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numNodes,
+                  out float hitT, out vec3 hitN, out uint hitMatId) {
+    uint ignored;
+    return hitMeshesRay(ro,rd,tMin,tMax,numNodes,hitT,hitN,hitMatId,ignored);
+}
 #endif // MESH_GLSL

@@ -1,0 +1,12 @@
+; Single sphere test - testing caustics at negative Z
+(physics off)
+(include "../lib/objects.inc")
+(material glass-test (family amorphous) (type glass) (rgb 1.0 0.5 0.2) (ior 1.5))
+(var azimuth 0 0 360)
+(var elevation 88 0 90)
+(sun (azimuth $azimuth) (elevation $elevation) (intensity 1.2) (color 1.0 1.0 1.0) (ambient 0.05))
+(material gray-floor (type diffuse) (rgb 0.25 0.25 0.25))
+(floor (y 0) gray-floor)
+
+; Single sphere at negative Z
+(shape (sphere (at 0.0 2.0 -4.0) (r 1.0)) glass-test)

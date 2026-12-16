@@ -1,0 +1,12 @@
+; Native scene. Variables can occur anywhere a numeric literal is accepted.
+(physics off)
+(include "../lib/objects.inc")
+(var index 1.46 1.01 2.5)
+(var radius 1 0.1 2)
+(var elevation 55 5 85)
+(material lens (family amorphous) (type glass) (rgb 0.96 0.99 1) (ior $index))
+(material white (type diffuse) (rgb 0.85 0.85 0.85))
+(var azimuth 30 0 360)
+(sun (azimuth $azimuth) (elevation $elevation) (intensity 1.2) (color 1 1 1) (ambient 0.05))
+(floor (y 0) white)
+(shape (sphere (at 0 $radius 0) (r $radius)) lens)

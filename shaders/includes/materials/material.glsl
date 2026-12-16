@@ -6,15 +6,7 @@
 #include "types.glsl"
 #include "sampling.glsl"
 
-// GPU Material - 32 bytes, matches C++ Material struct
-struct Material {
-    float r, g, b;          // albedo
-    uint type;              // MAT_DIFFUSE, MAT_METAL, MAT_GLASS, MAT_EMISSIVE
-    float roughness;        // 0=mirror, 1=matte
-    float metallic;         // 0=dielectric, 1=conductor
-    float ior;              // index of refraction
-    float emissive;         // emission multiplier
-};
+#include "surface_material.glsl"
 
 // Get material albedo as vec3
 vec3 materialAlbedo(Material m) {

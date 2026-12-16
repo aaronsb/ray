@@ -53,11 +53,13 @@ add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
 # ============ CORE LIBRARY (header-only) ============
 
+add_library(ray_scene INTERFACE)
+target_include_directories(ray_scene INTERFACE ${CMAKE_SOURCE_DIR}/src/parametric)
 add_library(raycore INTERFACE)
+target_link_libraries(raycore INTERFACE ray_scene)
 
 target_include_directories(raycore INTERFACE
     ${CMAKE_SOURCE_DIR}/src/core
-    ${CMAKE_SOURCE_DIR}/src/parametric
     ${Vulkan_INCLUDE_DIRS}
 )
 
@@ -103,7 +105,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/main.cpp
     src/apps/ray/scene_session.cpp
     src/apps/ray/scene_editor.cpp
-    src/apps/ray/workspace.cpp
+    src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
     src/apps/ray/ray_renderer.cpp
     src/parametric/gi/gi_gaussian.cpp
 )
@@ -115,40 +117,26 @@ add_executable(scenecheck
     src/apps/scenecheck/main.cpp
 )
 
-target_link_libraries(scenecheck PRIVATE Qt6::Core)
-target_include_directories(scenecheck PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/parametric
-)
+target_link_libraries(scenecheck PRIVATE ray_scene Qt6::Core)
 
-option(RAY_DISPENSER "Include the interactive WebGL physics sandbox" ON)
-if(RAY_DISPENSER)
-    find_package(Qt6 6.6 REQUIRED COMPONENTS WebEngineWidgets)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(web_src ${CMAKE_SOURCE_DIR}/src/apps/dispenser)
-    set(web_dir ${CMAKE_BINARY_DIR}/dispenser)
-    file(MAKE_DIRECTORY ${web_dir}/vendor)
-    foreach(file index.html demo.js vendor/rapier.mjs vendor/LICENSE)
-        configure_file(${web_src}/${file} ${web_dir}/${file} COPYONLY)
-    endforeach()
-    add_custom_command(
-        OUTPUT ${web_dir}/meshes.bin ${web_dir}/meshes.json
-        COMMAND Python3::Interpreter ${web_src}/build_meshes.py
-        WORKING_DIRECTORY ${web_dir}
-        DEPENDS ${web_src}/build_meshes.py scenes/assets/teapot-patches.scene scenes/assets/xyzrgb_dragon.obj
-        VERBATIM)
-    add_custom_target(dispenser_assets DEPENDS ${web_dir}/meshes.bin ${web_dir}/meshes.json)
-    add_dependencies(ray dispenser_assets)
-    target_sources(ray PRIVATE ${web_src}/dispenser.cpp)
-    target_link_libraries(ray PRIVATE Qt6::WebEngineWidgets)
-    target_compile_definitions(ray PRIVATE RAY_DISPENSER)
+if(POLICY CMP0144)
+    cmake_policy(SET CMP0144 NEW)
 endif()
+find_package(Bullet REQUIRED)
+add_library(ray_physics src/apps/ray/physics.cpp)
+target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
+target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
+target_link_libraries(ray PRIVATE ray_physics)
+target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME version COMMAND ray --version)
     set_tests_properties(version PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         PASS_REGULAR_EXPRESSION "ray 2[.]0")
-    file(GLOB scenes CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scenes/*.scene")
+    file(GLOB scenes CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scenes/*.scene"
+        "${CMAKE_SOURCE_DIR}/scenes/*/*.scene")
+    list(FILTER scenes EXCLUDE REGEX "/scenes/(assets|lib)/")
     foreach(scene IN LISTS scenes)
         get_filename_component(name "${scene}" NAME_WE)
         add_test(NAME scene-${name} COMMAND scenecheck "${scene}")
@@ -160,30 +148,10 @@ if(BUILD_TESTING)
             add_test(NAME shader-${name} COMMAND ${SPIRV_VAL} --target-env vulkan1.2 "${shader}")
         endforeach()
     endif()
-endif()
 
-if(BUILD_TESTING AND RAY_DISPENSER)
-    find_program(NODE_EXECUTABLE node)
-    if(NODE_EXECUTABLE)
-        add_test(NAME dispenser-physics COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/dispenser.mjs)
-        set_tests_properties(dispenser-physics PROPERTIES WORKING_DIRECTORY ${web_dir})
-        foreach(example gumballs collision)
-            add_test(NAME hooks-${example} COMMAND ${CMAKE_COMMAND}
-                -DCHECK=$<TARGET_FILE:scenecheck> -DNODE=${NODE_EXECUTABLE}
-                -DSCENE=${CMAKE_SOURCE_DIR}/scenes/${example}.scene
-                -DCONFIG=${CMAKE_BINARY_DIR}/${example}.json -P ${CMAKE_SOURCE_DIR}/tests/hooks.cmake)
-            set_tests_properties(hooks-${example} PROPERTIES WORKING_DIRECTORY ${web_dir})
-        endforeach()
-    endif()
-endif()
-
-if(BUILD_TESTING)
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
-        src/apps/ray/scene_editor.cpp src/apps/ray/workspace.cpp)
-    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets)
-    if(RAY_DISPENSER)
-        target_compile_definitions(scene_runtime_test PRIVATE RAY_DISPENSER)
-    endif()
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp)
+    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
     add_test(NAME scene-runtime COMMAND scene_runtime_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

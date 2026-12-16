@@ -45,6 +45,44 @@ red   my-material   teapot
 
 ## Top-Level Forms
 
+### Camera paths and tracks
+
+A track is a named numeric value over time. Declare it before use. Keys
+start at zero seconds and increase strictly. A scalar track supplies
+`$name`. A three-component path supplies `$name.x`, `$name.y` and `$name.z`.
+All references read the same playback time. Use them directly or in math
+expressions, including `let` bindings.
+
+```lisp
+(physics off)
+(track eye (loop on) (ease smooth)
+  (key 0 -2 1 6) (key 4 2 2 5) (key 8 -2 1 6))
+(track turn (loop on) (key 0 0) (key 8 360))
+(camera (at $eye.x $eye.y $eye.z) (target 0 0 0))
+(render (mode stable) (focus-distance $eye.z) (aperture 0.1))
+(material glaze (type stripes) (offset (/ $turn 180) 0 0))
+(shape (box (at 0 0 0) (half 1 1 1) (rotate 0 $turn 0)) glaze)
+```
+
+Linear interpolation and holding the final value are the defaults.
+`(ease smooth)` eases to a stop at each key. `(loop on)` wraps at the last
+key, so match the endpoints for a continuous loop. The camera looks from
+`at` toward `target` with world Y up. Keep the view direction nonvertical.
+
+Track expressions work in camera coordinates, lens aperture, focus distance,
+focal length, analytic shape dimensions and transforms, mesh instance transforms,
+materials, background, sun and point lights. Animate a procedural pattern's
+phase with `offset`. The scene layout stays fixed. Counts, asset definitions,
+physics recipes and simulation commands cannot be animated. Bullet continues
+to control simulated body poses. For animated analytic shapes, lights or
+materials the renderer discards the precomputed indirect lighting cache.
+
+Use **Developer controls → Pause / resume tracks** to explore the camera by
+hand or **Restart tracks** to replay. Pausing physics also holds the clock.
+Try [tracks.scene](../scenes/materials/tracks.scene) for a ten-second loop
+or [pendant-tour.scene](../scenes/physics/pendant-tour.scene) for a camera
+path with a focus pull over a running simulation.
+
 ### Material Definition
 
 Define a named material:
@@ -54,7 +92,14 @@ Define a named material:
 ```
 
 **Properties**:
-- `(type <material-type>)` - Material type (required)
+- `(type <material-type>)` selects the finish. The default is diffuse.
+- `(family <name>)` groups a material for selection. Supported families are
+  `metals`, `crystals`, `amorphous`, `minerals` and `vegetation`. Omit the
+  family for unclassified finishes. Inheritance and generated series retain
+  the family unless you override it. The shader uses `type` independently.
+  For example, diamond uses `(family crystals) (type glass) (ior 2.417)`.
+  The wood finishes use `(family vegetation)` and the procedural marble pattern.
+- `(base <name>)` copies a previously declared finish. Place this property first.
 - `(rgb <r> <g> <b>)` or `(albedo <r> <g> <b>)` - Color (0-1 range)
 - `(roughness <value>)` - Surface roughness (0=mirror, 1=rough)
 - `(metallic <value>)` - Metalness (0=dielectric, 1=metal)
@@ -66,6 +111,7 @@ Define a named material:
 - `metal` - Conductor with roughness
 - `glass` - Dielectric with IOR
 - `emissive` - Light-emitting surface
+- `checker`, `stripes`, `noise`, `marble` - Two-color diffuse patterns
 
 **Examples**:
 
@@ -82,6 +128,70 @@ Define a named material:
 ; White light
 (material light (type emissive) (rgb 1.0 1.0 1.0) (emissive 10.0))
 ```
+
+### Math and random values
+
+The loader evaluates scalar expressions before it sends the scene to the
+renderer. Declare a constant with `let` and refer to it with `$name`.
+Use `var` for an editable value. Names are shared across includes.
+
+```lisp
+(physics off)
+(var seed 17 0 100)
+(seed $seed)
+(include "lib/materials.inc")
+(let tint (random 0.25 0.85))
+(material blush (base chrome) (rgb 1 $tint $tint))
+(materials glaze 6 (base chalk)
+  (rgb (random 0.2 0.9) (/ (index) 5) (noise 0.5 (index))))
+(shape (sphere (at 0 1 0) (r (sqrt 1))) glaze-3)
+```
+
+A single `material` is evaluated once. Objects referencing it share its
+values. `materials` evaluates the properties independently for each member,
+creating names `glaze-1` through `glaze-6`. Inside the series, `(index)`
+runs from zero through count minus one. Counts must be integers from 1 to
+4096. Duplicate names and missing bases are errors.
+
+| Expression | Meaning |
+| --- | --- |
+| `(random)`, `(random high)`, `(random low high)` | Uniform draw from zero to one, zero to high, or low to high |
+| `(seed n)` | Reset the sequence using an unsigned 32-bit integer. The default is zero |
+| `(+ a b ...)`, `(- a b ...)`, `(* a b ...)`, `(/ a b ...)` | Left-to-right arithmetic. `(- a)` negates a value |
+| `(pi)`, `sin`, `cos`, `tan`, `atan2` | Angles in radians. Use `(sin (/ (pi) 2))` for example |
+| `abs`, `sqrt`, `exp`, `log`, `floor`, `ceil`, `round`, `fract` | Single-argument functions |
+| `min`, `max`, `pow`, `mod` | Minimum and maximum accept multiple arguments. Power and modulo accept two |
+| `(clamp x lo hi)`, `(mix a b t)`, `(smoothstep lo hi x)` | Bounds, linear interpolation and smooth interpolation |
+| `(noise x y z)`, `(fbm x y z)` | Seeded value noise or a normalized five-octave sum. Omitted Y and Z default to zero |
+
+Random draws follow source order, including nested includes. Reusing a seed
+repeats the sequence. Sampling noise at the same coordinates gives the same
+value regardless of intervening draws. These functions run at scene load.
+For variations across a surface, use a pattern material.
+
+### Object-local patterns
+
+```lisp
+(material enamel (type checker) (rgb 0.92 0.88 0.8)
+  (color2 0.05 0.16 0.21) (scale 3) (offset 0.2 0 0))
+(material stone (base enamel) (type marble) (scale 1.4))
+(shape (box (at 0 1 0) (half 1 1 1) (rotate 0 35 0)) stone)
+```
+
+Pattern coordinates are local position times `scale` plus `offset`. Increasing
+the scale makes details smaller. The checker alternates across three axes,
+stripes run across X, noise interpolates between lattice values and marble
+uses five octaves to bend its veins. A material captures the seed when
+declared. A derived material inherits its base's seed.
+
+Vulkan evaluates these functions at each surface hit. The pattern follows
+the object through movement, rotation and uniform scaling. The floor uses
+XZ coordinates with local Y set to zero. Boolean solids share the first
+operand's coordinate system so the pattern continues across cuts.
+
+See [the reference scene](../scenes/materials/material-library.scene) and
+[the shared definitions](../scenes/lib/materials.inc). To inspect the resolved
+colors, run `./build/scenecheck scenes/materials/material-library.scene --dump`.
 
 ### Shape Definition
 
@@ -122,7 +232,7 @@ Relative paths are resolved from the including file's directory.
 
 ```lisp
 ; Include teapot patch data
-(include "teapot.scene")
+(include "assets/teapot-patches.scene")
 
 ; Now can instantiate teapot
 (instance teapot (at 0 0 0) (scale 1) (rotate 0 0 0) red)
@@ -157,7 +267,7 @@ Each patch references 16 vertices (4x4 control point grid) by index.
   (patch 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15))
 ```
 
-For the Utah teapot, see `scenes/teapot.scene` (306 vertices, 32 patches).
+For the Utah teapot, see `scenes/showcase/teapot.scene` (306 vertices, 32 patches).
 
 ### Bezier Instances
 
@@ -429,7 +539,7 @@ Combine operations:
 
 ```lisp
 ; Load teapot patch data
-(include "teapot.scene")
+(include "assets/teapot-patches.scene")
 
 ; Define materials
 (material silver (type metal) (rgb 0.95 0.95 0.97) (roughness 0.02))
@@ -493,14 +603,14 @@ Use includes for reusable components:
 scenes/
   demo.scene          ; Main scene
   materials.scene     ; Material library
-  teapot.scene        ; Teapot patch data
+  assets/teapot-patches.scene  ; Teapot patch data
   props.scene         ; Reusable props
 ```
 
 ```lisp
 ; demo.scene
 (include "materials.scene")
-(include "teapot.scene")
+(include "assets/teapot-patches.scene")
 (include "props.scene")
 
 (instance teapot (at 0 0 0) (scale 1) (rotate 0 0 0) gold)
@@ -535,7 +645,7 @@ scenes/
 Use `scenecheck` to validate scene files:
 
 ```bash
-./scenecheck scenes/demo.scene
+./scenecheck scenes/showcase/demo.scene
 ```
 
 Output shows:

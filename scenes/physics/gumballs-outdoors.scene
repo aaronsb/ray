@@ -1,0 +1,12 @@
+; Gumball dispenser in daylight
+(var case-width-cm 16 4 400)
+(include "../lib/case-scale.inc")
+(include "../lib/world.inc")
+(include "../lib/dispenser.inc")
+(include "../lib/motion.inc")
+(var azimuth 40 -180 180)
+(var elevation 48 5 90)
+(sun (azimuth $azimuth) (elevation $elevation) (intensity 1.15)
+     (color 1 0.96 0.88) (ambient 0.16))
+(material terrace (base grid) (rgb 0.82 0.79 0.68) (color2 0.21 0.31 0.39) (scale 1))
+(floor (y -2) terrace (collision on))

@@ -41,12 +41,16 @@ layout(rgba32f, set = 0, binding = 20) uniform image2D accumImageB;
 layout(rgba32f, set = 0, binding = 21) uniform image2D auxImageA;  // xyz = primary hit, w = age
 layout(rgba32f, set = 0, binding = 22) uniform image2D auxImageB;
 layout(std430, set = 0, binding = 23) readonly buffer CameraHistory {
-    vec4 prevCamPos;
-    vec4 prevCamTarget;
+    vec4 prevCamPos; // w = sensor height / focal length
+    vec4 prevCamTarget; // w = axial focus distance
     uint parity;        // Which history images hold the previous frame
     uint totalFrames;   // Never reset; seeds the RNG
     uint historyCap;    // Max history age this frame (small while things move)
     uint immediate;
+    vec4 projector; // xyz = projector optics, w = camera lens radius
+    uint sourcePrimitive;
+    uint lensSampling; // 0 full, 1 meshes, 2 meshes and analytic objects
+    uint lensSamples;
 } cam;
 #endif
 
@@ -174,14 +178,7 @@ layout(std430, set = 0, binding = 8) readonly buffer CSGRootBuffer {
 };
 
 // Material data (must match CPU struct)
-struct Material {
-    float r, g, b;          // albedo
-    uint type;              // 0=diffuse, 1=metal, 2=dielectric, 3=emissive
-    float roughness;        // 0=mirror, 1=matte
-    float metallic;         // 0=dielectric, 1=conductor
-    float ior;              // index of refraction
-    float emissive;         // emission multiplier
-};
+#include "surface_material.glsl"
 
 layout(std430, set = 0, binding = 9) readonly buffer MaterialBuffer {
     Material materials[];
@@ -381,6 +378,9 @@ bool getSunLight(out vec3 direction, out vec3 color) {
 #define MAT_GLASS     2
 #define MAT_EMISSIVE  3
 #define MAT_CHECKER   4
+#define MAT_NOISE     5
+#define MAT_MARBLE    6
+#define MAT_STRIPES   7
 
 // CSG node type constants
 #define CSG_NODE_PRIMITIVE  0
@@ -416,6 +416,7 @@ const float T_MAX = 1000.0;
 #endif
 
 #include "includes/geometry.glsl"
+#include "patterns.glsl"
 #include "includes/sampling.glsl"
 
 // ============================================================================
@@ -504,15 +505,21 @@ Interval getPrimitiveInterval(vec3 ro, vec3 rd, uint primIndex) {
 // Returns the interval for a given node index
 const int CSG_STACK_SIZE = 32;
 
+// Invocation-private scratch. glslc -O inlines the traversal into many
+// lighting paths. Function-local arrays would each be duplicated at every
+// call site. Traversals are sequential, with CSG evaluation nested inside
+// BVH traversal, so they need one independent set of stacks per invocation.
+uint traverseStack[CSG_STACK_SIZE];
+uint stateStack[CSG_STACK_SIZE];
+Interval resultStack[CSG_STACK_SIZE];
+uint csgBVHStack[32];
+
 Interval evaluateCSGNode(vec3 ro, vec3 rd, uint nodeIndex) {
     // Stack for traversal: stores (nodeIndex, visitState)
     // visitState: 0 = first visit, 1 = left done, 2 = right done (ready to process)
-    uint traverseStack[CSG_STACK_SIZE];
-    uint stateStack[CSG_STACK_SIZE];
     int traversePtr = 0;
 
     // Result stack for computed intervals
-    Interval resultStack[CSG_STACK_SIZE];
     int resultPtr = 0;
 
     // Start with root node
@@ -583,7 +590,7 @@ uint csgBVHRootCount(uint nodeIdx) {
 
 // CSG scene evaluation from buffers with BVH acceleration
 // Returns material ID via outMat
-bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 hitN, out int outMat) {
+bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 hitN, out int outMat, out uint hitRoot) {
     float closestT = tMax;
     bool hit = false;
 
@@ -602,6 +609,7 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
                 hitT = t;
                 hitN = n;
                 outMat = int(rootNode.materialId);
+                hitRoot = rootNodeIndex;
                 hit = true;
             }
         }
@@ -609,12 +617,11 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
     }
 
     // BVH traversal stack
-    uint stack[32];
     int stackPtr = 0;
-    stack[stackPtr++] = 0;  // Start with root node
+    csgBVHStack[stackPtr++] = 0;  // Start with root node
 
     while (stackPtr > 0) {
-        uint nodeIdx = stack[--stackPtr];
+        uint nodeIdx = csgBVHStack[--stackPtr];
         CSGBVHNode node = csgBVHNodes[nodeIdx];
 
         vec3 aabbMin = vec3(node.minX, node.minY, node.minZ);
@@ -643,17 +650,33 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
                     hitT = t;
                     hitN = n;
                     outMat = int(rootNode.materialId);
+                hitRoot = rootNodeIndex;
                     hit = true;
                 }
             }
         } else {
             // Internal node - push children
-            stack[stackPtr++] = node.rightOrCount;
-            stack[stackPtr++] = node.leftOrFirst;
+            csgBVHStack[stackPtr++] = node.rightOrCount;
+            csgBVHStack[stackPtr++] = node.leftOrFirst;
         }
     }
 
     return hit;
+}
+
+bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float t, out vec3 n, out int mat) {
+    uint ignored;
+    return hitCSG(ro,rd,tMin,tMax,t,n,mat,ignored);
+}
+
+// A boolean solid has one material. Anchor it to the first operand to
+// continue a single pattern across cuts and seams.
+vec3 csgLocalPoint(uint root, vec3 point) {
+    CSGNode node = csgNodes[root];
+    while (node.type != CSG_NODE_PRIMITIVE) node = csgNodes[node.left];
+    CSGPrimitive p = csgPrimitives[node.left];
+    CSGTransform t = csgTransforms[node.left];
+    return rotateXYZInverse(point-vec3(p.x,p.y,p.z),vec3(t.rotX,t.rotY,t.rotZ))/t.scale;
 }
 #endif
 
@@ -674,7 +697,7 @@ Ray getCameraRay(vec2 uv, vec2 jitter) {
     vec2 jitteredUV = uv + jitter / vec2(pc.width, pc.height);
 
     float aspect = float(pc.width) / float(pc.height);
-    float fov = 0.8;
+    float fov = cam.prevCamPos.w;
     vec3 dir = normalize(forward + (jitteredUV.x - 0.5) * fov * aspect * right + (jitteredUV.y - 0.5) * fov * up);
 
     return Ray(pc.camPos, dir);
@@ -799,6 +822,7 @@ bool hitAllInstances(Ray worldRay, float tMin, float tMax,
 }
 
 // ============================================================================
+#include "projector.glsl"
 // AREA LIGHT SAMPLING IMPLEMENTATION
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
@@ -842,7 +866,18 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         // Sample a point on the emissive surface
         vec3 lightNormal;
         float pdf;
-        vec3 lightPos = sampleEmissivePrimitive(eLight.primitiveIndex, lightNormal, pdf, eLight.area);
+        vec3 lightPos;
+        if (cam.immediate != 0u && eLight.primitiveIndex == cam.sourcePrimitive) {
+            // A spherical projector subtends a disk. Integrate its projected
+            // area analytically and use center visibility for interactive shadows.
+            CSGPrimitive p = csgPrimitives[eLight.primitiveIndex];
+            lightPos = vec3(p.x, p.y, p.z);
+            lightNormal = normalize(hitPoint - lightPos);
+            float radius = p.param0 * csgTransforms[eLight.primitiveIndex].scale;
+            pdf = 1. / (PI * radius * radius);
+        } else {
+            lightPos = sampleEmissivePrimitive(eLight.primitiveIndex, lightNormal, pdf, eLight.area);
+        }
 
         // Direction from hit point to light sample
         vec3 toLight = lightPos - hitPoint;
@@ -872,6 +907,8 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         // Direct lighting contribution: Le * BRDF * G / pdf
         // For Lambert BRDF: albedo / PI
         // Result: emissiveColor * (albedo / PI) * G / pdf
+        if (eLight.primitiveIndex == cam.sourcePrimitive)
+            emissiveColor *= projection(-lightDir, PROJECTOR, cam.projector.xyz);
         result += emissiveColor * albedo * G / (PI * pdf);
     }
 
@@ -892,7 +929,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
     // Iterate through all lights (skip lights[0] which is the sun)
     for (uint i = 1; i < pc.numLights; i++) {
         Light light = lights[i];
-        if (light.type != LIGHT_POINT) continue;
+        if (light.type != LIGHT_POINT && light.type < PROJECTOR) continue;
 
         // Direction and distance to light
         vec3 lightPos = light.direction;  // For point lights, direction field holds position
@@ -907,6 +944,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 
         // Distance attenuation (inverse square law) with minimum distance clamp
         float attenuation = 1.0 / max(dist * dist, 0.01);
+        if (light.type >= PROJECTOR) attenuation *= projection(-lightDir, light.type, cam.projector.xyz);
 
         // Shadow test
         vec3 shadowOrigin = hitPoint + normal * EPSILON * 2.0;
@@ -956,36 +994,8 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 // ============================================================================
 // MAIN RENDER LOOP
 // ============================================================================
-void main() {
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
-
-    // Initialize RNG - include camera position so noise pattern changes when camera moves
-#if FEATURE_ACCUMULATION
-    initRNGWithCamera(pixel, cam.totalFrames, pc.camPos);
-    // Adaptive iterations: more for first frames, fewer once accumulating
-    g_newtonMaxIter = (pc.frameIndex < 4) ? NEWTON_MAX_ITER : 4;
-#else
-    initRNGWithCamera(pixel, 0, pc.camPos);
-#endif
-
-    vec2 uv = vec2(pixel) / vec2(pc.width, pc.height);
-    uv.y = 1.0 - uv.y;
-
-    // Subpixel jitter for anti-aliasing
-#if FEATURE_JITTER
-    // A per-pixel rotated R2 sequence covers the pixel more evenly than
-    // independent random offsets. Center the first interactive preview.
-    uint seed = pcgHash(uint(pixel.x) + uint(pixel.y) * pc.width);
-    vec2 shift = vec2(seed & 65535u, seed >> 16u) / 65536.0;
-    vec2 jitter = fract(shift + float(pc.frameIndex) * vec2(0.754877666, 0.569840296)) - 0.5;
-    if (cam.immediate != 0u && pc.frameIndex == 0u) jitter = vec2(0.0);
-#else
-    vec2 jitter = vec2(0.0);
-#endif
-
-    Ray ray = getCameraRay(uv, jitter);
-    vec3 primaryPos = ray.origin + ray.direction * 1.0e4;  // Sky: a far point along the ray
+vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryCSG, out vec3 primaryPos) {
+    primaryPos = ray.origin + ray.direction * 1.0e4;  // Sky: a far point along the ray
     vec3 color = vec3(0.0);
     vec3 throughput = vec3(1.0);
     bool terminated = false;  // Track if ray was properly terminated
@@ -1015,15 +1025,23 @@ void main() {
         int csgMatId = 0;
 #endif
 
-        bool hitBezier = hitAllInstances(ray, EPSILON, T_MAX, t, normal, hitMatId);
+        uint hitInstance;
+#if FEATURE_MESH_INSTANCES
+        bool hitBezier = (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshBVHNodes,
+                                      t,normal,hitMatId,hitInstance);
+#else
+        bool hitBezier = hitAllInstancesNR(ray, EPSILON, T_MAX, t, normal, hitInstance);
+        if (hitBezier) hitMatId = instances[hitInstance].materialId;
+#endif
 
 #if FEATURE_CSG
         // CSG object test (interval-based, exact edges)
         float csgT;
         vec3 csgN;
         int csgMat;
+        uint hitRoot;
         float tMaxCSG = hitBezier ? t : T_MAX;
-        if (hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat)) {
+        if ((bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
             t = csgT;
             normal = csgN;
             hitCSGFlag = true;
@@ -1068,17 +1086,7 @@ void main() {
         // Floor material (scene-defined)
         if (hitFloorFlag) {
             Material floorMat = materials[pc.floorMaterialId];
-            vec3 color1 = vec3(floorMat.r, floorMat.g, floorMat.b);
-            vec3 floorColor;
-
-            if (floorMat.type == MAT_CHECKER) {
-                // Checker: color2 in roughness/metallic/ior, scale in emissive
-                vec3 color2 = vec3(floorMat.roughness, floorMat.metallic, floorMat.ior);
-                float scale = floorMat.emissive;
-                floorColor = checkerPattern(hitPoint, scale, color1, color2);
-            } else {
-                floorColor = color1;
-            }
+            vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
 
             vec3 lightDir, lightCol;
             bool hasSun = getSunLight(lightDir, lightCol);
@@ -1133,7 +1141,8 @@ void main() {
         // CSG object materials - lookup from buffer
         if (hitCSGFlag) {
             Material mat = materials[csgMatId];
-            vec3 matColor = vec3(mat.r, mat.g, mat.b);
+            vec3 matColor = vec3(mat.r,mat.g,mat.b);
+            if (mat.type >= MAT_CHECKER) matColor = surfaceColor(mat,csgLocalPoint(hitRoot,hitPoint));
 
 #if FEATURE_EMISSION
             if (mat.type == MAT_EMISSIVE) {
@@ -1158,7 +1167,8 @@ void main() {
                 vec3 refracted = refract(ray.direction, n, eta);
                 bool reflected = length(refracted) < 0.5;
 #if FEATURE_FRESNEL
-                if (cam.immediate == 0u && rand() < fresnel(abs(cosTheta), mat.ior)) reflected = true;
+                float threshold = cam.immediate == 0u ? rand() : (bounce == 0 ? lensStratum : 1.);
+                if (threshold < fresnel(abs(cosTheta), mat.ior)) reflected = true;
 #endif
                 if (reflected) {
                     ray.origin = hitPoint + n * EPSILON * 2.0;
@@ -1249,17 +1259,35 @@ void main() {
         // Material id comes straight from the hit (per-triangle for meshes)
         Material mat = materials[hitMatId];
         uint matType = mat.type;
-        vec3 baseColor = vec3(mat.r, mat.g, mat.b);
-
-
-#if FEATURE_BUMP
-        // Bump mapping for rough metals (metallic field encodes bump strength)
-        if (matType == MAT_METAL && mat.metallic > 0.0) {
-            float bumpStrength = mat.metallic;
-            float bumpScale = 25.0;  // Fixed scale for hammered effect
-            normal = bumpNormal(hitPoint, normal, bumpScale, bumpStrength);
+        vec3 baseColor = vec3(mat.r,mat.g,mat.b);
+#if FEATURE_MESH_INSTANCES
+        if (bounce==0 && meshInstances[hitInstance]._pad0!=0u) {
+            float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
+            color+=vec3(.05,.85,1.)*(.04+rim);
         }
 #endif
+        if (matType >= MAT_CHECKER || (matType == MAT_METAL && mat.metallic > 0.)) {
+#if FEATURE_MESH_INSTANCES
+            MeshInstance obj = meshInstances[hitInstance];
+            vec4 wp = vec4(hitPoint,1.);
+            vec3 localPoint = vec3(dot(obj.w2l0,wp),dot(obj.w2l1,wp),dot(obj.w2l2,wp));
+            mat3 basis = transpose(mat3(obj.l2w0.xyz,obj.l2w1.xyz,obj.l2w2.xyz));
+#else
+            BezierInstance obj = instances[hitInstance];
+            mat3 basis = buildRotationMatrix(obj.rotation.x,obj.rotation.y,obj.rotation.z);
+            vec3 localPoint = transpose(basis)*(hitPoint-obj.position)/obj.scale;
+#endif
+            if (matType >= MAT_CHECKER) {
+                baseColor = surfaceColor(mat,localPoint);
+                matType = MAT_DIFFUSE;
+            }
+#if FEATURE_BUMP
+            else {
+                vec3 localN = normalize(transpose(basis)*normal);
+                normal = normalize(basis*bumpNormal(localPoint,localN,25.,mat.metallic));
+            }
+#endif
+        }
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
@@ -1353,7 +1381,7 @@ void main() {
 
 #if FEATURE_FRESNEL
             float F = fresnel(cosTheta, mat.ior);
-            bool doReflect = (cam.immediate != 0u) ? F > 0.5 : rand() < F;
+            bool doReflect = (cam.immediate != 0u) ? F > (bounce == 0 ? lensStratum : .5) : rand() < F;
 #else
             bool doReflect = false;
 #endif
@@ -1396,6 +1424,136 @@ void main() {
         color = vec3(0.0);  // Discard invalid samples
     }
 
+    return color;
+}
+
+// Bound all lens rays by expanding each mesh's local BVH root. At axial
+// depth z their maximum offset from the chief ray is R * abs(1 - z/focus).
+// This preserves defocused silhouettes even where the center ray misses.
+bool lensMayHitMesh(Ray chief, vec3 forward) {
+    if (pc.numMeshBVHNodes == 0u) return false;
+    for (uint i = 0u; i < uint(meshInstances.length()); ++i) {
+        MeshInstance inst = meshInstances[i];
+        if (inst.rootNode == 0xffffffffu) break;
+        BVHNode root = meshBVHNodes[inst.rootNode];
+        vec3 low = vec3(root.minX, root.minY, root.minZ);
+        vec3 high = vec3(root.maxX, root.maxY, root.maxZ);
+        vec4 origin = vec4(chief.origin, 1.);
+        vec3 ro = vec3(dot(inst.w2l0, origin), dot(inst.w2l1, origin), dot(inst.w2l2, origin));
+        mat3 local = transpose(mat3(inst.w2l0.xyz, inst.w2l1.xyz, inst.w2l2.xyz));
+        vec3 axis = local * forward;
+        float scale = length(axis);
+        float z = dot((low + high) * .5 - ro, axis) / scale;
+        float span = dot((high - low) * .5, abs(axis)) / scale;
+        if (z + span <= 0.) continue;
+        float pad = cam.projector.w * (abs(scale - z / cam.prevCamTarget.w) + span / cam.prevCamTarget.w);
+        if (meshHitAABB(low - pad, high + pad, ro, local * chief.direction, 0., T_MAX)) return true;
+    }
+    return false;
+}
+
+// A BVH leaf is a conservative group of analytic objects. A miss keeps
+// the floor and background on the chief ray, including their normal shading.
+bool lensMayHitObject(Ray chief, vec3 forward) {
+#if FEATURE_CSG
+    if (pc.numCSGBVHNodes == 0u) return pc.numCSGRoots != 0u;
+    int count = 1;
+    csgBVHStack[0] = 0u;
+    while (count > 0) {
+        uint index = csgBVHStack[--count];
+        CSGBVHNode node = csgBVHNodes[index];
+        vec3 low = vec3(node.minX, node.minY, node.minZ);
+        vec3 high = vec3(node.maxX, node.maxY, node.maxZ);
+        float z = dot((low + high) * .5 - chief.origin, forward);
+        float span = dot((high - low) * .5, abs(forward));
+        if (z + span <= 0.) continue;
+        float focus = cam.prevCamTarget.w;
+        float pad = cam.projector.w * (abs(focus - z) + span) / focus;
+        if (!hitAABB(low - pad, high + pad, chief.origin, chief.direction, 0., T_MAX)) continue;
+        if (isCSGBVHLeaf(index) || count > 30) return true;
+        csgBVHStack[count++] = node.rightOrCount;
+        csgBVHStack[count++] = node.leftOrFirst;
+    }
+#endif
+    return false;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
+
+    // Initialize RNG - include camera position so noise pattern changes when camera moves
+#if FEATURE_ACCUMULATION
+    initRNGWithCamera(pixel, cam.totalFrames, pc.camPos);
+    // Adaptive iterations: more for first frames, fewer once accumulating
+    g_newtonMaxIter = (pc.frameIndex < 4) ? NEWTON_MAX_ITER : 4;
+#else
+    initRNGWithCamera(pixel, 0, pc.camPos);
+#endif
+
+    vec2 uv = vec2(pixel) / vec2(pc.width, pc.height);
+    uv.y = 1.0 - uv.y;
+
+    // Subpixel jitter for anti-aliasing
+#if FEATURE_JITTER
+    // A per-pixel rotated R2 sequence covers the pixel more evenly than
+    // independent random offsets. Center the first interactive preview.
+    uint seed = pcgHash(uint(pixel.x) + uint(pixel.y) * pc.width);
+    vec2 shift = vec2(seed & 65535u, seed >> 16u) / 65536.0;
+    vec2 jitter = fract(shift + float(pc.frameIndex) * vec2(0.754877666, 0.569840296)) - 0.5;
+    if (cam.immediate != 0u && pc.frameIndex == 0u) jitter = vec2(0.0);
+#else
+    vec2 jitter = vec2(0.0);
+#endif
+
+    Ray chief = getCameraRay(uv, jitter);
+    vec3 primaryPos;
+    vec3 color = vec3(0.);
+    // Sample a circular pupil. Rays for the same pixel converge at one
+    // axial depth. The innermost sample supplies the reprojection depth.
+    int samples = cam.projector.w > 0. ? int(clamp(cam.lensSamples, 2u, 8u)) : 1;
+    vec3 forward = normalize(pc.camTarget - pc.camPos);
+    vec3 right = normalize(cross(forward, vec3(0,1,0)));
+    vec3 up = cross(right, forward);
+    // Reuse conservative misses for primary visibility only. Secondary rays
+    // can leave the pupil bounds, including shadows on the floor.
+    bool primaryMesh = true;
+    bool primaryCSG = true;
+    if (samples > 1 && cam.lensSampling != 0u) {
+        primaryMesh = lensMayHitMesh(chief, forward);
+        if (!primaryMesh) {
+            if (cam.lensSampling == 2u) primaryCSG = lensMayHitObject(chief, forward);
+            if (cam.lensSampling == 1u || !primaryCSG) samples = 1;
+        }
+    }
+    vec3 focus = chief.origin + chief.direction * (cam.prevCamTarget.w / dot(chief.direction, forward));
+    // Interleaved gradient noise decorrelates neighboring disks without
+    // changing the pattern between frames in Stable mode.
+    float rotation = fract(52.9829189 * fract(dot(vec2(pixel), vec2(.06711056, .00583715))));
+    float phase = 2. * PI * fract(rotation + float(cam.totalFrames) * .61803399);
+    float radialOffset = samples > 1 ? rand() : 0.;
+    for (int i = 0; i < samples; ++i) {
+        Ray path = chief;
+        if (samples > 1) {
+            // Equal-area annuli at the golden angle. No fixed pinhole
+            // contribution, so bright defocused points fill the pupil.
+            float angle = phase + float(i) * 2.39996323;
+            float radius = cam.projector.w * sqrt((float(i) + radialOffset) / float(samples));
+            path.origin += radius * (cos(angle) * right + sin(angle) * up);
+            path.direction = normalize(focus - path.origin);
+        }
+        vec3 hit;
+        // Stratify the first glass interface in stable mode so a flat
+        // dielectric can show both the room reflection and its interior.
+        // Permute Fresnel strata independently of distance from pupil center.
+        int slot = i + int(rotation * float(samples));
+        if (slot >= samples) slot -= samples;
+        float stratum = (float(slot) + .5) / float(samples);
+        color += traceCameraPath(path, stratum, primaryMesh, primaryCSG, hit);
+        if (i == 0) primaryPos = hit;
+    }
+    color /= float(samples);
+
 #if FEATURE_ACCUMULATION
     // Temporal reprojection: find where this pixel's primary hit was in the
     // previous frame and reuse that history if the same surface was there.
@@ -1409,7 +1567,7 @@ void main() {
         float f = dot(d, pf);
         if (f > 1.0e-4) {
             float aspect = float(pc.width) / float(pc.height);
-            float fov = 0.8;  // Must match getCameraRay
+            float fov = cam.prevCamPos.w;  // Must match getCameraRay
             float u = 0.5 + dot(d, pr) / (f * fov * aspect);
             float v = 0.5 + dot(d, pu) / (f * fov);
             // getCameraRay addresses pixel i as i + jitter with jitter in [-0.5, 0.5),

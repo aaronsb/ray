@@ -1,0 +1,40 @@
+; Material reference. Change seed and rotation in Developer controls.
+(physics off)
+(include "../lib/objects.inc")
+(var seed 17 0 100)
+(seed $seed)
+(include "../lib/materials.inc")
+(var rotation 25 0 360)
+(let radius 0.94)
+(var azimuth 320 0 360)
+(var elevation 58 0 90)
+(sun (azimuth $azimuth) (elevation $elevation) (intensity 1.25) (ambient 0.18))
+(background 0.16 0.21 0.29)
+(material stage (base chalk) (rgb 0.36 0.39 0.45))
+(floor (y 0) stage)
+
+; Back row. Six independent colors, with a smooth change in blue along the row.
+(materials glaze 6 (base chalk)
+  (rgb (random 0.12 0.94) (random 0.06 0.85) (fbm (* 0.38 (index)) 0.7)))
+(shape (sphere (at -6 $radius -3) (r $radius) (rotate 0 $rotation 20)) glaze-1)
+(shape (sphere (at -3.6 $radius -3) (r $radius) (rotate 0 $rotation 20)) glaze-2)
+(shape (sphere (at -1.2 $radius -3) (r $radius) (rotate 0 $rotation 20)) glaze-3)
+(shape (sphere (at 1.2 $radius -3) (r $radius) (rotate 0 $rotation 20)) glaze-4)
+(shape (sphere (at 3.6 $radius -3) (r $radius) (rotate 0 $rotation 20)) glaze-5)
+(shape (sphere (at 6 $radius -3) (r $radius) (rotate 0 $rotation 20)) glaze-6)
+
+; Middle row. Metals and glass.
+(shape (sphere (at -6 $radius 0) (r $radius) (rotate 0 $rotation 20)) chrome)
+(shape (sphere (at -3.6 $radius 0) (r $radius) (rotate 0 $rotation 20)) brass)
+(shape (sphere (at -1.2 $radius 0) (r $radius) (rotate 0 $rotation 20)) rose-gold)
+(shape (sphere (at 1.2 $radius 0) (r $radius) (rotate 0 $rotation 20)) crystal)
+(shape (sphere (at 3.6 $radius 0) (r $radius) (rotate 0 $rotation 20)) lagoon)
+(shape (sphere (at 6 $radius 0) (r $radius) (rotate 0 $rotation 20)) amber)
+
+; Front row. Object-local patterns and diffuse references.
+(shape (sphere (at -6 $radius 3) (r $radius) (rotate 0 $rotation 20)) grid)
+(shape (sphere (at -3.6 $radius 3) (r $radius) (rotate 0 $rotation 20)) granite)
+(shape (sphere (at -1.2 $radius 3) (r $radius) (rotate 0 $rotation 20)) carrara)
+(shape (sphere (at 1.2 $radius 3) (r $radius) (rotate 0 $rotation 20)) candy)
+(shape (sphere (at 3.6 $radius 3) (r $radius) (rotate 0 $rotation 20)) clay)
+(shape (sphere (at 6 $radius 3) (r $radius) (rotate 0 $rotation 20)) ink)

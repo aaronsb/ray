@@ -11,17 +11,11 @@
 
 #include "ray_renderer.h"
 #include "scene_session.h"
+#include "scene_files.h"
 #include <QDir>
-
-#ifdef RAY_DISPENSER
-void registerDispenserScheme();
-SceneSession::Window createDispenser(SceneSession&, const parametric::PhysicsScene&);
-#endif
+#include <QDateTime>
 
 int main(int argc, char* argv[]) {
-#ifdef RAY_DISPENSER
-    registerDispenserScheme();
-#endif
     QApplication app(argc, argv);
     app.setApplicationName("ray");
     app.setApplicationVersion("2.0");
@@ -47,7 +41,7 @@ int main(int argc, char* argv[]) {
     parser.addOption(noExitOption);
 
     QCommandLineOption sceneOption(QStringList() << "s" << "scene",
-                                   "Scene file to load (.scene format). Use F6/F7 to browse adjacent files.",
+                                   "Scene file to load (.scene format). Use Ctrl+PgUp/PgDown to browse adjacent files.",
                                    "file");
     parser.addOption(sceneOption);
 
@@ -71,11 +65,8 @@ int main(int argc, char* argv[]) {
     QCommandLineOption dispersionOption(
         "dispersion", "Caustic IOR offset for red and blue (0 to 0.1, default 0).", "offset", "0");
     parser.addOption(dispersionOption);
-#ifdef RAY_DISPENSER
-    QCommandLineOption dispenserOption("dispenser", "Open the interactive physics and caustics sandbox.");
-    parser.addOption(dispenserOption);
-#endif
-    QCommandLineOption modeOption("mode", "Vulkan mode: auto, immediate or quality.", "mode", "auto");
+    parser.addOption({"dispenser", "Open the gumballs example."});
+    QCommandLineOption modeOption("mode", "Vulkan mode: auto, immediate, quality or stable.", "mode", "auto");
     QCommandLineOption secondsOption("seconds", "Quality refinement time in seconds (0 = unlimited).",
                                      "duration", "5");
     parser.addOption(modeOption);
@@ -94,14 +85,13 @@ int main(int argc, char* argv[]) {
     }
 
     FramePolicy policy;
-    const auto mode = parser.value(modeOption);
-    if (mode == "immediate")
-        policy.mode = RenderMode::Immediate;
-    else if (mode == "quality")
-        policy.mode = RenderMode::Quality;
-    else if (mode != "auto") {
-        fprintf(stderr, "--mode must be auto, immediate or quality.\n");
-        return 2;
+    if (parser.isSet(modeOption)) {
+        try {
+            policy.mode = parametric::parseMode(parser.value(modeOption).toStdString());
+        } catch (const std::exception& error) {
+            fprintf(stderr, "%s\n", error.what());
+            return 2;
+        }
     }
     const double seconds = parser.value(secondsOption).toDouble(&valid);
     if (!valid || !(seconds >= 0 && seconds <= 86400)) {
@@ -113,7 +103,7 @@ int main(int argc, char* argv[]) {
     QString path = parser.value(sceneOption);
     if (parser.isSet("collection")) {
         const QDir dir(parser.value("collection"));
-        const auto files = dir.entryList({"*.scene"}, QDir::Files, QDir::Name);
+        const auto files = playableScenes(dir);
         if (files.isEmpty() || !path.isEmpty()) {
             fprintf(stderr, "Use --collection with a nonempty scene directory and no --scene.\n");
             return 2;
@@ -122,8 +112,10 @@ int main(int argc, char* argv[]) {
     }
 
     printf("=== Ray's Bouncy Castle ===\n");
-    printf("Ctrl+O open, F4 collection, F5 reload, F6/F7 previous/next, F8 inspector\n");
-    printf("F1 Auto, F2 Immediate, F3 Quality, S screenshot, Esc quit\n");
+    if (!parser.isSet("view") && !parser.isSet(screenshotOption))
+        printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
+    printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
+    printf("Ctrl+1 Auto, Ctrl+2 Immediate, Ctrl+3 Quality, Ctrl+4 Stable, Ctrl+Shift+P screenshot, Esc quit\n");
 
     // Vulkan setup
     QVulkanInstance inst;
@@ -135,24 +127,10 @@ int main(int argc, char* argv[]) {
 
     const bool direct = parser.isSet("view") || parser.isSet(screenshotOption);
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
-#ifdef RAY_DISPENSER
-    if ((parser.isSet(dispenserOption) || !parser.isSet(modeOption)) && !parser.isSet(screenshotOption))
-        session.untitledSource = "; Ctrl+Enter previews this scene. Ctrl+S saves it.\n"
-                                 "(physics (gravity 0 -9.81 0))\n"
-                                 "(projector (x -0.65) (pattern solid))\n\n"
-                                 "(body marble (shape sphere) (material glass))\n"
-                                 "(emitter chute (bodies marble) (count 4) (interval 0.6))\n"
-                                 "(on (key space) (emit chute))\n";
-#endif
+    if (parser.isSet(modeOption)) session.modeOverride = policy.mode;
+    if (path.isEmpty())
+        path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
     session.createWindow = [&](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
-#ifdef RAY_DISPENSER
-        if (scene->physics.active()) {
-            auto sandbox = createDispenser(session, scene->physics);
-            if (direct)
-                static_cast<QWidget*>(sandbox.get())->show();
-            return sandbox;
-        }
-#endif
         if (!inst.isValid() && !inst.create()) {
             qWarning("Failed to create Vulkan instance: %d", inst.errorCode());
             return {};
@@ -174,10 +152,13 @@ int main(int argc, char* argv[]) {
         });
 
         // Set scene file if specified
+        const float spread = scene->physics.active() && !parser.isSet(dispersionOption)
+                               ? scene->physics.dispersion : dispersion;
+        policy.mode = scene->render.mode;
         window.setScene(session.path, std::move(scene));
 
         window.setFramePolicy(policy);
-        window.setDispersion(dispersion);
+        window.setDispersion(spread);
         window.setSpinOnStart(parser.isSet(spinOption));
         window.setOrbitOnStart(parser.isSet(orbitOption));
         window.setCausticGrid(parser.value(causticGridOption).toUInt());
@@ -199,17 +180,28 @@ int main(int argc, char* argv[]) {
             QTimer::singleShot(100, &window, &RayWindow::checkScreenshotReady);
         }
 
-        session.dispatch = [&window, &policy](const QJsonArray& args) {
+        session.dispatch = [&window](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
-            if (args[0] == "mode") {
-                policy.mode = args[1] == "auto"        ? RenderMode::Auto
-                              : args[1] == "immediate" ? RenderMode::Immediate
-                                                       : RenderMode::Quality;
-                renderer->setRenderMode(policy.mode);
+            if (args[0] == "lens") {
+                renderer->setLens(args[1].toDouble(), args[2].toDouble(), args[3].toDouble());
                 return true;
             }
+            if (args[0] == "mode") {
+                renderer->setRenderMode(parametric::parseMode(args[1].toString().toStdString()));
+                return true;
+            }
+            if (args[0] == "pause-tracks" || args[0] == "restart-tracks")
+                return renderer->controlTracks(args[0] == "restart-tracks");
+            if (args[0] == "screenshot") {
+                const auto file = QDateTime::currentDateTime().toString("'raytrace_'yyyyMMdd_hhmmss_zzz'.png'");
+                if (!renderer->saveScreenshot(file)) return false;
+                qInfo() << "Saved screenshot" << QFileInfo(file).absoluteFilePath();
+                return true;
+            }
+            if (renderer->hasPhysics() && args[0] != "target")
+                return renderer->physicsCommand(args);
             if (args[0] == "move")
                 return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
                                           args[4].toDouble());
@@ -223,6 +215,7 @@ int main(int argc, char* argv[]) {
             }
             return false;
         };
+        QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
         if (direct) {
             window.show();

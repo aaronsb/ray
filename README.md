@@ -25,34 +25,38 @@ cmake --build .
 ./ray
 
 # Native Vulkan renderer with RGB caustics
-./ray --scene ../scenes/dragon.scene --dispersion 0.008
+./ray --scene ../scenes/showcase/dragon.scene --dispersion 0.008
 
 # Viewer only
-./ray --view --scene ../scenes/demo.scene
+./ray --view --scene ../scenes/showcase/demo.scene
 
 # Take screenshot after 100 frames
-./ray --scene ../scenes/teapot.scene --screenshot teapot.png --frames 100
+./ray --scene ../scenes/showcase/teapot.scene --screenshot teapot.png --frames 100
 ```
 
 ## Editor workspace
 
 Ray opens a persistent Qt workspace with the viewer on the left and the
-scene source on the right. Drag the divider to resize. Use **Ctrl+Enter**
+scene source on the right. Drag the divider to resize. Use **Ctrl+B**
 to preview unsaved changes, **Ctrl+S** to save and **Ctrl+E** to hide or
 show the editor. Invalid edits leave the previous preview running.
-**File → New scene** creates an untitled scene. **Edit → Find** searches the source.
-The **Render** menu selects Vulkan quality modes. Physics scenes have a
-**Simulation** menu for pause, restart and clear.
+**File → Open folder** fills the Project tree. **Ctrl+P** searches project files,
+**Ctrl+G** jumps to a line, and **Run → Check scene** lints the current buffer
+without replacing the preview.
+The **Render** menu selects the active Vulkan mode. Press **Ctrl+Enter**
+to focus the command line below the menu bar. Matches appear as you type.
+Tab completes the selected
+match and Enter runs it. **View → Developer controls** opens the scene panel.
 
-For a standalone viewer, run `./build/ray --view --scene scenes/demo.scene`.
+For a standalone viewer, run `./build/ray --view --scene scenes/showcase/demo.scene`.
 Screenshot runs also bypass the workspace.
 
-## Browse and inspect scenes
+## Projects and developer controls
 
 Run `./build/ray --collection scenes --inspect` from the repository root.
-**Ctrl+O** opens a file, **F4** lists scenes, **F5** reloads, **F6/F7**
-step between files, and **F8** toggles the inspector. Try
-[gumballs.scene](scenes/gumballs.scene) and press Space to drop a batch.
+**Ctrl+O** opens a file, **Ctrl+P** searches project files, **Ctrl+R** reloads, **Ctrl+PgUp/PgDown**
+step between files, and **Ctrl+D** toggles Developer controls. Try
+[gumballs.scene](scenes/physics/gumballs.scene) and press Space to drop a batch.
 See [scene controls](docs/scene-controls.md) for variables, actions, physics,
 and the optional stdin command interface.
 
@@ -60,9 +64,10 @@ and the optional stdin command interface.
 
 | Key | CLI | Behavior |
 | --- | --- | --- |
-| F1 | `--mode auto` | Default. Switch to Immediate during motion and return to Quality after 250 ms of stillness. |
-| F2 | `--mode immediate` | Three ray bounces, simplified specular shading and adaptive 50–100% linear resolution. Stop after 16 stationary frames. |
-| F3 | `--mode quality` | Full resolution and progressive sampling for five seconds after each edit. |
+| Ctrl+1 | `--mode auto` | Default when a scene omits its mode. Switch to Immediate during motion and return to Quality after 250 ms of stillness. |
+| Ctrl+2 | `--mode immediate` | Three ray bounces, simplified specular shading and adaptive 50–100% linear resolution. Stop after 16 stationary frames. |
+| Ctrl+3 | `--mode quality` | Full resolution and progressive sampling for five seconds after each edit. |
+| Ctrl+4 | `--mode stable` | Fixed samples, full resolution and one cached caustic pass until the scene changes. |
 
 Set `--seconds 10` for longer refinement or `--seconds 0` to continue
 indefinitely. A screenshot's `--frames` takes precedence. Mode and resolution
@@ -71,32 +76,83 @@ when only the camera changes. Immediate uses the existing compute renderer
 with cheaper shading and linear upscaling. The GPU timing thresholds aim
 for interactive motion and do not guarantee a particular frame rate.
 
-## Two rendering modes
+## Scene browser
 
-**Dispenser** opens by default or with `--dispenser`. The app embeds the
-WebGL 2 sandbox in Qt WebEngine and loads local assets without a server.
-Choose a shape and material, then click **Dispense** or **Auto drop**.
-Mixed materials enables the glass/metal ratio slider. Pause freezes physics
-while you adjust the projector and camera. Clear empties the box.
-The physics simulation uses [Rapier 0.12.0](src/apps/dispenser/vendor/LICENSE).
-The build generates triangle data from the [teapot and dragon assets](scenes/assets/README.md).
-The dragon is for research and non-commercial use with attribution to XYZ RGB Inc.
+Use **Ctrl+P** to search by folder or file name. **Ctrl+Page Up** and
+**Ctrl+Page Down** cycle through examples by filename. Ray and scenecheck
+also accept an old flat path when the filename uniquely identifies an example.
 
-**Vulkan** runs when the scene uses native geometry or lights. Press **D** to toggle RGB caustics and **C**
-to switch between adaptive and fixed photon grids. Dispersion varies the
-refractive index of red and blue photons around each material's IOR. It
-affects the light pass only. The camera can reuse the photon map after
-64 stationary passes. Object motion, sun changes and dispersion settings
-invalidate the cache. Use **Tab** to select a mesh and **Space** to spin it.
-Physics and the 13-band light pass are available in the dispenser.
+- [Showcase](scenes/showcase) covers the Cornell box, lighting, CSG, teapot and dragon.
+- [Optics](scenes/optics) explores lenses, refraction and caustics.
+- [Physics](scenes/physics) contains the dispensers, collision, gem drop and pendant.
+- [Materials](scenes/materials) contains the reference library and interactive pattern lab.
+- [Tests](scenes/tests) isolates shapes, glass and cube arrays.
+
+Open **Developer controls** with **Ctrl+D**. Increase aperture from zero
+to see depth of field. Use **lens-sampling** to compare selective and full
+lens sampling. See the [sampling guide](docs/scene-controls.md#lens-sampling).
+
+## Camera paths
+
+Open [the pendant tour](scenes/physics/pendant-tour.scene) to follow the
+diamond from three viewpoints. [Tracks](scenes/materials/tracks.scene)
+uses the same clock for the camera, focus, geometry and stripe phase.
+See [camera paths and tracks](docs/scene-format.md#camera-paths-and-tracks).
+
+## Material reference
+
+Open [material-library.scene](scenes/materials/material-library.scene) to compare
+seeded colors, polished metals, glass and procedural surfaces. Reuse the
+[materials include](scenes/lib/materials.inc) in another file with
+`(include "lib/materials.inc")`. The [scene language guide](docs/scene-format.md#math-and-random-values)
+covers expressions, random series and object-local patterns.
+
+## Native physics
+
+Ray opens [gumballs.scene](scenes/physics/gumballs.scene) by default or with
+`--dispenser`. Bullet advances rigid bodies at 120 Hz. Vulkan traces the
+moving meshes and projects light through them. In Developer controls,
+choose the shape and material, apply your changes, then click **Dispense**.
+The scene drops a batch on startup and on Space. The default **random**
+material draws from seeded glass and metal finishes. Change **seed** to
+generate new colors, glass indices of refraction and metal roughness.
+Choose **gems** for a random [gemstone](scenes/lib/gems.inc) per drop,
+or limit the draw to **metals**, **crystals**, **amorphous**, **minerals**
+or **vegetation**. Try **step-cut** with **gems**.
+**Restart** replays the same sequence. Open [gumballs-outdoors.scene](scenes/physics/gumballs-outdoors.scene)
+to compare the same drops in daylight over a checker floor.
+Both use 2.64 cm balls. Adjust **case-width-cm** to change the
+[physical scale](docs/scene-controls.md#physical-scale) of the drop.
+
+The bundled scenes use `(render (mode stable))` for a fixed full-resolution image without
+progressive refinement. The CLI `--mode` overrides the scene on load.
+Changing modes from the menu keeps the running simulation intact.
+
+Open [gem-drop.scene](scenes/physics/gem-drop.scene) for five cuts with
+seeded gemstone finishes. Space pours ten stones at a time, up to 32.
+The default case is 10 cm wide. Increase **case-width-cm** for a larger
+display with a longer fall under the same gravity.
+Adjust **warmth** to change the emitter color or **lamp-x** to move it.
+Reduce **lamp-radius** for sharper caustics at the same lamp power. The
+**cell-size** control sets the spacing of photon deposits. Smaller values
+resolve finer details but can reveal gaps between samples.
+
+Open [pendant.scene](scenes/physics/pendant.scene) and left-drag the diamond
+through the spectrum. Release to let it swing. **Ctrl+D** exposes focal
+length, chain length, launch speed and seed.
+
+Open [pattern-lab.scene](scenes/materials/pattern-lab.scene) to grab patterned bodies.
+Use **Ctrl+D** to select a target by name, set its position or apply an impulse.
+Declare `(physics on)` for simulation and `(physics off)` for a static scene.
+
+The [dragon asset](scenes/assets/README.md) is for research and non-commercial
+use with attribution to XYZ RGB Inc.
 
 ## Requirements
 
 - **CMake** 3.20 or higher
 - **Qt6** (Core, Gui, Widgets)
-- Dispenser builds also need Qt 6.6+ WebEngineWidgets, Python 3 and NumPy.
-  Use `-DRAY_DISPENSER=OFF` for a Vulkan-only build.
-- Dispenser runtime needs WebGL 2 and EXT_color_buffer_float.
+- **Bullet** rigid body physics library and development headers
 - **Vulkan SDK** 1.2 or higher
 - **glslc** shader compiler (included with Vulkan SDK)
 - C++17 compatible compiler
@@ -105,12 +161,12 @@ Physics and the 13-band light pass are available in the dispenser.
 
 **Arch Linux:**
 ```bash
-sudo pacman -S cmake qt6-base qt6-webengine python-numpy vulkan-devel
+sudo pacman -S cmake qt6-base bullet vulkan-devel
 ```
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install cmake qt6-base-dev qt6-webengine-dev python3-numpy vulkan-sdk
+sudo apt install cmake qt6-base-dev libbullet-dev vulkan-sdk
 ```
 
 **macOS:**
@@ -156,24 +212,27 @@ Options:
 
 ```bash
 # Load and display a scene
-./ray --scene ../scenes/demo.scene
+./ray --scene ../scenes/showcase/demo.scene
 
 # Render scene to image (headless mode)
-./ray --scene ../scenes/demo.scene --screenshot output.png --frames 200
+./ray --scene ../scenes/showcase/demo.scene --screenshot output.png --frames 200
 
 # Debug mode with validation layers
-./ray --scene ../scenes/demo.scene --debug
+./ray --scene ../scenes/showcase/demo.scene --debug
 
 # Interactive mode with screenshot option
-./ray --scene ../scenes/demo.scene --screenshot output.png --no-exit
+./ray --scene ../scenes/showcase/demo.scene --screenshot output.png --no-exit
 ```
 
 ### Interactive Controls
 
-- **Left mouse drag**: Orbit camera around scene
-- **Right mouse drag**: Pan camera
+- **Left-click** selects a physics body. Drag it while running or paused.
+- **Middle-drag** or dragging empty space with the left button orbits the camera.
+- **Shift+middle-drag** pans parallel to the screen.
+- **Right-drag** pans across the XZ plane.
+- **Ctrl+right-drag** moves the camera up or down along the Y axis.
 - **Scroll wheel**: Zoom in/out
-- **S**: Save screenshot to `screenshot.png`
+- **Ctrl+Shift+P** saves a timestamped screenshot
 - **Esc**: Quit application
 
 ## Scene Files
@@ -196,7 +255,7 @@ Scenes are defined using S-expressions. Here's a minimal example:
        red)
 
 ; Bezier patch instances (Utah teapot)
-(include "teapot.scene")
+(include "assets/teapot-patches.scene")
 (instance teapot (at 0 0 -5) (scale 0.5) (rotate 0 45 0) glass)
 ```
 
@@ -247,8 +306,9 @@ raydemo/
 │       └── random.glsl       # RNG (PCG)
 │
 ├── scenes/                    # Example scene files
-│   ├── demo.scene            # CSG showcase + teapots
-│   └── teapot.scene          # Utah teapot Bezier patch data
+│   ├── showcase/ optics/ materials/ physics/ tests/
+│   ├── lib/                   # Shared scene declarations
+│   └── assets/                # Meshes and patch data
 │
 └── docs/
     ├── architecture.md       # Code structure overview
@@ -271,7 +331,7 @@ raydemo/
 Validates scene files and reports statistics:
 
 ```bash
-./scenecheck ../scenes/demo.scene
+./scenecheck ../scenes/showcase/demo.scene
 ```
 
 Output:

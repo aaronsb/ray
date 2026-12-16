@@ -1,19 +1,25 @@
 #include "scene_session.h"
+#include "scene_files.h"
 #include "scene_editor.h"
-#include <QDockWidget>
-#include <QStatusBar>
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
+#include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGroupBox>
+#include <QInputDialog>
 #include <QJsonDocument>
 #include <QKeyEvent>
-#include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QSocketNotifier>
+#include <QStatusBar>
 #include <QTimer>
 #include <QTreeWidget>
 #ifdef Q_OS_UNIX
@@ -37,10 +43,14 @@ SceneSession::SceneSession(bool inspect, bool listen, bool direct) : direct(dire
         qWarning("--control-stdin requires a Unix pipe");
 #endif
 }
-SceneSession::~SceneSession() { qApp->removeEventFilter(this); }
+SceneSession::~SceneSession() {
+    qApp->removeEventFilter(this);
+}
 
 void SceneSession::ready() {
     accepting = true;
+    if (renderMenu)
+        renderMenu->setEnabled(true);
     if (input)
         input->setEnabled(true);
     if (panel)
@@ -54,6 +64,7 @@ bool SceneSession::open(QString file) {
         return false;
     QString text = untitledSource;
     if (!file.isEmpty()) {
+        file = QString::fromStdString(parametric::SceneLoader::resolvePath(file.toStdString()));
         QFile source(file);
         if (!source.open(QIODevice::ReadOnly))
             return error(source.errorString());
@@ -65,15 +76,25 @@ bool SceneSession::open(QString file) {
             return false;
         path = file;
         const auto message = diagnostics->text();
-        editor->setPlainText(text);
+        if (!file.isEmpty() &&
+            (projectRoot.isEmpty() || !QFileInfo(file).absoluteFilePath().startsWith(projectRoot + "/")))
+            projectRoot = sceneRoot(file).absolutePath();
+        refreshProject();
+        resetSources(text);
+        refreshGraphs();
         updateTitle();
         diagnostics->setText(message);
         diagnostics->show();
-        statusBar()->showMessage(tr("Fix the scene and press Ctrl+Enter to preview"));
+        statusBar()->showMessage(tr("Fix the scene and press Ctrl+B to preview"));
         return true;
     }
     if (editor) {
-        editor->setPlainText(text);
+        if (!file.isEmpty() &&
+            (projectRoot.isEmpty() || !QFileInfo(file).absoluteFilePath().startsWith(projectRoot + "/")))
+            projectRoot = sceneRoot(file).absolutePath();
+        refreshProject();
+        resetSources(text);
+        refreshGraphs();
         editor->document()->setModified(false);
         updateTitle();
         statusBar()->showMessage(path.isEmpty() ? tr("New scene") : path, 4000);
@@ -82,24 +103,26 @@ bool SceneSession::open(QString file) {
 }
 
 bool SceneSession::preview(const Values& overrides) {
-    return render(path, editor ? editor->toPlainText() : renderedSource, overrides);
+    if (editor)
+        refreshGraphs();
+    return render(path, editor ? sources.front().document->toPlainText() : renderedSource, overrides, true);
 }
 
-bool SceneSession::render(const QString& file, const QString& source, const Values& overrides) {
+bool SceneSession::render(const QString& file, const QString& source, const Values& overrides, bool drafts) {
     auto scene = std::make_unique<Scene>();
     scene->overrides = overrides;
+    if (drafts)
+        addDrafts(*scene);
     const auto base = file.isEmpty() ? QDir::currentPath() : QFileInfo(file).absolutePath();
     std::string reason;
     if (!SceneLoader::loadString(source.toStdString(), *scene, (base + "/").toStdString(), &reason))
         return error(tr("Scene error — %1").arg(QString::fromStdString(reason)));
-#ifndef RAY_DISPENSER
-    if (scene->physics.active())
-        return error(tr("Physics scenes require RAY_DISPENSER=ON"));
-#endif
     auto oldPath = path;
     auto oldHandler = std::move(dispatch);
     const bool wasReady = accepting;
     accepting = false;
+    if (renderMenu)
+        renderMenu->setEnabled(false);
     if (input)
         input->setEnabled(false);
     path = file;
@@ -107,13 +130,19 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     Values nextValues;
     for (const auto& [name, v] : scene->variables)
         nextValues[name] = v.value;
-    auto info = inspect ? std::make_unique<Scene>() : nullptr;
-    if (info) {
-        info->definitions = std::move(scene->definitions);
-        info->variables = scene->variables;
-        info->physics = scene->physics;
-    }
-    const bool physics = scene->physics.active();
+    Scene info;
+    if (scene->animated.empty())
+        info.definitions = std::move(scene->definitions);
+    else
+        info.definitions = scene->definitions;
+    info.animated = scene->animated;
+    info.variables = scene->variables;
+    info.controls = scene->controls;
+    info.physics = scene->physics;
+    info.render = scene->render;
+    if (modeOverride)
+        scene->render.mode = *modeOverride;
+    auto mode = scene->render.mode;
     auto next = createWindow(std::move(scene));
     if (!next) {
         path = oldPath;
@@ -122,16 +151,14 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
             ready();
         return error(tr("Could not initialize the renderer"));
     }
+    checkMode(mode);
     values = std::move(nextValues);
     renderedSource = source;
-    if (info)
-        showInspector(*info);
+    showInspector(info);
     window = std::move(next);
     if (!direct) {
         auto* widget = qobject_cast<QWidget*>(window.get());
         Q_ASSERT(widget);
-        physicsMenu->menuAction()->setVisible(physics);
-        renderMenu->menuAction()->setVisible(!physics);
         viewer->addWidget(widget);
         widget->show();
         diagnostics->hide();
@@ -142,12 +169,12 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
 }
 
 void SceneSession::browse(int offset) {
-    QDir dir = path.isEmpty() ? QDir("scenes") : QFileInfo(path).absoluteDir();
+    QDir dir = path.isEmpty() ? QDir("scenes") : sceneRoot(path);
     if (path.isEmpty() && !dir.exists())
         dir = QDir(QCoreApplication::applicationDirPath() + "/../scenes");
     if (offset == 2) {
-        const auto files = dir.entryList({"*.scene"}, QDir::Files, QDir::Name);
-        const int current = files.indexOf(QFileInfo(path).fileName());
+        const auto files = playableScenes(dir);
+        const int current = files.indexOf(dir.relativeFilePath(QFileInfo(path).absoluteFilePath()));
         if (!files.isEmpty()) {
             const auto file = QInputDialog::getItem(nullptr, "Scene collection", dir.absolutePath(), files,
                                                     std::max(0, current), false);
@@ -164,10 +191,10 @@ void SceneSession::browse(int offset) {
             open(file);
         return;
     }
-    const auto files = dir.entryList({"*.scene"}, QDir::Files, QDir::Name);
+    const auto files = playableScenes(dir);
     if (files.isEmpty())
         return;
-    const int index = files.indexOf(QFileInfo(path).fileName());
+    const int index = files.indexOf(dir.relativeFilePath(QFileInfo(path).absoluteFilePath()));
     const int current = index < 0 && offset < 0 ? 0 : index;
     open(dir.absoluteFilePath(files[(current + offset + files.size()) % files.size()]));
 }
@@ -176,18 +203,25 @@ bool SceneSession::eventFilter(QObject*, QEvent* event) {
     if (event->type() != QEvent::KeyPress || QApplication::activeModalWidget())
         return false;
     auto* key = static_cast<QKeyEvent*>(event);
+    // Workspace actions own their shortcuts. A standalone viewer has no menu bar.
+    if (!direct)
+        return false;
+    const auto shortcut = QKeySequence(key->keyCombination());
     if (key->matches(QKeySequence::Open))
         QTimer::singleShot(0, this, [this] { browse(0); });
-    else if (key->key() == Qt::Key_F4)
+    else if (shortcut == QKeySequence("Ctrl+P"))
         QTimer::singleShot(0, this, [this] { browse(2); });
-    else if (key->key() == Qt::Key_F5)
+    else if (shortcut == QKeySequence("Ctrl+R"))
         QTimer::singleShot(0, this, [this] { open(path); });
-    else if (key->key() == Qt::Key_F6 || key->key() == Qt::Key_F7) {
-        const int step = key->key() == Qt::Key_F6 ? -1 : 1;
+    else if (shortcut == QKeySequence("Ctrl+PgUp") || shortcut == QKeySequence("Ctrl+PgDown")) {
+        int step = key->key() == Qt::Key_PageUp ? -1 : 1;
         QTimer::singleShot(0, this, [this, step] { browse(step); });
-    } else if (key->key() == Qt::Key_F8 && panel)
-        (inspectorDock ? static_cast<QWidget*>(inspectorDock) : panel.get())
-            ->setVisible(inspectorDock ? !inspectorDock->isVisible() : !panel->isVisible());
+    } else if (shortcut == QKeySequence("Ctrl+D") && panel)
+        panel->setVisible(!panel->isVisible());
+    else if (shortcut == QKeySequence("Ctrl+Shift+P"))
+        command({"screenshot"});
+    else if (key->modifiers() == Qt::ControlModifier && key->key() >= Qt::Key_1 && key->key() <= Qt::Key_4)
+        command({"mode", modeNames.at(key->key() - Qt::Key_1)});
     else
         return false;
     return true;
@@ -208,16 +242,28 @@ bool SceneSession::command(const QJsonArray& args) {
     if (op == "reload" && args.size() == 1)
         return open(path);
     if (op == "mode") {
-        if (args.size() != 2 || (args[1] != "auto" && args[1] != "immediate" && args[1] != "quality"))
+        if (args.size() != 2)
             return false;
-    } else if (op == "call" || op == "spawn" || op == "emit") {
+        for (size_t i = 0; i < modeNames.size(); ++i) {
+            if (args[1] != modeNames[i])
+                continue;
+            if (!dispatch || !dispatch(args))
+                return false;
+            checkMode(static_cast<RenderMode>(i));
+            return true;
+        }
+        return false;
+    } else if (op == "call" || op == "spawn" || op == "emit" || op == "repeat") {
         if (args.size() != 2 || !args[1].isString())
             return false;
-    } else if (op == "clear" || op == "pause" || op == "restart") {
+    } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {
         if (args.size() != 1)
             return false;
-    } else if (op == "move" || op == "target") {
-        if (op == "move" && (args.size() != 5 || args[1].toInt(-1) < 0))
+    } else if (op == "select") {
+        if (args.size() != 2 || args[1].toInt(-2) < -1)
+            return false;
+    } else if (op == "move" || op == "impulse" || op == "target") {
+        if (op != "target" && (args.size() != 5 || args[1].toInt(-1) < 0))
             return false;
         if (op == "target" && args.size() != 4)
             return false;
@@ -273,69 +319,318 @@ static void describe(QTreeWidgetItem* parent, const SExp& form) {
     row->setText(1, atoms.join(' '));
 }
 
-void SceneSession::showInspector(const Scene& scene) {
-    panel = std::make_unique<QWidget>(nullptr, direct ? Qt::Tool : Qt::Widget);
-    panel->setAttribute(Qt::WA_QuitOnClose, false);
-    panel->setWindowTitle("Scene inspector — " + QFileInfo(path).fileName());
-    auto* layout = new QVBoxLayout(panel.get());
-    auto* tree = new QTreeWidget;
-    tree->setHeaderLabels({"Definition", "Arguments"});
-    layout->addWidget(tree);
-    tree->setColumnWidth(0, 165);
+namespace {
+// Only directly bound numeric scene variables become live lens controls.
+// Projector aperture and expressions remain ordinary scene settings.
+using LensFields = std::map<std::string, QDoubleSpinBox*>;
+LensFields addLensControls(QVBoxLayout* layout, const SceneSession::Scene& scene,
+                           std::function<void(QJsonArray)> send) {
+    std::map<std::string, std::string> bindings;
     for (const auto& form : scene.definitions) {
-        describe(tree->invisibleRootItem(), form);
-        const auto& type = form.head();
-        QString op;
-        if (type == "body")
-            op = "spawn";
-        if (type == "emitter")
-            op = "emit";
-        if (type == "action")
-            op = "call";
-        if (op.isEmpty())
+        if (form.head() != "render")
             continue;
-        auto* row = tree->topLevelItem(tree->topLevelItemCount() - 1);
-        const auto id = atom(form[1]);
-        auto* button = new QPushButton(op + " " + id);
-        tree->setItemWidget(row, 1, button);
-        connect(button, &QPushButton::clicked, this, [this, op, id] { command({op, id}); });
-    }
-    if (scene.physics.active()) {
-        auto* controls = new QHBoxLayout;
-        layout->addLayout(controls);
-        for (auto op : {"pause", "clear", "restart"}) {
-            auto* button = new QPushButton(op);
-            controls->addWidget(button);
-            connect(button, &QPushButton::clicked, panel.get(), [this, op] { command({op}); });
+        for (size_t i = 1; i < form.size(); ++i) {
+            const auto& p = form[i];
+            bindings.erase(p.head());
+            if (p.size() != 2 || !p[1].isSymbol() || p[1].asSymbol().rfind("$", 0) != 0)
+                continue;
+            auto name = p[1].asSymbol().substr(1);
+            auto it = scene.variables.find(name);
+            if (it != scene.variables.end() && it->second.options.empty())
+                bindings[p.head()] = name;
         }
     }
+    if (!bindings.count("aperture") && !bindings.count("focus-distance") && !bindings.count("focal-length"))
+        return {};
+
+    auto* group = new QGroupBox(QObject::tr("Camera focus · live"));
+    layout->insertWidget(0, group);
+    auto* form = new QFormLayout(group);
+    LensFields fields;
+    auto add = [&](const char* key, QString label, double low, double high, double step) -> QDoubleSpinBox* {
+        if (!bindings.count(key))
+            return nullptr;
+        const auto& name = bindings.at(key);
+        const auto& v = scene.variables.at(name);
+        auto* row = new QHBoxLayout;
+        auto* slider = new QSlider(Qt::Horizontal);
+        auto* field = new QDoubleSpinBox;
+        fields[name] = field;
+        field->setObjectName(key);
+        field->setProperty("commandName", QString::fromStdString(name));
+        field->setAccessibleName(label);
+        field->setDecimals(4);
+        field->setRange(std::max(v.minimum, low), std::min(v.maximum, high));
+        field->setSingleStep(step);
+        field->setKeyboardTracking(false);
+        field->setValue(v.value);
+        slider->setAccessibleName(label);
+        slider->setRange(0, 1000);
+        const double start = field->minimum(), span = field->maximum() - start;
+        auto sync = [=](double value) {
+            QSignalBlocker guard(slider);
+            slider->setValue(span > 0 ? qRound((value - start) * 1000 / span) : 0);
+        };
+        sync(v.value);
+        QObject::connect(slider, &QSlider::valueChanged, field,
+                         [=](int i) { field->setValue(start + span * i / 1000.); });
+        QObject::connect(field, &QDoubleSpinBox::valueChanged, slider, sync);
+        row->addWidget(slider, 1);
+        row->addWidget(field);
+        form->addRow(label, row);
+        return field;
+    };
+    auto* aperture = add("aperture", QObject::tr("Aperture"), 0, 100, .005);
+    auto* focus = add("focus-distance", QObject::tr("Focus distance"), .001, 1e6, .05);
+    auto* focal = add("focal-length", QObject::tr("Focal length (mm)"), 5, 500, 1);
+    auto* depth = new QLabel;
+    depth->setObjectName("focusRange");
+    depth->setToolTip(
+        QObject::tr("Approximate range in scene units for a blur diameter below 0.1% of image height."));
+    form->addRow(depth);
+    const auto lens = scene.render;
+    constexpr double blurLimit = .001 * 24; // 0.1% of the film gate height
+    if (aperture) {
+        auto* stops = new QHBoxLayout;
+        auto button = [&](QString name, auto change) {
+            auto* b = new QPushButton(name);
+            stops->addWidget(b);
+            QObject::connect(b, &QPushButton::clicked, aperture,
+                             [=] { aperture->setValue(change(aperture->value())); });
+        };
+        button(QObject::tr("Stop down"), [](double a) { return a / std::sqrt(2.); });
+        button(QObject::tr("Open up"),
+               [=](double a) { return a > 0 ? a * std::sqrt(2.) : aperture->singleStep(); });
+        form->addRow(stops);
+        stops = new QHBoxLayout;
+        button(QObject::tr("Deep focus"), [=](double) {
+            // Set the near and far limits to 3/4 and 3/2 of the focus distance.
+            const double distance = focus ? focus->value() : lens.focusDistance;
+            const double length = focal ? focal->value() : lens.focalLength;
+            return 3 * blurLimit * distance / length;
+        });
+        if (aperture->minimum() == 0)
+            button(QObject::tr("Pinhole"), [](double) { return 0.; });
+        auto* reset = new QPushButton(QObject::tr("Reset lens"));
+        stops->addWidget(reset);
+        QObject::connect(reset, &QPushButton::clicked, group, [=] {
+            if (focus)
+                focus->setValue(lens.focusDistance);
+            if (focal)
+                focal->setValue(lens.focalLength);
+            aperture->setValue(lens.aperture);
+        });
+        form->addRow(stops);
+        auto* hint = new QLabel(QObject::tr("Smaller aperture keeps more of the scene in focus."));
+        hint->setWordWrap(true);
+        form->addRow(hint);
+    }
+    auto update = [=](bool apply) {
+        const double d = focus ? focus->value() : lens.focusDistance;
+        const double a = aperture ? aperture->value() : lens.aperture;
+        const double f = focal ? focal->value() : lens.focalLength;
+        // Projected blur as a fraction of frame height: A * |1/z - 1/d| * f / 24.
+        if (a == 0)
+            depth->setText(QObject::tr("Pinhole · all distances in focus"));
+        else {
+            const double tolerance = blurLimit / (a * f);
+            const auto near = QString::number(1 / (1 / d + tolerance), 'f', 2);
+            const auto far =
+                tolerance >= 1 / d ? QStringLiteral("∞") : QString::number(1 / (1 / d - tolerance), 'f', 2);
+            depth->setText(QObject::tr("In focus ≈ %1 to %2 scene units").arg(near, far));
+        }
+        if (apply)
+            send({"lens", f, d, a});
+    };
+    update(false);
+    for (auto* field : {aperture, focus, focal})
+        if (field)
+            QObject::connect(field, &QDoubleSpinBox::valueChanged, group, [update] { update(true); });
+    return fields;
+}
+} // namespace
+
+void SceneSession::showInspector(const Scene& scene) {
+    const bool visible = panel ? panel->isVisible() : inspect;
+    auto* scroll = new QScrollArea(nullptr);
+    panel.reset(scroll);
+    panel->setWindowFlag(Qt::Tool, direct);
+    panel->setAttribute(Qt::WA_QuitOnClose, false);
+    panel->setWindowTitle("Developer controls — " + QFileInfo(path).fileName());
+    auto* content = new QWidget;
+    scroll->setWidget(content);
+    scroll->setWidgetResizable(true);
+    auto* layout = new QVBoxLayout(content);
+    targets = nullptr;
+    pauseBody = nullptr;
+    if (scene.physics.active())
+        addTargets(layout, scene.physics);
+    if (!scene.animated.empty()) {
+        auto* pause = new QPushButton(tr("Pause / resume tracks"));
+        auto* restart = new QPushButton(tr("Restart tracks"));
+        layout->addWidget(pause);
+        layout->addWidget(restart);
+        connect(pause, &QPushButton::clicked, panel.get(), [this] { command({"pause-tracks"}); });
+        connect(restart, &QPushButton::clicked, panel.get(), [this] { command({"restart-tracks"}); });
+    }
+    if (scene.animated.empty() && !scene.physics.active() && scene.variables.empty() && scene.controls.buttons.empty())
+        layout->addWidget(new QLabel(tr("No controls declared in this scene.")));
     if (!scene.variables.empty()) {
+        auto lens = addLensControls(layout, scene, [this](const QJsonArray& args) {
+            if (accepting && dispatch)
+                dispatch(args);
+        });
         auto* form = new QFormLayout;
         layout->addLayout(form);
-        std::map<std::string, QDoubleSpinBox*> editors;
+        std::map<std::string, std::function<double()>> editors;
         for (const auto& [name, v] : scene.variables) {
-            auto* field = new QDoubleSpinBox;
-            field->setDecimals(6);
-            field->setRange(v.minimum, v.maximum);
-            field->setValue(v.value);
-            field->setSingleStep((v.maximum - v.minimum) / 100.);
-            form->addRow(QString::fromStdString(name), field);
-            editors[name] = field;
+            if (auto found = lens.find(name); found != lens.end()) {
+                connect(found->second, &QDoubleSpinBox::valueChanged, panel.get(),
+                        [this, name](double v) { values[name] = v; });
+                editors[name] = [field = found->second] { return field->value(); };
+                continue;
+            }
+            auto label = QString::fromStdString(name);
+            if (!v.options.empty()) {
+                auto* field = new QComboBox;
+                for (const auto& option : v.options)
+                    field->addItem(atom(option));
+                field->setCurrentIndex(int(v.value));
+                field->setProperty("commandName", label);
+                form->addRow(label, field);
+                editors[name] = [field] { return field->currentIndex(); };
+            } else {
+                auto* field = new QDoubleSpinBox;
+                field->setDecimals(6);
+                field->setRange(v.minimum, v.maximum);
+                field->setValue(v.value);
+                field->setSingleStep((v.maximum - v.minimum) / 100.);
+                field->setProperty("commandName", label);
+                form->addRow(label, field);
+                editors[name] = [field] { return field->value(); };
+            }
         }
         auto* apply = new QPushButton("Apply and restart scene");
         layout->addWidget(apply);
         connect(apply, &QPushButton::clicked, panel.get(), [this, editors] {
             Values next;
-            for (const auto& [name, field] : editors)
-                next[name] = field->value();
-            QTimer::singleShot(0, this, [this, next] { preview(next); });
+            for (const auto& [name, read] : editors)
+                next[name] = read();
+            QTimer::singleShot(0, panel.get(), [this, next] { preview(next); });
         });
     }
-    layout->addWidget(new QLabel("F5  Reload     F6  Previous     F7  Next"));
+    for (const auto& b : scene.controls.buttons) {
+        auto* button = new QPushButton(QString::fromStdString(b.label));
+        if (b.op == "pause") {
+            pauseBody = button;
+            layout->insertWidget(1, button);
+        } else
+            layout->addWidget(button);
+        QJsonArray args{QString::fromStdString(b.op)};
+        if (!b.target.empty())
+            args.append(QString::fromStdString(b.target));
+        connect(button, &QPushButton::clicked, panel.get(), [this, args] { command(args); });
+    }
+    if (targets && !pauseBody) {
+        pauseBody = new QPushButton(tr("Pause"));
+        pauseBody->setProperty("automaticLabel", true);
+        connect(pauseBody, &QPushButton::clicked, this, [this] { command({"pause"}); });
+        layout->insertWidget(1, pauseBody);
+    }
+    auto* tree = new QTreeWidget;
+    tree->setHeaderLabels({"Definition", "Arguments"});
+    layout->addWidget(tree);
+    tree->setMinimumHeight(160);
+    tree->setColumnWidth(0, 145);
+    for (const auto& form : scene.definitions)
+        describe(tree->invisibleRootItem(), form);
     panel->resize(410, 620);
     panel->setEnabled(accepting);
     if (inspectorDock)
         inspectorDock->setWidget(panel.get());
     else
-        panel->show();
+        panel->setVisible(visible);
+}
+
+void SceneSession::addTargets(QVBoxLayout* layout, const PhysicsScene& physics) {
+    auto* group = new QGroupBox(tr("Physics target"));
+    layout->addWidget(group);
+    auto* form = new QVBoxLayout(group);
+    targets = new QComboBox;
+    targets->setObjectName("physicsTargets");
+    targets->setProperty("commandName", "Physics target");
+    targets->addItem(tr("Pick a body in the viewer"));
+    form->addWidget(targets);
+    coordinates = new QLabel;
+    form->addWidget(coordinates);
+    connect(targets, &QComboBox::currentIndexChanged, group, [this](int i) { command({"select", i - 1}); });
+    positionTarget = -1;
+    auto addVector = [&](const QString& label, const QString& op, double bound) {
+        auto* axes = new QHBoxLayout;
+        form->addLayout(axes);
+        std::array<QDoubleSpinBox*, 3> fields{};
+        for (int i = 0; i < 3; ++i) {
+            auto* field = fields[i] = new QDoubleSpinBox;
+            if (op == "move")
+                field->setRange(physics.lower(i), physics.upper(i));
+            else
+                field->setRange(-bound, bound);
+            field->setSingleStep(.1);
+            field->setPrefix(QString("XYZ").mid(i, 1) + " ");
+            field->setAccessibleName(label + " " + QString("XYZ").mid(i, 1));
+            axes->addWidget(field);
+        }
+        if (op == "move")
+            positionFields = fields;
+        auto* button = new QPushButton(label);
+        button->setEnabled(false);
+        form->addWidget(button);
+        connect(button, &QPushButton::clicked, group, [this, op, fields] {
+            command({op, targets->currentIndex() - 1, fields[0]->value(), fields[1]->value(),
+                     fields[2]->value()});
+        });
+        return button;
+    };
+    moveBody = addVector(tr("Set position"), "move", 0);
+    impulse = addVector(tr("Apply impulse"), "impulse", 50);
+}
+
+void SceneSession::updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected,
+                                bool paused) {
+    if (!targets)
+        return;
+    QSignalBlocker guard(targets);
+    // Restart can replace a body at the same index, even within a single frame.
+    while (targets->count() > int(bodies.size()) + 1)
+        targets->removeItem(targets->count() - 1);
+    for (int i = 0; i < int(bodies.size()); ++i) {
+        const auto& b = bodies[i];
+        auto label = QString("#%1   %2   ·   %3%4")
+                         .arg(i)
+                         .arg(QString::fromStdString(b.shape), QString::fromStdString(b.material),
+                              b.fixed ? tr(" (fixed)") : QString());
+        if (i + 1 == targets->count())
+            targets->addItem(label);
+        else if (targets->itemText(i + 1) != label)
+            targets->setItemText(i + 1, label);
+    }
+    targets->setCurrentIndex(selected + 1);
+    const bool active = selected >= 0 && selected < int(bodies.size());
+    if (active && positionTarget != selected) {
+        auto& t = bodies[selected].transform;
+        positionFields[0]->setValue(t.px);
+        positionFields[1]->setValue(t.py);
+        positionFields[2]->setValue(t.pz);
+    }
+    positionTarget = selected;
+    moveBody->setEnabled(active);
+    impulse->setEnabled(active && !bodies[selected].fixed);
+    if (pauseBody && pauseBody->property("automaticLabel").toBool())
+        pauseBody->setText(paused ? tr("Resume") : tr("Pause"));
+    QString info = tr("%1 bodies").arg(bodies.size());
+    if (active) {
+        auto& t = bodies[selected].transform;
+        info = QString("X %1    Y %2    Z %3").arg(t.px, 0, 'f', 2).arg(t.py, 0, 'f', 2).arg(t.pz, 0, 'f', 2);
+    }
+    coordinates->setText(paused ? tr("Paused · ") + info : info);
 }

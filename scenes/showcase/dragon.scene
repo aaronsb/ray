@@ -1,0 +1,60 @@
+; Glass dragon - the classic caustics test subject
+; XYZ RGB Dragon (see assets/README.md), ~250k triangles.
+; Raw bounds: x[-99 103] y[-63 49] z[-57 77], y-up. Scale 0.03 makes it
+; ~6 units long; base sits at -62.8 * 0.03 = -1.88, so lift by 1.89.
+
+(physics off)
+(include "../lib/objects.inc")
+(material dragon-glass (family amorphous) (type glass) (rgb 0.92 0.97 1.0) (ior 1.5))
+(material amber (family amorphous) (type glass) (rgb 1.0 0.75 0.35) (ior 1.8))
+(material gray-floor (type diffuse) (rgb 0.45 0.45 0.45))
+(material white (type diffuse) (rgb 0.9 0.9 0.9))
+
+(var azimuth 35 0 360)
+(var elevation 60 0 90)
+(sun (azimuth $azimuth) (elevation $elevation) (intensity 1.2) (color 1.0 0.98 0.94) (ambient 0.05))
+
+;; Render directives: the trade between accuracy and stability.
+;; These settings use the renderer defaults. objects.inc selects Stable.
+;; Select Quality to enable temporal refinement.
+(render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
+        (caustic-decay 0.7) (mesh-caustics on))
+
+;; --- Examples, one per directive. Uncomment to try. ---------------------
+
+;; temporal: reproject last frame's image while the camera or an object moves.
+;; Off means any motion resets the accumulator and the frame goes noisy.
+;(render (temporal off))
+
+;; history-cap: frames of history a pixel keeps during motion. Higher is
+;; smoother with more lag behind moving reflections and caustics.
+;(render (history-cap 16))
+
+;; caustics: the caustic passes as a whole. Off leaves shadows and refraction
+;; in the eye pass untouched and skips every light-side pass.
+;(render (caustics off))
+
+;; caustic-grid: light-grid resolution per pass. adaptive sizes it to frame
+;; time; a fixed value trades frame time for a stable, finer sheet.
+;(render (caustic-grid 512))
+
+;; caustic-decay: caustic history kept per moving frame. 0 rebuilds the map
+;; from nothing each frame (sharp, sparkly); 0.9 keeps a long, laggy history.
+;(render (caustic-decay 0.9))
+
+;; mesh-caustics: trace mesh casters through their own triangles. Off drops
+;; meshes from the caustic passes; only CSG glass casts.
+;(render (mesh-caustics off))
+
+(floor (y 0) gray-floor)
+
+(obj-mesh dragon "../assets/xyzrgb_dragon.obj")
+
+(instance dragon (at 0 1.89 0) (scale 0.03) (rotate 0 20 0) dragon-glass)
+
+; Small amber companion and a diffuse reference sphere
+(instance dragon (at 4.5 0.95 -2.5) (scale 0.015) (rotate 0 -140 0) amber)
+;; Per-instance: (caustics off) keeps one object out of the caustic passes
+;; while it still refracts and shadows in the eye pass.
+;(instance dragon (at 4.5 0.95 -2.5) (scale 0.015) (rotate 0 -140 0) (caustics off) amber)
+(shape (sphere (at -4 0.5 2.5) (r 0.5)) white)

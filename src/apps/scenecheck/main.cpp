@@ -3,7 +3,7 @@
 
 #include "../../parametric/scene/scene_loader.h"
 #include "../../parametric/lights/lights.h"
-#include "../dispenser/scene_json.h"
+#include "scene_json.h"
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -28,12 +28,13 @@ const char* goboPatternName(uint32_t pattern) {
     }
 }
 
-void dumpMaterial(const Material& m, size_t idx, const std::string& name) {
-    const char* typeNames[] = {"diffuse", "metal", "glass", "emissive", "checker"};
-    uint32_t type = m.type < 5 ? m.type : 0;
+void dumpMaterial(const Material& m, size_t idx, const std::string& name, MaterialFamily family) {
+    uint32_t type = m.type;
     std::cout << "  [" << idx << "] ";
     if (!name.empty()) std::cout << "\"" << name << "\" ";
-    std::cout << typeNames[type];
+    std::cout << materialTypeNames.at(type);
+    if (family != MaterialFamily::Unspecified)
+        std::cout << " family=" << materialFamilyNames.at(size_t(family));
     std::cout << " rgb(" << m.r << ", " << m.g << ", " << m.b << ")";
     if (m.type == 1) { // metal
         std::cout << " roughness=" << m.roughness;
@@ -42,8 +43,9 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name) {
         std::cout << " ior=" << m.ior;
     } else if (m.type == 3) { // emissive
         std::cout << " emissive=" << m.emissive;
-    } else if (m.type == 4) { // checker
-        std::cout << " scale=" << m.emissive;
+    } else if (m.type >= 4) {
+        std::cout << " color2(" << m.r2 << ", " << m.g2 << ", " << m.b2
+                  << ") scale=" << m.frequency << " seed=" << m.seed;
     }
     std::cout << "\n";
 }
@@ -89,7 +91,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    std::string filepath = argv[1];
+    std::string filepath = SceneLoader::resolvePath(argv[1]);
     if (argc>2 && std::string(argv[2])=="--json") {
         SceneData scene;
         if (!SceneLoader::loadFile(filepath,scene) || !scene.physics.active()) return 1;
@@ -122,10 +124,37 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Load into scene structures (uses loadFile to resolve includes relative to scene file)
+    // Verify the same tree we just parsed, with includes relative to this file.
     SceneData data;
 
-    if (SceneLoader::loadFile(filepath, data)) {
+    auto base = filepath.substr(0, filepath.find_last_of("/\\") + 1);
+    std::string diagnostic;
+    if (SceneLoader::lint(expressions, data, base, &diagnostic)) {
+        if (dump) {
+            std::cout << "\nMaterials:\n";
+            for (size_t i = 0; i < data.materials.materials().size(); i++) {
+                std::string name = data.materials.nameForIndex(static_cast<uint32_t>(i));
+                dumpMaterial(data.materials.materials()[i], i, name, data.materials.family(i));
+            }
+
+            std::cout << "render mode " << modeNames.at(size_t(data.render.mode)) << "\n";
+            for (const auto& [name, v] : data.variables) {
+                if (v.options.empty()) {
+                    std::cout << "var " << name << " = " << v.value
+                              << " [" << v.minimum << ", " << v.maximum << "]\n";
+                    continue;
+                }
+                std::cout << "choice " << name;
+                for (const auto& option : v.options) {
+                    std::cout << " ";
+                    if (option.isNumber()) std::cout << option.asNumber();
+                    else std::cout << option.asSymbol();
+                }
+                std::cout << "\n";
+            }
+            for (const auto& b : data.controls.buttons)
+                std::cout << "control " << b.label << " -> " << b.op << " " << b.target << "\n";
+        }
         std::cout << "  Scene load: OK\n";
         if (data.physics.active()) {
             const auto& s=data.physics;
@@ -163,12 +192,6 @@ int main(int argc, char* argv[]) {
         std::cout << "  Color: (" << data.background.r << ", " << data.background.g << ", " << data.background.b << ")\n";
 
         if (dump) {
-            std::cout << "\nMaterials:\n";
-            for (size_t i = 0; i < data.materials.materials().size(); i++) {
-                std::string name = data.materials.nameForIndex(static_cast<uint32_t>(i));
-                dumpMaterial(data.materials.materials()[i], i, name);
-            }
-
             std::cout << "\nPrimitives:\n";
             for (size_t i = 0; i < data.csg.primitives().size(); i++) {
                 dumpPrimitive(data.csg.primitives()[i], i);
@@ -227,7 +250,7 @@ int main(int argc, char* argv[]) {
 
         return 0;
     } else {
-        std::cerr << "  Scene load: FAILED\n";
+        std::cerr << "  Scene load: FAILED — " << diagnostic << "\n";
         return 1;
     }
 }

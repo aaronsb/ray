@@ -10,5 +10,5 @@
 
 The Utah teapot as 32 bicubic Bezier patches (Martin Newell, 1975), 306 control
 points. A patch-data library: `(include "assets/teapot-patches.scene")` defines the
-`teapot` patch group and nothing else. `scenes/teapot.scene` is a complete scene
+`teapot` patch group and nothing else. `scenes/showcase/teapot.scene` is a complete scene
 built on it.

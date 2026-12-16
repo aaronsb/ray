@@ -14,12 +14,9 @@ bool hitFloorPlane(vec3 rayOrigin, vec3 rayDir, float y, float tMin, float tMax,
     return true;
 }
 
-// Checker pattern for floor
+// A 3D checker reduces to the original XZ pattern on the floor at local Y=0.
 vec3 checkerPattern(vec3 p, float scale, vec3 color1, vec3 color2) {
-    int ix = int(floor(p.x * scale));
-    int iz = int(floor(p.z * scale));
-    bool white = ((ix + iz) & 1) == 0;
-    return white ? color1 : color2;
+    return mod(dot(floor(p * scale), vec3(1.)), 2.) == 0. ? color1 : color2;
 }
 
 // Rayleigh scattering sky model with visible sun disc

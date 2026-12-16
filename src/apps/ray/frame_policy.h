@@ -2,7 +2,8 @@
 #include <algorithm>
 #include <cstdint>
 
-enum class RenderMode { Auto, Immediate, Quality };
+#include "scene/render_mode.h"
+using parametric::RenderMode;
 
 // Decisions use elapsed milliseconds, independent of the window's refresh rate.
 struct FramePolicy {
@@ -13,6 +14,8 @@ struct FramePolicy {
     int scale = 75;
     int fast = 0, slow = 0;
     bool immediate = false;
+
+    bool stable() const { return mode == RenderMode::Stable; }
 
     void motion(int64_t now) { movingUntil = now + 250; }
 
@@ -44,6 +47,7 @@ struct FramePolicy {
     int dimension(int size) const { return immediate ? std::max(1, (size * scale + 50) / 100) : size; }
 
     bool refine(int64_t now, uint32_t frames) const {
+        if (stable()) return false;
         if (immediate)
             return mode == RenderMode::Auto || frames < 16;
         return budgetMs == 0 || now - started < budgetMs;

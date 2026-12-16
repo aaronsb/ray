@@ -1,11 +1,21 @@
 #pragma once
 #include "../../parametric/scene/scene_loader.h"
+#include "physics.h"
 #include <QJsonArray>
 #include <QMainWindow>
 #include <functional>
 #include <memory>
+#include <optional>
 
+class QTimer;
+class QTabBar;
+class QTextDocument;
 class SceneEditor;
+class QComboBox;
+class QDoubleSpinBox;
+class QPushButton;
+class QTreeWidget;
+class QLineEdit;
 class QDockWidget;
 class QMenu;
 class QLabel;
@@ -24,6 +34,7 @@ class SceneSession : public QMainWindow {
     ~SceneSession() override;
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
+    std::optional<parametric::RenderMode> modeOverride;
     QString path;
     QString untitledSource;
     bool open(QString file);
@@ -32,23 +43,54 @@ class SceneSession : public QMainWindow {
     void reportFrame(const QString& title);
     bool command(const QJsonArray& args);
     void ready();
+    void updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected, bool paused);
 
   private:
     void buildWorkspace();
+    void showCommands();
+    void setupCommands();
+    void refreshProject();
+    void refreshGraphs();
+    QTreeWidget *sceneFiles = nullptr, *relationships = nullptr;
+    QTimer* graphTimer = nullptr;
+    void lintSource();
+    void addTargets(QVBoxLayout*, const parametric::PhysicsScene&);
+    QComboBox* targets = nullptr;
+    QLabel* coordinates = nullptr;
+    int positionTarget = -1;
+    std::array<QDoubleSpinBox*, 3> positionFields{};
+    QPushButton* impulse = nullptr;
+    QPushButton* moveBody = nullptr;
+    QPushButton* pauseBody = nullptr;
+    QTreeWidget* project = nullptr;
+    QString projectRoot;
+    QLineEdit* commandLine = nullptr;
+    void checkMode(parametric::RenderMode);
     void closeEvent(QCloseEvent*) override;
     bool confirmDiscard();
     void updateTitle();
-    bool render(const QString& file, const QString& source, const Values& overrides);
+    bool render(const QString& file, const QString& source, const Values& overrides, bool drafts = false);
     bool error(const QString& message);
     bool direct;
     SceneEditor* editor = nullptr;
+    struct SourceTab {
+        QString file;
+        QTextDocument* document;
+        int cursor = 0;
+    };
+    std::vector<SourceTab> sources;
+    QTabBar* tabs = nullptr;
+    int activeSource = 0;
+    void resetSources(const QString& text);
+    void followSource(const QString& file, int line);
+    void addDrafts(Scene& scene) const;
+    bool confirmSource(int index);
     QWidget* sourcePane = nullptr;
     QVBoxLayout* viewer = nullptr;
     QLabel* frameInfo = nullptr;
     QLabel* position = nullptr;
     QLabel* diagnostics = nullptr;
     QMenu* renderMenu = nullptr;
-    QMenu* physicsMenu = nullptr;
     QDockWidget* inspectorDock = nullptr;
     QString renderedSource;
     bool eventFilter(QObject*, QEvent*) override;

@@ -23,7 +23,7 @@ layout(push_constant) uniform PushConstants {
     // RGB spectral pass (zero dispersion uses one full-color pass)
     float dispersion;
     uint band;
-    uint reserved;
+    uint bands;
     uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
     // Light grid: centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
@@ -50,11 +50,7 @@ struct CSGTransform {
     float scale;
 };
 
-struct Material {
-    float r, g, b;
-    uint type;
-    float roughness, metallic, ior, emissive;
-};  // Must match ray.comp - 32 bytes
+#include "surface_material.glsl"
 
 layout(std430, binding = 0) readonly buffer Primitives { CSGPrimitive primitives[]; };
 layout(std430, binding = 1) readonly buffer Transforms { CSGTransform transforms[]; };
@@ -658,33 +654,40 @@ bool refractThroughCSG(int primIdx, vec3 ro, vec3 rd, float tEntry, float ior,
     return true;
 }
 
-// Refract a photon through a closed triangle mesh: entry at tEntry with
-// interpolated normal nEntry, exit found by tracing the refracted ray from
-// inside. Returns false when the photon is lost.
-bool refractThroughMesh(vec3 ro, vec3 rd, float tEntry, vec3 nEntry, float ior,
-                        out vec3 exitPos, out vec3 exitDir, out float pathLength) {
-    vec3 entry = ro + rd * tEntry;
-    vec3 n = dot(nEntry, rd) > 0.0 ? -nEntry : nEntry;  // Face the incoming ray
+// Follow the photon inside the same closed mesh, even when stones touch.
+// A high-IOR facet often reflects the light several times before it escapes.
+bool refractThroughMesh(vec3 ro, vec3 rd, float tEntry, vec3 nEntry, float ior, uint instanceId,
+                        out vec3 exitPos, out vec3 exitDir, out uint reflections) {
+    MeshInstance inst = meshInstances[instanceId];
+    mat3 local = transpose(mat3(inst.w2l0.xyz, inst.w2l1.xyz, inst.w2l2.xyz));
+    vec3 translation = vec3(inst.w2l0.w, inst.w2l1.w, inst.w2l2.w);
+    vec3 n = dot(nEntry, rd) > 0.0 ? -nEntry : nEntry;
+    vec3 direction = refract(rd, n, 1.0 / ior);
+    vec3 point = ro + rd * tEntry;
+    for (uint i = 0u; i < 8u; ++i) {
+        float t;
+        vec3 normal;
+        if (!hitMeshSubtree(inst.rootNode, local * point + translation, local * direction,
+                            0.0001, T_FAR, t, normal)) return false;
+        point += direction * t;
+        vec3 outward = normalize(transpose(local) * normal);
+        if (dot(outward, direction) < 0.) outward = -outward;
+        vec3 transmitted = refract(direction, -outward, ior);
+        if (dot(transmitted, transmitted) > 0.5) {
+            exitDir = normalize(transmitted);
+            exitPos = point + outward * 0.0001;
+            reflections = i;
+            return true;
+        }
+        direction = reflect(direction, outward);
+    }
+    return false;
+}
 
-    vec3 refracted = refractRay(rd, n, 1.0 / ior);
-    if (length(refracted) < 0.5) return false;
-    refracted = normalize(refracted);
+#include "projector.glsl"
 
-    vec3 inside = entry + refracted * 0.002;
-    float tExit;
-    vec3 nExit;
-    uint matExit;
-    if (!hitMeshesRay(inside, refracted, 0.0, T_FAR, pc.numMeshBVHNodes, tExit, nExit, matExit)) return false;
-
-    vec3 hitExit = inside + refracted * tExit;
-    vec3 outward = dot(nExit, refracted) > 0.0 ? nExit : -nExit;
-
-    exitDir = refractRay(refracted, -outward, ior);
-    if (length(exitDir) < 0.5) return false;
-    exitDir = normalize(exitDir);
-    exitPos = hitExit + outward * 0.001;
-    pathLength = tExit + 0.002;
-    return true;
+vec3 spectralResponse(float t) {
+    return max(vec3(0), 1. - abs(t - vec3(0., .5, 1.)) * 2.4);
 }
 
 // Trace a photon through up to MAX_DIELECTRIC_HOPS refractive objects to the
@@ -701,7 +704,22 @@ bool refractThroughMesh(vec3 ro, vec3 rd, float tEntry, vec3 nEntry, float ior,
 // grid says no, because the mesh sheet pass traces those from the mesh itself.
 vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal) {
     transmission = vec3(1.0);
-    if (pc.dispersion > 0.0) { transmission = vec3(0.0); transmission[pc.band] = 1.0; }
+    float wavelength = float(pc.band) / float(max(1u, pc.bands - 1u));
+    if (pc.bands == 3u) {
+        transmission = vec3(0.);
+        transmission[pc.band] = 1.;
+    } else if (pc.bands == 13u) {
+        vec3 total = vec3(0.);
+        for (int i = 0; i < 13; ++i) total += spectralResponse(float(i)/12.);
+        transmission = spectralResponse(wavelength) / total;
+    }
+    if (pc.lightType >= PROJECTOR) {
+        transmission *= projection(rd, pc.lightType, vec3(pc.lightDirX, pc.lightDirY, pc.lightDirZ));
+        if (pc.lightRadius > 0.) {
+            Material source = materials[pc.meshRecordBase];
+            transmission *= vec3(source.r, source.g, source.b);
+        }
+    }
     key = 0u;
     receiverNormal = vec3(0.0, 1.0, 0.0);
     int hops = 0;
@@ -715,8 +733,8 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
 
         float tMesh = -1.0;
         vec3 nMesh;
-        uint matMesh = 0;
-        if (!hitMeshesRay(ro, rd, 0.001, T_FAR, pc.numMeshBVHNodes, tMesh, nMesh, matMesh)) tMesh = -1.0;
+        uint matMesh = 0, instanceId;
+        if (!hitMeshesRay(ro, rd, 0.001, T_FAR, pc.numMeshBVHNodes, tMesh, nMesh, matMesh, instanceId)) tMesh = -1.0;
 
         float tFloor = -1.0;
         if (pc.floorY > -1000.0 && abs(rd.y) > 0.001) {
@@ -745,16 +763,19 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
 
         uint matId = (kind == 1) ? primMaterialIds[csgPrim] : matMesh;
         Material mat = materials[matId];
-        float ior = max(1.001, mat.ior + pc.dispersion * (float(pc.band) - 1.0));
+        float ior = max(1.001, mat.ior + pc.dispersion * (2.0 * wavelength - 1.0));
 
         vec3 exitPos, exitDir;
         float pathLength;
+        uint reflections;
         bool ok = (kind == 1)
             ? refractThroughCSG(csgPrim, ro, rd, tBest, ior, exitPos, exitDir, pathLength)
-            : refractThroughMesh(ro, rd, tBest, nMesh, ior, exitPos, exitDir, pathLength);
+            : refractThroughMesh(ro, rd, tBest, nMesh, ior, instanceId, exitPos, exitDir, reflections);
         if (!ok) return NO_HIT;
 
-        if (hops == 0) key = 1u + ((kind == 1) ? uint(csgPrim) : (0x100000u | matMesh));
+        // Avoid interpolating a single sheet across distinct stones or paths.
+        if (hops == 0)
+            key = 1u + ((kind == 1) ? uint(csgPrim) : (0x100000u | (reflections << 16) | instanceId));
 
         // Tint the way the eye pass does: the material colour at entry and at
         // exit, independent of distance, so caustics match the object's look
@@ -811,7 +832,22 @@ void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
     vec3 right = normalize(cross(up, lightDir));
     vec3 forward = cross(lightDir, right);
 
-    if (pc.lightType == LIGHT_DIRECTIONAL) {
+    if (pc.lightType >= PROJECTOR) {
+        ro = lightPos;
+        vec2 aperture = vec2(pc.lightDirX, pc.lightDirY);
+        rd = tiltBeam(normalize(vec3(u * aperture.x, -1., v * aperture.y)), pc.lightDirZ);
+        if (pc.lightRadius > 0.) {
+            // Integrate a Lambertian sphere over its projected disk. Keep each
+            // grid coherent and use identical launch locations for every band.
+            vec2 disk = vec2((pc.meshInstance & 1u) == 0u ? -.5 : .5,
+                             (pc.meshInstance & 2u) == 0u ? -.5 : .5);
+            vec3 tangent = normalize(cross(rd, vec3(1,0,0)));
+            vec3 outward = tangent * disk.x + cross(tangent, rd) * disk.y
+                         + rd * sqrt(1. - dot(disk,disk));
+            ro += outward * (pc.lightRadius + .001);
+        }
+        spacing = 2. * sqrt(aperture.x * aperture.y) / float(pc.gridWidth);
+    } else if (pc.lightType == LIGHT_DIRECTIONAL) {
         float extent = pc.gridExtent;
         spacing = extent * 2.0 / float(pc.gridWidth);
         vec3 gridCenter = vec3(pc.gridCenterX, pc.gridCenterY, pc.gridCenterZ);
@@ -886,7 +922,7 @@ void traceVertex(ivec2 idx) {
 
     vec3 transmission, normal;
     uint key;
-    vec3 hit = tracePhoton(ro, rd, false, transmission, key, normal);
+    vec3 hit = tracePhoton(ro, rd, pc.lightType >= PROJECTOR, transmission, key, normal);
 
     SheetVertex sv;
     sv.pos = hit;

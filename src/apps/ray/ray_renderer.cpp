@@ -8,7 +8,6 @@
 #include <QKeyEvent>
 #include <QCoreApplication>
 #include <QImage>
-#include <QDateTime>
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
@@ -26,17 +25,11 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
 void RayRenderer::initResources() {
     m_devFuncs = m_window->vulkanInstance()->deviceFunctions(m_window->device());
 
-    // Guard against repeated initialization - only load scene once
-    if (m_resourcesInitialized) {
-        // Already initialized - don't reload scene or recreate buffers
-        m_frameTimer.start();
-        return;
-    }
-    m_resourcesInitialized = true;
+    // Scene preparation consumes the input data once. Qt can initialize
+    // a fresh Vulkan device after releaseResources, even for the same scene.
     m_frameTimer.start();
-
-    // The front end resolves includes and selects the renderer before Vulkan starts.
-    if (m_scene) {
+    m_lastFrameTime = 0;
+    if (!m_scenePrepared && m_scene) {
         auto& sceneData = *m_scene;
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 
@@ -52,6 +45,7 @@ void RayRenderer::initResources() {
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         m_render = sceneData.render;
+        m_camera.filmScale = 24.f / m_render.focalLength;
         if (!m_causticGridFromCli) setFixedCausticGrid(m_render.causticGrid, false);
 
         // Mesh geometry: one local-space BVH per mesh, placed by instance transforms
@@ -97,6 +91,7 @@ void RayRenderer::initResources() {
             }
         }
 
+        if (sceneData.physics.active()) initPhysics(sceneData.physics);
         m_meshBVHNodeCount = uint32_t(m_meshBVHNodes.size());
         if (!m_meshTriangles.empty()) {
             printf("  Mesh BVH:   %zu tris, %u nodes, %zu instances\n",
@@ -148,9 +143,16 @@ void RayRenderer::initResources() {
             printf("  GI Gauss:   %u gaussians\n", m_giGaussians.count());
         }
 
-        m_scene.reset();
-    } else {
-        printf("No scene file loaded (empty scene)\n");
+        if (sceneData.camera) applyCamera(*sceneData.camera);
+        if (sceneData.animated.empty())
+            m_scene.reset();
+        else {
+            // Mesh data is already resident. Keep only the names for instance ordering.
+            for (auto& entry : sceneData.objMeshes) entry.second = {};
+            sceneData.patchGroups.clear();
+            sceneData.includeSources.clear();
+        }
+        m_scenePrepared = true;
     }
 
     createPatchBuffers();
@@ -175,6 +177,9 @@ void RayRenderer::initResources() {
 void RayRenderer::initSwapChainResources() {
     createStorageImage();
     createDescriptorSet();
+    m_prevCamValid = false;
+    m_resetHistory = true;
+    m_historyParity = 0;
     m_frameIndex = 0;
     m_needsImageTransition = true;
 }
@@ -496,12 +501,30 @@ void RayRenderer::startNextFrame() {
 
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
+    if (m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
+        m_meshInstances.clear();
+        const auto bodies = m_physics->instances();
+        emit static_cast<RayWindow*>(m_window)->bodiesChanged(bodies, m_physics->selected(),
+                                                              m_physics->paused());
+        auto appendBody = [&](const PhysicsWorld::Instance& body) {
+            auto mesh = m_bodyMeshes.at(body.shape);
+            m_meshInstances.push_back({body.shape, body.transform, m_meshRanges[mesh].rootNode,
+                                       m_materials.find(body.material), mesh, true});
+        };
+        for (const auto& body : bodies) appendBody(body);
+        if (auto chain = m_physics->chain()) appendBody(*chain);
+        m_meshDirty = true;
+        m_causticsNeedUpdate = true;
+        markCameraMotion();
+    }
+    if (m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused()))
+        advanceTracks(m_window->currentCommandBuffer(), m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0);
     if (m_lastFrameTime > 0 || m_autoSpin || m_autoOrbit) {
         float frameMs = m_lastFrameTime ? (now - m_lastFrameTime) / 1000000.0f : 16.67f;
         m_fps = m_fps * 0.9f + (1000.0f / frameMs) * 0.1f;  // Smoothed
         if (m_autoSpin && !m_meshInstances.empty()) {
             // 60 degrees per second about a tilted world axis
-            rotateSelectedMeshInstance(0.3f, 1.0f, 0.2f, 60.0f * std::min(frameMs, 100.0f) / 1000.0f);
+            rotateFirstMeshInstance(0.3f, 1.0f, 0.2f, 60.0f * std::min(frameMs, 100.0f) / 1000.0f);
         }
         if (m_autoOrbit) {
             // 20 degrees per second around the target
@@ -512,7 +535,7 @@ void RayRenderer::startNextFrame() {
         // Size the photon batch to the GPU frame budget. Meshes cost far more
         // per photon than analytic primitives. Shrink on one slow frame; grow
         // only after a run of fast ones.
-        if (m_causticsActive && m_causticBatchAdaptive && m_gpuFrameMs > 0.0f) {
+        if (!m_policy.stable() && m_causticsActive && m_causticBatchAdaptive && m_gpuFrameMs > 0.0f) {
             if (m_gpuFrameMs > 40.0f) {
                 m_causticFastFrames = 0;
                 if (m_causticPhotonGrid > 64) m_causticPhotonGrid /= 2;
@@ -534,7 +557,7 @@ void RayRenderer::startNextFrame() {
     // Update window title with resolution and FPS
     QSize sz = m_window->swapChainImageSize();
     m_traceSize = QSize(m_policy.dimension(sz.width()), m_policy.dimension(sz.height()));
-    const QString mode = m_policy.immediate ? "Immediate" : "Quality";
+    const QString mode = m_policy.stable() ? "Stable" : m_policy.immediate ? "Immediate" : "Quality";
     const QString prefix = m_policy.mode == RenderMode::Auto ? "Auto / " : "";
     m_window->setTitle(QString("Ray's Bouncy Castle — %1%2 | %3×%4 | %5 fps | %6 frames")
         .arg(prefix, mode).arg(m_traceSize.width()).arg(m_traceSize.height())
@@ -548,7 +571,8 @@ void RayRenderer::startNextFrame() {
 
     m_window->frameReady();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
-    if (m_capturePending || m_autoOrbit || (m_autoSpin && !m_meshInstances.empty()) ||
+    if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
+        (m_physics && m_physics->running()) || m_capturePending || m_autoOrbit || (m_autoSpin && !m_meshInstances.empty()) ||
         m_policy.refine(m_frameTimer.elapsed(), m_frameIndex)) {
         m_window->requestUpdate();
     } else {
@@ -602,7 +626,7 @@ void RayRenderer::createStorageImage() {
         m_auxImageView[i] = createImageView(m_auxImage[i], VK_FORMAT_R32G32B32A32_SFLOAT);
     }
     if (!m_cameraHistoryBuffer) {
-        createBuffer(48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        createBuffer(80, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                      m_cameraHistoryBuffer, m_cameraHistoryBufferMemory);
     }
@@ -631,7 +655,7 @@ void RayRenderer::createPatchBuffers() {
                  m_patchBuffer, m_patchBufferMemory);
 
     // BVH nodes
-    createBuffer(bvhSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(bvhSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_bvhBuffer, m_bvhBufferMemory);
 
@@ -748,6 +772,101 @@ static void updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
 }
 
+void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
+    const auto& target = camera.target;
+    const double x = camera.eye[0] - target[0], y = camera.eye[1] - target[1], z = camera.eye[2] - target[2];
+    m_camera.targetX = target[0];
+    m_camera.targetY = target[1];
+    m_camera.targetZ = target[2];
+    m_camera.distance = std::hypot(x, y, z);
+    m_camera.azimuth = std::atan2(x, z);
+    m_camera.elevation = std::atan2(y, std::hypot(x, z));
+}
+
+void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
+    m_trackTime += std::min(dt, .1);
+    parametric::SceneData frame;
+    try {
+        frame = parametric::SceneLoader::sample(*m_scene, m_trackTime);
+        if (frame.csg.rootCount() != m_csgScene.rootCount() ||
+            frame.csg.primitiveCount() != m_csgScene.primitiveCount() ||
+            frame.materials.count() > m_materials.count() ||
+            frame.lights.pointLights.size() > m_lights.pointLights.size() ||
+            (m_scene->animated.count("camera") && !frame.camera) ||
+            (m_scene->animated.count("instance") && frame.patchInstances.size() != m_meshInstances.size()))
+            throw std::runtime_error("Track changed the scene layout");
+    } catch (const std::exception& ex) {
+        qWarning("Animation stopped at %.3fs: %s", m_trackTime, ex.what());
+        m_scene.reset();
+        return;
+    }
+    const auto& changed = m_scene->animated;
+    if (changed.count("camera")) applyCamera(*frame.camera);
+    if (changed.count("aperture")) m_render.aperture = frame.render.aperture;
+    if (changed.count("focus-distance")) m_render.focusDistance = frame.render.focusDistance;
+    if (changed.count("focal-length")) {
+        m_render.focalLength = frame.render.focalLength;
+        m_camera.filmScale = 24.f / m_render.focalLength;
+    }
+    if (changed.count("background")) m_background = frame.background;
+    auto upload = [&](VkBuffer buffer, const auto& values) {
+        if (!values.empty())
+            updateStorage(m_devFuncs, cmd, buffer, values.size() * sizeof(values[0]), values.data());
+    };
+    if (changed.count("instance")) {
+        std::map<std::string, std::vector<const parametric::PatchInstance*>> groups;
+        for (const auto& p : frame.patchInstances)
+            groups[m_scene->objMeshes.count(p.patchGroupName) ? p.patchGroupName : ""].push_back(&p);
+        size_t i = 0;
+        for (const auto& group : groups) {
+            for (const auto* p : group.second) {
+                auto& x = m_meshInstances.at(i++).xform;
+                x.px = p->x;
+                x.py = p->y;
+                x.pz = p->z;
+                x.scale = p->scale;
+                x.rotation = parametric::Quat::fromEulerXYZ(p->rotX, p->rotY, p->rotZ);
+            }
+        }
+        m_meshDirty = true;
+        m_causticsNeedUpdate = true;
+    }
+    const bool shapes = changed.count("shape");
+    const bool materials = changed.count("material") || changed.count("materials");
+    const bool lights = changed.count("sun") || changed.count("light");
+    if (shapes) {
+        m_csgScene = std::move(frame.csg);
+        m_csgBVH.build(m_csgScene);
+        std::vector<uint32_t> roots;
+        for (auto index : m_csgBVH.rootIndices)
+            roots.push_back(m_csgScene.roots()[index]);
+        upload(m_csgRootBuffer, roots);
+        upload(m_csgBVHBuffer, m_csgBVH.nodes);
+        upload(m_csgPrimitiveBuffer, m_csgScene.primitives());
+        upload(m_csgTransformBuffer, m_csgScene.transforms());
+    }
+    if (materials) {
+        // The renderer may have appended fallback physics materials.
+        upload(m_materialBuffer, frame.materials.materials());
+        m_materials.updatePrefix(frame.materials);
+    }
+    if (lights) {
+        m_lights.sun = frame.lights.sun;
+        std::copy(frame.lights.pointLights.begin(), frame.lights.pointLights.end(), m_lights.pointLights.begin());
+        upload(m_lightBuffer, m_lights.buildBuffer());
+    }
+    if (shapes || materials || lights) {
+        findEmissiveLights();
+        upload(m_emissiveLightBuffer, m_lights.emissiveBuffer());
+        // The initial indirect-light cache is invalid once the scene moves.
+        m_giGaussians.clear();
+        m_causticsNeedUpdate = true;
+        if (m_causticsActive) updateCausticGridBounds();
+    }
+    m_resetHistory = true;
+    markCameraMotion();
+}
+
 void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
     if (!m_meshDirty || !m_meshInstanceBuffer) return;
     m_meshDirty=false;
@@ -758,8 +877,11 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].rootNode = rec.rootNode;
         gpu[i].materialId = rec.materialId;
+        gpu[i]._pad0 = m_physics && m_physics->selected()==int(i);
     }
 
+    if (m_physics && gpu.size() < PhysicsWorld::capacity + 1)
+        gpu.emplace_back().rootNode = UINT32_MAX;
     if (gpu.empty()) gpu.emplace_back();
     updateStorage(m_devFuncs,cmd,m_meshInstanceBuffer,gpu.size()*sizeof(gpu[0]),gpu.data());
 }
@@ -782,7 +904,7 @@ void RayRenderer::createMeshBuffers() {
                  m_meshBVHBuffer, m_meshBVHBufferMemory);
 
     // Upload the latest transforms before the light and eye dispatches.
-    size_t instSize = std::max(m_meshInstances.size(), size_t(1)) * sizeof(parametric::GPUMeshInstance);
+    size_t instSize = (m_physics ? PhysicsWorld::capacity + 1 : std::max(m_meshInstances.size(), size_t(1))) * sizeof(parametric::GPUMeshInstance);
     createBuffer(instSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                  m_meshInstanceBuffer, m_meshInstanceBufferMemory);
@@ -1132,6 +1254,12 @@ void RayRenderer::createDescriptorSet() {
 #endif
 }
 
+// Photon deposits and camera gathers must use identical world-space cells.
+static VkSpecializationInfo causticSpecialization(const parametric::RenderSettings& render) {
+    static constexpr VkSpecializationMapEntry cellSize{0, 0, sizeof(float)};
+    return {1, &cellSize, sizeof(float), &render.causticCellSize};
+}
+
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
@@ -1293,6 +1421,8 @@ void RayRenderer::createComputePipeline() {
     stageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stageInfo.module = shaderModule;
     stageInfo.pName = "main";
+    const auto specialization = causticSpecialization(m_render);
+    stageInfo.pSpecializationInfo = &specialization;
 
     VkComputePipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -1322,7 +1452,7 @@ struct CausticsPushConstants {
     float floorY;
     float dispersion;
     uint32_t band;
-    uint32_t reserved;
+    uint32_t bands;
     uint32_t passIndex;
     // Light grid centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
@@ -1659,6 +1789,8 @@ void RayRenderer::createCausticsPipeline() {
     stageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stageInfo.module = shaderModule;
     stageInfo.pName = "main";
+    const auto specialization = causticSpecialization(m_render);
+    stageInfo.pSpecializationInfo = &specialization;
 
     VkComputePipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -1742,7 +1874,7 @@ void RayRenderer::scanCausticSources() {
         }
     }
 
-    if (refractiveCount + refractiveInstCount + refractiveMeshMats == 0) {
+    if (!m_physics && refractiveCount + refractiveInstCount + refractiveMeshMats == 0) {
         printf("  Caustics: no refractive materials (IOR > 1.0), skipping pass\n");
         return;
     }
@@ -1753,8 +1885,8 @@ void RayRenderer::scanCausticSources() {
 
     m_causticsActive = true;
     updateCausticGridBounds();
-    printf("  Caustics: sheet pass, adaptive light grid (start %ux%u) -> %u cell 3D hash\n",
-           m_causticPhotonGrid, m_causticPhotonGrid, CAUSTIC_HASH_CELLS);
+    printf("  Caustics: sheet pass, light grid %ux%u -> %u cell 3D hash\n",
+           causticPhotonGrid(), causticPhotonGrid(), CAUSTIC_HASH_CELLS);
 }
 
 // Bounding sphere of every refractive object, so the light grid spends its
@@ -1815,6 +1947,10 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     if (!m_causticsActive) return;
 
     // Drop moving history once motion stops, then converge a camera-independent map.
+    if (m_policy.stable()) {
+        if (m_causticsDecayPending) m_causticsNeedUpdate = true;
+        if (!m_causticsNeedUpdate && m_causticPasses) return;
+    }
     if (m_causticsWereMoving && !m_causticsDecayPending) m_causticsNeedUpdate = true;
     m_causticsWereMoving = m_causticsDecayPending;
     if (!m_causticsNeedUpdate && !m_causticsDecayPending && m_causticPasses >= 64) return;
@@ -1851,8 +1987,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     m_lights.sun.getDirection(sunDirX, sunDirY, sunDirZ);
 
     CausticsPushConstants pc{};
-    pc.gridWidth = m_causticPhotonGrid;
-    pc.gridHeight = m_causticPhotonGrid;
+    pc.gridWidth = pc.gridHeight = causticPhotonGrid();
     pc.numPrimitives = m_csgScene.primitiveCount();
     pc.numMaterials = m_materials.count();
     pc.lightPosX = 0.0f;
@@ -1864,7 +1999,26 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     pc.lightIntensity = m_lights.sun.intensity;
     pc.lightType = 0;  // Directional
     pc.lightRadius = 0.0f;
-    pc.floorY = m_floor.y;
+    if (m_physics) {
+        const auto& lamp = m_physics->scene();
+        pc.lightType = lamp.pattern == "grid" ? 4 : lamp.pattern == "stripes" ? 5 : 3;
+        // Projectors use the directional light slots for aperture and pitch.
+        pc.lightDirX = m_physics->scene().apertureX;
+        pc.lightDirY = m_physics->scene().apertureY;
+        pc.lightDirZ = m_physics->scene().pitch;
+        pc.lightPosX = lamp.lightX;
+        pc.lightPosY = lamp.lightY;
+        pc.lightPosZ = lamp.lightZ;
+        pc.lightRadius = lamp.sourceRadius;
+        if (pc.lightRadius > 0) {
+            // Four coherent surface samples per wavelength at equal total grid cost.
+            pc.gridWidth = pc.gridHeight = std::max(1u, pc.gridWidth / 2);
+            pc.meshRecordBase = lamp.sourceMaterial;
+            pc.lightIntensity = lamp.intensity / 4;
+        } else
+            pc.lightIntensity = lamp.intensity;
+    }
+    pc.floorY = m_floor.enabled ? m_floor.y : -1001.f;
     pc.dispersion = m_dispersion;
     pc.passIndex = m_causticPasses;
     pc.gridCenterX = m_causticGridCenter[0];
@@ -1880,7 +2034,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     // nothing, and hold the grid still so consecutive passes agree.
     bool moving = m_causticsDecayPending;
     pc.decay = m_render.causticDecay;
-    pc.jitterScale = moving ? 0.0f : 1.0f;
+    pc.jitterScale = moving || m_policy.stable() ? 0.0f : 1.0f;
     if (moving) {
         pc.mode = 2;
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_causticsPipeline);
@@ -1904,9 +2058,12 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
 
     // Each band reuses the same sheet storage. Order splat reads before
     // overwriting the sheet and accumulate the three channels as one pass.
-    const uint32_t bands = pc.dispersion > 0 ? 3 : 1;
-    for (pc.band = 0; pc.band < bands; ++pc.band) {
-        if (pc.band) {
+    pc.bands = pc.dispersion > 0 ? (m_physics ? m_physics->scene().bands : 3) : 1;
+    const uint32_t sourceSamples = pc.lightRadius > 0 ? 4u : 1u;
+    for (uint32_t pass = 0; pass < pc.bands * sourceSamples; ++pass) {
+        pc.band = pass / sourceSamples;
+        pc.meshInstance = pass % sourceSamples; // shared slots in light-grid mode
+        if (pass) {
             VkMemoryBarrier reuse{};
             reuse.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
             reuse.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -1934,6 +2091,8 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
                                         0, sizeof(CausticsPushConstants), &pc);
         m_devFuncs->vkCmdDispatch(cmdBuf, (pc.gridWidth + 15) / 16, (pc.gridHeight + 15) / 16, 1);
 
+        // The projector traces one shared grid through the whole pile.
+        if (m_physics) continue;
         // Mesh casters: trace each refractive mesh instance's vertices, then splat its triangles
         {
             VkMemoryBarrier rw{};
@@ -2444,7 +2603,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.height = m_traceSize.height();
     pc.numPatches = m_patchGroup.subPatchCount();
     pc.numBVHNodes = m_patchGroup.bvhNodeCount();
-    pc.frameIndex = m_frameIndex;
+    pc.frameIndex = m_policy.stable() ? 0 : m_frameIndex;
 
     m_camera.getPosition(pc.camPosX, pc.camPosY, pc.camPosZ);
     pc.camTargetX = m_camera.targetX;
@@ -2480,16 +2639,28 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     {
         float cur[6] = {pc.camPosX, pc.camPosY, pc.camPosZ, pc.camTargetX, pc.camTargetY, pc.camTargetZ};
         if (!m_prevCamValid) { memcpy(m_prevCam, cur, sizeof(cur)); m_prevCamValid = true; }
-        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, immediate; } hist{};
+        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, immediate; float projector[4]; uint32_t source, lensSampling, lensSamples, padding; } hist{};
         memcpy(hist.prevPos, m_prevCam, 3 * sizeof(float));
         memcpy(hist.prevTarget, m_prevCam + 3, 3 * sizeof(float));
+        hist.prevPos[3] = m_camera.filmScale;
+        hist.prevTarget[3] = m_render.focusDistance;
+        hist.projector[3] = m_render.aperture * .5f;
+        hist.lensSampling = uint32_t(m_render.lensSampling);
+        hist.lensSamples = m_render.lensSamples;
+        hist.source = m_physics ? m_physics->scene().sourcePrimitive : UINT32_MAX;
+        if (m_physics) {
+            const auto& s = m_physics->scene();
+            hist.projector[0] = s.apertureX;
+            hist.projector[1] = s.apertureY;
+            hist.projector[2] = s.pitch;
+        }
         hist.parity = m_historyParity;
-        hist.totalFrames = m_totalFrames;
+        hist.totalFrames = m_policy.stable() ? 0 : m_totalFrames;
         // Short memory while something moves; none at all with temporal off
         hist.historyCap = (m_frameIndex == 0) ? (m_render.temporal ? m_render.historyCap : 0u) : 1000000u;
-        if (m_resetHistory) hist.historyCap = 0;
+        if (m_resetHistory || m_policy.stable()) hist.historyCap = 0;
         m_resetHistory = false;
-        hist.immediate = m_policy.immediate ? 1u : 0u;
+        hist.immediate = m_policy.immediate || m_policy.stable() ? 1u : 0u;
 
         updateStorage(m_devFuncs,cmdBuf,m_cameraHistoryBuffer,sizeof(hist),&hist);
         memcpy(m_prevCam, cur, sizeof(cur));
@@ -2573,9 +2744,9 @@ void RayRenderer::createMaterialBuffer() {
     VkDevice dev = m_window->device();
 
     const auto& mats = m_materials.materials();
-    size_t matSize = std::max(mats.size() * sizeof(Material), size_t(32));
+    size_t matSize = std::max(mats.size() * sizeof(Material), sizeof(Material));
 
-    createBuffer(matSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(matSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_materialBuffer, m_materialBufferMemory);
 
@@ -2593,7 +2764,7 @@ void RayRenderer::createLightBuffer() {
     std::vector<Light> lights = m_lights.buildBuffer();
     size_t lightSize = std::max(lights.size() * sizeof(Light), size_t(32));
 
-    createBuffer(lightSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(lightSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_lightBuffer, m_lightBufferMemory);
 
@@ -2603,46 +2774,6 @@ void RayRenderer::createLightBuffer() {
         memcpy(data, lights.data(), lights.size() * sizeof(Light));
         m_devFuncs->vkUnmapMemory(dev, m_lightBufferMemory);
     }
-}
-
-void RayRenderer::updateLightBuffer() {
-    if (!m_lightBuffer || !m_lightBufferMemory) return;
-
-    VkDevice dev = m_window->device();
-    std::vector<Light> lights = m_lights.buildBuffer();
-
-    if (!lights.empty()) {
-        void* data;
-        m_devFuncs->vkMapMemory(dev, m_lightBufferMemory, 0, lights.size() * sizeof(Light), 0, &data);
-        memcpy(data, lights.data(), lights.size() * sizeof(Light));
-        m_devFuncs->vkUnmapMemory(dev, m_lightBufferMemory);
-    }
-}
-
-void RayRenderer::toggleRealTimeCaustics() {
-    m_resetHistory = true;
-    m_causticsNeedUpdate = true;
-    m_frameIndex = 0;
-    m_causticBatchAdaptive = !m_causticBatchAdaptive;
-    if (m_causticBatchAdaptive) {
-        m_causticPhotonGrid = 128;
-        printf("Caustic photon batch: adaptive\n");
-    } else {
-        m_causticPhotonGrid = CAUSTIC_MAX_GRID;
-        printf("Caustic photon batch: fixed %ux%u per frame\n", m_causticPhotonGrid, m_causticPhotonGrid);
-    }
-    m_window->requestUpdate();
-}
-
-void RayRenderer::selectNextMeshInstance() {
-    if (m_meshInstances.empty()) {
-        printf("No mesh instances to select\n");
-        return;
-    }
-    m_selectedMeshInstance = (m_selectedMeshInstance + 1) % int(m_meshInstances.size());
-    const auto& rec = m_meshInstances[m_selectedMeshInstance];
-    printf("Selected mesh instance %d: %s at (%.2f, %.2f, %.2f)\n",
-           m_selectedMeshInstance, rec.name.c_str(), rec.xform.px, rec.xform.py, rec.xform.pz);
 }
 
 bool RayRenderer::moveMesh(int index,float x,float y,float z) {
@@ -2657,9 +2788,9 @@ bool RayRenderer::moveMesh(int index,float x,float y,float z) {
     return true;
 }
 
-void RayRenderer::rotateSelectedMeshInstance(float ax, float ay, float az, float degrees) {
+void RayRenderer::rotateFirstMeshInstance(float ax, float ay, float az, float degrees) {
     if (m_meshInstances.empty()) return;
-    auto& rec = m_meshInstances[m_selectedMeshInstance];
+    auto& rec = m_meshInstances.front();
     rec.xform.rotateWorld(ax, ay, az, degrees * 3.14159265f / 180.0f);
     m_meshDirty = true;
     m_policy.motion(m_frameTimer.elapsed());
@@ -2668,40 +2799,13 @@ void RayRenderer::rotateSelectedMeshInstance(float ax, float ay, float az, float
     m_window->requestUpdate();
 }
 
-void RayRenderer::adjustSunAzimuth(float deltaDegrees) {
-    if (!hasSun()) return;
-    m_lights.sun.azimuth += deltaDegrees;
-    // Wrap around 0-360
-    if (m_lights.sun.azimuth < 0.0f) m_lights.sun.azimuth += 360.0f;
-    if (m_lights.sun.azimuth >= 360.0f) m_lights.sun.azimuth -= 360.0f;
-    updateLightBuffer();
-    m_resetHistory = true;
-    m_causticsNeedUpdate = true;
-    m_frameIndex = 0;  // Reset accumulation
-    printf("Sun: az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
-    m_window->requestUpdate();
-}
-
-void RayRenderer::adjustSunElevation(float deltaDegrees) {
-    if (!hasSun()) return;
-    m_lights.sun.elevation += deltaDegrees;
-    // Clamp to 0-90 (below horizon doesn't make sense for caustics)
-    m_lights.sun.elevation = std::max(0.0f, std::min(90.0f, m_lights.sun.elevation));
-    updateLightBuffer();
-    m_resetHistory = true;
-    m_causticsNeedUpdate = true;
-    m_frameIndex = 0;  // Reset accumulation
-    printf("Sun: az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
-    m_window->requestUpdate();
-}
-
 void RayRenderer::createEmissiveLightBuffer() {
     VkDevice dev = m_window->device();
 
     const auto& emissive = m_lights.emissiveBuffer();
-    size_t bufSize = std::max(emissive.size() * sizeof(parametric::EmissiveLight), size_t(32));
+    size_t bufSize = std::max(m_csgScene.roots().size() * sizeof(parametric::EmissiveLight), size_t(32));
 
-    createBuffer(bufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(bufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_emissiveLightBuffer, m_emissiveLightBufferMemory);
 
@@ -2753,7 +2857,7 @@ void RayRenderer::createGaussianBuffer() {
     // GI Gaussians only - caustics use separate spatial hash buffer
     size_t bufSize = std::max(gaussians.size() * sizeof(GIGaussian), size_t(48));
 
-    createBuffer(bufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(bufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_gaussianBuffer, m_gaussianBufferMemory);
 
@@ -2783,7 +2887,7 @@ void RayRenderer::createCSGBuffers() {
     size_t bvhSize = std::max(bvhNodes.size() * sizeof(CSGBVHNode), size_t(32));
 
     // Create buffers
-    createBuffer(primSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(primSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_csgPrimitiveBuffer, m_csgPrimitiveBufferMemory);
 
@@ -2791,15 +2895,15 @@ void RayRenderer::createCSGBuffers() {
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_csgNodeBuffer, m_csgNodeBufferMemory);
 
-    createBuffer(rootSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(rootSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_csgRootBuffer, m_csgRootBufferMemory);
 
-    createBuffer(bvhSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(bvhSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_csgBVHBuffer, m_csgBVHBufferMemory);
 
-    createBuffer(transformSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(transformSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_csgTransformBuffer, m_csgTransformBufferMemory);
 
@@ -3103,41 +3207,70 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     return m_renderer;
 }
 
+bool RayWindow::pointerRay(QPointF point, bool pick) {
+    auto* world = m_renderer->physics();
+    if (!world || height() <= 0)
+        return false;
+    const auto& cam = m_renderer->camera();
+    float x, y, z;
+    cam.getPosition(x, y, z);
+    // Match the vertical field of view and Y flip in ray.comp.
+    auto dir = cam.forward() + (cam.filmScale / height()) * ((point.x() - width() * .5) * cam.right() +
+                                                   (height() * .5 - point.y()) * cam.up());
+    PhysicsWorld::Vec origin{x, y, z}, direction{dir.x(), dir.y(), dir.z()};
+    if (pick)
+        return world->pick(origin, direction);
+    world->drag(origin, direction);
+    return true;
+}
+
 void RayWindow::mousePressEvent(QMouseEvent* event) {
+    if (!m_renderer || drag != Drag::None)
+        return;
     m_lastMousePos = event->position();
-    if (event->button() == Qt::LeftButton) {
-        m_leftMousePressed = true;
+    if (event->button() == Qt::MiddleButton) {
+        drag = event->modifiers().testFlag(Qt::ShiftModifier) ? Drag::Pan : Drag::Orbit;
     } else if (event->button() == Qt::RightButton) {
-        m_rightMousePressed = true;
+        drag = Drag::Ground;
+    } else if (event->button() == Qt::LeftButton) {
+        drag = pointerRay(m_lastMousePos, true) ? Drag::Grab : Drag::Orbit;
+        requestUpdate();
     }
 }
 
 void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
-        m_leftMousePressed = false;
-    } else if (event->button() == Qt::RightButton) {
-        m_rightMousePressed = false;
-    }
+    if (event->buttons() != Qt::NoButton)
+        return;
+    if (m_renderer && m_renderer->physics())
+        m_renderer->physics()->release();
+    drag = Drag::None;
+}
+
+void RayWindow::focusOutEvent(QFocusEvent* event) {
+    if (m_renderer && m_renderer->physics())
+        m_renderer->physics()->release();
+    drag = Drag::None;
+    QVulkanWindow::focusOutEvent(event);
 }
 
 void RayWindow::mouseMoveEvent(QMouseEvent* event) {
-    if (!m_renderer) return;
-
+    if (!m_renderer || drag == Drag::None)
+        return;
     QPointF delta = event->position() - m_lastMousePos;
     m_lastMousePos = event->position();
-
-    if (m_leftMousePressed) {
-        // Orbit camera around target
-        float sensitivity = 0.005f;
-        m_renderer->camera().rotate(-delta.x() * sensitivity, -delta.y() * sensitivity);
-        m_renderer->markCameraMotion();
-    } else if (m_rightMousePressed) {
-        // Pan camera origin (dolly/truck)
-        // Mouse forward (up) = move towards target, back (down) = away
-        // Mouse left/right = truck left/right
-        m_renderer->camera().pan(-delta.y(), delta.x());
-        m_renderer->markCameraMotion();
+    auto& cam = m_renderer->camera();
+    if (drag == Drag::Grab) {
+        pointerRay(m_lastMousePos, false);
+        requestUpdate();
+        return;
     }
+    if (drag == Drag::Orbit)
+        cam.rotate(-delta.x() * .005f, -delta.y() * .005f);
+    if (drag == Drag::Pan)
+        cam.screenPan(delta.x(), delta.y(), std::max(1, height()));
+    if (drag == Drag::Ground)
+        cam.pan(delta.x(), delta.y(), event->modifiers().testFlag(Qt::ControlModifier));
+    m_renderer->markCameraMotion();
 }
 
 void RayWindow::wheelEvent(QWheelEvent* event) {
@@ -3152,61 +3285,10 @@ void RayWindow::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape) {
         if (parent()) emit closeRequested();
         else close();
-    } else if (event->key() == Qt::Key_F1 && m_renderer) {
-        m_renderer->setRenderMode(RenderMode::Auto);
-    } else if (event->key() == Qt::Key_F2 && m_renderer) {
-        m_renderer->setRenderMode(RenderMode::Immediate);
-    } else if (event->key() == Qt::Key_F3 && m_renderer) {
-        m_renderer->setRenderMode(RenderMode::Quality);
-    } else if (event->key() == Qt::Key_S && m_renderer) {
-        QString filename = QString("raytrace_%1.png")
-            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"));
-        if (m_renderer->saveScreenshot(filename)) {
-            QString absPath = QFileInfo(filename).absoluteFilePath();
-            printf("Saved screenshot: %s\n", qPrintable(absPath));
-        } else {
-            fprintf(stderr, "Failed to save screenshot\n");
-        }
-    } else if (event->key() == Qt::Key_R && m_renderer) {
-        // Reset accumulation (start fresh)
-        m_renderer->markCameraMotion();
-    } else if (event->key() == Qt::Key_1 && m_renderer) {
-        m_renderer->setQualityLevel(0);
-        printf("Quality: Draft (3 bounces)\n");
-    } else if (event->key() == Qt::Key_2 && m_renderer) {
-        m_renderer->setQualityLevel(1);
-        printf("Quality: Preview (5 bounces)\n");
-    } else if (event->key() == Qt::Key_3 && m_renderer) {
-        m_renderer->setQualityLevel(2);
-        printf("Quality: Final (8 bounces)\n");
-    } else if (event->key() == Qt::Key_D && m_renderer) {
-        m_renderer->setDispersion(m_renderer->dispersion() > 0 ? 0.f : .008f);
-        printf("Caustic dispersion: %.3f\n", m_renderer->dispersion());
-    } else if (event->key() == Qt::Key_C && m_renderer) {
-        m_renderer->toggleRealTimeCaustics();
-    } else if (event->key() == Qt::Key_BracketLeft && m_renderer) {
-        // [ - rotate sun counterclockwise (azimuth)
-        m_renderer->adjustSunAzimuth(-5.0f);
-    } else if (event->key() == Qt::Key_BracketRight && m_renderer) {
-        // ] - rotate sun clockwise (azimuth)
-        m_renderer->adjustSunAzimuth(5.0f);
-    } else if (event->key() == Qt::Key_BraceLeft && m_renderer) {
-        // { - lower sun (elevation)
-        m_renderer->adjustSunElevation(-5.0f);
-    } else if (event->key() == Qt::Key_BraceRight && m_renderer) {
-        // } - raise sun (elevation)
-        m_renderer->adjustSunElevation(5.0f);
-    } else if (event->key() == Qt::Key_Tab && m_renderer) {
-        m_renderer->selectNextMeshInstance();
-    } else if ((event->key() == Qt::Key_X || event->key() == Qt::Key_Y || event->key() == Qt::Key_Z) && m_renderer) {
-        // X/Y/Z rotate the selected mesh instance 5 degrees about that world axis; Shift reverses
-        float deg = (event->modifiers() & Qt::ShiftModifier) ? -5.0f : 5.0f;
-        m_renderer->rotateSelectedMeshInstance(event->key() == Qt::Key_X ? 1.0f : 0.0f,
-                                               event->key() == Qt::Key_Y ? 1.0f : 0.0f,
-                                               event->key() == Qt::Key_Z ? 1.0f : 0.0f, deg);
-    } else if (event->key() == Qt::Key_Space && m_renderer) {
-        m_renderer->setAutoSpin(!m_renderer->autoSpin());
-        printf("Auto-spin: %s\n", m_renderer->autoSpin() ? "ON" : "OFF");
+    } else if (m_renderer && m_renderer->physicsKey(event)) {
+        return;
+    } else {
+        event->ignore();
     }
 }
 
@@ -3216,7 +3298,7 @@ void RayWindow::checkScreenshotReady() {
     }
 
     // While spinning, accumulation restarts every frame; count rendered frames instead
-    uint32_t framesDone = (m_renderer->autoSpin() || m_renderer->autoOrbit()) ? m_renderer->totalFrames() : m_renderer->frameIndex();
+    uint32_t framesDone = (m_renderer->hasPhysics() || m_renderer->hasTracks() || m_renderer->autoSpin() || m_renderer->autoOrbit()) ? m_renderer->totalFrames() : m_renderer->frameIndex();
     if (framesDone >= m_screenshotWaitFrames) {
         printf("Frames: %u, GPU %.1f ms/frame average, caustic grid %ux%u, caustic history %.1f passes\n", m_renderer->totalFrames(),
                m_renderer->averageGpuFrameMs(), m_renderer->causticPhotonGrid(), m_renderer->causticPhotonGrid(), m_renderer->causticEffPasses());
@@ -3240,4 +3322,60 @@ void RayWindow::checkScreenshotReady() {
         // Check again after next frame
         QTimer::singleShot(16, this, &RayWindow::checkScreenshotReady);
     }
+}
+
+void RayRenderer::resetPhysicsCamera() {
+    m_camera = {};
+    m_camera.filmScale = 24.f / m_render.focalLength;
+    m_camera.distance = m_physics->scene().view == "close" ? 5.9f : 8.7f;
+    m_camera.elevation = .12f;
+    m_camera.azimuth = 0;
+    m_camera.targetY = -.16f;
+}
+
+void RayRenderer::initPhysics(const parametric::PhysicsScene& scene) {
+    m_physics = std::make_unique<PhysicsWorld>(scene);
+    m_autoSpin = false;
+    resetPhysicsCamera();
+    for (const auto& [name, mesh] : m_physics->meshes())
+        m_bodyMeshes[name] = appendLocalMesh(mesh);
+    if (!m_materials.contains("glass"))
+        m_materials.add("glass", {.98f, .99f, 1, 2, 0, 0, 1.46f, 0});
+    if (!m_materials.contains("steel"))
+        m_materials.add("steel", {.78f, .8f, .82f, 1, .08f, 0, 1, 0});
+    if (!m_materials.contains("gold"))
+        m_materials.add("gold", {1, .72f, .24f, 1, .08f, 0, 1, 0});
+    if (!m_materials.contains("copper"))
+        m_materials.add("copper", {.95f, .49f, .32f, 1, .08f, 0, 1, 0});
+    m_render.caustics = m_render.caustics && scene.caustics;
+    if (!scene.source.empty()) return;
+    const uint32_t pattern = scene.pattern == "grid" ? 4 : scene.pattern == "stripes" ? 5 : 3;
+    m_lights.pointLights.push_back({float(scene.lightX), float(scene.lightY), float(scene.lightZ), pattern, 1, .96f, .89f, float(scene.intensity)});
+}
+
+bool RayRenderer::physicsCommand(const QJsonArray& args) {
+    auto op = args[0].toString().toStdString();
+    bool ok;
+    if (op == "select")
+        ok = m_physics->select(args[1].toInt());
+    else if (op == "impulse")
+        ok = m_physics->impulse(args[1].toInt(), args[2].toDouble(), args[3].toDouble(), args[4].toDouble());
+    else if (op == "move")
+        ok = m_physics->move(args[1].toInt(), args[2].toDouble(), args[3].toDouble(), args[4].toDouble());
+    else
+        ok = m_physics->command(op, args.size() > 1 ? args[1].toString().toStdString() : "");
+    if (ok && (op == "restart" || op == "reset")) m_trackTime = 0;
+    if (op == "reset")
+        resetPhysicsCamera();
+    if (ok)
+        m_window->requestUpdate();
+    return ok;
+}
+
+bool RayRenderer::physicsKey(QKeyEvent* event) {
+    if (!m_physics || event->modifiers() != Qt::NoModifier) return false;
+    auto key = event->key()==Qt::Key_Space ? "space" : event->text().toLower().toStdString();
+    if (event->isAutoRepeat() || !m_physics->key(key)) return false;
+    m_window->requestUpdate();
+    return true;
 }

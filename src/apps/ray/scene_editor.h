@@ -4,6 +4,7 @@
 // A small S-expression editor using Qt's native text document and undo stack.
 class SceneEditor final : public QPlainTextEdit {
   public:
+    static QTextDocument* createSourceDocument(QObject* owner);
     explicit SceneEditor(QWidget* parent = nullptr);
 
   private:

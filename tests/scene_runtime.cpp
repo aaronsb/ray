@@ -1,16 +1,27 @@
 #include "../src/apps/ray/frame_policy.h"
+#include "../src/apps/ray/physics.h"
+#include "../src/apps/ray/ray_renderer.h"
 #include "../src/apps/ray/scene_session.h"
+#include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
-#include <QTemporaryDir>
 #include <QSplitter>
-#include <QMessageBox>
+#include <QTemporaryDir>
 #include <QTimer>
-#include <QKeyEvent>
+#include <QTabBar>
+#include <QTextBlock>
 #include <QTreeWidget>
+#include <QToolButton>
 #include <cstdio>
 
 #define CHECK(expr)                                                                                          \
@@ -23,6 +34,18 @@
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    RayCamera camera;
+    camera.azimuth = 0;
+    camera.pan(3, -4);
+    CHECK(camera.targetX > 0 && camera.targetZ < 0 && camera.targetY == 1);
+    const auto ground = camera;
+    camera.pan(3, -4, true);
+    CHECK(camera.targetX == ground.targetX && camera.targetZ == ground.targetZ && camera.targetY > 1);
+    camera.pan(-3, 8, true);
+    CHECK(camera.targetY < 1);
+    auto y = camera.targetY;
+    camera.screenPan(0, 12, 600);
+    CHECK(camera.targetY > y);
     FramePolicy frames;
     frames.motion(10);
     CHECK(frames.begin(10, true, 0));
@@ -39,14 +62,395 @@ int main(int argc, char** argv) {
     CHECK(frames.begin(90001, false, 0));
     CHECK(frames.refine(90002, 15) && !frames.refine(90003, 16));
 
-    for (auto src :
-         {"(on start (call missing))", "(action cycle (call cycle))", "(emitter bad (bodies undefined))",
-          "(var x 10 0 1)", "(physics (gravity 0 $missing 0))", "(view close) (sun (azimuth 0))"}) {
+    frames.mode = RenderMode::Stable;
+    frames.begin(91000, true, 50);
+    CHECK(frames.dimension(800) == 800 && !frames.refine(91000, 1));
+
+    for (auto src : {"(physics off) (body a (shape sphere) (material glass))",
+                     "(physics maybe)",
+                     "(physics on) (physics off)",
+                     "(material a (base missing))",
+                     "(material a) (material a)",
+                     "(materials test 2.5 (type glass))",
+                     "(material a (type typo))",
+                     "(material a (rgb (random 2 1) 0 0))",
+                     "(let x (sqrt -1))",
+                     "(let x (/ 1 0))",
+                     "(seed 1.1)",
+                     "(let v (index))",
+                     "(let x (noise))",
+                     "(material a (type marble) (scale 0))",
+                     "(control Go (call missing)) (physics)",
+                     "(control Go (pause)) (control Go (clear)) (physics)",
+                     "(render (mode unknown))",
+                     "(choice mode a)",
+                     "(control Go (clear extra))",
+                     "(control Go (unknown))",
+                     "(var x 1.2.3 0 2)",
+                     "(typo)",
+                     "atom",
+                     "(on start (call missing))",
+                     "(action cycle (call cycle))",
+                     "(emitter bad (bodies undefined))",
+                     "(var x 10 0 1)",
+                     "(physics (gravity 0 $missing 0))",
+                     "(physics on (meters-per-unit 0))",
+                     "(physics (meters-per-unit 1)) (physics (meters-per-unit 2))",
+                     "(buffer b (capacity 0))",
+                     "(buffer b (capacity 49))",
+                     "(buffer b (capacity 1.5))",
+                     "(buffer b (capacity 1)) (buffer b (capacity 2))",
+                     "(body a (shape sphere) (material glass) (buffer missing))",
+                     "(action a (for-each missing (impulse 0 1 0)))",
+                     "(on (delay missing 1) (impulse 0 1 0))",
+                     "(on (tick 0) (clear))",
+                     "(on (tick 1.5) (clear))",
+                     "(on (time -1) (clear))",
+                     "(on (time 1) (impulse 0 1 0))",
+                     "(pendulum (body missing) (chain gold))",
+                     "(render (focal-length 0))",
+                     "(render (focus-distance 0))",
+                     "(render (aperture -1))",
+                     "(render (lens-sampling invalid))",
+                     "(render (lens-samples 0))",
+                     "(render (lens-samples 3.5))",
+                     "(render (lens-samples 9))",
+                     "(render (caustic-cell-size 0))",
+                     "(track x (key 0 1))",
+                     "(track x (key 0 1) (key 0 2))",
+                     "(track x (key 0 1) (key 2 2 3 4))",
+                     "(track x (key 0 1) (key 2 2)) (materials m $x (type glass))",
+                     "(camera (at 0 1 0) (target 0 0 0))",
+                     "(projector (source missing))",
+                     "(material a (type diffuse)) (projector (source a))",
+                     "(material a (type emissive)) (projector (source a))",
+                     "(projector (source a) (intensity 1))",
+                     "(physics (ior 1.5))",
+                     "(physics off) (material m) (floor m (collision on))",
+                     "(bounds (box (min 0 0 0) (max -1 2 3)))",
+                     "(physics on) (material m) (floor m (collision typo))",
+                     "(material m (family unknown))",
+                     "(palette p (family unknown))",
+                     "(palette p (family crystals))",
+                     "(material m (family minerals)) (palette p (family minerals) (pick m))",
+                     "(palette p (pick))",
+                     "(palette p (pick missing))",
+                     "(palette p (pick glass) (metal steel))",
+                     "(palette p (glass glass) (metal missing))",
+                     "(palette p (glass) (metal gold))",
+                     "(material p) (palette p (glass glass) (metal gold))"}) {
         parametric::SceneData data;
         CHECK(!parametric::SceneLoader::loadString(src, data));
     }
 
-    SceneSession session(true, false);
+    const auto tree = parametric::parseSExp(R"(
+        (physics off)
+        (var seed 18 0 50)
+        (seed $seed)
+        (let x (sin (/ (pi) 2)))
+        (material parent (type metal) (roughness 0.25))
+        (materials swatch 4 (base parent)
+            (rgb (random 0.2 0.7) (* $x (/ (index) 4)) (noise -1.5 0.2)))
+        (shape (sphere (at 0 1 0) (r (+ 0.5 (fbm 0.1)))) swatch-4)
+    )");
+    parametric::SceneData a, b, c;
+    c.overrides["seed"] = 19;
+    for (auto* d : {&a, &b, &c})
+        CHECK(parametric::SceneLoader::verify(tree, *d));
+    CHECK(!a.physics.active() && a.materials.count() == 5);
+    const auto& mats = a.materials.materials();
+    CHECK(mats[1].r != mats[2].r && mats[1].b == mats[2].b);
+    CHECK(mats[4].g == .75f && mats[4].roughness == .25f && mats[4].type == 1);
+    CHECK(mats[3].r == b.materials.materials()[3].r && mats[3].r != c.materials.materials()[3].r);
+    parametric::SceneData invalid;
+    CHECK(!parametric::SceneLoader::lint(parametric::parseSExp("(choice m auto typo) (render (mode $m))"),
+                                         invalid));
+    parametric::SceneData indoor, outdoor, alternate;
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", indoor));
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs-outdoors.scene", outdoor));
+    CHECK(outdoor.floor.enabled && outdoor.floor.y == -2 && !indoor.floor.enabled);
+    CHECK(indoor.physics.bounds && !outdoor.physics.bounds && outdoor.physics.floorY == -2);
+    PhysicsWorld openAir(outdoor.physics);
+    openAir.advance(.05);
+    CHECK(openAir.move(0, 5, 4, -6) && !openAir.move(0, 4, -3, 0));
+    CHECK(openAir.impulse(0, 3, 0, 0));
+    openAir.advance(.1);
+    CHECK(openAir.instances()[0].transform.px > 5);
+    parametric::SceneData shifted;
+    CHECK(parametric::SceneLoader::loadString(R"(
+        (physics on)
+        (material ground)
+        (floor (y -4) ground (collision on))
+        (body ball (shape sphere) (material glass))
+        (emitter drop (bodies ball) (at 4 1 6))
+        (on start (emit drop))
+    )", shifted));
+    PhysicsWorld landing(shifted.physics);
+    for (int i = 0; i < 40; ++i) landing.advance(.1);
+    CHECK(std::abs(landing.instances()[0].transform.py + 3.67f) < .02f);
+    CHECK(!indoor.variables.count("ior"));
+    auto ior = [&](const char* name) {
+        return indoor.materials.materials().at(indoor.materials.find(name)).ior;
+    };
+    CHECK(ior("glass") == 1.46f && ior("tint-1") != ior("tint-2"));
+    auto batch = [](PhysicsWorld& world) {
+        for (int i = 0; i < 60; ++i)
+            world.advance(.1);
+        std::vector<std::string> names;
+        for (const auto& body : world.instances())
+            names.push_back(body.material);
+        return names;
+    };
+    auto opening = [&](const auto& scene) {
+        PhysicsWorld world(scene.physics);
+        return batch(world);
+    };
+    PhysicsWorld dispenser(indoor.physics);
+    const auto first = batch(dispenser);
+    CHECK(first.size() == 8 && first == opening(outdoor));
+    CHECK(std::set<std::string>(first.begin(), first.end()).size() > 2);
+    const auto& pool = indoor.physics.palettes.at("random");
+    for (size_t i = 0; i < first.size(); ++i) {
+        const auto& group = i % 4 ? pool.metal : pool.glass;
+        CHECK(std::find(group.begin(), group.end(), first[i]) != group.end());
+    }
+    CHECK(dispenser.command("restart"));
+    dispenser.advance(.01);
+    CHECK(!dispenser.command("spawn", "selected"));
+    CHECK(batch(dispenser) == first);
+    alternate.overrides = {{"seed", 18}};
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", alternate));
+    CHECK(opening(alternate) != first);
+    const auto& families = indoor.physics.palettes;
+    CHECK(families.at("crystals").pick.size() == 9);
+    CHECK(families.at("metals").pick.size() == 12);
+    CHECK(families.at("amorphous").pick.size() == 9);
+    CHECK(families.at("minerals").pick.size() == 4);
+    CHECK(families.at("vegetation").pick == std::vector<std::string>({"walnut", "oak", "maple"}));
+    CHECK(indoor.materials.family(indoor.materials.find("fire-opal")) == parametric::MaterialFamily::Amorphous);
+    const auto& choices = indoor.variables.at("material").options;
+    auto gemChoice = std::find_if(choices.begin(), choices.end(), [](const auto& option) {
+        return option.asSymbol() == "gems";
+    });
+    CHECK(gemChoice != choices.end());
+    parametric::SceneData gems, daylight;
+    gems.overrides = {{"material", double(gemChoice - choices.begin())}, {"metal-percent", 100}};
+    daylight.overrides = gems.overrides;
+    daylight.overrides["metal-percent"] = 0;
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", gems));
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs-outdoors.scene", daylight));
+    auto gemBatch = opening(gems);
+    CHECK(gemBatch.size() == 8 && gemBatch == opening(daylight));
+    CHECK(std::set<std::string>(gemBatch.begin(), gemBatch.end()).size() > 2);
+    const auto& names = gems.physics.palettes.at("gems").pick;
+    for (const auto& name : gemBatch)
+        CHECK(std::find(names.begin(), names.end(), name) != names.end());
+    CHECK(ior("diamond") > ior("ruby") && ior("ruby") > ior("emerald"));
+
+    parametric::SceneData display, optics;
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gem-drop.scene", display));
+    CHECK(opening(display).size() == 10);
+    CHECK(display.physics.gravity[1] == -9.81 && display.physics.metersPerUnit == .025);
+    CHECK(indoor.physics.metersPerUnit == .04 && outdoor.physics.metersPerUnit == .04);
+    parametric::SceneData lab;
+    CHECK(parametric::SceneLoader::loadFile("scenes/materials/pattern-lab.scene", lab));
+    CHECK(lab.physics.metersPerUnit == .1);
+    PhysicsWorld candy(indoor.physics);
+    candy.advance(.1);
+    CHECK(std::abs((1.55 - candy.instances().at(0).transform.py) * .04 - .04905) < .001);
+    PhysicsWorld falling(display.physics);
+    falling.advance(.1);
+    auto stones = falling.instances();
+    CHECK(stones.size() == 1);
+    // After 100 ms the first gem should have fallen about 4.9 cm.
+    CHECK(std::abs((1.55 - stones[0].transform.py) * .025 - .04905) < .001);
+    falling.advance(.05);
+    CHECK(falling.instances()[0].transform.py < -1.0);
+    for (int i = 0; i < 3; ++i) falling.advance(.1);
+    CHECK(falling.instances().size() == 1);
+    falling.advance(.01);
+    CHECK(falling.instances().size() == 2);
+    CHECK(display.render.causticCellSize == .025f && indoor.render.causticCellSize == .08f);
+    CHECK(display.render.causticGrid == 512 && std::abs(display.physics.intensity - 12) < 1e-4);
+    optics.overrides = {{"lens-samples", 1}, {"aperture", .2}};
+    CHECK(parametric::SceneLoader::loadFile("scenes/optics/ior-scale.scene", optics));
+    CHECK(optics.render.mode == RenderMode::Stable);
+    CHECK(optics.render.lensSamples == 8 && optics.render.lensSampling == parametric::LensSampling::Objects);
+    CHECK(optics.materials.materials().at(optics.materials.find("lens-10")).ior == 2.4f);
+
+    parametric::SceneData animation;
+    CHECK(parametric::SceneLoader::loadFile("scenes/materials/tracks.scene", animation));
+    auto mid = parametric::SceneLoader::sample(animation, 5);
+    CHECK(mid.camera && mid.camera->eye[0] == 2.8 && mid.camera->target[0] == .3);
+    CHECK(mid.csg.primitives()[0].x == 1 && mid.csg.transforms()[0].scale == 1.2f);
+    CHECK(mid.csg.transforms()[0].rotY > 3.14 && mid.materials.materials()[0].offsetX == 1.8f);
+    CHECK(mid.render.focusDistance == 5.4f);
+    CHECK(animation.tracks.at("slide").sample(12.5)[0] == 0);
+    CHECK(animation.tracks.at("slide").sample(10)[0] == -1);
+    parametric::SceneData once;
+    CHECK(parametric::SceneLoader::loadString(
+        "(track r (key 0 1) (key 2 3)) (material red) (shape (sphere (r $r)) red)", once));
+    CHECK(once.playing(1) && !once.playing(2));
+    CHECK(parametric::SceneLoader::sample(once, 5).csg.primitives()[0].param0 == 3);
+
+    parametric::SceneData limited;
+    limited.overrides = {{"max-instances", 3}, {"shape", 1}};
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", limited));
+    PhysicsWorld small(limited.physics);
+    CHECK(small.command("repeat", "single"));
+    CHECK(batch(small).size() == 3);
+    CHECK(!small.command("spawn", "selected"));
+    CHECK(small.command("clear") && small.command("spawn", "selected"));
+    CHECK(small.instances().size() == 1);
+
+    parametric::SceneData timed;
+    CHECK(parametric::SceneLoader::loadString(R"(
+        (physics on (gravity 0 0 0))
+        (buffer balls (capacity 2))
+        (body ball (shape sphere) (material glass) (buffer balls))
+        (body other (shape sphere) (material steel))
+        (emitter left (bodies ball) (at -1 0 0))
+        (emitter right (bodies ball) (at 1 0 0))
+        (emitter middle (bodies other) (at 0 0 0))
+        (on start (emit left) (emit middle))
+        (on (time 0.05) (emit right))
+        (on (delay ball 0.1) (impulse 0 2 0))
+        (on (tick 12) (for-each balls (impulse 0 0 1)))
+    )", timed));
+    PhysicsWorld clock(timed.physics);
+    clock.advance(.05);
+    CHECK(clock.instances().size() == 2);
+    CHECK(clock.command("pause"));
+    clock.advance(.1);
+    CHECK(clock.instances().size() == 2);
+    CHECK(clock.command("pause"));
+    clock.advance(.05);
+    clock.advance(.025);
+    const auto early = clock.instances();
+    CHECK(early.size() == 3 && early[0].transform.py > 0 && early[2].transform.py == 0);
+    CHECK(early[0].transform.pz > 0 && early[2].transform.pz > 0 && early[1].transform.pz == 0);
+    clock.advance(.1);
+    const auto late = clock.instances();
+    CHECK(late[2].transform.py > 0 && late[1].transform.py == 0);
+    CHECK(late[0].transform.pz > .13f);
+    CHECK(clock.command("restart"));
+    clock.advance(.05);
+    CHECK(clock.command("clear") && clock.command("spawn", "other"));
+    clock.advance(.1);
+    CHECK(clock.instances().size() == 1 && clock.instances()[0].transform.pz == -.12f);
+    CHECK(clock.instances()[0].transform.py == 1.57f);
+
+    parametric::SceneData data;
+    data.overrides = {{"bands", 1}, {"shape", 1}, {"material", 4}};
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", data));
+    CHECK(data.physics.bands == 13 && data.render.mode == RenderMode::Stable);
+    CHECK(data.physics.bodies.at("selected").shape == "sphere");
+    PhysicsWorld sim(data.physics);
+    for (int i = 0; i < 60; ++i)
+        sim.advance(.1);
+    CHECK(sim.instances().size() == 8);
+    CHECK(sim.key("c") && sim.instances().empty());
+    CHECK(sim.key("space"));
+    sim.advance(.05);
+    CHECK(sim.instances().size() == 1);
+    CHECK(sim.move(0, .5, 1, 0) && !sim.move(0, 5, 1, 0));
+    CHECK(sim.command("pause"));
+    sim.advance(.1);
+    CHECK(sim.instances()[0].transform.py == 1);
+    CHECK(sim.pick({.5, 1, 8}, {0, 0, -1}) && sim.selected() == 0);
+    sim.drag({.5, 1, 8}, {.07, 0, -1});
+    CHECK(sim.instances()[0].transform.px > .9);
+    sim.release();
+    CHECK(sim.command("pause") && sim.impulse(0, -2, 0, 0));
+    sim.advance(.1);
+    CHECK(sim.instances()[0].transform.px < .9);
+    CHECK(!sim.pick({0, 0, 8}, {0, 0, -1}) && sim.selected() == -1);
+    CHECK(sim.move(0, 0, 0, 0) && sim.pick({0, 0, 8}, {0, 0, -1}));
+    sim.drag({0, 0, 8}, {.1, 0, -1});
+    sim.advance(.1);
+    CHECK(sim.instances()[0].transform.px > 0);
+    CHECK(sim.command("clear") && sim.selected() == -1);
+    CHECK(sim.command("clear") && sim.command("repeat", "single"));
+    for (int i = 0; i < 27; ++i)
+        sim.advance(.1);
+    auto pile = sim.instances();
+    CHECK(pile.size() == 5 && pile[0].material == "glass" && pile[1].material == "steel" &&
+          pile[2].material == "gold" && pile[3].material == "copper" && pile[4].material == "glass");
+    CHECK(sim.command("repeat", "single"));
+    for (int i = 0; i < 10; ++i)
+        sim.advance(.1);
+    CHECK(sim.instances().size() == 5);
+    parametric::SceneData pendant;
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/pendant.scene", pendant));
+    CHECK(pendant.render.lensSamples == 4 && indoor.render.lensSamples == 4);
+    CHECK(pendant.render.focalLength == 37 && pendant.physics.pattern == "solid");
+    CHECK(pendant.render.aperture == .16f && pendant.render.focusDistance == 6.28f);
+    CHECK(indoor.render.aperture == 0 && indoor.physics.source.empty());
+    CHECK(pendant.render.lensSampling == parametric::LensSampling::Meshes);
+    CHECK(indoor.render.lensSampling == parametric::LensSampling::Meshes);
+    CHECK(pendant.physics.source == "filament" && pendant.physics.sourceRadius > 0);
+    CHECK(std::abs(pendant.physics.intensity - 96) < .001);
+    CHECK(pendant.physics.sourcePrimitive < pendant.csg.primitiveCount());
+    CHECK(pendant.physics.pendulum->twist > 0);
+    CHECK(pendant.variables.at("gallery-light").value < .2);
+    parametric::SceneData dark;
+    dark.overrides = {{"brightness", 0}};
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/pendant.scene", dark));
+    CHECK(dark.physics.intensity == 0);
+    CHECK(pendant.physics.metersPerUnit == .3);
+    PhysicsWorld swing(pendant.physics);
+    CHECK(swing.meshes().at("step-cut").triangles.size() > 130);
+    CHECK(swing.meshes().at("prism").triangles.size() == 8);
+    CHECK(swing.chain() && swing.chain()->material == "gold-link");
+    CHECK(swing.command("pause"));
+    CHECK(swing.pick({0, .2, 5}, {0, 0, -1}) && swing.selected() == 0);
+    swing.drag({0, .2, 5}, {.15, 0, -1});
+    auto reach = [](auto t) {
+        return std::hypot(t.px, t.py - 2.35, t.pz);
+    };
+    CHECK(swing.instances()[0].transform.px > .5);
+    CHECK(std::abs(reach(swing.instances()[0].transform) - 2.15) < .001);
+    swing.release();
+    CHECK(swing.command("restart"));
+    swing.advance(.1);
+    CHECK(swing.instances().size() == 4);
+    CHECK(swing.instances()[1].shape == "prism" && swing.instances()[1].fixed);
+    const auto launch = swing.instances()[0].transform;
+    CHECK(launch.px > .1 && launch.pz > launch.px);
+    float nearZ = 0, farZ = 0;
+    for (int i = 0; i < 35; ++i) {
+        swing.advance(.1);
+        const float z = swing.instances()[0].transform.pz;
+        nearZ = std::max(nearZ, z);
+        farZ = std::min(farZ, z);
+    }
+    CHECK(nearZ > .8 && farZ < -.8);
+    CHECK(swing.command("restart"));
+    swing.advance(.1);
+    CHECK(std::abs(swing.instances()[0].transform.px - launch.px) < .0001);
+    CHECK(swing.pick({launch.px, launch.py, 5}, {0, 0, -1}) && swing.selected() == 0);
+    swing.drag({launch.px, launch.py, 5}, {-.16, .04, -1});
+    swing.advance(.1);
+    swing.release();
+    CHECK(swing.instances()[0].transform.px < launch.px);
+    for (int i=0;i<60;++i) {
+        swing.advance(.1);
+        CHECK(std::abs(reach(swing.instances()[0].transform) - 2.15) < .04);
+    }
+    CHECK(swing.command("clear") && !swing.chain());
+    parametric::SceneData collision;
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/collision.scene", collision));
+    CHECK(collision.physics.metersPerUnit == .1);
+    PhysicsWorld pair(collision.physics);
+    for (int i = 0; i < 4; i++)
+        pair.advance(.1);
+    CHECK(pair.instances().empty());
+    for (int i = 0; i < 2; i++)
+        pair.advance(.1);
+    CHECK(pair.instances().size() == 2);
+    CHECK(pair.instances()[0].transform.px < 0 && pair.instances()[1].transform.px > 0);
+
+    SceneSession session(false, false);
     int loads = 0;
     double radius = 0;
     QJsonArray last;
@@ -64,8 +468,15 @@ int main(int argc, char** argv) {
         viewer = widget.get();
         return widget;
     };
-    CHECK(session.open("scenes/lens-study.scene"));
+    CHECK(session.open("scenes/lens-study.scene")); // Legacy flat path
     CHECK(radius == 1);
+    CHECK(session.path.endsWith("optics/lens-study.scene"));
+    auto* lensGraph = session.findChild<QTreeWidget*>("relationshipsTree");
+    CHECK(lensGraph);
+    auto lens = lensGraph->findItems("material lens", Qt::MatchExactly | Qt::MatchRecursive);
+    CHECK(lens.size() == 1);
+    lensGraph->itemActivated(lens.first(), 0);
+    CHECK(session.findChild<QPlainTextEdit*>("sceneEditor")->textCursor().block().text().startsWith("(material lens"));
     CHECK(session.command({"set", "radius", 1.25}));
     CHECK(radius == 1.25 && loads == 2);
     CHECK(!session.command({"set", "radius", 20}));
@@ -73,15 +484,107 @@ int main(int argc, char** argv) {
     CHECK(!session.command({"move", -1, 0, 0, 0}));
     CHECK(session.command({"move", 0, 1, 2, 3}));
     CHECK(last[0] == "move");
-    QKeyEvent next(QEvent::KeyPress, Qt::Key_F7, Qt::NoModifier);
-    QApplication::sendEvent(&app, &next);
+    QKeyEvent next(QEvent::KeyPress, Qt::Key_PageDown, Qt::ControlModifier);
+    session.show();
+    app.processEvents();
+    QApplication::sendEvent(&session, &next);
     app.processEvents();
     CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
-#ifdef RAY_DISPENSER
-    CHECK(session.open("scenes/gumballs.scene"));
+    CHECK(session.open("scenes/physics/gumballs.scene"));
+    auto* project = session.findChild<QTreeWidget*>("projectTree");
+    auto* shade = session.findChild<QToolButton*>("projectToggle");
+    auto* files = session.findChild<QTreeWidget*>("sceneFilesTree");
+    auto* links = session.findChild<QTreeWidget*>("relationshipsTree");
+    CHECK(project && shade && files && links);
+    shade->click();
+    CHECK(project->isHidden() && files->isVisible() && links->isVisible());
+    shade->click();
+    CHECK(project->isVisible());
+    auto matches = [](QTreeWidget* tree, QString text) {
+        return tree->findItems(text, Qt::MatchContains | Qt::MatchRecursive);
+    };
+    CHECK(files->topLevelItemCount() == 1 && files->topLevelItem(0)->childCount() == 4);
+    CHECK(matches(files, "case-scale.inc").size() == 1);
+    auto worlds = matches(files, "world.inc");
+    CHECK(worlds.size() == 1 && worlds.first()->parent()->text(0).endsWith("physics.inc"));
+    auto dispensers = matches(files, "dispenser.inc");
+    CHECK(dispensers.size() == 1);
+    auto drops = matches(links, "body selected");
+    CHECK(!drops.isEmpty() && !matches(links, "buffer drops").isEmpty());
+    CHECK(!matches(links, "palette random").isEmpty());
+    CHECK(!matches(links, "palette gems").isEmpty());
+    CHECK(!matches(links, "material amethyst").isEmpty());
+    links->itemActivated(drops.first(), 0);
+    auto* tabs = session.findChild<QTabBar*>("sourceTabs");
+    auto* pane = session.findChild<QPlainTextEdit*>("sceneEditor");
+    CHECK(tabs && tabs->count() == 2 && tabs->currentIndex() == 1);
+    CHECK(pane && !pane->isReadOnly() && pane->textCursor().block().text().contains("(body selected"));
+    files->itemActivated(dispensers.first(), 0);
+    CHECK(tabs->count() == 2);
+    tabs->setCurrentIndex(0);
+    CHECK(pane->toPlainText().contains("lib/dispenser.inc"));
+    session.activateWindow();
+    app.processEvents();
     CHECK(session.command({"call", "batch"}));
     CHECK(last[1] == "batch");
-#endif
+    auto* dock = session.findChild<QDockWidget*>("developerDock");
+    CHECK(dock && !dock->isVisible());
+    auto* targets = session.findChild<QComboBox*>("physicsTargets");
+    CHECK(targets);
+    session.updateBodies(pile, 0, false);
+    CHECK(targets->count() == 6 && targets->currentIndex() == 1);
+    targets->setCurrentIndex(2);
+    CHECK(last[0] == "select" && last[1] == 1);
+    session.updateBodies({}, -1, false);
+    CHECK(targets->count() == 1);
+    auto* palette = session.findChild<QAction*>("commandPalette");
+    CHECK(palette);
+    QKeyEvent showPalette(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+    QApplication::sendEvent(session.findChild<QPlainTextEdit*>("sceneEditor"), &showPalette);
+    app.processEvents();
+    auto* input = session.findChild<QLineEdit*>("commandLine");
+    auto* list = session.findChild<QListWidget*>("commandMatches");
+    CHECK(input && input->hasFocus() && list && list->isVisible() && !QApplication::activeModalWidget());
+    app.processEvents();
+    CHECK(list->height() > list->sizeHintForRow(0) && list->width() > 300);
+    input->setText("@lib/material");
+    CHECK(list->count() == 1);
+    input->setText("dispens");
+    QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+    QApplication::sendEvent(input, &tab);
+    CHECK(input->text() == "Dispense" && list->count() == 1);
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(input, &enter);
+    CHECK(!list->isVisible() && last[0] == "emit" && last[1] == "single");
+    CHECK(session.command({"mode", "quality"}) && !session.command({"mode", "wrong"}));
+    CHECK(session.open("scenes/physics/pendant.scene"));
+    const int lensLoads = loads;
+    auto* diameter = session.findChild<QDoubleSpinBox*>("aperture");
+    auto* focus = session.findChild<QDoubleSpinBox*>("focus-distance");
+    auto* focal = session.findChild<QDoubleSpinBox*>("focal-length");
+    auto* range = session.findChild<QLabel*>("focusRange");
+    CHECK(diameter && focus && focal && range);
+    auto clickLens = [&](const QString& name) {
+        for (auto* b : session.findChildren<QPushButton*>())
+            if (b->text() == name) {
+                b->click();
+                return true;
+            }
+        return false;
+    };
+    CHECK(clickLens("Stop down") && std::abs(diameter->value() - .1131) < .0001);
+    CHECK(clickLens("Open up") && std::abs(diameter->value() - .16) < .0002);
+    CHECK(clickLens("Deep focus") && std::abs(diameter->value() - .0122) < .0001);
+    CHECK(last[0] == "lens" && last[3] == diameter->value());
+    CHECK(clickLens("Pinhole") && last[3] == 0 && range->text().contains("all distances"));
+    focus->setValue(7);
+    focal->setValue(50);
+    CHECK(last[1] == 50 && last[2] == 7);
+    CHECK(clickLens("Reset lens") && last[1] == 37 && last[2] == 6.28 && last[3] == .16);
+    CHECK(loads == lensLoads);
+    CHECK(session.open("scenes/optics/caustics-box.scene"));
+    CHECK(!session.findChildren<QComboBox*>().isEmpty());
+    CHECK(session.command({"set", "azimuth", 90}));
     QTemporaryDir temp;
     CHECK(temp.isValid());
     const auto file = temp.filePath("test.scene");
@@ -97,7 +600,51 @@ int main(int argc, char** argv) {
     auto* split = session.findChild<QSplitter*>();
     CHECK(split && split->count() == 2 && run && editor && viewer->isVisible());
     CHECK(!editor->document()->isModified());
+    QFile library(temp.filePath("values.inc"));
+    CHECK(library.open(QIODevice::WriteOnly));
+    library.write("(var radius 1 0.1 4)");
+    library.close();
+    editor->setPlainText("(include \"values.inc\")");
+    editor->insertPlainText("; draft\n");
+    run->click();
+    files->itemActivated(files->topLevelItem(0)->child(0), 0);
+    CHECK(tabs->currentIndex() == 1);
+    editor->selectAll();
+    editor->insertPlainText("(var radius 3 0.1 4)");
+    run->click();
+    CHECK(radius == 3 && session.path == file);
+    CHECK(session.save());
+    CHECK(library.open(QIODevice::ReadOnly) && library.readAll().contains("radius 3"));
+    library.close();
+    tabs->setCurrentIndex(0);
+    CHECK(editor->toPlainText().contains("draft") && editor->document()->isModified());
+    editor->undo();
+    CHECK(session.open(file));
     auto* original = viewer.data();
+    QFile loop(temp.filePath("loop.inc"));
+    CHECK(loop.open(QIODevice::WriteOnly));
+    loop.write("(include \"./test.scene\") (action b (call a))");
+    loop.close();
+    editor->setPlainText(R"(
+        (include "loop.inc")
+        (include "./loop.inc")
+        (include "missing.inc")
+        (action a (call b))
+    )");
+    run->click();
+    CHECK(viewer == original);
+    CHECK(matches(files, "(cycle)").size() == 1 && matches(files, "(shared)").size() == 1);
+    CHECK(matches(files, "(unavailable)").size() == 1);
+    auto cycles = matches(links, "(cycle)");
+    CHECK(cycles.size() == 1 && cycles.first()->childCount() == 0);
+    links->itemActivated(cycles.first(), 0);
+    CHECK(links->currentItem() && links->currentItem()->childCount() == 1);
+    tabs->setCurrentIndex(0);
+    editor->setPlainText(QString(5000, '('));
+    run->click();
+    CHECK(viewer == original && !matches(files, "nesting").isEmpty());
+    CHECK(session.open(file));
+    original = viewer.data();
     editor->moveCursor(QTextCursor::End);
     editor->insertPlainText("(unfinished");
     run->click();
@@ -121,10 +668,10 @@ int main(int argc, char** argv) {
         if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
             dialog->button(QMessageBox::Cancel)->click();
     });
-    CHECK(!session.open("scenes/lens-study.scene"));
+    CHECK(!session.open("scenes/optics/lens-study.scene"));
     CHECK(session.path == file && editor->toPlainText().contains("draft"));
     editor->undo();
-    CHECK(session.open("scenes/lens-study.scene"));
+    CHECK(session.open("scenes/optics/lens-study.scene"));
     CHECK(session.findChild<QPlainTextEdit*>("sceneEditor") == editor);
     CHECK(session.findChild<QSplitter*>() == split);
     CHECK(editor->toPlainText().contains("material lens"));
