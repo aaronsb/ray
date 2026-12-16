@@ -121,6 +121,7 @@ int main(int argc, char** argv) {
                      "(track x (key 0 1) (key 2 2 3 4))",
                      "(track x (key 0 1) (key 2 2)) (materials m $x (type glass))",
                      "(camera (at 0 1 0) (target 0 0 0))",
+                     "(pendulum (body bob) (chain link) (damping 1.01))",
                      "(projector (source missing))",
                      "(material a (type diffuse)) (projector (source a))",
                      "(material a (type emissive)) (projector (source a))",
@@ -380,6 +381,20 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 10; ++i)
         sim.advance(.1);
     CHECK(sim.instances().size() == 5);
+    parametric::SceneData roomField;
+    CHECK(parametric::SceneLoader::loadFile("scenes/showcase/radiance-field.scene", roomField));
+    CHECK(LightField::supportsRoom(roomField));
+    const auto metal = roomField.materials.find("mirror");
+    CHECK(roomField.materials.materials().at(metal).roughness == .48f);
+    roomField.render.caustics = false;
+    CHECK(!LightField::supportsRoom(roomField));
+    roomField.render.caustics = true;
+    roomField.lights.sun.intensity = 1;
+    CHECK(!LightField::supportsRoom(roomField));
+    roomField.lights.sun.intensity = 0;
+    roomField.render.aperture = .1f;
+    CHECK(!LightField::supportsRoom(roomField));
+
     parametric::SceneData pendant;
     CHECK(parametric::SceneLoader::loadFile("scenes/physics/pendant.scene", pendant));
     CHECK(pendant.render.lensSamples == 4 && indoor.render.lensSamples == 4);
@@ -391,6 +406,18 @@ int main(int argc, char** argv) {
     CHECK(pendant.physics.source == "filament" && pendant.physics.sourceRadius > 0);
     CHECK(std::abs(pendant.physics.intensity - 96) < .001);
     CHECK(pendant.physics.sourcePrimitive < pendant.csg.primitiveCount());
+    CHECK(!LightField::supportsRoom(pendant));
+    CHECK(std::abs(pendant.physics.sourceLength - .048) < 1e-6);
+    CHECK(std::abs(pendant.physics.lightY + 1.28) < 1e-6);
+    CHECK(pendant.render.causticCellSize == .016f);
+    parametric::SceneData resizedLamp;
+    resizedLamp.overrides = {{"lamp-radius", .006}, {"filament-length", .08}};
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/pendant.scene", resizedLamp));
+    CHECK(std::abs(resizedLamp.physics.intensity - 96) < .001);
+    CHECK(std::abs(resizedLamp.physics.lightY + 1.28) < 1e-6);
+    CHECK(display.physics.sourceLength == 0);
+    for (const auto& primitive : pendant.csg.primitives())
+        CHECK(std::abs(primitive.x) < 12 && std::abs(primitive.z) < 11);
     CHECK(pendant.physics.pendulum->twist > 0);
     CHECK(pendant.variables.at("gallery-light").value < .2);
     parametric::SceneData dark;
@@ -398,7 +425,31 @@ int main(int argc, char** argv) {
     CHECK(parametric::SceneLoader::loadFile("scenes/physics/pendant.scene", dark));
     CHECK(dark.physics.intensity == 0);
     CHECK(pendant.physics.metersPerUnit == .3);
-    PhysicsWorld swing(pendant.physics);
+    CHECK(pendant.physics.pendulum->damping == .035);
+    CHECK(pendant.physics.pendulum->speed < .25);
+    // Disturb an initially stationary bob below Bullet's normal sleep
+    // threshold. It should keep swinging, and stronger damping should settle it.
+    auto residual = [&](double damping) {
+        auto scene = pendant.physics;
+        auto& params = *scene.pendulum;
+        params.speed = params.twist = 0;
+        params.damping = params.angularDamping = damping;
+        PhysicsWorld world(scene);
+        world.advance(.1);
+        world.move(0, .03f, .2f, 0);
+        double peak = 0;
+        for (int i = 0; i < 200; ++i) {
+            world.advance(.1);
+            if (i >= 180) peak = std::max(peak, std::abs(double(world.instances()[0].transform.px)));
+        }
+        return peak;
+    };
+    const double gentle = residual(.035), strong = residual(.65);
+    CHECK(gentle > .01 && gentle < .03 && strong < .001);
+    parametric::SceneData tour;
+    CHECK(parametric::SceneLoader::loadFile("scenes/physics/pendant-tour.scene", tour));
+    CHECK(tour.animated.count("camera"));
+    PhysicsWorld swing(tour.physics);
     CHECK(swing.meshes().at("step-cut").triangles.size() > 130);
     CHECK(swing.meshes().at("prism").triangles.size() == 8);
     CHECK(swing.chain() && swing.chain()->material == "gold-link");
@@ -413,7 +464,13 @@ int main(int argc, char** argv) {
     swing.release();
     CHECK(swing.command("restart"));
     swing.advance(.1);
-    CHECK(swing.instances().size() == 4);
+    CHECK(swing.instances().size() == 5);
+    const auto displayGems = swing.instances();
+    CHECK(displayGems[2].material == "ruby" && displayGems[3].material == "emerald" && displayGems[4].material == "sapphire");
+    for (size_t i = 2; i < displayGems.size(); ++i) {
+        CHECK(displayGems[i].fixed && displayGems[i].shape == "round-brilliant");
+        if (i > 2) CHECK(displayGems[i-1].transform.px < displayGems[i].transform.px);
+    }
     CHECK(swing.instances()[1].shape == "prism" && swing.instances()[1].fixed);
     const auto launch = swing.instances()[0].transform;
     CHECK(launch.px > .1 && launch.pz > launch.px);

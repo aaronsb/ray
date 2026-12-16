@@ -28,7 +28,7 @@ Which material types work on which geometry:
 | **Point Lights** | Omnidirectional with inverse-square falloff | ✓ Implemented |
 | **Spot Lights** | Cone lights with inner/outer angle falloff | ✓ Implemented |
 | **Gobo Patterns** | Procedural spotlight masks (bars, grid, dots, radial, noise) | ✓ Implemented |
-| **Gaussian GI** | Deterministic indirect lighting via Gaussian radiance field | ✓ Implemented |
+| **Gaussian GI** | [Deferred GPU measurements with Gaussian reconstruction](light-field.md) | ✓ Implemented |
 | **Gaussian Caustics** | Ray-traced caustic splatting: sun → glass → Gaussian deposits | ✓ Spheres, boxes |
 
 ### Historical Features (Removed)
@@ -98,7 +98,6 @@ Who casts shadows on whom:
 | **Area Lights** | `FEATURE_AREA_LIGHTS` | Direct sampling of emissives |
 | **Point Lights** | `FEATURE_POINT_LIGHTS` | Point light evaluation |
 | **Firefly Clamp** | `FEATURE_FIREFLY_CLAMP` | Adaptive luminance clamping for early frames |
-| **Gaussian GI** | `FEATURE_GAUSSIAN_GI` | Gaussian-based indirect lighting (replaces path tracing) |
 | **Accumulation** | `FEATURE_ACCUMULATION` | Progressive refinement |
 | **Jitter** | `FEATURE_JITTER` | Subpixel anti-aliasing |
 | **CSG** | `FEATURE_CSG` | Constructive solid geometry |
@@ -137,13 +136,12 @@ Effects that arise naturally from physically-based rendering without explicit im
 | Preview (2) | 5 | Good glass rendering |
 | Final (3) | 8 | Deep reflections/refractions |
 
-Diffuse GI is handled by Gaussians at all quality levels (deterministic, noise-free).
+Diffuse GI uses a shared GPU field at all quality levels. F8 shows the sample status.
 
 ### Compile-time Feature Flags
 
 | Flag | Off (Fast) | On (Quality) |
 |------|------------|--------------|
-| `FEATURE_GAUSSIAN_GI` | Ambient hack | Gaussian-based indirect lighting |
 | `FEATURE_AREA_LIGHTS` | No soft shadows from emissives | Soft shadows, more rays per pixel |
 | `FEATURE_ROUGHNESS` | Perfect mirrors only | GGX microfacet (more expensive) |
 | `FEATURE_SHADOWS` | No shadow rays | Shadow testing on diffuse hits |

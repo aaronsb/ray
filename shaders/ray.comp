@@ -22,7 +22,6 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #define FEATURE_AREA_LIGHTS     1   // Direct sampling of emissive surfaces (soft shadows)
 #define FEATURE_POINT_LIGHTS    1   // Point light sources with distance falloff
 #define FEATURE_FIREFLY_CLAMP   1   // Clamp bright outliers in early frames
-#define FEATURE_GAUSSIAN_GI     1   // Gaussian-based GI (replaces stochastic path tracing for diffuse)
 #define FEATURE_CAUSTIC_MAP     1   // Area-ratio caustic map (light through dielectrics)
 
 #ifndef MAX_BOUNCES
@@ -40,58 +39,8 @@ layout(rgba32f, set = 0, binding = 5) uniform image2D accumImage;  // High preci
 layout(rgba32f, set = 0, binding = 20) uniform image2D accumImageB;
 layout(rgba32f, set = 0, binding = 21) uniform image2D auxImageA;  // xyz = primary hit, w = age
 layout(rgba32f, set = 0, binding = 22) uniform image2D auxImageB;
-layout(std430, set = 0, binding = 23) readonly buffer CameraHistory {
-    vec4 prevCamPos; // w = sensor height / focal length
-    vec4 prevCamTarget; // w = axial focus distance
-    uint parity;        // Which history images hold the previous frame
-    uint totalFrames;   // Never reset; seeds the RNG
-    uint historyCap;    // Max history age this frame (small while things move)
-    uint immediate;
-    vec4 projector; // xyz = projector optics, w = camera lens radius
-    uint sourcePrimitive;
-    uint lensSampling; // 0 full, 1 meshes, 2 meshes and analytic objects
-    uint lensSamples;
-} cam;
 #endif
-
-// Push constants - 128 bytes (aligned to 16)
-// IMPORTANT: Must match C++ RayPushConstants exactly!
-layout(push_constant) uniform PushConstants {
-    // Row 0: 16 bytes
-    uint width;
-    uint height;
-    uint numPatches;
-    uint numBVHNodes;
-    // Row 1: 16 bytes
-    vec3 camPos;
-    uint frameIndex;
-    // Row 2: 16 bytes
-    vec3 camTarget;
-    uint numInstances;
-    // Row 3: 16 bytes
-    uint numCSGPrimitives;
-    uint numCSGNodes;
-    uint numCSGRoots;
-    uint numCSGBVHNodes;
-    // Row 4: 16 bytes
-    uint numMaterials;
-    uint numLights;
-    float sunAngularRadius;  // In radians
-    uint floorEnabled;       // Scene-defined floor
-    // Row 5: 16 bytes
-    float floorY;            // Floor Y position
-    uint floorMaterialId;    // Floor material index
-    uint numEmissiveLights;  // Number of emissive area lights
-    uint numSpotLights;      // Number of spotlights
-    // Row 6: 16 bytes
-    float bgR, bgG, bgB;     // Scene background for rays that miss (when no sky)
-    float skyAmbient;        // Sky ambient contribution (0 = no ambient)
-    // Row 7: 16 bytes
-    uint qualityLevel;       // 0=Draft, 1=Preview, 2=Final
-    uint numGaussians;       // GI Gaussians count
-    uint numMeshBVHNodes;    // Tessellated mesh BVH (0 = no meshes)
-    uint causticPasses;      // Effective sheet passes in the caustic hash, 8.8 fixed point
-} pc;
+#include "scene_buffers.glsl"
 
 // Quality-dependent max bounces (for dielectric/metal reflections)
 // Diffuse GI handled by Gaussians, so this only affects specular paths
@@ -147,43 +96,6 @@ layout(std430, set = 0, binding = 4) readonly buffer InstanceBuffer {
 #define MESH_INSTANCE_BINDING 19
 #include "includes/mesh.glsl"
 
-// CSG primitive data (must match CPU struct)
-struct CSGPrimitive {
-    float x, y, z;          // center
-    uint type;              // 0=sphere, 1=box, 2=cylinder, 3=cone, 4=torus
-    float param0;           // sphere: radius, box: halfX, cyl/cone: radius, torus: majorR
-    float param1;           // box: halfY, cyl/cone: height, torus: minorR
-    float param2;           // box: halfZ
-    float _pad;
-};
-
-// CSG node data (must match CPU struct)
-struct CSGNode {
-    uint type;              // 0=primitive, 1=union, 2=intersect, 3=subtract
-    uint left;              // primitive index (type=0) or left child node index
-    uint right;             // right child node index (unused for type=0)
-    uint materialId;
-};
-
-layout(std430, set = 0, binding = 6) readonly buffer CSGPrimitiveBuffer {
-    CSGPrimitive csgPrimitives[];
-};
-
-layout(std430, set = 0, binding = 7) readonly buffer CSGNodeBuffer {
-    CSGNode csgNodes[];
-};
-
-layout(std430, set = 0, binding = 8) readonly buffer CSGRootBuffer {
-    uint csgRoots[];
-};
-
-// Material data (must match CPU struct)
-#include "surface_material.glsl"
-
-layout(std430, set = 0, binding = 9) readonly buffer MaterialBuffer {
-    Material materials[];
-};
-
 // CSG BVH node (must match CPU CSGBVHNode struct)
 struct CSGBVHNode {
     float minX, minY, minZ;
@@ -219,20 +131,6 @@ struct EmissiveLight {
 
 layout(std430, set = 0, binding = 12) readonly buffer EmissiveLightBuffer {
     EmissiveLight emissiveLights[];
-};
-
-// GI Gaussian (must match CPU struct - 48 bytes)
-struct GIGaussian {
-    vec3 position;      // 12 bytes
-    float radius;       // 4 bytes
-    vec3 normal;        // 12 bytes
-    float emission;     // 4 bytes
-    vec3 radiance;      // 12 bytes
-    uint albedoPacked;  // 4 bytes
-};
-
-layout(std430, set = 0, binding = 13) readonly buffer GaussianBuffer {
-    GIGaussian gaussians[];
 };
 
 // CSG Transform - 16 bytes (matches C++ CSGTransform)
@@ -282,7 +180,13 @@ vec3 sampleCausticMap(vec3 p, vec3 n) {
                 ivec3 cell = centerCell + ivec3(dx, dy, dz);
 
                 uint hash = cellHash3D(cell);
-                if (causticCells[hash * 4u + 0u] != cellSignature(cell)) continue;
+                uint sig = cellSignature(cell);
+                uint owner = causticCells[hash * 4u];
+                if (owner == 0u) continue;
+                if (owner != sig) {
+                    hash = alternateBucket(hash,sig);
+                    if (causticCells[hash * 4u] != sig) continue;
+                }
 
                 uint fixedR = causticCells[hash * 4u + 1u];
                 uint fixedG = causticCells[hash * 4u + 2u];
@@ -303,55 +207,9 @@ vec3 sampleCausticMap(vec3 p, vec3 n) {
 
     float kernelNorm = 3.0 / (3.14159265 * R * R);
     // Every pass deposits the light's full flux, so the average over passes is the irradiance
-    vec3 irradiance = flux * kernelNorm / (CAUSTIC_FLUX_UNITS * passes);
+    vec3 irradiance = flux * kernelNorm / (fluxUnits() * passes);
     // Sun tint and the same 0.85 scale the direct diffuse term uses
     return irradiance * lights[0].color * 0.85;
-}
-#endif
-
-#if FEATURE_GAUSSIAN_GI
-// Query Gaussian field for indirect illumination
-vec3 queryGaussianGI(vec3 p, vec3 n, vec3 albedo) {
-    if (pc.numGaussians == 0) return vec3(0.0);
-
-    vec3 indirect = vec3(0.0);
-    float totalWeight = 0.0;
-
-    for (uint i = 0; i < pc.numGaussians; i++) {
-        GIGaussian g = gaussians[i];
-
-        vec3 toG = g.position - p;
-        float dist2 = dot(toG, toG);
-        float dist = sqrt(dist2);
-
-        if (dist < 0.01) continue;  // Skip self
-
-        vec3 dir = toG / dist;
-
-        // Gaussian spatial falloff
-        float sigma = g.radius;
-        float spatial = exp(-dist2 / (2.0 * sigma * sigma));
-
-        // Hemisphere visibility (receiver normal)
-        float cosReceiver = max(0.0, dot(n, dir));
-
-        // Emitter orientation (Gaussian radiates in its normal hemisphere)
-        float cosEmitter = max(0.0, dot(g.normal, -dir));
-
-        // Combined weight with distance attenuation
-        float weight = spatial * cosReceiver * cosEmitter;
-        weight /= (1.0 + dist2 * 0.1);
-
-        indirect += g.radiance * weight;
-        totalWeight += weight;
-    }
-
-    // Normalize and apply surface BRDF
-    if (totalWeight > 0.001) {
-        indirect /= totalWeight;
-    }
-
-    return (albedo / 3.14159265359) * indirect;
 }
 #endif
 
@@ -862,19 +720,23 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 
     for (uint i = 0; i < pc.numEmissiveLights; i++) {
         EmissiveLight eLight = emissiveLights[i];
+        if (pc.updateGI!=0u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         // Sample a point on the emissive surface
         vec3 lightNormal;
         float pdf;
         vec3 lightPos;
         if (cam.immediate != 0u && eLight.primitiveIndex == cam.sourcePrimitive) {
-            // A spherical projector subtends a disk. Integrate its projected
-            // area analytically and use center visibility for interactive shadows.
+            // Integrate projected area and use center visibility for live shadows.
             CSGPrimitive p = csgPrimitives[eLight.primitiveIndex];
             lightPos = vec3(p.x, p.y, p.z);
+            float scale = csgTransforms[eLight.primitiveIndex].scale;
+            float radius = p.param0 * scale;
+            float height = p.type == CSG_PRIM_CYLINDER ? p.param1 * scale : 0.;
+            lightPos.y += .5 * height;
             lightNormal = normalize(hitPoint - lightPos);
-            float radius = p.param0 * csgTransforms[eLight.primitiveIndex].scale;
-            pdf = 1. / (PI * radius * radius);
+            vec2 area = filamentArea(lightNormal,radius,height);
+            pdf = 1. / (height > 0. ? area.x + area.y : PI * radius * radius);
         } else {
             lightPos = sampleEmissivePrimitive(eLight.primitiveIndex, lightNormal, pdf, eLight.area);
         }
@@ -992,6 +854,9 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 #define MAT_EMISSIVE 3
 
 // ============================================================================
+#include "field/cache.glsl"
+#include "field/surfaces.glsl"
+
 // MAIN RENDER LOOP
 // ============================================================================
 vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryCSG, out vec3 primaryPos) {
@@ -1002,20 +867,6 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
 
     int maxBounces = getMaxBounces();
     for (int bounce = 0; bounce < maxBounces; bounce++) {
-#if FEATURE_DIFFUSE_BOUNCE
-        // Stochastic termination: after minimum bounces, probabilistically terminate
-        // low-throughput paths. Only for Preview/Final quality (not Draft).
-        if (pc.qualityLevel >= 1 && bounce >= 2) {
-            float maxThroughput = max(throughput.r, max(throughput.g, throughput.b));
-            float survivalProb = min(maxThroughput, 0.95);  // Cap at 95% to guarantee eventual termination
-            if (rand() > survivalProb) {
-                terminated = true;
-                break;
-            }
-            throughput /= survivalProb;  // Boost survivors
-        }
-#endif
-
         float t;
         vec3 normal;
         uint hitMatId;
@@ -1088,51 +939,7 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
             Material floorMat = materials[pc.floorMaterialId];
             vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
 
-            vec3 lightDir, lightCol;
-            bool hasSun = getSunLight(lightDir, lightCol);
-            float NdotL = hasSun ? max(dot(normal, lightDir), 0.0) : 0.0;
-
-            float shadow = 1.0;
-#if FEATURE_SHADOWS
-            if (hasSun) {
-                float shadowT;
-                vec3 shadowN;
-                uint shadowId;
-                vec3 shadowOrigin = hitPoint + normal * EPSILON * 2.0;
-                if (hitAllInstances(Ray(shadowOrigin, lightDir),
-                                    EPSILON, T_MAX, shadowT, shadowN, shadowId)) {
-                    shadow = 0.3;
-                }
-#if FEATURE_CSG
-                int shadowMat;
-                float csgShadowT;
-                vec3 csgShadowN;
-                if (hitCSG(shadowOrigin, lightDir, EPSILON, T_MAX, csgShadowT, csgShadowN, shadowMat)) {
-                    shadow = 0.3;
-                }
-#endif
-            }
-#endif
-            // Apply sun color to lit portion
-            vec3 ambient = floorColor * pc.skyAmbient;
-            vec3 diffuse = floorColor * lightCol * NdotL * shadow * 0.85;
-
-            vec3 extraLight = vec3(0.0);
-#if FEATURE_AREA_LIGHTS
-            extraLight += sampleEmissiveLights(hitPoint, normal, floorColor);
-#endif
-#if FEATURE_POINT_LIGHTS
-            extraLight += evaluatePointLights(hitPoint, normal, floorColor);
-#endif
-#if FEATURE_GAUSSIAN_GI && !FEATURE_CAUSTIC_MAP
-            // Gaussian GI for indirect illumination (disabled when using caustic map)
-            extraLight += queryGaussianGI(hitPoint, normal, floorColor);
-#endif
-#if FEATURE_CAUSTIC_MAP
-            // Caustics from light refracted through dielectrics
-            extraLight += sampleCausticMap(hitPoint, normal) * floorColor;
-#endif
-            color += throughput * (ambient + diffuse + extraLight);
+            color += throughput * shadeDiffuse(hitPoint,normal,floorColor,1u,bounce == 0);
             terminated = true;
             break;
         }
@@ -1196,61 +1003,9 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
 #endif
                 throughput *= matColor;
             } else {
-                // Diffuse - Lambert with shadows and caustics
-                vec3 lightDir, lightCol;
-                bool hasSun = getSunLight(lightDir, lightCol);
-                float NdotL = hasSun ? max(dot(normal, lightDir), 0.0) : 0.0;
-
-                float shadow = 1.0;
-#if FEATURE_SHADOWS
-                if (hasSun) {
-                    float shadowT;
-                    vec3 shadowN;
-                    uint shadowId;
-                    vec3 shadowOrigin = hitPoint + normal * EPSILON * 2.0;
-                    if (hitAllInstances(Ray(shadowOrigin, lightDir),
-                                        EPSILON, T_MAX, shadowT, shadowN, shadowId)) {
-                        shadow = 0.3;
-                    }
-                    int shadowMat;
-                    float csgShadowT;
-                    vec3 csgShadowN;
-                    if (hitCSG(shadowOrigin, lightDir, EPSILON, T_MAX, csgShadowT, csgShadowN, shadowMat)) {
-                        shadow = 0.3;
-                    }
-                }
-#endif
-                vec3 ambient = matColor * pc.skyAmbient;
-                vec3 diffuse = matColor * lightCol * NdotL * shadow * 0.85;
-
-                vec3 extraLight = vec3(0.0);
-#if FEATURE_AREA_LIGHTS
-                extraLight += sampleEmissiveLights(hitPoint, normal, matColor);
-#endif
-#if FEATURE_POINT_LIGHTS
-                extraLight += evaluatePointLights(hitPoint, normal, matColor);
-#endif
-#if FEATURE_CAUSTIC_MAP
-                // Caustics from light refracted through dielectrics
-                extraLight += sampleCausticMap(hitPoint, normal) * matColor;
-#endif
-#if FEATURE_DIFFUSE_BOUNCE
-                // Quality >= 1 (Preview/Final): bounce for GI
-                if (pc.qualityLevel >= 1) {
-                    color += throughput * (diffuse + extraLight);
-                    throughput *= matColor;
-                    ray.origin = hitPoint + normal * EPSILON * 2.0;
-                    ray.direction = cosineWeightedHemisphere(normal);
-                } else {
-                    color += throughput * (ambient + diffuse + extraLight);
-                    terminated = true;
-                    break;
-                }
-#else
-                color += throughput * (ambient + diffuse + extraLight);
+                color += throughput * shadeDiffuse(hitPoint,normal,matColor,2u + hitRoot,bounce == 0);
                 terminated = true;
                 break;
-#endif
             }
             continue;  // Bounce
         }
@@ -1291,50 +1046,7 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            vec3 lightDir, lightCol;
-            bool hasSun = getSunLight(lightDir, lightCol);
-            float NdotL = hasSun ? max(dot(normal, lightDir), 0.0) : 0.0;
-
-            float shadow = 1.0;
-#if FEATURE_SHADOWS
-            if (hasSun) {
-                float shadowT;
-                vec3 shadowN;
-                uint shadowId;
-                vec3 shadowOrigin = hitPoint + normal * EPSILON * 2.0;
-                if (hitAllInstances(Ray(shadowOrigin, lightDir),
-                                    EPSILON, T_MAX, shadowT, shadowN, shadowId)) {
-                    shadow = 0.3;
-                }
-#if FEATURE_CSG
-                int shadowMat;
-                float csgShadowT;
-                vec3 csgShadowN;
-                if (hitCSG(shadowOrigin, lightDir, EPSILON, T_MAX, csgShadowT, csgShadowN, shadowMat)) {
-                    shadow = 0.3;
-                }
-#endif
-            }
-#endif
-            vec3 ambient = baseColor * pc.skyAmbient;
-            vec3 diffuse = baseColor * lightCol * NdotL * shadow * 0.85;
-
-            vec3 extraLight = vec3(0.0);
-#if FEATURE_AREA_LIGHTS
-            extraLight += sampleEmissiveLights(hitPoint, normal, baseColor);
-#endif
-#if FEATURE_POINT_LIGHTS
-            extraLight += evaluatePointLights(hitPoint, normal, baseColor);
-#endif
-#if FEATURE_GAUSSIAN_GI
-            // Gaussian GI for indirect lighting (deterministic, noise-free)
-            vec3 gaussianIndirect = queryGaussianGI(hitPoint, normal, baseColor);
-            color += throughput * (diffuse + extraLight + gaussianIndirect);
-#else
-            // Fallback: ambient approximation
-            vec3 ambient = baseColor * pc.skyAmbient;
-            color += throughput * (ambient + diffuse + extraLight);
-#endif
+            color += throughput * shadeDiffuse(hitPoint,normal,baseColor,0x80000000u | hitInstance,bounce == 0);
             terminated = true;
             break;
         }
@@ -1479,6 +1191,7 @@ bool lensMayHitObject(Ray chief, vec3 forward) {
 }
 
 void main() {
+    if (pc.updateGI==1u) { updateSurface(); return; }
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
 

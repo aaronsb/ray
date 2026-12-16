@@ -75,7 +75,7 @@ materials, background, sun and point lights. Animate a procedural pattern's
 phase with `offset`. The scene layout stays fixed. Counts, asset definitions,
 physics recipes and simulation commands cannot be animated. Bullet continues
 to control simulated body poses. For animated analytic shapes, lights or
-materials the renderer discards the precomputed indirect lighting cache.
+materials the renderer clears the [world-space indirect lighting cache](light-field.md).
 
 Use **Developer controls → Pause / resume tracks** to explore the camera by
 hand or **Restart tracks** to replay. Pausing physics also holds the clock.

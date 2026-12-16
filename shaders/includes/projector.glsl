@@ -19,3 +19,8 @@ float projection(vec3 ray, uint type, vec3 optics) {
     float distanceToLine = type == PROJECTOR + 2u ? line.x : min(line.x, line.y);
     return aperture * mix(2.5, .42, smoothstep(.045, .085, distanceToLine));
 }
+
+// Projected side and one cap of a vertical cylinder, viewed along d.
+vec2 filamentArea(vec3 d, float radius, float height) {
+    return vec2(2.*radius*height*length(d.xz), 3.14159265*radius*radius*abs(d.y));
+}

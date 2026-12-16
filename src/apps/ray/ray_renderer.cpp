@@ -31,6 +31,9 @@ void RayRenderer::initResources() {
     m_lastFrameTime = 0;
     if (!m_scenePrepared && m_scene) {
         auto& sceneData = *m_scene;
+        m_field.room = LightField::supportsRoom(sceneData);
+        m_field.bounce = qEnvironmentVariableIsSet("RAY_FIELD_BOUNCE");
+        printf("Light field: %s\n", m_field.room ? "room projection" : "world-space surfaces");
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 
         // Build instances BEFORE moving materials (buildInstances uses materials.find)
@@ -123,27 +126,8 @@ void RayRenderer::initResources() {
             printf("  Emissive:   %u area lights\n", m_lights.emissiveCount());
         }
 
-        // Build GI Gaussians from CSG primitives (for indirect illumination)
-        // Caustics are handled separately by GPU caustic map
-        m_giGaussians.placeOnCSG(m_csgScene, m_materials);
-
-        // Cap total gaussians to prevent GPU timeout
-        constexpr uint32_t MAX_GAUSSIANS = 4096;
-        if (m_giGaussians.count() > MAX_GAUSSIANS) {
-            m_giGaussians.truncate(MAX_GAUSSIANS);
-        }
-
-        if (m_giGaussians.count() > 0) {
-            // Compute direct lighting for Gaussians
-            m_giGaussians.computeDirectLighting(m_lights.sun,
-                                                 m_lights.pointLights,
-                                                 m_lights.spotLights);
-            // Propagate light between Gaussians (radiosity)
-            m_giGaussians.propagate(3);
-            printf("  GI Gauss:   %u gaussians\n", m_giGaussians.count());
-        }
-
         if (sceneData.camera) applyCamera(*sceneData.camera);
+        m_initialCamera = m_camera;
         if (sceneData.animated.empty())
             m_scene.reset();
         else {
@@ -158,8 +142,10 @@ void RayRenderer::initResources() {
     createPatchBuffers();
     createComputePipeline();
 #if FEATURE_GPU_CAUSTICS
-    createCausticsPipeline();
-    scanCausticSources();
+    if (!m_field.room) {
+        createCausticsPipeline();
+        scanCausticSources();
+    }
 #endif
 
     VkQueryPoolCreateInfo queryInfo{};
@@ -563,6 +549,11 @@ void RayRenderer::startNextFrame() {
         .arg(prefix, mode).arg(m_traceSize.width()).arg(m_traceSize.height())
         .arg(static_cast<int>(m_fps)).arg(m_frameIndex + 1));
 
+    if (m_field.room) {
+        m_window->setTitle(QString("Ray · %1 · %2 passes · R finish · M move · G coverage · V caustics · C clear · Home")
+            .arg(m_field.bounce ? "Indirect" : m_field.coverage ? "Coverage" : m_field.flux ? "Caustics" : m_field.polished ? "Polished" : "Room field")
+            .arg(std::min(1024u,m_field.frame+1)));
+    }
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     recordComputeCommands(cmdBuf);
 
@@ -571,6 +562,7 @@ void RayRenderer::startNextFrame() {
 
     m_window->frameReady();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
+    if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) return;
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || m_autoOrbit || (m_autoSpin && !m_meshInstances.empty()) ||
         m_policy.refine(m_frameTimer.elapsed(), m_frameIndex)) {
@@ -608,6 +600,9 @@ void RayRenderer::createStorageImage() {
                 m_storageImage, m_storageImageMemory);
     m_storageImageView = createImageView(m_storageImage, VK_FORMAT_R8G8B8A8_UNORM);
 
+    // The analytic room never reads screen history. Minimal descriptors
+    // keep the common pipeline layout without allocating four full images.
+    if (m_field.room) sz = QSize(1,1);
     // Accumulation buffer (32-bit float for precision during progressive rendering)
     createImage(sz.width(), sz.height(), VK_FORMAT_R32G32B32A32_SFLOAT,
                 VK_IMAGE_USAGE_STORAGE_BIT,
@@ -626,7 +621,7 @@ void RayRenderer::createStorageImage() {
         m_auxImageView[i] = createImageView(m_auxImage[i], VK_FORMAT_R32G32B32A32_SFLOAT);
     }
     if (!m_cameraHistoryBuffer) {
-        createBuffer(80, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        createBuffer(96, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                      m_cameraHistoryBuffer, m_cameraHistoryBufferMemory);
     }
@@ -717,8 +712,10 @@ void RayRenderer::createPatchBuffers() {
     createMeshBuffers();
 
     // Hardware ray tracing acceleration structures
-    loadRayTracingFunctions();
-    buildAccelerationStructures();
+    if (!m_field.room) {
+        loadRayTracingFunctions();
+        buildAccelerationStructures();
+    }
 }
 
 // Build a local-space BVH for one mesh and append it to the shared vertex,
@@ -859,7 +856,8 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         findEmissiveLights();
         upload(m_emissiveLightBuffer, m_lights.emissiveBuffer());
         // The initial indirect-light cache is invalid once the scene moves.
-        m_giGaussians.clear();
+        m_field.clear = true;
+        m_sheetsValid = false;
         m_causticsNeedUpdate = true;
         if (m_causticsActive) updateCausticGridBounds();
     }
@@ -1075,7 +1073,7 @@ void RayRenderer::createDescriptorSet() {
 
 #if FEATURE_GPU_CAUSTICS
     VkDescriptorBufferInfo causticHashBufInfo{};
-    causticHashBufInfo.buffer = m_causticHashBuffer;
+    causticHashBufInfo.buffer = m_field.room ? m_gaussianBuffer : m_causticHashBuffer;
     causticHashBufInfo.offset = 0;
     causticHashBufInfo.range = VK_WHOLE_SIZE;
 #endif
@@ -1413,7 +1411,7 @@ void RayRenderer::createComputePipeline() {
         qFatal("Failed to create pipeline layout");
     }
 
-    QString shaderPath = QCoreApplication::applicationDirPath() + "/shaders/ray.spv";
+    QString shaderPath = QCoreApplication::applicationDirPath() + (m_field.room ? "/shaders/room.spv" : "/shaders/ray.spv");
     VkShaderModule shaderModule = createShaderModule(shaderPath);
 
     VkPipelineShaderStageCreateInfo stageInfo{};
@@ -1422,7 +1420,7 @@ void RayRenderer::createComputePipeline() {
     stageInfo.module = shaderModule;
     stageInfo.pName = "main";
     const auto specialization = causticSpecialization(m_render);
-    stageInfo.pSpecializationInfo = &specialization;
+    if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
 
     VkComputePipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -1468,6 +1466,63 @@ struct CausticsPushConstants {
 };
 static_assert(sizeof(CausticsPushConstants) == 128);
 
+// Projector mode reuses the mesh pass slots for source, sheet offset and
+// dependency mask. Stretch the grid along a slit without increasing ray count.
+static void projectorGrid(CausticsPushConstants& pc, const parametric::PhysicsScene& lamp) {
+    if (lamp.sourceRadius <= 0) return;
+    pc.gridWidth = pc.gridHeight = std::max(1u, pc.gridWidth / 2);
+    if (pc.gridWidth % 2 != 0) return;
+    if (lamp.apertureY > 4 * lamp.apertureX) {
+        pc.gridWidth /= 2;
+        pc.gridHeight *= 2;
+    } else if (lamp.apertureX > 4 * lamp.apertureY) {
+        pc.gridHeight /= 2;
+        pc.gridWidth *= 2;
+    }
+}
+
+// Rasterize both old and new world bounds of every changed instance. The
+// shader records the same 8x8 XY cells for each straight photon segment.
+// Ignoring depth can cause extra work but cannot hide a new occluder.
+uint64_t RayRenderer::changedFootprint() const {
+    if (!m_sheetsValid || m_meshInstances.size() != m_sheetInstances.size()) return UINT64_MAX;
+    const auto& box = *m_physics->scene().bounds;
+    uint64_t cells = 0;
+    auto include = [&](const MeshInstanceRecord& rec) {
+        const auto& b = m_meshBVHNodes[rec.rootNode];
+        float matrix[12];
+        rec.xform.worldFromLocal(matrix);
+        int lo[2], hi[2];
+        for (int j = 0; j < 2; ++j) {
+            const float* row = matrix + 4 * j;
+            const float center = row[3] + .5f * (row[0] * (b.minX + b.maxX) + row[1] * (b.minY + b.maxY) +
+                                                 row[2] * (b.minZ + b.maxZ));
+            const float radius =
+                .5f * (std::abs(row[0]) * (b.maxX - b.minX) + std::abs(row[1]) * (b.maxY - b.minY) +
+                       std::abs(row[2]) * (b.maxZ - b.minZ)) +
+                .002f;
+            auto cell = [&](float v) {
+                return int(std::clamp(8 * (v - box.min[j]) / (box.max[j] - box.min[j]), 0., 7.));
+            };
+            lo[j] = cell(center - radius);
+            hi[j] = cell(center + radius);
+        }
+        for (int y = lo[1]; y <= hi[1]; ++y)
+            for (int x = lo[0]; x <= hi[0]; ++x)
+                cells |= uint64_t(1) << (8 * y + x);
+    };
+    for (size_t i = 0; i < m_meshInstances.size(); ++i) {
+        const auto& old = m_sheetInstances[i];
+        const auto& now = m_meshInstances[i];
+        if (old.meshId == now.meshId && old.materialId == now.materialId &&
+            !memcmp(&old.xform, &now.xform, sizeof(old.xform)))
+            continue;
+        include(old);
+        include(now);
+    }
+    return cells;
+}
+
 void RayRenderer::createCausticsPipeline() {
     VkDevice dev = m_window->device();
 
@@ -1479,8 +1534,22 @@ void RayRenderer::createCausticsPipeline() {
     printf("  Created caustic hash buffer: %u cells, RGB (%.1f KB)\n", CAUSTIC_HASH_CELLS, hashBufSize / 1024.0f);
 
     // Sheet vertex buffer sized for the largest grid: 48 bytes per vertex
-    VkDeviceSize sheetSize = VkDeviceSize(CAUSTIC_MAX_GRID + 1) * (CAUSTIC_MAX_GRID + 1) * 48;
-    createBuffer(sheetSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    m_sheetBytes = VkDeviceSize(CAUSTIC_MAX_GRID + 1) * (CAUSTIC_MAX_GRID + 1) * 48;
+    m_sheetsValid = false;
+    if (m_policy.stable() && m_physics && m_physics->scene().bounds) {
+        const auto& lamp = m_physics->scene();
+        CausticsPushConstants pc{};
+        pc.gridWidth = pc.gridHeight = causticPhotonGrid();
+        projectorGrid(pc, lamp);
+        VkDeviceSize bytes = VkDeviceSize(pc.gridWidth+1)*(pc.gridHeight+1)*48 *
+            (lamp.sourceRadius > 0 ? 4 : 1) * lamp.bands;
+        // Keep the single scratch sheet for large grids.
+        if (bytes <= 96 * 1024 * 1024) m_sheetBytes = std::max(m_sheetBytes, bytes);
+    }
+    m_verifySheets = qEnvironmentVariableIsSet("RAY_VERIFY_SHEETS") && m_physics && m_physics->scene().bounds;
+    // The optional final record holds reference-trace counters.
+    createBuffer(m_sheetBytes + (m_verifySheets ? 48 : 0), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                  m_causticSheetBuffer, m_causticSheetBufferMemory);
 
@@ -1946,6 +2015,15 @@ void RayRenderer::updateCausticGridBounds() {
 void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     if (!m_causticsActive) return;
 
+    const auto* lamp = m_physics ? &m_physics->scene() : nullptr;
+    const bool cacheable = lamp && lamp->bounds && m_policy.stable();
+    if (!cacheable) m_sheetsValid = false;
+    const uint64_t dirty = cacheable ? changedFootprint() : UINT64_MAX;
+    if (!dirty && m_causticPasses && !m_causticsDecayPending) {
+        m_causticsNeedUpdate = false;
+        return;
+    }
+
     // Drop moving history once motion stops, then converge a camera-independent map.
     if (m_policy.stable()) {
         if (m_causticsDecayPending) m_causticsNeedUpdate = true;
@@ -1958,8 +2036,8 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     // Previous frame's eye pass read the hash; order that before this frame's writes
     VkMemoryBarrier warBarrier{};
     warBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    warBarrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    warBarrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    warBarrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    warBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -1967,6 +2045,8 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
 
     if (m_causticsNeedUpdate) {
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticHashBuffer, 0, VK_WHOLE_SIZE, 0);
+        if (m_verifySheets)
+            m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticSheetBuffer, m_sheetBytes, 48, 0);
 
         VkMemoryBarrier clearBarrier{};
         clearBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -2012,8 +2092,9 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         pc.lightRadius = lamp.sourceRadius;
         if (pc.lightRadius > 0) {
             // Four coherent surface samples per wavelength at equal total grid cost.
-            pc.gridWidth = pc.gridHeight = std::max(1u, pc.gridWidth / 2);
+            projectorGrid(pc, lamp);
             pc.meshRecordBase = lamp.sourceMaterial;
+            pc.meshTriCount = lamp.sourcePrimitive; // Projectors do not run mesh sheet passes.
             pc.lightIntensity = lamp.intensity / 4;
         } else
             pc.lightIntensity = lamp.intensity;
@@ -2056,14 +2137,29 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         m_causticsDecayPending = false;
     }
 
-    // Each band reuses the same sheet storage. Order splat reads before
-    // overwriting the sheet and accumulate the three channels as one pass.
+    // A scratch sheet must finish splatting before the next band writes.
+    // Retained sheets have independent storage for every band and origin.
     pc.bands = pc.dispersion > 0 ? (m_physics ? m_physics->scene().bands : 3) : 1;
     const uint32_t sourceSamples = pc.lightRadius > 0 ? 4u : 1u;
+    const uint32_t vertices = (pc.gridWidth+1)*(pc.gridHeight+1);
+    m_sheetsValid = cacheable && VkDeviceSize(vertices)*48*pc.bands*sourceSamples <= m_sheetBytes;
+    if (m_sheetsValid) {
+        if (m_verifySheets) pc.decay = -1.f;
+        m_sheetInstances = m_meshInstances;
+        const auto& box = *lamp->bounds;
+        pc.gridCenterX = box.min[0];
+        pc.gridCenterY = box.min[1];
+        pc.gridCenterZ = 8. / (box.max[0] - box.min[0]);
+        pc.gridExtent = 8. / (box.max[1] - box.min[1]);
+        pc.meshVertBase = uint32_t(dirty);
+        pc.meshVertCount = uint32_t(dirty >> 32);
+    }
     for (uint32_t pass = 0; pass < pc.bands * sourceSamples; ++pass) {
+        // One-based offset distinguishes retained sheets from scratch.
+        if (m_sheetsValid) pc.meshTriBase = 1 + vertices * pass;
         pc.band = pass / sourceSamples;
         pc.meshInstance = pass % sourceSamples; // shared slots in light-grid mode
-        if (pass) {
+        if (pass && !m_sheetsValid) {
             VkMemoryBarrier reuse{};
             reuse.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
             reuse.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -2627,9 +2723,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.bgB = m_background.b;
     pc.skyAmbient = m_lights.skyAmbient();
     pc.qualityLevel = m_policy.immediate ? 0 : m_qualityLevel;
-    pc.numGaussians = m_giGaussians.count();  // GI gaussians only (caustics use separate buffer)
+    pc.updateGI = 0;
+    if (m_field.clear) m_field.frame = 0;
+    if (m_field.clear || m_field.relight) m_field.glassFrame = 0;
     pc.numMeshBVHNodes = m_meshBVHNodeCount;
-    pc.causticPasses = static_cast<uint32_t>(m_causticEffPasses * 256.0f + 0.5f);
+    pc.causticPasses = m_field.room ? m_field.glassFrame : static_cast<uint32_t>(m_causticEffPasses * 256.0f + 0.5f);
 
     m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout,
         VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(RayPushConstants), &pc);
@@ -2639,7 +2737,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     {
         float cur[6] = {pc.camPosX, pc.camPosY, pc.camPosZ, pc.camTargetX, pc.camTargetY, pc.camTargetZ};
         if (!m_prevCamValid) { memcpy(m_prevCam, cur, sizeof(cur)); m_prevCamValid = true; }
-        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, immediate; float projector[4]; uint32_t source, lensSampling, lensSamples, padding; } hist{};
+        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, immediate; float projector[4]; uint32_t source, lensSampling, lensSamples, flags, fieldFrame; } hist{};
+        hist.flags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
+        hist.fieldFrame = m_field.frame;
         memcpy(hist.prevPos, m_prevCam, 3 * sizeof(float));
         memcpy(hist.prevTarget, m_prevCam + 3, 3 * sizeof(float));
         hist.prevPos[3] = m_camera.filmScale;
@@ -2655,10 +2755,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             hist.projector[2] = s.pitch;
         }
         hist.parity = m_historyParity;
-        hist.totalFrames = m_policy.stable() ? 0 : m_totalFrames;
+        hist.totalFrames = m_field.room ? m_field.frame : m_policy.stable() ? 0 : m_totalFrames;
         // Short memory while something moves; none at all with temporal off
         hist.historyCap = (m_frameIndex == 0) ? (m_render.temporal ? m_render.historyCap : 0u) : 1000000u;
-        if (m_resetHistory || m_policy.stable()) hist.historyCap = 0;
+        if (m_resetHistory || m_field.clear || m_field.coverage || m_policy.stable()) hist.historyCap = 0;
         m_resetHistory = false;
         hist.immediate = m_policy.immediate || m_policy.stable() ? 1u : 0u;
 
@@ -2667,6 +2767,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_historyParity ^= 1u;
     }
 
+    recordField(cmdBuf, pc);
     uint32_t groupCountX = (pc.width + 15) / 16;
     uint32_t groupCountY = (pc.height + 15) / 16;
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
@@ -2851,22 +2952,79 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
-    VkDevice dev = m_window->device();
+    createBuffer(m_field.bytes(),
+                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_gaussianBuffer, m_gaussianBufferMemory);
+    m_field.clear = true;
+}
 
-    const auto& gaussians = m_giGaussians.gaussians();
-    // GI Gaussians only - caustics use separate spatial hash buffer
-    size_t bufSize = std::max(gaussians.size() * sizeof(GIGaussian), size_t(48));
-
-    createBuffer(bufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_gaussianBuffer, m_gaussianBufferMemory);
-
-    if (!gaussians.empty()) {
-        void* data;
-        m_devFuncs->vkMapMemory(dev, m_gaussianBufferMemory, 0, bufSize, 0, &data);
-        memcpy(data, gaussians.data(), gaussians.size() * sizeof(GIGaussian));
-        m_devFuncs->vkUnmapMemory(dev, m_gaussianBufferMemory);
+void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
+    // Consume the previous eye pass's requests before shading the next view.
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    constexpr auto indirect = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+    constexpr auto transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    constexpr auto readWrite = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    auto sync = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = src;
+        barrier.dstAccessMask = dst;
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, from, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    };
+    if (m_field.clear) {
+        sync(compute, readWrite, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, VK_WHOLE_SIZE, 0);
+        sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 4, 8, 1);
+        m_field.clear = m_field.relight = false;
+    } else if (m_field.relight) {
+        // Preserve mirror flux, direct visibility and spatial dependencies.
+        sync(compute | transfer, readWrite | VK_ACCESS_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, LightField::glassOffset, LightField::glassBytes, 0);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, 4, 0);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 12, 20, 0);
+        sync(compute, readWrite, compute, readWrite);
+    } else {
+        sync(compute | transfer, readWrite | VK_ACCESS_TRANSFER_WRITE_BIT, indirect | compute,
+             VK_ACCESS_INDIRECT_COMMAND_READ_BIT | readWrite);
+        // Movable instances are live geometry. A swinging body must never
+        // leave a permanent shadow in the static gallery's radiance cache.
+        const auto meshes = pc.numMeshBVHNodes;
+        pc.numMeshBVHNodes = 0;
+        pc.updateGI = 1;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        m_devFuncs->vkCmdDispatchIndirect(cmdBuf, m_gaussianBuffer, 0);
+        sync(indirect | compute, VK_ACCESS_INDIRECT_COMMAND_READ_BIT | readWrite, transfer | compute,
+             VK_ACCESS_TRANSFER_WRITE_BIT | readWrite);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, 4, 0);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 12, 20, 0);
+        pc.numMeshBVHNodes = meshes;
+        pc.updateGI = 0;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
+    sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, readWrite);
+
+    if (m_field.room) {
+        auto dispatch = [&](uint32_t pass, uint32_t x, uint32_t y, uint32_t z) {
+            pc.updateGI = pass;
+            m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc),
+                                           &pc);
+            m_devFuncs->vkCmdDispatch(cmdBuf, x, y, z);
+            sync(compute, readWrite, compute, readWrite);
+        };
+        if (!m_field.frame) dispatch(2, 16, 16, 5); // direct coverage for all walls
+        if (m_field.relight) {
+            dispatch(5, 16, 16, 5);
+            m_field.relight = false;
+        }
+        if (m_field.frame < 1024 || m_field.glassFrame < 1024) dispatch(3, 16, 16, 2); // mirror + glass photons
+        dispatch(4, 64, 1, 1);                       // independent of camera visibility
+        if (!m_field.polished) dispatch(6, 2, 1, 1); // fixed quadrature of cached incident light
+        ++m_field.glassFrame;
+    }
+    ++m_field.frame;
+    pc.updateGI = 0;
+    m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
 }
 
 void RayRenderer::createCSGBuffers() {
@@ -3091,7 +3249,10 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDeviceWaitIdle(dev);
 
     // Create staging buffer
-    VkDeviceSize bufferSize = width * height * 4;
+    const auto dumpPath = qEnvironmentVariable("RAY_FIELD_DUMP");
+    const VkDeviceSize imageBytes = VkDeviceSize(width) * height * 4;
+    const VkDeviceSize verifySize = m_verifySheets && m_sheetsValid ? 48 : 0;
+    const VkDeviceSize bufferSize = imageBytes + (dumpPath.isEmpty() ? 0 : m_field.bytes() + verifySize);
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingMemory;
     createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -3155,6 +3316,20 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
                                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                         stagingBuffer, 1, &region);
 
+    if (!dumpPath.isEmpty()) {
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+        VkBufferCopy copy{0, imageBytes, m_field.bytes()};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_gaussianBuffer, stagingBuffer, 1, &copy);
+        if (verifySize) {
+            VkBufferCopy counters{m_sheetBytes, imageBytes + m_field.bytes(), verifySize};
+            m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_causticSheetBuffer, stagingBuffer, 1, &counters);
+        }
+    }
+
     // Transition back to general
     transitionImageLayout(cmdBuf, m_storageImage,
                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
@@ -3179,7 +3354,17 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
     // Create QImage - storage image is RGBA8
     QImage image(width, height, QImage::Format_RGBA8888);
-    memcpy(image.bits(), data, bufferSize);
+    memcpy(image.bits(), data, imageBytes);
+    if (!dumpPath.isEmpty()) {
+        if (verifySize) {
+            auto counters = reinterpret_cast<const uint32_t*>(static_cast<const char*>(data) + imageBytes + m_field.bytes());
+            printf("Photon verification: %u reused, %u mismatches\n", counters[7], counters[11]);
+        }
+        QFile dump(dumpPath);
+        if (!dump.open(QIODevice::WriteOnly) ||
+            dump.write(static_cast<const char*>(data) + imageBytes, m_field.bytes()) != qint64(m_field.bytes()))
+            qWarning("Failed to save light field dump");
+    }
 
     m_devFuncs->vkUnmapMemory(dev, stagingMemory);
 
@@ -3199,7 +3384,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
 QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
-    m_renderer->configureFrames(m_policy, !m_screenshotFilename.isEmpty());
+    m_renderer->configureFrames(m_policy, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
     m_renderer->setAutoSpin(m_spinOnStart);
     m_renderer->setAutoOrbit(m_orbitOnStart);
     m_renderer->setFixedCausticGrid(m_causticGrid);
@@ -3281,7 +3466,40 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
     }
 }
 
+bool RayRenderer::fieldKey(int key) {
+    // Physics scenes own their unmodified keys. Do not steal a binding.
+    if (m_physics && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (key == Qt::Key_F9) {
+        m_field.bounce = !m_field.bounce;
+        m_field.coverage = m_field.flux = false;
+    } else if (key == Qt::Key_F8 || key == Qt::Key_G) {
+        m_field.bounce = false;
+        m_field.coverage = !m_field.coverage;
+        m_field.flux = false;
+    } else if (key == Qt::Key_C) {
+        m_field.clear = true;
+    } else if (m_field.room && key == Qt::Key_Home) {
+        m_camera = m_initialCamera;
+    } else if (m_field.room && key == Qt::Key_R) {
+        m_field.polished = !m_field.polished;
+    } else if (m_field.room && key == Qt::Key_M) {
+        m_field.shifted = !m_field.shifted;
+        m_field.relight = true;
+    } else if (m_field.room && key == Qt::Key_V) {
+        m_field.bounce = false;
+        m_field.flux = !m_field.flux;
+        m_field.coverage = false;
+    } else
+        return false;
+    m_resetHistory = true;
+    m_frameIndex = 0;
+    m_window->requestUpdate();
+    return true;
+}
+
 void RayWindow::keyPressEvent(QKeyEvent* event) {
+    if (m_renderer && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat() &&
+        m_renderer->fieldKey(event->key())) return;
     if (event->key() == Qt::Key_Escape) {
         if (parent()) emit closeRequested();
         else close();
@@ -3298,7 +3516,7 @@ void RayWindow::checkScreenshotReady() {
     }
 
     // While spinning, accumulation restarts every frame; count rendered frames instead
-    uint32_t framesDone = (m_renderer->hasPhysics() || m_renderer->hasTracks() || m_renderer->autoSpin() || m_renderer->autoOrbit()) ? m_renderer->totalFrames() : m_renderer->frameIndex();
+    uint32_t framesDone = m_renderer->captureProgress();
     if (framesDone >= m_screenshotWaitFrames) {
         printf("Frames: %u, GPU %.1f ms/frame average, caustic grid %ux%u, caustic history %.1f passes\n", m_renderer->totalFrames(),
                m_renderer->averageGpuFrameMs(), m_renderer->causticPhotonGrid(), m_renderer->causticPhotonGrid(), m_renderer->causticEffPasses());

@@ -4,6 +4,9 @@ A GPU-accelerated path tracer using Vulkan compute shaders with support for CSG 
 
 ![Path Tracer Screenshot](docs/media/screenshot.png)
 
+[Deferred sparse lighting](docs/light-field.md) explains the GPU radiance cache,
+the moving pendant stress test and the Cornell room projection.
+
 ## Features
 
 - **GPU Path Tracing**: Real-time progressive rendering using Vulkan compute shaders
@@ -27,8 +30,10 @@ cmake --build .
 # Native Vulkan renderer with RGB caustics
 ./ray --scene ../scenes/showcase/dragon.scene --dispersion 0.008
 
-# Viewer only
-./ray --view --scene ../scenes/showcase/demo.scene
+# Slow swing, full camera tour and Gaussian projection
+./ray --view --scene ../scenes/physics/pendant.scene
+./ray --view --scene ../scenes/physics/pendant-tour.scene
+./ray --view --scene ../scenes/showcase/radiance-field.scene
 
 # Take screenshot after 100 frames
 ./ray --scene ../scenes/showcase/teapot.scene --screenshot teapot.png --frames 100

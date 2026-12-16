@@ -751,7 +751,7 @@ public:
         data_.lights.spotLights.push_back(spot);
     }
 
-    // A source names a unique emitting sphere by its scene material.
+    // A source names a unique emitting primitive by its scene material.
     void resolveProjector() {
         auto& lamp = data_.physics;
         lamp.sourceMaterial = requireMaterial(lamp.source);
@@ -763,17 +763,26 @@ public:
             if (node.type != uint32_t(CSGNodeType::Primitive) || node.materialId != lamp.sourceMaterial)
                 continue;
             const auto& p = data_.csg.primitives().at(node.left);
-            if (lamp.sourcePrimitive != UINT32_MAX || p.type != uint32_t(CSGPrimType::Sphere))
-                throw std::runtime_error("Projector source must identify one sphere");
+            const auto& transform = data_.csg.transforms().at(node.left);
+            const bool cylinder = p.type == uint32_t(CSGPrimType::Cylinder);
+            if (lamp.sourcePrimitive != UINT32_MAX || (!cylinder && p.type != uint32_t(CSGPrimType::Sphere)))
+                throw std::runtime_error("Projector source must identify one sphere or cylinder");
+            if (cylinder && (transform.rotX || transform.rotZ || p.param1 <= 0))
+                throw std::runtime_error("Projector filaments require an upright cylinder with positive length");
             lamp.sourcePrimitive = node.left;
             lamp.lightX = p.x;
             lamp.lightY = p.y;
             lamp.lightZ = p.z;
-            lamp.sourceRadius = p.param0 * data_.csg.transforms().at(node.left).scale;
-            lamp.intensity = 3.14159265359 * lamp.sourceRadius * lamp.sourceRadius * material.emissive;
+            lamp.sourceRadius = p.param0 * transform.scale;
+            lamp.sourceLength = cylinder ? p.param1 * transform.scale : 0;
+            lamp.lightY += lamp.sourceLength * .5; // CSG cylinders start at their base.
+            // Reference intensity is broadside. The shader weights the curved
+            // side and visible cap separately for each outgoing direction.
+            lamp.intensity = material.emissive * lamp.sourceRadius *
+                (cylinder ? 2 * lamp.sourceLength : 3.14159265359 * lamp.sourceRadius);
         }
         if (lamp.sourceRadius <= 0)
-            throw std::runtime_error("Missing or invalid projector sphere " + lamp.source);
+            throw std::runtime_error("Missing or invalid projector source " + lamp.source);
     }
 
     void processFloor(const SExp& expr) {

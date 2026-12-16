@@ -1,5 +1,7 @@
-; The original pendant stays freely navigable. This take travels around it.
-(include "pendant.scene")
+; Stress both visibility and lighting with the original full swing.
+(var launch 2.85 0 3.5)
+(var twist 1.1 -4 4)
+(include "../lib/pendant.inc")
 (track eye (loop on) (ease smooth)
   (key 0 0 1.25 7.5)
   (key 6 1.8 0.65 4.6)

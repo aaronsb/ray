@@ -130,6 +130,11 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(modeOption)) session.modeOverride = policy.mode;
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
+    // Qt creates the logical device after the window is exposed. Keep the
+    // extension feature chain alive throughout the session, including reloads.
+    VkPhysicalDeviceBufferDeviceAddressFeatures address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
     session.createWindow = [&](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
         if (!inst.isValid() && !inst.create()) {
             qWarning("Failed to create Vulkan instance: %d", inst.errorCode());
@@ -149,6 +154,16 @@ int main(int argc, char* argv[]) {
             "VK_KHR_acceleration_structure", "VK_KHR_ray_query",
             "VK_KHR_deferred_host_operations", // Required by acceleration_structure
             "VK_KHR_buffer_device_address"     // Required by acceleration_structure
+        });
+
+        window.setEnabledFeaturesModifier([&](VkPhysicalDeviceFeatures2& features) {
+            address.bufferDeviceAddress = VK_TRUE;
+            acceleration.accelerationStructure = VK_TRUE;
+            queries.rayQuery = VK_TRUE;
+            address.pNext = features.pNext;
+            acceleration.pNext = &address;
+            queries.pNext = &acceleration;
+            features.pNext = &queries;
         });
 
         // Set scene file if specified

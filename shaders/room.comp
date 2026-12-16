@@ -1,0 +1,13 @@
+#version 460
+// Analytic projection for radiance-field.scene. Interior charts are ordered
+// floor, ceiling, back, left, right, followed by the panel and two spheres.
+layout(local_size_x=16,local_size_y=16) in;
+layout(rgba8,set=0,binding=0) writeonly uniform image2D outputImage;
+#include "scene_buffers.glsl"
+#define ROOM_FIELD
+const float PI = 3.14159265;
+#include "random.glsl"
+#include "materials.glsl"
+#include "field/cache.glsl"
+#include "field/room.glsl"
+#include "field/projection.glsl"

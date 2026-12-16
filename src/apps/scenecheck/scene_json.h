@@ -74,7 +74,8 @@ inline QByteArray physicsJson(const parametric::PhysicsScene& scene) {
         const auto& s = *scene.pendulum;
         pendulum = {{"body", str(s.body)}, {"chain", str(s.chain)},   {"anchor", xyz(s.anchor)},
                     {"length", s.length},  {"heading", s.heading},    {"twist", s.twist},
-                    {"speed", s.speed},    {"variation", s.variation}};
+                    {"speed", s.speed},    {"variation", s.variation}, {"damping", s.damping},
+                    {"angularDamping", s.angularDamping}};
     }
     QJsonObject bounds;
     if (scene.bounds)
@@ -95,6 +96,7 @@ inline QByteArray physicsJson(const parametric::PhysicsScene& scene) {
                                      {"lightX", scene.lightX},
                                      {"source", str(scene.source)},
                                      {"sourceRadius", scene.sourceRadius},
+                                     {"sourceLength", scene.sourceLength},
                                      {"pitch", scene.pitch},
                                      {"aperture", QJsonArray{scene.apertureX, scene.apertureY}},
                                      {"pattern", str(scene.pattern)},

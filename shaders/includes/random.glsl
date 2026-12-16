@@ -33,9 +33,7 @@ void initRNGWithCamera(ivec2 pixel, uint frame, vec3 camPos) {
 
 // Cosine-weighted hemisphere sampling for diffuse bounces
 // Returns direction distributed with PDF proportional to cos(theta)
-vec3 cosineWeightedHemisphere(vec3 normal) {
-    float u1 = rand();
-    float u2 = rand();
+vec3 cosineWeightedHemisphere(vec3 normal, float u1, float u2) {
 
     // Cosine-weighted point on hemisphere (tangent space)
     float r = sqrt(u1);
@@ -51,4 +49,10 @@ vec3 cosineWeightedHemisphere(vec3 normal) {
 
     // Transform to world space
     return normalize(tangent * x + bitangent * y + normal * z);
+}
+
+
+vec3 cosineWeightedHemisphere(vec3 normal) {
+    float u1 = rand();
+    return cosineWeightedHemisphere(normal, u1, rand());
 }

@@ -7,7 +7,12 @@
 // Must match in both shaders
 layout(constant_id = 0) const float CAUSTIC_CELL_SIZE = 0.08;
 const uint CAUSTIC_HASH_SIZE = 4194304;  // 4M cells for hash table
-const float CAUSTIC_FLUX_UNITS = 1048576.0;  // Fixed-point units per unit of flux (irradiance x area)
+// Finer sheets split each spectral sample across many deposits. Scale
+// fixed-point precision with inverse receiver area in both shader stages.
+float fluxUnits() {
+    float ratio = .08 / CAUSTIC_CELL_SIZE;
+    return 1048576. * clamp(ratio * ratio, 1., 64.);
+}
 
 // Get 3D cell coordinates for a world position
 ivec3 causticGetCell3D(vec3 pos) {
@@ -20,6 +25,12 @@ uint cellHash3D(ivec3 cell) {
                 uint(cell.y) * 19349663u ^
                 uint(cell.z) * 83492791u;
     return hash % CAUSTIC_HASH_SIZE;
+}
+
+// A second choice for colliding deposits keeps bright, fine sheets intact.
+uint alternateBucket(uint hash, uint signature) {
+    uint x = signature * 0x9e3779b9u;
+    return (hash ^ (x >> 10) ^ (x | 1u)) % CAUSTIC_HASH_SIZE;
 }
 
 // Cell signature: pack cell coords for collision validation

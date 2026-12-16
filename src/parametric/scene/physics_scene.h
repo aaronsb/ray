@@ -67,11 +67,12 @@ struct PhysicsScene {
         std::string body, chain;
         Vec anchor{0, 2, 0};
         double length = 2, speed = 1.8, variation = .12, heading = 18, twist = 0;
+        double damping = .008, angularDamping = .015;
     };
     std::optional<Pendulum> pendulum;
     std::string source;
     uint32_t sourcePrimitive = UINT32_MAX, sourceMaterial = UINT32_MAX;
-    double sourceRadius = 0;
+    double sourceRadius = 0, sourceLength = 0; // Zero length denotes a sphere.
     double pitch = 0, apertureX = .49, apertureY = .395;
     double lightY = 1.98, lightZ = .38, intensity = 12;
     double lightX = -.65, dispersion = .008;
@@ -279,6 +280,8 @@ struct PhysicsScene {
                 swing.speed = scalar(-10, 10);
             else if (type == "pendulum" && key == "twist")
                 swing.twist = scalar(-20, 20);
+            else if (type == "pendulum" && key == "damping")
+                swing.damping = swing.angularDamping = scalar(0, 1);
             else if (type == "pendulum" && key == "heading")
                 swing.heading = scalar(-360, 360);
             else if (type == "pendulum" && key == "variation")

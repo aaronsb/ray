@@ -31,6 +31,7 @@ file(MAKE_DIRECTORY ${SHADER_BINARY_DIR})
 
 set(SHADERS
     ray.comp
+    room.comp
     caustics.comp
 )
 
@@ -107,7 +108,6 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/scene_editor.cpp
     src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
     src/apps/ray/ray_renderer.cpp
-    src/parametric/gi/gi_gaussian.cpp
 )
 
 # ============ CLI TOOLS ============

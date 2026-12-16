@@ -1,6 +1,6 @@
 # ADR-012: Gaussian Splatting for Global Illumination
 
-Status: Proposed
+Status: Historical proposal. See [deferred sparse lighting](../light-field.md) for the current GPU implementation.
 Date: 2025-12-27
 Deciders: @aaron, @claude
 

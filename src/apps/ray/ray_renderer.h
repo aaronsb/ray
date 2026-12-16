@@ -22,7 +22,7 @@
 #include "../../parametric/materials/material.h"
 #include "../../parametric/lights/lights.h"
 #include "../../parametric/scene/scene_loader.h"
-#include "../../parametric/gi/gi_gaussian.h"
+#include "light_field.h"
 
 using parametric::BezierInstance;
 using parametric::BezierPatchGroup;
@@ -41,8 +41,6 @@ using parametric::Light;
 using parametric::LightList;
 using parametric::FloorSettings;
 using parametric::BackgroundSettings;
-using parametric::GIGaussian;
-using parametric::GIGaussianField;
 
 // Push constants matching ray.comp
 // Push constants - 128 bytes (aligned to 16)
@@ -79,7 +77,7 @@ struct RayPushConstants {
     float skyAmbient;
     // Row 7: 16 bytes
     uint32_t qualityLevel;  // 0=Draft, 1=Preview, 2=Final
-    uint32_t numGaussians;  // GI Gaussians count
+    uint32_t updateGI;     // 0 display, otherwise light-field pass
     uint32_t numMeshBVHNodes;  // Tessellated mesh BVH (0 = no meshes)
     uint32_t causticPasses;    // Effective sheet passes in the caustic hash, 8.8 fixed point
 };
@@ -161,6 +159,7 @@ public:
     void releaseResources() override;
     void startNextFrame() override;
 
+    bool fieldKey(int key);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
@@ -179,11 +178,18 @@ public:
         m_resetHistory = true;
         m_window->requestUpdate();
     }
-    void configureFrames(FramePolicy policy, bool screenshot) {
+    void configureFrames(FramePolicy policy, bool screenshot, uint32_t captureFrames = 0) {
+        m_captureFrames = captureFrames;
         m_policy = policy;
         m_capturePending = screenshot;
     }
-    void finishCapture() { m_capturePending = false; }
+    uint32_t captureProgress() const {
+        return hasPhysics() || hasTracks() || autoSpin() || autoOrbit() ? totalFrames() : frameIndex();
+    }
+    void finishCapture() {
+        m_capturePending = false;
+        m_window->requestUpdate();
+    }
     void markCameraMotion() {
         m_policy.motion(m_frameTimer.elapsed());
         m_frameIndex = 0;
@@ -191,6 +197,7 @@ public:
     }
     void setDispersion(float value) {
         m_resetHistory = true;
+        m_sheetsValid = false;
         m_dispersion = value;
         m_causticsNeedUpdate = true;
         m_frameIndex = 0;
@@ -266,8 +273,9 @@ private:
     // Background settings
     BackgroundSettings m_background;
 
-    // GI Gaussians
-    GIGaussianField m_giGaussians;
+    LightField m_field;
+    RayCamera m_initialCamera;
+    void recordField(VkCommandBuffer cmd, RayPushConstants& pc);
 
     // Vulkan resources
     VkPipeline m_computePipeline = VK_NULL_HANDLE;
@@ -344,6 +352,12 @@ private:
         bool castsCaustics;
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
+    // Stable, bounded projectors can retain one sheet per source and band.
+    std::vector<MeshInstanceRecord> m_sheetInstances;
+    VkDeviceSize m_sheetBytes = 0;
+    bool m_sheetsValid = false;
+    bool m_verifySheets = false;
+    uint64_t changedFootprint() const;
     std::unique_ptr<PhysicsWorld> m_physics;
     std::map<std::string,uint32_t> m_bodyMeshes;
     void initPhysics(const parametric::PhysicsScene&);
@@ -452,6 +466,7 @@ private:
     QSize m_traceSize;
     bool m_resetHistory = true;
     bool m_capturePending = false;
+    uint32_t m_captureFrames = 0;
     uint32_t m_frameIndex = 0;
     uint32_t m_qualityLevel = 2;  // 0=Draft, 1=Preview, 2=Final (default)
     bool m_needsImageTransition = true;

@@ -237,14 +237,17 @@ size and orientation of the collision shape.
 
 [pendant.scene](../scenes/physics/pendant.scene) uses a diamond with IOR 2.417.
 Left-drag the diamond and let go to add energy. Pause first to position the
-diamond along its arc. Restart replays the seeded launch.
+diamond along its arc. Restart replays the seeded launch. The default view
+starts with a gentle sway. The [tour](../scenes/physics/pendant-tour.scene)
+keeps the wide swing. Both use the [same exhibit](../scenes/lib/pendant.inc).
+F8 shows field coverage and F9 isolates [indirect light](light-field.md).
 
 ```lisp
 (physics on (dispersion 0.05) (bands 13))
 (view close)
 (render (mode stable) (focal-length 37) (focus-distance 6.28) (aperture 0.16))
-(material filament (type emissive) (rgb 1 1 1) (emissive 19100))
-(shape (sphere (at 1.22 -1.28 2.79) (r 0.04)) filament)
+(material filament (type emissive) (rgb 1 1 1) (emissive 250000))
+(shape (cylinder (at 1.22 -1.304 2.79) (r 0.004) (h 0.048)) filament)
 (projector (source filament) (pitch 109) (aperture 0.037 0.405))
 (material crown (type glass) (ior 1.415))
 (body splitter (shape prism) (material crown))
@@ -254,7 +257,7 @@ diamond along its arc. Restart replays the seeded launch.
 (material link (type metal) (rgb 1 0.72 0.32))
 (body jewel (shape step-cut) (material diamond))
 (pendulum (body jewel) (anchor 0 2.35 0) (chain link)
-          (length 2.15) (speed 2.85) (heading 57) (twist 1.1) (variation 0.15))
+          (length 2.15) (speed 2.85) (heading 57) (twist 1.1) (variation 0.15) (damping 0.035))
 ```
 
 A scene can declare one pendulum. The chain links form one rigid visual
@@ -265,18 +268,25 @@ a fixed launch. The step cut has a flat table, clipped corners and
 multiple rows of planar facets above and below the girdle.
 Heading sets the launch direction in degrees from +X toward +Z. Twist
 sets initial angular velocity about the chain in radians per second.
-The flat table reflects the room as the diamond turns.
+Damping sets the linear and angular damping coefficients together from 0 to 1.
+The exhibit uses 0.035. Raise it to settle faster, or set launch and twist
+to zero and gently drag the bob to start it yourself. Omitting damping keeps
+the original linear and angular defaults of 0.008 and 0.015.
 
-The [gallery](../scenes/lib/gallery.inc) surrounds the open-front case.
+The [gallery](../scenes/lib/gallery.inc) has open sides. The case retains
+its plaster backdrop and side walls to catch the dispersed light.
 Set camera to wide, focal-length to 18 and aperture to 0 to inspect
 the plinth and room. The gallery-light control adjusts the ceiling panels
 and room lighting independently of the display lights.
 
 The projector sends white light through a triangular glass prism.
-`source` names the emissive material on a single sphere. The sphere is
-visible in reflections. Its position, color, radius and radiance drive
-the beam. The photon renderer samples four points on its projected disk
-per wavelength. For this form omit `at`, `x` and `intensity` on the projector.
+`source` names the emissive material on a single sphere or upright cylinder.
+Both are visible in reflections. The sphere uses four projected disk samples.
+The cylinder uses three side samples and one cap sample. Its position is the
+base, with the beam centered half a length above it. The pendant exposes
+lamp-radius and filament-length and holds broadside intensity constant.
+Beam-height controls vertical spread. Cell-size sets photon deposit spacing.
+Omit `at`, `x` and `intensity` on a projector with a named source.
 The renderer refracts 13 bands through the same mesh. Set dispersion
 to zero to see a single white band. Change prism-yaw to steer the
 spectrum. The prism-x and prism-z controls move the emitter and prism

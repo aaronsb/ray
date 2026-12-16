@@ -55,8 +55,8 @@ struct CSGTransform {
 layout(std430, binding = 0) readonly buffer Primitives { CSGPrimitive primitives[]; };
 layout(std430, binding = 1) readonly buffer Transforms { CSGTransform transforms[]; };
 layout(std430, binding = 2) readonly buffer Materials { Material materials[]; };
-// RGB caustic buffer - 3 uints per cell for atomic accumulation (R, G, B as fixed-point)
-layout(std430, binding = 3) buffer CausticHashMap { uint causticCells[]; };  // [cell*3 + 0]=R, [cell*3 + 1]=G, [cell*3 + 2]=B
+// Cell signature and three fixed-point flux channels.
+layout(std430, binding = 3) buffer CausticHashMap { uint causticCells[]; };
 layout(std430, binding = 4) readonly buffer PrimToMaterial { uint primMaterialIds[]; };
 
 // Bezier patch data (for dielectric teapots, etc.)
@@ -97,9 +97,9 @@ struct SheetVertex {
     vec3 pos;      // Landing position on the receiver
     uint key;      // Which dielectric chain the ray went through; 0 = no hit
     vec3 trans;    // Beer's law transmission
-    float _pad0;
+    uint pathLo;
     vec3 normal;   // Receiver normal at the landing position
-    float _pad1;
+    uint pathHi;
 };
 layout(std430, binding = 13) buffer SheetBuffer { SheetVertex sheet[]; };
 // Mesh caster sheet: one record per vertex of every refractive mesh instance
@@ -690,10 +690,26 @@ vec3 spectralResponse(float t) {
     return max(vec3(0), 1. - abs(t - vec3(0., .5, 1.)) * 2.4);
 }
 
-// Trace a photon through up to MAX_DIELECTRIC_HOPS refractive objects to the
-// first opaque surface. Returns the deposit position, or NO_HIT when the photon
-// never crossed a dielectric or was lost. transmission accumulates Beer's law
-// absorption over every dielectric segment.
+// Stable projector sheets retain a conservative 64-bit dependency mask.
+// Split a segment to avoid including the entire diagonal bounding rectangle.
+// The mask includes empty space, including rays that missed all receivers.
+bool retainedSheet() { return pc.lightType >= PROJECTOR && pc.meshTriBase != 0u; }
+uvec2 pathCells(vec3 origin, vec3 end) {
+    vec2 scale = vec2(pc.gridCenterZ,pc.gridExtent);
+    vec2 start = (origin.xy-vec2(pc.gridCenterX,pc.gridCenterY))*scale;
+    vec2 stepXY = (end.xy-origin.xy)*scale*.25;
+    uvec2 cells = uvec2(0);
+    for (int i=0;i<4;i++) {
+        vec2 stop = start+stepXY;
+        uvec2 a = uvec2(clamp(min(start,stop)-.0001,0.,7.));
+        uvec2 b = uvec2(clamp(max(start,stop)+.0001,0.,7.));
+        uint row = ((1u << (b.x-a.x+1u))-1u) << a.x;
+        for (uint j=a.y; j<=b.y; ++j) cells[j/4u] |= row << (8u*(j%4u));
+        start = stop;
+    }
+    return cells;
+}
+
 // Trace a light ray through up to MAX_DIELECTRIC_HOPS refractive objects to
 // the first opaque surface. Returns the landing position, or NO_HIT when the
 // ray never crossed a dielectric or was lost. transmission accumulates Beer's
@@ -702,7 +718,8 @@ vec3 spectralResponse(float t) {
 // into one sheet.
 // meshCasters: whether a refractive mesh may be the first surface. The light
 // grid says no, because the mesh sheet pass traces those from the mesh itself.
-vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal) {
+vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal, out uvec2 path) {
+    path = uvec2(0);
     transmission = vec3(1.0);
     float wavelength = float(pc.band) / float(max(1u, pc.bands - 1u));
     if (pc.bands == 3u) {
@@ -718,6 +735,14 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
         if (pc.lightRadius > 0.) {
             Material source = materials[pc.meshRecordBase];
             transmission *= vec3(source.r, source.g, source.b);
+            CSGPrimitive emitter = primitives[pc.meshTriCount];
+            if (emitter.type == PRIM_CYLINDER) {
+                float height = emitter.param1 * transforms[pc.meshTriCount].scale;
+                vec2 area = filamentArea(rd,pc.lightRadius,height);
+                // Three samples of the side and one of the facing cap.
+                float portion = pc.meshInstance < 3u ? area.x / 3. : area.y;
+                transmission *= 4. * portion / (2. * pc.lightRadius * height);
+            }
         }
     }
     key = 0u;
@@ -749,6 +774,7 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
         if (tMesh > 0.0 && tMesh < tBest)     { tBest = tMesh;   kind = 2; }
         if (tOpaque > 0.0 && tOpaque < tBest) { tBest = tOpaque; kind = 3; }
         if (tFloor > 0.0 && tFloor < tBest)   { tBest = tFloor;  kind = 4; }
+        if (retainedSheet()) path |= pathCells(ro, ro + rd*tBest);
         if (kind == 0) return NO_HIT;
 
         bool meshDielectric = (kind == 2) && matMesh < pc.numMaterials && materials[matMesh].ior > 1.001;
@@ -801,7 +827,7 @@ uvec3 pcg3d(uvec3 v) {
 
 // Deposit flux (already in fixed-point units) at a receiver position
 void depositFlux(vec3 p, vec3 units) {
-    uvec3 fixedRGB = uvec3(clamp(units, vec3(0.0), vec3(1.0e7)));
+    uvec3 fixedRGB = uvec3(round(clamp(units, vec3(0.0), vec3(1.0e7))));
     if ((fixedRGB.r | fixedRGB.g | fixedRGB.b) == 0u) return;
 
     ivec3 cell = causticGetCell3D(p);
@@ -810,6 +836,10 @@ void depositFlux(vec3 p, vec3 units) {
 
     // Claim the bucket for this cell, or add to it if the same cell already owns it
     uint oldSig = atomicCompSwap(causticCells[hash * 4u + 0u], 0u, sig);
+    if (oldSig != 0u && oldSig != sig) {
+        hash = alternateBucket(hash,sig);
+        oldSig = atomicCompSwap(causticCells[hash * 4u], 0u, sig);
+    }
     if (oldSig == 0u || oldSig == sig) {
         atomicAdd(causticCells[hash * 4u + 1u], fixedRGB.r);
         atomicAdd(causticCells[hash * 4u + 2u], fixedRGB.g);
@@ -836,7 +866,20 @@ void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
         ro = lightPos;
         vec2 aperture = vec2(pc.lightDirX, pc.lightDirY);
         rd = tiltBeam(normalize(vec3(u * aperture.x, -1., v * aperture.y)), pc.lightDirZ);
-        if (pc.lightRadius > 0.) {
+        if (pc.lightRadius > 0. && primitives[pc.meshTriCount].type == PRIM_CYLINDER) {
+            float height = primitives[pc.meshTriCount].param1 * transforms[pc.meshTriCount].scale;
+            if (pc.meshInstance == 3u) {
+                ro.y += sign(rd.y) * (.5 * height + .001);
+            } else {
+                // Sample the visible curved surface uniformly in projected
+                // width and stratify along the wire. All bands share origins.
+                vec2 front = length(rd.xz) > 1.e-6 ? normalize(rd.xz) : vec2(1.,0.);
+                float u = (float((pc.meshInstance+1u)%3u)-1.) * (2./3.);
+                vec2 outward = front * sqrt(1.-u*u) + vec2(-front.y,front.x)*u;
+                ro.xz += outward * (pc.lightRadius + .0001);
+                ro.y += (float(pc.meshInstance)-1.) * height / 3.;
+            }
+        } else if (pc.lightRadius > 0.) {
             // Integrate a Lambertian sphere over its projected disk. Keep each
             // grid coherent and use identical launch locations for every band.
             vec2 disk = vec2((pc.meshInstance & 1u) == 0u ? -.5 : .5,
@@ -846,7 +889,7 @@ void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
                          + rd * sqrt(1. - dot(disk,disk));
             ro += outward * (pc.lightRadius + .001);
         }
-        spacing = 2. * sqrt(aperture.x * aperture.y) / float(pc.gridWidth);
+        spacing = 2. * sqrt(aperture.x * aperture.y / float(pc.gridWidth * pc.gridHeight));
     } else if (pc.lightType == LIGHT_DIRECTIONAL) {
         float extent = pc.gridExtent;
         spacing = extent * 2.0 / float(pc.gridWidth);
@@ -863,7 +906,8 @@ void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
 }
 
 uint sheetIndex(int x, int y) {
-    return uint(y) * (pc.gridWidth + 1u) + uint(x);
+    uint offset = retainedSheet() ? pc.meshTriBase-1u : 0u;
+    return offset + uint(y) * (pc.gridWidth + 1u) + uint(x);
 }
 
 // Catmull-Rom weights for parameter t in [0, 1]
@@ -913,6 +957,17 @@ void stampFlux(SheetVertex sv, vec3 units, float size) {
 void traceVertex(ivec2 idx) {
     if (idx.x > int(pc.gridWidth) || idx.y > int(pc.gridHeight)) return;
 
+    uint index = sheetIndex(idx.x,idx.y);
+    // Verification replays the exact same moving frame for every candidate.
+    bool verify = retainedSheet() && pc.decay < 0.;
+    bool reuse = false;
+    uvec2 dirty = uvec2(pc.meshVertBase,pc.meshVertCount);
+    if (retainedSheet() && any(notEqual(dirty,uvec2(0xffffffffu)))) {
+        uvec2 visited = uvec2(sheet[index].pathLo,sheet[index].pathHi);
+        reuse = all(equal(visited & dirty,uvec2(0)));
+        if (reuse && !verify) return;
+    }
+
     uvec3 h = pcg3d(uvec3(pc.passIndex, 0x9E3779B9u, 0x7F4A7C15u));
     vec2 jitter = mix(vec2(0.5), vec2(h.xy & uvec2(0xFFFFFFu)) / 16777216.0, pc.jitterScale);
 
@@ -922,16 +977,26 @@ void traceVertex(ivec2 idx) {
 
     vec3 transmission, normal;
     uint key;
-    vec3 hit = tracePhoton(ro, rd, pc.lightType >= PROJECTOR, transmission, key, normal);
+    uvec2 path;
+    vec3 hit = tracePhoton(ro, rd, pc.lightType >= PROJECTOR, transmission, key, normal, path);
 
     SheetVertex sv;
     sv.pos = hit;
     sv.key = (hit.x < -100.0) ? 0u : key;
     sv.trans = transmission;
-    sv._pad0 = 0.0;
+    sv.pathLo = path.x;
     sv.normal = normal;
-    sv._pad1 = 0.0;
-    sheet[sheetIndex(idx.x, idx.y)] = sv;
+    sv.pathHi = path.y;
+    if (verify && reuse) {
+        SheetVertex previous = sheet[index];
+        uint counter = uint(sheet.length())-1u;
+        atomicAdd(sheet[counter].pathLo,1u);
+        if (sv.key != previous.key || (sv.key != 0u && (any(notEqual(sv.pos,previous.pos)) ||
+            any(notEqual(sv.trans,previous.trans)) || any(notEqual(sv.normal,previous.normal)))))
+            atomicAdd(sheet[counter].pathHi,1u);
+    } else {
+        sheet[index] = sv;
+    }
 }
 
 // Splat one light-grid cell. Its four corner rays bound a quad on the
@@ -946,7 +1011,7 @@ void splatCell(ivec2 idx) {
     float spacing;
     lightRay(vec2(idx) + 0.5, ro, rd, spacing);
     // Flux through this light-grid cell (irradiance x area), in fixed-point units
-    float cellFlux = pc.lightIntensity * spacing * spacing * CAUSTIC_FLUX_UNITS;
+    float cellFlux = pc.lightIntensity * spacing * spacing * fluxUnits();
 
     SheetVertex c00 = sheet[sheetIndex(idx.x,     idx.y)];
     SheetVertex c10 = sheet[sheetIndex(idx.x + 1, idx.y)];
@@ -1071,9 +1136,9 @@ void traceMeshVertex(uint i) {
     sv.pos = NO_HIT;
     sv.key = 0u;
     sv.trans = vec3(1.0);
-    sv._pad0 = 0.0;
+    sv.pathLo = 0u;
     sv.normal = vec3(0.0, 1.0, 0.0);
-    sv._pad1 = 0.0;
+    sv.pathHi = 0u;
 
     vec3 L;
     float E;
@@ -1089,7 +1154,8 @@ void traceMeshVertex(uint i) {
         if (!shadowed) {
             vec3 transmission, normal;
             uint key;
-            vec3 hit = tracePhoton(back, L, true, transmission, key, normal);
+            uvec2 unused;
+            vec3 hit = tracePhoton(back, L, true, transmission, key, normal, unused);
             if (hit.x > -100.0) {
                 sv.pos = hit;
                 sv.key = key;
@@ -1124,7 +1190,7 @@ void splatMeshTriangle(uint t) {
 
     // Flux through the triangle: irradiance times its area seen from the light
     float lightArea = 0.5 * twiceArea * facing;
-    float triFlux = E * lightArea * CAUSTIC_FLUX_UNITS;
+    float triFlux = E * lightArea * fluxUnits();
 
     SheetVertex a = meshSheet[pc.meshRecordBase + (tri.v0 - pc.meshVertBase)];
     SheetVertex b = meshSheet[pc.meshRecordBase + (tri.v1 - pc.meshVertBase)];

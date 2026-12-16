@@ -1,0 +1,119 @@
+const uint side = 32u;
+const uint area = side*side;
+const uint budget = 192u;
+struct Gaussian {
+    vec3 mean;
+    uint batches;
+    float meanSquare; // E[dot(L,L)]
+    uint epoch;
+    float error;
+    uint status;      // 0 refining, 1 below error threshold, 2 budget exhausted
+};
+struct Anchor {
+    vec3 point;
+    uint surface;
+    vec3 normal;
+    float radius;
+};
+layout(std430, set=0, binding=13) buffer GI {
+    uint jobs, groupsY, groupsZ, demand;
+    uint counts[4];
+    uint requests[4][budget];
+#ifdef ROOM_FIELD
+    uint stats[1024][8];
+    float direct[5*256*256];
+    uint flux[3*5*512*512];
+    Gaussian samples[5*32*32];
+    uvec2 cells[5*256*256];
+    vec4 glossyPosition[336];
+    vec4 glossyLight[336];
+#else
+    Gaussian samples[65536];
+    Anchor anchors[65536];
+    Anchor pending[65536];
+#endif
+} gi;
+
+bool debugField() { return (cam.flags & 1u) != 0u; }
+bool showBounce() { return (cam.flags & 32u) != 0u; }
+bool showFlux() { return (cam.flags & 2u) != 0u; }
+void countWork(uint kind) {
+#ifdef ROOM_FIELD
+    if ((cam.flags&8u)!=0u && cam.fieldFrame < 1024u)
+        atomicAdd(gi.stats[cam.fieldFrame][kind],1u);
+#endif
+}
+
+// Angular motion in pixels, including camera translation and rotation.
+// Only affects queue order. A valid settled diffuse measurement stays valid.
+vec2 projected(vec3 p, vec3 eye, vec3 target) {
+    vec3 f = normalize(target-eye);
+    vec3 r = normalize(cross(f,vec3(0.,1.,0.)));
+    vec3 d = p-eye;
+    return vec2(dot(d,r),dot(d,cross(r,f))) * float(pc.height) /
+           max(.001, dot(d,f)*cam.prevCamPos.w);
+}
+
+// 0 visible holes, 1 urgent refinement, 2 slow refinement, 3 secondary paths.
+bool requestPatch(uint id, uint tier, vec3 p, float span) {
+    uint epoch = cam.fieldFrame + 1u;
+    if (atomicMax(gi.samples[id].epoch,epoch) >= epoch) return false;
+    if (tier == 2u) {
+        vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz);
+        vec2 now = projected(p,pc.camPos,pc.camTarget);
+        float pixels = span * float(pc.height) / max(.001,length(p-pc.camPos)*cam.prevCamPos.w);
+        float motion = min(1.,length(now-before)/8.);
+        float uncertainty = gi.samples[id].error / (.006+.045*length(gi.samples[id].mean));
+        float score = min(2.,pixels/8.) * min(2.,uncertainty) + motion;
+        // Stagger refreshes across the surface. Never throttle first coverage.
+        uint phase = epoch + pcgHash(id);
+        uint period = score >= 1.4 ? 1u : score >= .65 ? 2u : 4u;
+        if (phase % period != 0u) return false;
+        if (period == 1u || (phase & 15u)==0u) tier = 1u;
+    }
+    uint slot = atomicAdd(gi.counts[tier],1u);
+    if (slot < budget) gi.requests[tier][slot] = id;
+    if (atomicAdd(gi.demand,1u) < budget) atomicAdd(gi.jobs,1u);
+    return slot < budget;
+}
+
+
+uint nextPatch(out uint tier) {
+    uint job = gl_WorkGroupID.x;
+    tier = 0u;
+    while (tier < 3u && job >= gi.counts[tier]) {
+        job -= gi.counts[tier];
+        ++tier;
+    }
+    return gi.requests[tier][job];
+}
+
+// Reduce one independent batch per workgroup. The sum of RGB variances
+// estimates squared standard error. Keep the budget stop distinct.
+shared vec4 terms[256];
+void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
+    uint lane = gl_LocalInvocationIndex;
+    if (lane < lanes) terms[lane] = vec4(light,dot(light,light));
+    barrier();
+    for (uint jump=lanes/2u; jump>0u; jump>>=1u) {
+        if (lane<jump) terms[lane] += terms[lane+jump];
+        barrier();
+    }
+    if (lane==0u) {
+        Gaussian g=gi.samples[id];
+        if (reset) {
+            g.mean=vec3(0.);
+            g.meanSquare=0.;
+            g.batches=0u;
+            g.status=0u;
+        }
+        g.batches++;
+        vec4 m=mix(vec4(g.mean,g.meanSquare),terms[0]/float(lanes),1./float(g.batches));
+        g.mean=m.xyz;
+        g.meanSquare=m.w;
+        g.error=sqrt(max(0.,m.w-dot(m.xyz,m.xyz))/(float(g.batches*lanes)-1.));
+        if(g.batches>=6u && g.error < .002+.025*length(g.mean)) g.status=1u;
+        else if(g.batches>=32u) g.status=2u;
+        gi.samples[id]=g;
+    }
+}

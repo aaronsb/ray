@@ -6,13 +6,9 @@
 (material soffit (type diffuse) (rgb 0.27 0.265 0.26))
 (material diffuser (type emissive) (rgb 1 0.97 0.93) (emissive $gallery-light))
 
-; Floor, ceiling and perimeter.
+; Floor and ceiling. The gallery is open on all four sides.
 (shape (box (at 0 -3.3 2) (half 12.2 0.1 13.2)) terrazzo)
 (shape (box (at 0 7.1 2) (half 12.2 0.1 13.2)) soffit)
-(shape (box (at -12.1 1.9 2) (half 0.1 5.1 13.2)) limestone)
-(shape (box (at 12.1 1.9 2) (half 0.1 5.1 13.2)) limestone)
-(shape (box (at 0 1.9 -11.1) (half 12 5.1 0.1)) limestone)
-(shape (box (at 0 1.9 15.1) (half 12 5.1 0.1)) limestone)
 
 ; High clerestory panels flanking the display.
 (shape (box (at -6 6.95 1) (half 1.3 0.05 6)) diffuser)

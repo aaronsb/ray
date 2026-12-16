@@ -306,7 +306,10 @@ struct PhysicsWorld::Impl {
         t.setRotation(btQuaternion(btVector3(1, 0, 0), SIMD_HALF_PI));
         body.setCenterOfMassTransform(t);
         world.updateSingleAabb(&body);
-        body.setDamping(.008, .015);
+        body.setDamping(spec.damping, spec.angularDamping);
+        // Facets redirect light even when the bob moves a fraction of a
+        // pixel. Keep that motion alive, but let a resting pendant sleep.
+        body.setSleepingThresholds(.0005f / scene.metersPerUnit, .001f);
         suspension = std::make_unique<btPoint2PointConstraint>(body, btVector3(0, 0, -spec.length));
         suspension->setPivotB(vec(spec.anchor));
         world.addConstraint(suspension.get());
