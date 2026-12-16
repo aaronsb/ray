@@ -53,7 +53,7 @@ vec3 readField(uint f,vec3 p,bool primary) {
         flux+=w*vec3(gi.flux[idx],gi.flux[idx+layer],gi.flux[idx+2u*layer]);
         weight+=w;
     }
-    float ma=min(float(cam.totalFrames+1u),1024.);
+    float ma=min(float(pc.fieldFrame+1u),1024.);
     float mb=min(float(pc.causticPasses+1u),1024.);
     flux/=weight*65536.*vec3(ma,mb,mb);
     vec3 glass=albedo(7u);
@@ -137,7 +137,7 @@ vec3 sphereColor(uint id,vec3 p,vec3 d) {
     vec4 b=ball(id);
     vec3 n=normalize(p-b.xyz);
     vec3 tint=albedo(id);
-    if(id==6u && (cam.flags&16u)==0u && !debugField() && !showFlux()) {
+    if(id==6u && (pc.fieldFlags&16u)==0u && !debugField() && !showFlux()) {
         float roughness=materials[csgNodes[id].materialId].roughness;
         if(roughness>0.) return roughMetal(p,n,-d,tint,roughness);
     }

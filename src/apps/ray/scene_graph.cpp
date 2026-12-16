@@ -75,7 +75,7 @@ class Graph {
                     label += " " + atom(part);
         } else if (kind == "shape" && form.size() > 1)
             label += " " + head(form[1]);
-        else if (kind == "instance")
+        else if (kind == "instance" || kind == "smooth-mesh")
             label += " " + name;
         order << id;
         auto& node = nodes[id];
@@ -106,7 +106,7 @@ class Graph {
                     link("material", form[i]);
         if ((kind == "shape" || kind == "instance") && form.size() > 1)
             link("material", form[form.size() - 1]);
-        if (kind == "instance" && form.size() > 1)
+        if ((kind == "instance" || kind == "smooth-mesh") && form.size() > 1)
             link("mesh", form[1]);
         static const QMap<QString, QString> targets{
             {"source", "material"}, {"base", "material"}, {"material", "material"}, {"buffer", "buffer"},

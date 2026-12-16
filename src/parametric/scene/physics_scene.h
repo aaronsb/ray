@@ -1,6 +1,7 @@
 #pragma once
 #include "sexp.h"
 #include "../materials/material.h"
+#include "../mesh/mesh.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,11 +21,12 @@ struct PhysicsScene {
     };
     uint32_t seed = 0;
     std::map<std::string, Palette> palettes;
+    std::map<std::string, Mesh::Smoothing> smoothing;
     static constexpr size_t capacity = 48;
     std::map<std::string, size_t> buffers;
     struct Body {
         std::string shape, material, buffer;
-        double friction = .72, restitution = .27;
+        double friction = .72, restitution = .27, scale = 1;
     };
     struct Emitter {
         std::string name;
@@ -320,6 +322,8 @@ struct PhysicsScene {
                 body.shape = choice(p, {"sphere", "rod", "cone", "round-brilliant", "emerald", "princess",
                                         "hexagonal-rose", "icosahedron", "octahedron", "teapot", "dragon",
                                         "prism", "step-cut", "mixed"});
+            else if (type == "body" && key == "scale")
+                body.scale = scalar(.1, 10);
             else if (type == "body" && key == "material") {
                 arity(p, 1);
                 body.material = symbol(p[1]);

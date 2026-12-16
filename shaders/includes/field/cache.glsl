@@ -15,6 +15,20 @@ struct Anchor {
     vec3 normal;
     float radius;
 };
+// Directional collectors for rough reflection. A separate queue keeps
+// these view requests out of the diffuse field's refinement budget.
+const uint glossBudget = 2048u;
+const uint glossTiers = 3u;
+struct Gloss {
+    vec3 point;
+    uint surface;
+    vec3 normal;
+    float roughness;
+    vec3 incoming;
+    uint batches;
+    vec3 mean;
+    uint pose;
+};
 layout(std430, set=0, binding=13) buffer GI {
     uint jobs, groupsY, groupsZ, demand;
     uint counts[4];
@@ -31,16 +45,23 @@ layout(std430, set=0, binding=13) buffer GI {
     Gaussian samples[65536];
     Anchor anchors[65536];
     Anchor pending[65536];
+    uint glossJobs;
+    uint glossCounts[glossTiers];
+    uint glossIds[glossTiers*glossBudget];
+    uint glossEpoch[131072];
+    Gloss gloss[131072];
+    Gloss targets[glossTiers*glossBudget];
+    uint glossPaths[131072][16];
 #endif
 } gi;
 
-bool debugField() { return (cam.flags & 1u) != 0u; }
-bool showBounce() { return (cam.flags & 32u) != 0u; }
-bool showFlux() { return (cam.flags & 2u) != 0u; }
+bool debugField() { return (pc.fieldFlags & 1u) != 0u; }
+bool showBounce() { return (pc.fieldFlags & 32u) != 0u; }
+bool showFlux() { return (pc.fieldFlags & 2u) != 0u; }
 void countWork(uint kind) {
 #ifdef ROOM_FIELD
-    if ((cam.flags&8u)!=0u && cam.fieldFrame < 1024u)
-        atomicAdd(gi.stats[cam.fieldFrame][kind],1u);
+    if ((pc.fieldFlags&8u)!=0u && pc.fieldFrame < 1024u)
+        atomicAdd(gi.stats[pc.fieldFrame][kind],1u);
 #endif
 }
 
@@ -56,7 +77,7 @@ vec2 projected(vec3 p, vec3 eye, vec3 target) {
 
 // 0 visible holes, 1 urgent refinement, 2 slow refinement, 3 secondary paths.
 bool requestPatch(uint id, uint tier, vec3 p, float span) {
-    uint epoch = cam.fieldFrame + 1u;
+    uint epoch = pc.fieldFrame + 1u;
     if (atomicMax(gi.samples[id].epoch,epoch) >= epoch) return false;
     if (tier == 2u) {
         vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz);
@@ -65,6 +86,9 @@ bool requestPatch(uint id, uint tier, vec3 p, float span) {
         float motion = min(1.,length(now-before)/8.);
         float uncertainty = gi.samples[id].error / (.006+.045*length(gi.samples[id].mean));
         float score = min(2.,pixels/8.) * min(2.,uncertainty) + motion;
+#ifndef ROOM_FIELD
+        if (projecting()) score /= 1. + abs(firstRadius)*.25;
+#endif
         // Stagger refreshes across the surface. Never throttle first coverage.
         uint phase = epoch + pcgHash(id);
         uint period = score >= 1.4 ? 1u : score >= .65 ? 2u : 4u;

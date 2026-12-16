@@ -1,6 +1,5 @@
 #include "scene_editor.h"
 #include "scene_session.h"
-#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
@@ -251,17 +250,6 @@ void SceneSession::buildWorkspace() {
     auto* palette = edit->addAction(tr("Command palette…"), this, &SceneSession::showCommands);
     palette->setObjectName("commandPalette");
     palette->setShortcuts({QKeySequence("Ctrl+Return"), QKeySequence("Ctrl+Enter")});
-    renderMenu = menuBar()->addMenu(tr("&Render"));
-    auto* modes = new QActionGroup(renderMenu);
-    for (size_t i = 0; i < parametric::modeNames.size(); ++i) {
-        auto mode = QString::fromLatin1(parametric::modeNames[i]);
-        auto label = mode;
-        label[0] = label.at(0).toUpper();
-        auto* option = renderMenu->addAction(label, QKeySequence(QString("Ctrl+%1").arg(i + 1)), this,
-                                             [this, mode] { command({"mode", mode}); });
-        option->setCheckable(true);
-        modes->addAction(option);
-    }
     files->toggleViewAction()->setShortcut(QKeySequence("Ctrl+Alt+P"));
     view->addAction(files->toggleViewAction());
     view->addAction(source);
@@ -409,11 +397,6 @@ void SceneSession::closeEvent(QCloseEvent* event) {
         event->accept();
     else
         event->ignore();
-}
-
-void SceneSession::checkMode(parametric::RenderMode mode) {
-    if (renderMenu)
-        renderMenu->actions().at(int(mode))->setChecked(true);
 }
 
 void SceneSession::refreshProject() {

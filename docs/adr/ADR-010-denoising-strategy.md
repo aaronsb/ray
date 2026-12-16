@@ -1,5 +1,8 @@
 # ADR-010: Denoising Strategy
 
+> Historical record. See the [decision index](README.md) for context and
+> the [current architecture](../architecture.md) for the implementation.
+
 Status: Proposed
 Date: 2025-12-26
 Deciders: @aaron

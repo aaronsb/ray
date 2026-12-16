@@ -1,0 +1,12 @@
+; Move the red light from left to right and inspect the reflection.
+(physics on (gravity 0 0 0) (caustics off))
+(bounds (box (min -2 -2 -2) (max 2 2 2)))
+(camera (at 0 0 5) (target 0 0 0))
+(background 0.03 0.05 0.08)
+(material satin (type metal) (roughness 0.14) (rgb 0.93 0.91 0.8))
+(material red (type emissive) (rgb 1 0.01 0.01) (emissive 2))
+(body mirror (shape sphere) (material satin) (scale 2))
+(body marker (shape sphere) (material red))
+(emitter middle (bodies mirror) (at 0 0 0) (fixed on))
+(emitter left (bodies marker) (at -1.25 0.1 1.45) (fixed on))
+(on start (emit middle) (emit left))

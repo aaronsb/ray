@@ -1,5 +1,8 @@
 # ADR-008: Parametric Primitives Library
 
+> Historical record. See the [decision index](README.md) for context and
+> the [current architecture](../architecture.md) for the implementation.
+
 Status: Accepted
 Date: 2025-12-24
 Deciders: @aaron, @claude

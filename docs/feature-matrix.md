@@ -1,157 +1,46 @@
-# RayVen Feature Matrix
+# What Ray supports
 
-Capability coverage for the ray tracing engine.
+Use the rightmost column to pick a scene that exposes a particular behavior.
+The [architecture guide](architecture.md) maps these features to code.
 
-## Geometry × Material Support
+## Geometry and lighting
 
-Which material types work on which geometry:
+| Feature | Current behavior and limits | Example |
+| --- | --- | --- |
+| Analytic solids | Sphere, box, cylinder, cone and torus. Camera paths combine intervals for union, intersection and subtraction. Photon queries work on individual primitives. | [CSG showcase](../scenes/showcase/demo.scene) |
+| Bézier data | Load bicubic patches and tessellate for rendering. Instances share mesh geometry. | [Teapots](../scenes/showcase/teapot.scene) |
+| OBJ | Shared triangle meshes with optional bounded [smoothing](scene-format.md#smoothing-a-mesh). Very detailed glass can alias. | [Dragon comparison](dragon.md) |
+| Patterns | Checker, noise, granite, marble and stripes use local coordinates. No image texture lookup. | [Material library](../scenes/materials/material-library.scene) |
+| Direct illumination | Sun, point sources, analytic emitters and projectors. The loader also reads spotlights and gobos, which lack a live shading pass. | [Lighting](../scenes/showcase/lighting.scene) |
+| Sun shadows | Geometry queries with approximate visibility. Small all-glass sphere sets can use a smooth solar limb. General blockers can retain a fixed fraction of direct sunlight. | [Glass spheres](../scenes/optics/glass-sphere.scene) |
+| Reflection and refraction | Eight camera iterations plus one reserved hit for a pending glass reflection. Pinhole physics views can [approximate fringing](light-field.md#a-glint-and-a-colored-edge) on glass meshes. | [IOR scale](../scenes/optics/ior-scale.scene) |
+| Rough metal | Directional collectors retain paths outside changed regions. Angular change and apparent size prioritize refreshes. | [Moving light](examples/reflection-change.scene), [three distances](examples/reflection-priority.scene) and [four fixed metals](examples/rough-metal.scene) |
+| Diffuse bounce | One sampled bounce on the general static field. Meshes receive indirect light but stay outside the static bounce query. | [Radiosity box](../scenes/showcase/radiosity.scene) |
+| Sun caustics | Progressive light sheets, including per-mesh vertex paths for glass. Finite resolution and bounded concentration limit detail. | [Caustics](../scenes/optics/caustics.scene) |
+| Projector caustics | Shared grid through moving objects. Bounded cases can retain paths. Rebuilding receiver flux still costs work. | [Gem Drop](../scenes/physics/gem-drop.scene) |
+| Analytic room | Five wall charts, a square panel and two spheres under a checked scene contract. | [Radiance field](../scenes/showcase/radiance-field.scene) |
 
-| Material | Bezier Patches | CSG Primitives | Floor Plane |
-|----------|----------------|----------------|-------------|
-| **Diffuse** | ✓ Sun, point, area lights + shadows | ✓ Sun, point, area lights + shadows | ✓ Sun, point, area lights + shadows |
-| **Metal** | ✓ Reflection, roughness, bump | ✓ Reflection, roughness | ✗ Not applicable |
-| **Glass** | ✓ Refraction, Fresnel, absorption | ✓ Refraction, Fresnel, absorption | ✗ Not applicable |
-| **Emissive** | ✓ Self-illumination | ✓ Self-illumination + area light source | ✗ Not implemented |
-| **Checker** | ✗ Not implemented | ✗ Not implemented | ✓ Two-color pattern with scale |
+## Interaction and motion
 
-## Lighting Features
+| Feature | Current behavior and limits | Example |
+| --- | --- | --- |
+| Camera | Orbit, pan, zoom, authored poses and Gaussian depth of field with physical pupil samples at silhouettes and on glass. Selective sampling can produce blur boundaries. | [Focus pull](examples/focus.scene) and [lens study](../scenes/optics/lens-study.scene) |
+| Animation | Scalar and XYZ tracks with linear or smooth easing. Counts and topology stay fixed. | [Tracks](../scenes/materials/tracks.scene) |
+| Physics | Bullet bodies, grab and release, impulses, timed actions and buffers. The world holds up to 48 bodies. | [Collision](../scenes/physics/collision.scene) |
+| Collision geometry | Explicit bounds or an opted-in floor. Decorative CSG alone cannot catch a falling body. | [Outdoor dispenser](../scenes/physics/gumballs-outdoors.scene) |
+| Pendulum | A constrained bob with damping and a visual chain. Individual chain links have no independent simulation. | [Tour](../scenes/physics/pendant-tour.scene) |
+| Editor | Source tabs, dependency and relationship trees, checks, preview, commands and live controls. A new preview resets the simulation. | [Controls](scene-controls.md) |
+| Capture | PNG capture from a visible Vulkan viewer. The CLI can wait for a frame count. Animated scenes use elapsed time, so captures can differ between machines. | [Run and capture](../README.md#run-and-capture) |
 
-| Feature | Description | Status |
-|---------|-------------|--------|
-| **Sun (Directional)** | Scene-defined directional light with color/intensity | ✓ Implemented |
-| **Sun Disc** | Visible sun with limb darkening | ✓ Implemented |
-| **Rayleigh Sky** | Physically-based sky gradient | ✓ Implemented |
-| **Horizon Glow** | Warm tones at low sun angles | ✓ Implemented |
-| **Sky Ambient** | Scene-defined ambient from sky `(sun (ambient X))` | ✓ Implemented |
-| **Sun Shadows** | Hard shadows from directional light | ✓ All geometry types |
-| **Area Lights** | Soft shadows from emissive surfaces | ✓ CSG emissives only |
-| **Point Lights** | Omnidirectional with inverse-square falloff | ✓ Implemented |
-| **Spot Lights** | Cone lights with inner/outer angle falloff | ✓ Implemented |
-| **Gobo Patterns** | Procedural spotlight masks (bars, grid, dots, radial, noise) | ✓ Implemented |
-| **Gaussian GI** | [Deferred GPU measurements with Gaussian reconstruction](light-field.md) | ✓ Implemented |
-| **Gaussian Caustics** | Ray-traced caustic splatting: sun → glass → Gaussian deposits | ✓ Spheres, boxes |
+## Diagnose an image
 
-### Historical Features (Removed)
+| Observation | First check |
+| --- | --- |
+| Visible patches at startup | Use F8 and F9 to distinguish missing coverage from an uneven bounce estimate. |
+| Moving sparks appear blurred | Check source extent, photon landing cell size and camera aperture separately. |
+| Speckles remain through glass | Compare with `(render (caustics off))`. See the [controlled dragon test](dragon.md). |
+| A modified Cornell scene behaves differently | Check the startup message for room projection versus world-space surfaces. |
+| A loaded light has no visible effect | Check its type, intensity, direction and whether the renderer evaluates that type. |
 
-Features that existed in earlier versions but were removed during the clean-slate refactor:
-
-| Feature | Description | Removal Reason |
-|---------|-------------|----------------|
-| **Day/Night Cycle** | Sun position-based twilight transitions | Simplified to always-day |
-| **Star Field** | Procedural stars at night | Removed with day/night |
-| **NEE Sphere Lights** | Hardcoded emissive sphere sampling | Replaced by area lights |
-| **Stochastic Diffuse GI** | Multi-bounce path tracing for diffuse | Replaced by Gaussian GI |
-
-## Shadow Coverage
-
-Who casts shadows on whom:
-
-| Caster ↓ / Receiver → | Bezier | CSG | Floor |
-|-----------------------|--------|-----|-------|
-| **Bezier Patches** | ✓ | ✓ | ✓ |
-| **CSG Primitives** | ✓ | ✓ | ✓ |
-| **Floor Plane** | — | — | — |
-
-## Material Features
-
-| Feature | Diffuse | Metal | Glass | Emissive | Checker |
-|---------|---------|-------|-------|----------|---------|
-| **Base Color** | ✓ Albedo | ✓ Tint | ✓ Tint + absorption | ✓ Light color | ✓ Two colors |
-| **Roughness** | — | ✓ GGX microfacet | — | — | — |
-| **Metallic/Bump** | — | ✓ Bump strength | — | — | — |
-| **IOR** | — | — | ✓ Refraction index | — | ✓ (as color2.b) |
-| **Emissive** | — | — | — | ✓ Intensity multiplier | ✓ (as scale) |
-| **Fresnel** | — | — | ✓ Schlick approx | — | — |
-| **Absorption** | — | — | ✓ Beer's law | — | — |
-
-## CSG Primitive Types
-
-| Primitive | Ray Intersection | Surface Sampling | Area Calculation |
-|-----------|------------------|------------------|------------------|
-| **Sphere** | ✓ Quadratic | ✓ Uniform spherical | ✓ 4πr² |
-| **Box** | ✓ Slab method | ✓ Area-weighted faces | ✓ 8(xy+yz+zx) |
-| **Cylinder** | ✓ Quadratic + caps | ✓ Caps + lateral | ✓ 2πr² + 2πrh |
-| **Cone** | ✓ Quadratic + cap | ✓ Base + lateral | ✓ πr² + πr√(r²+h²) |
-| **Torus** | ✓ Quartic solver | ✓ Rejection sampling | ✓ 4π²Rr |
-
-## CSG Operations
-
-| Operation | Description | Status |
-|-----------|-------------|--------|
-| **Union** | Combine two shapes | ✓ Interval merge |
-| **Intersect** | Keep overlap only | ✓ Interval intersect |
-| **Subtract** | Remove B from A | ✓ Interval complement |
-| **BVH Acceleration** | Spatial hierarchy for CSG roots | ✓ Implemented |
-
-## Rendering Features
-
-| Feature | Flag | Description |
-|---------|------|-------------|
-| **Reflection** | `FEATURE_REFLECTION` | Mirror/metal bounce rays |
-| **Refraction** | `FEATURE_REFRACTION` | Glass transmission |
-| **Fresnel** | `FEATURE_FRESNEL` | Angle-dependent reflection |
-| **Shadows** | `FEATURE_SHADOWS` | Shadow rays for diffuse |
-| **Absorption** | `FEATURE_ABSORPTION` | Beer's law colored glass |
-| **Roughness** | `FEATURE_ROUGHNESS` | GGX microfacet distribution |
-| **Bump Mapping** | `FEATURE_BUMP` | Procedural normal perturbation |
-| **Emission** | `FEATURE_EMISSION` | Self-illuminating materials |
-| **Area Lights** | `FEATURE_AREA_LIGHTS` | Direct sampling of emissives |
-| **Point Lights** | `FEATURE_POINT_LIGHTS` | Point light evaluation |
-| **Firefly Clamp** | `FEATURE_FIREFLY_CLAMP` | Adaptive luminance clamping for early frames |
-| **Accumulation** | `FEATURE_ACCUMULATION` | Progressive refinement |
-| **Jitter** | `FEATURE_JITTER` | Subpixel anti-aliasing |
-| **CSG** | `FEATURE_CSG` | Constructive solid geometry |
-| **Dispersion** | `FEATURE_DISPERSION` | Chromatic aberration (TODO) |
-
-## Emergent Optical Behaviors
-
-Effects that arise naturally from physically-based rendering without explicit implementation:
-
-| Effect | Description | Cause |
-|--------|-------------|-------|
-| **Retroreflection** | Glass spheres reflect light back toward source | Refraction + internal reflection geometry |
-| **Caustic focusing** | Bright spots under glass objects | Photon concentration from refraction |
-| **Color bleeding** | Colored surfaces tint nearby objects | Gaussian GI propagation |
-| **Fresnel halos** | Bright edges on glass at grazing angles | Schlick approximation + total internal reflection |
-
-## Known Limitations
-
-| Limitation | Description | Possible Fix |
-|------------|-------------|--------------|
-| Bezier emissives not area lights | Patch groups can't be sampled as lights | Add parametric surface sampling |
-| Floor can't be emissive | Infinite plane has infinite area | Limit to visible region |
-| No texture mapping | Only procedural patterns (checker) | Add UV coordinates + texture sampling |
-| Caustics limited to spheres/boxes | Only sphere and box glass primitives trace caustic photons | Add cylinder, cone, torus tracing |
-| Hard shadows from sun | No soft shadow penumbra | Sample sun disc for soft shadows |
-| No motion blur | Static scenes only | Add temporal sampling |
-| No depth of field | Pinhole camera | Add aperture sampling |
-
-## Performance vs Quality Tradeoffs
-
-### Runtime Quality Presets (1/2/3 keys)
-
-| Preset | Bounces | Use Case |
-|--------|---------|----------|
-| Draft (1) | 3 | Fast preview, basic reflections |
-| Preview (2) | 5 | Good glass rendering |
-| Final (3) | 8 | Deep reflections/refractions |
-
-Diffuse GI uses a shared GPU field at all quality levels. F8 shows the sample status.
-
-### Compile-time Feature Flags
-
-| Flag | Off (Fast) | On (Quality) |
-|------|------------|--------------|
-| `FEATURE_AREA_LIGHTS` | No soft shadows from emissives | Soft shadows, more rays per pixel |
-| `FEATURE_ROUGHNESS` | Perfect mirrors only | GGX microfacet (more expensive) |
-| `FEATURE_SHADOWS` | No shadow rays | Shadow testing on diffuse hits |
-
-## Future Considerations
-
-- **Multiple Importance Sampling (MIS)** - Balance BRDF vs light sampling
-- **Next Event Estimation** - Explicit light sampling at each bounce
-- **Denoising** - AI or filter-based noise reduction (see ADR-010)
-- **Volumetrics** - Fog, smoke, subsurface scattering
-- **Instancing** - Multiple copies of same geometry
-- **Transforms** - Rotation/scale for CSG primitives
-- **Quality Presets** - Runtime toggleable performance/quality modes
+See [what converges in Ray](light-field.md) for the actual budgets and
+[scene format](scene-format.md) for settings.

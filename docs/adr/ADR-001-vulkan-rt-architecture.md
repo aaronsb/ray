@@ -1,5 +1,8 @@
 # ADR-001: Vulkan Ray Tracing Architecture for AMD RDNA3
 
+> Historical record. See the [decision index](README.md) for context and
+> the [current architecture](../architecture.md) for the implementation.
+
 Status: Accepted
 Date: 2025-12-21
 Updated: 2025-12-21

@@ -1,20 +1,13 @@
 // Material utilities
 // Requires: random.glsl (rand()), PI constant
 
-// Fresnel reflectance (Schlick approximation)
-float fresnel(float cosTheta, float ior) {
-    float r0 = (1.0 - ior) / (1.0 + ior);
-    r0 = r0 * r0;
-    return r0 + (1.0 - r0) * pow(1.0 - cosTheta, 5.0);
-}
+#include "glass.glsl"
 
 // GGX microfacet importance sampling for rough reflections
 // Returns half-vector sampled from GGX distribution
-vec3 sampleGGX(vec3 N, float roughness) {
+vec3 sampleGGX(vec3 N, float roughness, float r1, float r2) {
     float a = roughness * roughness;
 
-    float r1 = rand();
-    float r2 = rand();
 
     float phi = 2.0 * PI * r1;
     float cosTheta = sqrt((1.0 - r2) / (1.0 + (a*a - 1.0) * r2));

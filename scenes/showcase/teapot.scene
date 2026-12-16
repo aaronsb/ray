@@ -18,10 +18,6 @@
 (sun (azimuth $azimuth) (elevation $elevation) (intensity 1.2) (color 1.0 0.98 0.94) (ambient 0.04))
 (floor (y 0) checker)
 
-; Render directives; see dragon.scene for one example per key
-(render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
-        (caustic-decay 0.7) (mesh-caustics on))
-
 ; The patch data is Z-up and sits on z = 0, so rotate -90 about X to stand it
 ; on the floor. Scale 0.6 makes it about 2 units tall.
 (instance teapot (at 0 0 0)     (scale 0.6) (rotate -90 0 0)   glass)

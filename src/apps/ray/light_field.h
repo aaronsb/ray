@@ -11,7 +11,23 @@ struct LightField {
     static constexpr size_t queue = (8 + 4 * budget) * 4;
     static constexpr size_t capacity = 65536;
     static constexpr size_t record = 32;
-    static constexpr size_t surfaceBytes = queue + capacity * (record + 2 * 32);
+    static constexpr size_t glossOffset = queue + capacity * (record + 2 * 32);
+    static constexpr size_t glossBudget = 2048;
+    static constexpr size_t glossCapacity = 131072;
+    static constexpr size_t glossTiers = 3;
+    static constexpr size_t glossCounters = (1 + glossTiers) * 4;
+    static constexpr size_t glossSlots = glossTiers * glossBudget;
+    // Align the first Gloss record to a std430 vec3 boundary after the counters.
+    static constexpr size_t glossData = glossOffset + glossCounters + (glossSlots + glossCapacity) * 4;
+    static_assert(glossData % 16 == 0);
+    static constexpr size_t pathOffset = glossData + (glossCapacity + glossSlots) * 64;
+    static constexpr size_t surfaceBytes = pathOffset + glossCapacity * 64;
+    // Last-frame changes and per-collector paths share this 8 x 8 x 8 grid.
+    struct Changes {
+        float origin[4]{}, scale[4]{};
+        uint32_t words[16]{};
+    } changes;
+    static_assert(sizeof(Changes) == 96);
     static constexpr size_t stats = 1024 * 8 * 4;
     static constexpr size_t direct = 5 * 256 * 256 * 4;
     static constexpr size_t layer = 5 * 512 * 512 * 4;
@@ -23,7 +39,7 @@ struct LightField {
     bool room = false;
     bool clear = true, relight = false;
     bool coverage = false, bounce = false, flux = false, shifted = false, polished = false;
-    uint32_t frame = 0, glassFrame = 0;
+    uint32_t frame = 0, glassFrame = 0, pose = 0;
 
     size_t bytes() const { return room ? roomBytes : surfaceBytes; }
     uint32_t flags(bool statsEnabled) const {
@@ -45,7 +61,7 @@ struct LightField {
             return false;
         constexpr float chart[8][6] = {{0, -.05f, 0, 2.5f, .05f, 2.5f},     {0, 5.05f, 0, 2.5f, .05f, 2.5f},
                                        {0, 2.5f, -2.55f, 2.5f, 2.5f, .05f}, {-2.55f, 2.5f, 0, .05f, 2.5f, 2.5f},
-                                       {2.55f, 2.5f, 0, .05f, 2.5f, 2.5f},  {0, 4.99f, 0, .65f, .01f, .52f},
+                                       {2.55f, 2.5f, 0, .05f, 2.5f, 2.5f},  {0, 4.99f, 0, .65f, .01f, .65f},
                                        {-1, .8f, .5f, .8f, 0, 0},           {1, .8f, -.5f, .8f, 0, 0}};
         for (unsigned i = 0; i < 8; ++i) {
             const auto& node = csg.nodes()[i];

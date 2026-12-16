@@ -13,8 +13,8 @@ btVector3 vec(const Scene::Vec& v) {
     return {float(v[0]), float(v[1]), float(v[2])};
 }
 const std::vector<std::string> shapes = {"sphere",      "round-brilliant", "emerald",        "rod",
-                                         "cone",        "princess",        "hexagonal-rose", "octahedron",
-                                         "icosahedron", "teapot",          "dragon"};
+                                         "cone",        "princess",        "hexagonal-rose", "teapot",
+                                         "icosahedron", "octahedron",      "dragon"};
 
 Mesh model(const std::string& name) {
     Mesh mesh;
@@ -32,9 +32,12 @@ Mesh model(const std::string& name) {
     float radius = 0;
     for (auto& v : mesh.vertices) {
         auto& p = v.position;
-        p.x -= (lo.x + hi.x) / 2;
-        p.y -= (lo.y + hi.y) / 2;
-        p.z -= (lo.z + hi.z) / 2;
+        // Newell's pot has its lid on +Z. Center on the lid axis, since
+        // the handle and spout extend different distances from it.
+        if (name == "teapot")
+            p = {p.x, p.z - (lo.z + hi.z) * .5f, -p.y};
+        else
+            p = p - (lo + hi) * .5f;
         radius = std::max(radius, std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z));
     }
     for (auto& v : mesh.vertices) {
@@ -148,13 +151,12 @@ Mesh cut(const std::string& name) {
         }
     return m;
 }
-// An interlocked set of elliptical links along the pendant's local -Z axis.
-// The links share the bob's transform and a single static mesh BVH.
-Mesh makeChain(float length) {
+// Links extend along local -Z, stopping where the chain meets the pendant.
+Mesh makeChain(float length, float attachment) {
     Mesh mesh;
     constexpr int around = 16, tube = 6;
-    const int links = std::max(2, int((length - .27f) / .081f));
-    const float pitch = (length - .27f) / links;
+    const int links = std::max(2, int((length - attachment) / .081f));
+    const float pitch = (length - attachment) / links;
     for (int k = 0; k < links; ++k) {
         const float angle = (k % 2 ? -.25f : .25f) * SIMD_PI;
         const btVector3 u(cosf(angle), sinf(angle), 0), v(0, 0, -1), w = u.cross(v);
@@ -187,10 +189,11 @@ struct PhysicsWorld::Impl {
     btSequentialImpulseConstraintSolver solver;
     btDiscreteDynamicsWorld world{&dispatcher, &broadphase, &solver, &config};
     std::map<std::string, Mesh> meshes;
-    std::map<std::string, std::unique_ptr<btCollisionShape>> colliders;
+    std::map<std::pair<std::string, double>, std::unique_ptr<btCollisionShape>> colliders;
     std::vector<std::unique_ptr<btRigidBody>> walls;
     struct Item {
         std::string shape, material;
+        float scale;
         std::unique_ptr<btRigidBody> body;
     };
     std::vector<Item> items;
@@ -238,7 +241,7 @@ struct PhysicsWorld::Impl {
                     continue;
                 btVector3 n(0, 0, 0);
                 n[i] = sign;
-                auto& plane = colliders[std::to_string(i * 3 + sign)];
+                auto& plane = colliders[{std::to_string(i * 3 + sign), 1}];
                 const auto distance = sign > 0 ? scene.lower(i) : -scene.upper(i);
                 plane = std::make_unique<btStaticPlaneShape>(n, btScalar(distance));
                 auto wall = std::make_unique<btRigidBody>(0, nullptr, plane.get());
@@ -249,10 +252,16 @@ struct PhysicsWorld::Impl {
             }
         for (auto& [id, b] : scene.bodies)
             for (const auto& name : b.shape == "mixed" ? shapes : std::vector<std::string>{b.shape}) {
-                if (meshes.count(name))
-                    continue;
-                auto& m = meshes[name] = (name == "teapot" || name == "dragon") ? model(name) : cut(name);
-                auto& c = colliders[name];
+                // Share the render mesh across sizes. Each collider has one immutable scale.
+                auto& c = colliders[{name, b.scale}];
+                if (c) continue;
+                auto [it, inserted] = meshes.try_emplace(name);
+                if (inserted) {
+                    it->second = (name == "teapot" || name == "dragon") ? model(name) : cut(name);
+                    if (auto opt = scene.smoothing.find(name); opt != scene.smoothing.end())
+                        it->second.smooth(opt->second);
+                }
+                const auto& m = it->second;
                 if (name == "sphere")
                     c = std::make_unique<btSphereShape>(.33);
                 else if (name == "rod")
@@ -268,9 +277,9 @@ struct PhysicsWorld::Impl {
                     hull->recalcLocalAabb();
                     c = std::move(hull);
                 }
+                const btScalar scale = btScalar(b.scale);
+                c->setLocalScaling(btVector3(scale, scale, scale));
             }
-        if (scene.pendulum)
-            meshes["chain"] = makeChain(scene.pendulum->length);
         restart();
     }
     ~Impl() {
@@ -301,16 +310,32 @@ struct PhysicsWorld::Impl {
         mount.at[1] -= spec.length;
         if (!spawn(spec.body, mount))
             return;
-        auto& body = *items.front().body;
+        // Gem cuts face the camera along their table normal. The models
+        // hang upright from the dragon's back or the knob of the teapot.
+        const auto& bob = items.front();
+        const bool dragon = bob.shape == "dragon";
+        const bool pot = bob.shape == "teapot";
+        if (!meshes.count("chain")) {
+            float attachment = (dragon ? .06f : .27f) * bob.scale;
+            if (pot) {
+                parametric::Vec3 lo, hi;
+                meshes.at(bob.shape).computeBounds(lo, hi);
+                attachment = hi.y * bob.scale;
+            }
+            meshes["chain"] = makeChain(spec.length, std::min(attachment, float(spec.length) - .16f));
+        }
+        auto& body = *bob.body;
         auto t = body.getWorldTransform();
-        t.setRotation(btQuaternion(btVector3(1, 0, 0), SIMD_HALF_PI));
+        if (dragon) t.setRotation(btQuaternion(btVector3(0, 1, 0), SIMD_PI));
+        else if (!pot) t.setRotation(btQuaternion(btVector3(1, 0, 0), SIMD_HALF_PI));
         body.setCenterOfMassTransform(t);
         world.updateSingleAabb(&body);
         body.setDamping(spec.damping, spec.angularDamping);
         // Facets redirect light even when the bob moves a fraction of a
         // pixel. Keep that motion alive, but let a resting pendant sleep.
         body.setSleepingThresholds(.0005f / scene.metersPerUnit, .001f);
-        suspension = std::make_unique<btPoint2PointConstraint>(body, btVector3(0, 0, -spec.length));
+        const auto pivot = t.getBasis().transpose() * btVector3(0, spec.length, 0);
+        suspension = std::make_unique<btPoint2PointConstraint>(body, pivot);
         suspension->setPivotB(vec(spec.anchor));
         world.addConstraint(suspension.get());
         // A separate stream keeps launch variation independent of material draws.
@@ -367,11 +392,11 @@ struct PhysicsWorld::Impl {
     bool spawn(const std::string& id, const Scene::Emitter& e) {
         if (!scene.bodies.count(id) || full(id))
             return false;
+        auto& b = scene.bodies.at(id);
         auto p = vec(e.at);
         for (auto& i : items)
-            if (i.body->getWorldTransform().getOrigin().distance(p) < .82)
+            if (i.body->getWorldTransform().getOrigin().distance(p) < .41 * (i.scale + b.scale))
                 return false;
-        auto& b = scene.bodies.at(id);
         auto name = b.shape == "mixed" ? shapes[items.size() % shapes.size()] : b.shape;
         auto material = b.material;
         const auto palette = scene.palettes.find(material);
@@ -391,7 +416,7 @@ struct PhysicsWorld::Impl {
                 material = metallic ? std::array{"steel", "gold", "copper"}[metal++ % 3] : "glass";
             }
         }
-        auto c = colliders.at(name).get();
+        auto c = colliders.at({name, b.scale}).get();
         btVector3 inertia(0, 0, 0);
         if (!e.fixed)
             c->calculateLocalInertia(1, inertia);
@@ -401,8 +426,8 @@ struct PhysicsWorld::Impl {
             body->setLinearVelocity(vec(e.velocity));
             body->setAngularVelocity(vec(e.spin));
             body->setDamping(.22, .48);
-            body->setCcdMotionThreshold(.1);
-            body->setCcdSweptSphereRadius(.1);
+            body->setCcdMotionThreshold(.1 * b.scale);
+            body->setCcdSweptSphereRadius(.1 * b.scale);
         }
         body->setUserIndex(int(items.size()));
         body->setFriction(b.friction);
@@ -410,7 +435,7 @@ struct PhysicsWorld::Impl {
         world.addRigidBody(body.get(), bodyGroup, -1);
         if (!b.buffer.empty())
             buffers[b.buffer].push_back(items.size());
-        items.push_back({name, material, std::move(body)});
+        items.push_back({name, material, float(b.scale), std::move(body)});
         for (const auto& h : scene.hooks)
             if (h.event == "delay" && h.body == id)
                 timers.emplace(tick + ticks(h.seconds), Timer{&h, items.size() - 1});
@@ -541,7 +566,7 @@ bool PhysicsWorld::move(size_t i, float x, float y, float z) {
         if (radial.length2() < 1e-8f)
             return false;
         radial.normalize();
-        const auto current = t.getBasis() * btVector3(0, 0, 1);
+        const auto current = t.getBasis() * -impl->suspension->getPivotInA().normalized();
         t.setRotation(shortestArcQuat(current, radial) * t.getRotation());
         center = anchor + radial * scene().pendulum->length;
     }
@@ -588,6 +613,7 @@ std::vector<PhysicsWorld::Instance> PhysicsWorld::instances() const {
         auto p = t.getOrigin();
         auto q = t.getRotation();
         parametric::Transform x;
+        x.scale = i.scale;
         x.px = p.x();
         x.py = p.y();
         x.pz = p.z();
@@ -602,7 +628,7 @@ std::optional<PhysicsWorld::Instance> PhysicsWorld::chain() const {
         return {};
     const auto& t = impl->items.front().body->getWorldTransform();
     auto p = t.getOrigin();
-    auto q = t.getRotation();
+    auto q = t.getRotation() * shortestArcQuat(btVector3(0, 0, -1), impl->suspension->getPivotInA().normalized());
     parametric::Transform x;
     x.px = p.x();
     x.py = p.y();

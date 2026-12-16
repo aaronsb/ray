@@ -1,0 +1,245 @@
+# Physics and moving scenes
+
+![Dropped stones inside the red and green case](media/gem-drop.png)
+
+Open [Gem Drop](../scenes/physics/gem-drop.scene) and press **Space**.
+Pick a stone, pause, position it and resume. The appearance comes from the
+[material](materials.md). Bullet handles the motion. The [photon pass](light-field.md#where-the-sparks-come-from)
+updates projected light when the stones move.
+
+## Start a simulation
+
+```lisp
+(physics on (gravity 0 -9.81 0))
+(bounds (box (min -2 -2 -2) (max 2 2 2)))
+(material ruby (type glass) (rgb 0.95 0.25 0.28) (ior 1.7))
+(body stone (shape emerald) (material ruby))
+(emitter chute (bodies stone) (at 0 1.5 0) (count 4) (interval 0.5))
+(action drop (emit chute))
+(control "Drop stones" (call drop))
+(on start (call drop))
+(on (key space) (call drop))
+```
+
+The emitter schedules four instances. A body declaration alone defines a
+recipe. Add a visible floor or case separately. Use `(physics off)` in
+static scenes to catch accidental simulation forms. Physics-only forms can
+also activate the simulation implicitly.
+
+## Physical scale
+
+`(physics on (meters-per-unit 0.025))` makes each scene unit 2.5 cm.
+The default is one meter per unit. Gravity is in m/s². Positions, lengths
+and linear velocities use scene units and seconds. Bullet converts gravity
+to scene units and takes smaller integration steps at small scales. Timers
+still advance at 120 ticks per second. Physics settings can be split across
+includes as long as each property is declared once.
+
+| Scene | Meters per unit | Physical dimensions |
+| --- | ---: | --- |
+| Gem Drop | 0.025 | 10 cm case, stones up to about 2 cm |
+| Gumballs, indoors and outdoors | 0.04 | 2.64 cm balls, 14.2 cm from spawn center to floor |
+| Collision and Pattern Lab | 0.1 | 40 cm case |
+| Pendant and Pendant Tour | 0.3 | 1.8 m exhibit, 64.5 cm suspension |
+
+The tabletop examples share [case-scale.inc](../scenes/lib/case-scale.inc).
+Outdoors the width sets the scale of the drop zone and adds no walls.
+Launch velocities, spins and toss impulses scale with the inverse square
+root of size to preserve their paths relative to the case.
+
+In [Gem Drop](../scenes/physics/gem-drop.scene), change **case-width-cm**
+in Developer controls and apply to restart. The default 10 cm case gives
+roughly 2 cm stones. Set it to 400 to reproduce the original scale.
+The camera framing and the interval between drops stay the same.
+
+[Dragon Drop](../scenes/physics/dragon-drop.scene) uses the same
+[case and projector](../scenes/lib/gem-case.inc) with a single amber dragon.
+Press **Space** to clear the case and release it again. The body’s
+`(scale 4.5)` multiplies both the displayed dimensions and the Bullet
+collision shape. The scale defaults to 1 and accepts 0.1 through 10.
+Bodies of different sizes share one render mesh. The dragon collides
+using its convex hull, so gaps between its legs are solid to Bullet.
+
+## Manipulating bodies
+
+**Developer controls → Physics target** lists the bodies in creation order.
+Select one there or left-click its collision shape. The selected body has
+a cyan rim. Drag to pull it through the scene at a constant camera depth.
+While paused, dragging moves the body directly. Releasing the mouse releases
+the grab. **Set position** uses world coordinates within the scene boundaries. **Apply impulse**
+adds momentum along the given world axes to a dynamic body. A fixed body
+can be repositioned but ignores impulses. Clear and Restart release any grab.
+
+Middle-drag or left-drag empty space to orbit. Shift+middle-drag pans across
+the screen. Right-drag moves along the XZ plane. Ctrl+right-drag moves along
+Y. Scroll to zoom. See [pattern-lab.scene](../scenes/materials/pattern-lab.scene).
+
+
+The [indoor case](../scenes/lib/physics.inc) includes
+[gravity and body recipes](../scenes/lib/world.inc).
+See [collision.scene](../scenes/physics/collision.scene) for two
+independent emitters triggered by a timer. Bullet simulates the bodies and
+Vulkan renders every scene. Physics scenes support static CSG scenery,
+materials, background, fill lights, sun and an optional floor.
+The teapot and dragon use convex hulls for collision. In physics scenes,
+use body recipes for meshes. The loader rejects static OBJ, patch and
+instance declarations alongside the simulation.
+
+There are no implicit walls or ground. CSG shapes are visual only.
+Use `(bounds (box (min -2 -2 -2) (max 2 2 2)))` to add six invisible
+collision planes, as in the indoor physics include. Use
+`(floor (y -2) terrace (collision on))` for a visible infinite colliding
+floor, as in [gumballs-outdoors.scene](../scenes/physics/gumballs-outdoors.scene).
+Floor collision defaults to off. Set position and dragging account for the
+size and orientation of the collision shape.
+
+In both dispensers, choose **shape → teapot** to pour only teapots.
+The opening mixed batch also includes one as its eighth object. Ray turns
+the original Z-up patch model upright for physics. Both dispensers and both
+pendants use the [same dragon smoothing](../scenes/lib/dragon.inc).
+
+## Recipes, palettes and events
+
+- `(physics (gravity 0 -9.81 0) (dispersion 0.008) (bands 3))`
+  sets world gravity, spectral spread and 3 or 13 photon bands.
+  Declare IOR on each glass material, for example `(material lens-glass (type glass) (ior 1.52))`.
+  Optional properties include `(metal-percent 75)` for mixed materials and `(caustics on)`.
+- `(projector (x -0.65) (pattern solid))` accepts solid, grid or stripes.
+  `(view close)` selects the close camera. The default is wide.
+- `(body lens (shape sphere) (material glass) (friction 0.72) (restitution 0.27))`
+  defines a reusable body. Supported shapes are sphere, rod, cone, round-brilliant,
+  emerald, princess, step-cut, prism, hexagonal-rose, icosahedron, octahedron, teapot, dragon
+  and mixed. Use a named scene material or the built-ins glass, steel, gold, copper and mixed.
+- `(palette stones (family crystals))` draws uniformly from all named
+  scene materials in that family, including generated variants, in declaration
+  order. `(palette gems (pick diamond ruby fire-opal))` draws from an explicit
+  list across families. Both use the scene seed and ignore `metal-percent`.
+  Empty pools and mixing selection methods in one palette are errors.
+  In either dispenser choose **material → gems** and **Apply and restart scene**.
+- `(palette lottery (glass glass amber) (metal steel gold))` creates a named
+  pool for `(material lottery)` on a body. Both groups require at least one
+  material. Each successful drop advances the same metal percentage counter
+  as `mixed` and picks a random finish within the chosen group. The finish
+  stays on the body as it moves. Restart replays the sequence from the last
+  `(seed n)` in the scene. Clear resets the percentage counter and continues
+  the random sequence. See [dispenser.inc](../scenes/lib/dispenser.inc).
+- `(emitter name (bodies a b))` cycles through named recipes. Optional properties
+  are `(at x y z)`, `(velocity x y z)`, `(spin x y z)` in radians per second,
+  `(start seconds)`, `(interval seconds)`, `(count n)` and `(fixed on)`.
+  The default emits once. A fixed emitter places a single immovable object.
+  The spawn point must lie inside any declared bounds. A blocked emitter waits for clearance.
+  All emitters share the 48-object limit.
+- Actions run commands in order. `(emit name)` schedules a new emitter,
+  `(call name)` runs another action, and `(clear)` empties the box and cancels
+  timers and queued drops. Cyclic calls are rejected. Use `start` or
+  `(key space)` for startup and keyboard events. Keys can also be lowercase
+  letters or digits. Click the viewer to return focus from a form control.
+
+## Instance buffers and clocks
+
+A buffer groups live instances by body recipe. Several body recipes can
+share a buffer. The limit applies across direct spawns, batches and repeating
+emitters. Choose an integer capacity from 1 through 48. The world still holds
+at most 48 bodies in total. An emitter stops when its next recipe's buffer
+fills. Clear empties all buffers. In both gumballs scenes, change
+`max-instances` and use **Bounce all** to try a group impulse.
+
+```lisp
+(physics on)
+(buffer drops (capacity 12))
+(body ball (shape sphere) (material glass) (buffer drops))
+(emitter chute (bodies ball) (count 6) (interval 0.6))
+(on (time 0.5) (emit chute))
+(on (delay ball 1.2) (impulse 0 3 0))
+(on (tick 600) (for-each drops (impulse 0 5 0)))
+```
+
+- `time` fires once at a timestamp in seconds since startup or Restart.
+  `after` remains an alias.
+- `delay` starts a separate timer for each successful spawn of the named
+  body recipe. Here each ball gets its own upward impulse 1.2 seconds
+  after leaving the chute. A blocked drop starts no timer.
+- `tick` repeats every positive integer number of simulation steps.
+  At 120 Hz, 600 steps is five seconds. The first event fires after 600
+  steps. Here it visits the current members of `drops` in creation order.
+
+Seconds are rounded up to the next simulation step. Pause freezes the
+clock. Clear cancels pending events, including repeating ticks. Restart
+resets the clock and schedules scene events again. The supported per-body
+operation for `for-each` and direct `delay` effects is `impulse`. Fixed bodies
+ignore impulses. All three triggers can also run ordinary action commands.
+
+## Swinging pendant
+
+[pendant.scene](../scenes/physics/pendant.scene) uses a diamond with IOR 2.417.
+Left-drag the diamond and let go to add energy. Pause first to position the
+diamond along its arc. Restart replays the seeded launch. The default view
+starts with a gentle sway. The [tour](../scenes/physics/pendant-tour.scene)
+keeps the wide swing. Both use the [same exhibit](../scenes/lib/pendant.inc).
+In either scene press **Ctrl+D**, choose **dragon** under **cut**, then
+select **Apply and restart scene**. The dragon hangs upright from its back
+at twice the standard body size. It uses amber glass with IOR 1.46. The
+faceted cuts keep their diamond material and the three colored gems stay in place.
+Choose **teapot** for a double-size silver pot suspended by its lid.
+[See the silver pendant](media/silver.png) or [the dragon comparison](dragon.md#a-dragon-on-the-chain) for the effect on glints.
+Both swings start with a pinhole camera. Increase **aperture** to enable
+depth of field and physical pupil sampling on mesh silhouettes and glass.
+F8 shows field coverage and F9 isolates [indirect light](light-field.md).
+
+```lisp
+(physics on (dispersion 0.05) (bands 13))
+(view close)
+(render (focal-length 37) (focus-distance 6.28) (aperture 0))
+(material filament (type emissive) (rgb 1 1 1) (emissive 250000))
+(shape (cylinder (at 1.22 -1.304 2.79) (r 0.004) (h 0.048)) filament)
+(projector (source filament) (pitch 109) (aperture 0.037 0.405))
+(material crown (type glass) (ior 1.415))
+(body splitter (shape prism) (material crown))
+(emitter mount (bodies splitter) (at 1.22 -0.74 1.69) (yaw 13) (fixed on))
+(on start (emit mount))
+(material diamond (type glass) (ior 2.417))
+(material link (type metal) (rgb 1 0.72 0.32))
+(body jewel (shape step-cut) (material diamond))
+(pendulum (body jewel) (anchor 0 2.35 0) (chain link)
+          (length 2.15) (speed 2.85) (heading 57) (twist 1.1) (variation 0.15) (damping 0.035))
+```
+
+A scene can declare one pendulum. The chain links form one rigid visual
+mesh. A Bullet joint holds the diamond at a fixed distance from the anchor.
+The horizontal axes have slightly different restoring forces. The seed
+varies launch velocity and lateral stiffness. Set variation to zero for
+a fixed launch. The step cut has a flat table, clipped corners and
+multiple rows of planar facets above and below the girdle.
+Heading sets the launch direction in degrees from +X toward +Z. Twist
+sets initial angular velocity about the chain in radians per second.
+Damping sets the linear and angular coefficients together in the range 0–1.
+The exhibit uses 0.035. Raise it to settle faster, or set launch and twist
+to zero and gently drag the bob to start it yourself. Omitting damping keeps
+the original linear and angular defaults of 0.008 and 0.015.
+
+The [gallery](../scenes/lib/gallery.inc) has open sides. The case retains
+its plaster backdrop and side walls to catch the dispersed light.
+Set camera to wide, focal-length to 18 and aperture to 0 to inspect
+the plinth and room. The gallery-light control adjusts the ceiling panels
+and room lighting independently of the display lights.
+
+## Projector and prism
+
+The projector sends white light through a triangular glass prism.
+`source` names the emissive material on a single sphere or upright cylinder.
+Both are visible in reflections. The sphere uses four projected disk samples.
+The cylinder uses three side samples and one cap sample. Its position is the
+base, with the beam centered half a length above it. The pendant exposes
+lamp-radius and filament-length and holds broadside intensity constant.
+Beam-height controls vertical spread. Cell-size sets photon deposit spacing.
+Omit `at`, `x` and `intensity` on a projector with a named source.
+The renderer refracts 13 bands through the same mesh and
+[interpolates their landing positions](light-field.md#how-the-prism-splits-white-light).
+Set dispersion to zero to see a single white band and disable the
+[approximate color fringe](light-field.md#a-glint-and-a-colored-edge) on the gem. Change prism-yaw to steer the
+spectrum. The prism-x and prism-z controls move the emitter and prism
+together. Beam-x offsets the lamp relative to the prism. Beam-pitch
+changes its vertical aim. Projector pitch in
+degrees turns the beam from downward toward −Z. Aperture specifies
+half-width and half-height at unit distance. Emitter yaw sets the
+initial Y rotation of each body in degrees.

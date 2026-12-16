@@ -1,5 +1,8 @@
 # ADR-002: Path Tracer Optimizations - Discovery Log
 
+> Historical record. See the [decision index](README.md) for context and
+> the [current architecture](../architecture.md) for the implementation.
+
 Status: Active
 Date: 2025-12-21
 Purpose: Document and explore path tracing optimizations incrementally

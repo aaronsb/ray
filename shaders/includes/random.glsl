@@ -15,20 +15,8 @@ float rand() {
 }
 
 // Initialize RNG from pixel coordinates
-// Note: excluding frame index for stable roughness (use temporal accumulation for convergence)
 void initRNG(ivec2 pixel) {
     rngState = pcgHash(uint(pixel.x) + uint(pixel.y) * 10000u);
-}
-
-// Optional: include frame for temporal variation (noisy but converging)
-void initRNGTemporal(ivec2 pixel, uint frame) {
-    rngState = pcgHash(uint(pixel.x) + uint(pixel.y) * 10000u + frame * 100000000u);
-}
-
-// Include camera position to vary seed when camera moves (avoids repeating patterns)
-void initRNGWithCamera(ivec2 pixel, uint frame, vec3 camPos) {
-    uint camHash = pcgHash(floatBitsToUint(camPos.x) ^ floatBitsToUint(camPos.y) ^ floatBitsToUint(camPos.z));
-    rngState = pcgHash(uint(pixel.x) + uint(pixel.y) * 10000u + frame * 100000000u + camHash);
 }
 
 // Cosine-weighted hemisphere sampling for diffuse bounces

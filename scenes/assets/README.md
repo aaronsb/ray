@@ -1,14 +1,27 @@
-# Scene Assets
+# Scene assets
 
-- `xyzrgb_dragon.obj` — XYZ RGB Dragon, scanned by XYZ RGB Inc., distributed
-  by the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/).
-  Fetched from the decimated OBJ in
-  [alecjacobson/common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models)
-  (~250k triangles). Free for research and non-commercial use with attribution.
+These files supply geometry for the example scenes. Open a scene that
+instances the geometry to see it lit and framed.
 
-## teapot-patches.scene
+## XYZ RGB Dragon
 
-The Utah teapot as 32 bicubic Bezier patches (Martin Newell, 1975), 306 control
-points. A patch-data library: `(include "assets/teapot-patches.scene")` defines the
-`teapot` patch group and nothing else. `scenes/showcase/teapot.scene` is a complete scene
-built on it.
+[xyzrgb_dragon.obj](xyzrgb_dragon.obj) is the XYZ RGB Dragon scanned by
+XYZ RGB Inc. and distributed through the
+[Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/).
+The bundled copy comes from the decimated OBJ in
+[alecjacobson/common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models).
+The asset is available for research and non-commercial use with attribution.
+
+Ray loads 124,943 vertices and 249,882 triangles. The
+[standard scene](../showcase/dragon.scene) draws two instances.
+The [studio example](../../docs/examples/amber-dragon.scene) uses one.
+The [dragon study](../../docs/dragon.md) compares their appearance and
+identifies the separate Stanford Dragon scan in the QuasiRay reference.
+
+## Utah teapot
+
+[teapot-patches.scene](teapot-patches.scene) contains Martin Newell’s Utah
+teapot (1975) as 32 bicubic Bézier patches with 306 control points.
+It declares the `teapot` group. The [teapot scene](../showcase/teapot.scene)
+rotates the Z-up source to stand on a Y-up floor, then instances the
+tessellated mesh in three materials.

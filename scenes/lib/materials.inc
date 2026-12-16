@@ -12,7 +12,7 @@
 (material lagoon (base crystal) (rgb 0.25 0.87 0.84))
 (material amber (base crystal) (rgb 0.99 0.63 0.18) (ior 1.55))
 (material grid (type checker) (rgb 0.92 0.92 0.88) (color2 0.035 0.06 0.12) (scale 3))
-(material granite (family minerals) (type noise) (rgb 0.035 0.045 0.06) (color2 0.88 0.81 0.71) (scale 11))
+(material granite (family minerals) (type granite) (rgb 0.012 0.015 0.022) (color2 0.92 0.77 0.64) (scale 17))
 (material carrara (family minerals) (type marble) (rgb 0.96 0.94 0.87) (color2 0.08 0.13 0.18) (scale 1.4))
 (material walnut (family vegetation) (type marble) (rgb 0.33 0.14 0.055) (color2 0.08 0.025 0.009) (scale 4))
 (material oak (base walnut) (rgb 0.78 0.49 0.22) (color2 0.43 0.21 0.085))

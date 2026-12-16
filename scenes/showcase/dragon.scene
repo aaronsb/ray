@@ -14,40 +14,13 @@
 (var elevation 60 0 90)
 (sun (azimuth $azimuth) (elevation $elevation) (intensity 1.2) (color 1.0 0.98 0.94) (ambient 0.05))
 
-;; Render directives: the trade between accuracy and stability.
-;; These settings use the renderer defaults. objects.inc selects Stable.
-;; Select Quality to enable temporal refinement.
-(render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
-        (caustic-decay 0.7) (mesh-caustics on))
-
-;; --- Examples, one per directive. Uncomment to try. ---------------------
-
-;; temporal: reproject last frame's image while the camera or an object moves.
-;; Off means any motion resets the accumulator and the frame goes noisy.
-;(render (temporal off))
-
-;; history-cap: frames of history a pixel keeps during motion. Higher is
-;; smoother with more lag behind moving reflections and caustics.
-;(render (history-cap 16))
-
-;; caustics: the caustic passes as a whole. Off leaves shadows and refraction
-;; in the eye pass untouched and skips every light-side pass.
-;(render (caustics off))
-
-;; caustic-grid: light-grid resolution per pass. adaptive sizes it to frame
-;; time; a fixed value trades frame time for a stable, finer sheet.
-;(render (caustic-grid 512))
-
-;; caustic-decay: caustic history kept per moving frame. 0 rebuilds the map
-;; from nothing each frame (sharp, sparkly); 0.9 keeps a long, laggy history.
-;(render (caustic-decay 0.9))
-
-;; mesh-caustics: trace mesh casters through their own triangles. Off drops
-;; meshes from the caustic passes; only CSG glass casts.
-;(render (mesh-caustics off))
+; The sheet grid controls incident sampling and the cell size controls
+; resolution on receivers. Both meshes cast by default.
+(render (caustics on) (mesh-caustics on))
 
 (floor (y 0) gray-floor)
 
+(include "../lib/dragon.inc")
 (obj-mesh dragon "../assets/xyzrgb_dragon.obj")
 
 (instance dragon (at 0 1.89 0) (scale 0.03) (rotate 0 20 0) dragon-glass)

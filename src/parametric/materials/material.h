@@ -32,10 +32,10 @@ enum class MaterialType : uint32_t {
     Metal = 1,
     Glass = 2,
     Emissive = 3,
-    Checker = 4, Noise = 5, Marble = 6, Stripes = 7,
+    Checker = 4, Noise = 5, Marble = 6, Stripes = 7, Granite = 8,
 };
 
-inline constexpr std::array materialTypeNames{"diffuse","metal","glass","emissive","checker","noise","marble","stripes"};
+inline constexpr std::array materialTypeNames{"diffuse","metal","glass","emissive","checker","noise","marble","stripes","granite"};
 
 // GPU Material - 64 bytes
 struct alignas(16) Material {

@@ -8,6 +8,7 @@
 (projector (x $lamp) (pattern $projection))
 (view $camera)
 
+(include "dragon.inc")
 (choice shape mixed sphere rod cone round-brilliant emerald princess hexagonal-rose
               icosahedron octahedron teapot dragon step-cut)
 (var seed 17 0 100)

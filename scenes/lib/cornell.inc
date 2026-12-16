@@ -1,0 +1,10 @@
+; Shared five-unit enclosure. Keep the five walls and panel in chart order.
+(sun (intensity 0) (ambient 0))
+(var panel-power 12 0 50)
+(material light (type emissive) (rgb 1 1 1) (emissive $panel-power))
+(shape (box (at 0 -0.05 0) (half 2.5 0.05 2.5)) white)
+(shape (box (at 0 5.05 0) (half 2.5 0.05 2.5)) white)
+(shape (box (at 0 2.5 -2.55) (half 2.5 2.5 0.05)) white)
+(shape (box (at -2.55 2.5 0) (half 0.05 2.5 2.5)) red)
+(shape (box (at 2.55 2.5 0) (half 0.05 2.5 2.5)) green)
+(shape (box (at 0 4.99 0) (half 0.65 0.01 0.65)) light)

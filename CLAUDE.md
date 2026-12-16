@@ -1,46 +1,18 @@
-# Ray’s Bouncy Castle
+# Working on Ray
 
-## Build
+From the repository root, configure with `cmake -S . -B build` and build
+with `cmake --build build --parallel`. The [README](README.md) lists
+dependencies and the interactive examples.
 
-```bash
-cmake --build build
-```
+- Run `ctest --test-dir build --output-on-failure` for the loader, editor,
+  simulation, version and available shader checks.
+- Run `./build/scenecheck scenes/showcase/dragon.scene --dump` to inspect
+  expanded scene data without a GPU.
+- Run `./build/ray --view --scene scenes/physics/pendant.scene` for a standalone
+  preview. Omit `--view` for the editor. **Ctrl+Shift+P** captures the view.
+- Run `python3 tests/light_field.py` and `python3 tests/images.py` on a Vulkan display
+  for the GPU regressions. The image tests use Pillow.
 
-## Applications
-
-### ray
-
-```bash
-./build/ray [options]
-```
-
-**Options:**
-- `-h, --help` - Display help
-- `-v, --version` - Display version
-- `-s, --scene <file>` - Scene file to load (.scene format)
-- `--screenshot <filename>` - Take screenshot on start and exit (filename optional)
-- `--frames <count>` - Frames to accumulate before screenshot (default: 30)
-- `--no-exit` - Keep window open after screenshot
-- `-d, --debug` - Enable Vulkan validation layers
-
-**Example:**
-```bash
-./build/ray -s scenes/caustics.scene --screenshot /tmp/test.png --frames 30
-```
-
-**Controls:**
-- Left-click drag: Rotate camera (orbit)
-- Right-click drag: Pan camera (dolly/truck)
-- Scroll wheel: Zoom
-- S key: Save screenshot
-
-## Architecture
-
-- `src/apps/ray/` - Ray tracer application
-- `src/parametric/bezier/` - Bezier patch library (subdivision, BVH)
-- `shaders/ray.comp` - Main compute shader
-- `shaders/includes/csg/` - CSG interval-based primitives
-
-## ADRs
-
-See `docs/adr/` for architecture decisions.
+See [architecture](docs/architecture.md) for the CPU and shader boundaries
+and [light field](docs/light-field.md) for the sampling and invalidation rules.
+The [decision records](docs/adr/README.md) preserve earlier designs.

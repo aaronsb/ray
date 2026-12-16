@@ -1,4 +1,5 @@
 #version 460
+#extension GL_EXT_ray_query : require
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -10,90 +11,29 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #define FEATURE_FRESNEL         1   // Fresnel blend at boundaries
 #define FEATURE_SHADOWS         1   // Shadow rays for diffuse
 #define FEATURE_ABSORPTION      1   // Beer's law colored dielectric
-#define FEATURE_ROUGHNESS       1   // Glossy reflections (GGX)
 // Floor is now scene-defined via push constants (pc.floorEnabled)
 #define FEATURE_BUMP            1   // Normal perturbation (orange peel, hammered metal)
 #define FEATURE_DISPERSION      0   // Chromatic aberration (TODO)
 #define FEATURE_EMISSION        1   // Self-illuminating materials
-#define FEATURE_ACCUMULATION    1   // Temporal accumulation (progressive refinement)
-#define FEATURE_MESH_INSTANCES  1   // Instances trace as tessellated meshes (0 = Newton-Raphson patches)
-#define FEATURE_JITTER          1   // Subpixel jitter for anti-aliasing
 #define FEATURE_CSG             1   // Interval-based CSG (analytic, exact edges)
 #define FEATURE_AREA_LIGHTS     1   // Direct sampling of emissive surfaces (soft shadows)
 #define FEATURE_POINT_LIGHTS    1   // Point light sources with distance falloff
-#define FEATURE_FIREFLY_CLAMP   1   // Clamp bright outliers in early frames
 #define FEATURE_CAUSTIC_MAP     1   // Area-ratio caustic map (light through dielectrics)
 
-#ifndef MAX_BOUNCES
-#define MAX_BOUNCES             4   // Max ray depth (2-4 typical for interactive, higher for quality)
-#endif
-// ============================================================================
-
-layout(rgba8, set = 0, binding = 0) uniform image2D outputImage;  // readwrite for accumulation
-
-#if FEATURE_ACCUMULATION
-layout(rgba32f, set = 0, binding = 5) uniform image2D accumImage;  // High precision accumulator (parity A)
-
-// Temporal history. Colour and primary-hit position + age ping-pong between
-// parities each frame: read from the previous frame's parity, write the other.
-layout(rgba32f, set = 0, binding = 20) uniform image2D accumImageB;
-layout(rgba32f, set = 0, binding = 21) uniform image2D auxImageA;  // xyz = primary hit, w = age
-layout(rgba32f, set = 0, binding = 22) uniform image2D auxImageB;
-#endif
+const int MAX_BOUNCES = 8;
+layout(rgba8, set = 0, binding = 0) writeonly uniform image2D outputImage;
 #include "scene_buffers.glsl"
-
-// Quality-dependent max bounces (for dielectric/metal reflections)
-// Diffuse GI handled by Gaussians, so this only affects specular paths
-int getMaxBounces() {
-    if (pc.qualityLevel == 0) return 3;       // Draft: basic reflections
-    else if (pc.qualityLevel == 1) return 5;  // Preview: good dielectric
-    else return 8;                             // Final: deep reflections/refractions
-}
 
 // Helper to get background color as vec3
 vec3 getBackgroundColor() {
     return vec3(pc.bgR, pc.bgG, pc.bgB);
 }
 
-// Patch control points: 16 vec4s per patch (w unused, for alignment)
-layout(std430, set = 0, binding = 1) readonly buffer PatchBuffer {
-    vec4 patchData[];  // patchData[patchIndex * 16 + pointIndex]
-};
-
-// BVH nodes (64 bytes each, matching CPU struct)
-struct BVHNode {
-    float minX, minY, minZ;
-    uint leftOrFirst;   // Left child index, or first patch index if leaf
-    float maxX, maxY, maxZ;
-    uint rightOrCount;  // Right child index, or patch count if leaf (high bit = leaf flag)
-};
-
-layout(std430, set = 0, binding = 2) readonly buffer BVHBuffer {
-    BVHNode bvhNodes[];
-};
-
-// Patch indices (reordered by BVH build)
-layout(std430, set = 0, binding = 3) readonly buffer PatchIndexBuffer {
-    uint patchIndices[];
-};
-
-// Instance data (must match CPU struct)
-struct BezierInstance {
-    vec3 position;
-    float scale;
-    vec3 rotation;  // Euler angles (radians), applied in XYZ order
-    uint materialId;
-};
-
-layout(std430, set = 0, binding = 4) readonly buffer InstanceBuffer {
-    BezierInstance instances[];
-};
-
-// Tessellated mesh geometry (world space, baked instance transforms)
-#define MESH_VERTEX_BINDING 16
-#define MESH_TRI_BINDING 17
-#define MESH_BVH_BINDING 18
-#define MESH_INSTANCE_BINDING 19
+layout(binding = 16) uniform accelerationStructureEXT tlas;
+#define MESH_VERTEX_BINDING 1
+#define MESH_TRI_BINDING 2
+#define MESH_BOUNDS_BINDING 3
+#define MESH_INSTANCE_BINDING 4
 #include "includes/mesh.glsl"
 
 // CSG BVH node (must match CPU CSGBVHNode struct)
@@ -146,6 +86,8 @@ layout(std430, set = 0, binding = 14) readonly buffer CSGTransformBuffer {
 #if FEATURE_CAUSTIC_MAP
 // Caustic hash buffer from spatial hashing with atomics
 layout(std430, set = 0, binding = 15) readonly buffer CausticHash {
+    vec4 gridOrigin, gridScale;
+    uint photonRegions[32];
     uint causticCells[];
 };
 
@@ -163,10 +105,10 @@ float causticGatherRadiusCells(float passes) {
 // cell centres (distance measured in the tangent plane) turns flux into
 // irradiance. Kernel (1 - d^2/R^2)^2 integrates to pi R^2 / 3 over the disk.
 vec3 sampleCausticMap(vec3 p, vec3 n) {
-    float passes = float(pc.causticPasses) / 256.0;
+    float passes = float(pc.causticPasses);
     if (passes < 0.5) return vec3(0.0);
 
-    float radiusCells = cam.immediate != 0u ? 1.5 : causticGatherRadiusCells(passes);
+    float radiusCells = cam.sourcePrimitive != 0xffffffffu ? 1.5 : causticGatherRadiusCells(passes);
     float R = radiusCells * CAUSTIC_CELL_SIZE;
     float invR2 = 1.0 / (R * R);
     int reach = int(floor(radiusCells));  // Cells centred beyond R contribute nothing
@@ -239,6 +181,7 @@ bool getSunLight(out vec3 direction, out vec3 color) {
 #define MAT_NOISE     5
 #define MAT_MARBLE    6
 #define MAT_STRIPES   7
+#define MAT_GRANITE   8
 
 // CSG node type constants
 #define CSG_NODE_PRIMITIVE  0
@@ -279,7 +222,7 @@ const float T_MAX = 1000.0;
 
 // ============================================================================
 // AREA LIGHT SAMPLING (Direct lighting from emissive objects)
-// Forward declarations - implementations after hitCSG and hitAllInstances
+// Forward declarations - implementations after hitCSG and hitMeshes
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
 bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist);
@@ -289,10 +232,6 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo);
 #if FEATURE_POINT_LIGHTS
 vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo);
 #endif
-
-// Newton iteration tuning
-#define NEWTON_MAX_ITER 6  // Base iterations (used for first frames)
-#include "includes/bezier.glsl"
 
 // Interval-based CSG (exact analytic edges)
 #if FEATURE_CSG
@@ -455,10 +394,10 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
     // If no BVH, fall back to linear iteration
     if (pc.numCSGBVHNodes == 0) {
         for (uint i = 0; i < pc.numCSGRoots; i++) {
-            uint rootNodeIndex = csgRoots[i];
-            CSGNode rootNode = csgNodes[rootNodeIndex];
+            uint meshIdIndex = csgRoots[i];
+            CSGNode meshId = csgNodes[meshIdIndex];
 
-            Interval interval = evaluateCSGNode(ro, rd, rootNodeIndex);
+            Interval interval = evaluateCSGNode(ro, rd, meshIdIndex);
 
             float t;
             vec3 n;
@@ -466,8 +405,8 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
                 closestT = t;
                 hitT = t;
                 hitN = n;
-                outMat = int(rootNode.materialId);
-                hitRoot = rootNodeIndex;
+                outMat = int(meshId.materialId);
+                hitRoot = meshIdIndex;
                 hit = true;
             }
         }
@@ -496,10 +435,10 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
             uint count = csgBVHRootCount(nodeIdx);
 
             for (uint i = 0; i < count; i++) {
-                uint rootNodeIndex = csgRoots[first + i];
-                CSGNode rootNode = csgNodes[rootNodeIndex];
+                uint meshIdIndex = csgRoots[first + i];
+                CSGNode meshId = csgNodes[meshIdIndex];
 
-                Interval interval = evaluateCSGNode(ro, rd, rootNodeIndex);
+                Interval interval = evaluateCSGNode(ro, rd, meshIdIndex);
 
                 float t;
                 vec3 n;
@@ -507,8 +446,8 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
                     closestT = t;
                     hitT = t;
                     hitN = n;
-                    outMat = int(rootNode.materialId);
-                hitRoot = rootNodeIndex;
+                    outMat = int(meshId.materialId);
+                hitRoot = meshIdIndex;
                     hit = true;
                 }
             }
@@ -546,140 +485,29 @@ struct Ray {
     vec3 direction;
 };
 
-Ray getCameraRay(vec2 uv, vec2 jitter) {
+Ray getCameraRay(vec2 uv) {
     vec3 forward = normalize(pc.camTarget - pc.camPos);
     vec3 right = normalize(cross(forward, vec3(0, 1, 0)));
     vec3 up = cross(right, forward);
 
-    // Apply subpixel jitter for anti-aliasing
-    vec2 jitteredUV = uv + jitter / vec2(pc.width, pc.height);
-
     float aspect = float(pc.width) / float(pc.height);
     float fov = cam.prevCamPos.w;
-    vec3 dir = normalize(forward + (jitteredUV.x - 0.5) * fov * aspect * right + (jitteredUV.y - 0.5) * fov * up);
+    vec3 dir = normalize(forward + (uv.x - 0.5) * fov * aspect * right + (uv.y - 0.5) * fov * up);
 
     return Ray(pc.camPos, dir);
 }
 
 // ============================================================================
-// BVH TRAVERSAL
-// ============================================================================
-bool isLeaf(uint nodeIdx) {
-    return (bvhNodes[nodeIdx].rightOrCount & 0x80000000u) != 0u;
-}
+#include "field/path.glsl"
 
-uint patchCount(uint nodeIdx) {
-    return bvhNodes[nodeIdx].rightOrCount & 0x7FFFFFFFu;
-}
-
-bool hitInstance(Ray localRay, float tMin, float tMax,
-                 out float hitT, out vec3 hitN, out float hitU, out float hitV) {
-    bool hit = false;
-    float closestT = tMax;
-
-    uint stack[32];
-    int stackPtr = 0;
-    stack[stackPtr++] = 0;
-
-    while (stackPtr > 0) {
-        uint nodeIdx = stack[--stackPtr];
-        BVHNode node = bvhNodes[nodeIdx];
-
-        vec3 aabbMin = vec3(node.minX, node.minY, node.minZ);
-        vec3 aabbMax = vec3(node.maxX, node.maxY, node.maxZ);
-
-        if (!hitAABB(aabbMin, aabbMax, localRay.origin, localRay.direction, tMin, closestT)) {
-            continue;
-        }
-
-        if (isLeaf(nodeIdx)) {
-            uint first = node.leftOrFirst;
-            uint count = patchCount(nodeIdx);
-
-            for (uint i = 0; i < count; i++) {
-                uint patchIdx = patchIndices[first + i];
-
-                vec3 cp[16];
-                for (int j = 0; j < 16; j++) {
-                    cp[j] = patchData[patchIdx * 16 + j].xyz;
-                }
-
-                float t, u, v;
-                vec3 n;
-                if (hitBezierPatch(cp, localRay.origin, localRay.direction, tMin, closestT, t, u, v, n)) {
-                    hit = true;
-                    closestT = t;
-                    hitT = t;
-                    hitN = n;
-                    hitU = u;
-                    hitV = v;
-                }
-            }
-        } else {
-            stack[stackPtr++] = node.rightOrCount;
-            stack[stackPtr++] = node.leftOrFirst;
-        }
-    }
-
-    return hit;
-}
-
-bool hitAllInstancesNR(Ray worldRay, float tMin, float tMax,
-                       out float hitT, out vec3 hitN, out uint hitInstanceId) {
-    bool hit = false;
-    float closestT = tMax;
-
-    for (uint i = 0; i < pc.numInstances; i++) {
-        BezierInstance inst = instances[i];
-
-        Ray localRay;
-        vec3 translated = worldRay.origin - inst.position;
-        localRay.origin = rotateXYZInverse(translated, inst.rotation) / inst.scale;
-        localRay.direction = rotateXYZInverse(worldRay.direction, inst.rotation);
-
-        float localTMax = closestT / inst.scale;
-
-        float t, u, v;
-        vec3 n;
-        if (hitInstance(localRay, tMin / inst.scale, localTMax, t, n, u, v)) {
-            float worldT = t * inst.scale;
-            if (worldT < closestT) {
-                hit = true;
-                closestT = worldT;
-                hitT = worldT;
-                hitN = rotateXYZ(n, inst.rotation);
-                hitInstanceId = i;
-            }
-        }
-    }
-
-    return hit;
-}
-
-// ============================================================================
-// TESSELLATED MESH TRAVERSAL
-// ============================================================================
+// Shadow rays contribute to the cached radiance as well as the eye path.
 bool hitMeshes(Ray r, float tMin, float tMax,
                out float hitT, out vec3 hitN, out uint hitMatId) {
-    return hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshBVHNodes,
-                        hitT, hitN, hitMatId);
+    bool blocked = hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshes, hitT, hitN, hitMatId);
+    recordSegment(r.origin,r.direction,blocked ? hitT : tMax);
+    return blocked;
 }
 
-// Instance hit dispatch: meshes by default, Newton-Raphson patches when
-// FEATURE_MESH_INSTANCES is 0. Returns the material id directly.
-bool hitAllInstances(Ray worldRay, float tMin, float tMax,
-                     out float hitT, out vec3 hitN, out uint hitMatId) {
-#if FEATURE_MESH_INSTANCES
-    return hitMeshes(worldRay, tMin, tMax, hitT, hitN, hitMatId);
-#else
-    uint instId;
-    bool hit = hitAllInstancesNR(worldRay, tMin, tMax, hitT, hitN, instId);
-    hitMatId = hit ? instances[instId].materialId : 0u;
-    return hit;
-#endif
-}
-
-// ============================================================================
 #include "projector.glsl"
 // AREA LIGHT SAMPLING IMPLEMENTATION
 // ============================================================================
@@ -687,11 +515,11 @@ bool hitAllInstances(Ray worldRay, float tMin, float tMax,
 
 // Shadow test for area lights - returns true if point is in shadow
 bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
-    // Test against Bezier instances
+    // Test against mesh instances
     float shadowT;
     vec3 shadowN;
     uint shadowId;
-    if (hitAllInstances(Ray(origin, dir), EPSILON, maxDist, shadowT, shadowN, shadowId)) {
+    if (hitMeshes(Ray(origin, dir), EPSILON, maxDist, shadowT, shadowN, shadowId)) {
         return true;
     }
 
@@ -712,6 +540,32 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
     return false;
 }
 
+// Integrate the facing broad side of a thin horizontal panel. A single
+// random box face would point away from the receiver half the time.
+// Field updates accumulate across batches. Live shading uses a fixed
+// low-discrepancy pattern to keep a still view stable.
+float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
+    vec2 halfSize = scale * vec2(panel.param0,panel.param2);
+    float dy = panel.y-p.y;
+    if (abs(dy) <= panel.param1*scale) return 0.;
+    vec3 center = vec3(panel.x, panel.y-sign(dy)*panel.param1*scale, panel.z);
+    if (dot(n,center-p)+dot(abs(n.xz),halfSize) <= 0.) return 0.;
+    int samples = pc.updateGI == 0u && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
+    float sum = 0.;
+    for (int i=0; i<samples; ++i) {
+        vec2 uv = samples == 1 ? (pc.updateGI == 0u ? vec2(.5) : vec2(rand(),rand())) :
+            (vec2(i,bitfieldReverse(uint(i)) >> 28u)+.5)/16.;
+        vec2 offset = (2.*uv-1.)*halfSize;
+        vec3 d = center + vec3(offset.x,0.,offset.y) - p;
+        float distance = length(d);
+        d /= distance;
+        float cosine = dot(n,d);
+        if (cosine > 0. && !inShadowAreaLight(p+n*(2.*EPSILON),d,distance-4.*EPSILON))
+            sum += cosine * abs(d.y) / (distance*distance);
+    }
+    return sum * 4.*halfSize.x*halfSize.y / (PI*float(samples));
+}
+
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
     if (pc.numEmissiveLights == 0) return vec3(0.0);
@@ -722,15 +576,25 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         EmissiveLight eLight = emissiveLights[i];
         if (pc.updateGI!=0u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
+        CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
+        CSGTransform tr = csgTransforms[eLight.primitiveIndex];
+        Material emitter = materials[csgNodes[eLight.nodeIndex].materialId];
+        vec3 emissiveColor = vec3(emitter.r, emitter.g, emitter.b) * emitter.emissive;
+        if (primitive.type == CSG_PRIM_BOX && primitive.param1 <= .02*min(primitive.param0,primitive.param2)
+            && tr.rotX == 0. && tr.rotY == 0. && tr.rotZ == 0.) {
+            result += emissiveColor * albedo * panelIrradiance(primitive,tr.scale,hitPoint,normal);
+            continue;
+        }
+
         // Sample a point on the emissive surface
         vec3 lightNormal;
         float pdf;
         vec3 lightPos;
-        if (cam.immediate != 0u && eLight.primitiveIndex == cam.sourcePrimitive) {
+        if (eLight.primitiveIndex == cam.sourcePrimitive) {
             // Integrate projected area and use center visibility for live shadows.
-            CSGPrimitive p = csgPrimitives[eLight.primitiveIndex];
+            CSGPrimitive p = primitive;
             lightPos = vec3(p.x, p.y, p.z);
-            float scale = csgTransforms[eLight.primitiveIndex].scale;
+            float scale = tr.scale;
             float radius = p.param0 * scale;
             float height = p.type == CSG_PRIM_CYLINDER ? p.param1 * scale : 0.;
             lightPos.y += .5 * height;
@@ -760,11 +624,6 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         if (inShadowAreaLight(shadowOrigin, lightDir, dist - EPSILON * 4.0)) {
             continue;
         }
-
-        // Get emissive material properties
-        CSGNode node = csgNodes[eLight.nodeIndex];
-        Material mat = materials[node.materialId];
-        vec3 emissiveColor = vec3(mat.r, mat.g, mat.b) * mat.emissive;
 
         // Direct lighting contribution: Le * BRDF * G / pdf
         // For Lambert BRDF: albedo / PI
@@ -816,7 +675,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         float shadowT;
         vec3 shadowN;
         uint shadowId;
-        if (hitAllInstances(Ray(shadowOrigin, lightDir), EPSILON, dist - EPSILON * 2.0, shadowT, shadowN, shadowId)) {
+        if (hitMeshes(Ray(shadowOrigin, lightDir), EPSILON, dist - EPSILON * 2.0, shadowT, shadowN, shadowId)) {
             inShadow = true;
         }
 #if FEATURE_CSG
@@ -854,19 +713,50 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 #define MAT_EMISSIVE 3
 
 // ============================================================================
+#include "field/lens.glsl"
 #include "field/cache.glsl"
 #include "field/surfaces.glsl"
+#include "field/gloss.glsl"
+
+vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
+    // A fresh reveal has no sample population yet. Its central reflection
+    // gives a deterministic estimate until the first batch is published.
+    if (pc.updateGI == 2u && roughness > .001) {
+        float u = rand();
+        vec3 d = reflect(incoming, sampleGGX(n, roughness, u, rand()));
+        if (dot(d,n) > 0.) return d;
+    }
+    return reflect(incoming,n);
+}
 
 // MAIN RENDER LOOP
 // ============================================================================
-vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryCSG, out vec3 primaryPos) {
-    primaryPos = ray.origin + ray.direction * 1.0e4;  // Sky: a far point along the ray
+vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass) {
+    glass = false;
     vec3 color = vec3(0.0);
     vec3 throughput = vec3(1.0);
-    bool terminated = false;  // Track if ray was properly terminated
-
-    int maxBounces = getMaxBounces();
-    for (int bounce = 0; bounce < maxBounces; bounce++) {
+    // Split the primary glass interface once. Follow both paths through
+    // the same intersection loop without growing a recursive ray tree.
+    bool terminated = false;
+    Ray reflection;
+    float reflectionWeight = 0.;
+    vec3 redDirection = ray.direction;
+    // Reserve one last intersection for the primary reflection even when
+    // internal reflections consume the entire transmission budget.
+    for (int bounce = 0; bounce <= MAX_BOUNCES; bounce++) {
+        if (bounce == MAX_BOUNCES) {
+            if (reflectionWeight == 0.) break;
+            if (!terminated) color += throughput * skyGradient(ray.direction);
+            terminated = true;
+        }
+        if (terminated) {
+            if (reflectionWeight == 0.) break;
+            transmitted = color;
+            ray = reflection;
+            throughput = vec3(reflectionWeight);
+            reflectionWeight = 0.;
+            terminated = false;
+        }
         float t;
         vec3 normal;
         uint hitMatId;
@@ -877,13 +767,8 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
 #endif
 
         uint hitInstance;
-#if FEATURE_MESH_INSTANCES
-        bool hitBezier = (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshBVHNodes,
+        bool hitMesh = (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
                                       t,normal,hitMatId,hitInstance);
-#else
-        bool hitBezier = hitAllInstancesNR(ray, EPSILON, T_MAX, t, normal, hitInstance);
-        if (hitBezier) hitMatId = instances[hitInstance].materialId;
-#endif
 
 #if FEATURE_CSG
         // CSG object test (interval-based, exact edges)
@@ -891,13 +776,13 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
         vec3 csgN;
         int csgMat;
         uint hitRoot;
-        float tMaxCSG = hitBezier ? t : T_MAX;
+        float tMaxCSG = hitMesh ? t : T_MAX;
         if ((bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
             t = csgT;
             normal = csgN;
             hitCSGFlag = true;
             csgMatId = csgMat;
-            hitBezier = false;
+            hitMesh = false;
         }
 #endif
 
@@ -906,15 +791,15 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
             float floorT;
             vec3 floorN;
 #if FEATURE_CSG
-            float tMaxFloor = (hitBezier || hitCSGFlag) ? t : T_MAX;
+            float tMaxFloor = (hitMesh || hitCSGFlag) ? t : T_MAX;
 #else
-            float tMaxFloor = hitBezier ? t : T_MAX;
+            float tMaxFloor = hitMesh ? t : T_MAX;
 #endif
             if (hitFloorPlane(ray.origin, ray.direction, pc.floorY, EPSILON, tMaxFloor, floorT, floorN)) {
                 t = floorT;
                 normal = floorN;
                 hitFloorFlag = true;
-                hitBezier = false;
+                hitMesh = false;
 #if FEATURE_CSG
                 hitCSGFlag = false;
 #endif
@@ -922,17 +807,24 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
         }
 
 #if FEATURE_CSG
-        if (!hitBezier && !hitFloorFlag && !hitCSGFlag) {
+        if (!hitMesh && !hitFloorFlag && !hitCSGFlag) {
 #else
-        if (!hitBezier && !hitFloorFlag) {
+        if (!hitMesh && !hitFloorFlag) {
 #endif
+            recordSegment(ray.origin,ray.direction,T_MAX);
             color += throughput * skyGradient(ray.direction);
             terminated = true;
-            break;
+            continue;
         }
 
+        recordSegment(ray.origin,ray.direction,t);
         vec3 hitPoint = ray.origin + t * ray.direction;
-        if (bounce == 0) primaryPos = hitPoint;
+
+        if (bounce == 0 && projecting() && (firstSurface & keepSharp) == 0u) {
+            uint owner = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
+            uint mat = hitMesh ? hitMatId : hitFloorFlag ? pc.floorMaterialId : uint(csgMatId);
+            if (projectHit(hitPoint,owner,materials[mat])) return vec3(0.);
+        }
 
         // Floor material (scene-defined)
         if (hitFloorFlag) {
@@ -941,7 +833,7 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
 
             color += throughput * shadeDiffuse(hitPoint,normal,floorColor,1u,bounce == 0);
             terminated = true;
-            break;
+            continue;
         }
 
 #if FEATURE_CSG
@@ -956,7 +848,7 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
                 // Emissive material - add light contribution and terminate
                 color += throughput * matColor * mat.emissive;
                 terminated = true;
-                break;
+                continue;
             }
 #endif
             if (mat.type == MAT_GLASS) {
@@ -964,9 +856,9 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
                 float cosTheta = dot(-ray.direction, normal);
                 bool entering = cosTheta > 0.0;
 
-                // DEBUG: Visualize entering (green) vs exiting (red)
-                // From inside cube, should be ALL red (exiting)
-                // color = entering ? vec3(0,1,0) : vec3(1,0,0); terminated = true; break;
+                CSGNode root = csgNodes[hitRoot];
+                bool sphere = root.type == CSG_NODE_PRIMITIVE && csgPrimitives[root.left].type == CSG_PRIM_SPHERE;
+                if (sphere && !entering) throughput *= glassTransmission(matColor,t);
 
                 vec3 n = entering ? normal : -normal;
                 float eta = entering ? (1.0 / mat.ior) : mat.ior;
@@ -974,8 +866,15 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
                 vec3 refracted = refract(ray.direction, n, eta);
                 bool reflected = length(refracted) < 0.5;
 #if FEATURE_FRESNEL
-                float threshold = cam.immediate == 0u ? rand() : (bounce == 0 ? lensStratum : 1.);
-                if (threshold < fresnel(abs(cosTheta), mat.ior)) reflected = true;
+                if (!reflected && (sphere || (bounce == 0 && entering))) {
+                    float f = fresnel(entering ? cosTheta : dot(refracted,normal),mat.ior);
+                    if (bounce == 0 && entering) {
+                        reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
+                        reflectionWeight = f;
+                    }
+                    throughput *= 1. - f;
+
+                }
 #endif
                 if (reflected) {
                     ray.origin = hitPoint + n * EPSILON * 2.0;
@@ -984,28 +883,25 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
                     ray.origin = hitPoint - n * EPSILON * 2.0;
                     ray.direction = refracted;
                 }
-                throughput *= matColor;
+                if (!sphere && !reflected) throughput *= matColor;
             } else if (mat.type == MAT_METAL) {
-                // Metal reflection with optional roughness
-                ray.origin = hitPoint + normal * EPSILON * 2.0;
-#if FEATURE_ROUGHNESS
-                if (cam.immediate == 0u && mat.roughness > 0.001) {
-                    vec3 H = sampleGGX(normal, mat.roughness);
-                    ray.direction = reflect(ray.direction, H);
-                    if (dot(ray.direction, normal) < 0.0) {
-                        ray.direction = reflect(ray.direction, normal);
-                    }
-                } else {
-                    ray.direction = reflect(ray.direction, normal);
-                }
-#else
-                ray.direction = reflect(ray.direction, normal);
-#endif
                 throughput *= matColor;
+                if (bounce == 0) {
+                    vec4 estimate = reflectedLight(hitPoint,normal,ray.direction,mat.roughness,
+                                                   2u + hitRoot);
+                    color += throughput * estimate.rgb * estimate.a;
+                    throughput *= 1. - estimate.a;
+                    if (estimate.a == 1.) {
+                        terminated = true;
+                        continue;
+                    }
+                }
+                ray.origin = hitPoint + normal * EPSILON * 2.0;
+                ray.direction = metalDirection(ray.direction,normal,mat.roughness);
             } else {
                 color += throughput * shadeDiffuse(hitPoint,normal,matColor,2u + hitRoot,bounce == 0);
                 terminated = true;
-                break;
+                continue;
             }
             continue;  // Bounce
         }
@@ -1015,23 +911,15 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
         Material mat = materials[hitMatId];
         uint matType = mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
-#if FEATURE_MESH_INSTANCES
-        if (bounce==0 && meshInstances[hitInstance]._pad0!=0u) {
+        if (bounce==0 && meshInstances[hitInstance].selected!=0u) {
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
             color+=vec3(.05,.85,1.)*(.04+rim);
         }
-#endif
         if (matType >= MAT_CHECKER || (matType == MAT_METAL && mat.metallic > 0.)) {
-#if FEATURE_MESH_INSTANCES
             MeshInstance obj = meshInstances[hitInstance];
             vec4 wp = vec4(hitPoint,1.);
             vec3 localPoint = vec3(dot(obj.w2l0,wp),dot(obj.w2l1,wp),dot(obj.w2l2,wp));
             mat3 basis = transpose(mat3(obj.l2w0.xyz,obj.l2w1.xyz,obj.l2w2.xyz));
-#else
-            BezierInstance obj = instances[hitInstance];
-            mat3 basis = buildRotationMatrix(obj.rotation.x,obj.rotation.y,obj.rotation.z);
-            vec3 localPoint = transpose(basis)*(hitPoint-obj.position)/obj.scale;
-#endif
             if (matType >= MAT_CHECKER) {
                 baseColor = surfaceColor(mat,localPoint);
                 matType = MAT_DIFFUSE;
@@ -1048,34 +936,32 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
         if (matType == MAT_DIFFUSE) {
             color += throughput * shadeDiffuse(hitPoint,normal,baseColor,0x80000000u | hitInstance,bounce == 0);
             terminated = true;
-            break;
+            continue;
         }
 
         // ----- METAL -----
 #if FEATURE_REFLECTION
         else if (matType == MAT_METAL) {
-            ray.origin = hitPoint + normal * EPSILON * 2.0;
-
-#if FEATURE_ROUGHNESS
-            if (cam.immediate == 0u && mat.roughness > 0.001) {
-                vec3 H = sampleGGX(normal, mat.roughness);
-                ray.direction = reflect(ray.direction, H);
-                if (dot(ray.direction, normal) < 0.0) {
-                    ray.direction = reflect(ray.direction, normal);
-                }
-            } else {
-                ray.direction = reflect(ray.direction, normal);
-            }
-#else
-            ray.direction = reflect(ray.direction, normal);
-#endif
             throughput *= baseColor;
+            if (bounce == 0) {
+                vec4 estimate = reflectedLight(hitPoint,normal,ray.direction,mat.roughness,
+                                               0x80000000u | hitInstance);
+                color += throughput * estimate.rgb * estimate.a;
+                throughput *= 1. - estimate.a;
+                if (estimate.a == 1.) {
+                    terminated = true;
+                    continue;
+                }
+            }
+            ray.origin = hitPoint + normal * EPSILON * 2.0;
+            ray.direction = metalDirection(ray.direction,normal,mat.roughness);
         }
 #endif
 
         // ----- GLASS -----
 #if FEATURE_REFRACTION
         else if (matType == MAT_GLASS) {
+            if (bounce == 0) glass = true;
             float cosTheta = dot(-ray.direction, normal);
             bool entering = cosTheta > 0.0;
 
@@ -1091,27 +977,37 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
             }
 #endif
 
+            vec3 refracted = refract(ray.direction,n,eta);
+            bool reflectOnly = dot(refracted,refracted) < .5;
 #if FEATURE_FRESNEL
-            float F = fresnel(cosTheta, mat.ior);
-            bool doReflect = (cam.immediate != 0u) ? F > (bounce == 0 ? lensStratum : .5) : rand() < F;
-#else
-            bool doReflect = false;
-#endif
-
-            if (doReflect) {
-                ray.origin = hitPoint + n * EPSILON * 2.0;
-                ray.direction = reflect(ray.direction, n);
-            } else {
-                vec3 refracted = refract(ray.direction, n, eta);
-                if (length(refracted) < 0.5) {
-                    ray.origin = hitPoint + n * EPSILON * 2.0;
-                    ray.direction = reflect(ray.direction, n);
-                } else {
-                    ray.origin = hitPoint - n * EPSILON * 2.0;
-                    ray.direction = refracted;
-                }
+            float F = fresnel(cosTheta,mat.ior);
+            if (bounce == 0 && entering && !reflectOnly) {
+                reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
+                reflectionWeight = F;
+                throughput *= 1.-F;
+                if (fringeSpread() > 0.) glassOwner = hitInstance+1u;
+            } else if (F > .5) {
+                reflectOnly = true;
             }
-            throughput *= baseColor;
+#endif
+            if (glassOwner != 0u && reflectionWeight > 0.) {
+                // Follow the lower-index direction through the same normals,
+                // without another intersection query. Keep the green path
+                // for visibility, absorption and total internal reflection.
+                float redIOR = max(1.001,mat.ior-fringeSpread());
+                vec3 d = reflectOnly ? reflect(redDirection,n)
+                                     : refract(redDirection,n,entering ? 1./redIOR : redIOR);
+                redDirection = dot(d,d) > .5 ? d : refracted;
+                if (!entering && !reflectOnly) angularShift = redDirection-refracted;
+            }
+            if (reflectOnly) {
+                ray.origin = hitPoint + n * EPSILON * 2.0;
+                ray.direction = reflect(ray.direction,n);
+            } else {
+                ray.origin = hitPoint - n * EPSILON * 2.0;
+                ray.direction = refracted;
+                throughput *= baseColor;
+            }
         }
 #endif
 
@@ -1120,7 +1016,7 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
         else if (matType == MAT_EMISSIVE) {
             color += throughput * baseColor * mat.emissive;
             terminated = true;
-            break;
+            continue;
         }
 #endif
     }
@@ -1131,7 +1027,7 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
         color += throughput * skyGradient(ray.direction);
     }
 
-    // Guard against NaN/infinity corrupting the accumulation buffer
+    // Keep invalid paths out of the display.
     if (any(isnan(color)) || any(isinf(color))) {
         color = vec3(0.0);  // Discard invalid samples
     }
@@ -1143,13 +1039,12 @@ vec3 traceCameraPath(Ray ray, float lensStratum, bool primaryMesh, bool primaryC
 // depth z their maximum offset from the chief ray is R * abs(1 - z/focus).
 // This preserves defocused silhouettes even where the center ray misses.
 bool lensMayHitMesh(Ray chief, vec3 forward) {
-    if (pc.numMeshBVHNodes == 0u) return false;
+    if (pc.numMeshes == 0u) return false;
     for (uint i = 0u; i < uint(meshInstances.length()); ++i) {
         MeshInstance inst = meshInstances[i];
-        if (inst.rootNode == 0xffffffffu) break;
-        BVHNode root = meshBVHNodes[inst.rootNode];
-        vec3 low = vec3(root.minX, root.minY, root.minZ);
-        vec3 high = vec3(root.maxX, root.maxY, root.maxZ);
+        if (inst.meshId == 0xffffffffu) break;
+        vec3 low = meshBounds[inst.meshId].low;
+        vec3 high = meshBounds[inst.meshId].high;
         vec4 origin = vec4(chief.origin, 1.);
         vec3 ro = vec3(dot(inst.w2l0, origin), dot(inst.w2l1, origin), dot(inst.w2l2, origin));
         mat3 local = transpose(mat3(inst.w2l0.xyz, inst.w2l1.xyz, inst.w2l2.xyz));
@@ -1159,7 +1054,7 @@ bool lensMayHitMesh(Ray chief, vec3 forward) {
         float span = dot((high - low) * .5, abs(axis)) / scale;
         if (z + span <= 0.) continue;
         float pad = cam.projector.w * (abs(scale - z / cam.prevCamTarget.w) + span / cam.prevCamTarget.w);
-        if (meshHitAABB(low - pad, high + pad, ro, local * chief.direction, 0., T_MAX)) return true;
+        if (hitAABB(low - pad, high + pad, ro, local * chief.direction, 0., T_MAX)) return true;
     }
     return false;
 }
@@ -1190,41 +1085,132 @@ bool lensMayHitObject(Ray chief, vec3 forward) {
     return false;
 }
 
+// Sixteen independent GGX directions per requested surface patch.
+// Strata extend across batches, so repeated updates refine the same lobe.
+Ray glossRay(uint job) {
+    Gloss g = gi.targets[job];
+    uint id = gi.glossIds[job];
+    uint i = (gi.gloss[id].pose == cam.pose ? g.batches*16u : 0u) + gl_LocalInvocationIndex%16u;
+    rngState = pcgHash(id ^ pcgHash(i));
+    float turn = float(pcgHash(id))/4294967296.;
+    float u = fract(turn + .618033989*float(i));
+    float v = (float(bitfieldReverse(i) >> 25u)+.5)/128.;
+    vec3 d = reflect(g.incoming,sampleGGX(g.normal,g.roughness,u,v));
+    if (dot(d,g.normal) <= 0.) d = reflect(g.incoming,g.normal);
+    return Ray(g.point+g.normal*(2.*EPSILON),d);
+}
+
+void publishGloss(uint job, bool activeJob, vec3 value) {
+    uint lane = gl_LocalInvocationIndex;
+    terms[lane] = vec4(value,0.);
+    barrier();
+    for (uint stepSize=8u; stepSize>0u; stepSize>>=1u) {
+        if (lane%16u < stepSize) terms[lane] += terms[lane+stepSize];
+        barrier();
+    }
+    if (activeJob) {
+        uint id = gi.glossIds[job];
+        gi.glossPaths[id][lane%16u] = batchPath[lane];
+        if (lane%16u == 0u) {
+            Gloss g = gi.targets[job];
+            g.batches = gi.gloss[id].pose == cam.pose ? g.batches+1u : 1u;
+            g.pose = cam.pose;
+            g.mean = mix(g.mean,terms[lane].xyz/16.,1./float(g.batches));
+            gi.gloss[id] = g;
+        }
+    }
+}
+
+void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
+    // Compress bright daylight caustics without clipping the channels independently.
+    float peak = max(color.r, max(color.g, color.b));
+    if (lights[0].intensity > 0. && peak > .75) color *= (.75 + .25 * (peak - .75) / (peak - .5)) / peak;
+
+    // Gamma correction for display
+    vec3 displayColor = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+    for (int y = 0; y < extent.y; ++y)
+        for (int x = 0; x < extent.x; ++x)
+            imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, 1.0));
+}
+
 void main() {
     if (pc.updateGI==1u) { updateSurface(); return; }
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pc.updateGI==3u) { carryGloss(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    bool glossy = pc.updateGI == 2u;
+    uint job = gl_WorkGroupID.x*16u + gl_LocalInvocationIndex/16u;
+    bool activeJob = false;
+    if (glossy) {
+        uint count = min(gi.glossJobs,glossBudget);
+        if (gl_WorkGroupID.x*16u >= count) return;
+        if (job < count) {
+            job = glossSlot(job);
+            Gloss target = gi.targets[job];
+            activeJob = sameReceiver(target.surface,target.pose);
+        }
+        // Union all batches since the last reset. New targets must never
+        // inherit a previous occupant's dependencies.
+        uint lane = gl_LocalInvocationIndex;
+        batchPath[lane] = 0u;
+        if (activeJob && gi.targets[job].batches != 0u) {
+            uint id = gi.glossIds[job];
+            if (gi.gloss[id].pose == cam.pose) batchPath[lane] = gi.glossPaths[id][lane%16u];
+        }
+        barrier();
+    }
+    // Rotate the tile permutation so the same region cannot win a full
+    // tier on every frame. Pixel identity and sampling stay unchanged.
+    uvec2 tile = gl_WorkGroupID.xy;
+    tile.y = (tile.y + pcgHash(tile.x + pc.fieldFrame) % gl_NumWorkGroups.y) % gl_NumWorkGroups.y;
+    tile.x = (tile.x + pcgHash(tile.y ^ pcgHash(pc.fieldFrame)) % gl_NumWorkGroups.x) % gl_NumWorkGroups.x;
+    uvec2 cell = tile * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy;
+    if (pc.sliceCount > 1u) {
+        // Each group of neighboring pixels gets its own stable starting phase.
+        uint start = pcgHash(cell.x + cell.y * pc.width) % pc.sliceCount;
+        cell.x = cell.x * pc.sliceCount + (start + pc.sliceIndex) % pc.sliceCount;
+    }
+    ivec2 pixel = ivec2(cell * pc.pixelStride);
+    if (glossy) pixel = ivec2(0);
+    bool pupil = pc.updateGI == 6u;
+    bool activePupil = false;
+    int sampleIndex = 0;
+    if (pupil) {
+        uint group = gl_WorkGroupID.x*lensY + gl_WorkGroupID.y;
+        uint local = gl_LocalInvocationIndex/cam.lensSamples;
+        uint slot = group*lensBatch()+local;
+        activePupil = local < lensBatch() && slot < lensCount;
+        sampleIndex = int(gl_LocalInvocationIndex % cam.lensSamples);
+        uint index = activePupil ? lens[edgeWords()+slot].work : 0u;
+        pixel = ivec2(index%pc.width,index/pc.width);
+    }
     if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
 
-    // Initialize RNG - include camera position so noise pattern changes when camera moves
-#if FEATURE_ACCUMULATION
-    initRNGWithCamera(pixel, cam.totalFrames, pc.camPos);
-    // Adaptive iterations: more for first frames, fewer once accumulating
-    g_newtonMaxIter = (pc.frameIndex < 4) ? NEWTON_MAX_ITER : 4;
-#else
-    initRNGWithCamera(pixel, 0, pc.camPos);
-#endif
-
-    vec2 uv = vec2(pixel) / vec2(pc.width, pc.height);
+    if (pc.updateGI == 7u) {
+        uint tag = lens[lensIndex(pixel)].surface;
+        if (tag != 0u) displayPixel(pixel,ivec2(1),resolveGlass(pixel,tag));
+        return;
+    }
+    if (pc.updateGI == 4u) {
+        markLensEdges(pixel);
+        return;
+    }
+    if (pc.updateGI == 5u) {
+        vec3 projectedColor;
+        if (resolveLens(pixel,projectedColor))
+            displayPixel(pixel,ivec2(1),projectedColor);
+        else
+            queueLens(pixel);
+        return;
+    }
+    initRNG(pixel);
+    ivec2 extent = min(ivec2(pc.pixelStride), ivec2(pc.width, pc.height) - pixel);
+    vec2 uv = (vec2(pixel) + .5 * vec2(extent)) / vec2(pc.width, pc.height);
     uv.y = 1.0 - uv.y;
 
-    // Subpixel jitter for anti-aliasing
-#if FEATURE_JITTER
-    // A per-pixel rotated R2 sequence covers the pixel more evenly than
-    // independent random offsets. Center the first interactive preview.
-    uint seed = pcgHash(uint(pixel.x) + uint(pixel.y) * pc.width);
-    vec2 shift = vec2(seed & 65535u, seed >> 16u) / 65536.0;
-    vec2 jitter = fract(shift + float(pc.frameIndex) * vec2(0.754877666, 0.569840296)) - 0.5;
-    if (cam.immediate != 0u && pc.frameIndex == 0u) jitter = vec2(0.0);
-#else
-    vec2 jitter = vec2(0.0);
-#endif
-
-    Ray chief = getCameraRay(uv, jitter);
-    vec3 primaryPos;
+    Ray chief = getCameraRay(uv);
     vec3 color = vec3(0.);
     // Sample a circular pupil. Rays for the same pixel converge at one
-    // axial depth. The innermost sample supplies the reprojection depth.
-    int samples = cam.projector.w > 0. ? int(clamp(cam.lensSamples, 2u, 8u)) : 1;
+    // axial depth.
+    int samples = !glossy && cam.projector.w > 0. ? int(clamp(cam.lensSamples, 2u, 8u)) : 1;
     vec3 forward = normalize(pc.camTarget - pc.camPos);
     vec3 right = normalize(cross(forward, vec3(0,1,0)));
     vec3 up = cross(right, forward);
@@ -1232,20 +1218,30 @@ void main() {
     // can leave the pupil bounds, including shadows on the floor.
     bool primaryMesh = true;
     bool primaryCSG = true;
-    if (samples > 1 && cam.lensSampling != 0u) {
+    if (samples > 1 && cam.lensSampling != 0u && !pupil) {
         primaryMesh = lensMayHitMesh(chief, forward);
         if (!primaryMesh) {
             if (cam.lensSampling == 2u) primaryCSG = lensMayHitObject(chief, forward);
             if (cam.lensSampling == 1u || !primaryCSG) samples = 1;
         }
     }
+    bool activeLens = samples > 1;
+    firstSurface = activeLens ? 0u : keepSharp;
+    firstRadius = activeLens ? 65504. : 0.;
+    if (projecting()) samples = 1;
     vec3 focus = chief.origin + chief.direction * (cam.prevCamTarget.w / dot(chief.direction, forward));
     // Interleaved gradient noise decorrelates neighboring disks without
-    // changing the pattern between frames in Stable mode.
+    // changing the pattern between frames.
     float rotation = fract(52.9829189 * fract(dot(vec2(pixel), vec2(.06711056, .00583715))));
-    float phase = 2. * PI * fract(rotation + float(cam.totalFrames) * .61803399);
+    float phase = 2. * PI * rotation;
     float radialOffset = samples > 1 ? rand() : 0.;
-    for (int i = 0; i < samples; ++i) {
+    if (glossy) {
+        if (activeJob) chief = glossRay(job);
+        else samples = 0; // still participate in the workgroup reduction
+    }
+    float weightSum = 0.;
+    int endSample = pupil ? sampleIndex + int(activePupil) : samples;
+    for (int i = sampleIndex; i < endSample; ++i) {
         Ray path = chief;
         if (samples > 1) {
             // Equal-area annuli at the golden angle. No fixed pinhole
@@ -1255,74 +1251,47 @@ void main() {
             path.origin += radius * (cos(angle) * right + sin(angle) * up);
             path.direction = normalize(focus - path.origin);
         }
-        vec3 hit;
-        // Stratify the first glass interface in stable mode so a flat
-        // dielectric can show both the room reflection and its interior.
-        // Permute Fresnel strata independently of distance from pupil center.
-        int slot = i + int(rotation * float(samples));
-        if (slot >= samples) slot -= samples;
-        float stratum = (float(slot) + .5) / float(samples);
-        color += traceCameraPath(path, stratum, primaryMesh, primaryCSG, hit);
-        if (i == 0) primaryPos = hit;
+        glassOwner = 0u;
+        angularShift = transmitted = vec3(0.);
+        bool glass;
+        vec3 radiance = traceCameraPath(path, primaryMesh, primaryCSG, glass);
+        // A single refracted pupil sample can land on an intense projector
+        // caustic. Use a normalized HDR average so agreeing highlights keep
+        // their brightness while an isolated outlier has limited influence.
+        float peak = max(radiance.r, max(radiance.g, radiance.b));
+        float weight = glass && samples > 1 && cam.sourcePrimitive != 0xffffffffu
+                     ? 1. / (1. + 4. * peak) : 1.;
+        color += weight * radiance;
+        weightSum += weight;
     }
-    color /= float(samples);
-
-#if FEATURE_ACCUMULATION
-    // Temporal reprojection: find where this pixel's primary hit was in the
-    // previous frame and reuse that history if the same surface was there.
-    vec3 history = vec3(0.0);
-    float age = 0.0;
-    {
-        vec3 pf = normalize(cam.prevCamTarget.xyz - cam.prevCamPos.xyz);
-        vec3 pr = normalize(cross(pf, vec3(0.0, 1.0, 0.0)));
-        vec3 pu = cross(pr, pf);
-        vec3 d = primaryPos - cam.prevCamPos.xyz;
-        float f = dot(d, pf);
-        if (f > 1.0e-4) {
-            float aspect = float(pc.width) / float(pc.height);
-            float fov = cam.prevCamPos.w;  // Must match getCameraRay
-            float u = 0.5 + dot(d, pr) / (f * fov * aspect);
-            float v = 0.5 + dot(d, pu) / (f * fov);
-            // getCameraRay addresses pixel i as i + jitter with jitter in [-0.5, 0.5),
-            // so the pixel that owns a continuous coordinate is its nearest integer
-            ivec2 pp = ivec2(floor(vec2(u * float(pc.width), (1.0 - v) * float(pc.height)) + 0.5));
-            if (pp.x >= 0 && pp.y >= 0 && pp.x < int(pc.width) && pp.y < int(pc.height)) {
-                vec4 aux = (cam.parity == 0u) ? imageLoad(auxImageA, pp) : imageLoad(auxImageB, pp);
-                vec3 hc = (cam.parity == 0u) ? imageLoad(accumImage, pp).rgb : imageLoad(accumImageB, pp).rgb;
-                float tol = 0.02 * max(length(d), 0.5);  // Same surface within 2% of its distance
-                bool valid = aux.w > 0.5 && length(aux.xyz - primaryPos) < tol
-                          && !(any(isnan(hc)) || any(isinf(hc)));
-                if (valid) { history = hc; age = aux.w; }
-            }
+    if (glossy) {
+        publishGloss(job,activeJob,color);
+        return;
+    }
+    if (pupil) {
+        // Reduce the linear, weighted pupil samples before display. Invalid
+        // tail lanes still rendezvous here, but only the first lane writes.
+        uint lane = gl_LocalInvocationIndex;
+        terms[lane] = vec4(color,weightSum);
+        barrier();
+        if (!activePupil || sampleIndex != 0) return;
+        for (uint i=1u; i<cam.lensSamples; ++i) {
+            color += terms[lane+i].rgb;
+            weightSum += terms[lane+i].a;
         }
     }
-    age = min(age, float(cam.historyCap));
-#else
-    float age = 0.0;
-#endif
+    color /= weightSum;
 
-#if FEATURE_FIREFLY_CLAMP
-    // Clamp fireflies (bright outlier pixels): tight while the pixel has little
-    // history, relaxing as it accumulates. Luminance-preserving.
-    float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    float maxLum = (age < 8.0) ? 4.0 : 10.0 + age * 0.5;
-    if (luminance > maxLum) {
-        color *= maxLum / luminance;
+    if (projecting()) {
+        storeProjection(pixel,color);
+        return;
     }
-#endif
-
-#if FEATURE_ACCUMULATION
-    color = mix(history, color, 1.0 / (age + 1.0));
-    if (cam.parity == 0u) {
-        imageStore(accumImageB, pixel, vec4(color, 1.0));
-        imageStore(auxImageB, pixel, vec4(primaryPos, age + 1.0));
-    } else {
-        imageStore(accumImage, pixel, vec4(color, 1.0));
-        imageStore(auxImageA, pixel, vec4(primaryPos, age + 1.0));
+    if (fringeSpread() > 0.) {
+        if (glassOwner != 0u) {
+            storeGlass(pixel,color,right,up);
+            return;
+        }
+        lens[lensIndex(pixel)].surface = 0u;
     }
-#endif
-
-    // Gamma correction for display
-    vec3 displayColor = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
-    imageStore(outputImage, pixel, vec4(displayColor, 1.0));
+    displayPixel(pixel,extent,color);
 }

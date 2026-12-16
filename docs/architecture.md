@@ -1,476 +1,148 @@
-# Architecture Guide
+# How Ray renders a scene
 
-This document provides an overview of the Ray's Bouncy Castle codebase structure, key components, and data flow.
+Ray has two applications. `ray` owns the Qt workspace, simulation and
+Vulkan viewer. `scenecheck` uses the same scene loader from the command
+line. Start with the [light field guide](light-field.md) for the visual
+effects or the [feature matrix](feature-matrix.md) for limitations.
 
-## Overview
+## From source to viewer
 
-Ray's Bouncy Castle is a GPU path tracer built on:
-- **Vulkan compute shaders** for ray tracing
-- **Qt6** for windowing and UI
-- **S-expression scene format** for declarative scene definition
-- **Parametric primitives library** for geometry representation
+| Stage | Code | Responsibility |
+| --- | --- | --- |
+| Startup | [main.cpp](../src/apps/ray/main.cpp) | Parse the command line, select a scene, create the Vulkan instance and configure device features |
+| Editing | [workspace.cpp](../src/apps/ray/workspace.cpp), [scene_editor.cpp](../src/apps/ray/scene_editor.cpp), [scene_graph.cpp](../src/apps/ray/scene_graph.cpp) | Manage documents and navigation, expose includes and relationships |
+| Session | [scene_session.cpp](../src/apps/ray/scene_session.cpp) | Preview the root with open buffers, apply control values, route commands and replace the viewer on a successful load |
+| Parsing | [sexp.h](../src/parametric/scene/sexp.h), [scene_loader.h](../src/parametric/scene/scene_loader.h) | Parse S-expressions, resolve includes and names, evaluate expressions and construct `SceneData` |
+| Motion | [scene_track.h](../src/parametric/scene/scene_track.h), [physics.cpp](../src/apps/ray/physics.cpp) | Sample authored channels and advance the Bullet world |
+| Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
 
-The architecture follows a modular design with clear separation between:
-- **Core rendering** (`src/core/`) - Vulkan renderer, camera, scene container
-- **Parametric library** (`src/parametric/`) - CSG, Bezier patches, materials, scene loader
-- **Applications** (`src/apps/`) - `ray` tracer, `scenecheck` validator
+The editor embeds a `RayWindow` in a widget container. The direct viewer and
+screenshot path show the same `QVulkanWindow` on its own. Preview reads the
+current source, including unsaved dependency tabs. Check runs validation
+without replacing the live viewer. A failed parse preserves the current
+preview. Applying a new scene creates fresh renderer state.
 
-## Directory Layout
+## Geometry
 
-```
-src/
-├── core/                       # Core rendering library (header-only)
-│   ├── types.h                # Vec3, math utilities
-│   ├── camera.h               # OrbitCamera with mouse controls
-│   ├── materials.h            # Material type enum (legacy)
-│   ├── geometry.h             # Geometry structs (legacy)
-│   ├── lights.h               # SpotLight with gobo patterns
-│   ├── scene.h                # Scene container (legacy API)
-│   └── renderer.h/cpp         # Vulkan renderer and window
-│
-├── parametric/                # Parametric primitives library
-│   ├── types.h                # Vec3, AABB, Ray (shared)
-│   │
-│   ├── bezier/                # Bezier patch implementation
-│   │   ├── patch.h            # Patch data structure (4x4 control points)
-│   │   ├── subdivision.h      # De Casteljau subdivision
-│   │   ├── bvh.h              # BVH acceleration structure
-│   │   ├── patch_group.h      # Collection of patches with BVH
-│   │   └── instance.h         # Transform instance (position, rotation, scale)
-│   │
-│   ├── csg/                   # Constructive Solid Geometry
-│   │   └── csg.h              # CSGScene, CSGNode, CSGPrimitive
-│   │
-│   ├── materials/             # Material library
-│   │   ├── material.h         # Material struct, MaterialLibrary
-│   │   └── presets/           # Preset materials (WIP)
-│   │
-│   └── scene/                 # Scene file loader
-│       ├── sexp.h             # S-expression parser
-│       └── scene_loader.h     # .scene file → SceneData
-│
-└── apps/                      # Applications
-    ├── ray/                   # Main ray tracer
-    │   ├── main.cpp           # Entry point, CLI parsing
-    │   └── ray_renderer.cpp   # RayWindow (Vulkan + scene integration)
-    │
-    └── scenecheck/            # Scene file validator
-        └── main.cpp           # CLI tool to parse and validate scenes
+Analytic shapes are CSG trees. The CPU builds a BVH over roots. The camera
+shader evaluates ray intervals for the primitives, combines them with
+Boolean operations and picks a boundary. A floor is a separate infinite
+plane. See [CSG data](../src/parametric/csg/csg.h) and the
+[interval routines](../shaders/includes/csg.glsl).
 
-shaders/
-├── ray.comp                   # Main compute shader
-└── includes/
-    ├── bezier.glsl            # Bezier patch intersection (Newton-Raphson)
-    ├── csg.glsl               # CSG tree traversal + boolean ops
-    ├── sdf.glsl               # Signed distance functions for primitives
-    ├── materials.glsl         # Material scattering (BRDF/BTDF)
-    ├── geometry.glsl          # Ray-primitive intersection utilities
-    ├── noise.glsl             # Procedural noise (Perlin, FBM)
-    └── random.glsl            # PCG random number generator
+OBJ faces and tessellated Bézier patches use the same indexed triangles.
+Ray builds one Vulkan bottom-level acceleration structure per local mesh.
+Both [camera and photon rays](../shaders/includes/mesh.glsl) use the same
+ray query and interpolate normals from the hit triangle’s barycentric
+coordinates. Transforming rays into local space leaves the structure
+unchanged when a body moves, rotates or scales.
 
-scenes/
-├── demo.scene                 # CSG showcase with teapot instances
-└── teapot.scene               # Utah teapot Bezier patch data
-```
+The shared top-level structure reserves mask bit zero for analytic photon
+queries. The other seven bits select mesh assets. With more than seven
+assets, the shader checks each candidate’s instance index before accepting
+it. The photon pass tests primitive bounding boxes and individual analytic
+surfaces. The camera still evaluates the full CSG expression.
 
-## Key Components
+## One displayed frame
 
-### 1. Renderer (src/core/renderer.h/cpp)
+1. `startNextFrame` advances simulation and tracks, handles camera motion
+   and checks the completed frame slot for pending work.
+2. `recordComputeCommands` uploads changed instances. In general scenes
+   `recordCausticsPass` updates the receiver map before camera shading.
+   [caustics.comp](../shaders/caustics.comp) traces and deposits light sheets.
+3. `recordField` clears invalid estimates or dispatches the last frame’s
+   requests indirectly. The first three words of storage binding 13 form
+   a `VkDispatchIndirectCommand`. The GPU resets queue counters before
+   the display pass appends the next requests. In general scenes,
+   mesh changes first trigger a GPU pass that carries unaffected
+   [reflection paths](light-field.md#which-reflections-can-survive-a-scene-change)
+   into the new pose. A separate dispatch updates [rough metal collectors](light-field.md#rough-metal-collectors)
+   against the current meshes and can request diffuse work along those rays.
+4. The display pass covers the viewport in 16 × 16 workgroups and writes
+   an RGBA8 storage image. [ray.comp](../shaders/ray.comp) handles general
+   visibility. On full frames with an open lens, the GPU marks silhouettes,
+   [gathers defocused light](light-field.md#focus-and-depth-of-field) and
+   indirectly dispatches the remaining physical pupil samples.
+   Pinhole physics views with dispersive glass reuse the lens records for
+   [a separate color gather](light-field.md#a-glint-and-a-colored-edge).
+   [room.comp](../shaders/room.comp) handles the specific
+   cutaway matched by [LightField::supportsRoom](../src/apps/ray/light_field.h).
+   The room also runs chart updates and a background sweep.
+5. A barrier makes compute writes visible to transfer and fragment work.
+   Ray copies the next job counts into a host-visible slot. The
+   [vertex](../shaders/present_vertex.vert) and
+   [fragment](../shaders/present_color.frag) shaders draw a full-screen
+   triangle in Qt’s default render pass. The screenshot path reads the
+   completed display image.
+6. Qt presents the frame. Active motion, capture, unfinished lighting or
+   simulation can request another update. The scheduler reads the count
+   only after Qt fences that slot for reuse.
 
-The `Renderer` class manages Vulkan resources:
-- **Compute pipeline** with `ray.comp` shader
-- **Storage buffers** for geometry, materials, BVH nodes
-- **Push constants** for per-frame parameters
-- **Image storage** for accumulation
+## CPU and shader contracts
 
-Key responsibilities:
-- Create Vulkan resources (buffers, descriptors, pipeline)
-- Upload scene data to GPU
-- Dispatch compute shader each frame
-- Handle window resize, screenshot capture
+| Data | CPU side | GPU side |
+| --- | --- | --- |
+| Camera, scene counts and field flags | [ray_renderer.h](../src/apps/ray/ray_renderer.h) and the camera upload | [scene_buffers.glsl](../shaders/includes/scene_buffers.glsl) |
+| Materials | [material.h](../src/parametric/materials/material.h) | [surface_material.glsl](../shaders/includes/surface_material.glsl) |
+| Queue, estimates and anchors | [light_field.h](../src/apps/ray/light_field.h) | [cache.glsl](../shaders/includes/field/cache.glsl) |
+| Receiver hash and cell size | `causticSpecialization` in the renderer | [spatial_hash.glsl](../shaders/includes/spatial_hash.glsl) shared by deposition and lookup |
 
-### 2. Scene Loader (src/parametric/scene/scene_loader.h)
+Both display layouts have an image at binding 0 and storage buffers at 1–15.
+Binding 5 holds the previous camera pose, optical settings, mesh pose
+number, world grid transform and changed mesh cells. General
+scenes also bind the acceleration structure at 16 and the
+[lens buffer](../shaders/includes/field/lens.glsl) at 17. Its 20-byte
+header starts with an indirect dispatch command. Each pixel has a 16-byte
+record. The work words hold one mask per 32 horizontal pixels followed
+by the pixel queue, so each row needs an extra record for every 32 pixels.
+Ray reserves this space at viewport creation for live aperture changes.
+If it exceeds the device storage buffer range, Ray uses physical lens
+sampling directly and skips camera-side fringing. The photon pipeline
+uses a separate descriptor layout. The [display schedule](light-field.md#dense-mesh-display)
+refreshes the whole output image on a pose change.
 
-Parses `.scene` files and builds scene data structures:
+The general diffuse field occupies about 6 MiB for 65,536 measurements,
+anchors and pending replacements plus a small queue. Directional reflection
+collectors and their [three priority queues](light-field.md#which-reflections-update-first)
+add about 8.9 MiB. Their 131,072 path masks add 8 MiB. Scenes with
+active photon work also allocate a 64 MiB receiver hash with a 160-byte
+header for the grid transform and two generations of photon coverage.
+The room has a separate chart layout. These sizes cover individual components. Mesh data, acceleration structures,
+photon sheets, display resources and staging allocations add to the total.
 
-```cpp
-SceneData data;
-SceneLoader::loadFile("demo.scene", data);
+## Changing the renderer
 
-// Access parsed data:
-data.csg;              // CSGScene (primitives + CSG tree)
-data.materials;        // MaterialLibrary
-data.patchGroups;      // Map<name, vector<Patch>>
-data.patchInstances;   // Instance transforms
-```
+- For a material, update the loader and CPU layout, shader evaluation,
+  inspector output and relevant photon behavior. Test both analytic and
+  mesh examples. The [materials guide](materials.md) lists differences.
+- For a new scene form, check the parser, editor relationships, variable
+  substitution, animation restrictions and validation of alternatives.
+- For a cache layout change, update the CPU byte counts, shader buffers,
+  clear ranges and binary readers in [the GPU test](../tests/light_field.py).
+  Include a moving scene so stale reuse is observable.
+- For a new shader, add it to `SHADERS` in [CMakeLists.txt](../CMakeLists.txt).
+  Output files use the source basename. Keep basenames distinct.
 
-**Input**: S-expression scene file
-**Output**: `SceneData` struct with:
-- `CSGScene` - primitives and CSG tree nodes
-- `MaterialLibrary` - named materials
-- `patchGroups` - Bezier patch data by name
-- `patchInstances` - instances with transforms
+## Build and verification
 
-### 3. CSG System (src/parametric/csg/csg.h)
+The CMake targets `ray_scene` and `raycore` supply interface dependencies.
+`ray_physics` links Bullet. `ray` depends on the shader target.
+`scenecheck` uses Qt Core and the scene headers. The default build type
+is `RelWithDebInfo` for single-configuration builds.
 
-Constructive Solid Geometry using tree representation:
-
-```cpp
-CSGScene csg;
-
-// Add primitives
-uint32_t sphere = csg.addSphere(0, 0, 0, 1.0f);
-uint32_t box = csg.addBox(0, 0, 0, 0.6f, 1.2f, 0.6f);
-
-// Create CSG tree
-uint32_t sphereNode = csg.addPrimitiveNode(sphere, materialId);
-uint32_t boxNode = csg.addPrimitiveNode(box, materialId);
-uint32_t subtract = csg.addSubtract(sphereNode, boxNode, materialId);
-
-// Mark as root (visible shape)
-csg.addRoot(subtract);
-```
-
-**GPU Representation**:
-- `CSGPrimitive[]` - geometric parameters (center, radius, etc.)
-- `CSGNode[]` - tree nodes (type, left, right, materialId)
-- `uint32_t[] roots` - indices of root nodes to render
-
-Shader traverses the CSG tree using SDF evaluation and boolean operations.
-
-### 4. Bezier Patches (src/parametric/bezier/)
-
-Bicubic Bezier patch ray tracing pipeline:
-
-**CPU Side**:
-1. **Load patches** - 4x4 control point grids
-2. **De Casteljau subdivision** - recursively subdivide until "flat enough"
-3. **BVH construction** - build acceleration structure over sub-patches
-4. **Upload to GPU** - sub-patches, BVH nodes, instances
-
-**GPU Side** (shaders/includes/bezier.glsl):
-1. **BVH traversal** - find candidate patches
-2. **Newton-Raphson** - solve for (u,v) intersection
-3. **Normal computation** - partial derivatives ∂S/∂u × ∂S/∂v
-
-```cpp
-BezierPatchGroup group;
-group.build(patches, maxDepth=4, flatnessThreshold=0.05f);
-
-// Create instance with transform
-BezierInstance inst;
-inst.posX = 0; inst.posY = 0; inst.posZ = -5;
-inst.scale = 0.5f;
-inst.rotY = 45.0f * DEG2RAD;
-inst.materialId = glassId;
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+python3 tests/light_field.py
+python3 tests/images.py  # requires Pillow
 ```
 
-### 5. Material System (src/parametric/materials/material.h)
+CTest discovers playable scene files, excludes library data and runs the
+[offscreen runtime suite](../tests/scene_runtime.cpp). With `spirv-val`
+available it also validates the compiled modules. The Python suite needs a
+working display, compatible GPU and validation layers. Passing scene
+validation alone says nothing about image quality.
 
-Materials define surface appearance:
-
-```cpp
-enum class MaterialType {
-    Diffuse,    // Lambertian
-    Metal,      // Conductor with roughness
-    Glass,      // Dielectric with IOR
-    Emissive,   // Light-emitting
-};
-
-struct Material {
-    float r, g, b;      // albedo color
-    uint32_t type;      // MaterialType
-    float roughness;    // 0=mirror, 1=rough
-    float metallic;     // 0=dielectric, 1=metal
-    float ior;          // index of refraction
-    float emissive;     // emission multiplier
-};
-```
-
-**MaterialLibrary** provides named material lookup:
-
-```cpp
-MaterialLibrary lib;
-lib.add("red", {0.9f, 0.2f, 0.2f, MaterialType::Metal, 0.05f, ...});
-lib.add("glass", {0.95f, 0.95f, 0.95f, MaterialType::Glass, 0.0f, ...});
-
-uint32_t id = lib.find("glass");
-```
-
-## Data Flow
-
-### Scene Loading → GPU Upload → Rendering
-
-```
-┌─────────────────┐
-│  demo.scene     │  S-expression file
-└────────┬────────┘
-         │ SceneLoader::loadFile()
-         v
-┌─────────────────┐
-│   SceneData     │  CPU-side scene representation
-│  - CSGScene     │  - Primitives + CSG tree
-│  - Materials    │  - Named materials
-│  - Patches      │  - Bezier control points
-│  - Instances    │  - Transforms
-└────────┬────────┘
-         │ RayWindow::loadScene()
-         │ + BezierPatchGroup::build()
-         v
-┌─────────────────┐
-│ GPU Buffers     │  Vulkan storage buffers
-│  - csgPrims     │  CSGPrimitive[]
-│  - csgNodes     │  CSGNode[]
-│  - materials    │  Material[]
-│  - bezierPatches│  BezierPatch[] (subdivided)
-│  - bvhNodes     │  BVHNode[]
-│  - instances    │  BezierInstance[]
-└────────┬────────┘
-         │ vkCmdDispatch()
-         v
-┌─────────────────┐
-│   ray.comp      │  Compute shader
-│  - Trace rays   │  - Ray-CSG intersection
-│  - BVH traverse │  - Ray-Bezier intersection
-│  - Material     │  - BRDF/BTDF scattering
-│  - Accumulate   │  - Progressive sampling
-└────────┬────────┘
-         │
-         v
-┌─────────────────┐
-│  Frame buffer   │  Display
-└─────────────────┘
-```
-
-### Detailed Trace
-
-1. **Parse scene file** (`.scene` → `SceneData`)
-   - S-expression parser tokenizes input
-   - `SceneLoader` builds CSG tree, material library, patch data
-
-2. **Preprocess geometry** (CPU)
-   - Bezier patches: De Casteljau subdivision → BVH
-   - CSG tree: already in GPU-ready format
-
-3. **Upload to GPU** (`SceneData` → Vulkan buffers)
-   - Allocate storage buffers
-   - Copy data: `vkCmdUpdateBuffer()` or staging buffers
-   - Bind to descriptor sets
-
-4. **Per-frame dispatch**
-   - Update push constants (frameIndex, camera, etc.)
-   - Dispatch compute shader: `(width/8, height/8, 1)` workgroups
-   - Each invocation traces 1+ rays per pixel
-
-5. **Shader execution** (`ray.comp`)
-   ```glsl
-   // Primary ray from camera
-   Ray ray = generateCameraRay(pixelCoord, camera);
-
-   // Intersect scene
-   HitRecord hit;
-   if (intersectScene(ray, hit)) {
-       // CSG intersection via SDF
-       intersectCSG(ray, hit);
-
-       // Bezier patch intersection via BVH + Newton-Raphson
-       intersectBezier(ray, hit);
-   }
-
-   // Shade hit point
-   Material mat = materials[hit.materialId];
-   vec3 color = evaluateMaterial(mat, ray, hit);
-
-   // Accumulate
-   imageStore(accumulationBuffer, pixelCoord, vec4(color, 1));
-   ```
-
-6. **Display**
-   - Vulkan presents swapchain image
-   - Accumulation buffer averaged over frames
-
-## Shader Architecture
-
-### ray.comp
-
-Main compute shader layout:
-
-```glsl
-#version 450
-#extension GL_EXT_control_flow_attributes : enable
-
-layout(local_size_x = 8, local_size_y = 8) in;
-
-// Push constants (per-frame)
-layout(push_constant) uniform PushConstants {
-    uint frameIndex;
-    uint sampleCount;
-    // ... camera, scene stats
-};
-
-// Storage buffers (scene data)
-layout(set = 0, binding = 0) buffer CSGPrimitives { ... };
-layout(set = 0, binding = 1) buffer CSGNodes { ... };
-layout(set = 0, binding = 2) buffer Materials { ... };
-layout(set = 0, binding = 3) buffer BezierPatches { ... };
-layout(set = 0, binding = 4) buffer BVHNodes { ... };
-
-// Image output
-layout(set = 0, binding = 10, rgba32f) uniform image2D accumulationImage;
-
-void main() {
-    // Pixel coordinate
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-
-    // Generate camera ray
-    Ray ray = cameraRay(pixel, camera);
-
-    // Path trace
-    vec3 color = tracePath(ray);
-
-    // Accumulate
-    vec4 prev = imageLoad(accumulationImage, pixel);
-    vec4 next = mix(prev, vec4(color, 1), 1.0 / frameIndex);
-    imageStore(accumulationImage, pixel, next);
-}
-```
-
-### Includes
-
-Modular GLSL includes:
-
-- **sdf.glsl**: SDF primitives (sphere, box, cylinder, cone, torus)
-- **csg.glsl**: CSG tree traversal, boolean operations
-- **bezier.glsl**: Newton-Raphson patch intersection
-- **materials.glsl**: BRDF/BTDF evaluation
-- **geometry.glsl**: Ray-AABB, ray-plane utilities
-- **random.glsl**: PCG random number generator
-- **noise.glsl**: Perlin noise, FBM
-
-Shaders are compiled with `-I shaders/includes` so they can:
-
-```glsl
-#include "sdf.glsl"
-#include "csg.glsl"
-#include "bezier.glsl"
-```
-
-## Build System
-
-CMake structure:
-
-```cmake
-# Core library (header-only, interface target)
-add_library(raycore INTERFACE)
-target_include_directories(raycore INTERFACE src/core src/parametric)
-target_link_libraries(raycore INTERFACE Qt6::Core Vulkan::Vulkan)
-
-# Helper function for apps
-function(add_demo name dir)
-    qt_add_executable(${name} ${ARGN})
-    target_link_libraries(${name} PRIVATE raycore Qt6::Widgets)
-    # Shader dependency + copy to build dir
-    add_dependencies(${name} shaders)
-endfunction()
-
-# Applications
-add_demo(ray src/apps/ray main.cpp ray_renderer.cpp)
-add_executable(scenecheck src/apps/scenecheck/main.cpp)
-```
-
-**Shader Compilation**:
-
-```cmake
-foreach(SHADER ${SHADERS})
-    add_custom_command(
-        OUTPUT ${SHADER_SPV}
-        COMMAND glslc -O --target-env=vulkan1.2
-                -I${SHADER_SOURCE_DIR}/includes
-                ${SHADER_SRC} -o ${SHADER_SPV}
-        DEPENDS ${SHADER_SRC} ${SHADER_INCLUDES}
-    )
-endforeach()
-```
-
-## Extension Points
-
-### Adding a New Primitive
-
-1. **Define primitive** in `src/parametric/csg/csg.h`:
-   ```cpp
-   enum class CSGPrimType { ..., MyPrimitive };
-   uint32_t CSGScene::addMyPrimitive(float x, float y, float z, ...);
-   ```
-
-2. **Add SDF** in `shaders/includes/sdf.glsl`:
-   ```glsl
-   float sdMyPrimitive(vec3 p, vec3 params) { ... }
-   ```
-
-3. **Update shader dispatch** in `shaders/includes/csg.glsl`:
-   ```glsl
-   case PRIM_MY_PRIMITIVE:
-       d = sdMyPrimitive(p, ...);
-       break;
-   ```
-
-4. **Scene loader** in `src/parametric/scene/scene_loader.h`:
-   ```cpp
-   if (type == "my-primitive") {
-       uint32_t prim = data_.csg.addMyPrimitive(...);
-       return data_.csg.addPrimitiveNode(prim, matId);
-   }
-   ```
-
-### Adding a New Material Type
-
-1. **Extend enum** in `src/parametric/materials/material.h`:
-   ```cpp
-   enum class MaterialType { ..., MyMaterial };
-   ```
-
-2. **Implement BRDF** in `shaders/includes/materials.glsl`:
-   ```glsl
-   case MAT_MY_MATERIAL:
-       scatteredRay = myMaterialScatter(ray, hit, mat);
-       break;
-   ```
-
-3. **Scene loader** support in `scene_loader.h`:
-   ```cpp
-   if (typeName == "my-material")
-       mat.type = MaterialType::MyMaterial;
-   ```
-
-## Performance Considerations
-
-### CPU Side
-
-- **Bezier subdivision**: Done once at load time, cached in BVH
-- **Scene loading**: Fast (S-expression parser is simple)
-- **GPU upload**: Typically < 10ms for complex scenes
-
-### GPU Side
-
-- **CSG intersection**: O(tree depth), typically 3-5 nodes
-- **BVH traversal**: O(log n) for n patches
-- **Newton-Raphson**: 10 iterations, converges quickly with subdivision
-- **Path tracing**: 1-8 bounces per ray
-
-**Bottlenecks**:
-- Deep CSG trees (prefer balanced trees)
-- Large BVH nodes (ensure patches are well-subdivided)
-- High bounce counts (exponential path explosion)
-
-**Optimizations**:
-- BVH with tight AABBs (reduces false positives)
-- Early ray termination (opacity culling)
-- Importance sampling for materials
-- Next Event Estimation (NEE) for direct lighting
-
-## Related Documentation
-
-- [Scene Format Reference](scene-format.md) - `.scene` file syntax
-- [Materials Guide](materials.md) - Material types and properties
-- [ADR-007: SDF-based CSG](adr/ADR-007-sdf-based-csg.md)
-- [ADR-008: Parametric Primitives Library](adr/ADR-008-parametric-primitives-library.md)
+The [decision records](adr/README.md) preserve earlier architecture and
+experiments. Use this page and the linked code for the current pipeline.

@@ -13,49 +13,105 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 }
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
-    vec3 grid = p/patchSize;
+    // A rotated box still has six flat faces. Give each its own 2D lattice
+    // so the two sides of an edge never compete for the same world cell.
+    // Anchors and Gaussian distances remain in world units.
+    mat3 frame = mat3(1.);
+    uint key = surface;
+    vec3 axisNormal = n;
+    if (surface >= 2u && surface < 0x80000000u) {
+        CSGNode node = csgNodes[surface-2u];
+        if (node.type == CSG_NODE_PRIMITIVE && csgPrimitives[node.left].type == CSG_PRIM_BOX) {
+            CSGTransform t = csgTransforms[node.left];
+            frame = transpose(buildRotationMatrix(t.rotX,t.rotY,t.rotZ));
+            axisNormal = round(frame*n);
+            int face = int(dot(axisNormal,vec3(1.,2.,3.)));
+            key ^= uint(face)*0x9e3779b9u;
+            // Drop the perpendicular coordinate, including its roundoff.
+            for (int i=0; i<3; ++i) frame[i] *= 1.-abs(axisNormal);
+        }
+    }
+    vec3 grid = (frame*p)/patchSize;
     ivec3 cell = ivec3(floor(grid));
-    uint id = patchIndex(cell,surface);
+    uint id = patchIndex(cell,key);
     Anchor prior = gi.anchors[id];
-    bool valid = matches(prior,surface,p,n) && all(equal(ivec3(floor(prior.point/patchSize)),cell));
+    bool valid = matches(prior,surface,p,n) && all(equal(ivec3(floor((frame*prior.point)/patchSize)),cell));
     // A single glass silhouette can reveal thousands of remote cells.
     // Keep these paths from evicting the visible room or starving refinement.
     bool vacant = prior.surface == 0u;
-    if ((valid && gi.samples[id].status == 0u) || vacant || (!valid && primary)) {
+    // Keep a visible incumbent across hash collisions. Reclaim its slot
+    // after a full stagger cycle out of view, including settled samples.
+    uint epoch = pc.fieldFrame + 1u;
+    bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
+    if (valid && gi.samples[id].status != 0u) {
+        atomicMax(gi.samples[id].epoch,epoch);
+    } else if ((valid || vacant || reclaim) && (primary || ((id + epoch) & 1u) == 0u)) {
+        // Give each location a primary-only turn. A refraction reaching
+        // the same patch first must not keep it in the last queue forever.
         uint tier = primary ? (valid ? 2u : 0u) : 3u;
         if (requestPatch(id,tier,p,patchSize))
             gi.pending[id] = valid ? prior : Anchor(p,surface,n,patchSize);
     }
 
-    // A compact Gaussian over the tangent plane, with a smooth cutoff
-    // before the stencil changes. Axis-aligned walls need only nine taps.
-    // Validate the true position, orientation and surface after hashing.
-    vec3 sum = vec3(0.);
-    float weight = 0.;
-    ivec3 reach = ivec3(lessThan(abs(n),vec3(.99999)));
-    for (int z=-reach.z;z<=reach.z;z++)
-    for (int y=-reach.y;y<=reach.y;y++)
-    for (int x=-reach.x;x<=reach.x;x++) {
+    // Reconstruct a broad estimate and a narrower, well-sampled one.
+    // Mask both by actual surface identity, normal and tangent distance.
+    // Widen the footprint only along planes to keep curved lookups bounded.
+    ivec3 axes = ivec3(lessThan(abs(axisNormal),vec3(.99999)));
+    int extent = axes.x + axes.y + axes.z == 2 ? 2 : 1;
+    ivec3 reach = extent * axes;
+    vec4 broad = vec4(0.), fine = vec4(0.);
+    for (int z=-reach.z; z<=reach.z; ++z)
+    for (int y=-reach.y; y<=reach.y; ++y)
+    for (int x=-reach.x; x<=reach.x; ++x) {
         ivec3 c = cell+ivec3(x,y,z);
-        vec3 delta = (vec3(c)+.5)-grid;
+        vec3 delta = (vec3(c)+.5-grid) * vec3(axes);
         float r2 = dot(delta,delta);
-        if (r2>=2.25) continue;
-        uint k = patchIndex(c,surface);
+        float limit = float(extent)+.5;
+        if (r2 >= limit*limit) continue;
+        uint k = patchIndex(c,key);
         Anchor a = gi.anchors[k];
-        if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor(a.point/patchSize)),c))) continue;
+        if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor((frame*a.point)/patchSize)),c))) continue;
         vec3 d = (a.point-p)/patchSize;
-        float w = exp(-.85*dot(d,d))*(1.-smoothstep(1.,2.25,r2));
+        float d2 = dot(d,d);
         vec3 light = gi.samples[k].mean;
         if (debugField()) {
             uint status = gi.samples[k].status;
             light = status == 1u ? vec3(.02,.7,.18) :
                     status == 2u ? vec3(1.,.03,.33) : vec3(1.,.39,.01);
         }
-        sum += w*light;
-        weight += w;
+        // Fade out before the integer stencil changes. The sample count
+        // controls detail locally, even for a new reveal long after startup.
+        float taper = 1.-smoothstep(float(extent*extent),limit*limit,r2);
+        float w = exp(-.4*d2);
+        vec4 sampleLight = vec4(light,1.) * taper;
+        broad += sampleLight*w;
+        fine += sampleLight*(w*w*smoothstep(0.,6.,float(gi.samples[k].batches)));
     }
-    if (debugField() && weight == 0.) return vec3(.01,.14,.85);
-    return sum / max(weight,.035);
+    vec3 priorLight = debugField() ? vec3(.01,.14,.85) : vec3(pc.skyAmbient);
+    // A single normalized sample would otherwise cancel its own falloff.
+    vec3 base = mix(priorLight, broad.rgb/max(broad.a,1e-6), smoothstep(0.,1.25,broad.a));
+    return mix(base, fine.rgb/max(fine.a,1e-6), smoothstep(0.,2.5,fine.a));
+}
+
+// For small sets of glass spheres the projected limb gives a continuous
+// estimate of the visible solar disk, including just outside the shadow.
+// Return a negative result when a general visibility query is needed.
+float sphereVisibility(vec3 p, vec3 dir) {
+    if (pc.numCSGRoots > 16u || pc.causticPasses == 0u) return -1.;
+    float visible = 1.;
+    for (uint i = 0; i < pc.numCSGRoots; ++i) {
+        CSGNode node = csgNodes[csgRoots[i]];
+        if (node.type != CSG_NODE_PRIMITIVE || materials[node.materialId].type != MAT_GLASS) return -1.;
+        CSGPrimitive sphere = csgPrimitives[node.left];
+        if (sphere.type != CSG_PRIM_SPHERE) return -1.;
+        vec3 delta = vec3(sphere.x,sphere.y,sphere.z) - p;
+        float depth = dot(delta,dir);
+        if (depth <= 0.) continue;
+        float limb = length(delta - depth*dir) - sphere.param0*csgTransforms[node.left].scale;
+        float disk = max(.0001, depth * pc.sunAngularRadius);
+        visible = min(visible,smoothstep(-disk,disk,limb));
+    }
+    return visible;
 }
 
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
@@ -69,8 +125,16 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         vec3 normal;
         uint mesh;
         int mat;
-        if (hitAllInstances(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh) ||
-            hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat)) visibility = .3;
+        if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
+            visibility = .3;
+        } else {
+            visibility = sphereVisibility(origin,dir);
+            if (visibility < 0.) {
+                visibility = 1.;
+                if (hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
+                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS ? 0. : .3;
+            }
+        }
 #endif
         result = albedo*light*dot(n,dir)*visibility*.85;
     }
@@ -87,7 +151,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
-    vec3 result = directDiffuse(p,n,albedo) + albedo*(pc.skyAmbient + indirect);
+    vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += sampleCausticMap(p,n)*albedo;
 #endif
@@ -109,7 +173,7 @@ vec3 incidentLight(vec3 origin, vec3 d) {
         vec3 p = origin + floorT*d;
         return directDiffuse(p,floorN,surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z)));
     }
-    if (!hit) return vec3(0.);
+    if (!hit) return vec3(pc.skyAmbient);
     Material m = materials[mat];
     if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return vec3(0.);
     vec3 p = origin+t*d;

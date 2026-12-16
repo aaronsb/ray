@@ -33,6 +33,8 @@ set(SHADERS
     ray.comp
     room.comp
     caustics.comp
+    present_vertex.vert
+    present_color.frag
 )
 
 foreach(SHADER ${SHADERS})

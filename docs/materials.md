@@ -1,546 +1,144 @@
-# Materials Guide
+# Materials
 
-This guide covers the material system in Ray's Bouncy Castle, including material types, properties, and usage in scene files.
+![Eighteen spheres with procedural patterns, metals, glass and seeded glazes](media/material-library.png)
 
-## Overview
+Open [material-library.scene](../scenes/materials/material-library.scene)
+and press **Ctrl+D**. Change the seed to regenerate the back row. Change
+the rotation to inspect the front row. The middle row illustrates an
+important difference between an optical property and a sampling artifact.
+Rough metal broadens a reflection. A fixed camera ray through a complicated
+glass mesh can leave persistent flecks even on a perfectly smooth surface.
 
-Materials define how light interacts with surfaces. The path tracer supports physically-based materials with properties like:
-- **Albedo**: Surface color
-- **Roughness**: Surface smoothness (mirror vs matte)
-- **Metallic**: Conductor vs dielectric
-- **IOR**: Index of refraction (for glass)
-- **Emissive**: Self-illumination
-
-## Material Types
-
-### Diffuse
-
-Lambertian diffuse reflection (matte surfaces).
-
-**Properties**:
-- `rgb`: Albedo color (0-1 range)
-
-**Typical uses**:
-- Matte paint, paper, clay
-- Rough stone, concrete
-- Cloth, fabrics
-
-**Examples**:
+## Define and reuse a finish
 
 ```lisp
-; Matte red
-(material red (type diffuse) (rgb 0.9 0.2 0.2))
-
-; White paper
-(material paper (type diffuse) (rgb 0.95 0.95 0.95))
-
-; Dark stone
-(material stone (type diffuse) (rgb 0.3 0.3 0.3))
-
-; Green grass
-(material grass (type diffuse) (rgb 0.2 0.6 0.2))
+(physics off)
+(material copper (family metals) (type metal)
+  (rgb 0.95 0.49 0.32) (roughness 0.08))
+(material brushed (base copper) (roughness 0.32))
+(material amber (family amorphous) (type glass)
+  (rgb 0.99 0.63 0.18) (ior 1.55))
+(sun (intensity 1))
+(shape (sphere (at -1 1 0) (r 1)) brushed)
+(shape (sphere (at 1 1 0) (r 1)) amber)
 ```
 
-**Behavior**:
-- Scatters light uniformly in all directions
-- No specular highlights
-- Energy-conserving (reflects up to albedo amount)
+Names are unique. Define a base before using it and put `base` first.
+Inheritance copies the material, its seed and family. Later properties
+override that copy. The [shared library](../scenes/lib/materials.inc)
+provides chalk, ink, chrome, brass, crystal, woods and other starting points.
 
-### Metal
+| Property | Default and range | Interpretation |
+| --- | --- | --- |
+| `type` | `diffuse` | Selects the shading function. Set it before optical properties. |
+| `rgb` or `albedo` | (0.8, 0.8, 0.8), each 0–1 | Reflectance, transmission tint or emitter color, depending on type |
+| `roughness` | 0.5, range 0–1 | Width of a metal’s specular lobe. Zero is polished. |
+| `metallic` | 0, range 0–1 | Bump strength on metal meshes in the current shader. Use `type metal` to select reflection. |
+| `ior` | 1, range 1–100 | Index of refraction. Supply a value above 1 for refractive glass. |
+| `emissive` | 0, range 0–10⁹ | Radiance multiplier for `type emissive` |
+| `color2` or `rgb2` | Black, each channel 0–1 | Second pattern color |
+| `scale` | 1, range 10⁻⁶–10⁶ | Spatial frequency. Higher values produce smaller features. |
+| `offset` | (0, 0, 0), each ±10⁶ | Translation applied after frequency scaling in pattern coordinates |
+| `family` | `unspecified` | Classification for grouping and physics palettes |
 
-Conductor with configurable roughness (Fresnel + microfacet BRDF).
+## What the shader evaluates
 
-**Properties**:
-- `rgb`: Albedo (metallic tint)
-- `roughness`: Surface roughness (0=mirror, 1=rough)
+**Diffuse.** Ray multiplies albedo by direct and reconstructed indirect
+lighting and adds the reflected contribution from the caustic map. Checker,
+noise, granite, marble and stripes supply a spatially varying diffuse color.
 
-**Typical uses**:
-- Polished metals (gold, silver, copper, aluminum)
-- Brushed steel, anodized aluminum
-- Chrome, mirrors
+**Metal.** Visible rough metals use [directional Gaussian collectors](light-field.md#rough-metal-collectors)
+with up to 128 GGX samples per patch. During motion or on a fresh reveal
+you may see a sharper reflection. When the reflected core fits inside
+one pixel Ray keeps the central ray, preserving fine lines on polished metal. The [projection room](light-field.md#the-projection-room)
+integrates cached incident samples for its rough sphere. Press **R**
+there to compare the two finishes with the same light field.
 
-**Examples**:
+**Glass.** Trace the same checker edge through the colored spheres and the
+[dragon](dragon.md). Refraction depends on incidence and IOR. At an interface
+where transmission is impossible the ray reflects internally. Ray uses
+different approximations for each geometry path.
+
+| Geometry | Treatment |
+| --- | --- |
+| Standalone analytic sphere | RGB describes transmission through one scene unit. Transmission over length `d` is `rgb^d` per channel. The primary entry splits off one reflected path. Light rays lose Fresnel energy at both boundaries. |
+| Other analytic glass | The camera applies tint at transmitted boundaries. The light path applies the tint twice per traversal. |
+| Mesh glass | The primary entry splits off an untinted Fresnel reflection. Transmission applies boundary tint and distance-dependent absorption on exit. The photon path uses paired tint. |
+| Projection room | Analytic sphere directions sample the room charts. See its [projection shader](../shaders/includes/field/projection.glsl). |
+
+Consequently, identical RGB values need not give matching apparent density
+on every shape. The general renderer has no rough-glass scattering control.
+Set `dispersion` in the physics scene or use `--dispersion` to change the
+spectral paths cast onto receivers. Pinhole physics scenes also use this
+value to [estimate color separation in glass](light-field.md#a-glint-and-a-colored-edge).
+
+**Emission.** A visible emitter returns its color times `emissive`.
+For example, `(material panel (type emissive) (rgb 1 0.95 0.85) (emissive 15))`
+defines the finish only. Apply it to geometry. Direct area-light sampling
+uses analytic emitters. A named [projector source](physics.md#projector-and-prism)
+has additional shape requirements.
+
+The three Cornell scenes use the same [square panel](../scenes/lib/cornell.inc).
+The general renderer integrates the facing side of thin horizontal box
+emitters. It uses 16 fixed samples for direct shading, a single center
+sample for live projector scenes and a changing sample for diffuse
+collector updates. The projection room integrates its own chart.
+The **panel-power** control also sets the pendant and Gem Drop catchlight
+independently of their projectors.
+
+## Patterns and generated sets
 
 ```lisp
-; Mirror-like gold
-(material gold (type metal) (rgb 0.83 0.69 0.22) (roughness 0.02))
-
-; Brushed steel
-(material steel (type metal) (rgb 0.78 0.78 0.78) (roughness 0.3))
-
-; Polished silver
-(material silver (type metal) (rgb 0.95 0.95 0.97) (roughness 0.02))
-
-; Copper
-(material copper (type metal) (rgb 0.95 0.64 0.54) (roughness 0.05))
-
-; Rough aluminum
-(material aluminum (type metal) (rgb 0.91 0.92 0.92) (roughness 0.5))
+(physics off)
+(seed 17)
+(material tile (type checker) (rgb 0.9 0.9 0.9)
+  (color2 0.08 0.14 0.25) (scale 2))
+(materials glaze 3 (type diffuse) (family minerals)
+  (rgb (random 0.2 0.95) 0.4 (+ 0.2 (* 0.2 (index)))))
+(sun (intensity 1))
+(floor (y 0) tile)
+(shape (sphere (at -2 1 0) (r 1)) glaze-1)
+(shape (sphere (at 0 1 0) (r 1)) glaze-2)
+(shape (sphere (at 2 1 0) (r 1)) glaze-3)
 ```
 
-**Behavior**:
-- Fresnel reflectance (grazing angles reflect more)
-- Microfacet distribution (roughness controls highlight size)
-- Energy-conserving GGX distribution
-- No transmission (fully opaque)
-
-**Roughness guide**:
-- `0.0 - 0.05`: Mirror-like (chrome, polished metal)
-- `0.1 - 0.3`: Glossy (polished wood, car paint)
-- `0.4 - 0.6`: Satin (brushed metal, anodized surfaces)
-- `0.7 - 1.0`: Rough (oxidized metal, rust)
-
-### Glass
-
-Dielectric with refraction (Fresnel + Snell's law).
-
-**Properties**:
-- `rgb`: Tint color (0-1 range)
-- `ior`: Index of refraction
-
-**Typical uses**:
-- Glass, crystal
-- Water, ice
-- Transparent plastics, acrylic
-- Gemstones (diamond, sapphire)
-
-**Examples**:
-
-```lisp
-; Clear glass
-(material glass (type glass) (rgb 0.95 0.95 0.95) (ior 1.5))
-
-; Water
-(material water (type glass) (rgb 0.9 0.95 1.0) (ior 1.33))
-
-; Diamond
-(material diamond (type glass) (rgb 1.0 1.0 1.0) (ior 2.42))
-
-; Emerald (tinted)
-(material emerald (type glass) (rgb 0.3 0.8 0.5) (ior 1.57))
-
-; Acrylic plastic
-(material acrylic (type glass) (rgb 0.98 0.98 0.98) (ior 1.49))
-```
-
-**Behavior**:
-- Fresnel reflectance (angle-dependent)
-- Refraction via Snell's law
-- Total internal reflection at grazing angles
-- Dispersion not yet implemented (future: chromatic aberration)
-
-**IOR values**:
-| Material | IOR |
-|----------|-----|
-| Vacuum | 1.0 |
-| Air | 1.0003 |
-| Water | 1.33 |
-| Glass (crown) | 1.52 |
-| Glass (flint) | 1.6-1.7 |
-| Sapphire | 1.77 |
-| Diamond | 2.42 |
-
-### Emissive
-
-Self-illuminating surface (light source).
-
-**Properties**:
-- `rgb`: Emission color
-- `emissive`: Emission multiplier (brightness)
-
-**Typical uses**:
-- Area lights, light panels
-- Glowing objects (neon, plasma)
-- Sky dome (future)
-
-**Examples**:
-
-```lisp
-; White light (bright)
-(material light (type emissive) (rgb 1.0 1.0 1.0) (emissive 10.0))
-
-; Warm light (incandescent)
-(material warm_light (type emissive) (rgb 1.0 0.9 0.7) (emissive 5.0))
-
-; Blue neon
-(material neon_blue (type emissive) (rgb 0.2 0.5 1.0) (emissive 8.0))
-
-; Dim red glow
-(material red_glow (type emissive) (rgb 1.0 0.2 0.2) (emissive 2.0))
-```
-
-**Behavior**:
-- Does not reflect light (pure emission)
-- Contributes to global illumination
-- Visible in reflections and refractions
-- No shadows cast (not a directional light)
-
-**Emission guide**:
-- `1.0 - 3.0`: Dim glow (ambient lighting)
-- `5.0 - 10.0`: Moderate light (indoor lighting)
-- `10.0 - 50.0`: Bright light (outdoor, sun)
-- `100.0+`: Very bright (sun, explosions)
-
-## Material Properties
-
-### RGB / Albedo
-
-Surface color in linear RGB space (0-1 range).
-
-```lisp
-(rgb 0.9 0.2 0.2)     ; Red
-(rgb 0.2 0.8 0.3)     ; Green
-(rgb 0.2 0.4 0.9)     ; Blue
-(rgb 0.9 0.9 0.9)     ; White
-(rgb 0.1 0.1 0.1)     ; Dark gray
-```
-
-**Notes**:
-- Values are linear (not sRGB)
-- Values > 1.0 are clamped
-- For emissive, use high `emissive` multiplier instead of high RGB
-
-### Roughness
-
-Surface microsurface roughness (0-1 range).
-
-```lisp
-(roughness 0.0)    ; Perfect mirror
-(roughness 0.05)   ; Very shiny (chrome)
-(roughness 0.2)    ; Glossy (polished wood)
-(roughness 0.5)    ; Satin (brushed metal)
-(roughness 1.0)    ; Completely rough (matte)
-```
-
-**Applies to**:
-- `metal` (specular highlight size)
-- Future: `rough-glass` (frosted glass)
-
-### Metallic
-
-Not currently used (reserved for future PBR workflow).
-
-In a full PBR system, this would control:
-- 0.0: Dielectric (non-metal)
-- 1.0: Conductor (metal)
-
-Currently, use `type metal` or `type diffuse` instead.
-
-### IOR (Index of Refraction)
-
-Refraction amount for glass materials.
-
-```lisp
-(ior 1.0)     ; No refraction (air)
-(ior 1.33)    ; Water
-(ior 1.5)     ; Glass
-(ior 1.77)    ; Sapphire
-(ior 2.42)    ; Diamond
-```
-
-**Applies to**:
-- `glass` (refraction strength)
-
-**Effect on appearance**:
-- Low IOR (1.0-1.3): Subtle refraction (water, thin glass)
-- Medium IOR (1.5-1.7): Normal glass, crystals
-- High IOR (2.0+): Strong refraction (diamond), high reflectance
-
-### Emissive
-
-Emission multiplier for light-emitting materials.
-
-```lisp
-(emissive 0.0)     ; No emission
-(emissive 5.0)     ; Moderate light
-(emissive 10.0)    ; Bright light
-(emissive 50.0)    ; Very bright
-```
-
-**Applies to**:
-- `emissive` (brightness control)
-
-## Material Library
-
-Define materials once, reuse in multiple shapes:
-
-```lisp
-; Material definitions
-(material red_metal (type metal) (rgb 0.9 0.2 0.2) (roughness 0.05))
-(material glass (type glass) (rgb 0.95 0.95 0.95) (ior 1.5))
-
-; Use materials
-(shape (sphere (at -2 1 0) (r 1.0)) red_metal)
-(shape (sphere (at  2 1 0) (r 1.0)) glass)
-
-(shape (subtract
-         (sphere (at 0 1 0) (r 1.2))
-         (box (at 0 1 0) (half 0.6 1.5 0.6)))
-       red_metal)
-```
-
-### Reusable Material Libraries
-
-Create a shared material library:
-
-```lisp
-; materials.scene
-(material white (type diffuse) (rgb 0.9 0.9 0.9))
-(material black (type diffuse) (rgb 0.1 0.1 0.1))
-
-(material gold (type metal) (rgb 0.83 0.69 0.22) (roughness 0.02))
-(material silver (type metal) (rgb 0.95 0.95 0.97) (roughness 0.02))
-(material copper (type metal) (rgb 0.95 0.64 0.54) (roughness 0.05))
-
-(material glass (type glass) (rgb 0.95 0.95 0.95) (ior 1.5))
-(material water (type glass) (rgb 0.9 0.95 1.0) (ior 1.33))
-```
-
-Include in scenes:
-
-```lisp
-; demo.scene
-(include "materials.scene")
-
-(shape (sphere (at 0 1 0) (r 1.0)) gold)
-(shape (box (at 2 1 0) (half 0.8 0.8 0.8)) glass)
-```
-
-## Common Material Presets
-
-### Metals
-
-```lisp
-; Gold (shiny)
-(material gold (type metal) (rgb 0.83 0.69 0.22) (roughness 0.02))
-
-; Silver (mirror-like)
-(material silver (type metal) (rgb 0.95 0.95 0.97) (roughness 0.02))
-
-; Copper (polished)
-(material copper (type metal) (rgb 0.95 0.64 0.54) (roughness 0.05))
-
-; Brushed aluminum
-(material aluminum (type metal) (rgb 0.91 0.92 0.92) (roughness 0.4))
-
-; Chrome (perfect mirror)
-(material chrome (type metal) (rgb 0.95 0.95 0.95) (roughness 0.0))
-
-; Iron (rough)
-(material iron (type metal) (rgb 0.56 0.57 0.58) (roughness 0.5))
-```
-
-### Dielectrics
-
-```lisp
-; Clear glass (window)
-(material clear_glass (type glass) (rgb 0.95 0.95 0.95) (ior 1.52))
-
-; Water
-(material water (type glass) (rgb 0.9 0.95 1.0) (ior 1.33))
-
-; Diamond
-(material diamond (type glass) (rgb 1.0 1.0 1.0) (ior 2.42))
-
-; Ruby (tinted glass)
-(material ruby (type glass) (rgb 0.9 0.2 0.2) (ior 1.77))
-
-; Sapphire (tinted glass)
-(material sapphire (type glass) (rgb 0.2 0.3 0.8) (ior 1.77))
-
-; Ice
-(material ice (type glass) (rgb 0.95 0.98 1.0) (ior 1.31))
-```
-
-### Diffuse
-
-```lisp
-; White matte
-(material white_matte (type diffuse) (rgb 0.9 0.9 0.9))
-
-; Red clay
-(material clay (type diffuse) (rgb 0.7 0.3 0.2))
-
-; Concrete
-(material concrete (type diffuse) (rgb 0.5 0.5 0.5))
-
-; Wood (light)
-(material wood (type diffuse) (rgb 0.6 0.4 0.2))
-
-; Grass
-(material grass (type diffuse) (rgb 0.2 0.6 0.2))
-
-; Sky blue (for backgrounds)
-(material sky (type diffuse) (rgb 0.5 0.7 1.0))
-```
-
-### Emissive
-
-```lisp
-; White light (bright)
-(material white_light (type emissive) (rgb 1.0 1.0 1.0) (emissive 10.0))
-
-; Warm light (incandescent)
-(material warm_light (type emissive) (rgb 1.0 0.8 0.6) (emissive 8.0))
-
-; Cool light (fluorescent)
-(material cool_light (type emissive) (rgb 0.9 0.95 1.0) (emissive 6.0))
-
-; Red neon
-(material red_neon (type emissive) (rgb 1.0 0.1 0.1) (emissive 5.0))
-
-; Blue glow
-(material blue_glow (type emissive) (rgb 0.2 0.5 1.0) (emissive 3.0))
-```
-
-## Shader Implementation
-
-Materials are evaluated in `shaders/includes/materials.glsl`:
-
-### Material Structure
-
-```glsl
-struct Material {
-    float r, g, b;      // albedo
-    uint type;          // MaterialType enum
-    float roughness;    // 0=mirror, 1=rough
-    float metallic;     // (reserved)
-    float ior;          // index of refraction
-    float emissive;     // emission multiplier
-};
-```
-
-### Material Types (GLSL)
-
-```glsl
-#define MAT_DIFFUSE    0
-#define MAT_METAL      1
-#define MAT_GLASS      2
-#define MAT_EMISSIVE   3
-```
-
-### BRDF Evaluation
-
-```glsl
-vec3 scatter(Material mat, vec3 rayDir, vec3 normal, inout uint rngState) {
-    if (mat.type == MAT_DIFFUSE) {
-        // Lambertian diffuse
-        return cosineSampleHemisphere(normal, rngState);
-    }
-    else if (mat.type == MAT_METAL) {
-        // Specular reflection + GGX microfacet
-        vec3 reflected = reflect(rayDir, normal);
-        return sampleGGX(reflected, mat.roughness, rngState);
-    }
-    else if (mat.type == MAT_GLASS) {
-        // Fresnel + refraction
-        float fresnel = schlickFresnel(rayDir, normal, mat.ior);
-        if (random(rngState) < fresnel) {
-            return reflect(rayDir, normal);
-        } else {
-            return refract(rayDir, normal, mat.ior);
-        }
-    }
-    else if (mat.type == MAT_EMISSIVE) {
-        // No scattering (absorbed)
-        return vec3(0);
-    }
-}
-```
-
-## Best Practices
-
-### Physical Accuracy
-
-1. **Use realistic albedo values**:
-   - Most materials have albedo < 0.9
-   - Dark materials: 0.02 - 0.2
-   - Mid-tone: 0.3 - 0.6
-   - Light: 0.7 - 0.9
-
-2. **Use realistic IOR values**:
-   - Reference tables for accurate refraction
-   - Diamond IOR is 2.42, not 3.0+
-
-3. **Balance roughness**:
-   - Perfect mirrors (0.0) are rare in nature
-   - Most metals have some roughness (0.02 - 0.2)
-
-### Performance
-
-1. **Limit glass nesting**:
-   - Nested glass objects cause many refraction bounces
-   - Use max 2-3 levels of glass nesting
-
-2. **Use emissive sparingly**:
-   - Too many emissive surfaces slow convergence
-   - Prefer 1-3 area lights per scene
-
-3. **Rough metals converge faster**:
-   - Roughness 0.2+ converges faster than mirrors
-   - Perfect mirrors (0.0) need many samples
-
-### Artistic Control
-
-1. **Material contrast**:
-   - Mix rough and smooth materials
-   - Vary albedo for visual interest
-
-2. **Color harmony**:
-   - Use complementary colors for appeal
-   - Tint glass slightly for realism
-
-3. **Lighting setup**:
-   - Use emissive surfaces for soft lighting
-   - Combine with metallic reflectors
-
-## Future Material Types
-
-Planned additions:
-
-### Rough Glass (Frosted Glass)
-
-```lisp
-(material frosted (type rough-glass) (rgb 0.95 0.95 0.95) (ior 1.5) (roughness 0.3))
-```
-
-Combines refraction with microfacet scattering.
-
-### Anisotropic Metal (Brushed)
-
-```lisp
-(material brushed_steel (type anisotropic-metal) (rgb 0.78 0.78 0.78) (roughness 0.3) (anisotropy 0.8))
-```
-
-Directional roughness (brushed metal, hair).
-
-### Subsurface Scattering
-
-```lisp
-(material skin (type sss) (rgb 0.9 0.7 0.6) (scatter-depth 0.5))
-```
-
-For skin, wax, marble.
-
-### Procedural Textures
-
-```lisp
-(material marble (type procedural) (pattern marble) (scale 1.0))
-(material wood (type procedural) (pattern wood) (scale 2.0))
-(material checker (type procedural) (pattern checker) (scale 0.5))
-```
-
-Already implemented in shader, needs scene format support.
-
-## Related Documentation
-
-- [Scene Format Reference](scene-format.md) - Material syntax in scene files
-- [Architecture Guide](architecture.md) - Material system implementation
-- [ADR-002: Path Tracer Optimizations](adr/ADR-002-path-tracer-optimizations.md) - Material sampling strategies
-
-## References
-
-- [Physically Based Rendering (PBR) Book](https://www.pbr-book.org/)
-- [Real Shading in Unreal Engine 4](https://blog.selfshadow.com/publications/s2013-shading-course/)
-- [Fresnel Equations](https://en.wikipedia.org/wiki/Fresnel_equations)
-- [GGX Microfacet Distribution](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf)
+`materials` creates 1–4,096 entries. Names count from one and `index`
+counts from zero. `random` and numeric `noise` expressions are evaluated
+during scene expansion. A material with `(type noise)` instead evaluates
+a pattern at each shading point.
+
+[Procedural patterns](../shaders/includes/patterns.glsl) use local
+coordinates on instances. A CSG solid takes its coordinate frame from
+the first operand. The floor uses world X and Z with local Y set to zero.
+`checker` alternates cells, `stripes` splits each X period in half,
+`noise` interpolates lattice values and `marble` distorts veins with five
+noise octaves. The current shader has no image texture sampler.
+
+### Granite
+
+[![A close view of the granite grain on a sphere](media/granite.png)](media/granite.png)
+
+The second sphere in the front row uses `(type granite)`. The shader
+places jittered mineral grains in three dimensions and warps their
+boundaries with seeded noise. Dark mica, cool grey quartz and pale
+feldspar share two palette endpoints. A finer noise layer breaks up the
+grain with dark flecks. The pattern supplies diffuse color only.
+
+Try `(material coarse (base granite) (scale 9))` after including the
+[material library](../scenes/lib/materials.inc). The standard scale is 17.
+Choose **finish → granite** in [Pattern Lab](../scenes/materials/pattern-lab.scene)
+to see the grain rotate with the object.
+
+## Families and palettes
+
+The recognized families are `unspecified`, `metals`, `crystals`,
+`amorphous`, `minerals` and `vegetation`. The shader uses the type,
+independently of family. A body can draw a finish from a family with
+`(palette stones (family crystals))` or from an explicit list with
+`(palette stones (pick diamond ruby emerald))`. Define those materials
+first. See [gems.inc](../scenes/lib/gems.inc) and the
+[physics guide](physics.md#recipes-palettes-and-events).
+
+The CPU and GPU share a 64-byte material layout. Keep
+[material.h](../src/parametric/materials/material.h) and
+[surface_material.glsl](../shaders/includes/surface_material.glsl) in sync.

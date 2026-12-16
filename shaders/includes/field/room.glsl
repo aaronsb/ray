@@ -2,7 +2,7 @@ const uint D = 256u, F = 512u, layer = 5u*F*F;
 const float room = 5.;
 const vec3 middle = vec3(0.,2.5,0.);
 const vec3 normals[5] = vec3[](vec3(0,1,0),vec3(0,-1,0),vec3(0,0,1),vec3(1,0,0),vec3(-1,0,0));
-bool shifted() { return (cam.flags&4u)!=0u; }
+bool shifted() { return (pc.fieldFlags&4u)!=0u; }
 vec3 center(uint i) {
     CSGPrimitive p = csgPrimitives[csgNodes[i].left];
     return vec3(p.x,p.y,p.z);
@@ -110,7 +110,7 @@ void deposit(vec3 p,vec3 d,uint channel,float flux) {
 }
 void photons() {
     uint obj=6u+gl_GlobalInvocationID.z;
-    uint pass=obj==6u?cam.totalFrames:pc.causticPasses;
+    uint pass=obj==6u?pc.fieldFrame:pc.causticPasses;
     if (pass>=1024u) return;
     vec4 b=ball(obj);
     uvec2 xy=gl_GlobalInvocationID.xy;
@@ -151,7 +151,7 @@ void updateGI(bool background) {
     uint job=gl_WorkGroupID.x, id,tier=0u;
     if (background) {
         // Coprime permutation spreads each pass across every wall.
-        id=((cam.totalFrames%80u*64u+job)*1597u)%(5u*area);
+        id=((pc.fieldFrame%80u*64u+job)*1597u)%(5u*area);
     } else {
         id=nextPatch(tier);
     }

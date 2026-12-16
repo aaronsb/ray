@@ -1,16 +1,13 @@
-layout(std430, set = 0, binding = 23) readonly buffer CameraHistory {
+layout(std430, set = 0, binding = 5) readonly buffer CameraHistory {
     vec4 prevCamPos; // w = sensor height / focal length
     vec4 prevCamTarget; // w = axial focus distance
-    uint parity;        // Which history images hold the previous frame
-    uint totalFrames;   // Screen sampling sequence, fixed in Stable mode
-    uint historyCap;    // Max history age this frame (small while things move)
-    uint immediate;
     vec4 projector; // xyz = projector optics, w = camera lens radius
     uint sourcePrimitive;
     uint lensSampling; // 0 full, 1 meshes, 2 meshes and analytic objects
     uint lensSamples;
-    uint flags;
-    uint fieldFrame;
+    uint pose; // last geometry change, independent of camera motion
+    vec4 gridOrigin, gridScale;
+    uint changedCells[16];
 } cam;
 
 // Push constants - 128 bytes (aligned to 16)
@@ -19,14 +16,14 @@ layout(push_constant) uniform PushConstants {
     // Row 0: 16 bytes
     uint width;
     uint height;
-    uint numPatches;
-    uint numBVHNodes;
+    uint pixelStride;
+    uint sliceCount;
     // Row 1: 16 bytes
     vec3 camPos;
-    uint frameIndex;
+    uint fieldFrame;
     // Row 2: 16 bytes
     vec3 camTarget;
-    uint numInstances;
+    uint sliceIndex;
     // Row 3: 16 bytes
     uint numCSGPrimitives;
     uint numCSGNodes;
@@ -46,10 +43,10 @@ layout(push_constant) uniform PushConstants {
     float bgR, bgG, bgB;     // Scene background for rays that miss (when no sky)
     float skyAmbient;        // Sky ambient contribution (0 = no ambient)
     // Row 7: 16 bytes
-    uint qualityLevel;       // 0=Draft, 1=Preview, 2=Final
+    uint fieldFlags;
     uint updateGI;           // Field pass, 0 for display
-    uint numMeshBVHNodes;    // Tessellated mesh BVH (0 = no meshes)
-    uint causticPasses;      // Effective sheet passes in the caustic hash, 8.8 fixed point
+    uint numMeshes;    // Local mesh asset count
+    uint causticPasses;      // Completed photon passes
 } pc;
 
 // CSG primitive data (must match CPU struct)

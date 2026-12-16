@@ -137,7 +137,6 @@ int main(int argc, char* argv[]) {
                 dumpMaterial(data.materials.materials()[i], i, name, data.materials.family(i));
             }
 
-            std::cout << "render mode " << modeNames.at(size_t(data.render.mode)) << "\n";
             for (const auto& [name, v] : data.variables) {
                 if (v.options.empty()) {
                     std::cout << "var " << name << " = " << v.value

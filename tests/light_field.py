@@ -6,17 +6,30 @@ import re
 import struct
 import subprocess
 import tempfile
+import time
 
 QUEUE = (8 + 4 * 192) * 4
 RECORD = struct.Struct("<3fIfIfI")
+GLOSS = struct.Struct("<3fI3ff3fI3fI")
+GLOSS_QUEUE = QUEUE + 65536 * (RECORD.size + 2 * 32)
+GLOSS_BUDGET = 2048
+GLOSS_DATA = GLOSS_QUEUE + 4 * (4 + 3 * GLOSS_BUDGET + 131072)
+GLOSS_TARGETS = GLOSS_DATA + 131072 * GLOSS.size
+GLOSS_PATHS = GLOSS_TARGETS + 3 * GLOSS_BUDGET * GLOSS.size
 
 
 def capture(directory, scene, frames, *extra):
     path = directory / Path(scene).stem
-    dump = path.with_suffix(".bin")
-    command = ["./build/ray", "--debug", "--scene", f"scenes/{scene}.scene",
+    dump = directory / f"{path.name}-{frames}.bin"
+    example = scene in ("rough-metal", "reflection-priority")
+    source = Path("docs/examples" if example else "scenes") / f"{scene}.scene"
+    command = ["./build/ray", "--debug", "--scene", str(source),
                "--frames", str(frames), "--screenshot", str(path.with_suffix(".png")), *extra]
-    env = dict(os.environ, RAY_FIELD_DUMP=str(dump), RAY_VERIFY_SHEETS="1")
+    env = dict(os.environ, RAY_FIELD_DUMP=str(dump))
+    if scene.startswith("physics/"):
+        env["RAY_VERIFY_SHEETS"] = "1"
+    if frames == 10:
+        env["RAY_FIELD_BOUNCE"] = "1"
     run = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, timeout=180)
     assert run.returncode == 0 and dump.exists() and "VUID-" not in run.stdout, run.stdout
@@ -24,6 +37,44 @@ def capture(directory, scene, frames, *extra):
     jobs, y, z, demand, *tiers = struct.unpack_from("<8I", data)
     assert (jobs, y, z) == (min(192, demand), 1, 1) and demand == sum(tiers)
 
+    if example:
+        pending, *counts = struct.unpack_from("<4I", data, GLOSS_QUEUE)
+        assert sum(counts) == pending
+        patches = GLOSS.iter_unpack(data[GLOSS_DATA:GLOSS_TARGETS])
+        paths = struct.iter_unpack("<16I", data[GLOSS_PATHS:])
+        active = []
+        for g, path in zip(patches, paths, strict=True):
+            if g[3]:
+                assert any(path), "missing reflection path"
+                active.append(g)
+        assert active and all(0 < g[11] <= 8 and g[15] != 0 and all(map(math.isfinite, g)) for g in active)
+        if scene == "reflection-priority":
+            # A moving fourth object changes the light reaching three fixed
+            # equal-size spheres. Inspect refreshes, excluding new reveals.
+            max_pose = max(g[15] for g in active)
+            assert max_pose > 2, "reflection pose never advanced"
+            settled = sum(g[11] == 8 and g[15] == max_pose for g in active)
+            assert settled, "unaffected reflections restarted during motion"
+            refreshed = set()
+            for tier, count in enumerate(counts):
+                start = GLOSS_TARGETS + tier * GLOSS_BUDGET * GLOSS.size
+                stop = start + min(count, GLOSS_BUDGET) * GLOSS.size
+                for g in GLOSS.iter_unpack(data[start:stop]):
+                    if g[11] and g[15] < max_pose:
+                        assert g[3] == (0x80000000 | tier), "incorrect angular tier"
+                        refreshed.add(tier)
+            assert len(refreshed) >= 2, "missing angular refreshes"
+            print(scene, settled, "settled during motion, requests by tier", counts)
+            return
+        if frames >= 100:
+            assert len({g[3] for g in active}) == 4, "missing metal surface"
+        if "--orbit" in extra:
+            assert len({g[15] for g in active}) == 1, "camera motion invalidated geometry"
+            assert any(g[11] > 1 for g in active), "camera motion prevented reflection updates"
+        assert any(max(g[12:15]) > .1 for g in active), "empty reflection estimates"
+        settled = sum(g[11] == 8 for g in active)
+        print(scene, frames, "frames,", settled, "of", len(active), "settled,", pending, "pending")
+        return settled / len(active), pending
     if scene.startswith("showcase/"):
         stats = list(struct.iter_unpack("<8I", data[QUEUE:QUEUE + 32768]))
         assert sum(row[0] for row in stats[:80]) == 5120
@@ -31,6 +82,19 @@ def capture(directory, scene, frames, *extra):
         assert all(row[0] + row[1] <= 256 and row[2] <= 64 for row in stats)
         start = QUEUE + 32768 + 5 * (256**2 + 3 * 512**2) * 4
         count = 5120
+    elif scene == "optics/glass-sphere":
+        start, count = QUEUE, 65536
+        assert f"caustic history {min(frames,128)}.0 passes" in run.stdout, run.stdout
+    elif frames == 10:
+        # The direct view must get floor coverage even when the gem requests
+        # the same cells through a low-priority refracted path.
+        anchors = QUEUE + 65536 * RECORD.size
+        points = struct.iter_unpack("<3fI4f", data[anchors:anchors + 65536 * 32])
+        floor = [(x, z) for x, y, z, surface, nx, ny, nz, radius in points
+                 if surface and abs(y + 1.4) < .001 and ny > .99]
+        assert len(floor) > 200, f"only {len(floor)} floor locations at frame 10"
+        print(scene, len(floor), "early floor locations")
+        return
     else:
         result = re.search(r"Photon verification: (\d+) reused, (\d+) mismatches", run.stdout)
         assert result and int(result[1]) > 0 and int(result[2]) == 0, run.stdout
@@ -39,14 +103,66 @@ def capture(directory, scene, frames, *extra):
     records = list(RECORD.iter_unpack(data[start:start + count * RECORD.size]))
     active = [r for r in records if r[3]]
     assert all(r[3] <= 32 and r[7] <= 2 and all(map(math.isfinite, r)) for r in active)
-    assert any(r[7] in (1, 2) for r in active), "refinement starved"
+    if frames > 64:
+        assert any(r[7] in (1, 2) for r in active), "refinement starved"
     if start == QUEUE:
         assert max(r[5] for r in active) >= frames - 1, "field reset during motion"
-    print(scene, len(active), "locations,", sum(r[3] for r in active), "batches")
+    batches = sum(r[3] for r in active)
+    print(scene, len(active), "locations,", batches, "batches,", jobs, "pending jobs")
+    return batches, jobs
+
+
+def reflection_change(directory):
+    # Move an emissive sphere across a stationary metal in a single GPU session.
+    # Its old position tests departing hits, its new one tests previous misses.
+    dump = directory / "marker.bin"
+    first = directory / "left.png"
+    scene = Path("docs/examples/reflection-change.scene").resolve()
+    command = [str(Path("build/ray").resolve()), "--scene", str(scene), "--no-exit",
+               "--control-stdin", "--frames", "112", "--screenshot", str(first)]
+    with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
+                          env=dict(os.environ, RAY_FIELD_DUMP=str(dump))) as ray:
+        deadline = time.monotonic() + 120
+
+        def snapshot(pattern):
+            while not any(directory.glob(pattern)):
+                assert ray.poll() is None and time.monotonic() < deadline, "no screenshot"
+                time.sleep(.05)
+            data = dump.read_bytes()
+            patches = GLOSS.iter_unpack(data[GLOSS_DATA:GLOSS_TARGETS])
+            return [g[0] for g in patches if g[3] == 0x80000000 and
+                    g[12] > .5 and g[12] > 2 * g[13]]
+
+        try:
+            left = snapshot(first.name)
+            assert left and max(left) < 0, "missing initial red reflection"
+            print('["move",1,1.25,0.1,1.45]', file=ray.stdin, flush=True)
+            while True:
+                time.sleep(.5)
+                print('["screenshot"]', file=ray.stdin, flush=True)
+                right = snapshot("raytrace_*.png")
+                if right and min(right) > 0:
+                    break
+                assert time.monotonic() < deadline, "red reflection failed to move"
+                for path in directory.glob("raytrace_*.png"):
+                    path.unlink()
+        finally:
+            ray.terminate()
+    print("reflection-change", len(left), "red patches on left moved to", len(right), "on right")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
+        early, pending = capture(Path(temp), "rough-metal", 5)
+        late, remaining = capture(Path(temp), "rough-metal", 112)
+        assert early < late and late > .95 and remaining < pending, "reflection collectors failed to converge"
+        capture(Path(temp), "rough-metal", 48, "--orbit")
+        capture(Path(temp), "reflection-priority", 48)
+        reflection_change(Path(temp))
         capture(Path(temp), "showcase/radiance-field", 128, "--orbit")
+        capture(Path(temp), "physics/pendant", 10)
         capture(Path(temp), "physics/pendant", 85)
         capture(Path(temp), "physics/pendant-tour", 90)
+        early, pending = capture(Path(temp), "optics/glass-sphere", 32)
+        late, remaining = capture(Path(temp), "optics/glass-sphere", 850)
+        assert pending and late > early and not remaining, "static field failed to settle"

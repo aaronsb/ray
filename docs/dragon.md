@@ -1,0 +1,162 @@
+# Why does the glass dragon look speckled?
+
+The dragon exposes two separate limits. Its finely curved surface sends
+adjacent camera rays in different directions. The light it casts on the
+floor also folds and stretches across thousands of small triangles.
+The fastest way to tell those effects apart is to turn off the photon pass.
+
+The diagnostic pairs below preserve their original resolutions and sampling
+settings. The early showcase captures predate scene-wide smoothing.
+Set **dragon-smoothing** to zero to inspect the original scan.
+
+## Hold the camera still and remove the caustics
+
+| [Original scan](../scenes/showcase/dragon.scene) | Same camera with `(render (caustics off))` |
+| --- | --- |
+| ![Light pools beneath two glass dragons](media/dragon.png) | ![The pools disappear while the dragons still look speckled](media/dragon-no-caustics.png) |
+
+Both runs requested 128 frames. The bright pools disappear from the floor.
+The dark flecks on both dragons remain. The camera still traces glass,
+reflection, sunlight and shadows with the photon pass disabled.
+
+To repeat the comparison, open the scene and press **Ctrl+B**. Append
+`(render (caustics off))` and preview again. Use **Ctrl+R** to reload the
+saved version. The example below runs both versions from the repository
+root without changing the original file.
+
+```sh
+./build/ray --scene scenes/showcase/dragon.scene --frames 128 --screenshot dragon.png
+printf '(include "../scenes/showcase/dragon.scene")\n(render (caustics off))\n' > build/dragon-no-caustics.scene
+./build/ray --scene build/dragon-no-caustics.scene --frames 128 --screenshot dragon-no-caustics.png
+```
+
+### Why the floor can also lose detail
+
+Both dragons instance the same 249,882-triangle mesh. For sunlight the
+[mesh photon pass](../shaders/caustics.comp) traces lit vertices. A triangle
+can distribute its flux continuously when all three paths have the same
+nonzero path key and each landed edge is shorter than eight times the
+longest source edge. Otherwise valid corners deposit separately. This
+limits streaks across unrelated paths, at the cost of detail along folds.
+A finer receiver cell changes the deposit resolution. The mesh still
+supplies the same vertices.
+
+## Follow the camera rays
+
+![Ray endpoints for the two dragons in red, green and blue](media/dragon-paths.png)
+
+A diagnostic shader classified the pinhole ray at each dragon pixel.
+This image records endpoints, so its colors are independent of glass tint.
+Black marks pixels outside the sample. The following counts combine both
+dragons at 800 × 600 with caustics disabled.
+
+| Endpoint | Pixels | Very dark pixels in the ordinary render |
+| --- | ---: | ---: |
+| Blue · reached a diffuse surface | 11,402 | 0 |
+| Green · escaped to the sky | 3,891 | 901 |
+| Red · exhausted the eight-step loop | 2,480 | 477 |
+
+Here “very dark” means a mean of the three 8-bit display channels below
+40. On exhaustion [the shader](../shaders/ray.comp) uses the sky in the
+remaining direction, weighted by the throughput so far. The cutoff does
+not force a black pixel. A long path can lose substantial energy through
+repeated tinting. The sky itself also varies strongly with direction.
+
+## Test the sampling hypothesis
+
+| Shipping pinhole, one ray per pixel | Diagnostic build, 4 × 4 subpixel grid |
+| --- | --- |
+| ![Fine dark flecks through the dragons](media/dragon-1.png) | ![Fewer isolated dark flecks in a supersampled test](media/dragon-16.png) |
+
+Both captures used five displayed frames and disabled caustics. The second
+build held the lens closed and the Fresnel threshold at 0.5. It averaged
+16 linear colors before display conversion. Of the same 17,773 pixel
+positions, 1,378 fell below the dark threshold with one sample and 39
+with sixteen. In the one-ray control, 128 frames still left 1,378.
+
+This is evidence for spatial aliasing in this view. The threshold only counts dark pixels. It cannot establish physical accuracy. More camera samples also
+smooth real detail and cost more intersections. The diagnostic shaders
+were temporary. Ray has no supersampling switch. The regular lens control
+samples a finite pupil, which changes depth of field.
+
+## A different composition using the same scan
+
+![One amber XYZ RGB Dragon against a checker wall](media/amber-dragon.png)
+
+```sh
+./build/ray --view --scene docs/examples/amber-dragon.scene
+```
+
+The [studio example](examples/amber-dragon.scene) brings one dragon close
+to a checker wall, uses a small aperture with eight lens samples over the
+mesh and lights the enclosure with two point lights. Caustics are off to
+isolate the appearance of the glass. The IOR of 1.32 was chosen for this
+study. The checker gives the eye a pattern
+to follow. Fine variation remains across the surface.
+
+The [QuasiRay reference](https://github.com/jordan-gibbs/QuasiRay/blob/main/docs/gallery/06-glass-dragon.png)
+uses the Stanford Dragon Attenuation asset. Its [scene notes](https://github.com/jordan-gibbs/QuasiRay/blob/main/docs/scenes.md#glass-dragon--follow-the-checkered-cloth-through-the-glass)
+describe how longer paths deepen the amber. Ray’s [XYZ RGB Dragon](../scenes/assets/README.md)
+is a different scan. Ray’s mesh shader applies tint at each boundary as
+well as distance-dependent absorption on exit. The two images differ in
+geometry, framing, lighting and optical model. The controlled captures
+above change one part of Ray at a time.
+
+## In the Gem Drop case
+
+| Gem-sized casting | 4.5× casting |
+| --- | --- |
+| ![Small dragon on the floor of the case](media/dragon-gem-size.png) | ![Amber dragon with caustics below the body and tail](media/dragon-drop.png) |
+
+[Dragon Drop](../scenes/physics/dragon-drop.scene) shares the red and
+green walls, close camera and spherical projector with [Gem Drop](../scenes/physics/gem-drop.scene).
+The larger casting starts lower and farther back to fit the case.
+The camera aperture is closed. Fine dark flecks remain on the glass,
+and the projector scatters colored points across the back wall.
+Press **Space** to repeat the drop.
+
+```sh
+./build/ray --view --scene scenes/physics/dragon-drop.scene
+```
+
+## A dragon on the chain
+
+In either [pendant scene](physics.md#swinging-pendant), open **Ctrl+D**,
+set **cut** to **dragon** and select **Apply and restart scene**. Ray hangs
+a double-size dragon from its back. Every shipped dragon scene now uses
+[the same smoothing rule](../scenes/lib/dragon.inc).
+
+| Diamond test | Opaque control | Polished amber glass |
+| --- | --- | --- |
+| ![Isolated highlights cover the diamond dragon](media/pendant-dragon-diamond.png) | ![The opaque dragon shows the continuous shape](media/pendant-dragon-opaque.png) | ![Glass dragon at rest before spectral interpolation](media/pendant-dragon.png) |
+
+These captures predate [spectral interpolation](light-field.md#how-the-prism-splits-white-light).
+With the swing stopped and four lens samples, the diamond test had 135
+isolated bright pixels inside a fixed silhouette. The opaque control had
+one. Removing a pair of coincident triangles from a test copy left the
+diamond count at 135. Disabling the caustic pass brought it down to ten.
+The polished amber version with weighted lens samples had 31.
+
+The count flags pixels whose brightest channel exceeds the local 3 × 3
+median brightness by at least 100 on an 8-bit scale. It can include real
+glints. The comparison implicates intense caustics seen through a curved
+refractor, and leaves room for small local mesh defects.
+
+## The dispenser test
+
+| Original scan | 32 passes with a 1% travel limit |
+| --- | --- |
+| ![Glass and steel castings before smoothing](media/dragon-pair-raw.png) | ![The same castings after smoothing](media/dragon-pair-scene.png) |
+
+The pendant used to smooth its dragon privately. The dispenser loaded the
+raw scan, so tiny changes in facet angle sent neighboring rays toward very
+different highlights. For this comparison two fixed, double-size castings
+share the same enclosure, camera and lighting.
+
+Using the bright-pixel test above inside the shared silhouettes, the
+glass count fell from 74 to 63 and the steel count from 202 to 125.
+Turning off caustics alone left 67 and 195. The largest improvement here
+comes from reducing fine surface variation on the metal. Some glints
+remain, and increasing smoothing can erase real details in the scan.
+
+Return to [what converges in Ray](light-field.md).

@@ -1,0 +1,5 @@
+; Hold the pendant still and isolate transmission from photon caustics.
+(var launch 0 0 3.5)
+(var twist 0 -4 4)
+(include "../../scenes/lib/pendant.inc")
+(render (caustics off) (focal-length 66) (aperture 0))

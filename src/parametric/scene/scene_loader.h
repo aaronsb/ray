@@ -7,7 +7,6 @@
 #include "scene_controls.h"
 #include "scene_math.h"
 #include "scene_track.h"
-#include "render_mode.h"
 #include "../csg/csg.h"
 #include "../materials/material.h"
 #include "../bezier/patch_group.h"
@@ -32,9 +31,7 @@ struct PatchInstance {
     bool castsCaustics = true;  // (caustics off) keeps the object out of the caustic passes
 };
 
-// Rendering directives: how the renderer trades accuracy for stability.
-// (render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive)
-//         (caustic-decay 0.7) (mesh-caustics on))
+// Lens sampling and photon transport settings.
 enum class LensSampling : uint32_t { Full, Meshes, Objects };
 
 struct RenderSettings {
@@ -42,13 +39,9 @@ struct RenderSettings {
     uint32_t lensSamples = 4;
     float focusDistance = 6, aperture = 0; // axial distance and lens diameter in world units
     float focalLength = 30; // mm on a 24 mm tall film gate
-    RenderMode mode = RenderMode::Auto;
-    bool temporal = true;          // Reproject last frame's image while things move
-    uint32_t historyCap = 8;       // Frames of history kept per pixel during motion
     bool caustics = true;          // Caustic passes at all
-    uint32_t causticGrid = 0;      // Light grid per pass; 0 = adapt to frame time
+    uint32_t causticGrid = 0;      // Light grid per pass; 0 uses the renderer default
     float causticCellSize = 0.08f; // World-space spacing of photon deposits
-    float causticDecay = 0.7f;     // Caustic history kept per moving frame
     bool meshCaustics = true;      // Trace mesh casters through their own triangles
 };
 
@@ -277,6 +270,14 @@ public:
             }
             data.physics.seed = loader.math_.seed();
             data.physics.validate();
+            for (const auto& [name, settings] : loader.smoothing_) {
+                if (auto it = data.objMeshes.find(name); it != data.objMeshes.end())
+                    it->second.smooth(settings);
+                else if (data.physics.active() && (name == "dragon" || name == "teapot"))
+                    data.physics.smoothing.emplace(name, settings);
+                else
+                    throw std::runtime_error("Unknown smooth-mesh target " + name);
+            }
             if (!data.physics.source.empty()) loader.resolveProjector();
             if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
             if (data.floor.enabled)
@@ -320,6 +321,7 @@ public:
   private:
     SceneLoader(SceneData& data, const std::string& basePath) : data_(data), basePath_(basePath) {}
 
+    std::map<std::string, Mesh::Smoothing> smoothing_;
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
     std::set<std::string> dynamicNames_;
@@ -504,6 +506,28 @@ public:
             data_.camera = camera;
             return;
         }
+        if (cmd == "smooth-mesh") {
+            if (expr.size() < 2) throw std::runtime_error("smooth-mesh requires a mesh name");
+            const auto name = PhysicsScene::symbol(expr[1]);
+            auto [it, inserted] = smoothing_.try_emplace(name);
+            if (!inserted) throw std::runtime_error("Duplicate smooth-mesh for " + name);
+            std::set<std::string> seen;
+            for (size_t i = 2; i < expr.size(); ++i) {
+                const auto& prop = expr[i];
+                PhysicsScene::arity(prop, 1);
+                const auto& key = prop.head();
+                if (!seen.insert(key).second) throw std::runtime_error("Duplicate smooth-mesh " + key);
+                if (key == "passes") {
+                    double n = PhysicsScene::number(prop[1], 0, 128, key);
+                    if (n != std::floor(n)) throw std::runtime_error("Smoothing passes must be an integer");
+                    it->second.passes = unsigned(n);
+                } else if (key == "limit")
+                    it->second.limit = float(PhysicsScene::number(prop[1], 0, 1, key));
+                else
+                    throw std::runtime_error("Unknown smooth-mesh property " + key);
+            }
+            return;
+        }
         if (PhysicsScene::handles(cmd)) {
             data_.physics.parse(expr);
             if (hasStaticOnlyForms_ && data_.physics.active())
@@ -552,8 +576,6 @@ public:
         throw std::runtime_error("Expected on or off");
     }
 
-    // (render (temporal on) (history-cap 8) (caustics on) (caustic-grid adaptive|512)
-    //         (caustic-decay 0.7) (mesh-caustics on))
     void processRender(const SExp& expr) {
         RenderSettings& r = data_.render;
         for (size_t i = 1; i < expr.size(); i++) {
@@ -561,9 +583,7 @@ public:
             PhysicsScene::arity(prop, 1);
             const std::string& key = prop.head();
             const SExp& v = prop[1];
-            if (key == "mode") {
-                r.mode = parseMode(PhysicsScene::symbol(v));
-            } else if (key == "lens-sampling") {
+            if (key == "lens-sampling") {
                 const auto sampling = PhysicsScene::choice(prop, {"full", "meshes", "objects"});
                 r.lensSampling = sampling == "objects" ? LensSampling::Objects :
                                  sampling == "meshes" ? LensSampling::Meshes : LensSampling::Full;
@@ -578,18 +598,12 @@ public:
                 r.aperture = float(PhysicsScene::number(v, 0, 100, key));
             } else if (key == "focal-length") {
                 r.focalLength = float(PhysicsScene::number(v, 5, 500, key));
-            } else if (key == "temporal") {
-                r.temporal = symbolOn(v);
-            } else if (key == "history-cap") {
-                r.historyCap = static_cast<uint32_t>(PhysicsScene::number(v, 0, 1000000, key));
             } else if (key == "caustics") {
                 r.caustics = symbolOn(v);
             } else if (key == "caustic-grid") {
-                r.causticGrid = v.isSymbol() && v.asSymbol()=="adaptive" ? 0 : static_cast<uint32_t>(PhysicsScene::number(v, 1, 512, key));
+                r.causticGrid = static_cast<uint32_t>(PhysicsScene::number(v, 1, 512, key));
             } else if (key == "caustic-cell-size") {
                 r.causticCellSize = float(PhysicsScene::number(v, .005, 1, key));
-            } else if (key == "caustic-decay") {
-                r.causticDecay = static_cast<float>(PhysicsScene::number(v, 0, 1, key));
             } else if (key == "mesh-caustics") {
                 r.meshCaustics = symbolOn(v);
             } else throw std::runtime_error("Unknown render property " + key);

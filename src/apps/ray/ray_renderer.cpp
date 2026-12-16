@@ -11,10 +11,8 @@
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 
-// Feature flag for GPU caustics (area-ratio method with caustic map)
-// Based on Evan Wallace's technique adapted for compute shader
-#define FEATURE_GPU_CAUSTICS 1
 
 RayRenderer::RayRenderer(QVulkanWindow* window,
                                const QString& scenePath, std::unique_ptr<parametric::SceneData> scene)
@@ -24,6 +22,7 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
 
 void RayRenderer::initResources() {
     m_devFuncs = m_window->vulkanInstance()->deviceFunctions(m_window->device());
+    printf("Vulkan device: %s\n", m_window->physicalDeviceProperties()->deviceName);
 
     // Scene preparation consumes the input data once. Qt can initialize
     // a fresh Vulkan device after releaseResources, even for the same scene.
@@ -37,7 +36,7 @@ void RayRenderer::initResources() {
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 
         // Build instances BEFORE moving materials (buildInstances uses materials.find)
-        m_instances = sceneData.buildInstances();
+        const auto patchInstances = sceneData.buildInstances();
         // OBJ instances resolve their material names here too, before the library moves
         auto objInstances = sceneData.buildObjInstances();
 
@@ -62,7 +61,6 @@ void RayRenderer::initResources() {
 
         auto patches = sceneData.allPatches();
         if (!patches.empty()) {
-            m_patchGroup.build(patches);
             printf("  Patches:    %zu groups, %zu total patches\n",
                    sceneData.patchGroups.size(), patches.size());
 
@@ -71,16 +69,16 @@ void RayRenderer::initResources() {
                 parametric::tessellatePatches(patches, 16, &tessStats);
             uint32_t meshId = appendLocalMesh(mesh);
             std::vector<bool> casts = sceneData.buildInstanceCaustics();
-            for (size_t i = 0; i < m_instances.size(); i++) {
-                const auto& inst = m_instances[i];
+            for (size_t i = 0; i < patchInstances.size(); i++) {
+                const auto& inst = patchInstances[i];
                 bool c = i < casts.size() ? casts[i] : true;
-                m_meshInstances.push_back({"patches", toTransform(inst), m_meshRanges[meshId].rootNode, inst.materialId, meshId, c});
+                m_meshInstances.push_back({"patches", toTransform(inst), inst.materialId, meshId, c});
             }
 
             printf("  Tessellated: %zu verts, %zu tris/instance x %zu instances, "
                    "max chord deviation %.5f\n",
                    tessStats.vertexCount, tessStats.triangleCount,
-                   m_instances.size(), tessStats.maxDeviation);
+                   patchInstances.size(), tessStats.maxDeviation);
         }
 
         auto objCasts = sceneData.buildObjInstanceCaustics();
@@ -90,22 +88,21 @@ void RayRenderer::initResources() {
             for (size_t i = 0; i < gpuInstances.size(); i++) {
                 const auto& inst = gpuInstances[i];
                 bool c = i < casts.size() ? casts[i] : true;
-                m_meshInstances.push_back({name, toTransform(inst), m_meshRanges[meshId].rootNode, inst.materialId, meshId, c});
+                m_meshInstances.push_back({name, toTransform(inst), inst.materialId, meshId, c});
             }
         }
 
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
-        m_meshBVHNodeCount = uint32_t(m_meshBVHNodes.size());
         if (!m_meshTriangles.empty()) {
-            printf("  Mesh BVH:   %zu tris, %u nodes, %zu instances\n",
-                   m_meshTriangles.size(), m_meshBVHNodeCount, m_meshInstances.size());
+            printf("  Meshes:     %zu tris, %u assets, %zu instances\n",
+                   m_meshTriangles.size(), uint32_t(m_meshRanges.size()), m_meshInstances.size());
         }
 
         printf("  Materials:  %u\n", m_materials.count());
         printf("  Primitives: %u\n", m_csgScene.primitiveCount());
         printf("  Nodes:      %u\n", m_csgScene.nodeCount());
         printf("  Roots:      %u\n", m_csgScene.rootCount());
-        printf("  Instances:  %zu\n", m_instances.size());
+        printf("  Instances:  %zu\n", m_meshInstances.size());
         printf("  Sun:        az=%.1f° el=%.1f°\n", m_lights.sun.azimuth, m_lights.sun.elevation);
         if (m_lights.pointLightCount() > 0) {
             printf("  Point:      %u point lights\n", m_lights.pointLightCount());
@@ -139,14 +136,13 @@ void RayRenderer::initResources() {
         m_scenePrepared = true;
     }
 
-    createPatchBuffers();
+    createSceneBuffers();
     createComputePipeline();
-#if FEATURE_GPU_CAUSTICS
-    if (!m_field.room) {
+    createPresentPipeline();
+    if (m_causticsActive) {
         createCausticsPipeline();
-        scanCausticSources();
+        m_causticsActive = m_causticsPipeline != VK_NULL_HANDLE;
     }
-#endif
 
     VkQueryPoolCreateInfo queryInfo{};
     queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
@@ -164,8 +160,6 @@ void RayRenderer::initSwapChainResources() {
     createStorageImage();
     createDescriptorSet();
     m_prevCamValid = false;
-    m_resetHistory = true;
-    m_historyParity = 0;
     m_frameIndex = 0;
     m_needsImageTransition = true;
 }
@@ -173,6 +167,12 @@ void RayRenderer::initSwapChainResources() {
 void RayRenderer::releaseSwapChainResources() {
     VkDevice dev = m_window->device();
 
+    if (m_lensBuffer) {
+        m_devFuncs->vkDestroyBuffer(dev, m_lensBuffer, nullptr);
+        m_devFuncs->vkFreeMemory(dev, m_lensMemory, nullptr);
+        m_lensBuffer = VK_NULL_HANDLE;
+        m_lensMemory = VK_NULL_HANDLE;
+    }
     if (m_storageImageView) {
         m_devFuncs->vkDestroyImageView(dev, m_storageImageView, nullptr);
         m_storageImageView = VK_NULL_HANDLE;
@@ -184,28 +184,6 @@ void RayRenderer::releaseSwapChainResources() {
     if (m_storageImageMemory) {
         m_devFuncs->vkFreeMemory(dev, m_storageImageMemory, nullptr);
         m_storageImageMemory = VK_NULL_HANDLE;
-    }
-
-    // Accumulation buffer cleanup
-    if (m_accumImageView) {
-        m_devFuncs->vkDestroyImageView(dev, m_accumImageView, nullptr);
-        m_accumImageView = VK_NULL_HANDLE;
-    }
-    if (m_accumImage) {
-        m_devFuncs->vkDestroyImage(dev, m_accumImage, nullptr);
-        m_accumImage = VK_NULL_HANDLE;
-    }
-    if (m_accumImageMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_accumImageMemory, nullptr);
-        m_accumImageMemory = VK_NULL_HANDLE;
-    }
-    if (m_accumImageBView) { m_devFuncs->vkDestroyImageView(dev, m_accumImageBView, nullptr); m_accumImageBView = VK_NULL_HANDLE; }
-    if (m_accumImageB) { m_devFuncs->vkDestroyImage(dev, m_accumImageB, nullptr); m_accumImageB = VK_NULL_HANDLE; }
-    if (m_accumImageBMemory) { m_devFuncs->vkFreeMemory(dev, m_accumImageBMemory, nullptr); m_accumImageBMemory = VK_NULL_HANDLE; }
-    for (int i = 0; i < 2; i++) {
-        if (m_auxImageView[i]) { m_devFuncs->vkDestroyImageView(dev, m_auxImageView[i], nullptr); m_auxImageView[i] = VK_NULL_HANDLE; }
-        if (m_auxImage[i]) { m_devFuncs->vkDestroyImage(dev, m_auxImage[i], nullptr); m_auxImage[i] = VK_NULL_HANDLE; }
-        if (m_auxImageMemory[i]) { m_devFuncs->vkFreeMemory(dev, m_auxImageMemory[i], nullptr); m_auxImageMemory[i] = VK_NULL_HANDLE; }
     }
 
     if (m_descriptorPool) {
@@ -227,6 +205,18 @@ void RayRenderer::releaseResources() {
         }
     }
 
+    if (m_presentPipeline) {
+        m_devFuncs->vkDestroyPipeline(dev, m_presentPipeline, nullptr);
+        m_presentPipeline = VK_NULL_HANDLE;
+    }
+    if (m_feedbackMemory) {
+        m_devFuncs->vkUnmapMemory(dev, m_feedbackMemory);
+        m_devFuncs->vkDestroyBuffer(dev, m_feedbackBuffer, nullptr);
+        m_devFuncs->vkFreeMemory(dev, m_feedbackMemory, nullptr);
+        m_feedbackMemory = VK_NULL_HANDLE;
+        m_feedbackBuffer = VK_NULL_HANDLE;
+        m_feedback = nullptr;
+    }
     if (m_computePipeline) {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
         m_computePipeline = VK_NULL_HANDLE;
@@ -238,39 +228,6 @@ void RayRenderer::releaseResources() {
     if (m_descriptorSetLayout) {
         m_devFuncs->vkDestroyDescriptorSetLayout(dev, m_descriptorSetLayout, nullptr);
         m_descriptorSetLayout = VK_NULL_HANDLE;
-    }
-
-    if (m_patchBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_patchBuffer, nullptr);
-        m_patchBuffer = VK_NULL_HANDLE;
-    }
-    if (m_patchBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_patchBufferMemory, nullptr);
-        m_patchBufferMemory = VK_NULL_HANDLE;
-    }
-    if (m_bvhBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_bvhBuffer, nullptr);
-        m_bvhBuffer = VK_NULL_HANDLE;
-    }
-    if (m_bvhBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_bvhBufferMemory, nullptr);
-        m_bvhBufferMemory = VK_NULL_HANDLE;
-    }
-    if (m_patchIndexBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_patchIndexBuffer, nullptr);
-        m_patchIndexBuffer = VK_NULL_HANDLE;
-    }
-    if (m_patchIndexBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_patchIndexBufferMemory, nullptr);
-        m_patchIndexBufferMemory = VK_NULL_HANDLE;
-    }
-    if (m_instanceBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_instanceBuffer, nullptr);
-        m_instanceBuffer = VK_NULL_HANDLE;
-    }
-    if (m_instanceBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_instanceBufferMemory, nullptr);
-        m_instanceBufferMemory = VK_NULL_HANDLE;
     }
 
     // Mesh geometry buffers
@@ -290,13 +247,13 @@ void RayRenderer::releaseResources() {
         m_devFuncs->vkFreeMemory(dev, m_meshTriBufferMemory, nullptr);
         m_meshTriBufferMemory = VK_NULL_HANDLE;
     }
-    if (m_meshBVHBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_meshBVHBuffer, nullptr);
-        m_meshBVHBuffer = VK_NULL_HANDLE;
+    if (m_meshBoundsBuffer) {
+        m_devFuncs->vkDestroyBuffer(dev, m_meshBoundsBuffer, nullptr);
+        m_meshBoundsBuffer = VK_NULL_HANDLE;
     }
-    if (m_meshBVHBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_meshBVHBufferMemory, nullptr);
-        m_meshBVHBufferMemory = VK_NULL_HANDLE;
+    if (m_meshBoundsBufferMemory) {
+        m_devFuncs->vkFreeMemory(dev, m_meshBoundsBufferMemory, nullptr);
+        m_meshBoundsBufferMemory = VK_NULL_HANDLE;
     }
     if (m_meshInstanceBuffer) {
         m_devFuncs->vkDestroyBuffer(dev, m_meshInstanceBuffer, nullptr);
@@ -390,40 +347,16 @@ void RayRenderer::releaseResources() {
     }
 
     // Hardware ray tracing acceleration structures
-    if (m_tlas && m_vkDestroyAccelerationStructureKHR) {
-        m_vkDestroyAccelerationStructureKHR(dev, m_tlas, nullptr);
-        m_tlas = VK_NULL_HANDLE;
-    }
-    if (m_tlasBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_tlasBuffer, nullptr);
-        m_tlasBuffer = VK_NULL_HANDLE;
-    }
-    if (m_tlasBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_tlasBufferMemory, nullptr);
-        m_tlasBufferMemory = VK_NULL_HANDLE;
-    }
-    if (m_blas && m_vkDestroyAccelerationStructureKHR) {
-        m_vkDestroyAccelerationStructureKHR(dev, m_blas, nullptr);
-        m_blas = VK_NULL_HANDLE;
-    }
-    if (m_blasBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_blasBuffer, nullptr);
-        m_blasBuffer = VK_NULL_HANDLE;
-    }
-    if (m_blasBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_blasBufferMemory, nullptr);
-        m_blasBufferMemory = VK_NULL_HANDLE;
-    }
-    if (m_aabbBuffer) {
-        m_devFuncs->vkDestroyBuffer(dev, m_aabbBuffer, nullptr);
-        m_aabbBuffer = VK_NULL_HANDLE;
-    }
-    if (m_aabbBufferMemory) {
-        m_devFuncs->vkFreeMemory(dev, m_aabbBufferMemory, nullptr);
-        m_aabbBufferMemory = VK_NULL_HANDLE;
-    }
+    auto releaseStructure = [&](AccelerationStructure& as) {
+        if (as.handle) m_vkDestroyAccelerationStructureKHR(dev, as.handle, nullptr);
+        if (as.buffer) m_devFuncs->vkDestroyBuffer(dev, as.buffer, nullptr);
+        if (as.memory) m_devFuncs->vkFreeMemory(dev, as.memory, nullptr);
+        as = {};
+    };
+    releaseStructure(m_topLevel);
+    for (auto& as : m_bottomLevels) releaseStructure(as);
+    m_bottomLevels.clear();
 
-#if FEATURE_GPU_CAUSTICS
     // Caustics pipeline resources
     if (m_causticsPipeline) {
         m_devFuncs->vkDestroyPipeline(dev, m_causticsPipeline, nullptr);
@@ -474,7 +407,6 @@ void RayRenderer::releaseResources() {
         m_devFuncs->vkFreeMemory(dev, m_causticMeshSheetBufferMemory, nullptr);
         m_causticMeshSheetBufferMemory = VK_NULL_HANDLE;
     }
-#endif
 }
 
 void RayRenderer::startNextFrame() {
@@ -494,7 +426,7 @@ void RayRenderer::startNextFrame() {
                                                               m_physics->paused());
         auto appendBody = [&](const PhysicsWorld::Instance& body) {
             auto mesh = m_bodyMeshes.at(body.shape);
-            m_meshInstances.push_back({body.shape, body.transform, m_meshRanges[mesh].rootNode,
+            m_meshInstances.push_back({body.shape, body.transform,
                                        m_materials.find(body.material), mesh, true});
         };
         for (const auto& body : bodies) appendBody(body);
@@ -507,7 +439,10 @@ void RayRenderer::startNextFrame() {
         advanceTracks(m_window->currentCommandBuffer(), m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0);
     if (m_lastFrameTime > 0 || m_autoSpin || m_autoOrbit) {
         float frameMs = m_lastFrameTime ? (now - m_lastFrameTime) / 1000000.0f : 16.67f;
-        m_fps = m_fps * 0.9f + (1000.0f / frameMs) * 0.1f;  // Smoothed
+        if (m_lastFrameTime && frameMs > 0) {
+            const float rate = 1000.f / frameMs;
+            m_fps = m_fps > 0 ? m_fps * .9f + rate * .1f : rate;
+        }
         if (m_autoSpin && !m_meshInstances.empty()) {
             // 60 degrees per second about a tilted world axis
             rotateFirstMeshInstance(0.3f, 1.0f, 0.2f, 60.0f * std::min(frameMs, 100.0f) / 1000.0f);
@@ -517,37 +452,23 @@ void RayRenderer::startNextFrame() {
             m_camera.rotate(0.35f * std::min(frameMs, 100.0f) / 1000.0f, 0.0f);
             markCameraMotion();
         }
-#if FEATURE_GPU_CAUSTICS
-        // Size the photon batch to the GPU frame budget. Meshes cost far more
-        // per photon than analytic primitives. Shrink on one slow frame; grow
-        // only after a run of fast ones.
-        if (!m_policy.stable() && m_causticsActive && m_causticBatchAdaptive && m_gpuFrameMs > 0.0f) {
-            if (m_gpuFrameMs > 40.0f) {
-                m_causticFastFrames = 0;
-                if (m_causticPhotonGrid > 64) m_causticPhotonGrid /= 2;
-            } else if (m_gpuFrameMs < 12.0f) {
-                if (++m_causticFastFrames >= 6 && m_causticPhotonGrid < CAUSTIC_MAX_GRID) {
-                    m_causticPhotonGrid *= 2;
-                    m_causticFastFrames = 0;
-                }
-            } else {
-                m_causticFastFrames = 0;
-            }
-        }
-#endif
     }
-    const bool changed = m_policy.begin(now / 1000000, m_frameIndex == 0, m_gpuFrameMs);
-    if (changed) m_resetHistory = true;
     m_lastFrameTime = now;
+    const auto frame = m_window->currentFrame();
+    if (!m_frameIndex || m_field.clear || m_field.relight) {
+        m_refineStart = m_frameTimer.elapsed();
+        m_quietFrames = 0;
+    }
+    if (m_frameIndex >= uint32_t(m_window->concurrentFrameCount())) {
+        // Bound idle redraws when a close view exceeds the directional cache.
+        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[2 * frame + 1];
+        m_quietFrames = (m_feedback[2 * frame] || glossy) ? 0 : m_quietFrames + 1;
+    }
 
-    // Update window title with resolution and FPS
-    QSize sz = m_window->swapChainImageSize();
-    m_traceSize = QSize(m_policy.dimension(sz.width()), m_policy.dimension(sz.height()));
-    const QString mode = m_policy.stable() ? "Stable" : m_policy.immediate ? "Immediate" : "Quality";
-    const QString prefix = m_policy.mode == RenderMode::Auto ? "Auto / " : "";
-    m_window->setTitle(QString("Ray's Bouncy Castle — %1%2 | %3×%4 | %5 fps | %6 frames")
-        .arg(prefix, mode).arg(m_traceSize.width()).arg(m_traceSize.height())
-        .arg(static_cast<int>(m_fps)).arg(m_frameIndex + 1));
+    const QSize sz = m_window->swapChainImageSize();
+    if (!m_field.room)
+        m_window->setTitle(QString("Ray · %1×%2 · %3 fps · %4 field frames · %5 photon passes")
+            .arg(sz.width()).arg(sz.height()).arg(m_fps, 0, 'f', 1).arg(m_field.frame+1).arg(m_causticPasses));
 
     if (m_field.room) {
         m_window->setTitle(QString("Ray · %1 · %2 passes · R finish · M move · G coverage · V caustics · C clear · Home")
@@ -563,9 +484,16 @@ void RayRenderer::startNextFrame() {
     m_window->frameReady();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) return;
+    // Allow four stagger phases and a fifth sweep to reclaim unseen slots.
+    // Always complete the first full-resolution sweep, even on a short timer.
+    const bool photons = m_field.room ? (m_field.frame < 1024 || m_field.glassFrame < 1024)
+                                      : (m_causticsActive && !m_physics && m_causticPasses < sunPassLimit);
+    const bool refine = (m_displaySlices > 1 && m_frameIndex <= m_displaySlices) ||
+        ((photons || m_quietFrames < 5 * m_displaySlices) &&
+         (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || m_autoOrbit || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_policy.refine(m_frameTimer.elapsed(), m_frameIndex)) {
+        refine) {
         m_window->requestUpdate();
     } else {
         m_lastFrameTime = 0;
@@ -600,28 +528,19 @@ void RayRenderer::createStorageImage() {
                 m_storageImage, m_storageImageMemory);
     m_storageImageView = createImageView(m_storageImage, VK_FORMAT_R8G8B8A8_UNORM);
 
-    // The analytic room never reads screen history. Minimal descriptors
-    // keep the common pipeline layout without allocating four full images.
-    if (m_field.room) sz = QSize(1,1);
-    // Accumulation buffer (32-bit float for precision during progressive rendering)
-    createImage(sz.width(), sz.height(), VK_FORMAT_R32G32B32A32_SFLOAT,
-                VK_IMAGE_USAGE_STORAGE_BIT,
-                m_accumImage, m_accumImageMemory);
-    m_accumImageView = createImageView(m_accumImage, VK_FORMAT_R32G32B32A32_SFLOAT);
+    // The live focus controls can open the aperture without a scene reload.
+    // If a viewport exceeds the storage range, keep the physical lens.
+    const auto& limits = m_window->physicalDeviceProperties()->limits;
+    const VkDeviceSize pixels = VkDeviceSize(sz.width()) * sz.height();
+    const VkDeviceSize masks = VkDeviceSize((sz.width()+31)/32) * sz.height();
+    const VkDeviceSize lensBytes = 20 + (pixels + masks) * 16;
+    if (!m_field.room && lensBytes <= limits.maxStorageBufferRange)
+        createBuffer(lensBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                     m_lensBuffer, m_lensMemory);
 
-    // Temporal history images (cleared on transition, so they need TRANSFER_DST)
-    createImage(sz.width(), sz.height(), VK_FORMAT_R32G32B32A32_SFLOAT,
-                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                m_accumImageB, m_accumImageBMemory);
-    m_accumImageBView = createImageView(m_accumImageB, VK_FORMAT_R32G32B32A32_SFLOAT);
-    for (int i = 0; i < 2; i++) {
-        createImage(sz.width(), sz.height(), VK_FORMAT_R32G32B32A32_SFLOAT,
-                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                    m_auxImage[i], m_auxImageMemory[i]);
-        m_auxImageView[i] = createImageView(m_auxImage[i], VK_FORMAT_R32G32B32A32_SFLOAT);
-    }
     if (!m_cameraHistoryBuffer) {
-        createBuffer(96, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        createBuffer(64 + sizeof(m_field.changes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                      m_cameraHistoryBuffer, m_cameraHistoryBufferMemory);
     }
@@ -630,79 +549,7 @@ void RayRenderer::createStorageImage() {
     m_needsImageTransition = true;
 }
 
-void RayRenderer::createPatchBuffers() {
-    VkDevice dev = m_window->device();
-
-    // Get data from patch group
-    std::vector<float> patchData = m_patchGroup.packPatchData();
-    const auto& bvhNodes = m_patchGroup.bvhNodes();
-    const auto& patchIndices = m_patchGroup.patchIndices();
-
-    // Minimum sizes to avoid empty buffer issues
-    size_t patchDataSize = std::max(patchData.size() * sizeof(float), size_t(64));
-    size_t bvhSize = std::max(bvhNodes.size() * sizeof(BVHNode), size_t(32));
-    size_t indexSize = std::max(patchIndices.size() * sizeof(uint32_t), size_t(4));
-    size_t instanceSize = std::max(m_instances.size() * sizeof(BezierInstance), size_t(32));
-
-    // Patch data: 16 vec4s per patch (control points)
-    createBuffer(patchDataSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_patchBuffer, m_patchBufferMemory);
-
-    // BVH nodes
-    createBuffer(bvhSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_bvhBuffer, m_bvhBufferMemory);
-
-    // Patch indices (reordered by BVH)
-    createBuffer(indexSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_patchIndexBuffer, m_patchIndexBufferMemory);
-
-    // Instance buffer
-    createBuffer(instanceSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_instanceBuffer, m_instanceBufferMemory);
-
-    // Upload data (zero-initialize if empty)
-    void* data;
-
-    m_devFuncs->vkMapMemory(dev, m_patchBufferMemory, 0, patchDataSize, 0, &data);
-    if (!patchData.empty()) {
-        memcpy(data, patchData.data(), patchData.size() * sizeof(float));
-    } else {
-        memset(data, 0, patchDataSize);
-    }
-    m_devFuncs->vkUnmapMemory(dev, m_patchBufferMemory);
-
-    m_devFuncs->vkMapMemory(dev, m_bvhBufferMemory, 0, bvhSize, 0, &data);
-    if (!bvhNodes.empty()) {
-        memcpy(data, bvhNodes.data(), bvhNodes.size() * sizeof(BVHNode));
-    } else {
-        memset(data, 0, bvhSize);
-    }
-    m_devFuncs->vkUnmapMemory(dev, m_bvhBufferMemory);
-
-    m_devFuncs->vkMapMemory(dev, m_patchIndexBufferMemory, 0, indexSize, 0, &data);
-    if (!patchIndices.empty()) {
-        memcpy(data, patchIndices.data(), patchIndices.size() * sizeof(uint32_t));
-    } else {
-        memset(data, 0, indexSize);
-    }
-    m_devFuncs->vkUnmapMemory(dev, m_patchIndexBufferMemory);
-
-    m_devFuncs->vkMapMemory(dev, m_instanceBufferMemory, 0, instanceSize, 0, &data);
-    if (!m_instances.empty()) {
-        memcpy(data, m_instances.data(), m_instances.size() * sizeof(BezierInstance));
-    } else {
-        memset(data, 0, instanceSize);
-    }
-    m_devFuncs->vkUnmapMemory(dev, m_instanceBufferMemory);
-
-    printf("Uploaded %u patches + %u BVH nodes + %zu instances (%.1f KB total)\n",
-           m_patchGroup.subPatchCount(), m_patchGroup.bvhNodeCount(), m_instances.size(),
-           (patchDataSize + bvhSize + indexSize + instanceSize) / 1024.0f);
-
+void RayRenderer::createSceneBuffers() {
     // Create CSG, material, and light buffers
     createCSGBuffers();
     createMaterialBuffer();
@@ -713,41 +560,34 @@ void RayRenderer::createPatchBuffers() {
 
     // Hardware ray tracing acceleration structures
     if (!m_field.room) {
+        scanCausticSources();
         loadRayTracingFunctions();
         buildAccelerationStructures();
     }
 }
 
-// Build a local-space BVH for one mesh and append it to the shared vertex,
-// triangle, and node buffers with its indices rebased. Returns the root node.
+// Keep one local bound per asset for lens culling and field invalidation.
+// The device builds the actual triangle hierarchy once, independent of poses.
 uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
-    std::vector<parametric::GPUVertex> verts = mesh.toGPUVertices();
-    std::vector<parametric::GPUTriangle> tris = mesh.toGPUTriangles();
-
-    parametric::TriBVHBuilder builder;
-    parametric::TriBVH bvh = builder.build(verts, tris);
-
-    uint32_t vertBase = uint32_t(m_meshVertices.size());
-    uint32_t triBase = uint32_t(m_meshTriangles.size());
-    uint32_t nodeBase = uint32_t(m_meshBVHNodes.size());
-
+    const auto verts = mesh.toGPUVertices();
+    const auto tris = mesh.toGPUTriangles();
+    const auto vertBase = uint32_t(m_meshVertices.size());
+    const auto triBase = uint32_t(m_meshTriangles.size());
+    parametric::AABB box;
+    for (const auto& v : verts) box.expand(parametric::Vec3(v.px, v.py, v.pz));
     m_meshVertices.insert(m_meshVertices.end(), verts.begin(), verts.end());
-    for (auto t : bvh.orderedTris) {
-        t.v0 += vertBase; t.v1 += vertBase; t.v2 += vertBase;
+    for (auto t : tris) {
+        t.v0 += vertBase;
+        t.v1 += vertBase;
+        t.v2 += vertBase;
         m_meshTriangles.push_back(t);
     }
-    for (auto n : bvh.nodes) {
-        if (n.rightOrCount & 0x80000000u) {
-            n.leftOrFirst += triBase;
-        } else {
-            n.leftOrFirst += nodeBase;
-            n.rightOrCount += nodeBase;
-        }
-        m_meshBVHNodes.push_back(n);
-    }
-    m_meshRanges.push_back({nodeBase, vertBase, uint32_t(verts.size()), triBase, uint32_t(tris.size())});
+    m_meshBounds.push_back({box.min.x, box.min.y, box.min.z, triBase,
+                            box.max.x, box.max.y, box.max.z, uint32_t(tris.size())});
+    m_meshRanges.push_back({vertBase, uint32_t(verts.size()), triBase, uint32_t(tris.size())});
     return uint32_t(m_meshRanges.size() - 1);
 }
+
 
 // Order small dynamic buffer updates between compute dispatches. Multiple
 // input events in one frame coalesce into a single upload.
@@ -861,27 +701,100 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         m_causticsNeedUpdate = true;
         if (m_causticsActive) updateCausticGridBounds();
     }
-    m_resetHistory = true;
     markCameraMotion();
+}
+
+// Project the asset box with the absolute value of each transform row.
+// The padding covers surface offsets and boundary roundoff.
+RayRenderer::WorldBounds RayRenderer::worldBounds(uint32_t meshId, const float* matrix) const {
+    const auto& b = m_meshBounds[meshId];
+    WorldBounds result{};
+    for (int j = 0; j < 3; ++j) {
+        const float* row = matrix + 4 * j;
+        const float center = row[3] + .5f * (row[0] * (b.minX + b.maxX) + row[1] * (b.minY + b.maxY) +
+                                             row[2] * (b.minZ + b.maxZ));
+        const float radius =
+            .5f * (std::abs(row[0]) * (b.maxX - b.minX) + std::abs(row[1]) * (b.maxY - b.minY) +
+                   std::abs(row[2]) * (b.maxZ - b.minZ)) + .002f;
+        result.lo[j] = center - radius;
+        result.hi[j] = center + radius;
+    }
+    return result;
+}
+
+void RayRenderer::markReflectionChange(const parametric::GPUMeshInstance& instance) {
+    auto& grid = m_field.changes;
+    const auto box = worldBounds(instance.meshId, instance.worldFromLocal);
+    int lo[3], hi[3];
+    for (int j = 0; j < 3; ++j) {
+        auto cell = [&](float v) {
+            return int(std::clamp((v - grid.origin[j]) * grid.scale[j], 0.f, 7.f));
+        };
+        lo[j] = cell(box.lo[j]);
+        hi[j] = cell(box.hi[j]);
+    }
+    const uint32_t row = ((1u << (hi[0] - lo[0] + 1)) - 1u) << lo[0];
+    for (int z = lo[2]; z <= hi[2]; ++z)
+        for (int y = lo[1]; y <= hi[1]; ++y)
+            grid.words[2 * z + y / 4] |= row << (8 * (y % 4));
 }
 
 void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
     if (!m_meshDirty || !m_meshInstanceBuffer) return;
-    m_meshDirty=false;
-    std::vector<parametric::GPUMeshInstance> gpu(m_meshInstances.size());
+    m_meshDirty = false;
+    // Track which receiving surfaces actually moved. Selection and unchanged
+    // Bullet transforms should not invalidate a converged reflection.
+    auto& grid = m_field.changes;
+    if (!m_field.pose) {
+        // Freeze the grid in world space across orbits. Its outer cells
+        // also contain everything beyond the initial scene enclosure.
+        const float target[] = {m_camera.targetX, m_camera.targetY, m_camera.targetZ};
+        const float radius = std::max(.01f, m_camera.distance);
+        for (int j = 0; j < 3; ++j) {
+            grid.origin[j] = target[j] - radius;
+            grid.scale[j] = 4.f / radius;
+            if (m_physics && m_physics->scene().bounds) {
+                const auto& box = *m_physics->scene().bounds;
+                grid.origin[j] = box.min[j];
+                grid.scale[j] = 8.f / (box.max[j] - box.min[j]);
+            }
+        }
+    }
+    std::fill_n(grid.words, 16, 0u);
+    auto& gpu = m_uploadedInstances;
+    const auto prevCount = gpu.size();
+    bool changed = prevCount != m_meshInstances.size() || !m_field.pose;
+    for (size_t i = m_meshInstances.size(); i < prevCount; ++i) markReflectionChange(gpu[i]);
+    gpu.resize(m_meshInstances.size());
     for (size_t i = 0; i < m_meshInstances.size(); i++) {
         const auto& rec = m_meshInstances[i];
-        rec.xform.localFromWorld(gpu[i].localFromWorld);
-        rec.xform.worldFromLocal(gpu[i].worldFromLocal);
-        gpu[i].rootNode = rec.rootNode;
-        gpu[i].materialId = rec.materialId;
-        gpu[i]._pad0 = m_physics && m_physics->selected()==int(i);
+        auto& inst = gpu[i];
+        float transform[12];
+        rec.xform.worldFromLocal(transform);
+        if (i >= prevCount || inst.meshId != rec.meshId || inst.materialId != rec.materialId ||
+            std::memcmp(inst.worldFromLocal, transform, sizeof(transform)) != 0) {
+            changed = true;
+            if (i < prevCount) markReflectionChange(inst);
+            inst.changedPose = m_field.pose + 1;
+            std::memcpy(inst.worldFromLocal, transform, sizeof(transform));
+            rec.xform.localFromWorld(inst.localFromWorld);
+            inst.meshId = rec.meshId;
+            inst.materialId = rec.materialId;
+            markReflectionChange(inst);
+        }
+        inst.selected = m_physics && m_physics->selected() == int(i);
     }
 
-    if (m_physics && gpu.size() < PhysicsWorld::capacity + 1)
-        gpu.emplace_back().rootNode = UINT32_MAX;
+    if (changed) ++m_field.pose;
+    if (m_physics) {
+        // Traversal stops at the first sentinel, but cached receivers can
+        // address any removed slot directly after a clear or restart.
+        const auto end = std::max(prevCount, std::min(gpu.size() + 1, PhysicsWorld::capacity + 1));
+        while (gpu.size() < end) gpu.emplace_back().meshId = UINT32_MAX;
+    }
     if (gpu.empty()) gpu.emplace_back();
     updateStorage(m_devFuncs,cmd,m_meshInstanceBuffer,gpu.size()*sizeof(gpu[0]),gpu.data());
+    gpu.resize(m_meshInstances.size()); // exclude the end marker from the next pose comparison
 }
 
 void RayRenderer::createMeshBuffers() {
@@ -889,9 +802,11 @@ void RayRenderer::createMeshBuffers() {
 
     size_t vertSize = std::max(m_meshVertices.size() * sizeof(parametric::GPUVertex), size_t(32));
     size_t triSize = std::max(m_meshTriangles.size() * sizeof(parametric::GPUTriangle), size_t(16));
-    size_t nodeSize = std::max(m_meshBVHNodes.size() * sizeof(parametric::BVHNode), size_t(32));
+    size_t nodeSize = std::max(m_meshBounds.size() * sizeof(MeshBounds), size_t(32));
 
-    createBuffer(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    createBuffer(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                 VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_meshVertexBuffer, m_meshVertexBufferMemory);
     createBuffer(triSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -899,7 +814,7 @@ void RayRenderer::createMeshBuffers() {
                  m_meshTriBuffer, m_meshTriBufferMemory);
     createBuffer(nodeSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_meshBVHBuffer, m_meshBVHBufferMemory);
+                 m_meshBoundsBuffer, m_meshBoundsBufferMemory);
 
     // Upload the latest transforms before the light and eye dispatches.
     size_t instSize = (m_physics ? PhysicsWorld::capacity + 1 : std::max(m_meshInstances.size(), size_t(1))) * sizeof(parametric::GPUMeshInstance);
@@ -923,16 +838,16 @@ void RayRenderer::createMeshBuffers() {
         memset(data, 0, triSize);
     m_devFuncs->vkUnmapMemory(dev, m_meshTriBufferMemory);
 
-    m_devFuncs->vkMapMemory(dev, m_meshBVHBufferMemory, 0, nodeSize, 0, &data);
-    if (!m_meshBVHNodes.empty())
-        memcpy(data, m_meshBVHNodes.data(), m_meshBVHNodes.size() * sizeof(parametric::BVHNode));
+    m_devFuncs->vkMapMemory(dev, m_meshBoundsBufferMemory, 0, nodeSize, 0, &data);
+    if (!m_meshBounds.empty())
+        memcpy(data, m_meshBounds.data(), m_meshBounds.size() * sizeof(MeshBounds));
     else
         memset(data, 0, nodeSize);
-    m_devFuncs->vkUnmapMemory(dev, m_meshBVHBufferMemory);
+    m_devFuncs->vkUnmapMemory(dev, m_meshBoundsBufferMemory);
 
     if (!m_meshTriangles.empty()) {
-        printf("Uploaded mesh: %zu verts, %zu tris, %u BVH nodes (%.1f KB)\n",
-               m_meshVertices.size(), m_meshTriangles.size(), m_meshBVHNodeCount,
+        printf("Uploaded mesh: %zu verts, %zu tris, %u assets (%.1f KB)\n",
+               m_meshVertices.size(), m_meshTriangles.size(), uint32_t(m_meshRanges.size()),
                (vertSize + triSize + nodeSize) / 1024.0f);
     }
 }
@@ -940,14 +855,14 @@ void RayRenderer::createMeshBuffers() {
 void RayRenderer::createDescriptorSet() {
     VkDevice dev = m_window->device();
 
-    // Create descriptor pool (2 storage images + 14 buffers)
-    std::array<VkDescriptorPoolSize, 2> poolSizes{};
-    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5};  // output + accumulation + history (3)
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 19};  // patches, BVH, indices, instances, CSG prims/nodes/roots/bvh/transforms, materials, lights, emissive, gaussians, caustic hash, mesh verts/tris/bvh/instances
+    std::array<VkDescriptorPoolSize, 3> poolSizes{};
+    poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
+    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = poolSizes.size();
+    poolInfo.poolSizeCount = poolSizes.size() - (m_field.room ? 1 : 0);
     poolInfo.pPoolSizes = poolSizes.data();
     poolInfo.maxSets = 1;
 
@@ -970,286 +885,52 @@ void RayRenderer::createDescriptorSet() {
     outputImageInfo.imageView = m_storageImageView;
     outputImageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 
-    VkDescriptorImageInfo accumImageInfo{};
-    accumImageInfo.imageView = m_accumImageView;
-    accumImageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-    VkDescriptorImageInfo historyInfos[3]{};
-    historyInfos[0].imageView = m_accumImageBView;
-    historyInfos[1].imageView = m_auxImageView[0];
-    historyInfos[2].imageView = m_auxImageView[1];
-    for (auto& info : historyInfos) info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-    VkDescriptorBufferInfo cameraHistoryInfo{};
-    cameraHistoryInfo.buffer = m_cameraHistoryBuffer;
-    cameraHistoryInfo.offset = 0;
-    cameraHistoryInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo patchBufferInfo{};
-    patchBufferInfo.buffer = m_patchBuffer;
-    patchBufferInfo.offset = 0;
-    patchBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo bvhBufferInfo{};
-    bvhBufferInfo.buffer = m_bvhBuffer;
-    bvhBufferInfo.offset = 0;
-    bvhBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo indexBufferInfo{};
-    indexBufferInfo.buffer = m_patchIndexBuffer;
-    indexBufferInfo.offset = 0;
-    indexBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo instanceBufferInfo{};
-    instanceBufferInfo.buffer = m_instanceBuffer;
-    instanceBufferInfo.offset = 0;
-    instanceBufferInfo.range = VK_WHOLE_SIZE;
-
-    // CSG buffer infos
-    VkDescriptorBufferInfo csgPrimBufferInfo{};
-    csgPrimBufferInfo.buffer = m_csgPrimitiveBuffer;
-    csgPrimBufferInfo.offset = 0;
-    csgPrimBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo csgNodeBufferInfo{};
-    csgNodeBufferInfo.buffer = m_csgNodeBuffer;
-    csgNodeBufferInfo.offset = 0;
-    csgNodeBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo csgRootBufferInfo{};
-    csgRootBufferInfo.buffer = m_csgRootBuffer;
-    csgRootBufferInfo.offset = 0;
-    csgRootBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo materialBufferInfo{};
-    materialBufferInfo.buffer = m_materialBuffer;
-    materialBufferInfo.offset = 0;
-    materialBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo csgBVHBufferInfo{};
-    csgBVHBufferInfo.buffer = m_csgBVHBuffer;
-    csgBVHBufferInfo.offset = 0;
-    csgBVHBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo csgTransformBufferInfo{};
-    csgTransformBufferInfo.buffer = m_csgTransformBuffer;
-    csgTransformBufferInfo.offset = 0;
-    csgTransformBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo lightBufferInfo{};
-    lightBufferInfo.buffer = m_lightBuffer;
-    lightBufferInfo.offset = 0;
-    lightBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo emissiveBufferInfo{};
-    emissiveBufferInfo.buffer = m_emissiveLightBuffer;
-    emissiveBufferInfo.offset = 0;
-    emissiveBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo gaussianBufferInfo{};
-    gaussianBufferInfo.buffer = m_gaussianBuffer;
-    gaussianBufferInfo.offset = 0;
-    gaussianBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo meshVertexBufferInfo{};
-    meshVertexBufferInfo.buffer = m_meshVertexBuffer;
-    meshVertexBufferInfo.offset = 0;
-    meshVertexBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo meshTriBufferInfo{};
-    meshTriBufferInfo.buffer = m_meshTriBuffer;
-    meshTriBufferInfo.offset = 0;
-    meshTriBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo meshBVHBufferInfo{};
-    meshBVHBufferInfo.buffer = m_meshBVHBuffer;
-    meshBVHBufferInfo.offset = 0;
-    meshBVHBufferInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo meshInstanceBufferInfo{};
-    meshInstanceBufferInfo.buffer = m_meshInstanceBuffer;
-    meshInstanceBufferInfo.offset = 0;
-    meshInstanceBufferInfo.range = VK_WHOLE_SIZE;
-
-#if FEATURE_GPU_CAUSTICS
-    VkDescriptorBufferInfo causticHashBufInfo{};
-    causticHashBufInfo.buffer = m_field.room ? m_gaussianBuffer : m_causticHashBuffer;
-    causticHashBufInfo.offset = 0;
-    causticHashBufInfo.range = VK_WHOLE_SIZE;
-#endif
-
-    std::array<VkWriteDescriptorSet, 24> writes{};
-
-    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[0].dstSet = m_descriptorSet;
-    writes[0].dstBinding = 0;
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    writes[0].descriptorCount = 1;
-    writes[0].pImageInfo = &outputImageInfo;
-
-    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[1].dstSet = m_descriptorSet;
-    writes[1].dstBinding = 1;
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[1].descriptorCount = 1;
-    writes[1].pBufferInfo = &patchBufferInfo;
-
-    writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[2].dstSet = m_descriptorSet;
-    writes[2].dstBinding = 2;
-    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[2].descriptorCount = 1;
-    writes[2].pBufferInfo = &bvhBufferInfo;
-
-    writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[3].dstSet = m_descriptorSet;
-    writes[3].dstBinding = 3;
-    writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[3].descriptorCount = 1;
-    writes[3].pBufferInfo = &indexBufferInfo;
-
-    writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[4].dstSet = m_descriptorSet;
-    writes[4].dstBinding = 4;
-    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[4].descriptorCount = 1;
-    writes[4].pBufferInfo = &instanceBufferInfo;
-
-    writes[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[5].dstSet = m_descriptorSet;
-    writes[5].dstBinding = 5;
-    writes[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    writes[5].descriptorCount = 1;
-    writes[5].pImageInfo = &accumImageInfo;
-
-    // CSG buffers (bindings 6, 7, 8)
-    writes[6].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[6].dstSet = m_descriptorSet;
-    writes[6].dstBinding = 6;
-    writes[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[6].descriptorCount = 1;
-    writes[6].pBufferInfo = &csgPrimBufferInfo;
-
-    writes[7].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[7].dstSet = m_descriptorSet;
-    writes[7].dstBinding = 7;
-    writes[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[7].descriptorCount = 1;
-    writes[7].pBufferInfo = &csgNodeBufferInfo;
-
-    writes[8].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[8].dstSet = m_descriptorSet;
-    writes[8].dstBinding = 8;
-    writes[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[8].descriptorCount = 1;
-    writes[8].pBufferInfo = &csgRootBufferInfo;
-
-    // Material buffer (binding 9)
-    writes[9].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[9].dstSet = m_descriptorSet;
-    writes[9].dstBinding = 9;
-    writes[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[9].descriptorCount = 1;
-    writes[9].pBufferInfo = &materialBufferInfo;
-
-    // CSG BVH buffer (binding 10)
-    writes[10].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[10].dstSet = m_descriptorSet;
-    writes[10].dstBinding = 10;
-    writes[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[10].descriptorCount = 1;
-    writes[10].pBufferInfo = &csgBVHBufferInfo;
-
-    // Light buffer (binding 11)
-    writes[11].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[11].dstSet = m_descriptorSet;
-    writes[11].dstBinding = 11;
-    writes[11].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[11].descriptorCount = 1;
-    writes[11].pBufferInfo = &lightBufferInfo;
-
-    // Emissive light buffer (binding 12)
-    writes[12].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[12].dstSet = m_descriptorSet;
-    writes[12].dstBinding = 12;
-    writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[12].descriptorCount = 1;
-    writes[12].pBufferInfo = &emissiveBufferInfo;
-
-    // GI Gaussian buffer (binding 13)
-    writes[13].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[13].dstSet = m_descriptorSet;
-    writes[13].dstBinding = 13;
-    writes[13].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[13].descriptorCount = 1;
-    writes[13].pBufferInfo = &gaussianBufferInfo;
-
-    // CSG Transform buffer (binding 14)
-    writes[14].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[14].dstSet = m_descriptorSet;
-    writes[14].dstBinding = 14;
-    writes[14].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[14].descriptorCount = 1;
-    writes[14].pBufferInfo = &csgTransformBufferInfo;
-
-    // Mesh geometry buffers (bindings 16, 17, 18)
-    writes[15].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[15].dstSet = m_descriptorSet;
-    writes[15].dstBinding = 16;
-    writes[15].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[15].descriptorCount = 1;
-    writes[15].pBufferInfo = &meshVertexBufferInfo;
-
-    writes[16].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[16].dstSet = m_descriptorSet;
-    writes[16].dstBinding = 17;
-    writes[16].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[16].descriptorCount = 1;
-    writes[16].pBufferInfo = &meshTriBufferInfo;
-
-    writes[17].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[17].dstSet = m_descriptorSet;
-    writes[17].dstBinding = 18;
-    writes[17].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[17].descriptorCount = 1;
-    writes[17].pBufferInfo = &meshBVHBufferInfo;
-
-    writes[18].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[18].dstSet = m_descriptorSet;
-    writes[18].dstBinding = 19;
-    writes[18].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[18].descriptorCount = 1;
-    writes[18].pBufferInfo = &meshInstanceBufferInfo;
-
-    // Temporal history images (bindings 20-22) and previous camera (23)
-    for (uint32_t i = 0; i < 3; i++) {
-        writes[19 + i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[19 + i].dstSet = m_descriptorSet;
-        writes[19 + i].dstBinding = 20 + i;
-        writes[19 + i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        writes[19 + i].descriptorCount = 1;
-        writes[19 + i].pImageInfo = &historyInfos[i];
+    const VkBuffer buffers[] = {
+        m_meshVertexBuffer, m_meshTriBuffer, m_meshBoundsBuffer, m_meshInstanceBuffer, m_cameraHistoryBuffer,
+        m_csgPrimitiveBuffer, m_csgNodeBuffer, m_csgRootBuffer, m_materialBuffer, m_csgBVHBuffer,
+        m_lightBuffer, m_emissiveLightBuffer, m_gaussianBuffer, m_csgTransformBuffer,
+        m_causticsActive ? m_causticHashBuffer : m_gaussianBuffer
+    };
+    std::array<VkDescriptorBufferInfo, std::size(buffers)> info{};
+    std::array<VkWriteDescriptorSet, std::size(buffers)+1> writes{};
+    for (uint32_t binding = 0; binding < writes.size(); ++binding) {
+        auto& write = writes[binding];
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = m_descriptorSet;
+        write.dstBinding = binding;
+        write.descriptorCount = 1;
+        if (!binding) {
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            write.pImageInfo = &outputImageInfo;
+        } else {
+            info[binding-1] = {buffers[binding-1], 0, VK_WHOLE_SIZE};
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.pBufferInfo = &info[binding-1];
+        }
     }
-    writes[22].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[22].dstSet = m_descriptorSet;
-    writes[22].dstBinding = 23;
-    writes[22].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[22].descriptorCount = 1;
-    writes[22].pBufferInfo = &cameraHistoryInfo;
-
-    // Caustic hash buffer (binding 15) - only write if caustics enabled
-#if FEATURE_GPU_CAUSTICS
-    writes[23].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[23].dstSet = m_descriptorSet;
-    writes[23].dstBinding = 15;
-    writes[23].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[23].descriptorCount = 1;
-    writes[23].pBufferInfo = &causticHashBufInfo;
     m_devFuncs->vkUpdateDescriptorSets(dev, writes.size(), writes.data(), 0, nullptr);
-#else
-    // Skip binding 15 when caustics disabled
-    m_devFuncs->vkUpdateDescriptorSets(dev, 23, writes.data(), 0, nullptr);
-#endif
+    if (!m_field.room) {
+        VkDescriptorBufferInfo lens{m_lensBuffer ? m_lensBuffer : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet lensWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        lensWrite.dstSet = m_descriptorSet;
+        lensWrite.dstBinding = 17;
+        lensWrite.descriptorCount = 1;
+        lensWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        lensWrite.pBufferInfo = &lens;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &lensWrite, 0, nullptr);
+        VkWriteDescriptorSetAccelerationStructureKHR as{};
+        as.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+        as.accelerationStructureCount = 1;
+        as.pAccelerationStructures = &m_topLevel.handle;
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.pNext = &as;
+        write.dstSet = m_descriptorSet;
+        write.dstBinding = 16;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+    }
 }
 
 // Photon deposits and camera gathers must use identical world-space cells.
@@ -1261,134 +942,17 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    // Descriptor set layout (16 bindings: output image, 4 buffers, accum image, 4 CSG buffers, materials, lights, emissive, gaussians, transforms, caustic map)
-    std::array<VkDescriptorSetLayoutBinding, 24> bindings{};
-
-    bindings[0].binding = 0;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[1].binding = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[1].descriptorCount = 1;
-    bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[2].binding = 2;
-    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[2].descriptorCount = 1;
-    bindings[2].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[3].binding = 3;
-    bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[3].descriptorCount = 1;
-    bindings[3].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[4].binding = 4;
-    bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[4].descriptorCount = 1;
-    bindings[4].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[5].binding = 5;
-    bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    bindings[5].descriptorCount = 1;
-    bindings[5].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // CSG buffers (bindings 6, 7, 8)
-    bindings[6].binding = 6;
-    bindings[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[6].descriptorCount = 1;
-    bindings[6].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[7].binding = 7;
-    bindings[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[7].descriptorCount = 1;
-    bindings[7].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[8].binding = 8;
-    bindings[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[8].descriptorCount = 1;
-    bindings[8].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Material buffer (binding 9)
-    bindings[9].binding = 9;
-    bindings[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[9].descriptorCount = 1;
-    bindings[9].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // CSG BVH buffer (binding 10)
-    bindings[10].binding = 10;
-    bindings[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[10].descriptorCount = 1;
-    bindings[10].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Light buffer (binding 11)
-    bindings[11].binding = 11;
-    bindings[11].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[11].descriptorCount = 1;
-    bindings[11].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Emissive light buffer (binding 12)
-    bindings[12].binding = 12;
-    bindings[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[12].descriptorCount = 1;
-    bindings[12].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // GI Gaussian buffer (binding 13)
-    bindings[13].binding = 13;
-    bindings[13].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[13].descriptorCount = 1;
-    bindings[13].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // CSG Transform buffer (binding 14)
-    bindings[14].binding = 14;
-    bindings[14].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[14].descriptorCount = 1;
-    bindings[14].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Caustic hash buffer (binding 15)
-    bindings[15].binding = 15;
-    bindings[15].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[15].descriptorCount = 1;
-    bindings[15].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Mesh geometry buffers (bindings 16, 17, 18)
-    bindings[16].binding = 16;
-    bindings[16].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[16].descriptorCount = 1;
-    bindings[16].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[17].binding = 17;
-    bindings[17].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[17].descriptorCount = 1;
-    bindings[17].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    bindings[18].binding = 18;
-    bindings[18].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[18].descriptorCount = 1;
-    bindings[18].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Mesh instances (binding 19)
-    bindings[19].binding = 19;
-    bindings[19].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[19].descriptorCount = 1;
-    bindings[19].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Temporal history images (20-22) and previous camera buffer (23)
-    for (uint32_t b = 20; b <= 22; b++) {
-        bindings[b].binding = b;
-        bindings[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        bindings[b].descriptorCount = 1;
-        bindings[b].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    }
-    bindings[23].binding = 23;
-    bindings[23].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[23].descriptorCount = 1;
-    bindings[23].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    std::array<VkDescriptorSetLayoutBinding, 18> bindings{};
+    bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
+                   VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    for (uint32_t i = 1; i < 16; ++i)
+        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = bindings.size();
+    layoutInfo.bindingCount = m_field.room ? 16 : bindings.size();
     layoutInfo.pBindings = bindings.data();
 
     if (m_devFuncs->vkCreateDescriptorSetLayout(dev, &layoutInfo, nullptr, &m_descriptorSetLayout) != VK_SUCCESS) {
@@ -1434,7 +998,6 @@ void RayRenderer::createComputePipeline() {
     m_devFuncs->vkDestroyShaderModule(dev, shaderModule, nullptr);
 }
 
-#if FEATURE_GPU_CAUSTICS
 // Push constants for caustics shader
 // Must match caustics.comp exactly!
 struct CausticsPushConstants {
@@ -1454,10 +1017,10 @@ struct CausticsPushConstants {
     uint32_t passIndex;
     // Light grid centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
-    uint32_t numMeshBVHNodes;
+    uint32_t numMeshes;
     uint32_t mode;  // 0 = trace sheet vertices, 1 = splat sheet cells
     float gridExtent;
-    float decay;        // mode 2: factor applied to every hash cell
+    uint32_t verifySheets;
     float jitterScale;  // 0 = fixed grid, 1 = random per-pass offset
     // Mesh caster sheet (modes 3 and 4)
     uint32_t meshVertBase, meshVertCount, meshTriBase, meshTriCount;
@@ -1489,23 +1052,16 @@ uint64_t RayRenderer::changedFootprint() const {
     const auto& box = *m_physics->scene().bounds;
     uint64_t cells = 0;
     auto include = [&](const MeshInstanceRecord& rec) {
-        const auto& b = m_meshBVHNodes[rec.rootNode];
         float matrix[12];
         rec.xform.worldFromLocal(matrix);
+        const auto bounds = worldBounds(rec.meshId, matrix);
         int lo[2], hi[2];
         for (int j = 0; j < 2; ++j) {
-            const float* row = matrix + 4 * j;
-            const float center = row[3] + .5f * (row[0] * (b.minX + b.maxX) + row[1] * (b.minY + b.maxY) +
-                                                 row[2] * (b.minZ + b.maxZ));
-            const float radius =
-                .5f * (std::abs(row[0]) * (b.maxX - b.minX) + std::abs(row[1]) * (b.maxY - b.minY) +
-                       std::abs(row[2]) * (b.maxZ - b.minZ)) +
-                .002f;
             auto cell = [&](float v) {
                 return int(std::clamp(8 * (v - box.min[j]) / (box.max[j] - box.min[j]), 0., 7.));
             };
-            lo[j] = cell(center - radius);
-            hi[j] = cell(center + radius);
+            lo[j] = cell(bounds.lo[j]);
+            hi[j] = cell(bounds.hi[j]);
         }
         for (int y = lo[1]; y <= hi[1]; ++y)
             for (int x = lo[0]; x <= hi[0]; ++x)
@@ -1527,7 +1083,8 @@ void RayRenderer::createCausticsPipeline() {
     VkDevice dev = m_window->device();
 
     // Create caustic hash buffer (spatial hash for atomic accumulation)
-    VkDeviceSize hashBufSize = CAUSTIC_HASH_SIZE * sizeof(uint32_t);
+    // Two transform vectors and two 512-bit photon occupancy masks.
+    VkDeviceSize hashBufSize = (CAUSTIC_HASH_SIZE + 40) * sizeof(uint32_t);
     createBuffer(hashBufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                  m_causticHashBuffer, m_causticHashBufferMemory);
@@ -1536,7 +1093,7 @@ void RayRenderer::createCausticsPipeline() {
     // Sheet vertex buffer sized for the largest grid: 48 bytes per vertex
     m_sheetBytes = VkDeviceSize(CAUSTIC_MAX_GRID + 1) * (CAUSTIC_MAX_GRID + 1) * 48;
     m_sheetsValid = false;
-    if (m_policy.stable() && m_physics && m_physics->scene().bounds) {
+    if (m_physics && m_physics->scene().bounds) {
         const auto& lamp = m_physics->scene();
         CausticsPushConstants pc{};
         pc.gridWidth = pc.gridHeight = causticPhotonGrid();
@@ -1560,72 +1117,10 @@ void RayRenderer::createCausticsPipeline() {
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                  m_causticMeshSheetBuffer, m_causticMeshSheetBufferMemory);
 
-    // Create descriptor set layout for caustics (12 bindings)
-    // 0: Primitives, 1: Transforms, 2: Materials, 3: CausticHash, 4: PrimToMaterial
-    // 5: Patches, 6: BVH, 7: Instances, 8: TLAS (acceleration structure)
-    // 9: Mesh vertices, 10: Mesh triangles, 11: Mesh BVH, 12: Mesh instances, 13: Sheet vertices, 14: Mesh sheet
-    std::array<VkDescriptorSetLayoutBinding, 15> bindings{};
-
-    // Binding 0: CSG Primitives
-    bindings[0].binding = 0;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 1: CSG Transforms
-    bindings[1].binding = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[1].descriptorCount = 1;
-    bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 2: Materials
-    bindings[2].binding = 2;
-    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[2].descriptorCount = 1;
-    bindings[2].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 3: Caustic hash buffer (storage buffer for atomic writes)
-    bindings[3].binding = 3;
-    bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[3].descriptorCount = 1;
-    bindings[3].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 4: Primitive-to-material mapping
-    bindings[4].binding = 4;
-    bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[4].descriptorCount = 1;
-    bindings[4].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 5: Bezier Patches (control points)
-    bindings[5].binding = 5;
-    bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[5].descriptorCount = 1;
-    bindings[5].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 6: Patch BVH nodes
-    bindings[6].binding = 6;
-    bindings[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[6].descriptorCount = 1;
-    bindings[6].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 7: Bezier Instances (transforms + material)
-    bindings[7].binding = 7;
-    bindings[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    bindings[7].descriptorCount = 1;
-    bindings[7].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Binding 8: TLAS (acceleration structure for hardware ray queries)
-    bindings[8].binding = 8;
-    bindings[8].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-    bindings[8].descriptorCount = 1;
-    bindings[8].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-    // Bindings 9-12: tessellated mesh (vertices, triangles, BVH, instances); 13-14: caustic sheets
-    for (uint32_t b = 9; b <= 14; b++) {
-        bindings[b].binding = b;
-        bindings[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        bindings[b].descriptorCount = 1;
-        bindings[b].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    std::array<VkDescriptorSetLayoutBinding, 12> bindings{};
+    for (uint32_t i = 0; i < bindings.size(); ++i) {
+        const auto type = i == 5 ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        bindings[i] = {i, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     }
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
@@ -1638,10 +1133,10 @@ void RayRenderer::createCausticsPipeline() {
         return;
     }
 
-    // Create descriptor pool (14 storage buffers + 1 acceleration structure)
+    // Create descriptor pool (11 storage buffers + 1 acceleration structure)
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[0].descriptorCount = 14;
+    poolSizes[0].descriptorCount = 11;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[1].descriptorCount = 1;
 
@@ -1699,137 +1194,33 @@ void RayRenderer::createCausticsPipeline() {
         m_devFuncs->vkUnmapMemory(dev, m_causticsPrimMaterialBufferMemory);
     }
 
-    // Update descriptor set
-    VkDescriptorBufferInfo primInfo{};
-    primInfo.buffer = m_csgPrimitiveBuffer;
-    primInfo.offset = 0;
-    primInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo xformInfo{};
-    xformInfo.buffer = m_csgTransformBuffer;
-    xformInfo.offset = 0;
-    xformInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo matInfo{};
-    matInfo.buffer = m_materialBuffer;
-    matInfo.offset = 0;
-    matInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo causticHashInfo{};
-    causticHashInfo.buffer = m_causticHashBuffer;
-    causticHashInfo.offset = 0;
-    causticHashInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo primMatInfo{};
-    primMatInfo.buffer = m_causticsPrimMaterialBuffer;
-    primMatInfo.offset = 0;
-    primMatInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo patchInfo{};
-    patchInfo.buffer = m_patchBuffer;
-    patchInfo.offset = 0;
-    patchInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo bvhInfo{};
-    bvhInfo.buffer = m_bvhBuffer;
-    bvhInfo.offset = 0;
-    bvhInfo.range = VK_WHOLE_SIZE;
-
-    VkDescriptorBufferInfo instanceInfo{};
-    instanceInfo.buffer = m_instanceBuffer;
-    instanceInfo.offset = 0;
-    instanceInfo.range = VK_WHOLE_SIZE;
-
-    std::array<VkDescriptorBufferInfo, 6> meshInfos{};
-    meshInfos[0].buffer = m_meshVertexBuffer;
-    meshInfos[1].buffer = m_meshTriBuffer;
-    meshInfos[2].buffer = m_meshBVHBuffer;
-    meshInfos[3].buffer = m_meshInstanceBuffer;
-    meshInfos[4].buffer = m_causticSheetBuffer;
-    meshInfos[5].buffer = m_causticMeshSheetBuffer;
-    for (auto& info : meshInfos) { info.offset = 0; info.range = VK_WHOLE_SIZE; }
-
-    // Acceleration structure write info
-    VkWriteDescriptorSetAccelerationStructureKHR asWriteInfo{};
-    asWriteInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
-    asWriteInfo.accelerationStructureCount = 1;
-    asWriteInfo.pAccelerationStructures = &m_tlas;
-
-    std::array<VkWriteDescriptorSet, 15> writes{};
-
-    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[0].dstSet = m_causticsDescriptorSet;
-    writes[0].dstBinding = 0;
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[0].descriptorCount = 1;
-    writes[0].pBufferInfo = &primInfo;
-
-    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[1].dstSet = m_causticsDescriptorSet;
-    writes[1].dstBinding = 1;
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[1].descriptorCount = 1;
-    writes[1].pBufferInfo = &xformInfo;
-
-    writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[2].dstSet = m_causticsDescriptorSet;
-    writes[2].dstBinding = 2;
-    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[2].descriptorCount = 1;
-    writes[2].pBufferInfo = &matInfo;
-
-    writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[3].dstSet = m_causticsDescriptorSet;
-    writes[3].dstBinding = 3;
-    writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[3].descriptorCount = 1;
-    writes[3].pBufferInfo = &causticHashInfo;
-
-    writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[4].dstSet = m_causticsDescriptorSet;
-    writes[4].dstBinding = 4;
-    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[4].descriptorCount = 1;
-    writes[4].pBufferInfo = &primMatInfo;
-
-    writes[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[5].dstSet = m_causticsDescriptorSet;
-    writes[5].dstBinding = 5;
-    writes[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[5].descriptorCount = 1;
-    writes[5].pBufferInfo = &patchInfo;
-
-    writes[6].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[6].dstSet = m_causticsDescriptorSet;
-    writes[6].dstBinding = 6;
-    writes[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[6].descriptorCount = 1;
-    writes[6].pBufferInfo = &bvhInfo;
-
-    writes[7].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[7].dstSet = m_causticsDescriptorSet;
-    writes[7].dstBinding = 7;
-    writes[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[7].descriptorCount = 1;
-    writes[7].pBufferInfo = &instanceInfo;
-
-    writes[8].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[8].dstSet = m_causticsDescriptorSet;
-    writes[8].dstBinding = 8;
-    writes[8].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-    writes[8].descriptorCount = 1;
-    writes[8].pNext = &asWriteInfo;  // AS uses pNext instead of pBufferInfo
-
-    for (uint32_t b = 9; b <= 14; b++) {
-        writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[b].dstSet = m_causticsDescriptorSet;
-        writes[b].dstBinding = b;
-        writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[b].descriptorCount = 1;
-        writes[b].pBufferInfo = &meshInfos[b - 9];
+    const VkBuffer buffers[] = {
+        m_csgPrimitiveBuffer, m_csgTransformBuffer, m_materialBuffer, m_causticHashBuffer,
+        m_causticsPrimMaterialBuffer, VK_NULL_HANDLE, m_meshVertexBuffer, m_meshTriBuffer,
+        m_meshBoundsBuffer, m_meshInstanceBuffer, m_causticSheetBuffer, m_causticMeshSheetBuffer
+    };
+    static_assert(std::size(buffers) == bindings.size());
+    VkWriteDescriptorSetAccelerationStructureKHR as{};
+    as.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+    as.accelerationStructureCount = 1;
+    as.pAccelerationStructures = &m_topLevel.handle;
+    std::array<VkDescriptorBufferInfo, std::size(buffers)> info{};
+    std::array<VkWriteDescriptorSet, std::size(buffers)> writes{};
+    for (uint32_t i = 0; i < writes.size(); ++i) {
+        auto& write = writes[i];
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = m_causticsDescriptorSet;
+        write.dstBinding = i;
+        write.descriptorType = bindings[i].descriptorType;
+        write.descriptorCount = 1;
+        if (write.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+            write.pNext = &as;
+        } else {
+            info[i] = {buffers[i], 0, VK_WHOLE_SIZE};
+            write.pBufferInfo = &info[i];
+        }
     }
-
-    m_devFuncs->vkUpdateDescriptorSets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    m_devFuncs->vkUpdateDescriptorSets(dev, writes.size(), writes.data(), 0, nullptr);
 
     // Create pipeline layout
     VkPushConstantRange pushConstantRange{};
@@ -1877,12 +1268,8 @@ void RayRenderer::createCausticsPipeline() {
 void RayRenderer::scanCausticSources() {
     m_causticsActive = false;
     m_causticsNeedUpdate = true;
-    if (!m_causticsPipeline) return;
-    if (m_tlas == VK_NULL_HANDLE) {
-        printf("  Caustics: no acceleration structure (no CSG primitives or instances), skipping\n");
-        return;
-    }
-    // Note: floor is optional - caustics trace to any opaque geometry
+    m_causticPasses = 0;
+    if (!m_render.caustics) return;
 
     // Count refractive primitives - dielectrics with real/rational IOR > 1.0
     // This includes glass, water, plastic, jello, gems, etc. - any transparent material
@@ -1914,25 +1301,7 @@ void RayRenderer::scanCausticSources() {
                refractiveCount, prims.size());
     }
 
-    // Count refractive Bezier instances (dielectric teapots, etc.)
-    int refractiveInstCount = 0;
     const auto& mats = m_materials.materials();
-    for (size_t i = 0; i < m_instances.size(); i++) {
-        const auto& inst = m_instances[i];
-        if (inst.materialId < mats.size()) {
-            const auto& mat = mats[inst.materialId];
-            if (mat.type == 2 && mat.ior > 1.001f) {
-                refractiveInstCount++;
-                printf("  Caustics: refractive instance %zu (IOR=%.2f) at (%.1f, %.1f, %.1f)\n",
-                       i, mat.ior, inst.posX, inst.posY, inst.posZ);
-            }
-        }
-    }
-    if (!m_instances.empty()) {
-        printf("  Caustics: %d refractive instances out of %zu total\n",
-               refractiveInstCount, m_instances.size());
-    }
-
     // Count refractive mesh instances (dragon, tessellated patch instances)
     int refractiveMeshMats = 0;
     for (const auto& rec : m_meshInstances) {
@@ -1943,12 +1312,8 @@ void RayRenderer::scanCausticSources() {
         }
     }
 
-    if (!m_physics && refractiveCount + refractiveInstCount + refractiveMeshMats == 0) {
+    if (!m_physics && refractiveCount + refractiveMeshMats == 0) {
         printf("  Caustics: no refractive materials (IOR > 1.0), skipping pass\n");
-        return;
-    }
-    if (!m_render.caustics) {
-        printf("  Caustics: disabled by the scene's render directive\n");
         return;
     }
 
@@ -1991,7 +1356,7 @@ void RayRenderer::updateCausticGridBounds() {
         if (rec.materialId >= mats.size()) continue;
         const auto& mat = mats[rec.materialId];
         if (!(mat.type == 2 && mat.ior > 1.001f)) continue;
-        const auto& root = m_meshBVHNodes[rec.rootNode];
+        const auto& root = m_meshBounds[rec.meshId];
         float cx = 0.5f * (root.minX + root.maxX), cy = 0.5f * (root.minY + root.maxY), cz = 0.5f * (root.minZ + root.maxZ);
         float dx = root.maxX - root.minX, dy = root.maxY - root.minY, dz = root.maxZ - root.minZ;
         float localR = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -2016,22 +1381,17 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     if (!m_causticsActive) return;
 
     const auto* lamp = m_physics ? &m_physics->scene() : nullptr;
-    const bool cacheable = lamp && lamp->bounds && m_policy.stable();
+    const bool cacheable = lamp && lamp->bounds;
     if (!cacheable) m_sheetsValid = false;
     const uint64_t dirty = cacheable ? changedFootprint() : UINT64_MAX;
-    if (!dirty && m_causticPasses && !m_causticsDecayPending) {
+    if (!dirty && m_causticPasses) {
         m_causticsNeedUpdate = false;
         return;
     }
 
-    // Drop moving history once motion stops, then converge a camera-independent map.
-    if (m_policy.stable()) {
-        if (m_causticsDecayPending) m_causticsNeedUpdate = true;
-        if (!m_causticsNeedUpdate && m_causticPasses) return;
-    }
-    if (m_causticsWereMoving && !m_causticsDecayPending) m_causticsNeedUpdate = true;
-    m_causticsWereMoving = m_causticsDecayPending;
-    if (!m_causticsNeedUpdate && !m_causticsDecayPending && m_causticPasses >= 64) return;
+    // Projectors retain coherent sheets. Sunlight samples a different point
+    // of the solar disk each pass, independent of the camera.
+    if (!m_causticsNeedUpdate && m_causticPasses >= (lamp ? 1u : sunPassLimit)) return;
 
     // Previous frame's eye pass read the hash; order that before this frame's writes
     VkMemoryBarrier warBarrier{};
@@ -2044,7 +1404,17 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         0, 1, &warBarrier, 0, nullptr, 0, nullptr);
 
     if (m_causticsNeedUpdate) {
-        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticHashBuffer, 0, VK_WHOLE_SIZE, 0);
+        // Preserve the last receiver footprint so disappearing caustics
+        // invalidate reflections as well as newly illuminated cells.
+        m_photonRegion ^= 1u;
+        auto transform = m_field.changes;
+        transform.origin[3] = float(m_photonRegion * 16u);
+        m_devFuncs->vkCmdUpdateBuffer(cmdBuf, m_causticHashBuffer, 0, 32, &transform);
+        if (!m_causticPasses)
+            m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticHashBuffer, 32, 128, 0);
+        else
+            m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticHashBuffer, 32 + 64 * m_photonRegion, 64, 0);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticHashBuffer, 160, VK_WHOLE_SIZE, 0);
         if (m_verifySheets)
             m_devFuncs->vkCmdFillBuffer(cmdBuf, m_causticSheetBuffer, m_sheetBytes, 48, 0);
 
@@ -2057,9 +1427,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
             0, 1, &clearBarrier, 0, nullptr, 0, nullptr);
 
         m_causticPasses = 0;
-        m_causticEffPasses = 0.0f;
         m_causticsNeedUpdate = false;
-        m_causticsDecayPending = false;
     }
 
     // Sun direction: getDirection gives the direction TO the sun
@@ -2106,35 +1474,26 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     pc.gridCenterY = m_causticGridCenter[1];
     pc.gridCenterZ = m_causticGridCenter[2];
     pc.gridExtent = m_causticGridExtent;
-    pc.numMeshBVHNodes = m_meshBVHNodeCount;
+    pc.numMeshes = uint32_t(m_meshRanges.size());
 
     m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_causticsPipeline);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
                                          m_causticsPipelineLayout, 0, 1, &m_causticsDescriptorSet, 0, nullptr);
-    // While an object moves, keep a decayed history rather than starting from
-    // nothing, and hold the grid still so consecutive passes agree.
-    bool moving = m_causticsDecayPending;
-    pc.decay = m_render.causticDecay;
-    pc.jitterScale = moving || m_policy.stable() ? 0.0f : 1.0f;
-    if (moving) {
-        pc.mode = 2;
-        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_causticsPipeline);
-        m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
-                                             m_causticsPipelineLayout, 0, 1, &m_causticsDescriptorSet, 0, nullptr);
-        m_devFuncs->vkCmdPushConstants(cmdBuf, m_causticsPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT,
-                                        0, sizeof(CausticsPushConstants), &pc);
-        m_devFuncs->vkCmdDispatch(cmdBuf, 128, 128, 1);  // 2048^2 threads = CAUSTIC_HASH_CELLS
-
-        VkMemoryBarrier decayBarrier{};
-        decayBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        decayBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        decayBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        m_devFuncs->vkCmdPipelineBarrier(cmdBuf,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0, 1, &decayBarrier, 0, nullptr, 0, nullptr);
-
-        m_causticEffPasses *= m_render.causticDecay;
-        m_causticsDecayPending = false;
+    pc.jitterScale = lamp ? 0.f : 1.f;
+    if (!lamp && m_causticPasses) {
+        // A low discrepancy disk sequence changes the incident angle for
+        // the entire sheet together, preserving neighboring ray footprints.
+        const auto axis = QVector3D(sunDirX, sunDirY, sunDirZ).normalized();
+        const auto u = QVector3D::crossProduct(axis, std::abs(axis.y()) > .95f ?
+            QVector3D(1,0,0) : QVector3D(0,1,0)).normalized();
+        const auto v = QVector3D::crossProduct(axis,u);
+        const float theta = 2.39996323f * m_causticPasses;
+        const float radius = std::sqrt(std::fmod(.754877666 * m_causticPasses, 1.)) *
+                             std::tan(m_lights.sunAngularRadius() * .01745329252f);
+        const auto d = (axis + radius * (std::cos(theta)*u + std::sin(theta)*v)).normalized();
+        pc.lightDirX = -d.x();
+        pc.lightDirY = -d.y();
+        pc.lightDirZ = -d.z();
     }
 
     // A scratch sheet must finish splatting before the next band writes.
@@ -2144,7 +1503,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     const uint32_t vertices = (pc.gridWidth+1)*(pc.gridHeight+1);
     m_sheetsValid = cacheable && VkDeviceSize(vertices)*48*pc.bands*sourceSamples <= m_sheetBytes;
     if (m_sheetsValid) {
-        if (m_verifySheets) pc.decay = -1.f;
+        pc.verifySheets = m_verifySheets;
         m_sheetInstances = m_meshInstances;
         const auto& box = *lamp->bounds;
         pc.gridCenterX = box.min[0];
@@ -2154,12 +1513,14 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         pc.meshVertBase = uint32_t(dirty);
         pc.meshVertCount = uint32_t(dirty >> 32);
     }
-    for (uint32_t pass = 0; pass < pc.bands * sourceSamples; ++pass) {
-        // One-based offset distinguishes retained sheets from scratch.
-        if (m_sheetsValid) pc.meshTriBase = 1 + vertices * pass;
+    // Retained sheets never alias. Dispatch their layers together, with
+    // one barrier between tracing and deposition for the whole projector.
+    const uint32_t layers = m_sheetsValid ? pc.bands * sourceSamples : 1;
+    for (uint32_t pass = 0; pass < pc.bands * sourceSamples; pass += layers) {
+        if (m_sheetsValid) pc.meshTriBase = vertices;
         pc.band = pass / sourceSamples;
-        pc.meshInstance = pass % sourceSamples; // shared slots in light-grid mode
-        if (pass && !m_sheetsValid) {
+        pc.meshInstance = m_sheetsValid ? sourceSamples : pass % sourceSamples;
+        if (pass) {
             VkMemoryBarrier reuse{};
             reuse.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
             reuse.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -2171,7 +1532,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         pc.mode = 0;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_causticsPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT,
                                         0, sizeof(CausticsPushConstants), &pc);
-        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.gridWidth + 1 + 15) / 16, (pc.gridHeight + 1 + 15) / 16, 1);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.gridWidth + 1 + 15) / 16, (pc.gridHeight + 1 + 15) / 16, layers);
 
         VkMemoryBarrier sheetBarrier{};
         sheetBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -2185,7 +1546,9 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         pc.mode = 1;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_causticsPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT,
                                         0, sizeof(CausticsPushConstants), &pc);
-        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.gridWidth + 15) / 16, (pc.gridHeight + 15) / 16, 1);
+        // Spectral integration also visits the last row and column of vertices.
+        const uint32_t edge = m_sheetsValid && pc.bands != 3 ? 1u : 0u;
+        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.gridWidth + edge + 15) / 16, (pc.gridHeight + edge + 15) / 16, layers);
 
         // The projector traces one shared grid through the whole pile.
         if (m_physics) continue;
@@ -2239,9 +1602,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         0, 1, &readBarrier, 0, nullptr, 0, nullptr);
 
     m_causticPasses++;
-    m_causticEffPasses += 1.0f;
 }
-#endif // FEATURE_GPU_CAUSTICS
 
 // ============================================================================
 // Hardware Ray Tracing (VK_KHR_ray_query)
@@ -2266,354 +1627,218 @@ void RayRenderer::loadRayTracingFunctions() {
     m_vkGetAccelerationStructureDeviceAddressKHR = reinterpret_cast<PFN_vkGetAccelerationStructureDeviceAddressKHR>(
         getDeviceProcAddr(dev, "vkGetAccelerationStructureDeviceAddressKHR"));
 
-    if (!m_vkCreateAccelerationStructureKHR || !m_vkGetAccelerationStructureBuildSizesKHR) {
-        printf("Warning: Ray tracing functions not available\n");
-        return;
-    }
-    printf("  Ray tracing functions loaded (VK_KHR_ray_query ready)\n");
+
+    if (!m_vkCreateAccelerationStructureKHR || !m_vkGetAccelerationStructureBuildSizesKHR ||
+        !m_vkCmdBuildAccelerationStructuresKHR || !m_vkGetAccelerationStructureDeviceAddressKHR ||
+        !m_vkDestroyAccelerationStructureKHR || !m_vkGetBufferDeviceAddressKHR)
+        qFatal("Vulkan ray query support is required");
 }
 
 void RayRenderer::buildAccelerationStructures() {
-    if (!m_vkCreateAccelerationStructureKHR) {
-        printf("  Skipping AS build - ray tracing not available\n");
-        return;
-    }
-
-    const auto& prims = m_csgScene.primitives();
-    if (prims.empty() && m_instances.empty()) {
-        printf("  Skipping AS build - no geometry\n");
-        return;
-    }
-
     VkDevice dev = m_window->device();
+    auto address = [&](VkBuffer buffer) {
+        VkBufferDeviceAddressInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        info.buffer = buffer;
+        return m_vkGetBufferDeviceAddressKHR(dev, &info);
+    };
 
-    // Build AABBs for CSG primitives + Bezier instances
-    // Layout: [0..numPrims-1] = CSG primitives, [numPrims..] = Bezier instances
-    std::vector<VkAabbPositionsKHR> aabbs;
-    aabbs.reserve(prims.size() + m_instances.size());
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR props{};
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    VkPhysicalDeviceProperties2 physical{};
+    physical.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    physical.pNext = &props;
+    auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        m_window->vulkanInstance()->getInstanceProcAddr("vkGetPhysicalDeviceProperties2"));
+    properties(m_window->physicalDevice(), &physical);
+    const VkDeviceSize alignment = props.minAccelerationStructureScratchOffsetAlignment;
 
-    // CSG primitive AABBs
-    for (size_t i = 0; i < prims.size(); i++) {
-        parametric::AABB box = m_csgScene.computePrimitiveAABB(static_cast<uint32_t>(i));
+    auto build = [&](const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
+                     AccelerationStructure& out) {
+        const auto type = geometry.geometryType == VK_GEOMETRY_TYPE_INSTANCES_KHR
+            ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        // Get build sizes
+        VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+        buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+        buildInfo.type = type;
+        buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        buildInfo.geometryCount = 1;
+        buildInfo.pGeometries = &geometry;
 
-        VkAabbPositionsKHR aabb{};
-        aabb.minX = box.min.x;
-        aabb.minY = box.min.y;
-        aabb.minZ = box.min.z;
-        aabb.maxX = box.max.x;
-        aabb.maxY = box.max.y;
-        aabb.maxZ = box.max.z;
-        aabbs.push_back(aabb);
+        VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
+        sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+        m_vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+            &buildInfo, &primitiveCount, &sizeInfo);
+
+        // Create structure buffer
+        createBuffer(sizeInfo.accelerationStructureSize,
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            out.buffer, out.memory);
+
+        // Create structure
+        VkAccelerationStructureCreateInfoKHR createInfo{};
+        createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        createInfo.buffer = out.buffer;
+        createInfo.size = sizeInfo.accelerationStructureSize;
+        createInfo.type = type;
+        if (m_vkCreateAccelerationStructureKHR(dev, &createInfo, nullptr, &out.handle) != VK_SUCCESS)
+            qFatal("Failed to create acceleration structure");
+
+        // Create scratch buffer for build
+        VkBuffer scratchBuffer;
+        VkDeviceMemory scratchMemory;
+        createBuffer(sizeInfo.buildScratchSize + alignment - 1,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            scratchBuffer, scratchMemory);
+
+        const auto scratchAddress = (address(scratchBuffer) + alignment - 1) & ~(alignment - 1);
+
+        // Build structure
+        buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        buildInfo.dstAccelerationStructure = out.handle;
+        buildInfo.scratchData.deviceAddress = scratchAddress;
+
+        VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
+        rangeInfo.primitiveCount = primitiveCount;
+        rangeInfo.primitiveOffset = 0;
+        rangeInfo.firstVertex = 0;
+        rangeInfo.transformOffset = 0;
+        const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
+
+        // Execute build on command buffer
+        VkCommandBuffer cmdBuf;
+        VkCommandBufferAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocInfo.commandPool = m_window->graphicsCommandPool();
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
+
+        VkCommandBufferBeginInfo beginInfo{};
+        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
+
+        m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, 1, &buildInfo, &pRangeInfo);
+
+        m_devFuncs->vkEndCommandBuffer(cmdBuf);
+
+        // Submit and wait
+        VkSubmitInfo submitInfo{};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &cmdBuf;
+
+        VkFenceCreateInfo fenceInfo{};
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        VkFence fence;
+        m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
+        if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS ||
+            m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            qFatal("Acceleration structure build failed");
+
+        // Cleanup
+        m_devFuncs->vkDestroyFence(dev, fence, nullptr);
+        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
+        m_devFuncs->vkDestroyBuffer(dev, scratchBuffer, nullptr);
+        m_devFuncs->vkFreeMemory(dev, scratchMemory, nullptr);
+
+    };
+
+    // A build is fenced before the temporary input buffer is reused.
+    VkBuffer input{};
+    VkDeviceMemory memory{};
+    auto upload = [&](const auto& values) {
+        const auto bytes = sizeof(values[0]) * values.size();
+        createBuffer(bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                     input, memory);
+        void* dst;
+        m_devFuncs->vkMapMemory(dev, memory, 0, bytes, 0, &dst);
+        memcpy(dst, values.data(), bytes);
+        m_devFuncs->vkUnmapMemory(dev, memory);
+        return address(input);
+    };
+    auto releaseInput = [&] {
+        m_devFuncs->vkDestroyBuffer(dev, input, nullptr);
+        m_devFuncs->vkFreeMemory(dev, memory, nullptr);
+    };
+
+    std::vector<VkAccelerationStructureInstanceKHR> instances;
+    auto add = [&](VkAccelerationStructureGeometryKHR geometry, uint32_t count, uint32_t mask, uint32_t id) {
+        geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+        auto& as = m_bottomLevels.emplace_back();
+        build(geometry, count, as);
+        VkAccelerationStructureDeviceAddressInfoKHR info{};
+        info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        info.accelerationStructure = as.handle;
+        VkAccelerationStructureInstanceKHR inst{};
+        inst.transform.matrix[0][0] = inst.transform.matrix[1][1] = inst.transform.matrix[2][2] = 1;
+        inst.mask = mask;
+        inst.instanceCustomIndex = id;
+        inst.accelerationStructureReference = m_vkGetAccelerationStructureDeviceAddressKHR(dev, &info);
+        instances.push_back(inst);
+    };
+
+    // Mask 1 is reserved for procedural CSG photon queries.
+    std::vector<VkAabbPositionsKHR> boxes;
+    for (uint32_t i = 0; m_causticsActive && i < m_csgScene.primitiveCount(); ++i) {
+        const auto b = m_csgScene.computePrimitiveAABB(i);
+        boxes.push_back({b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z});
+    }
+    if (!boxes.empty()) {
+        VkAccelerationStructureGeometryKHR geom{};
+        geom.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+        auto& data = geom.geometry.aabbs;
+        data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
+        data.data.deviceAddress = upload(boxes);
+        data.stride = sizeof(VkAabbPositionsKHR);
+        add(geom, uint32_t(boxes.size()), 1, 0);
+        releaseInput();
     }
 
-    // Bezier instance AABBs (transform local patch AABB to world space)
-    const auto& bvhNodes = m_patchGroup.bvhNodes();
-    if (!bvhNodes.empty() && !m_instances.empty()) {
-        // Local AABB from patch BVH root
-        const auto& root = bvhNodes[0];
-        float lMinX = root.minX, lMinY = root.minY, lMinZ = root.minZ;
-        float lMaxX = root.maxX, lMaxY = root.maxY, lMaxZ = root.maxZ;
-
-        for (const auto& inst : m_instances) {
-            // Transform 8 corners of local AABB to world space
-            float corners[8][3] = {
-                {lMinX, lMinY, lMinZ}, {lMaxX, lMinY, lMinZ},
-                {lMinX, lMaxY, lMinZ}, {lMaxX, lMaxY, lMinZ},
-                {lMinX, lMinY, lMaxZ}, {lMaxX, lMinY, lMaxZ},
-                {lMinX, lMaxY, lMaxZ}, {lMaxX, lMaxY, lMaxZ}
-            };
-
-            float wMinX = 1e20f, wMinY = 1e20f, wMinZ = 1e20f;
-            float wMaxX = -1e20f, wMaxY = -1e20f, wMaxZ = -1e20f;
-
-            for (int c = 0; c < 8; c++) {
-                // Scale
-                float x = corners[c][0] * inst.scale;
-                float y = corners[c][1] * inst.scale;
-                float z = corners[c][2] * inst.scale;
-
-                // Rotate XYZ (same order as shader)
-                float cx = std::cos(inst.rotX), sx = std::sin(inst.rotX);
-                float cy = std::cos(inst.rotY), sy = std::sin(inst.rotY);
-                float cz = std::cos(inst.rotZ), sz = std::sin(inst.rotZ);
-
-                // Rotate X
-                float y1 = y * cx - z * sx;
-                float z1 = y * sx + z * cx;
-                y = y1; z = z1;
-                // Rotate Y
-                float x1 = x * cy + z * sy;
-                z1 = -x * sy + z * cy;
-                x = x1; z = z1;
-                // Rotate Z
-                x1 = x * cz - y * sz;
-                y1 = x * sz + y * cz;
-                x = x1; y = y1;
-
-                // Translate
-                x += inst.posX;
-                y += inst.posY;
-                z += inst.posZ;
-
-                wMinX = std::min(wMinX, x); wMaxX = std::max(wMaxX, x);
-                wMinY = std::min(wMinY, y); wMaxY = std::max(wMaxY, y);
-                wMinZ = std::min(wMinZ, z); wMaxZ = std::max(wMaxZ, z);
-            }
-
-            VkAabbPositionsKHR aabb{};
-            aabb.minX = wMinX; aabb.minY = wMinY; aabb.minZ = wMinZ;
-            aabb.maxX = wMaxX; aabb.maxY = wMaxY; aabb.maxZ = wMaxZ;
-            aabbs.push_back(aabb);
+    // One hierarchy per asset. Both passes transform rays to its local space.
+    // Seven disjoint masks allow automatic closest hits. Beyond seven assets
+    // mesh.glsl checks the custom index on candidates sharing the same mask.
+    if (!m_meshTriangles.empty()) {
+        std::vector<uint32_t> indices;
+        indices.reserve(3 * m_meshTriangles.size());
+        for (const auto& t : m_meshTriangles) indices.insert(indices.end(), {t.v0, t.v1, t.v2});
+        const auto base = upload(indices);
+        for (uint32_t id = 0; id < m_meshRanges.size(); ++id) {
+            const auto& mesh = m_meshRanges[id];
+            if (!mesh.triCount) continue;
+            VkAccelerationStructureGeometryKHR geom{};
+            geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+            if (m_meshRanges.size() <= 7) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+            auto& data = geom.geometry.triangles;
+            data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+            data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+            data.vertexData.deviceAddress = address(m_meshVertexBuffer);
+            data.vertexStride = sizeof(parametric::GPUVertex);
+            data.maxVertex = uint32_t(m_meshVertices.size() - 1);
+            data.indexType = VK_INDEX_TYPE_UINT32;
+            data.indexData.deviceAddress = base + 3 * sizeof(uint32_t) * mesh.triBase;
+            add(geom, mesh.triCount, 2u << (id % 7u), id);
         }
+        releaseInput();
     }
 
-    // Create AABB buffer
-    VkDeviceSize aabbBufferSize = sizeof(VkAabbPositionsKHR) * aabbs.size();
-    createBuffer(aabbBufferSize,
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        m_aabbBuffer, m_aabbBufferMemory);
-
-    // Upload AABBs
-    void* data;
-    m_devFuncs->vkMapMemory(dev, m_aabbBufferMemory, 0, aabbBufferSize, 0, &data);
-    memcpy(data, aabbs.data(), aabbBufferSize);
-    m_devFuncs->vkUnmapMemory(dev, m_aabbBufferMemory);
-
-    // Get AABB buffer device address
-    VkBufferDeviceAddressInfo addrInfo{};
-    addrInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-    addrInfo.buffer = m_aabbBuffer;
-    VkDeviceAddress aabbAddress = m_vkGetBufferDeviceAddressKHR(dev, &addrInfo);
-
-    // BLAS geometry description
-    VkAccelerationStructureGeometryKHR geometry{};
-    geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-    geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
-    geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-    geometry.geometry.aabbs.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
-    geometry.geometry.aabbs.data.deviceAddress = aabbAddress;
-    geometry.geometry.aabbs.stride = sizeof(VkAabbPositionsKHR);
-
-    // Get build sizes
-    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
-    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
-    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-    buildInfo.geometryCount = 1;
-    buildInfo.pGeometries = &geometry;
-
-    uint32_t primitiveCount = static_cast<uint32_t>(aabbs.size());
-    VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
-    sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-    m_vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-        &buildInfo, &primitiveCount, &sizeInfo);
-
-    // Create BLAS buffer
-    createBuffer(sizeInfo.accelerationStructureSize,
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
-        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        m_blasBuffer, m_blasBufferMemory);
-
-    // Create BLAS
-    VkAccelerationStructureCreateInfoKHR createInfo{};
-    createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
-    createInfo.buffer = m_blasBuffer;
-    createInfo.size = sizeInfo.accelerationStructureSize;
-    createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-    m_vkCreateAccelerationStructureKHR(dev, &createInfo, nullptr, &m_blas);
-
-    // Create scratch buffer for build
-    VkBuffer scratchBuffer;
-    VkDeviceMemory scratchMemory;
-    createBuffer(sizeInfo.buildScratchSize,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        scratchBuffer, scratchMemory);
-
-    VkBufferDeviceAddressInfo scratchAddrInfo{};
-    scratchAddrInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-    scratchAddrInfo.buffer = scratchBuffer;
-    VkDeviceAddress scratchAddress = m_vkGetBufferDeviceAddressKHR(dev, &scratchAddrInfo);
-
-    // Build BLAS
-    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-    buildInfo.dstAccelerationStructure = m_blas;
-    buildInfo.scratchData.deviceAddress = scratchAddress;
-
-    VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
-    rangeInfo.primitiveCount = primitiveCount;
-    rangeInfo.primitiveOffset = 0;
-    rangeInfo.firstVertex = 0;
-    rangeInfo.transformOffset = 0;
-    const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
-
-    // Execute build on command buffer
-    VkCommandBuffer cmdBuf;
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.commandPool = m_window->graphicsCommandPool();
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = 1;
-    m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
-
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
-
-    m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, 1, &buildInfo, &pRangeInfo);
-
-    m_devFuncs->vkEndCommandBuffer(cmdBuf);
-
-    // Submit and wait
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &cmdBuf;
-
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    VkFence fence;
-    m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
-    m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence);
-    m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX);
-
-    // Cleanup
-    m_devFuncs->vkDestroyFence(dev, fence, nullptr);
-    m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
-    m_devFuncs->vkDestroyBuffer(dev, scratchBuffer, nullptr);
-    m_devFuncs->vkFreeMemory(dev, scratchMemory, nullptr);
-
-    printf("  Built BLAS: %zu CSG + %zu instances = %zu AABBs, %.1f KB\n",
-           prims.size(), m_instances.size(), aabbs.size(),
-           sizeInfo.accelerationStructureSize / 1024.0f);
-
-    // Build TLAS with single instance referencing BLAS
-    // Get BLAS device address
-    VkAccelerationStructureDeviceAddressInfoKHR blasAddrInfo{};
-    blasAddrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
-    blasAddrInfo.accelerationStructure = m_blas;
-    VkDeviceAddress blasAddress = m_vkGetAccelerationStructureDeviceAddressKHR(dev, &blasAddrInfo);
-
-    // Create instance (identity transform, all primitives in world space)
-    VkAccelerationStructureInstanceKHR instance{};
-    // Identity transform (3x4 row-major)
-    instance.transform.matrix[0][0] = 1.0f;
-    instance.transform.matrix[1][1] = 1.0f;
-    instance.transform.matrix[2][2] = 1.0f;
-    instance.instanceCustomIndex = 0;
-    instance.mask = 0xFF;
-    instance.instanceShaderBindingTableRecordOffset = 0;
-    instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-    instance.accelerationStructureReference = blasAddress;
-
-    // Create instance buffer
-    VkBuffer instanceBuffer;
-    VkDeviceMemory instanceBufferMemory;
-    VkDeviceSize instanceBufferSize = sizeof(VkAccelerationStructureInstanceKHR);
-    createBuffer(instanceBufferSize,
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        instanceBuffer, instanceBufferMemory);
-
-    // Upload instance
-    m_devFuncs->vkMapMemory(dev, instanceBufferMemory, 0, instanceBufferSize, 0, &data);
-    memcpy(data, &instance, instanceBufferSize);
-    m_devFuncs->vkUnmapMemory(dev, instanceBufferMemory);
-
-    // Get instance buffer device address
-    VkBufferDeviceAddressInfo instanceAddrInfo{};
-    instanceAddrInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-    instanceAddrInfo.buffer = instanceBuffer;
-    VkDeviceAddress instanceAddress = m_vkGetBufferDeviceAddressKHR(dev, &instanceAddrInfo);
-
-    // TLAS geometry description
-    VkAccelerationStructureGeometryKHR tlasGeometry{};
-    tlasGeometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-    tlasGeometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
-    tlasGeometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-    tlasGeometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-    tlasGeometry.geometry.instances.arrayOfPointers = VK_FALSE;
-    tlasGeometry.geometry.instances.data.deviceAddress = instanceAddress;
-
-    // Get TLAS build sizes
-    VkAccelerationStructureBuildGeometryInfoKHR tlasBuildInfo{};
-    tlasBuildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
-    tlasBuildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    tlasBuildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-    tlasBuildInfo.geometryCount = 1;
-    tlasBuildInfo.pGeometries = &tlasGeometry;
-
-    uint32_t instanceCount = 1;
-    VkAccelerationStructureBuildSizesInfoKHR tlasSizeInfo{};
-    tlasSizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-    m_vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-        &tlasBuildInfo, &instanceCount, &tlasSizeInfo);
-
-    // Create TLAS buffer
-    createBuffer(tlasSizeInfo.accelerationStructureSize,
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
-        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        m_tlasBuffer, m_tlasBufferMemory);
-
-    // Create TLAS
-    VkAccelerationStructureCreateInfoKHR tlasCreateInfo{};
-    tlasCreateInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
-    tlasCreateInfo.buffer = m_tlasBuffer;
-    tlasCreateInfo.size = tlasSizeInfo.accelerationStructureSize;
-    tlasCreateInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    m_vkCreateAccelerationStructureKHR(dev, &tlasCreateInfo, nullptr, &m_tlas);
-
-    // Create scratch buffer for TLAS build
-    VkBuffer tlasScratchBuffer;
-    VkDeviceMemory tlasScratchMemory;
-    createBuffer(tlasSizeInfo.buildScratchSize,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        tlasScratchBuffer, tlasScratchMemory);
-
-    VkBufferDeviceAddressInfo tlasScratchAddrInfo{};
-    tlasScratchAddrInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-    tlasScratchAddrInfo.buffer = tlasScratchBuffer;
-    VkDeviceAddress tlasScratchAddress = m_vkGetBufferDeviceAddressKHR(dev, &tlasScratchAddrInfo);
-
-    // Build TLAS
-    tlasBuildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-    tlasBuildInfo.dstAccelerationStructure = m_tlas;
-    tlasBuildInfo.scratchData.deviceAddress = tlasScratchAddress;
-
-    VkAccelerationStructureBuildRangeInfoKHR tlasRangeInfo{};
-    tlasRangeInfo.primitiveCount = instanceCount;
-    tlasRangeInfo.primitiveOffset = 0;
-    tlasRangeInfo.firstVertex = 0;
-    tlasRangeInfo.transformOffset = 0;
-    const VkAccelerationStructureBuildRangeInfoKHR* pTlasRangeInfo = &tlasRangeInfo;
-
-    // Execute TLAS build
-    m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
-    m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
-    m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, 1, &tlasBuildInfo, &pTlasRangeInfo);
-    m_devFuncs->vkEndCommandBuffer(cmdBuf);
-
-    m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
-    m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence);
-    m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX);
-
-    // Cleanup TLAS build resources
-    m_devFuncs->vkDestroyFence(dev, fence, nullptr);
-    m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
-    m_devFuncs->vkDestroyBuffer(dev, tlasScratchBuffer, nullptr);
-    m_devFuncs->vkFreeMemory(dev, tlasScratchMemory, nullptr);
-    m_devFuncs->vkDestroyBuffer(dev, instanceBuffer, nullptr);
-    m_devFuncs->vkFreeMemory(dev, instanceBufferMemory, nullptr);
-
-    printf("  Built TLAS: 1 instance, %.1f KB\n",
-           tlasSizeInfo.accelerationStructureSize / 1024.0f);
+    VkAccelerationStructureGeometryKHR top{};
+    top.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    top.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    top.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    // An empty scene still needs a valid descriptor for the eye shader.
+    const auto count = uint32_t(instances.size());
+    if (!count) instances.emplace_back();
+    top.geometry.instances.data.deviceAddress = upload(instances);
+    build(top, count, m_topLevel);
+    releaseInput();
+    printf("  Built ray query hierarchy for %zu primitive bounds and %zu meshes\n", boxes.size(), m_meshRanges.size());
 }
 
 void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
@@ -2625,41 +1850,16 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
             0, VK_ACCESS_SHADER_WRITE_BIT,
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-        // Accumulation image transition
-        transitionImageLayout(cmdBuf, m_accumImage,
-            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-            0, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-        // History images: transition, then clear so every pixel starts with age 0
-        VkImage historyImages[3] = {m_accumImageB, m_auxImage[0], m_auxImage[1]};
-        VkClearColorValue zero{};
-        VkImageSubresourceRange whole{};
-        whole.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        whole.levelCount = 1;
-        whole.layerCount = 1;
-        for (VkImage img : historyImages) {
-            transitionImageLayout(cmdBuf, img,
-                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-                0, VK_ACCESS_TRANSFER_WRITE_BIT,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-            m_devFuncs->vkCmdClearColorImage(cmdBuf, img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &whole);
-        }
-        VkMemoryBarrier clearBarrier{};
-        clearBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        clearBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        clearBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                         0, 1, &clearBarrier, 0, nullptr, 0, nullptr);
         m_needsImageTransition = false;
     }
 
-    // Last frame's history writes must be visible before this frame reads them
+    // Finish the previous presentation and field writes before reusing their storage.
     {
         VkMemoryBarrier frameBarrier{};
         frameBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        frameBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        frameBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        frameBarrier.srcAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        frameBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                                          0, 1, &frameBarrier, 0, nullptr, 0, nullptr);
     }
 
@@ -2684,28 +1884,39 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
+    const auto previousPose = m_field.pose;
     uploadMeshInstances(cmdBuf);
-#if FEATURE_GPU_CAUSTICS
     // One photon batch per frame, accumulated into the caustic hash
     recordCausticsPass(cmdBuf);
-#endif
 
     m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_computePipeline);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
 
     RayPushConstants pc{};
-    pc.width = m_traceSize.width();
-    pc.height = m_traceSize.height();
-    pc.numPatches = m_patchGroup.subPatchCount();
-    pc.numBVHNodes = m_patchGroup.bvhNodeCount();
-    pc.frameIndex = m_policy.stable() ? 0 : m_frameIndex;
+    pc.width = sz.width();
+    pc.height = sz.height();
+
+    // Dense meshes can spend far more on the lens than on lighting.
+    // Refresh the entire pose immediately, then distribute exact pixels over
+    // an odd number of frames so each pixel visits all four field phases.
+    const bool dense = !m_physics && !m_scene && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
+        [&](const auto& instance) { return m_meshRanges[instance.meshId].triCount >= 65536; });
+    const bool capture = m_capturePending && captureProgress() + 1 >= m_captureFrames;
+    const bool preview = dense && !m_frameIndex && !capture;
+    const uint32_t rays = m_render.aperture > 0 ? m_render.lensSamples : 1;
+    const uint64_t pixels = uint64_t(pc.width) * pc.height;
+    constexpr uint64_t batch = 600000;
+    const uint32_t slices = std::min(31u, uint32_t((pixels * rays + batch - 1) / batch) | 1u);
+    m_displaySlices = dense ? slices : 1u;
+    pc.sliceCount = preview || capture ? 1u : m_displaySlices;
+    pc.sliceIndex = m_frameIndex ? (m_frameIndex - 1) % pc.sliceCount : 0;
+    pc.pixelStride = preview ? std::max(1u, uint32_t(std::round(std::sqrt(double(pixels) / batch)))) : 1u;
 
     m_camera.getPosition(pc.camPosX, pc.camPosY, pc.camPosZ);
     pc.camTargetX = m_camera.targetX;
     pc.camTargetY = m_camera.targetY;
     pc.camTargetZ = m_camera.targetZ;
-    pc.numInstances = static_cast<uint32_t>(m_instances.size());
     pc.numCSGPrimitives = m_csgScene.primitiveCount();
     pc.numCSGNodes = m_csgScene.nodeCount();
     pc.numCSGRoots = m_csgScene.rootCount();
@@ -2722,31 +1933,37 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.bgG = m_background.g;
     pc.bgB = m_background.b;
     pc.skyAmbient = m_lights.skyAmbient();
-    pc.qualityLevel = m_policy.immediate ? 0 : m_qualityLevel;
     pc.updateGI = 0;
     if (m_field.clear) m_field.frame = 0;
     if (m_field.clear || m_field.relight) m_field.glassFrame = 0;
-    pc.numMeshBVHNodes = m_meshBVHNodeCount;
-    pc.causticPasses = m_field.room ? m_field.glassFrame : static_cast<uint32_t>(m_causticEffPasses * 256.0f + 0.5f);
+    pc.fieldFrame = m_field.frame;
+    pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
+    if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
+    pc.numMeshes = uint32_t(m_meshRanges.size());
+    pc.causticPasses = m_field.room ? m_field.glassFrame : m_causticPasses;
 
     m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout,
         VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(RayPushConstants), &pc);
 
-    // Previous camera for temporal reprojection. On the first frame after a
-    // (re)start there is no history; the current camera projects to identity.
+    // Previous position is used only to prioritize world-space refinement.
     {
         float cur[6] = {pc.camPosX, pc.camPosY, pc.camPosZ, pc.camTargetX, pc.camTargetY, pc.camTargetZ};
         if (!m_prevCamValid) { memcpy(m_prevCam, cur, sizeof(cur)); m_prevCamValid = true; }
-        struct { float prevPos[4]; float prevTarget[4]; uint32_t parity, totalFrames, historyCap, immediate; float projector[4]; uint32_t source, lensSampling, lensSamples, flags, fieldFrame; } hist{};
-        hist.flags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
-        hist.fieldFrame = m_field.frame;
+        struct {
+            float prevPos[4], prevTarget[4], projector[4];
+            uint32_t source, lensSampling, lensSamples, pose;
+            LightField::Changes changes;
+        } hist{};
+        static_assert(sizeof(hist) == 64 + sizeof(m_field.changes));
         memcpy(hist.prevPos, m_prevCam, 3 * sizeof(float));
         memcpy(hist.prevTarget, m_prevCam + 3, 3 * sizeof(float));
         hist.prevPos[3] = m_camera.filmScale;
         hist.prevTarget[3] = m_render.focusDistance;
-        hist.projector[3] = m_render.aperture * .5f;
+        hist.projector[3] = preview ? 0.f : m_render.aperture * .5f;
         hist.lensSampling = uint32_t(m_render.lensSampling);
         hist.lensSamples = m_render.lensSamples;
+        hist.pose = m_field.pose;
+        hist.changes = m_field.changes;
         hist.source = m_physics ? m_physics->scene().sourcePrimitive : UINT32_MAX;
         if (m_physics) {
             const auto& s = m_physics->scene();
@@ -2754,91 +1971,156 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             hist.projector[1] = s.apertureY;
             hist.projector[2] = s.pitch;
         }
-        hist.parity = m_historyParity;
-        hist.totalFrames = m_field.room ? m_field.frame : m_policy.stable() ? 0 : m_totalFrames;
-        // Short memory while something moves; none at all with temporal off
-        hist.historyCap = (m_frameIndex == 0) ? (m_render.temporal ? m_render.historyCap : 0u) : 1000000u;
-        if (m_resetHistory || m_field.clear || m_field.coverage || m_policy.stable()) hist.historyCap = 0;
-        m_resetHistory = false;
-        hist.immediate = m_policy.immediate || m_policy.stable() ? 1u : 0u;
-
         updateStorage(m_devFuncs,cmdBuf,m_cameraHistoryBuffer,sizeof(hist),&hist);
         memcpy(m_prevCam, cur, sizeof(cur));
-        m_historyParity ^= 1u;
     }
 
     recordField(cmdBuf, pc);
-    uint32_t groupCountX = (pc.width + 15) / 16;
-    uint32_t groupCountY = (pc.height + 15) / 16;
+    const uint32_t spanX = 16 * pc.pixelStride * pc.sliceCount;
+    const uint32_t spanY = 16 * pc.pixelStride;
+    uint32_t groupCountX = (pc.width + spanX - 1) / spanX;
+    uint32_t groupCountY = (pc.height + spanY - 1) / spanY;
+    // A sliced dense-mesh update cannot gather neighbors from another pose.
+    const bool projectLens = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
+    // The pinhole pass can reuse lens storage. Avoid a viewport dispatch
+    // for non-glass scenes, diagnostic views and sub-quantum spread.
+    const auto spread = uint32_t(std::lround(m_dispersion * 10000));
+    const auto& materials = m_materials.materials();
+    const bool fringe = m_lensBuffer && m_physics && m_render.aperture == 0 && spread &&
+        !m_field.coverage && !m_field.bounce &&
+        std::any_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& mesh) {
+            return materials[mesh.materialId].type == uint32_t(parametric::MaterialType::Glass);
+        });
+    if (fringe || projectLens) {
+        if (fringe) pc.fieldFlags |= spread << 16;
+        else pc.fieldFlags |= 128u;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    }
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    if (projectLens || fringe) {
+        // A pinhole needs only the color gather. An open pupil marks
+        // silhouettes, gathers smooth regions and traces the compact queue.
+        const uint32_t firstPass = fringe ? 7u : 4u;
+        const uint32_t lastPass = fringe ? 7u : 6u;
+        for (uint32_t pass = firstPass; pass <= lastPass; ++pass) {
+            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            ready.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+            if (pass == 6) {
+                stages |= VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+                ready.dstAccessMask |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+            }
+            m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                stages, 0, 1, &ready, 0, nullptr, 0, nullptr);
+            pc.updateGI = pass;
+            m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            if (pass == 6)
+                m_devFuncs->vkCmdDispatchIndirect(cmdBuf, m_lensBuffer, 0);
+            else
+                m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+        }
+    }
 
     if (pool) {
         m_devFuncs->vkCmdWriteTimestamp(cmdBuf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
     }
 
-    // Barriers and blit to swapchain
-    VkImageMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    barrier.image = m_storageImage;
-    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.subresourceRange.levelCount = 1;
-    barrier.subresourceRange.layerCount = 1;
+    // The Qt swapchain is a color attachment. Read the display image directly
+    // in a fullscreen triangle and copy just the work count to the fenced slot.
+    VkMemoryBarrier ready{};
+    ready.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    ready.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0, 1, &ready, 0, nullptr, 0, nullptr);
+    const auto offset = m_window->currentFrame() * 2 * sizeof(uint32_t);
+    VkBufferCopy feedback[] = {{0, offset, 4}, {LightField::glossOffset, offset+4, 4}};
+    m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_gaussianBuffer, m_feedbackBuffer, m_field.room ? 1 : 2, feedback);
+    ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    ready.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        0, 1, &ready, 0, nullptr, 0, nullptr);
 
-    m_devFuncs->vkCmdPipelineBarrier(cmdBuf,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkClearValue clear[2]{};
+    clear[1].depthStencil = {1.f, 0};
+    VkRenderPassBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    begin.renderPass = m_window->defaultRenderPass();
+    begin.framebuffer = m_window->currentFramebuffer();
+    begin.renderArea.extent = {pc.width, pc.height};
+    begin.clearValueCount = 2;
+    begin.pClearValues = clear;
+    m_devFuncs->vkCmdBeginRenderPass(cmdBuf, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport viewport{0, 0, float(pc.width), float(pc.height), 0, 1};
+    m_devFuncs->vkCmdSetViewport(cmdBuf, 0, 1, &viewport);
+    m_devFuncs->vkCmdSetScissor(cmdBuf, 0, 1, &begin.renderArea);
+    m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_presentPipeline);
+    m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
+        m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
+    m_devFuncs->vkCmdDraw(cmdBuf, 3, 1, 0, 0);
+    m_devFuncs->vkCmdEndRenderPass(cmdBuf);
+}
 
-    VkImage swapchainImage = m_window->swapChainImage(m_window->currentSwapChainImageIndex());
+void RayRenderer::createPresentPipeline() {
+    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    for (auto& stage : stages) {
+        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stage.pName = "main";
+    }
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = createShaderModule(dir + "present_vertex.spv");
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = createShaderModule(dir + "present_color.spv");
 
-    VkImageMemoryBarrier swapBarrier{};
-    swapBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    swapBarrier.srcAccessMask = 0;
-    swapBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    swapBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    swapBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    swapBarrier.image = swapchainImage;
-    swapBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    swapBarrier.subresourceRange.levelCount = 1;
-    swapBarrier.subresourceRange.layerCount = 1;
+    VkPipelineVertexInputStateCreateInfo vertex{};
+    vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    VkPipelineInputAssemblyStateCreateInfo assembly{};
+    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = viewport.scissorCount = 1;
+    VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = states;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.lineWidth = 1.f;
+    VkPipelineMultisampleStateCreateInfo samples{};
+    samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    VkPipelineColorBlendAttachmentState attachment{};
+    attachment.colorWriteMask = 0xf;
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 1;
+    blend.pAttachments = &attachment;
 
-    m_devFuncs->vkCmdPipelineBarrier(cmdBuf,
-        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &swapBarrier);
-
-    VkImageBlit blit{};
-    blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    blit.srcSubresource.layerCount = 1;
-    blit.srcOffsets[1] = {m_traceSize.width(), m_traceSize.height(), 1};
-    blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    blit.dstSubresource.layerCount = 1;
-    blit.dstOffsets[1] = {static_cast<int32_t>(sz.width()), static_cast<int32_t>(sz.height()), 1};
-
-    m_devFuncs->vkCmdBlitImage(cmdBuf,
-        m_storageImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1, &blit, m_traceSize == sz ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-
-    swapBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    swapBarrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-    swapBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    swapBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-    m_devFuncs->vkCmdPipelineBarrier(cmdBuf,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &swapBarrier);
-
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-    m_devFuncs->vkCmdPipelineBarrier(cmdBuf,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkGraphicsPipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    info.stageCount = 2;
+    info.pStages = stages;
+    info.pVertexInputState = &vertex;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &samples;
+    info.pDepthStencilState = &depth;
+    info.pColorBlendState = &blend;
+    info.pDynamicState = &dynamic;
+    info.layout = m_pipelineLayout;
+    info.renderPass = m_window->defaultRenderPass();
+    auto dev = m_window->device();
+    auto result = m_devFuncs->vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &m_presentPipeline);
+    for (auto& stage : stages) m_devFuncs->vkDestroyShaderModule(dev, stage.module, nullptr);
+    if (result != VK_SUCCESS) qFatal("Failed to create presentation pipeline");
 }
 
 void RayRenderer::createMaterialBuffer() {
@@ -2884,7 +2166,7 @@ bool RayRenderer::moveMesh(int index,float x,float y,float z) {
     transform.py=y;
     transform.pz=z;
     m_meshDirty = true;
-    m_causticsDecayPending=true;
+    m_causticsNeedUpdate = true;
     markCameraMotion();
     return true;
 }
@@ -2894,9 +2176,8 @@ void RayRenderer::rotateFirstMeshInstance(float ax, float ay, float az, float de
     auto& rec = m_meshInstances.front();
     rec.xform.rotateWorld(ax, ay, az, degrees * 3.14159265f / 180.0f);
     m_meshDirty = true;
-    m_policy.motion(m_frameTimer.elapsed());
-    m_frameIndex = 0;               // Restart accumulation
-    m_causticsDecayPending = true;  // Fade the caustic history rather than dropping it
+    m_frameIndex = 0;
+    m_causticsNeedUpdate = true;
     m_window->requestUpdate();
 }
 
@@ -2952,6 +2233,15 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
+    const auto feedbackBytes = 2 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
+    createBuffer(feedbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                 m_feedbackBuffer, m_feedbackMemory);
+    void* mapped = nullptr;
+    if (m_devFuncs->vkMapMemory(m_window->device(), m_feedbackMemory, 0, feedbackBytes, 0, &mapped) != VK_SUCCESS)
+        qFatal("Cannot map field request counters");
+    m_feedback = static_cast<uint32_t*>(mapped);
+
     createBuffer(m_field.bytes(),
                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -2989,8 +2279,8 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
              VK_ACCESS_INDIRECT_COMMAND_READ_BIT | readWrite);
         // Movable instances are live geometry. A swinging body must never
         // leave a permanent shadow in the static gallery's radiance cache.
-        const auto meshes = pc.numMeshBVHNodes;
-        pc.numMeshBVHNodes = 0;
+        const auto meshes = pc.numMeshes;
+        pc.numMeshes = 0;
         pc.updateGI = 1;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         m_devFuncs->vkCmdDispatchIndirect(cmdBuf, m_gaussianBuffer, 0);
@@ -2998,13 +2288,30 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
              VK_ACCESS_TRANSFER_WRITE_BIT | readWrite);
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, 4, 0);
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 12, 20, 0);
-        pc.numMeshBVHNodes = meshes;
+        pc.numMeshes = meshes;
         pc.updateGI = 0;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, readWrite);
 
-    if (m_field.room) {
+    if (!m_field.room) {
+        if ((pc.fieldFlags & 64u) && pc.fieldFrame) {
+            // Carry unaffected samples across this edit before consuming
+            // the previous frame's requests. No CPU readback or retrace.
+            pc.updateGI = 3;
+            m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            m_devFuncs->vkCmdDispatch(cmdBuf, LightField::glossCapacity / 256, 1, 1);
+            sync(compute, readWrite, compute, readWrite);
+        }
+        // Directional estimates see live meshes and can queue the diffuse
+        // patches reached by their reflection rays. Publish before display.
+        pc.updateGI = 2;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        m_devFuncs->vkCmdDispatch(cmdBuf, LightField::glossBudget / 16, 1, 1);
+        sync(compute, readWrite, transfer | compute, VK_ACCESS_TRANSFER_WRITE_BIT | readWrite);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, LightField::glossOffset, LightField::glossCounters, 0);
+        sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, readWrite);
+    } else {
         auto dispatch = [&](uint32_t pass, uint32_t x, uint32_t y, uint32_t z) {
             pc.updateGI = pass;
             m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc),
@@ -3150,6 +2457,12 @@ void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocInfo.allocationSize = memRequirements.size;
     allocInfo.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, properties);
+    VkMemoryAllocateFlagsInfo flags{};
+    if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+        flags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+        flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        allocInfo.pNext = &flags;
+    }
 
     if (m_devFuncs->vkAllocateMemory(dev, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
         qFatal("Failed to allocate buffer memory");
@@ -3373,10 +2686,6 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
-    if (m_traceSize.isValid() && m_traceSize != image.size()) {
-        image = image.copy(QRect(QPoint(0, 0), m_traceSize))
-                     .scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    }
     return image.save(filename);
 }
 
@@ -3384,7 +2693,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
 QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
-    m_renderer->configureFrames(m_policy, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
+    m_renderer->configureFrames(m_budgetMs, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
     m_renderer->setAutoSpin(m_spinOnStart);
     m_renderer->setAutoOrbit(m_orbitOnStart);
     m_renderer->setFixedCausticGrid(m_causticGrid);
@@ -3491,7 +2800,6 @@ bool RayRenderer::fieldKey(int key) {
         m_field.coverage = false;
     } else
         return false;
-    m_resetHistory = true;
     m_frameIndex = 0;
     m_window->requestUpdate();
     return true;
@@ -3515,11 +2823,11 @@ void RayWindow::checkScreenshotReady() {
         return;
     }
 
-    // While spinning, accumulation restarts every frame; count rendered frames instead
+    // Motion restarts the idle timer. Captures count all displayed frames.
     uint32_t framesDone = m_renderer->captureProgress();
     if (framesDone >= m_screenshotWaitFrames) {
         printf("Frames: %u, GPU %.1f ms/frame average, caustic grid %ux%u, caustic history %.1f passes\n", m_renderer->totalFrames(),
-               m_renderer->averageGpuFrameMs(), m_renderer->causticPhotonGrid(), m_renderer->causticPhotonGrid(), m_renderer->causticEffPasses());
+               m_renderer->averageGpuFrameMs(), m_renderer->causticPhotonGrid(), m_renderer->causticPhotonGrid(), double(m_renderer->causticPasses()));
         // Take screenshot
         if (m_renderer->saveScreenshot(m_screenshotFilename)) {
             QString absPath = QFileInfo(m_screenshotFilename).absoluteFilePath();

@@ -25,7 +25,9 @@ inline QByteArray physicsJson(const parametric::PhysicsScene& scene) {
         }
         return result;
     };
-    QJsonObject bodies, emitters, actions, palettes, buffers;
+    QJsonObject bodies, emitters, actions, palettes, buffers, smoothing;
+    for (const auto& [name, opt] : scene.smoothing)
+        smoothing[str(name)] = QJsonObject{{"passes", int(opt.passes)}, {"limit", opt.limit}};
     for (const auto& [name, limit] : scene.buffers)
         buffers[str(name)] = QJsonObject{{"capacity", int(limit)}};
     auto namesOf = [&](const auto& group) {
@@ -102,6 +104,7 @@ inline QByteArray physicsJson(const parametric::PhysicsScene& scene) {
                                      {"pattern", str(scene.pattern)},
                                      {"view", str(scene.view)},
                                      {"seed", qint64(scene.seed)},
+                                     {"smoothing", smoothing},
                                      {"palettes", palettes},
                                      {"buffers", buffers},
                                      {"bodies", bodies},

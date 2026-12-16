@@ -108,9 +108,9 @@ struct Transform {
 struct alignas(16) GPUMeshInstance {
     float localFromWorld[12];  // 3 rows of 4
     float worldFromLocal[12];
-    uint32_t rootNode;         // Root of this mesh's subtree in the shared BVH buffer
+    uint32_t meshId;         // Local mesh asset index
     uint32_t materialId;
-    uint32_t _pad0, _pad1;
+    uint32_t selected, changedPose;
 };
 
 } // namespace parametric

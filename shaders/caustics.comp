@@ -27,10 +27,10 @@ layout(push_constant) uniform PushConstants {
     uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
     // Light grid: centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
-    uint numMeshBVHNodes;  // Tessellated mesh BVH (0 = no meshes)
-    uint mode;             // 0 = trace sheet vertices, 1 = splat sheet cells, 2 = decay hash
+    uint numMeshes;  // Local mesh asset count
+    uint mode;             // 0 = trace sheet vertices, 1 = splat sheet cells
     float gridExtent;      // Half-size of the grid in world units
-    float decay;           // mode 2: factor applied to every hash cell
+    uint verifySheets;
     float jitterScale;     // 0 = grid fixed at cell centres, 1 = random per-pass offset
     // Mesh caster sheet (modes 3 and 4): one refractive mesh instance per dispatch
     uint meshVertBase, meshVertCount, meshTriBase, meshTriCount;
@@ -51,45 +51,28 @@ struct CSGTransform {
 };
 
 #include "surface_material.glsl"
+#include "glass.glsl"
 
 layout(std430, binding = 0) readonly buffer Primitives { CSGPrimitive primitives[]; };
 layout(std430, binding = 1) readonly buffer Transforms { CSGTransform transforms[]; };
 layout(std430, binding = 2) readonly buffer Materials { Material materials[]; };
 // Cell signature and three fixed-point flux channels.
-layout(std430, binding = 3) buffer CausticHashMap { uint causticCells[]; };
+layout(std430, binding = 3) buffer CausticHashMap {
+    vec4 gridOrigin, gridScale;
+    uint photonRegions[32];
+    uint causticCells[];
+};
 layout(std430, binding = 4) readonly buffer PrimToMaterial { uint primMaterialIds[]; };
 
-// Bezier patch data (for dielectric teapots, etc.)
-// 16 vec4s per patch (control points, w unused)
-layout(std430, binding = 5) readonly buffer PatchBuffer { vec4 patchData[]; };
-
-// BVH nodes for patches (64 bytes each)
-struct BVHNode {
-    float minX, minY, minZ;
-    uint leftOrFirst;
-    float maxX, maxY, maxZ;
-    uint rightOrCount;
-};
-layout(std430, binding = 6) readonly buffer BVHBuffer { BVHNode bvhNodes[]; };
-
-// Bezier instances (transforms + material)
-struct BezierInstance {
-    vec3 position;
-    float scale;
-    vec3 rotation;  // Euler angles (radians)
-    uint materialId;
-};
-layout(std430, binding = 7) readonly buffer InstanceBuffer { BezierInstance instances[]; };
-
 // Tessellated mesh geometry (dragon, tessellated patch instances)
-#define MESH_VERTEX_BINDING 9
-#define MESH_TRI_BINDING 10
-#define MESH_BVH_BINDING 11
-#define MESH_INSTANCE_BINDING 12
-#include "includes/mesh.glsl"
+#define MESH_VERTEX_BINDING 6
+#define MESH_TRI_BINDING 7
+#define MESH_BOUNDS_BINDING 8
+#define MESH_INSTANCE_BINDING 9
 
 // Hardware ray tracing acceleration structure (VK_KHR_ray_query)
-layout(binding = 8) uniform accelerationStructureEXT tlas;
+layout(binding = 5) uniform accelerationStructureEXT tlas;
+#include "includes/mesh.glsl"
 
 // Caustic sheet: one record per light-grid vertex, written by the trace pass
 // and read by the splat pass. (gridWidth + 1)^2 records.
@@ -101,9 +84,9 @@ struct SheetVertex {
     vec3 normal;   // Receiver normal at the landing position
     uint pathHi;
 };
-layout(std430, binding = 13) buffer SheetBuffer { SheetVertex sheet[]; };
+layout(std430, binding = 10) buffer SheetBuffer { SheetVertex sheet[]; };
 // Mesh caster sheet: one record per vertex of every refractive mesh instance
-layout(std430, binding = 14) buffer MeshSheetBuffer { SheetVertex meshSheet[]; };
+layout(std430, binding = 11) buffer MeshSheetBuffer { SheetVertex meshSheet[]; };
 
 // Rotation utilities (shared with ray.comp)
 #include "includes/transforms.glsl"
@@ -132,19 +115,10 @@ vec3 refractRay(vec3 I, vec3 N, float eta) {
 float hitSphere(vec3 ro, vec3 rd, vec3 center, float radius) {
     vec3 oc = ro - center;
     float b = dot(oc, rd);
-    float c = dot(oc, oc) - radius * radius;
-    float h = b * b - c;
+    vec3 offset = oc - b * rd;
+    float h = radius * radius - dot(offset, offset);
     if (h < 0.0) return -1.0;
     return -b - sqrt(h);
-}
-
-float hitSphereFar(vec3 ro, vec3 rd, vec3 center, float radius) {
-    vec3 oc = ro - center;
-    float b = dot(oc, rd);
-    float c = dot(oc, oc) - radius * radius;
-    float h = b * b - c;
-    if (h < 0.0) return -1.0;
-    return -b + sqrt(h);
 }
 
 bool hitBox(vec3 ro, vec3 rd, vec3 center, vec3 half_,
@@ -435,65 +409,15 @@ const vec3 NO_HIT = vec3(-1000.0);
 const float T_FAR = 1.0e4;
 const int MAX_DIELECTRIC_HOPS = 4;
 
-// Nearest refractive CSG primitive along the ray via the TLAS, or -1.
-// Bezier instance AABBs in the TLAS are ignored: instances are traced as
-// tessellated meshes (see hitMeshesRay).
-float nearestCSGDielectric(vec3 ro, vec3 rd, out int bestPrim) {
+// One traversal finds both receivers and refractors. Classify the closest
+// surface only after comparing it with the floor and triangle instances.
+float nearestCSG(vec3 ro, vec3 rd, out int bestPrim, out vec3 normal) {
     float bestT = T_FAR;
     bestPrim = -1;
-
-    rayQueryEXT rayQuery;
-    rayQueryInitializeEXT(rayQuery, tlas, gl_RayFlagsNoneEXT, 0xFF, ro, 0.001, rd, T_FAR);
-
-    while (rayQueryProceedEXT(rayQuery)) {
-        if (rayQueryGetIntersectionTypeEXT(rayQuery, false) != gl_RayQueryCandidateIntersectionAABBEXT) continue;
-        int primIdx = rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery, false);
-        if (primIdx < 0) continue;
-
-        if (primIdx >= int(pc.numPrimitives)) continue;  // Bezier instance AABB
-
-        uint primMatId = primMaterialIds[primIdx];
-        if (primMatId >= pc.numMaterials) continue;
-        if (materials[primMatId].ior <= 1.001) continue;
-
-        CSGPrimitive prim = primitives[primIdx];
-        CSGTransform xform = transforms[primIdx];
-        vec3 center = vec3(prim.x, prim.y, prim.z);
-        float scale = xform.scale;
-
-        float t = -1.0;
-        float tNear, tFar;
-        vec3 nNear, nFar;
-        if (prim.type == PRIM_SPHERE) {
-            t = hitSphere(ro, rd, center, prim.param0 * scale);
-        } else if (prim.type == PRIM_BOX) {
-            if (hitBox(ro, rd, center, vec3(prim.param0, prim.param1, prim.param2) * scale, tNear, tFar, nNear, nFar)) t = tNear;
-        } else if (prim.type == PRIM_CYLINDER) {
-            if (hitCylinder(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
-        } else if (prim.type == PRIM_CONE) {
-            if (hitCone(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
-        } else if (prim.type == PRIM_TORUS) {
-            if (hitTorus(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
-        }
-
-        if (t > 0.001 && t < bestT) {
-            bestT = t;
-            bestPrim = primIdx;
-            rayQueryGenerateIntersectionEXT(rayQuery, t);
-        }
-    }
-
-    return bestPrim >= 0 ? bestT : -1.0;
-}
-
-// Nearest opaque CSG primitive (IOR <= 1) along the ray via the TLAS, or -1.
-float nearestCSGOpaque(vec3 ro, vec3 rd, out vec3 normal) {
-    float bestT = T_FAR;
-    bool hit = false;
     normal = vec3(0.0, 1.0, 0.0);
 
     rayQueryEXT rayQuery;
-    rayQueryInitializeEXT(rayQuery, tlas, gl_RayFlagsNoneEXT, 0xFF, ro, 0.001, rd, T_FAR);
+    rayQueryInitializeEXT(rayQuery, tlas, gl_RayFlagsNoneEXT, 1u, ro, 0.001, rd, T_FAR);
 
     while (rayQueryProceedEXT(rayQuery)) {
         if (rayQueryGetIntersectionTypeEXT(rayQuery, false) != gl_RayQueryCandidateIntersectionAABBEXT) continue;
@@ -502,7 +426,6 @@ float nearestCSGOpaque(vec3 ro, vec3 rd, out vec3 normal) {
 
         uint primMatId = primMaterialIds[i];
         if (primMatId >= pc.numMaterials) continue;
-        if (materials[primMatId].ior > 1.001) continue;
 
         CSGPrimitive prim = primitives[i];
         CSGTransform xform = transforms[i];
@@ -527,13 +450,13 @@ float nearestCSGOpaque(vec3 ro, vec3 rd, out vec3 normal) {
 
         if (t > 0.001 && t < bestT) {
             bestT = t;
-            hit = true;
+            bestPrim = i;
             normal = nNear;
             rayQueryGenerateIntersectionEXT(rayQuery, t);
         }
     }
 
-    return hit ? bestT : -1.0;
+    return bestPrim >= 0 ? bestT : -1.0;
 }
 
 // Refract a photon through one CSG primitive: entry at tEntry, analytic exit.
@@ -549,16 +472,14 @@ bool refractThroughCSG(int primIdx, vec3 ro, vec3 rd, float tEntry, float ior,
     vec3 hitExit, normalEntry, normalExit, refracted;
 
     if (prim.type == PRIM_SPHERE) {
-        float radius = prim.param0 * scale;
         normalEntry = normalize(hitEntry - center);
 
         refracted = refractRay(rd, normalEntry, 1.0 / ior);
         if (length(refracted) < 0.5) return false;
 
-        float tExit = hitSphereFar(hitEntry + refracted * 0.001, refracted, center, radius);
-        if (tExit < 0.0) return false;
-
-        hitExit = hitEntry + refracted * (tExit + 0.001);
+        float chord = -2. * dot(hitEntry-center, refracted);
+        if (chord <= 0.) return false;
+        hitExit = hitEntry + refracted * chord;
         normalExit = normalize(hitExit - center);
     } else if (prim.type == PRIM_BOX) {
         vec3 half_ = vec3(prim.param0, prim.param1, prim.param2) * scale;
@@ -667,7 +588,7 @@ bool refractThroughMesh(vec3 ro, vec3 rd, float tEntry, vec3 nEntry, float ior, 
     for (uint i = 0u; i < 8u; ++i) {
         float t;
         vec3 normal;
-        if (!hitMeshSubtree(inst.rootNode, local * point + translation, local * direction,
+        if (!hitLocalMesh(inst.meshId, local * point + translation, local * direction,
                             0.0001, T_FAR, t, normal)) return false;
         point += direction * t;
         vec3 outward = normalize(transpose(local) * normal);
@@ -690,10 +611,20 @@ vec3 spectralResponse(float t) {
     return max(vec3(0), 1. - abs(t - vec3(0., .5, 1.)) * 2.4);
 }
 
-// Stable projector sheets retain a conservative 64-bit dependency mask.
+// A retained projector dispatch owns one Z layer per wavelength and source
+// sample. The scratch path shares a single layer across sequential passes.
+bool retainedSheet() { return pc.lightType >= PROJECTOR && pc.meshTriBase != 0u; }
+uint spectralBand() { return retainedSheet() ? gl_WorkGroupID.z / pc.meshInstance : pc.band; }
+uint sourceSample() { return retainedSheet() ? gl_WorkGroupID.z % pc.meshInstance : pc.meshInstance; }
+
+// Include each refractor, reflection count and final receiver in the
+// correspondence test. Zero is reserved for missing sheet vertices.
+uint pathKey(uint key, uint object) {
+    return (key ^ object) * 16777619u;
+}
+
 // Split a segment to avoid including the entire diagonal bounding rectangle.
 // The mask includes empty space, including rays that missed all receivers.
-bool retainedSheet() { return pc.lightType >= PROJECTOR && pc.meshTriBase != 0u; }
 uvec2 pathCells(vec3 origin, vec3 end) {
     vec2 scale = vec2(pc.gridCenterZ,pc.gridExtent);
     vec2 start = (origin.xy-vec2(pc.gridCenterX,pc.gridCenterY))*scale;
@@ -713,18 +644,18 @@ uvec2 pathCells(vec3 origin, vec3 end) {
 // Trace a light ray through up to MAX_DIELECTRIC_HOPS refractive objects to
 // the first opaque surface. Returns the landing position, or NO_HIT when the
 // ray never crossed a dielectric or was lost. transmission accumulates Beer's
-// law absorption; key identifies the chain (first dielectric hit and hop
-// count) so that neighbouring rays through different objects are not joined
+// law absorption; key identifies the chain of surfaces so that
+// neighbouring rays through different objects are not joined
 // into one sheet.
 // meshCasters: whether a refractive mesh may be the first surface. The light
 // grid says no, because the mesh sheet pass traces those from the mesh itself.
 vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal, out uvec2 path) {
     path = uvec2(0);
     transmission = vec3(1.0);
-    float wavelength = float(pc.band) / float(max(1u, pc.bands - 1u));
+    float wavelength = float(spectralBand()) / float(max(1u, pc.bands - 1u));
     if (pc.bands == 3u) {
         transmission = vec3(0.);
-        transmission[pc.band] = 1.;
+        transmission[spectralBand()] = 1.;
     } else if (pc.bands == 13u) {
         vec3 total = vec3(0.);
         for (int i = 0; i < 13; ++i) total += spectralResponse(float(i)/12.);
@@ -740,7 +671,7 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
                 float height = emitter.param1 * transforms[pc.meshTriCount].scale;
                 vec2 area = filamentArea(rd,pc.lightRadius,height);
                 // Three samples of the side and one of the facing cap.
-                float portion = pc.meshInstance < 3u ? area.x / 3. : area.y;
+                float portion = sourceSample() < 3u ? area.x / 3. : area.y;
                 transmission *= 4. * portion / (2. * pc.lightRadius * height);
             }
         }
@@ -751,15 +682,14 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
 
     for (int hop = 0; hop < MAX_DIELECTRIC_HOPS; hop++) {
         int csgPrim;
-        float tCSG = nearestCSGDielectric(ro, rd, csgPrim);
-
         vec3 nOpaque;
-        float tOpaque = nearestCSGOpaque(ro, rd, nOpaque);
+        float tCSG = nearestCSG(ro, rd, csgPrim, nOpaque);
 
         float tMesh = -1.0;
         vec3 nMesh;
         uint matMesh = 0, instanceId;
-        if (!hitMeshesRay(ro, rd, 0.001, T_FAR, pc.numMeshBVHNodes, tMesh, nMesh, matMesh, instanceId)) tMesh = -1.0;
+        float limit = tCSG > 0. ? tCSG : T_FAR;
+        if (!hitMeshesRay(ro, rd, 0.001, limit, pc.numMeshes, tMesh, nMesh, matMesh, instanceId)) tMesh = -1.0;
 
         float tFloor = -1.0;
         if (pc.floorY > -1000.0 && abs(rd.y) > 0.001) {
@@ -768,20 +698,21 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
         }
 
         // Nearest surface: 1 = CSG dielectric, 2 = mesh, 3 = opaque CSG, 4 = floor
-        float tBest = T_FAR;
-        int kind = 0;
-        if (tCSG > 0.0 && tCSG < tBest)       { tBest = tCSG;    kind = 1; }
+        float tBest = limit;
+        int kind = csgPrim >= 0 ? 3 : 0;
         if (tMesh > 0.0 && tMesh < tBest)     { tBest = tMesh;   kind = 2; }
-        if (tOpaque > 0.0 && tOpaque < tBest) { tBest = tOpaque; kind = 3; }
         if (tFloor > 0.0 && tFloor < tBest)   { tBest = tFloor;  kind = 4; }
         if (retainedSheet()) path |= pathCells(ro, ro + rd*tBest);
         if (kind == 0) return NO_HIT;
+        if (kind == 3 && materials[primMaterialIds[csgPrim]].ior > 1.001) kind = 1;
 
         bool meshDielectric = (kind == 2) && matMesh < pc.numMaterials && materials[matMesh].ior > 1.001;
         if (meshDielectric && hops == 0 && !meshCasters) return NO_HIT;
         if (kind == 3 || kind == 4 || (kind == 2 && !meshDielectric)) {
             if (hops == 0) return NO_HIT;
-            key |= uint(hops) << 24;
+            uint receiver = kind == 2 ? (0x80000000u | instanceId)
+                          : kind == 3 ? uint(csgPrim) : 0x40000000u;
+            key = max(1u, pathKey(key, receiver));
             receiverNormal = (kind == 2) ? (dot(nMesh, rd) > 0.0 ? -nMesh : nMesh)
                            : (kind == 3) ? nOpaque : vec3(0.0, 1.0, 0.0);
             return ro + rd * tBest;
@@ -800,13 +731,19 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
         if (!ok) return NO_HIT;
 
         // Avoid interpolating a single sheet across distinct stones or paths.
-        if (hops == 0)
-            key = 1u + ((kind == 1) ? uint(csgPrim) : (0x100000u | (reflections << 16) | instanceId));
+        key = pathKey(key, kind == 1 ? 1u + uint(csgPrim)
+                                    : (0x80000000u | (reflections << 24) | instanceId));
 
-        // Tint the way the eye pass does: the material colour at entry and at
-        // exit, independent of distance, so caustics match the object's look
         vec3 tint = vec3(mat.r, mat.g, mat.b);
-        transmission *= tint * tint;
+        if (kind == 1 && primitives[csgPrim].type == PRIM_SPHERE) {
+            CSGPrimitive prim = primitives[csgPrim];
+            vec3 n = normalize(ro + rd*tBest - vec3(prim.x,prim.y,prim.z));
+            // A sphere's two interfaces have equal external incidence angles.
+            float tr = 1. - fresnel(dot(-rd,n),ior);
+            transmission *= tr * tr * glassTransmission(tint,pathLength);
+        } else {
+            transmission *= tint * tint;
+        }
 
         hops++;
         ro = exitPos + exitDir * 0.01;
@@ -825,6 +762,19 @@ uvec3 pcg3d(uvec3 v) {
     return v;
 }
 
+// Mark the possible support of a populated hash cell once, even if many
+// photons hit it. The gather checks up to two neighbors in each direction.
+void markPhotonRegion(ivec3 cell) {
+    vec3 center = (vec3(cell)+.5)*CAUSTIC_CELL_SIZE;
+    float reach = 2.5*CAUSTIC_CELL_SIZE + .002;
+    ivec3 lo = ivec3(clamp((center-reach-gridOrigin.xyz)*gridScale.xyz,0.,7.));
+    ivec3 hi = ivec3(clamp((center+reach-gridOrigin.xyz)*gridScale.xyz,0.,7.));
+    uint row = ((1u << (hi.x-lo.x+1))-1u) << lo.x;
+    for (int z=lo.z; z<=hi.z; ++z)
+    for (int y=lo.y; y<=hi.y; ++y)
+        atomicOr(photonRegions[uint(gridOrigin.w)+uint(2*z+y/4)],row << (8*(y%4)));
+}
+
 // Deposit flux (already in fixed-point units) at a receiver position
 void depositFlux(vec3 p, vec3 units) {
     uvec3 fixedRGB = uvec3(round(clamp(units, vec3(0.0), vec3(1.0e7))));
@@ -841,6 +791,7 @@ void depositFlux(vec3 p, vec3 units) {
         oldSig = atomicCompSwap(causticCells[hash * 4u], 0u, sig);
     }
     if (oldSig == 0u || oldSig == sig) {
+        if (oldSig == 0u) markPhotonRegion(cell);
         atomicAdd(causticCells[hash * 4u + 1u], fixedRGB.r);
         atomicAdd(causticCells[hash * 4u + 2u], fixedRGB.g);
         atomicAdd(causticCells[hash * 4u + 3u], fixedRGB.b);
@@ -868,22 +819,22 @@ void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
         rd = tiltBeam(normalize(vec3(u * aperture.x, -1., v * aperture.y)), pc.lightDirZ);
         if (pc.lightRadius > 0. && primitives[pc.meshTriCount].type == PRIM_CYLINDER) {
             float height = primitives[pc.meshTriCount].param1 * transforms[pc.meshTriCount].scale;
-            if (pc.meshInstance == 3u) {
+            if (sourceSample() == 3u) {
                 ro.y += sign(rd.y) * (.5 * height + .001);
             } else {
                 // Sample the visible curved surface uniformly in projected
                 // width and stratify along the wire. All bands share origins.
                 vec2 front = length(rd.xz) > 1.e-6 ? normalize(rd.xz) : vec2(1.,0.);
-                float u = (float((pc.meshInstance+1u)%3u)-1.) * (2./3.);
+                float u = (float((sourceSample()+1u)%3u)-1.) * (2./3.);
                 vec2 outward = front * sqrt(1.-u*u) + vec2(-front.y,front.x)*u;
                 ro.xz += outward * (pc.lightRadius + .0001);
-                ro.y += (float(pc.meshInstance)-1.) * height / 3.;
+                ro.y += (float(sourceSample())-1.) * height / 3.;
             }
         } else if (pc.lightRadius > 0.) {
             // Integrate a Lambertian sphere over its projected disk. Keep each
             // grid coherent and use identical launch locations for every band.
-            vec2 disk = vec2((pc.meshInstance & 1u) == 0u ? -.5 : .5,
-                             (pc.meshInstance & 2u) == 0u ? -.5 : .5);
+            vec2 disk = vec2((sourceSample() & 1u) == 0u ? -.5 : .5,
+                             (sourceSample() & 2u) == 0u ? -.5 : .5);
             vec3 tangent = normalize(cross(rd, vec3(1,0,0)));
             vec3 outward = tangent * disk.x + cross(tangent, rd) * disk.y
                          + rd * sqrt(1. - dot(disk,disk));
@@ -906,7 +857,7 @@ void lightRay(vec2 g, out vec3 ro, out vec3 rd, out float spacing) {
 }
 
 uint sheetIndex(int x, int y) {
-    uint offset = retainedSheet() ? pc.meshTriBase-1u : 0u;
+    uint offset = retainedSheet() ? pc.meshTriBase * gl_WorkGroupID.z : 0u;
     return offset + uint(y) * (pc.gridWidth + 1u) + uint(x);
 }
 
@@ -959,7 +910,7 @@ void traceVertex(ivec2 idx) {
 
     uint index = sheetIndex(idx.x,idx.y);
     // Verification replays the exact same moving frame for every candidate.
-    bool verify = retainedSheet() && pc.decay < 0.;
+    bool verify = retainedSheet() && pc.verifySheets != 0u;
     bool reuse = false;
     uvec2 dirty = uvec2(pc.meshVertBase,pc.meshVertCount);
     if (retainedSheet() && any(notEqual(dirty,uvec2(0xffffffffu)))) {
@@ -999,19 +950,87 @@ void traceVertex(ivec2 idx) {
     }
 }
 
+const int MAX_STRIP = 24;
+
+bool samePatch(SheetVertex a, SheetVertex b) {
+    vec3 d = b.pos - a.pos;
+    return a.key == b.key && dot(a.normal, b.normal) > .995 &&
+           max(abs(dot(a.normal, d)), abs(dot(b.normal, d))) < .5 * CAUSTIC_CELL_SIZE &&
+           length(d) <= float(MAX_STRIP) * CAUSTIC_CELL_SIZE;
+}
+
+// At grazing incidence consecutive rows of a slit can land many cells
+// apart. Estimate a footprint only where both sides agree on the slope.
+vec3 slitFootprint(ivec2 idx, uint i, SheetVertex a) {
+    bool vertical = pc.lightDirY > pc.lightDirX;
+    int row = vertical ? idx.y : idx.x;
+    if (row == 0 || row == int(vertical ? pc.gridHeight : pc.gridWidth)) return vec3(0.);
+    uint stepIndex = vertical ? pc.gridWidth + 1u : 1u;
+    SheetVertex b = sheet[i+stepIndex];
+    vec3 forward = b.pos - a.pos;
+    if (length(forward) < 1.5 * CAUSTIC_CELL_SIZE || !samePatch(a,b)) return vec3(0.);
+    SheetVertex c = sheet[i-stepIndex];
+    vec3 backward = a.pos - c.pos;
+    if (!samePatch(a,c) || length(forward-backward) > .25 * length(forward)) return vec3(0.);
+    return .5 * (forward + backward);
+}
+
+void depositStrip(vec3 p, vec3 extent, vec3 flux) {
+    int n = clamp(int(ceil(length(extent) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
+    for (int k = 0; k < n; ++k)
+        depositFlux(p + extent * ((float(k)+.5)/float(n) - .5), flux / float(n));
+}
+
+// Adjacent bands share a launch ray. Each interval owns half of each
+// endpoint's energy. Integrating the linear RGB ramp at midpoints preserves
+// that sum regardless of length. Keep unmatched halves at their own hit.
+void splatSpectrum(ivec2 idx, float cellFlux) {
+    uint i = sheetIndex(idx.x, idx.y);
+    SheetVertex a = sheet[i];
+    if (a.key == 0u) return;
+    if (idx.x == 0 || idx.x == int(pc.gridWidth)) cellFlux *= .5;
+    if (idx.y == 0 || idx.y == int(pc.gridHeight)) cellFlux *= .5;
+    vec3 extent = slitFootprint(idx, i, a);
+    if (pc.bands == 1u) {
+        depositStrip(a.pos, extent, a.trans * cellFlux);
+        return;
+    }
+    uint stride = pc.meshTriBase * pc.meshInstance;
+    uint band = spectralBand();
+    float local = 0.;
+    if (band == 0u || !samePatch(a, sheet[i-stride])) local += .5;
+    if (band + 1u < pc.bands && samePatch(a, sheet[i+stride])) {
+        SheetVertex b = sheet[i+stride];
+        int n = clamp(int(ceil(distance(a.pos,b.pos) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
+        for (int j = 0; j < n; ++j) {
+            float t = (float(j) + .5) / float(n);
+            depositStrip(mix(a.pos, b.pos, t), extent, mix(a.trans, b.trans, t) * (cellFlux / float(n)));
+        }
+    } else local += .5;
+    if (local > 0.) depositStrip(a.pos, extent, a.trans * (cellFlux * local));
+}
+
 // Splat one light-grid cell. Its four corner rays bound a quad on the
 // receiver; the cell's flux is spread over that quad by subdividing it into
 // sub-quads about one hash cell wide. Where the quad is torn (corners through
 // different chains, missing, or stretched past reason) the corners deposit as
 // points instead so no energy is lost.
 void splatCell(ivec2 idx) {
-    if (idx.x >= int(pc.gridWidth) || idx.y >= int(pc.gridHeight)) return;
+    if (idx.x > int(pc.gridWidth) || idx.y > int(pc.gridHeight)) return;
 
     vec3 ro, rd;
     float spacing;
     lightRay(vec2(idx) + 0.5, ro, rd, spacing);
     // Flux through this light-grid cell (irradiance x area), in fixed-point units
     float cellFlux = pc.lightIntensity * spacing * spacing * fluxUnits();
+
+    // Dense projector grids can integrate along the spectrum once per
+    // vertex. The three independent RGB passes have no intermediate hues.
+    if (retainedSheet() && pc.bands != 3u && spacing * 3. <= CAUSTIC_CELL_SIZE) {
+        splatSpectrum(idx, cellFlux);
+        return;
+    }
+    if (idx.x == int(pc.gridWidth) || idx.y == int(pc.gridHeight)) return;
 
     SheetVertex c00 = sheet[sheetIndex(idx.x,     idx.y)];
     SheetVertex c10 = sheet[sheetIndex(idx.x + 1, idx.y)];
@@ -1084,18 +1103,6 @@ void splatCell(ivec2 idx) {
     }
 }
 
-// Scale every occupied hash cell by pc.decay. Dispatched as 128x128 groups of
-// 16x16 so the linear index covers all CAUSTIC_HASH_SIZE cells exactly.
-void decayCell(uvec2 id) {
-    uint cell = id.y * 2048u + id.x;
-    if (cell >= CAUSTIC_HASH_SIZE) return;
-    if (causticCells[cell * 4u + 0u] == 0u) return;
-    for (uint k = 1u; k <= 3u; k++) {
-        causticCells[cell * 4u + k] = uint(float(causticCells[cell * 4u + k]) * pc.decay);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Mesh caster sheet. The caster's own triangles are the sheet: every lit vertex
 // is traced through the mesh to the receiver, and each lit triangle is splatted
 // over the triangle its three vertices land on. Continuous within a triangle,
@@ -1148,9 +1155,8 @@ void traceMeshVertex(uint i) {
         vec3 back = wp - L * 0.003;
         // Anything between the vertex and the light shadows it
         float st; vec3 sn; uint sm; int sp; vec3 on;
-        bool shadowed = hitMeshesRay(back, -L, 0.001, T_FAR, pc.numMeshBVHNodes, st, sn, sm)
-                     || nearestCSGOpaque(back, -L, on) > 0.0
-                     || nearestCSGDielectric(back, -L, sp) > 0.0;
+        bool shadowed = hitMeshesRay(back, -L, 0.001, T_FAR, pc.numMeshes, st, sn, sm)
+                     || nearestCSG(back, -L, sp, on) > 0.0;
         if (!shadowed) {
             vec3 transmission, normal;
             uint key;
@@ -1235,8 +1241,6 @@ void main() {
         traceVertex(idx);
     } else if (pc.mode == 1u) {
         splatCell(idx);
-    } else if (pc.mode == 2u) {
-        decayCell(gl_GlobalInvocationID.xy);
     } else if (pc.mode == 3u) {
         traceMeshVertex(linear);
     } else {

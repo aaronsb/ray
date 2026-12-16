@@ -5,7 +5,6 @@
 #include <QVulkanInstance>
 #include <QLoggingCategory>
 #include <QCommandLineParser>
-#include <QTimer>
 #include <QFileInfo>
 #include <cstdio>
 
@@ -54,22 +53,20 @@ int main(int argc, char* argv[]) {
     parser.addOption(spinOption);
 
     QCommandLineOption orbitOption(QStringList() << "orbit",
-                                   "Continuously orbit the camera (temporal reprojection test).");
+                                   "Continuously orbit the camera.");
     parser.addOption(orbitOption);
 
     QCommandLineOption causticGridOption(
         QStringList() << "caustic-grid",
-        "Fix the caustic light grid (e.g. 512) instead of adapting it to frame time.", "size", "0");
+        "Fix the caustic light grid (e.g. 512) instead of the default 384.", "size", "0");
     parser.addOption(causticGridOption);
 
     QCommandLineOption dispersionOption(
-        "dispersion", "Caustic IOR offset for red and blue (0 to 0.1, default 0).", "offset", "0");
+        "dispersion", "IOR offset for caustics and pinhole mesh fringing (0 to 0.1).", "offset", "0");
     parser.addOption(dispersionOption);
     parser.addOption({"dispenser", "Open the gumballs example."});
-    QCommandLineOption modeOption("mode", "Vulkan mode: auto, immediate, quality or stable.", "mode", "auto");
-    QCommandLineOption secondsOption("seconds", "Quality refinement time in seconds (0 = unlimited).",
-                                     "duration", "5");
-    parser.addOption(modeOption);
+    QCommandLineOption secondsOption("seconds", "Optional idle refinement limit in seconds (0 = until settled).",
+                                     "duration", "0");
     parser.addOption(secondsOption);
     parser.addOption({"view", "Open just the scene viewer without an editor."});
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
@@ -84,21 +81,12 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
-    FramePolicy policy;
-    if (parser.isSet(modeOption)) {
-        try {
-            policy.mode = parametric::parseMode(parser.value(modeOption).toStdString());
-        } catch (const std::exception& error) {
-            fprintf(stderr, "%s\n", error.what());
-            return 2;
-        }
-    }
     const double seconds = parser.value(secondsOption).toDouble(&valid);
     if (!valid || !(seconds >= 0 && seconds <= 86400)) {
         fprintf(stderr, "--seconds must be between 0 and 86400.\n");
         return 2;
     }
-    policy.budgetMs = seconds == 0 ? 0 : std::max<int64_t>(1, seconds * 1000);
+    const auto budgetMs = seconds == 0 ? 0 : std::max<int64_t>(1, seconds * 1000);
 
     QString path = parser.value(sceneOption);
     if (parser.isSet("collection")) {
@@ -115,11 +103,13 @@ int main(int argc, char* argv[]) {
     if (!parser.isSet("view") && !parser.isSet(screenshotOption))
         printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("Ctrl+1 Auto, Ctrl+2 Immediate, Ctrl+3 Quality, Ctrl+4 Stable, Ctrl+Shift+P screenshot, Esc quit\n");
+    printf("F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
 
     // Vulkan setup
     QVulkanInstance inst;
     inst.setApiVersion(QVersionNumber(1, 2)); // Match shader target
+    if (inst.supportedExtensions().contains("VK_EXT_swapchain_colorspace"))
+        inst.setExtensions({"VK_EXT_swapchain_colorspace"});
     if (parser.isSet(debugOption)) {
         inst.setLayers({"VK_LAYER_KHRONOS_validation"});
         printf("Vulkan validation layers enabled\n");
@@ -127,7 +117,6 @@ int main(int argc, char* argv[]) {
 
     const bool direct = parser.isSet("view") || parser.isSet(screenshotOption);
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
-    if (parser.isSet(modeOption)) session.modeOverride = policy.mode;
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
     // Qt creates the logical device after the window is exposed. Keep the
@@ -143,6 +132,7 @@ int main(int argc, char* argv[]) {
         auto owner = std::make_unique<RayWindow>();
         RayWindow& window = *owner;
         window.setVulkanInstance(&inst);
+        window.setPreferredColorFormats({VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM});
         // Keep device resources across unexpose. Without this, a frame that stalls
         // past the compositor's frame-callback timeout unexposes the window, Qt
         // destroys the device, and initResources() then returns early behind its
@@ -169,10 +159,9 @@ int main(int argc, char* argv[]) {
         // Set scene file if specified
         const float spread = scene->physics.active() && !parser.isSet(dispersionOption)
                                ? scene->physics.dispersion : dispersion;
-        policy.mode = scene->render.mode;
         window.setScene(session.path, std::move(scene));
 
-        window.setFramePolicy(policy);
+        window.setRefinementBudget(budgetMs);
         window.setDispersion(spread);
         window.setSpinOnStart(parser.isSet(spinOption));
         window.setOrbitOnStart(parser.isSet(orbitOption));
@@ -191,8 +180,9 @@ int main(int argc, char* argv[]) {
 
             window.setScreenshotOnStart(filename, frames, exitAfter);
 
-            // Start checking after window is shown
-            QTimer::singleShot(100, &window, &RayWindow::checkScreenshotReady);
+            // The compositor may take longer than a timer tick to expose the window.
+            QObject::connect(&window, &RayWindow::firstFrame, &window,
+                             &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
         session.dispatch = [&window](const QJsonArray& args) {
@@ -201,10 +191,6 @@ int main(int argc, char* argv[]) {
                 return false;
             if (args[0] == "lens") {
                 renderer->setLens(args[1].toDouble(), args[2].toDouble(), args[3].toDouble());
-                return true;
-            }
-            if (args[0] == "mode") {
-                renderer->setRenderMode(parametric::parseMode(args[1].toString().toStdString()));
                 return true;
             }
             if (args[0] == "pause-tracks" || args[0] == "restart-tracks")

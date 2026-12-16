@@ -1,0 +1,18 @@
+; Equal-size metal spheres at 4, 10 and 36 units from the eye.
+; A spinning diffuse stone keeps the reflected scene changing.
+(physics on (gravity 0 0 0) (caustics off))
+(bounds (box (min -10 -3 -34) (max 10 3 4)))
+(camera (at 0 0 5) (target 0 0 0))
+(background 0.1 0.14 0.22)
+(material satin (type metal) (roughness 0.18) (rgb 0.93 0.91 0.8))
+(material white (type diffuse) (rgb 0.8 0.85 0.9))
+(material coral (type diffuse) (rgb 1 0.21 0.05))
+(shape (box (at 0 -0.4 -14) (half 10 0.05 20)) white)
+(light (at 1 2 2) (color 1 0.95 0.8) (intensity 8))
+(body mirror (shape sphere) (material satin))
+(body marker (shape emerald) (material coral))
+(emitter near (bodies mirror) (at -0.8 0 1) (fixed on))
+(emitter middle (bodies mirror) (at 0 0 -5) (fixed on))
+(emitter far (bodies mirror) (at 6 0 -31) (fixed on))
+(emitter change (bodies marker) (at 0.52 0.7 1) (spin 2 4 1))
+(on start (emit near) (emit middle) (emit far) (emit change))

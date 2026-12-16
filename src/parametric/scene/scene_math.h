@@ -66,7 +66,16 @@ class SceneMath {
             return form[i].asNumber();
         };
         double result;
-        if (op == "pi") {
+        if (op == "if-eq") {
+            require(count == 4 && form[1].isSymbol() && form[2].isSymbol());
+            const bool match = form[1].asSymbol() == form[2].asSymbol();
+            if (form[3].isSymbol() && form[4].isSymbol()) {
+                form = SExp(form[match ? 3 : 4].asSymbol());
+                return;
+            }
+            const double yes = arg(3), no = arg(4);
+            result = match ? yes : no;
+        } else if (op == "pi") {
             require(count == 0);
             result = std::acos(-1.);
         } else if (op == "index") {

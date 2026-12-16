@@ -49,8 +49,6 @@ SceneSession::~SceneSession() {
 
 void SceneSession::ready() {
     accepting = true;
-    if (renderMenu)
-        renderMenu->setEnabled(true);
     if (input)
         input->setEnabled(true);
     if (panel)
@@ -121,8 +119,6 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     auto oldHandler = std::move(dispatch);
     const bool wasReady = accepting;
     accepting = false;
-    if (renderMenu)
-        renderMenu->setEnabled(false);
     if (input)
         input->setEnabled(false);
     path = file;
@@ -140,9 +136,6 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     info.controls = scene->controls;
     info.physics = scene->physics;
     info.render = scene->render;
-    if (modeOverride)
-        scene->render.mode = *modeOverride;
-    auto mode = scene->render.mode;
     auto next = createWindow(std::move(scene));
     if (!next) {
         path = oldPath;
@@ -151,7 +144,6 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
             ready();
         return error(tr("Could not initialize the renderer"));
     }
-    checkMode(mode);
     values = std::move(nextValues);
     renderedSource = source;
     showInspector(info);
@@ -220,8 +212,6 @@ bool SceneSession::eventFilter(QObject*, QEvent* event) {
         panel->setVisible(!panel->isVisible());
     else if (shortcut == QKeySequence("Ctrl+Shift+P"))
         command({"screenshot"});
-    else if (key->modifiers() == Qt::ControlModifier && key->key() >= Qt::Key_1 && key->key() <= Qt::Key_4)
-        command({"mode", modeNames.at(key->key() - Qt::Key_1)});
     else
         return false;
     return true;
@@ -241,19 +231,7 @@ bool SceneSession::command(const QJsonArray& args) {
     }
     if (op == "reload" && args.size() == 1)
         return open(path);
-    if (op == "mode") {
-        if (args.size() != 2)
-            return false;
-        for (size_t i = 0; i < modeNames.size(); ++i) {
-            if (args[1] != modeNames[i])
-                continue;
-            if (!dispatch || !dispatch(args))
-                return false;
-            checkMode(static_cast<RenderMode>(i));
-            return true;
-        }
-        return false;
-    } else if (op == "call" || op == "spawn" || op == "emit" || op == "repeat") {
+    if (op == "call" || op == "spawn" || op == "emit" || op == "repeat") {
         if (args.size() != 2 || !args[1].isString())
             return false;
     } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {

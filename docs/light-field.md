@@ -1,17 +1,30 @@
-# Deferred sparse lighting in Ray
+# What converges in Ray?
 
-![Slow swing under a cylindrical filament, with ruby, emerald and sapphire](media/pendant-field.png)
+![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-field.png)
 
-Move the camera around the pendant. A patch of plaster can leave the image,
-appear in a facet, then come back into view. Its indirect lighting belongs to
-the surface. Ray keeps that measurement as the camera moves. The diamond can
-still redirect a narrow beam across the same patch, so the renderer tracks
-refracted light separately at much higher spatial resolution.
+Watch the plaster behind the [swinging pendant](../scenes/physics/pendant.scene).
+It changes slowly as light bounces off the walls. A spark crossing that same
+patch of plaster can change direction in one frame. Look through a facet
+and a small camera motion can change the entire view.
 
-## Try it
+What another frame improves depends on which kind of light you see.
 
-Run these from the project root after [building Ray](../README.md#quick-start).
-Each command opens one interactive scene.
+| Signal | What Ray keeps | What a new frame can improve |
+| --- | --- | --- |
+| Diffuse bounce | Incident RGB, variance, count and a surface location | Coverage and statistical error wherever the queue sends work |
+| Rough metal | Directional reflection estimates on visible surface patches | Up to 128 reflected rays per collector |
+| Concentrated reflected or refracted light | Flux on receivers, plus reusable projector paths when they fit | Sun and room sampling, or the response to moving optics |
+| View through glass or a mirror | Geometry, materials and the lighting found at the next surface | A new view gets new paths. A stationary pinhole repeats the same direction |
+
+Here **light field** means the collection of lighting measurements that
+Ray can query from different views. The general cache stores diffuse
+irradiance and a separate set of directional metal reflections.
+Ray still intersects the scene to find the visible surface. It gathers
+nearby measurements there using Gaussian weights. Only the special
+[projection room](#the-projection-room) has closed-form visibility and
+charts for the whole enclosure.
+
+## Try it in the viewer
 
 ```sh
 ./build/ray --view --scene scenes/physics/pendant.scene
@@ -19,138 +32,448 @@ Each command opens one interactive scene.
 ./build/ray --view --scene scenes/showcase/radiance-field.scene
 ```
 
-- **Pendant** starts with a small sway and slow twist. Drag the diamond and
-  release it. Ctrl+D opens controls for damping, launch, twist, the filament,
-  the beam and the lens. The tour combines the original wide swing with an
-  18-second camera loop. Both load [one exhibit](../scenes/lib/pendant.inc).
-- **F8** colors diffuse coverage. Blue marks a gap, amber means refining,
-  green means the error estimate met its target, and pink means sampling
-  stopped at the budget. A pink patch can still be noisy.
-- **F9** shows the indirect contribution at six times its normal brightness.
-  Use it to distinguish a reconstruction artifact from a shadow or caustic.
-  Both diagnostic views still use the scene's visibility and optics.
+- **F8** shows coverage. Blue means missing, amber means refining, green
+  means the error test passed and pink means the sample budget ran out.
+  Colors blend where several measurements contribute.
+- **F9** shows indirect lighting at six times its normal strength. The
+  optical paths still run, so the colors of the gems remain visible.
+- Orbit to expose a new area, then return. Valid surface measurements
+  survive the trip. The tour combines a wider swing with a moving camera.
 
-## One frame behind the camera
+## How much radiosity does Ray compute?
 
-The GPU uses a [shared queue and estimator](../shaders/includes/field/cache.glsl).
-The previous frame's requests become this frame's indirect Vulkan dispatch.
-Each workgroup measures one location. The display pass reads those results
-and proposes work for the following frame. A frame stamp coalesces requests
-from many pixels. The CPU never needs to read the queue to size a dispatch.
+[![Colored side walls light two white blocks in shadow](media/radiosity.png)](media/radiosity.png)
 
-1. Fill visible holes first. Give urgent visible refinements priority over
-   slower ones. Secondary paths through mirrors and glass use spare capacity.
-   A single refractive silhouette can otherwise reveal enough remote surfaces
-   to prevent the wall behind it from ever getting a second sample.
-2. Rank refinements by projected patch size, estimated error and the change in
-   projected position between camera poses. The same sideways translation
-   generally moves a nearby patch further in pixels than a distant one.
-   Refresh eligible patches every one, two or four frames, staggered by ID.
-3. Dispatch at most 192 requested batches per rendered frame. Record mean RGB,
-   mean squared vector length and sample count. The estimated error is
-   `sqrt(max(0, E[|L|²] − |E[L]|²) / (N − 1))`. After six batches, stop when
-   error is below `0.002 + 0.025 × |mean|`. Stop unconditionally at 32 batches.
-   This is a scheduling estimate. Rare bright paths can escape it.
+In [radiosity.scene](../scenes/showcase/radiosity.scene) a white square
+panel lights the walls. Light scattered by the walls reaches the blocks.
+Ray estimates this one diffuse bounce. It does not iterate the result
+through another round of diffuse reflections. Change **walls** to
+**reversed** or **neutral** to [see the effect](gallery.md#where-the-color-comes-from).
 
-The Gaussian is the spatial weight used to reconstruct nearby measurements.
-The cache stores incident diffuse light and statistics. It has no learned
-view-direction model. A new viewpoint changes visibility, optical directions
-and scheduling. Camera motion alone leaves valid world measurements intact.
+Each collector stays at its surface point. For a new batch Ray jitters
+32 stratified directions over the cosine-weighted hemisphere and rotates
+the pattern. The seed depends on the collector and batch. Pixels reuse
+the resulting mean, so holding the camera still can reduce sampling noise.
+Extra directions cannot help a location with no usable collector.
 
-## General scenes and the swing
+| Shared cells near a corner | Separate cells on each face |
+| --- | --- |
+| ![Missing light at a rotated edge](media/neutral-before.png) | ![Continuous light up to the edge](media/neutral-after.png) |
 
-[Surface reconstruction](../shaders/includes/field/surfaces.glsl) hashes
-0.24-unit world cells and surface IDs into 65,536 slots. The queue, estimates,
-anchors and pending replacements use about 6 MiB. A lookup checks the actual
-cell, surface, normal and distance from the tangent plane before blending.
-Axis-aligned walls use up to nine neighbors. The Gaussian fades smoothly to
-zero before a neighbor leaves the lookup. Abrupt changes here produced the
-visible squares on the gallery walls.
+These 400-frame **F9** tests used a neutral box and a point light before
+the switch to the square panel. Two sides of the tall block could occupy
+one cell. The normal check rejected light from the other face, leaving
+black gaps. Ray now indexes simple boxes in each face’s own plane.
+The stored positions, sampling directions and distance weights still use
+world space. The two faces can converge independently.
 
-A batch samples 32 stratified hemisphere directions for one diffuse bounce
-from analytic geometry and the floor. Meshes receive that light. Mesh
-occlusion and the projector are excluded from this estimate so a passing
-chain cannot bake a shadow into the wall. The general renderer still traces
-camera visibility, direct shadows, reflections, refractions and lens samples.
-It can also use screen history outside Stable mode. Animated changes to
-analytic geometry, materials or lighting clear the diffuse field. Mesh
-motion alone does not. Hash collisions can still cause replacement and
-unseen surfaces can still have gaps.
+## Why the floor used to fill with circles
 
-### Why the sparks stay sharp
+| Earlier reconstruction at frame 10 | Current reconstruction at frame 10 |
+| --- | --- |
+| ![Separate islands of light with hard borders on the floor](media/pendant-sparse-before.png) | ![A continuous floor estimate beneath the gems](media/pendant-sparse-after.png) |
 
-The filament is an upright emissive cylinder. Three samples cover the visible
-side and one covers the facing end. Their weights follow projected area.
-The same four origins serve all 13 spectral bands. The slit sends a fan of
-directions through the prism. Incidence changes along its height, so even one
-color traces a curve across the wall. A larger emitter softens that curve
-and broadens the sparks. The scene uses 0.016-unit photon cells, fifteen
-times finer per axis than the diffuse cache. A second hash location catches
-colliding deposits. Fixed-point precision increases for smaller cells.
+Both captures isolate the indirect term and used 1,728 batches. The earlier
+run measured 133 floor locations. The revised run reached 283. GPU scheduling
+affects the exact counts. Some gaps remain in the first few frames.
 
-In Stable mode the projector uses repeatable source samples. A bounded scene
-can keep a [sheet of landing points](../shaders/caustics.comp) per origin
-and wavelength. Each ray records a conservative 8×8 mask of the XY cells
-its external segments traverse, including empty space. Ray compares old and
-new mesh transforms and marks both sets of bounds. A disjoint path keeps
-its previous landing point, transmission and receiver normal. An overlapping
-path gets traced again. Ignoring depth introduces extra retracing. It keeps
-the mask small and protects newly blocked paths as well as newly exposed ones.
+A Gaussian can produce a hard border. Suppose a single nearby observation
+has color `L` and weight `w`. Normalizing the sum gives `wL / w = L` at
+every nonzero weight. At the edge of the search radius the contribution
+suddenly vanishes.
 
-The pendant's default grid uses 52 sheets of 97×385 vertices, about 89 MiB.
-Retained storage is capped at 96 MiB. Larger configurations, unbounded scenes
-and jittered passes can use a single scratch sheet. A changed frame still
-rebuilds the receiver hash by depositing the sheets, including reused rays.
-An unchanged stable frame can skip the whole pass. The mask saves intersection
-work. It does not yet provide incremental subtraction of old deposits.
+[Surface reconstruction](../shaders/includes/field/surfaces.glsl) now uses
+the total weight as evidence of coverage. With little support it fades
+between ambient light and a broad estimate. A narrower estimate gains
+weight as neighboring observations accumulate their first six batches.
+Both footprints taper at the search boundary. This works when the camera
+reveals a new surface midway through a run.
+
+The other problem was scheduling. A ray through a gem could request a
+location before a direct view of the floor did. The first request claimed
+that location for the frame, leaving visible work in the lowest priority
+queue. Each slot now gets a turn reserved for direct views every other
+frame. The shader permutes 16 × 16 display tiles to spread early requests
+across the view. The pixel positions stay fixed.
+
+## How the next batch is chosen
+
+1. **Locate the receiver.** The general renderer hashes a surface ID and
+   a 0.24-unit cell into 65,536 slots. A box also keys by face. It checks the actual cell,
+   surface, normal and distance to the tangent plane on lookup. A gather
+   considers up to 25 cells on a box face or axis-aligned plane and up to 27 elsewhere.
+   An occupied slot can be reclaimed by a primary view after four absent
+   frames or a full display sweep, whichever takes longer. Hash collisions can still leave gaps.
+2. **Request work.** One frame stamp coalesces requests for the same
+   slot. The [GPU queue](../shaders/includes/field/cache.glsl) serves visible
+   holes, urgent refinements, slower refinements and secondary paths in that
+   order. Projected size, estimated error and displacement between camera
+   poses determine how often an unfinished visible patch gets another turn.
+   A camera translation generally moves nearby surfaces farther in pixels.
+3. **Measure on the next frame.** An indirect dispatch consumes up to 192
+   requests. A general batch traces 32 stratified cosine-weighted directions
+   for one diffuse bounce. Analytic surfaces and the floor contribute.
+   A miss contributes ambient light. Movable meshes receive the result but
+   stay out of this bounce query. The projector has its own transport pass.
+4. **Decide when to stop.** With `N` samples, Ray estimates error as
+   `sqrt(max(0, E[|L|²] − |E[L]|²) / (N − 1))`. After six batches it can
+   settle below `0.002 + 0.025 × |mean|`. The hard limit is 32 batches.
+   A rare bright path can escape this estimate.
+
+The GPU sizes the diffuse dispatch. The CPU reads the diffuse and reflection
+job counts when Qt reuses a completed frame slot. Eligible requests can be staggered over
+one, two or four frames. Five empty sweeps allow a full cycle and a chance
+to reclaim a slot. Once photon work finishes, a stationary view can idle.
+Playback, simulation, motion and pending screenshots can still request frames.
+
+## Rough metal collectors
+
+| One fixed GGX direction per pixel | Directional Gaussian collectors |
+| --- | --- |
+| ![Speckles cover the emerald cut, sphere and cylinder](media/rough-metal-before.png) | ![The same four metals with softer reflections and sharp facet edges](media/rough-metal.png) |
+
+The [fixed comparison](examples/rough-metal.scene) uses the gumball case
+and four metal objects. The old pixel seed repeated one direction even as
+the diffuse field converged. A metal surface now collects reflected light
+in world space. The camera still intersects the geometry for visibility.
+On a cache hit it displays a Gaussian blend of the collected estimates
+and skips the corresponding reflection path.
+
+1. A visible rough metal hit requests a [surface patch](../shaders/includes/field/gloss.glsl).
+   Ray indexes the dominant plane of the surface at a spacing of roughly
+   1.5 to 3 pixels in world units. Nearby facets can share a cell and
+   occupy different slots. There are 131,072 slots.
+2. On the next frame up to 2,048 patches each trace 16 GGX directions.
+   The [update pass](../shaders/ray.comp) averages incident RGB over eight
+   batches. Material tint is applied when the camera reads the result.
+3. Reconstruction tests object identity, distance to the surface plane,
+   normal and incident direction. Position and angle control the Gaussian
+   weights. A camera move can reuse compatible patches and request new
+   ones for newly exposed surfaces. A first reveal uses a sharp reflection
+   until there is a compatible estimate.
+
+### Which reflections can survive a scene change?
+
+| Before moving the red sphere | After moving it in the same session |
+| --- | --- |
+| ![A red sphere and its reflection on the left half of the metal](media/reflection-left.png) | ![The sphere and its reflection have moved to the right](media/reflection-right.png) |
+
+In the [moving light example](examples/reflection-change.scene), the
+reflection on the left has to disappear. The one on the right presents a
+different problem. Those rays used to miss the red sphere entirely.
+Remembering only the objects each ray hit would leave the right side dark.
+
+Each directional collector keeps a 512-bit mask of the space its rays
+[traveled through](../shaders/includes/field/path.glsl). The GPU combines
+the cells from every batch, including later bounces, shadow rays and misses.
+The 8 × 8 × 8 grid stays fixed in world space. Its outer cells extend
+beyond the scene bounds. The grid controls reuse and has no bearing on
+the resolution of the reflected image.
+
+When a mesh moves, appears or disappears, Ray marks cells covered by its
+old and new bounds. It also checks the previous and current regions where
+photons landed. A moving lens can shift a caustic on a wall without ever
+crossing the reflected view of that wall.
+
+* A stationary collector whose paths miss those regions keeps its mean
+  and sample count. It can continue refining while the scene moves.
+* An overlap puts the collector in line for a fresh estimate when visible.
+  Sharing a cell is enough to trigger an update, so nearby, unrelated paths
+  can still refresh. This test covers the paths actually sampled.
+* Collectors on the moving object itself lose their surface anchors and
+  must start again.
+
+### Which reflections update first?
+
+Move sideways past two identical spheres. The nearby sphere changes
+direction faster. For each collector, Ray measures how much the direction
+from the eye to its surface point changed. It compares that change with
+the angular width of the metal's reflection. A small eye movement matters
+more to a narrow highlight than to a broad one. With a pinhole camera,
+Ray also measures the drift since the collector was created, so a series
+of small movements can eventually trigger a new direction. Turning in
+place reveals new surfaces while leaving that direction unchanged for
+points already in view.
+
+For a stationary collector due for refresh, Ray temporarily
+keeps its previous estimate and queues a fresh measurement. The new
+batch replaces the old lighting. A delayed estimate fades out over
+six scene changes. Ray estimates apparent size from the diagonal of
+the receiver's bounds divided by its distance to the eye.
+
+| Queue | Examples | How often a stale, compatible patch can request work |
+| --- | --- | --- |
+| Urgent | New reveal, direction change of at least half a lobe, large nearby receiver | Every frame |
+| Regular | Moderate angular change or apparent size | Every second frame |
+| Deferred | Small distant receiver with little angular change | Every fourth frame |
+
+The cadence applies to refreshes after scene changes. New coverage and
+ordinary refinement can request work each frame. Of the 2,048 slots,
+256 are reserved for regular work and 128 for deferred work. Unused
+capacity goes to the highest priority with requests remaining. Ray
+rotates tile order so the same region cannot monopolize a busy queue.
+
+The [three-sphere example](examples/reflection-priority.scene) places
+equal-size metal spheres at depths of 4, 10 and 36 units. A spinning
+orange stone changes the scene while the receivers remain fixed.
+Patches outside the affected regions can finish all eight batches
+while the stone is still spinning.
+
+Reflection requests alone keep an idle view refining for at most 96
+frames after motion. Very close views can exhaust that budget. A moving
+reflector can look polished until it holds still for a batch. Primary
+metals below 0.015 roughness and mirror paths behind glass use the
+central reflection. Ray also estimates the radius of the reflected core as
+`2 × roughness² × image height / vertical film scale` in pixels. Up to one
+pixel it preserves the center ray. Between one and two it fades in the
+collector estimate. Neighbors must agree on reflected direction. The
+[polished cube](gallery.md#what-stays-sharp-in-a-reflection) tests whether a handle
+and a checker edge survive when the view settles.
+
+![Gumballs after the drop, viewed from above](media/gumballs-collectors.png)
+
+This [gumball scene](../scenes/physics/gumballs.scene) uses a higher
+camera to expose the reflections of the colored walls. The test above
+holds the objects fixed so that changes in landing poses cannot affect
+the comparison.
+
+[QuasiRay](https://github.com/jordan-gibbs/QuasiRay/blob/94582fd62344d703ed4ee0f9f5121d5d60608202/docs/rendering.md)
+generates surface samples from the mesh and uses rasterization for
+visibility. Its [photon pass](https://github.com/jordan-gibbs/QuasiRay/blob/94582fd62344d703ed4ee0f9f5121d5d60608202/src/experiments/shaders/causticSplats.wgsl)
+also deposits flux on those samples. Ray creates collectors on demand
+and keeps focused photon energy in a separate finer receiver grid.
+
+## Focus and depth of field
+
+| Focus at 5 units | Focus at 10 units |
+| --- | --- |
+| ![The center panel is sharp and the wall is blurred](media/focus-panel.png) | ![The wall is sharp and the nearer checkerboard is blurred](media/focus-wall.png) |
+
+Open [focus.scene](examples/focus.scene) and change **Focus distance**
+under **Ctrl+D → Camera focus**. The two checkerboards have the same
+material. The middle panel faces the camera at a depth of 5 units. The
+wall behind it is twice as far away. Both views use a 0.17-unit aperture.
+
+With the aperture open, the [lens shader](../shaders/includes/field/lens.glsl)
+measures the signed circle of confusion in pixels. For aperture radius
+`R`, image height `H`, vertical film scale `S`, focus distance `F` and
+axial depth `z`, the radius is `R × H / S × (1/F − 1/z)`. The sign
+distinguishes foreground from background.
+
+1. A central camera ray identifies the visible surface. For diffuse and
+   broad metal reflections, Ray reconstructs the field and stores linear
+   color, surface identity and blur radius for this frame. A focus pull
+   leaves the world-space measurements intact.
+2. A foreground silhouette can reach pixels where the central ray missed
+   it. Ray expands a mask around depth and surface boundaries by the
+   foreground blur radius.
+3. Away from those boundaries Ray gathers a Gaussian footprint on the
+   same surface. Radii under half a pixel keep the center value. Gathering
+   happens before tone mapping. Out-of-frame taps drop out of the average.
+4. The GPU queues pixels that need physical lens rays, including the
+   masked edges, glass, emitters and narrow metal reflections. Adjacent
+   GPU lanes sample different parts of one pupil and combine their
+   contributions before a single lane writes the pixel.
+
+Defocus lowers the priority of diffuse refinement. Rough metal collectors
+pause after four batches above a two-pixel radius and two batches above
+five pixels. Bringing the surface back into focus allows refinement to
+resume up to eight batches.
+
+The Gaussian approximates a circular aperture. Thin geometry missed by
+every central ray can lose coverage, and a few physical samples can leave
+grain around silhouettes. An edge radius above 32 pixels sends all
+lens-eligible pixels through physical sampling. A pinhole skips the
+projection passes entirely.
+
+## Dense mesh display
+
+In a scene without physics or animation tracks, a mesh of at least 65,536 triangles
+triggers a smaller camera workload. A pose change immediately replaces
+the view with pinhole rays. Large windows can share a ray across a small
+block of pixels during motion. Lighting requests continue during that pass.
+
+At rest the renderer divides the requested pixels and lens samples into
+batches targeting about 600,000 camera rays. It chooses an odd number of
+slices, up to 31, so a pixel can visit every phase of the four-frame
+lighting schedule. Each slice replaces a scattered subset of pixels with
+physical pupil samples. These partial frames lack a complete neighborhood
+for a Gaussian gather. For example, the 800 × 600 eight-sample
+[amber dragon](examples/amber-dragon.scene) takes seven slices per sweep.
+The output image holds the other pixels until their turn. There is no
+blending across camera poses. A requested command-line capture computes
+the full image on its final frame and can use the Gaussian gather.
+
+## Where the sparks come from
+
+![Colored spheres focusing sunlight across a checker pattern](media/glass-spheres.png)
+
+In [glass-sphere.scene](../scenes/optics/glass-sphere.scene), move the sun
+or change `height`. Watch the floor inside the shadows. The incident grid
+has 512 × 512 cells and the receiving cells are 0.02 scene units across.
+Up to 128 passes offset the grid and sample the solar disk. Each pass shares
+one direction across the sheet so adjacent rays describe a footprint.
+The display divides accumulated flux by the number of passes.
+
+[Photon transport](../shaders/caustics.comp) spreads a coherent footprint
+over the receiver. At a discontinuity the valid corners deposit separately.
+A four-million-entry spatial hash stores fixed-point RGB flux. A second
+bucket helps with collisions. Subdivision, precision and peak concentration
+are bounded. A tiny receiver cell cannot recover a light path that was
+never sampled.
+
+### A moving projector scene
+
+![Faceted stones and projected colors inside the Gem Drop case](media/gem-drop.png)
+
+[Gem Drop](../scenes/physics/gem-drop.scene) uses a small spherical source.
+The [pendant](../scenes/lib/pendant.inc) uses an upright cylindrical filament.
+Three origins sample its side and one samples an end. Projected area
+determines their weights. The slit sends a fan through the prism. Incidence
+varies along the fan, so a single wavelength can already draw a curve.
+
+The pendant uses 13 spectral bands and four source origins. Its 52 sheets
+of 97 × 385 vertices occupy about 89 MiB. The receiving cells are 0.016
+units across, fifteen times finer per axis than the diffuse cells.
+Ray batches all 52 layers into one trace dispatch and one deposit dispatch
+per update. Both pendant scenes start with a pinhole. Opening the aperture
+enables four pupil samples by default.
+For a primary glass hit with a named projector source, Ray weights each
+lens sample by `1 / (1 + 4 × max(R, G, B))` before averaging in linear
+light. This limits the influence of a single intense caustic seen through
+the [dragon](dragon.md#a-dragon-on-the-chain). A small real highlight
+seen by only one sample can also dim.
+
+For a bounded projector that fits the 96 MiB retention limit, each ray
+records which cells of an 8 × 8 XY grid its external segments crossed.
+The mask includes empty space. Ray compares both old and new mesh bounds
+with those masks. A disjoint path retains its landing point, transmission
+and receiver normal. Overlap causes retracing. Ignoring depth can cause
+extra work. A changed frame still rebuilds the receiver hash from the
+sheets. An unchanged projector can skip the pass. Larger or unbounded
+configurations use scratch storage.
+
+### A glint and a colored edge
+
+[![The white panel reflected in a step-cut diamond](media/pendant-field.png)](media/pendant-field.png)
+
+The white streak on the crown is an image of the emissive panel. For
+the diamond’s IOR of 2.417, the normal-incidence Fresnel factor is about
+0.17. Choosing a single path at a cutoff of 0.5 used to discard the
+reflection. Ray now saves one reflected ray at the primary glass entry,
+weights transmission by `1 − F` and adds the untinted reflection with
+weight `F`. If transmission uses all eight iterations, the reflection
+still gets one intersection. Deeper interfaces use bounded paths.
+
+For pinhole physics scenes Ray can also estimate dispersion **inside**
+a glass mesh. It follows a second, lower-index direction through the
+normals that the central ray already hit. This adds arithmetic without
+an extra set of intersection queries. The exit direction difference
+sets an approximate displacement in image space.
+
+The [lens buffer](../shaders/includes/field/lens.glsl) holds transmitted
+light, the separate front reflection, a mesh instance ID and a signed
+offset. A second dispatch takes five samples along that offset. Opposing
+Gaussian weights shift red and blue by up to three pixels. Green stays
+at the center. The filter rejects other instances and adds the reflection
+afterward, preserving white catchlights. It uses only the current frame.
+
+The physical red and blue paths can encounter entirely different facets.
+This estimate cannot discover those paths or reveal hidden objects.
+Set **dispersion** to zero to disable it. An open pupil uses the buffer
+for focus instead. The spectrum falling on a wall comes from the separate
+photon calculation below.
+
+### How the prism splits white light
+
+| Separate deposits | Interpolated deposits | Zero dispersion |
+| --- | --- | --- |
+| ![Color steps on the plaster and stripes on the velvet](media/pendant-dragon.png) | ![Smooth spectrum on the plaster and a continuous streak on the velvet](media/pendant-spectrum.png) | ![The prism bends a single white beam](media/pendant-spectrum-white.png) |
+
+The projector shapes a white beam. The prism determines where it goes.
+Ray applies Snell's law using a refractive index that varies linearly
+from `ior − dispersion` at red to `ior + dispersion` at blue. The 13
+positions use approximate RGB responses. This models dispersion with
+geometric optics. The model omits measured glass spectra, wave phase,
+interference and diffraction.
+
+For dense retained sheets, Ray pairs the same launch ray in neighboring
+bands. The refractors, internal reflection counts and receiver must agree.
+Nearby hits with compatible normals on the same local plane form a segment.
+Ray interpolates position and transmitted RGB along it, assigning half of
+each endpoint's flux to that interval. Unmatched halves stay at their own
+hits. This fills the gaps without tracing more wavelengths. A path change
+between two sampled bands can still go undetected.
+
+The stripes on the velvet have a separate cause. At grazing incidence
+successive rows of the slit land far apart, even with dispersion disabled.
+Where the rows on both sides agree on the slope, Ray spreads each deposit
+across that footprint. Both operations happen in world space before the
+camera samples the light. Coarse and scratch grids use the original
+spatial sheet reconstruction.
 
 ## The projection room
 
-![Rough metal and glass projected from the Cornell field](media/light-field.png)
+![Rough metal and glass in the open-front Cornell room](media/light-field.png)
 
-The [room shader](../shaders/room.comp) goes further. It inverse-projects
-five planar charts, evaluates analytic sphere silhouettes and samples the
-cached room along reflected and refracted directions. Four fixed image
-samples cover each pixel. There is no stochastic eye pass or temporal image
-history in this view.
+[Room selection](../src/apps/ray/light_field.h) checks geometry, materials,
+lighting and camera constraints. The [room shader](../shaders/room.comp)
+projects five planar charts and two analytic spheres at four fixed image
+samples per pixel. The cutaway relies on these exact surfaces. Editing
+outside that contract takes the scene through general visibility.
 
-| Per wall | Resolution | Work |
+| Per wall | Resolution | Measurement |
 | --- | --- | --- |
-| Direct light | 256 × 256 | Integrate visibility to 128 panel locations |
-| Indirect light | 32 × 32 | 256 cosine samples per batch |
-| Caustic flux | 512 × 512 | Separate metal reflection, glass reflection and transmission |
+| Direct light | 256 × 256 | Visibility to 128 panel positions |
+| Diffuse bounce | 32 × 32 | 256 directions per batch |
+| Photon flux | 512 × 512 | Separate metal reflection, glass reflection and transmission |
 
-An additional 64 workgroups sweep the indirect charts each frame, skipping
-settled patches. All 5,120 locations receive a first batch within 80 rendered
-frames, even behind the camera. Photon passes stop at 1,024 per sphere.
-Allocation is dense here. Sampling work is sparse.
+An additional 64 groups sweep the room each frame. All 5,120 diffuse
+locations receive a first batch within 80 frames, including those behind
+the camera. The charts are densely allocated. Settled locations skip
+further integration. Photon work stops at 1,024 passes per sphere.
 
-**R** toggles between roughness 0.48 and polished metal. The rough reflection
-integrates GGX and Smith masking over 336 cached lighting samples. The
-metal's photon pass stays specular in both views. **M** moves the glass
-sphere between two poses. Direct samples whose panel beams overlap either
-footprint are recomputed. Metal flux survives. Glass flux and the indirect
-estimates restart. **V** isolates caustics, **G** toggles coverage, **C**
-clears measurements and **Home** restores the camera.
+- **R** compares roughness 0.48 with polished metal. The rough reflection
+  integrates 336 cached lighting samples. The metal photon pass stays specular.
+- **M** moves the glass. Direct visibility refreshes where the panel beams
+  overlap the old or new footprint. Metal flux survives. Glass flux and
+  indirect estimates restart.
+- **V** isolates caustics, **G** toggles coverage, **C** clears measurements
+  and **Home** restores the camera.
 
-[Room selection](../src/apps/ray/light_field.h) checks the geometry and
-lighting contract when loading a scene. The open-front cutaway assumes five
-specific planes, a downward panel and two spheres. It omits mutual sphere
-reflections and cross-occlusion in photon transport. Other layouts use the
-general renderer. Extending direct projection to arbitrary moving meshes
-remains open work.
+The room omits mutual sphere reflections and cross-occlusion in photon
+transport. The [general renderer](../shaders/ray.comp) handles arbitrary
+layouts, meshes and moving bodies.
+
+## When more frames cannot help
+
+The [dragon comparison](dragon.md) separates speckled camera paths from the
+light they cast on the floor. A stationary pinhole can keep showing the same
+speckles after the diffuse queue empties. Increasing the photon grid in
+that situation targets the wrong measurement.
+
+| Change | What happens |
+| --- | --- |
+| Camera or live lens change | Reuse valid diffuse and photon data, request new coverage |
+| Mesh movement | Keep static diffuse measurements and unaffected reflection paths, reject moved reflectors, prioritize overlapping paths, and update live visibility and affected photon work |
+| Animated analytic geometry, material or light | Clear diffuse estimates and invalidate affected lighting state conservatively |
+| Preview edits or reload a scene | Create a new viewer and fresh field |
 
 ## Verification
 
-```sh
-ctest --test-dir build --output-on-failure
-python3 tests/light_field.py
-```
+Run `python3 tests/light_field.py` from the repository root on a Vulkan
+display. The [test](../tests/light_field.py) checks reflection convergence,
+angular priorities, convergence during motion, both positions of the
+moving light, the diffuse queue budget, room
+coverage, early floor coverage, projector reuse on both swings and the
+progress of the stationary glass scene. `RAY_VERIFY_SHEETS=1` retraces
+proposed reuse for comparison. `RAY_FIELD_DUMP` names a binary snapshot
+written alongside a screenshot. `RAY_FIELD_BOUNCE=1` selects the indirect
+view at startup. Normal playback skips the reference traces and full dump.
 
-The optional GPU check requires a Vulkan display. It orbits the room, checks
-the work limits and coverage, then runs the slow swing and tour. With
-`RAY_VERIFY_SHEETS=1` it retraces every proposed reuse and checks the landing
-point, path key, transmission and normal against the retained vertex.
-The counters report the last measured projector pass. `RAY_FIELD_DUMP` names
-a binary snapshot taken alongside a screenshot. Normal playback needs
-neither readback nor reference tracing.
+With Pillow installed, run `python3 tests/images.py` to compare contrast on
+both checkerboards against a pinhole view and check the red silhouette
+for partial coverage with five and eight pupil samples. It also checks
+settled reflections, color transfer when the walls swap, neutral illumination
+and continuous coverage at the tall block’s edge. A final test isolates
+camera dispersion and checks the white reflection on a fixed diamond.

@@ -1,0 +1,20 @@
+; One diffuse bounce. Press F9 to isolate it, then swap the wall colors.
+(physics off)
+(render (caustics off) (focal-length 36))
+(camera (at 0 2.5 10.2) (target 0 2.5 0))
+(background 0.012 0.012 0.012)
+(choice walls color neutral reversed)
+
+; Neutral uses the mean red and green reflectance in all three channels.
+(let tint (if-eq $walls neutral 0 (if-eq $walls reversed -1 1)))
+(let r (+ 0.43 (* 0.38 $tint)))
+(let g (- 0.43 (* 0.38 $tint)))
+(material white (type diffuse) (rgb 0.78 0.78 0.78))
+(material red (type diffuse) (rgb $r $g (if-eq $walls neutral 0.43 0.045)))
+(material green (type diffuse) (rgb $g $r (if-eq $walls neutral 0.43 0.045)))
+
+(include "../lib/cornell.inc")
+
+; Both blocks have the same finish as the floor and back wall.
+(shape (box (at -1.03 0.79 0.8) (half 0.74 0.79 0.74) (rotate 0 -19 0)) white)
+(shape (box (at 0.91 1.57 -0.72) (half 0.74 1.57 0.74) (rotate 0 21 0)) white)

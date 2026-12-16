@@ -4,6 +4,7 @@
 // Supports loading from OBJ files
 
 #include "../types.h"
+#include <algorithm>
 #include <vector>
 #include <string>
 #include <fstream>
@@ -107,6 +108,65 @@ public:
         for (auto& v : vertices) {
             v.normal = v.normal.normalized();
         }
+    }
+
+    struct Smoothing {
+        unsigned passes = 32;
+        float limit = .01f;
+    };
+
+    // Relax positions toward their one-ring average. Pin open edges and
+    // split seams, and bound total travel from the original mesh. Scale is
+    // relative to the diameter of the sphere about the bounds center.
+    void smooth(Smoothing options) {
+        if (!options.passes || !options.limit || triangles.empty()) return;
+        Vec3 lo, hi;
+        computeBounds(lo, hi);
+        const Vec3 center = (lo + hi) * .5f;
+        std::vector<std::vector<uint32_t>> neighbors(vertices.size());
+        for (const auto& t : triangles) {
+            neighbors[t.v0].insert(neighbors[t.v0].end(), {t.v1, t.v2});
+            neighbors[t.v1].insert(neighbors[t.v1].end(), {t.v2, t.v0});
+            neighbors[t.v2].insert(neighbors[t.v2].end(), {t.v0, t.v1});
+        }
+        float radius = 0;
+        std::vector<Vec3> positions, next(vertices.size());
+        positions.reserve(vertices.size());
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            const auto& p = vertices[i].position;
+            positions.push_back(p);
+            radius = std::max(radius, (p - center).length());
+            auto& ring = neighbors[i];
+            std::sort(ring.begin(), ring.end());
+            // Every edge of a closed, manifold fan occurs exactly twice.
+            size_t n = 0;
+            for (size_t j = 0; j < ring.size(); j += 2) {
+                if (ring[j] != ring[j+1] || (j && ring[j] == ring[j-1])) {
+                    n = 0;
+                    break;
+                }
+                ring[n++] = ring[j];
+            }
+            ring.resize(n);
+        }
+        const float limit = 2 * radius * options.limit;
+        if (limit <= 0) return;
+        for (unsigned pass = 0; pass < options.passes; ++pass) {
+            for (size_t i = 0; i < positions.size(); ++i) {
+                next[i] = positions[i];
+                if (neighbors[i].empty()) continue;
+                Vec3 sum;
+                for (auto j : neighbors[i]) sum = sum + positions[j];
+                next[i] = positions[i] * .5f + sum * (.5f / neighbors[i].size());
+            }
+            positions.swap(next);
+        }
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            auto& original = vertices[i].position;
+            const Vec3 delta = positions[i] - original;
+            original = original + delta * (limit / std::sqrt(limit * limit + dot(delta, delta)));
+        }
+        computeNormals();
     }
 
     // Convert to GPU format

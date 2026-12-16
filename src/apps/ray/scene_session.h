@@ -34,7 +34,6 @@ class SceneSession : public QMainWindow {
     ~SceneSession() override;
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
-    std::optional<parametric::RenderMode> modeOverride;
     QString path;
     QString untitledSource;
     bool open(QString file);
@@ -65,7 +64,6 @@ class SceneSession : public QMainWindow {
     QTreeWidget* project = nullptr;
     QString projectRoot;
     QLineEdit* commandLine = nullptr;
-    void checkMode(parametric::RenderMode);
     void closeEvent(QCloseEvent*) override;
     bool confirmDiscard();
     void updateTitle();
@@ -90,7 +88,6 @@ class SceneSession : public QMainWindow {
     QLabel* frameInfo = nullptr;
     QLabel* position = nullptr;
     QLabel* diagnostics = nullptr;
-    QMenu* renderMenu = nullptr;
     QDockWidget* inspectorDock = nullptr;
     QString renderedSource;
     bool eventFilter(QObject*, QEvent*) override;
