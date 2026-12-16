@@ -20,12 +20,18 @@ The shader target is Vulkan 1.2.
 ```sh
 cmake -S . -B build
 cmake --build build --parallel
-./build/ray --scene scenes/physics/pendant.scene
+./build/ray --scene scenes/physics/pendant.scene --inspect
 ```
+
+[![Ray’s editor with the pendant scene open, Explorer on the left and Developer controls on the right](docs/media/workspace-pendant.png)](docs/media/workspace-pendant.png)
+
+In **Explorer → Scene**, double-click `../lib/pendant.inc` to see how the
+diamond, prism and chain are built. The short `pendant.scene` tab sets the
+launch and twist. [Explore the workspace](docs/scene-controls.md#preview-the-root-scene).
 
 Drag the diamond, then let it go. Drag empty space to orbit and scroll to zoom.
 Press **F8** to inspect diffuse coverage and **F9** to isolate indirect lighting.
-Open **Ctrl+D** for the scene’s controls.
+Press **Ctrl+D** to hide or show **Developer controls**.
 
 Running `./build/ray` opens the gumball dispenser in the editor. **Space**
 drops a batch. **Ctrl+P** finds a scene. **Ctrl+B** previews changes from the

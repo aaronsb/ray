@@ -5,7 +5,7 @@ Run these commands from the repository root.
 
 ```sh
 ./build/ray --collection scenes --inspect
-./build/ray --view --scene scenes/physics/pendant.scene
+./build/ray --scene scenes/physics/pendant.scene --inspect
 ./build/ray --scene scenes/optics/glass-sphere.scene --frames 128 --screenshot ring.png
 ```
 
@@ -36,6 +36,16 @@ Qt selects the platform at launch. A test process can set
 `QT_QPA_PLATFORM=xcb` independently of the build.
 
 ## Preview the root scene
+
+[![Gumballs open in Ray with the include tree expanded on the left and the dispenser controls on the right](media/workspace-gumballs.png)](media/workspace-gumballs.png)
+
+Run `./build/ray --inspect` to open [Gumballs](../scenes/physics/gumballs.scene).
+The root file is only six lines long. To find the code behind **Drop batch**,
+double-click `../lib/dispenser.inc` under **Explorer → Scene**. Near the
+bottom, the button and **Space** both call `batch`. Try changing the
+chute’s `(count 8)` to `(count 3)` and press **Ctrl+B**. The preview
+starts with three drops. **Ctrl+R** lets you discard the experiment and
+reload the saved scene.
 
 Press **Ctrl+Enter** to focus the command line below the menu bar.
 A drawer filters menu actions and scene controls as you type. Use Up and
@@ -84,7 +94,7 @@ loads a new preview. The standalone viewer retains directory browsing.
 | Ctrl+R | Reload from disk, including dependencies |
 | Ctrl+PgUp / Ctrl+PgDown | Previous / next scene |
 | Ctrl+D | Show or hide Developer controls |
-| Ctrl+Shift+P | Save a timestamped screenshot |
+| Ctrl+Shift+P | Save a timestamped screenshot of the rendered view |
 
 The workspace stays open when changing scenes. A successful preview
 replaces the viewer and resets the camera, simulation and lighting
@@ -92,6 +102,9 @@ cache. Diagnostics appear in the editor. Saving writes the source to disk
 without restarting the simulation. Includes resolve relative to the current
 file, or the working directory for an untitled scene. The editor prompts
 before closing, reloading or changing files with unsaved edits.
+
+To share the entire workspace, use your desktop’s window capture tool.
+Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 
 ## Camera and inspection
 
@@ -110,6 +123,13 @@ also toggles coverage and **C** clears the field. The
 **V** and **Home**. Physics scenes can assign their own keys.
 
 ## Developer controls
+
+[![The pendant with the live lens sliders, physics target and scene parameters in Developer controls](media/workspace-pendant.png)](media/workspace-pendant.png)
+
+Open [Pendant](../scenes/physics/pendant.scene) and press **Ctrl+D** if the
+dock is hidden. Try moving **Focal length (mm)** to frame the diamond
+while it swings. **Reset lens** restores the original framing without
+restarting the swing.
 
 `var` creates a bounded number. `choice` selects a number or symbol.
 **Apply and restart scene** rebuilds the scene with the panel values.
@@ -130,6 +150,17 @@ variables directly to the three render properties to expose these controls.
 The [scene format](scene-format.md#camera-and-lens) explains focus distance,
 aperture and selective lens sampling. The track controls pause or restart
 authored animation. Physics controls operate on the simulated bodies.
+
+### Follow a control back to the source
+
+[![Caustics Showcase with glass materials and sun variables in the editor, and azimuth and elevation in the dock](media/workspace-caustics.png)](media/workspace-caustics.png)
+
+In [Caustics Showcase](../scenes/optics/caustics-showcase.scene), find
+`(var azimuth 35 0 360)` in **Scene source**. That line gives the
+**azimuth** field its starting value and range. The next two lines
+define **elevation** and pass both values to the sun. Change **azimuth**
+to 125 and select **Apply and restart scene** to rotate the sunlight a
+quarter turn. Watch where the shadows and bright spots land on the floor.
 
 ## Driving a session from a parent process
 

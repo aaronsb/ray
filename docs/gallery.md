@@ -8,6 +8,9 @@ the repository root and use **Ctrl+P** to switch scenes.
 ./build/ray --scene scenes/showcase/radiosity.scene --inspect
 ```
 
+See the [editor with Developer controls open](scene-controls.md#preview-the-root-scene)
+to find the settings used in these examples.
+
 ## Where the color comes from
 
 | Red on the left | Green on the left |
