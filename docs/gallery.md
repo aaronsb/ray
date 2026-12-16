@@ -53,8 +53,8 @@ estimates [color separation](light-field.md#a-glint-and-a-colored-edge)
 from the transmitted image. The first reflection stays separate.
 
 ```sh
-./build/ray --scene docs/examples/fringing.scene --dispersion 0 --frames 72 --screenshot clear.png
-./build/ray --scene docs/examples/fringing.scene --dispersion 0.05 --frames 72 --screenshot fringe.png
+QT_SCALE_FACTOR=1.5 ./build/ray --scene docs/examples/fringing.scene --dispersion 0 --frames 72 --screenshot clear.png
+QT_SCALE_FACTOR=1.5 ./build/ray --scene docs/examples/fringing.scene --dispersion 0.05 --frames 72 --screenshot fringe.png
 ```
 
 On a Radeon RX 7900 XTX at 1200 × 900, the renderer reported 61.0 and

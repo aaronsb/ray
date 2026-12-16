@@ -54,9 +54,11 @@ The camera framing and the interval between drops stay the same.
 
 [Dragon Drop](../scenes/physics/dragon-drop.scene) uses the same
 [case and projector](../scenes/lib/gem-case.inc) with a single amber dragon.
-Press **Space** to clear the case and release it again. The body’s
-`(scale 4.5)` multiplies both the displayed dimensions and the Bullet
-collision shape. The scale defaults to 1 and accepts 0.1 through 10.
+Press **Space** to clear the case and release it again. The **size**
+control defaults to 4.5 and ranges from 0.5 to 4.8. It feeds the body’s
+`(scale $size)`, which multiplies both the displayed dimensions and the
+Bullet collision shape. In the scene language, omitting `scale` gives
+a factor of 1, and explicit values can range from 0.1 through 10.
 Bodies of different sizes share one render mesh. The dragon collides
 using its convex hull, so gaps between its legs are solid to Bullet.
 
@@ -174,8 +176,17 @@ ignore impulses. All three triggers can also run ordinary action commands.
 [pendant.scene](../scenes/physics/pendant.scene) uses a diamond with IOR 2.417.
 Left-drag the diamond and let go to add energy. Pause first to position the
 diamond along its arc. Restart replays the seeded launch. The default view
-starts with a gentle sway. The [tour](../scenes/physics/pendant-tour.scene)
-keeps the wide swing. Both use the [same exhibit](../scenes/lib/pendant.inc).
+starts with a gentle sway. Both presets use the [same exhibit](../scenes/lib/pendant.inc).
+
+| Scene | Launch | Twist | Camera |
+| --- | ---: | ---: | --- |
+| [Pendant](../scenes/physics/pendant.scene) | 0.12 | 0.07 | Fixed close view |
+| [Pendant tour](../scenes/physics/pendant-tour.scene) | 2.85 | 1.1 | 18-second loop with a wider swing |
+
+The exhibit multiplies both controls by `1 / sqrt(meters-per-unit)`
+before passing them to the simulation. The [gallery loop](gallery.md#the-pendant-loop)
+uses a separate capture preset.
+
 In either scene press **Ctrl+D**, choose **dragon** under **cut**, then
 select **Apply and restart scene**. The dragon hangs upright from its back
 at twice the standard body size. It uses amber glass with IOR 1.46. The
@@ -186,8 +197,13 @@ Both swings start with a pinhole camera. Increase **aperture** to enable
 depth of field and physical pupil sampling on mesh silhouettes and glass.
 F8 shows field coverage and F9 isolates [indirect light](light-field.md).
 
+This abbreviated scene shows the gentle launch and the prism. The full
+exhibit adds the case, the softbox and the three colored gems.
+
 ```lisp
-(physics on (dispersion 0.05) (bands 13))
+(let meters-per-unit 0.3)
+(let rate (/ 1 (sqrt $meters-per-unit)))
+(physics on (meters-per-unit $meters-per-unit) (gravity 0 -9.81 0) (dispersion 0.05) (bands 13))
 (view close)
 (render (focal-length 37) (focus-distance 6.28) (aperture 0))
 (material filament (type emissive) (rgb 1 1 1) (emissive 250000))
@@ -201,7 +217,8 @@ F8 shows field coverage and F9 isolates [indirect light](light-field.md).
 (material link (type metal) (rgb 1 0.72 0.32))
 (body jewel (shape step-cut) (material diamond))
 (pendulum (body jewel) (anchor 0 2.35 0) (chain link)
-          (length 2.15) (speed 2.85) (heading 57) (twist 1.1) (variation 0.15) (damping 0.035))
+          (length 2.15) (speed (* 0.12 $rate)) (heading 57)
+          (twist (* 0.07 $rate)) (variation 0.15) (damping 0.035))
 ```
 
 A scene can declare one pendulum. The chain links form one rigid visual
@@ -225,7 +242,10 @@ and room lighting independently of the display lights.
 
 ## Projector and prism
 
-The projector sends white light through a triangular glass prism.
+In the pendant, **brightness** (96 by default) controls the white light
+sent through the prism. **Panel-power** (15 by default) controls the
+separate white softbox reflected in the diamond.
+
 `source` names the emissive material on a single sphere or upright cylinder.
 Both are visible in reflections. The sphere uses four projected disk samples.
 The cylinder uses three side samples and one cap sample. Its position is the

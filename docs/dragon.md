@@ -5,13 +5,15 @@ adjacent camera rays in different directions. The light it casts on the
 floor also folds and stretches across thousands of small triangles.
 The fastest way to tell those effects apart is to turn off the photon pass.
 
-The diagnostic pairs below preserve their original resolutions and sampling
-settings. The early showcase captures predate scene-wide smoothing.
-Set **dragon-smoothing** to zero to inspect the original scan.
+The early showcase images and pixel counts below predate both the shared
+[smoothing rule](../scenes/lib/dragon.inc) and the separate
+[front reflection](light-field.md#a-glint-and-a-colored-edge). Setting
+**dragon-smoothing** to zero restores the scan’s original geometry. The
+current shader still traces the front reflection even at pinhole.
 
 ## Hold the camera still and remove the caustics
 
-| [Original scan](../scenes/showcase/dragon.scene) | Same camera with `(render (caustics off))` |
+| Original scan with caustics | Same camera with `(render (caustics off))` |
 | --- | --- |
 | ![Light pools beneath two glass dragons](media/dragon.png) | ![The pools disappear while the dragons still look speckled](media/dragon-no-caustics.png) |
 
@@ -19,10 +21,11 @@ Both runs requested 128 frames. The bright pools disappear from the floor.
 The dark flecks on both dragons remain. The camera still traces glass,
 reflection, sunlight and shadows with the photon pass disabled.
 
-To repeat the comparison, open the scene and press **Ctrl+B**. Append
+To compare caustics in the current renderer, open
+[dragon.scene](../scenes/showcase/dragon.scene) and press **Ctrl+B**. Append
 `(render (caustics off))` and preview again. Use **Ctrl+R** to reload the
-saved version. The example below runs both versions from the repository
-root without changing the original file.
+saved version. The commands below run both versions from the repository
+root with the current default of 32 smoothing passes.
 
 ```sh
 ./build/ray --scene scenes/showcase/dragon.scene --frames 128 --screenshot dragon.png
@@ -64,7 +67,7 @@ repeated tinting. The sky itself also varies strongly with direction.
 
 ## Test the sampling hypothesis
 
-| Shipping pinhole, one ray per pixel | Diagnostic build, 4 × 4 subpixel grid |
+| Original pinhole test, one sample per pixel | Diagnostic build, 4 × 4 subpixel grid |
 | --- | --- |
 | ![Fine dark flecks through the dragons](media/dragon-1.png) | ![Fewer isolated dark flecks in a supersampled test](media/dragon-16.png) |
 
@@ -97,8 +100,9 @@ to follow. Fine variation remains across the surface.
 The [QuasiRay reference](https://github.com/jordan-gibbs/QuasiRay/blob/main/docs/gallery/06-glass-dragon.png)
 uses the Stanford Dragon Attenuation asset. Its [scene notes](https://github.com/jordan-gibbs/QuasiRay/blob/main/docs/scenes.md#glass-dragon--follow-the-checkered-cloth-through-the-glass)
 describe how longer paths deepen the amber. Ray’s [XYZ RGB Dragon](../scenes/assets/README.md)
-is a different scan. Ray’s mesh shader applies tint at each boundary as
-well as distance-dependent absorption on exit. The two images differ in
+is a different scan. Ray’s mesh shader tints transmitted light at each
+boundary and applies distance-dependent absorption on the way out.
+The front reflection stays untinted. The two images differ in
 geometry, framing, lighting and optical model. The controlled captures
 above change one part of Ray at a time.
 
@@ -110,10 +114,11 @@ above change one part of Ray at a time.
 
 [Dragon Drop](../scenes/physics/dragon-drop.scene) shares the red and
 green walls, close camera and spherical projector with [Gem Drop](../scenes/physics/gem-drop.scene).
-The larger casting starts lower and farther back to fit the case.
-The camera aperture is closed. Fine dark flecks remain on the glass,
-and the projector scatters colored points across the back wall.
-Press **Space** to repeat the drop.
+These pinhole captures predate the white softbox. Fine dark flecks remain
+on the glass, and the projector scatters colored points across the back wall.
+In the current scene, set **size** to 1 for the small casting or 4.5 for
+the large one. Both use the same release point. Press **Space** to repeat
+the drop.
 
 ```sh
 ./build/ray --view --scene scenes/physics/dragon-drop.scene

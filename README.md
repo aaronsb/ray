@@ -61,9 +61,10 @@ and try the [amber studio scene](docs/examples/amber-dragon.scene).
 
 The editor, standalone viewer and screenshot runs share one rendering policy.
 A screenshot opens a Vulkan window and saves the rendered view without editor
-chrome. It still needs a display. A frame count measures displayed frames.
-Different scenes can have very different amounts of lighting work left at
-frame 128.
+chrome. It still needs a display. In a static scene, moving the camera
+restarts the [capture count](docs/scene-controls.md#choose-how-to-launch).
+Different scenes can have very different amounts of lighting work left
+at frame 128.
 
 ## Check a change
 

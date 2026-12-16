@@ -113,8 +113,10 @@ across the view. The pixel positions stay fixed.
 3. **Measure on the next frame.** An indirect dispatch consumes up to 192
    requests. A general batch traces 32 stratified cosine-weighted directions
    for one diffuse bounce. Analytic surfaces and the floor contribute.
-   A miss contributes ambient light. Movable meshes receive the result but
-   stay out of this bounce query. The projector has its own transport pass.
+   A miss contributes ambient light. Meshes can receive the result. The
+   bounce ray itself only tests analytic solids and the floor. Meshes can
+   still cast shadows in the direct lighting evaluated at that hit.
+   The projector has its own transport pass.
 4. **Decide when to stop.** With `N` samples, Ray estimates error as
    `sqrt(max(0, E[|L|²] − |E[L]|²) / (N − 1))`. After six batches it can
    settle below `0.002 + 0.025 × |mean|`. The hard limit is 32 batches.
@@ -283,8 +285,9 @@ resume up to eight batches.
 The Gaussian approximates a circular aperture. Thin geometry missed by
 every central ray can lose coverage, and a few physical samples can leave
 grain around silhouettes. An edge radius above 32 pixels sends all
-lens-eligible pixels through physical sampling. A pinhole skips the
-projection passes entirely.
+lens-eligible pixels through physical sampling. A pinhole skips defocus
+and pupil tracing. With dispersive glass in a physics scene, Ray can
+reuse the same buffer for a [color gather](#a-glint-and-a-colored-edge).
 
 ## Dense mesh display
 
@@ -380,9 +383,11 @@ afterward, preserving white catchlights. It uses only the current frame.
 
 The physical red and blue paths can encounter entirely different facets.
 This estimate cannot discover those paths or reveal hidden objects.
-Set **dispersion** to zero to disable it. An open pupil uses the buffer
-for focus instead. The spectrum falling on a wall comes from the separate
-photon calculation below.
+An open pupil uses the buffer for focus. The **F8** and **F9** diagnostics
+also skip the fringe pass. Setting **dispersion** to zero disables both
+camera fringing and the spectral separation in the photon calculation.
+For a camera-only comparison, use the [fixed pendant](examples/fringing.scene)
+with caustics disabled. [Compare both images](gallery.md#a-closer-look-through-glass).
 
 ### How the prism splits white light
 

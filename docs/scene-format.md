@@ -137,7 +137,7 @@ camera model uses a 24 mm vertical film gate.
 | --- | --- | --- |
 | `focal-length` | 30 | Millimeters, range 5–500. Longer lenses narrow the view. |
 | `focus-distance` | 6 | Axial distance to the in-focus plane, range 0.001–1,000,000. |
-| `aperture` | 0 | Lens diameter in scene units, range 0–100. Zero selects the pinhole. |
+| `aperture` | 0 | Lens diameter in scene units, range 0–100. Zero selects the pinhole and allows [camera fringing](light-field.md#a-glint-and-a-colored-edge) in physics scenes. |
 | `lens-samples` | 4 | Integer from 2 through 8 for pixels requiring physical pupil samples. |
 | `lens-sampling` | `full` | `full` enables defocus throughout the view, `meshes` covers mesh bounds, `objects` also covers analytic object bounds. |
 

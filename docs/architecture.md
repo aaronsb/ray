@@ -93,8 +93,17 @@ number, world grid transform and changed mesh cells. General
 scenes also bind the acceleration structure at 16 and the
 [lens buffer](../shaders/includes/field/lens.glsl) at 17. Its 20-byte
 header starts with an indirect dispatch command. Each pixel has a 16-byte
-record. The work words hold one mask per 32 horizontal pixels followed
-by the pixel queue, so each row needs an extra record for every 32 pixels.
+record. With an open pupil the work words hold one mask per 32 horizontal
+pixels followed by the pixel queue. Each row therefore needs an extra
+record for every 32 pixels.
+
+For a pinhole view with dispersive glass meshes in a physics scene,
+the upper 16 bits of the display flags encode the IOR offset in units
+of 0.0001. Pass 7 reads the same records as transmitted RGB, front
+reflection RGB, a mesh instance ID and a two-component offset. The
+instance ID prevents a gather from pulling color across a silhouette.
+This pass and the pupil passes 4–6 are mutually exclusive.
+
 Ray reserves this space at viewport creation for live aperture changes.
 If it exceeds the device storage buffer range, Ray uses physical lens
 sampling directly and skips camera-side fringing. The photon pipeline

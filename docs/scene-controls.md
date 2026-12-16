@@ -15,16 +15,17 @@ Run these commands from the repository root.
 | --- | --- |
 | `-s`, `--scene file` | Open one root scene. Gumballs is the default. |
 | `--collection directory` | Start at the first playable scene. Use without `--scene`. |
-| `--dispenser` | Open the gumballs example. |
+| `--dispenser` | Compatibility option. Gumballs is already the default. An explicit scene or collection still wins. |
 | `--view` | Open a standalone viewer. |
 | `--inspect` | Show the Developer controls dock or floating panel. |
 | `--screenshot file.png` | Open a viewer, capture the rendered image and exit. Requires a graphical session. |
-| `--frames n` | Wait for the capture frame count, 30 by default. Motion uses total displayed frames. |
+| `--frames n` | Capture after 30 frames by default. Physics, tracks, auto-spin and orbit count total displayed frames. In a static view, camera changes restart the count. |
 | `--no-exit` | Keep the viewer open after the capture. |
-| `--seconds s` | Limit idle refinement after a change. Zero lets it finish. Captures and active playback can keep rendering. |
-| `--spin`, `--orbit` | Rotate the first mesh or orbit the camera continuously. |
+| `--seconds s` | Limit idle refinement after a change to 0–86,400 seconds. Zero lets it finish. Captures and active playback can keep rendering. |
+| `--spin` | Rotate the first mesh continuously. Physics scenes disable auto-spin. |
+| `--orbit` | Orbit the camera continuously. |
 | `--caustic-grid n` | Override the scene grid. Use 1–512. The default is 384. |
-| `--dispersion n` | Set the IOR offset for caustics and pinhole mesh fringing in the range 0–0.1. |
+| `--dispersion n` | Override the IOR offset for caustics and pinhole mesh fringing in the range 0–0.1. If omitted, physics scenes use their authored value. Other scenes default to zero. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -103,9 +104,10 @@ before closing, reloading or changing files with unsaved edits.
 | Left-drag a physics body | Grab, then release to let it move |
 | F8 or F9 | Toggle coverage or indirect light |
 
-Click the viewer before using scene keys. The [projection room](light-field.md#the-projection-room)
-also listens for R, M, V, G, C and Home. Physics scenes can assign their
-own keys.
+Click the viewer before using scene keys. Outside physics scenes **G**
+also toggles coverage and **C** clears the field. The
+[projection room](light-field.md#the-projection-room) adds **R**, **M**,
+**V** and **Home**. Physics scenes can assign their own keys.
 
 ## Developer controls
 
@@ -117,7 +119,8 @@ See [physics and moving scenes](physics.md) for the differences.
 
 In **Developer controls → Camera focus**, the sliders update the running
 scene. **Stop down** reduces the aperture diameter by √2 for one stop
-of extra depth of field. **Open up** reverses that step. **Deep focus**
+of extra depth of field. **Open up** reverses that step. From pinhole it
+sets the diameter to 0.005 scene units, subject to the scene’s limits. **Deep focus**
 targets a sharp range from 0.75 to 1.5 times the focus distance, within
 the scene's aperture limits. The estimate uses a blur diameter of 0.1%
 of frame height. **Pinhole** removes defocus and the extra lens rays.
