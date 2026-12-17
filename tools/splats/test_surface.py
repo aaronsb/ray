@@ -1,4 +1,4 @@
-"""Run with python3 experiments/splats/test_surface.py, no downloaded data needed."""
+"""Run with python3 tools/splats/test_surface.py, no downloaded data needed."""
 import unittest
 
 import numpy as np

@@ -169,9 +169,9 @@ the weight is $e^{-1.25d^2-2m_s^2}$. Both distance and angle matter.
 
 Ray checks that surface normals and reflected directions agree. With
 enough support, the blend replaces a reflection path. A newly visible
-patch can use a sharp ray while the estimate fills in. Mirrors keep
-their sharp rays. These [budgets](../shaders/includes/field/cache.glsl)
-cover collector updates. Camera, shadow and photon rays have separate costs.
+patch can use a sharp ray while the estimate fills in. A bright panel
+can leave isolated dots in a rough reflection. Ray can aim four of the
+sixteen rays at the panel and [weight both sampling patterns](light-field.md#the-rough-sphere-in-cornell).
 
 ## Why remember a ray that missed?
 
@@ -259,3 +259,53 @@ On the [sunlit dragon](dragon.md#why-the-floor-can-also-lose-detail), Ray also
 samples inside triangles when their corners disagree or all miss. A second
 landing gets half the light only if its reverse ray reaches the solar disk
 through the same faces.
+
+## What if two rays disagree inside a pixel?
+
+A light field can describe the floor perfectly and still leave glitter
+in a glass dragon. One part of a pixel may see the bright sky through
+the glass. Another part may see the shadow under a foot. Tracing the
+pixel center again keeps choosing the same answer.
+
+| Center ray | Selective supersampling |
+| --- | --- |
+| ![Speckled glass along the dragon’s back](media/dragon-interior.png) | ![Smoother transmission in the same view](media/dragon-settled.png) |
+
+*Figure 7. Follow the dragon’s back from the tail toward the neck. The
+two views use the same pinhole, geometry and sunlight. Look at the fine
+lines on the floor as a control.*
+
+### Reuse a path, then refine the pixel
+
+For glass and sharp metal, the first hit can supply a [stored camera path](light-field.md#directional-camera-paths).
+During motion, a nearby hit $r$ pixel widths away with incident direction
+difference $a$ gets weight $e^{-3(r^2+(a/0.005)^2)}$. At rest Ray requires
+a matching hit and direction. This saves secondary rays but still leaves
+the question of what lies between pixel centers.
+
+For a ray leaving the glass in direction $d$, compare its direction with
+$d_j$ at each of four adjacent pixels on the same mesh. For unit directions
+separated by an angle $\theta_j$, the chord length is
+
+$$
+\|d-d_j\|=2\sin(\theta_j/2).
+$$
+
+A large change means a small move across the image can reveal very different
+light. Ray checks color contrast on every surface, including texture edges,
+reflections and silhouettes. Up to 32,768 pixels per frame each get one
+new ray at a different position within the pixel.
+
+### Combine coverage
+
+For each accepted subpixel ray with linear color $L$ and weight $w$, update
+the radiance mean $M$ and total weight $W$ together.
+
+$$
+M' = M + \frac{w}{W+w}(L-M), \qquad W'=W+w.
+$$
+
+The sunlit dragon uses $w=1$. A ray that misses the dragon contributes
+the background. Ray combines the mean with the current center sample.
+Camera motion clears pixel estimates while surface collectors keep their
+light. [Try the comparison](dragon.md#antialiasing-when-the-camera-settles).

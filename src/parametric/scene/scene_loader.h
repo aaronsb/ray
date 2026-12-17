@@ -70,6 +70,12 @@ struct SceneData {
     std::vector<SExp> definitions;
     std::map<std::string, SceneTrack> tracks;
     std::optional<SceneCamera> camera;
+    struct Viewpoint {
+        SceneCamera camera;
+        double focalLength;
+        char key;
+    };
+    std::map<std::string, Viewpoint> viewpoints;
     std::set<std::string> animated;
     bool playing(double time) const {
         for (const auto& [name, track] : tracks)
@@ -273,6 +279,11 @@ public:
                 loader.processTopLevel(expr);
             }
             data.physics.seed = loader.math_.seed();
+            if (!data.camera && data.splats && data.splats->view) {
+                const auto& view = *data.splats->view;
+                data.camera = SceneCamera{view.eye, view.target};
+                if (!loader.hasFocalLength_) data.render.focalLength = float(view.focalLength);
+            }
             if (data.splats && data.splats->surface && data.physics.active()) {
                 if (data.physics.surface) throw std::runtime_error("Multiple collision surfaces");
                 data.physics.surface = data.splats->surface;
@@ -315,6 +326,10 @@ public:
                     loader.requireMaterial(m);
             }
             data.controls.validate(data.physics);
+            for (const auto& [name, view] : data.viewpoints)
+                for (const auto& hook : data.physics.hooks)
+                    if (hook.key == std::string(1, view.key))
+                        throw std::runtime_error("Viewpoint conflicts with physics key for " + name);
             for (const auto& [name, value] : data.overrides)
                 if (!data.variables.count(name))
                     throw std::runtime_error("Unknown variable " + name);
@@ -357,6 +372,7 @@ public:
     }
 
     SceneMath math_;
+    bool hasFocalLength_ = false;
     std::map<std::string, double> constants_;
 
     uint32_t requireMaterial(const std::string& name) const {
@@ -367,8 +383,13 @@ public:
 
     void substitute(SExp& value, std::optional<size_t> index = {}) {
         if (value.isList()) {
-            for (auto& child : value.asList())
-                substitute(child, index);
+            const bool box = value.size() && value[0].isSymbol() && value.head() == "box";
+            for (auto& child : value.asList()) {
+                if (box && child.size() && child[0].isSymbol() &&
+                    (child.head() == "min" || child.head() == "max")) {
+                    for (auto& coordinate : child.asList()) substitute(coordinate, index);
+                } else substitute(child, index);
+            }
             math_.fold(value, index);
         } else if (value.isSymbol() && value.asSymbol().rfind("$", 0) == 0) {
             const auto name = value.asSymbol().substr(1);
@@ -491,28 +512,35 @@ public:
         }
         SExp expr = source;
         // Top-level names such as floor are declarations, not math calls.
-        if (cmd == "bounds") {
-            // min and max are vector properties here. Only fold their coordinates.
-            for (size_t i = 1; i < expr.size(); ++i) {
-                auto& box = expr.asList()[i];
-                for (size_t j = 1; j < box.size(); ++j) {
-                    auto& corner = box.asList()[j];
-                    for (size_t k = 1; k < corner.size(); ++k)
-                        substitute(corner.asList()[k]);
-                }
-            }
-        } else {
-            for (size_t i = 1; i < expr.size(); ++i)
-                substitute(expr.asList()[i]);
-        }
-        if (cmd == "camera") {
-            PhysicsScene::arity(expr, 2);
-            if (data_.camera || expr[1].head() != "at" || expr[2].head() != "target")
-                throw std::runtime_error("Expected one (camera (at x y z) (target x y z))");
-            SceneCamera camera{PhysicsScene::vector3(expr[1], 1e6), PhysicsScene::vector3(expr[2], 1e6)};
+        for (size_t i = 1; i < expr.size(); ++i)
+            substitute(expr.asList()[i]);
+        if (cmd == "camera" || cmd == "viewpoint") {
+            bool preset = cmd == "viewpoint";
+            PhysicsScene::arity(expr, preset ? 5 : 2);
+            int i = preset ? 2 : 1;
+            if (expr[i].head() != "at" || expr[i+1].head() != "target")
+                throw std::runtime_error("Expected (at x y z) (target x y z)");
+            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e6), PhysicsScene::vector3(expr[i+1], 1e6)};
             if (std::hypot(camera.eye[0] - camera.target[0], camera.eye[2] - camera.target[2]) < 1e-6)
                 throw std::runtime_error("Camera needs a nonvertical viewing direction");
-            data_.camera = camera;
+            if (!preset) {
+                if (data_.camera) throw std::runtime_error("Duplicate camera");
+                data_.camera = camera;
+                return;
+            }
+            const auto name = PhysicsScene::symbol(expr[1]);
+            if (name == "home" || data_.viewpoints.count(name))
+                throw std::runtime_error("Duplicate or reserved viewpoint " + name);
+            if (expr[4].head() != "focal-length" || expr[5].head() != "key")
+                throw std::runtime_error("Viewpoint needs (focal-length mm) (key letter)");
+            PhysicsScene::arity(expr[4], 1);
+            PhysicsScene::arity(expr[5], 1);
+            auto key = PhysicsScene::symbol(expr[5][1]);
+            if (key.size() != 1 || key[0] < 'a' || key[0] > 'z' || key.find_first_of("grv") != std::string::npos)
+                throw std::runtime_error("Expected a lowercase viewpoint key other than g, r or v");
+            for (const auto& entry : data_.viewpoints)
+                if (entry.second.key == key[0]) throw std::runtime_error("Duplicate viewpoint key " + key);
+            data_.viewpoints[name] = {camera, PhysicsScene::number(expr[4][1], 5, 500, "focal-length"), key[0]};
             return;
         }
         if (cmd == "smooth-mesh") {
@@ -543,7 +571,7 @@ public:
             auto& set = data_.splats.emplace();
             set.path = std::filesystem::path(basePath_) / PhysicsScene::symbol(expr[1]);
             std::set<std::string> seen;
-            const SExp* fallback = nullptr;
+            std::optional<PhysicsScene::Box> fallback;
             for (size_t i = 2; i < expr.size(); ++i) {
                 const auto& p = expr[i];
                 const auto key = p.head();
@@ -567,16 +595,14 @@ public:
                             throw std::runtime_error("Splat basis must be orthonormal");
                     }
                 } else if (key == "fallback" && p.size()==2 && p[1].head()=="box") {
-                    fallback=&p;
+                    fallback=PhysicsScene::parseBox(p[1]);
                 } else throw std::runtime_error("Unknown splat-set property " + key);
             }
             set.read();
-            if (!fallback || set.surface) return;
-            // A scene may explicitly supply a finite support when the capture is absent.
-            SExp box = *fallback;
-            expr = box;
+            if (fallback && !set.count) data_.physics.colliders.push_back(fallback->collider());
+            return;
         }
-        if (cmd == "collider" || cmd == "splat-set") {
+        if (cmd == "collider") {
             if (expr.size() >= 2 && expr[1].head() == "surface") {
                 if (sampling_) return; // Static geometry never changes on track playback.
                 if (data_.physics.surface || expr.size() > 3 || expr[1].size() != 2 ||
@@ -587,13 +613,9 @@ public:
                 data_.physics.surface = loadSurface(path);
                 return;
             }
-            if (expr.size() < 2 || expr.size() > 3 || expr[1].head() != "box" || expr[1].size() != 3 ||
-                expr[1][1].head() != "at" || expr[1][2].head() != "half")
-                throw std::runtime_error("Expected (collider (box (at x y z) (half x y z)) [material])");
-            const auto c = PhysicsScene::vector3(expr[1][1], PhysicsScene::coordinateLimit);
-            const auto h = PhysicsScene::vector3(expr[1][2], PhysicsScene::coordinateLimit);
-            for (double extent : h)
-                if (extent < 1e-6) throw std::runtime_error("Collider half extents must be positive");
+            if (expr.size() < 2 || expr.size() > 3)
+                throw std::runtime_error("Expected (collider (box (at x y z) (size x y z)) [material])");
+            const auto [c, h] = PhysicsScene::parseBox(expr[1]).collider();
             data_.physics.colliders.push_back({c, h});
             if (expr.size() == 3) {
                 auto id = data_.csg.addBox(c[0], c[1], c[2], h[0], h[1], h[2]);
@@ -670,6 +692,7 @@ public:
             } else if (key == "aperture") {
                 r.aperture = float(PhysicsScene::number(v, 0, 100, key));
             } else if (key == "focal-length") {
+                hasFocalLength_ = true;
                 r.focalLength = float(PhysicsScene::number(v, 5, 500, key));
             } else if (key == "caustics") {
                 r.caustics = symbolOn(v);

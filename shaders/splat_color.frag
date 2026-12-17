@@ -8,5 +8,5 @@ void main() {
     float a = min(.99,color.a*exp(-.5*dot(uv,uv)));
     if (a<1./255.) discard;
     rgb = vec4(color.rgb,a);
-    geometry = vec4(surface,a);
+    geometry = surface.x < 0. ? vec4(0.) : vec4(surface,a);
 }

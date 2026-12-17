@@ -1,5 +1,6 @@
 #include "../src/apps/ray/physics.h"
 #include "../src/apps/ray/ray_renderer.h"
+#include "../src/apps/ray/splat_sweep.h"
 #include "../src/apps/ray/scene_session.h"
 #include <QAction>
 #include <QApplication>
@@ -127,6 +128,33 @@ int main(int argc, char** argv) {
     camera.elevation = 1.54f;
     camera.orbit(1);
     CHECK(camera.elevation == 1.54f);
+    {
+        RayCamera view;
+        view.azimuth = view.elevation = 0;
+        CHECK(view.sweep(0,24) == view);
+        CHECK(view.sweep(1,24).elevation > 0 && view.sweep(1,24).distance > view.distance);
+        CHECK(QVector3D::dotProduct(view.forward(),view.sweep(12,24).forward()) < -.999f);
+        QImage pixels(4,4,QImage::Format_RGBA8888);
+        pixels.fill(Qt::red);
+        float hits[64]{};
+        for (int i=0; i<16; ++i) { hits[4*i]=4; hits[4*i+3]=1; }
+        SplatSweep sweep;
+        auto identity=[](QVector3D v){return v;};
+        CHECK(sweep.collect(view,pixels,hits,0,4,1000,identity));
+        CHECK(sweep.collect(view,pixels,hits,1,4,1000,identity));
+        CHECK(sweep.samples.size()==16);
+        hits[0]=2;
+        CHECK(sweep.collect(view,pixels,hits,2,4,1000,identity));
+        CHECK(sweep.samples.size()==17);
+        float sh[12]{};
+        sweep.samples.front().appearance.encode(sh,9);
+        CHECK(std::abs(sh[0]*.282094792f-.5f)<1.e-5f && std::abs(sh[5])<1.e-5f);
+        SplatAppearance fit;
+        fit.observe({1,0,0},{1,0,0},1,1);
+        fit.observe({-1,0,0},{0,0,1},1,1);
+        fit.encode(sh,9);
+        CHECK(std::abs(sh[0])<1.e-5f && sh[5]<-.9f && sh[11]>.9f);
+    }
     for (auto src : {"(physics off) (body a (shape sphere) (material glass))",
                      "(smooth-mesh missing)",
                      "(physics on) (smooth-mesh dragon (passes 1.5))",
@@ -207,6 +235,11 @@ int main(int argc, char** argv) {
                      "(physics (ior 1.5))",
                      "(physics off) (material m) (floor m (collision on))",
                      "(bounds (box (min 0 0 0) (max -1 2 3)))",
+                     "(bounds)",
+                     "(bounds (box (at 0 0 0) (size 2 0 2)))",
+                     "(bounds (box (at 0 0 0) (size 2 2 2)) (box (at 5 0 0) (half -1 1 1)))",
+                     "(bounds (box (at -3 0 0) (size 2 2 2)) (box (at 3 0 0) (size 2 2 2))) "
+                     "(body b (shape sphere) (material glass)) (emitter gap (bodies b) (at 0 0 0))",
                      "(physics on) (material m) (floor m (collision typo))",
                      "(physics on) (collider (box (at 0 0 0) (half 1 0 1)))",
                      "(physics on) (collider (box (at 0 0 0) (half 1 1 1)) absent)",
@@ -306,6 +339,95 @@ int main(int argc, char** argv) {
     CHECK(openAir.impulse(0, 3, 0, 0));
     openAir.advance(.1);
     CHECK(openAir.instances()[0].transform.px > 5);
+    {
+        parametric::SceneData rooms;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (physics on (gravity 0 0 0))
+            (let width 4)
+            (bounds (box (at -2 0 0) (size $width 4 4))
+                    (box (at 2 0 0) (size (+ 2 2) 2 2)))
+            (bounds (box (min 6 -1 -1) (max 8 1 1)))
+            (body b (shape sphere) (material glass) (restitution 0))
+            (emitter launch (bodies b) (at -1 0 0) (velocity 4 0 0))
+            (on start (emit launch))
+        )", rooms));
+        CHECK(rooms.physics.regions.size() == 3 && rooms.physics.upper(0) == 8);
+        PhysicsWorld tunnel(rooms.physics);
+        for (int i=0; i<6; ++i) tunnel.advance(.1);
+        CHECK(tunnel.instances().at(0).transform.px > .5f); // crosses the opening
+        CHECK(tunnel.move(0,0,0,0)); // footprint spans both boxes
+        CHECK(!tunnel.move(0,.1f,.85f,0)); // footprint intersects the upper step
+        CHECK(!tunnel.move(0,5,0,0));
+        CHECK(tunnel.move(0,7,0,0));
+        CHECK(tunnel.impulse(0,-12,0,0));
+        for (int i=0; i<12; ++i) tunnel.advance(.1);
+        CHECK(tunnel.instances().at(0).transform.px >= 6.30f);
+    }
+    {
+        // No mesh, bounding box or floor. Only a sparse set of supported
+        // cells should stop the falling body. Cold pages rebuild on demand.
+        parametric::SceneData data;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (physics on)
+            (body b (shape sphere) (material glass) (restitution 0))
+            (emitter drop (bodies b) (at 1 3 1))
+            (emitter extra (bodies b) (at 9 2 1) (count 3) (interval 0.1))
+            (on start (emit drop))
+        )", data));
+        PhysicsWorld world(data.physics);
+        for (int tile=0; tile<160; ++tile) {
+            for (int x=0; x<8; ++x)
+                for (int z=0; z<8; ++z) {
+                    float p[]{tile*4.f+.125f+x*.25f,0,.125f+z*.25f,.8f};
+                    world.sampleSplat(p,1);
+                    world.sampleSplat(p,1);
+                }
+        }
+        world.finishSplats();
+        CHECK(world.surfaceStats().warmTiles == 0);
+        world.advance(.1);
+        CHECK(world.surfaceStats().generatedFaces == 0);
+        for (int i=0; i<16; ++i) world.advance(.1);
+        CHECK(std::abs(world.instances()[0].transform.py-.33f)<.02f);
+        auto stats = world.surfaceStats();
+        CHECK(stats.generatedFaces && stats.warmTiles == 1 && stats.byteLimit <= 16*1024*1024);
+        CHECK(world.command("emit","extra"));
+        for (int i=0; i<12; ++i) world.advance(.1);
+        CHECK(world.instances().size()==4);
+        for (int tile=0; tile<160; tile+=4) {
+            for (int i=0; i<4; ++i)
+                CHECK(world.move(i,(tile+i)*4.f+1,.34f,1));
+            world.advance(.009);
+        }
+        stats = world.surfaceStats();
+        CHECK(stats.warmTiles <= stats.capacity && stats.evictions);
+        CHECK(world.move(0,1,.4f,1));
+        for (int i=0; i<8; ++i) world.advance(.1);
+        CHECK(world.surfaceStats().generatedFaces > stats.generatedFaces);
+        CHECK(std::abs(world.instances()[0].transform.py-.33f)<.02f);
+        const auto faces = world.contactTriangles();
+        CHECK(faces.size() == 9 * world.surfaceStats().fineFaces);
+        bool rebuilt = false;
+        for (size_t i=0; i<faces.size(); i+=3)
+            if (faces[i] < 2 && faces[i+1] == 0) rebuilt = true;
+        CHECK(rebuilt);
+        CHECK(world.command("clear") && world.surfaceStats().warmTiles == 0);
+        CHECK(world.contactTriangles().empty());
+    }
+    {
+        parametric::SceneData boxTest;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (physics on)
+            (collider (box (min (- 0 1) -1 -1) (max 1 1 1)))
+            (collider (box (at 0 0 0) (size 2 2 2)))
+        )", boxTest));
+        CHECK(boxTest.physics.colliders[0].half == boxTest.physics.colliders[1].half);
+        parametric::SceneData conflict;
+        CHECK(!parametric::SceneLoader::loadString(R"(
+            (viewpoint close (at 0 1 2) (target 0 0 0) (focal-length 35) (key x))
+            (viewpoint far (at 0 1 8) (target 0 0 0) (focal-length 20) (key x))
+        )", conflict));
+    }
     parametric::SceneData shifted;
     CHECK(parametric::SceneLoader::loadString(R"(
         (physics on)
@@ -402,6 +524,7 @@ int main(int argc, char** argv) {
         {
             std::ofstream file(root + "/set.ply", std::ios::binary);
             file << "ply\nformat binary_little_endian 1.0\nelement vertex 1\n";
+            file << "comment ray_camera_v1 0 1 4 0 1 0 42\n";
             for (auto k : {"x","y","z","nx","ny","nz","f_dc_0","f_dc_1","f_dc_2","opacity",
                            "scale_0","scale_1","scale_2","rot_0","rot_1","rot_2","rot_3"})
                 file << "property float " << k << "\n";
@@ -410,6 +533,16 @@ int main(int argc, char** argv) {
             sample[13]=1;
             file.write(reinterpret_cast<char*>(sample), sizeof(sample));
         }
+        parametric::SceneData uncached;
+        CHECK(parametric::SceneLoader::loadString(resource, uncached, root));
+        CHECK(uncached.physics.colliders.empty() && uncached.splats->count == 1);
+        CHECK(uncached.camera && uncached.camera->eye == PhysicsWorld::Vec({1,4,11}));
+        CHECK(uncached.camera->target == PhysicsWorld::Vec({1,4,3}) && uncached.render.focalLength == 42);
+        parametric::SceneData explicitView;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (splat-set "set.ply") (camera (at 0 2 7) (target 0 0 0)) (render (focal-length 50))
+        )", explicitView, root));
+        CHECK(explicitView.camera->eye[2] == 7 && explicitView.render.focalLength == 50);
         parametric::SceneData visual;
         CHECK(parametric::SceneLoader::loadString(R"((splat-set "set.ply"))", visual, root));
         CHECK(visual.splats->count == 1 && !visual.physics.active() && visual.splats->stride() == 68);
@@ -1000,6 +1133,29 @@ int main(int argc, char** argv) {
     CHECK(!session.command({"antialias", 1}) && !session.command({"antialias"}));
     CHECK(session.command({"antialias", true}) && aa->isChecked());
     CHECK(loads == lensLoads);
+    for (const auto& name : {"park-mirror.scene", "park-bench.scene"}) {
+        auto rows = matches(project, name);
+        CHECK(rows.size() == 1);
+        project->itemActivated(rows.first(), 0);
+        app.processEvents();
+        CHECK(session.path.endsWith(name));
+        CHECK(clickLens("Wide (W)") && last == QJsonArray({"viewpoint", "wide"}));
+        CHECK(clickLens("Home") && last == QJsonArray({"viewpoint", "home"}));
+        if (session.path.endsWith("park-mirror.scene"))
+            CHECK(clickLens("Drop teapot") && last == QJsonArray({"emit", "drop"}));
+    }
+    CHECK(clickLens("Drop gem") && last == QJsonArray({"emit", "single"}));
+    CHECK(clickLens("Auto drop / stop") && last == QJsonArray({"repeat", "single"}));
+    CHECK(clickLens("Drop on hillside") && last == QJsonArray({"emit", "hillside"}));
+    CHECK(!session.command({"save-image", "image.ply"}));
+    CHECK(!session.command({"export-ply", "image.png"}));
+    CHECK(!session.command({"splat-geometry", 1}));
+    CHECK(session.command({"export-ply", "new.ply"}) && last[1] == "new.ply");
+    CHECK(session.command({"export-ply", "new.ply", 24, 64}) && last[3] == 64);
+    CHECK(!session.command({"export-ply", "new.ply", 65, 1}));
+    CHECK(!session.command({"export-ply", "new.ply", 12, 0}));
+    CHECK(session.command({"cancel-export"}));
+    CHECK(session.command({"save-image", "view.png"}) && last[1] == "view.png");
     CHECK(session.open("scenes/optics/caustics-box.scene"));
     CHECK(!session.findChildren<QComboBox*>().isEmpty());
     CHECK(session.command({"set", "azimuth", 90}));

@@ -159,7 +159,11 @@ vec3 sphereColor(uint id,vec3 p,vec3 d) {
     return mix(tint*tint*transmitted,refl,f);
 }
 
-vec3 projectScene(vec3 d) {
+// The analytic projector has no photon hash. Reuse binding 15 for
+// the same packed primary samples as the general camera export pass.
+layout(std430, binding=15) writeonly buffer RoomHits { uint header[5]; float hits[]; };
+vec3 projectScene(vec3 d, out vec4 sampleHit) {
+    sampleHit=vec4(0.);
     vec3 eye=pc.camPos;
     // Project analytic sphere silhouettes and recover their surface normals.
     float closest=1.e6;
@@ -174,7 +178,10 @@ vec3 projectScene(vec3 d) {
         float front=z-sqrt(r2);
         if(front>0. && front<closest) { closest=front; obj=i; }
     }
-    if(obj!=0u) return sphereColor(obj,eye+d*closest,d);
+    if(obj!=0u) {
+        sampleHit=vec4(closest,normalize(eye+d*closest-ball(obj).xyz));
+        return sphereColor(obj,eye+d*closest,d);
+    }
 
     // Inverse planar homographies for the room. Render interior surfaces
     // as a cutaway so the field remains visible as the camera orbits.
@@ -193,6 +200,7 @@ vec3 projectScene(vec3 d) {
         closest=depth;
     }
     if(face>=5u) return vec3(0.);
+    sampleHit=vec4(closest,normals[face]);
     if(face==1u) {
         vec2 offset=eye.xz+(panel().y-eye.y)*d.xz/d.y-panel().xz;
         if (all(lessThan(abs(offset),panelSize()))) return power();
@@ -212,12 +220,21 @@ void main() {
     vec3 r=normalize(cross(f,vec3(0,1,0)));
     vec3 up=cross(r,f);
     vec2 st=(vec2(px)+.5-.5*vec2(pc.width,pc.height))*(cam.prevCamPos.w/float(pc.height));
+    vec4 sampleHit;
+    if(pc.updateGI==11u) {
+        vec3 ray=f+st.x*r-st.y*up;
+        projectScene(normalize(ray), sampleHit);
+        sampleHit.x/=length(ray);
+        uint start=4u*(px.y*pc.width+px.x);
+        for(uint i=0u;i<4u;++i) hits[start+i]=sampleHit[i];
+        return;
+    }
     // Fixed spatial samples keep silhouettes stable without camera history.
     vec3 rgb=vec3(0.);
     for(int i=0;i<4;i++) {
         vec2 offset=vec2((2*i+1)%8,(6*i+3)%8)/8.-.5;
         vec2 uv=st+offset*cam.prevCamPos.w/float(pc.height);
-        rgb+=.25*projectScene(normalize(f+uv.x*r-uv.y*up));
+        rgb+=.25*projectScene(normalize(f+uv.x*r-uv.y*up),sampleHit);
     }
     float peak=max(rgb.r,max(rgb.g,rgb.b));
     if(peak>.55 && !debugField() && !showFlux())

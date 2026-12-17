@@ -8,8 +8,16 @@
 class PhysicsWorld {
   public:
     static constexpr size_t capacity = parametric::PhysicsScene::capacity;
-    struct SurfaceStats { size_t warmTiles, fineFaces, totalFaces; };
+    struct SurfaceStats {
+        size_t warmTiles, fineFaces, totalFaces;
+        size_t capacity, byteLimit, evictions, generatedFaces;
+    };
     SurfaceStats surfaceStats() const;
+    // Packed world-space triangle vertices for the geometry inspector.
+    std::vector<float> contactTriangles() const;
+    // Stream capture evidence once, during the GPU upload.
+    void sampleSplat(const float* xyzOpacity, unsigned normalAxis);
+    void finishSplats();
     struct Instance {
         std::string shape, material;
         parametric::Transform transform;

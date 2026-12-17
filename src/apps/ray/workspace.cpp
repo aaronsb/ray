@@ -5,6 +5,10 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QProgressDialog>
+#include <QSpinBox>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
@@ -195,8 +199,6 @@ void SceneSession::buildWorkspace() {
     file->addSeparator();
     file->addAction(tr("&Save"), QKeySequence::Save, this, [this] { save(); });
     file->addAction(tr("Save &as…"), QKeySequence::SaveAs, this, [this] { save(true); });
-    file->addAction(tr("Save screenshot"), QKeySequence("Ctrl+Shift+P"), this,
-                    [this] { command({"screenshot"}); });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
@@ -247,6 +249,12 @@ void SceneSession::buildWorkspace() {
     scene->addAction(tr("Check scene"), QKeySequence("Ctrl+Shift+B"), this, &SceneSession::lintSource);
     auto* apply = scene->addAction(tr("Preview edits"), this, [this] { preview(); });
     apply->setShortcut(QKeySequence("Ctrl+B"));
+    auto* renderMenu = menuBar()->addMenu(tr("Re&nder"));
+    renderMenu->addAction(tr("Save image…"), this, [this] { saveRender(false); });
+    renderMenu->addAction(tr("Export Gaussian PLY…"), this, [this] { saveRender(true); });
+    renderMenu->addAction(tr("Export Gaussian sweep…"), this, [this] { saveRender(true, true); });
+    renderMenu->addAction(tr("Quick screenshot"), QKeySequence("Ctrl+Shift+P"), this,
+                          [this] { command({"screenshot"}); });
     auto* palette = edit->addAction(tr("Command palette…"), this, &SceneSession::showCommands);
     palette->setObjectName("commandPalette");
     palette->setShortcuts({QKeySequence("Ctrl+Return"), QKeySequence("Ctrl+Enter")});
@@ -269,6 +277,82 @@ void SceneSession::buildWorkspace() {
     full->setShortcuts({QKeySequence("Alt+Return"), QKeySequence("Alt+Enter")});
     setupCommands();
     updateTitle();
+}
+
+void SceneSession::saveRender(bool splats, bool sweep) {
+    int views = 1, frames = 1;
+    if (sweep) {
+        QDialog options(this);
+        options.setWindowTitle(tr("Gaussian sweep"));
+        auto* form = new QFormLayout(&options);
+        form->addRow(new QLabel(tr("Orbit the current target and hold the scene still.\n"
+                                   "More frames per view give lighting time to settle.")));
+        auto* count = new QSpinBox;
+        count->setRange(2, 64);
+        count->setValue(24);
+        form->addRow(tr("Views"), count);
+        auto* wait = new QSpinBox;
+        wait->setRange(1, 4096);
+        wait->setValue(64);
+        form->addRow(tr("Frames per view"), wait);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        connect(buttons, &QDialogButtonBox::accepted, &options, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &options, &QDialog::reject);
+        form->addRow(buttons);
+        if (!options.exec()) return;
+        views = count->value();
+        frames = wait->value();
+    }
+    const QString extension = splats ? "ply" : "png";
+    QString base = QFileInfo(path).completeBaseName();
+    if (base.isEmpty()) base = "ray";
+    QFileDialog dialog(this, sweep ? tr("Export Gaussian sweep") :
+                       splats ? tr("Export current view as Gaussian PLY") : tr("Save image"),
+                       base + (sweep ? "-sweep." : "-view.") + extension,
+                       splats ? tr("Gaussian splats (*.ply)") : tr("PNG image (*.png)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix(extension);
+    if (!dialog.exec()) return;
+    const QString output = dialog.selectedFiles().first();
+    QJsonArray args{splats ? "export-ply" : "save-image", output};
+    if (sweep) {
+        args.append(views);
+        args.append(frames);
+    }
+    if (!command(args)) {
+        exportFinished(output, false);
+    } else if (sweep) {
+        exportDialog = new QProgressDialog(tr("Preparing first view…"), tr("Cancel"), 0, views, this);
+        exportDialog->setWindowTitle(tr("Gaussian sweep"));
+        exportDialog->setWindowModality(Qt::WindowModal);
+        connect(exportDialog, &QProgressDialog::canceled, this, [this] {
+            command({"cancel-export"});
+            exportDialog->deleteLater();
+            exportDialog = nullptr;
+        });
+        exportDialog->setValue(0);
+        exportDialog->show();
+    }
+}
+
+void SceneSession::exportProgress(int view, int views) {
+    if (!exportDialog) return;
+    exportDialog->setLabelText(tr("Settling view %1 of %2").arg(view+1).arg(views));
+    exportDialog->setValue(view);
+}
+
+void SceneSession::exportFinished(const QString& file, bool ok) {
+    if (exportDialog) {
+        exportDialog->hide();
+        exportDialog->deleteLater();
+        exportDialog = nullptr;
+    }
+    if (ok) {
+        statusBar()->showMessage(tr("Saved %1").arg(file), 8000);
+    } else {
+        QMessageBox::warning(this, tr("Render export"),
+            tr("Could not save %1. Choose a writable file with the correct extension, distinct from the source PLY.").arg(file));
+    }
 }
 
 void SceneSession::reportFrame(const QString& title) {

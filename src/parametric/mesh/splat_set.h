@@ -1,6 +1,9 @@
 #pragma once
 #include "surface.h"
 #include <array>
+#include <cmath>
+#include <optional>
+#include <sstream>
 
 namespace parametric {
 // Binary little-endian 3DGS PLY. Keep the large arrays on disk until the
@@ -10,9 +13,35 @@ struct SplatSet {
     std::streamoff offset = 0;
     uint32_t count = 0, coefficients = 0, probeSide = 0;
     std::array<Vec3, 3> axes{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    // Optional leading environment records contribute color only.
+    uint32_t skyCount = 0;
     Vec3 at;
     float scale = 1.f;
     std::shared_ptr<const Mesh> surface;
+    // Optional hint for reopening a baked view. Other readers can ignore
+    // the PLY comment. Positions are in the same frame as the vertices.
+    struct View {
+        std::array<double, 3> eye, target;
+        double focalLength;
+    };
+    std::optional<View> view;
+    void readView(std::istringstream& input) {
+        View hint;
+        for (auto* point : {&hint.eye, &hint.target}) {
+            double x, y, z;
+            if (!(input >> x >> y >> z)) return;
+            *point = {at.x, at.y, at.z};
+            for (int i = 0; i < 3; ++i) {
+                auto row = axes[i];
+                (*point)[i] += scale * (row.x*x + row.y*y + row.z*z);
+                if (!(std::abs((*point)[i]) <= 1e6)) return;
+            }
+        }
+        if (!(input >> hint.focalLength) || !(hint.focalLength >= 5 && hint.focalLength <= 500) ||
+            std::hypot(hint.eye[0]-hint.target[0], hint.eye[2]-hint.target[2]) < 1e-6)
+            return;
+        view = hint;
+    }
     size_t stride() const { return (14 + 3 * coefficients) * sizeof(float); }
 
     void read() {
@@ -30,6 +59,17 @@ struct SplatSet {
                 std::string s(buf);
                 if (!s.empty() && s.back() == '\r')
                     s.pop_back();
+                constexpr char sky[] = "comment ray_sky_v1 ";
+                if (s.rfind(sky, 0) == 0) {
+                    std::istringstream fields(s.substr(sizeof(sky)-1));
+                    if (!(fields >> skyCount)) invalid();
+                }
+                constexpr char prefix[] = "comment ray_camera_v1 ";
+                if (s.rfind(prefix, 0) == 0) {
+                    std::istringstream fields(s.substr(sizeof(prefix)-1));
+                    fields.imbue(std::locale::classic());
+                    readView(fields);
+                }
                 if (s.rfind("comment ", 0) && s.rfind("obj_info ", 0))
                     return s;
             }
@@ -65,7 +105,7 @@ struct SplatSet {
         if (line() != "end_header")
             invalid();
         offset = in.tellg();
-        if (std::filesystem::file_size(path) != uint64_t(offset) + count * stride())
+        if (skyCount > count || std::filesystem::file_size(path) != uint64_t(offset) + count * stride())
             invalid();
 
         if (cache.empty() || !std::filesystem::exists(cache))

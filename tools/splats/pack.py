@@ -1,6 +1,7 @@
 """Pack the registered INRIA bicycle capture for the live Ray viewer."""
 import json
 import shutil
+import subprocess
 from PIL import Image
 import sys
 from scipy.spatial import cKDTree
@@ -12,10 +13,30 @@ from scipy.spatial.transform import Rotation
 
 
 folder = Path(sys.argv[1])
-config = json.loads((folder / "bench.json").read_text())
-basis = np.array(config["basis"])
-origin = np.array(config["origin"])
-scale = config["scale"]
+folder.mkdir(parents=True, exist_ok=True)
+# Measured orientation and crop of the seat in this specific training run.
+up = np.array([-.011, -0.971, -0.238])
+up /= np.linalg.norm(up)
+along = np.cross(up, [1, 0, 0])
+along /= np.linalg.norm(along)
+across = np.cross(along, up)
+basis = np.array([across*.322 - along*.94674, up, across*.94674 + along*.322])
+# Use a local patch away from the metal supports. Orient +x to camera right.
+scale = 0.11
+origin = np.array([.56, -1.16, 0.65])
+origin = origin @ basis
+basis[0] *= -1
+config = dict(origin=origin.tolist(), basis=basis.tolist(), scale=scale)
+(folder / "registration.json").write_text(json.dumps(config))
+# All six faces come from the same position above the central slat.
+size = 256
+probe = Image.new('RGB', (size, size*6))
+for face in range(6):
+    path = folder / f'face{face}.png'
+    subprocess.run([folder.resolve() / 'probe', folder, str(face), path], check=True)
+    with Image.open(path) as image:
+        probe.paste(image, (0, face*size))
+
 path = Path("scenes/assets/bicycle.ply")
 with path.open("rb") as f:
     header = f.read(4096).split(b"end_header\n")[0]
@@ -60,7 +81,7 @@ for i in range(0, len(g), 65536):
 print("Assigned splats", assigned)
 # RSC1 carries only Ray-specific data. The source PLY remains unchanged.
 tmp = folder / "bicycle.rsc.part"
-with Image.open(folder / 'probe.png') as probe, tmp.open('wb') as stream:
+with tmp.open('wb') as stream:
     stream.write(b'RSC1')
     np.array([len(g), probe.width], dtype='<u4').tofile(stream)
     stream.write(probe.convert('RGBA').tobytes())

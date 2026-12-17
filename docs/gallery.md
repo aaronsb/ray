@@ -11,6 +11,15 @@ the repository root and use **Ctrl+P** to switch scenes.
 See the [editor with Developer controls open](scene-controls.md#preview-the-root-scene)
 to find the settings used in these examples.
 
+## Gaussian environments
+
+| [Mirror and teapot](../scenes/optics/park-mirror.scene) | [The same scene with collision geometry](splats/park.md) |
+| --- | --- |
+| [![The mirror reflects the captured bicycle](media/splat-mirror.png)](media/splat-mirror.png) | [![Prepared contact faces beneath the teapot](media/splat-bike.png)](media/splat-bike.png) |
+
+See the [park setup and hillside drop](splats/park.md) for the optional
+capture. The [PLY round trip](splats/round-trip.md) uses only bundled geometry.
+
 ## Where the color comes from
 
 | Red on the left | Green on the left |
@@ -160,11 +169,20 @@ their intensity from the area covered by neighboring light paths.
 
 ## From a scan to a casting
 
-[![Sunlight crossing beneath the front foot of the glass dragon](media/dragon-interior.png)](media/dragon-interior.png)
+[![Clear and amber dragons standing in sunlight beside a white sphere](media/dragon-sun.png)](media/dragon-sun.png)
 
-The [sunlit dragon](../scenes/showcase/dragon.scene) tests the places where
-light paths diverge across a single triangle. [Compare the two builds](dragon.md#why-the-floor-can-also-lose-detail)
-at full size and follow the fine white lines on the floor.
+The [two dragons](../scenes/showcase/dragon.scene) use the same scan at
+different scales. Compare the [glass along the larger dragon’s spine](dragon.md#antialiasing-when-the-camera-settles)
+as extra camera samples arrive. Then look at the [crossing lines on the floor](dragon.md#why-the-floor-can-also-lose-detail).
+Those come from rays launched toward the mesh from the sun.
+
+This 1920 × 1440 capture uses a closer camera. To reproduce it from the
+repository root, run
+
+```sh
+printf '(include "../scenes/showcase/dragon.scene")\n(camera (at 3.9 5.65 10.85) (target 0.39 1.04 0))\n' > build/dragon-sun.scene
+QT_SCALE_FACTOR=2.4 ./build/ray --scene build/dragon-sun.scene --frames 224 --screenshot dragon-sun.png
+```
 
 [![Amber dragon over a checker floor and wall](media/amber-dragon.png)](media/amber-dragon.png)
 

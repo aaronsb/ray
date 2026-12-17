@@ -136,6 +136,8 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     info.variables = scene->variables;
     info.controls = scene->controls;
     info.physics = scene->physics;
+    info.splats = scene->splats;
+    info.viewpoints = scene->viewpoints;
     info.render = scene->render;
     auto next = createWindow(std::move(scene));
     if (!next) {
@@ -238,6 +240,19 @@ bool SceneSession::command(const QJsonArray& args) {
     } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {
         if (args.size() != 1)
             return false;
+    } else if (op == "save-image" || op == "export-ply") {
+        if (args.size() == 4 && op == "export-ply") {
+            if (args[2].toInt() < 2 || args[2].toInt() > 64 ||
+                args[3].toInt() < 1 || args[3].toInt() > 4096) return false;
+        } else if (args.size() != 2) return false;
+        if (!args[1].toString().endsWith(op == "save-image" ? ".png" : ".ply", Qt::CaseInsensitive))
+            return false;
+    } else if (op == "cancel-export") {
+        if (args.size() != 1) return false;
+    } else if (op == "viewpoint") {
+        if (args.size() != 2 || args[1].toString().isEmpty()) return false;
+    } else if (op == "splat-geometry" || op == "splat-caustics") {
+        if (args.size() != 2 || !args[1].isBool()) return false;
     } else if (op == "antialias") {
         if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
         if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
@@ -523,6 +538,8 @@ void SceneSession::showInspector(const Scene& scene) {
     scroll->setWidget(content);
     scroll->setWidgetResizable(true);
     auto* layout = new QVBoxLayout(content);
+    contactInfo = nullptr;
+    if (scene.splats || !scene.viewpoints.empty()) addCaptureControls(layout, scene);
     targets = nullptr;
     pauseBody = nullptr;
     if (scene.physics.active())
@@ -617,6 +634,72 @@ void SceneSession::showInspector(const Scene& scene) {
         inspectorDock->setWidget(panel.get());
     else
         panel->setVisible(visible);
+}
+
+void SceneSession::addCaptureControls(QVBoxLayout* layout, const Scene& scene) {
+    auto* group = new QGroupBox(scene.splats ? tr("Gaussian capture") : tr("Viewpoints"));
+    layout->addWidget(group);
+    auto* form = new QVBoxLayout(group);
+    if (!scene.viewpoints.empty()) {
+        auto* row = new QHBoxLayout;
+        form->addLayout(row);
+        auto add = [&](QString name, QString label) {
+            auto* button = new QPushButton(label);
+            row->addWidget(button);
+            connect(button, &QPushButton::clicked, group, [this, name] { command({"viewpoint", name}); });
+        };
+        add("home", tr("Home"));
+        for (const auto& [id, view] : scene.viewpoints) {
+            if (row->count() == 3) {
+                row = new QHBoxLayout;
+                form->addLayout(row);
+            }
+            auto name = QString::fromStdString(id);
+            add(name, name.left(1).toUpper() + name.mid(1) + " (" + QChar(view.key).toUpper() + ")");
+        }
+    }
+    if (!scene.splats) return;
+    const auto& set = *scene.splats;
+    if (!set.count) {
+        auto* missing = new QLabel(tr("Optional capture missing · %1").arg(
+            QFileInfo(QString::fromStdString(set.path.string())).fileName()));
+        missing->setWordWrap(true);
+        form->addWidget(missing);
+        return;
+    }
+    auto toggle = [&](QString op, QString label) {
+        auto* box = new QCheckBox(label);
+        box->setObjectName(op);
+        form->addWidget(box);
+        connect(box, &QCheckBox::clicked, group, [this, box, op](bool on) {
+            if (!command({op, on})) box->setChecked(!on);
+        });
+    };
+    if (set.surface || scene.physics.active()) {
+        toggle("splat-geometry", tr("Show collision geometry (G)"));
+        auto* legend = new QLabel(set.surface ? tr("Teal · surface     Gold · active faces")
+                                              : tr("Gold · active faces from splats"));
+        form->addWidget(legend);
+    }
+    if (set.surface && scene.physics.active() && scene.physics.caustics)
+        toggle("splat-caustics", tr("Show added caustics (V)"));
+    if (scene.physics.active()) {
+        contactInfo = new QLabel;
+        contactInfo->setWordWrap(true);
+        form->addWidget(contactInfo);
+    }
+}
+
+void SceneSession::updateSplatOverlay(bool geometry, bool caustics) {
+    if (!panel) return;
+    if (auto* box = panel->findChild<QCheckBox*>("splat-geometry")) box->setChecked(geometry);
+    if (auto* box = panel->findChild<QCheckBox*>("splat-caustics")) box->setChecked(caustics);
+}
+
+void SceneSession::updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions) {
+    if (contactInfo)
+        contactInfo->setText(tr("%1/%2 tiles · %3 faces · %4 evictions")
+                                 .arg(tiles).arg(capacity).arg(faces).arg(evictions));
 }
 
 void SceneSession::addTargets(QVBoxLayout* layout, const PhysicsScene& physics) {

@@ -1,5 +1,5 @@
 #version 460
-#include "park.glsl"
+#include "splat.glsl"
 struct Splat { vec4 xx; vec2 yy; uint surfaceId; float confidence; uint sh[24]; };
 layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
@@ -51,6 +51,7 @@ void main() {
     float confidence=shape[id].confidence;
     uint face=shape[id].surfaceId;
     bool matched=face>0u && face<=uint(faceCenter.length());
+    if(confidence<0.) { surface=vec3(-1.,0.,0.); return; }
     if(!matched) confidence=0.;
     float support=matched ? dot(faceCenter[face-1u].xyz-view.eye,view.forward) : 0.;
     // Blend continuous depths. Averaging unrelated triangle IDs has no meaning.

@@ -13,6 +13,38 @@ using Mesh = parametric::Mesh;
 btVector3 vec(const Scene::Vec& v) {
     return {float(v[0]), float(v[1]), float(v[2])};
 }
+
+// Keep the six existing outer planes. Fill only the complement of the
+// authored union, so touching and overlapping rooms have no internal walls.
+std::vector<Scene::Box> gaps(const Scene& scene) {
+    if (scene.regions.size() < 2) return {};
+    std::vector<Scene::Box> remaining{*scene.bounds}, next;
+    for (const auto& room : scene.regions) {
+        next.clear();
+        for (auto b : remaining) {
+            bool separate = false;
+            for (int i = 0; i < 3; ++i)
+                separate |= b.min[i] >= room.max[i] || b.max[i] <= room.min[i];
+            if (separate) {
+                next.push_back(b);
+                continue;
+            }
+            // Peel at most two slabs per axis from the intersection.
+            for (int i = 0; i < 3; ++i) {
+                if (b.min[i] < room.min[i]) {
+                    next.push_back(b);
+                    next.back().max[i] = b.min[i] = room.min[i];
+                }
+                if (b.max[i] > room.max[i]) {
+                    next.push_back(b);
+                    next.back().min[i] = b.max[i] = room.max[i];
+                }
+            }
+        }
+        remaining.swap(next);
+    }
+    return remaining;
+}
 const std::vector<std::string> shapes = {"sphere",      "round-brilliant", "emerald",        "rod",
                                          "cone",        "princess",        "hexagonal-rose", "teapot",
                                          "icosahedron", "octahedron",      "dragon"};
@@ -187,6 +219,7 @@ Mesh makeChain(float length, float attachment) {
 
 struct PhysicsWorld::Impl {
     Scene scene;
+    const std::vector<Scene::Box> excluded = gaps(scene);
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
     btDbvtBroadphase broadphase;
@@ -194,6 +227,16 @@ struct PhysicsWorld::Impl {
     btDiscreteDynamicsWorld world{&dispatcher, &broadphase, &solver, &config};
     std::map<std::string, Mesh> meshes;
     std::unique_ptr<SurfaceLod> surface;
+    std::unique_ptr<btRigidBody> terrain;
+    void attachSurface() {
+        if (!terrain) {
+            terrain = std::make_unique<btRigidBody>(0, nullptr, surface.get());
+            terrain->setFriction(.75);
+        } else {
+            world.removeRigidBody(terrain.get());
+        }
+        world.addRigidBody(terrain.get());
+    }
     std::map<std::pair<std::string, double>, std::unique_ptr<btCollisionShape>> colliders;
     std::vector<std::unique_ptr<btRigidBody>> walls;
     struct Item {
@@ -260,20 +303,22 @@ struct PhysicsWorld::Impl {
             double smallest = scene.bodies.empty() ? 1.0 : 10.0;
             for (const auto& [name, body] : scene.bodies) smallest = std::min(smallest, body.scale);
             surface = std::make_unique<SurfaceLod>(*scene.surface, float(smallest));
-            auto body = std::make_unique<btRigidBody>(0, nullptr, surface.get());
-            body->setFriction(.75);
-            world.addRigidBody(body.get());
-            walls.push_back(std::move(body));
+            attachSurface();
         }
-        for (const auto& box : scene.colliders) {
+        auto addBox = [&](btVector3 center, btVector3 half, float restitution) {
             auto& shape = colliders[{"box-" + std::to_string(walls.size()), 1}];
-            shape = std::make_unique<btBoxShape>(vec(box.half));
+            shape = std::make_unique<btBoxShape>(half);
             auto wall = std::make_unique<btRigidBody>(0, nullptr, shape.get());
-            wall->setWorldTransform(btTransform(btQuaternion::getIdentity(), vec(box.center)));
+            wall->setWorldTransform(btTransform(btQuaternion::getIdentity(), center));
+            wall->setRestitution(restitution);
             wall->setFriction(.75);
             world.addRigidBody(wall.get());
             walls.push_back(std::move(wall));
-        }
+        };
+        for (const auto& b : excluded)
+            addBox((vec(b.max)+vec(b.min))*.5f, (vec(b.max)-vec(b.min))*.5f, 1);
+        for (const auto& box : scene.colliders)
+            addBox(vec(box.center), vec(box.half), 0);
         for (auto& [id, b] : scene.bodies)
             for (const auto& name : b.shape == "mixed" ? shapes : std::vector<std::string>{b.shape}) {
                 // Share the render mesh across sizes. Each collider has one immutable scale.
@@ -322,6 +367,7 @@ struct PhysicsWorld::Impl {
     }
     ~Impl() {
         clear();
+        if (terrain) world.removeRigidBody(terrain.get());
         for (auto& w : walls)
             world.removeRigidBody(w.get());
     }
@@ -406,8 +452,7 @@ struct PhysicsWorld::Impl {
         }
     }
     // Keep the rotated collision shape inside the declared planes.
-    bool constrain(const btRigidBody& body, btVector3& center, bool clamp) const {
-        auto local = body.getWorldTransform();
+    bool constrain(const btRigidBody& body, btTransform local, btVector3& center, bool clamp) const {
         local.setOrigin({0, 0, 0});
         btVector3 lo, hi;
         body.getCollisionShape()->getAabb(local, lo, hi);
@@ -418,6 +463,27 @@ struct PhysicsWorld::Impl {
             if (!clamp && (center[i] < low || center[i] > high))
                 return false;
             center[i] = std::clamp(center[i], low, high);
+        }
+        for (const auto& b : excluded) {
+            const auto low = vec(b.min)-hi, high = vec(b.max)-lo;
+            const auto from = body.getCenterOfMassPosition();
+            // Sweep drag targets to the first wall, including when paused.
+            // Explicit placement can teleport directly to another room.
+            float enter = 0, exit = 1;
+            for (int i = 0; i < 3; ++i) {
+                const float delta = center[i]-from[i];
+                if (!clamp || std::abs(delta) < 1.e-7f) {
+                    if (center[i] <= low[i] || center[i] >= high[i]) exit = 0;
+                    continue;
+                }
+                float a = (low[i]-from[i])/delta, z = (high[i]-from[i])/delta;
+                enter = std::max(enter, std::min(a,z));
+                exit = std::min(exit, std::max(a,z));
+            }
+            if (enter < exit) {
+                if (!clamp) return false;
+                center = from.lerp(center, std::max(0.f, enter-1.e-5f));
+            }
         }
         return true;
     }
@@ -557,7 +623,7 @@ struct PhysicsWorld::Impl {
                 ++it;
         }
         fireTimers(); // Zero-delay events run after the emitter traversal.
-        if (surface) {
+        if (terrain) {
             surface->beginTick();
             for (const auto& item : items) surface->predict(*item.body);
         }
@@ -613,7 +679,7 @@ bool PhysicsWorld::move(size_t i, float x, float y, float z) {
         t.setRotation(shortestArcQuat(current, radial) * t.getRotation());
         center = anchor + radial * scene().pendulum->length;
     }
-    if (!impl->constrain(*b, center, false))
+    if (!impl->constrain(*b, t, center, false))
         return false;
     t.setOrigin(center);
     b->setCenterOfMassTransform(t);
@@ -682,7 +748,25 @@ std::optional<PhysicsWorld::Instance> PhysicsWorld::chain() const {
 
 PhysicsWorld::SurfaceStats PhysicsWorld::surfaceStats() const {
     if (!impl->surface) return {};
-    return {impl->surface->warmTiles(), impl->surface->fineFaces(), impl->surface->totalFaces()};
+    const auto& s = *impl->surface;
+    return {s.warmTiles(), s.fineFaces(), s.totalFaces(), s.capacity(), s.byteLimit(),
+            s.evictions(), s.generatedFaces()};
+}
+
+void PhysicsWorld::sampleSplat(const float* xyzOpacity, unsigned normalAxis) {
+    if (!impl->surface) {
+        static const Mesh empty;
+        impl->surface = std::make_unique<SurfaceLod>(empty, 1);
+    }
+    impl->surface->sample(xyzOpacity, normalAxis);
+}
+
+void PhysicsWorld::finishSplats() {
+    if (impl->surface && impl->surface->finishSamples()) impl->attachSurface();
+}
+
+std::vector<float> PhysicsWorld::contactTriangles() const {
+    return impl->surface ? impl->surface->contactTriangles() : std::vector<float>{};
 }
 
 int PhysicsWorld::selected() const {
@@ -731,7 +815,7 @@ void PhysicsWorld::drag(Vec origin, Vec direction) {
         return;
     auto& body = *impl->items[selected()].body;
     auto center = vec(origin) + vec(direction) * impl->depth - impl->grabOffset;
-    if (!impl->constrain(body, center, true))
+    if (!impl->constrain(body, body.getWorldTransform(), center, true))
         return;
     if (impl->paused) {
         move(selected(), center.x(), center.y(), center.z());

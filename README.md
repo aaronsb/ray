@@ -3,6 +3,7 @@
 Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics.
 Edit a scene, move the camera, or grab a swinging diamond. Ray stores indirect
 light on surfaces and keeps fine caustics in a separate photon map.
+It can [reuse camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal.
 Ray can [trace back to the lamp](docs/light-field.md#can-the-wall-see-the-lamp) through faceted or smooth glass.
 Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-can-also-lose-detail) whose corners missed the floor. The
 [light field guide](docs/light-field.md) shows what converges as you watch.
@@ -57,11 +58,15 @@ Open [Gem Spectrum](scenes/optics/gem-spectrum.scene) for a fixed view of
 three cuts. Use **Ctrl+D → Camera orbit → Start orbit** to circle them at
 a fixed distance. [Compare the wall before and after reverse checks](docs/gallery.md#where-did-the-dots-go).
 
+[![A clear dragon and a smaller amber dragon casting caustics in sunlight](docs/media/dragon-sun.png)](docs/media/dragon-sun.png)
+
+In [dragon.scene](scenes/showcase/dragon.scene), stop the camera and watch
+the glass settle. Toggle **Antialias when settled** in **Ctrl+D** to
+[compare the same view](docs/dragon.md#antialiasing-when-the-camera-settles).
+
 Other starting points include the [pendant tour](scenes/physics/pendant-tour.scene),
-[animated focus pull](scenes/materials/tracks.scene), [glass dragon](scenes/showcase/dragon.scene)
-and [Bézier teapots](scenes/showcase/teapot.scene). For a controlled
-comparison of glass sampling, open the [dragon study](docs/dragon.md)
-and try the [amber studio scene](docs/examples/amber-dragon.scene).
+[animated focus pull](scenes/materials/tracks.scene), [Bézier teapots](scenes/showcase/teapot.scene)
+and the [amber studio scene](docs/examples/amber-dragon.scene).
 
 ## Run and capture
 
@@ -78,6 +83,18 @@ restarts the [capture count](docs/scene-controls.md#choose-how-to-launch).
 Different scenes can have very different amounts of lighting work left
 at frame 128.
 
+## Gaussian datasets
+
+Open a compatible 3DGS PLY with `(splat-set "capture.ply")`. Ray can mix
+it with live objects, sample it for reflections and build local collision
+surfaces as bodies move. **Render → Export Gaussian PLY…** also works on
+a scene built entirely from Ray geometry. Choose **Render → Export Gaussian
+sweep…** to capture the far side of the objects and include the sky.
+
+[![A mirror reflects the bicycle while a glass teapot rests on the grass](docs/media/splat-mirror.png)](docs/splats/park.md)
+
+[Rendering pipeline](docs/splats/pipeline.md) · [Park and physics](docs/splats/park.md) · [Bake, reload and add an object](docs/splats/round-trip.md)
+
 ## Check a change
 
 ```sh
@@ -85,6 +102,7 @@ at frame 128.
 ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/images.py
+python3 tests/splats.py
 ```
 
 The first two commands work without a visible window. Install `spirv-val`
@@ -109,7 +127,7 @@ use a Vulkan display with validation enabled. The image checks also need Pillow.
 ## Contributing and license
 
 This is a personal research project. Issues and pull requests are welcome.
-Ray’s code is MIT-licensed.
+Ray’s code is available under the [MIT License](LICENSE).
 
 See the [asset notes](scenes/assets/README.md) for the sources of the XYZ RGB
 Dragon and Martin Newell’s Utah teapot. The dragon has separate usage terms.

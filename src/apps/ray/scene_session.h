@@ -42,6 +42,10 @@ class SceneSession : public QMainWindow {
     void reportFrame(const QString& title);
     bool command(const QJsonArray& args);
     void ready();
+    void exportProgress(int view, int views);
+    void exportFinished(const QString& file, bool ok);
+    void updateSplatOverlay(bool geometry, bool caustics);
+    void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
     void updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected, bool paused);
 
@@ -54,6 +58,10 @@ class SceneSession : public QMainWindow {
     QTreeWidget *sceneFiles = nullptr, *relationships = nullptr;
     QTimer* graphTimer = nullptr;
     void lintSource();
+    void addCaptureControls(QVBoxLayout*, const Scene&);
+    void saveRender(bool splats, bool sweep = false);
+    class QProgressDialog* exportDialog = nullptr;
+    QLabel* contactInfo = nullptr;
     void addTargets(QVBoxLayout*, const parametric::PhysicsScene&);
     void addOrbitControls(QVBoxLayout*);
     QPushButton* orbitButton = nullptr;

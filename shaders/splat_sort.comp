@@ -1,5 +1,5 @@
 #version 460
-#include "park.glsl"
+#include "splat.glsl"
 layout(local_size_x=256) in;
 shared uint scan[256];
 void main() {
@@ -34,7 +34,7 @@ void main() {
         uint key = 65536;
         vec2 xy = vec2(dot(view.right,d),dot(view.down,d))*view.focal;
         if (dot(vec4(p.xyz,1.),view.plane)>=0. && z>.01 && p.w>=1./255. && all(lessThan(abs(xy),.8*z*vec2(view.width,view.height)))) {
-            // Logarithmic buckets preserve depth precision close to the bench.
+            // Logarithmic buckets preserve depth precision close to the camera.
             key = uint(clamp(59000.-4096.*log2(z),0.,65535.));
             atomicAdd(bins[key],1);
         }

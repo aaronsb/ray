@@ -31,10 +31,10 @@ int main(int argc, char* argv[]) {
     parser.addOption(screenshotOption);
     QCommandLineOption splatOut("splat-out", "Bake a Gaussian PLY from the rendered scene.", "file.ply");
     parser.addOption(splatOut);
-    parser.addOption({"splat-views", "Number of evenly spaced orbit views for --splat-out.", "count", "1"});
+    parser.addOption({"splat-views", "Number of settled sweep views for --splat-out (1-64).", "count", "1"});
 
     QCommandLineOption framesOption(QStringList() << "frames",
-                                    "Number of frames to accumulate before screenshot (default: 30).",
+                                    "Frames per capture (default 30, or 64 per view for a Gaussian sweep).",
                                     "count", "30");
     parser.addOption(framesOption);
 
@@ -188,7 +188,7 @@ int main(int argc, char* argv[]) {
             window.setProperty("splatExport",bake);
             window.setProperty("splatViews",views);
             QString filename = parser.value(bake ? splatOut : screenshotOption);
-            uint32_t frames = parser.value(framesOption).toUInt();
+            uint32_t frames = views > 1 && !parser.isSet(framesOption) ? 64 : parser.value(framesOption).toUInt();
             bool exitAfter = !parser.isSet(noExitOption);
 
             printf("Screenshot mode: %s after %u frames%s\n", qPrintable(filename), frames,
@@ -205,6 +205,23 @@ int main(int argc, char* argv[]) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
+            if (args[0] == "cancel-export") {
+                renderer->cancelExport();
+                return true;
+            }
+            if (renderer->exporting()) return false;
+            if (args[0] == "viewpoint")
+                return renderer->viewpoint(args[1].toString().toStdString());
+            if (args[0] == "splat-geometry" || args[0] == "splat-caustics")
+                return renderer->setSplatOverlay(args[0] == "splat-geometry", args[1].toBool());
+            if (args[0] == "export-ply")
+                return renderer->queueSplatExport(args[1].toString(), args.at(2).toInt(1), args.at(3).toInt(1));
+            if (args[0] == "save-image") {
+                const auto file = args[1].toString();
+                if (!renderer->saveScreenshot(file)) return false;
+                emit window.exportFinished(file, true);
+                return true;
+            }
             if (args[0] == "orbit") {
                 renderer->setOrbitSpeed(args[1].toDouble());
                 return true;
@@ -245,6 +262,10 @@ int main(int argc, char* argv[]) {
             }
             return false;
         };
+        QObject::connect(&window, &RayWindow::exportProgress, &session, &SceneSession::exportProgress);
+        QObject::connect(&window, &RayWindow::exportFinished, &session, &SceneSession::exportFinished);
+        QObject::connect(&window, &RayWindow::splatOverlayChanged, &session, &SceneSession::updateSplatOverlay);
+        QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });

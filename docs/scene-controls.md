@@ -19,7 +19,9 @@ Run these commands from the repository root.
 | `--view` | Open a standalone viewer. |
 | `--inspect` | Show the Developer controls dock or floating panel. |
 | `--screenshot file.png` | Open a viewer, capture the rendered image and exit. Requires a graphical session. |
-| `--frames n` | Capture after 30 frames by default. Physics, tracks, auto-spin and orbit count total displayed frames. In a static view, camera changes restart the count. |
+| `--splat-out file.ply` | Bake visible surfaces to a Gaussian PLY. Use separately from `--screenshot`. |
+| `--splat-views n` | Bake 1–64 views around the current target. Default 1. A sweep settles at each camera pose and includes the native outdoor sky. |
+| `--frames n` | Set frames per view. The default is 64 for multi-view PLY sweeps and 30 otherwise. Physics, tracks, auto-spin and orbit count total displayed frames. In a static view, camera changes restart the count. |
 | `--no-exit` | Keep the viewer open after the capture. |
 | `--seconds s` | Limit idle refinement after a change to 0–86,400 seconds. Zero lets it finish. Captures and active playback can keep rendering. |
 | `--spin` | Rotate the first mesh continuously. Physics scenes disable auto-spin. |
@@ -104,6 +106,14 @@ file, or the working directory for an untitled scene. The editor prompts
 before closing, reloading or changing files with unsaved edits.
 
 To share the entire workspace, use your desktop’s window capture tool.
+The **Render** menu saves the current view as a PNG or exports a
+[Gaussian PLY](splats/round-trip.md). **Export Gaussian sweep…** holds the
+scene still for 2–64 views with 1–4096 frames per view. Completion or
+cancellation restores your original camera. **Quick screenshot** writes a
+timestamped PNG. In [capture scenes](splats/park.md), Developer controls
+can show collision faces, usage counters and added caustics when available.
+Named viewpoints switch cameras without resetting a drop.
+
 Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 
 ## Camera and inspection
@@ -136,6 +146,14 @@ restarting the swing.
 **Ctrl+R** restores disk values. A `control` button can call an action,
 emit or repeat a batch, spawn a body, pause, clear, restart or reset.
 See [physics and moving scenes](physics.md) for the differences.
+
+**Antialias when settled** is on by default in Developer controls.
+With a pinhole camera and still geometry, it spends up to 32,768 extra
+rays per frame on high-contrast edges and [divergent glass paths](dragon.md#antialiasing-when-the-camera-settles).
+This includes silhouettes, textures, reflections and analytic shapes in
+the general renderer. The specialized projection room has its own sampling.
+Uncheck it to compare the center-ray view without reloading the scene.
+Opening the pupil uses the physical lens sampler instead.
 
 Under **Camera orbit · live**, set the target coordinates and **Distance**
 in scene units. Choose **Start orbit** to circle that point in a horizontal
@@ -194,6 +212,11 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
 | `["target",0,1,0]` | Change the Vulkan camera target |
 | `["distance",6]` | Set the distance from the eye to the target in scene units |
+| `["viewpoint","wide"]` | Jump to a named viewpoint or `home` |
+| `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
+| `["save-image","view.png"]`, `["export-ply","view.ply"]` | Save the live view as PNG or bake it as Gaussian PLY |
+| `["export-ply","sweep.ply",24,64]`, `["cancel-export"]` | Sweep with a view count and frames per view, or cancel the current export |
+| `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
 | `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |

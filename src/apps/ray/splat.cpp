@@ -1,6 +1,7 @@
 // Cache the main splat view and one reflected view while the camera is still.
 // Ray's meshes, photon grid and Bullet simulation remain live every frame.
 #include "ray_renderer.h"
+#include "splat_sweep.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -35,11 +36,11 @@ constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT
 
 void check(VkResult result) {
     if (result != VK_SUCCESS)
-        qFatal("Park Vulkan resource error %d", result);
+        qFatal("SplatPass Vulkan resource error %d", result);
 }
 } // namespace
 
-struct RayRenderer::Park {
+struct RayRenderer::SplatPass {
     RayRenderer &r;
     QVulkanDeviceFunctions *vk;
     VkDevice device;
@@ -83,7 +84,7 @@ struct RayRenderer::Park {
     RayCamera previous{};
     bool dirty = true, geometry = false;
 
-    Park(RayRenderer &renderer, const parametric::SplatSet &set, QFile &file)
+    SplatPass(RayRenderer &renderer, const parametric::SplatSet &set, QFile &file)
         : r(renderer), vk(r.m_devFuncs), device(r.m_window->device()) {
         for (auto root : r.m_csgScene.roots()) {
             const auto &node = r.m_csgScene.nodes()[root];
@@ -159,6 +160,12 @@ struct RayRenderer::Park {
                         Shape out{};
                         auto matrix =
                             QQuaternion(tail[4], tail[5], tail[6], tail[7]).normalized().toRotationMatrix();
+                        if (start+i >= set.skyCount && r.m_physics && pos[3] >= .1f && !links[i].face) {
+                            const int j = std::min_element(tail+1,tail+4) - (tail+1);
+                            auto n = rotate({matrix(0,j),matrix(1,j),matrix(2,j)});
+                            float axes[]{std::abs(n.x()),std::abs(n.y()),std::abs(n.z())};
+                            r.m_physics->sampleSplat(pos, std::max_element(axes,axes+3)-axes);
+                        }
                         for (int j = 0; j < 3; ++j) {
                             auto v = rotate({matrix(0, j), matrix(1, j), matrix(2, j)}) *
                                      (set.scale * std::exp(std::clamp(tail[1 + j], -20.f, 20.f)));
@@ -169,7 +176,8 @@ struct RayRenderer::Park {
                             out.cov[4] += v.y() * v.z();
                             out.cov[5] += v.z() * v.z();
                         }
-                        if (links[i].face <= faces) {
+                        if (start+i < set.skyCount) out.confidence = -1.f;
+                        else if (links[i].face <= faces) {
                             out.face = links[i].face;
                             out.confidence = std::clamp(links[i].confidence, 0.f, 1.f);
                         }
@@ -184,6 +192,7 @@ struct RayRenderer::Park {
                 }
             });
         });
+        if (r.m_physics) r.m_physics->finishSplats();
         upload(samples, std::max<size_t>(1, faces) * 16, [&](char *p) {
             if (!faces) {
                 memset(p, 0, 16);
@@ -254,7 +263,7 @@ struct RayRenderer::Park {
         rp.dependencyCount = 2;
         rp.pDependencies = deps;
         check(vk->vkCreateRenderPass(device, &rp, nullptr, &pass));
-        project = r.graphicsPipeline(pass, layout, "park", true);
+        project = r.graphicsPipeline(pass, layout, "splat", true);
         auto compute = [&](QString name, VkPipeline &pipeline) {
             VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
             ci.layout = layout;
@@ -265,13 +274,13 @@ struct RayRenderer::Park {
                 r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
             const VkSpecializationMapEntry entry{0, 0, sizeof(float)};
             const VkSpecializationInfo spec{1, &entry, sizeof(float), &r.m_render.causticCellSize};
-            if (name == "park_resolve")
+            if (name == "splat_resolve")
                 ci.stage.pSpecializationInfo = &spec;
             check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
             vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
         };
-        compute("park_sort", sort);
-        compute("park_resolve", resolve);
+        compute("splat_sort", sort);
+        compute("splat_resolve", resolve);
         printf("Splat set: %u Gaussians, %zu surface triangles\n", view.count, faces);
     }
 
@@ -378,7 +387,7 @@ struct RayRenderer::Park {
             vk->vkFreeMemory(device, layer.memory, nullptr);
         }
     }
-    ~Park() {
+    ~SplatPass() {
         for (auto pipeline : {sort, project, resolve})
             vk->vkDestroyPipeline(device, pipeline, nullptr);
         vk->vkDestroyRenderPass(device, pass, nullptr);
@@ -391,8 +400,8 @@ struct RayRenderer::Park {
     }
 };
 
-void RayRenderer::initPark() {
-    if (!m_park) {
+void RayRenderer::initSplatPass() {
+    if (!m_splatPass) {
         if (!m_splats)
             return;
         const auto &limits = m_window->physicalDeviceProperties()->limits;
@@ -403,18 +412,20 @@ void RayRenderer::initPark() {
             qWarning("Splat set unavailable or too large for this device: %s", qPrintable(file.fileName()));
             return;
         }
-        m_park = std::make_shared<Park>(*this, *m_splats, file);
-        m_park->geometry = qEnvironmentVariableIntValue("RAY_PARK_GEOMETRY") != 0;
+        m_splatPass = std::make_shared<SplatPass>(*this, *m_splats, file);
+        m_splatPass->geometry = qEnvironmentVariableIntValue("RAY_SPLAT_GEOMETRY") != 0;
     }
-    m_park->resize();
+    m_splatPass->resize();
+    emit static_cast<RayWindow*>(m_window)->splatOverlayChanged(m_splatPass->geometry,
+                                                               m_splatPass->view.gain > 0);
 }
-void RayRenderer::releaseParkImages() {
-    if (m_park)
-        m_park->releaseImages();
+void RayRenderer::releaseSplatPassImages() {
+    if (m_splatPass)
+        m_splatPass->releaseImages();
 }
 
 void RayRenderer::rasterSplats(VkCommandBuffer cmd, VkFramebuffer target) {
-    auto &p = *m_park;
+    auto &p = *m_splatPass;
     auto &v = p.view;
     auto vk = m_devFuncs;
     auto push = [&] { vk->vkCmdPushConstants(cmd, p.layout, stages, 0, sizeof(v), &v); };
@@ -478,12 +489,12 @@ void RayRenderer::scheduleProbes(VkCommandBuffer cmd) {
     parametric::Vec3 eye;
     m_camera.getPosition(eye.x, eye.y, eye.z);
     auto forward = m_camera.forward();
-    auto &p = *m_park;
+    auto &p = *m_splatPass;
     auto &v = p.view;
     if (!jobs.schedule(eye, {forward.x(), forward.y(), forward.z()}, v.height/m_camera.filmScale)) return;
 
-    // Inverse of the cubemap addressing in escapedRadiance. The park alone
-    // is captured. Native objects are still intersected along the actual ray.
+    // Inverse of the cubemap addressing in escapedRadiance. Only project the PLY.
+    // Native objects are still intersected along the actual ray.
     static const QVector3D normal[] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     static const QVector3D right[] = {{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}};
     const auto saved = v;
@@ -526,8 +537,8 @@ void RayRenderer::scheduleProbes(VkCommandBuffer cmd) {
     jobs.finishFace(m_field.pose);
 }
 
-void RayRenderer::recordPark(VkCommandBuffer cmd, const RayPushConstants &pc) {
-    auto &p = *m_park;
+void RayRenderer::recordSplatPass(VkCommandBuffer cmd, const RayPushConstants &pc) {
+    auto &p = *m_splatPass;
     auto &v = p.view;
     auto vk = m_devFuncs;
     v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
@@ -574,7 +585,31 @@ void RayRenderer::recordPark(VkCommandBuffer cmd, const RayPushConstants &pc) {
     v.plane = plane;
     barrier(compute, write, compute, read | write);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.resolve);
-    v.pass = p.geometry ? 3u : 0u;
+    const bool inspect = p.geometry && !m_window->property("splatExport").toBool();
+    if (inspect) {
+        // Reuse the depth pass's last normal word and the already consumed
+        // sort histogram. This path only runs while inspecting contacts.
+        v.pass = 4;
+        push();
+        vk->vkCmdDispatch(cmd, (pc.width+15)/16, (pc.height+15)/16, 1);
+        const auto triangles = m_physics ? m_physics->contactTriangles() : std::vector<float>{};
+        const auto count = v.count;
+        v.pass = 5;
+        for (size_t start=0; start<triangles.size(); ) {
+            const size_t floats = std::min<size_t>(9*1800, triangles.size()-start);
+            barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | read | write);
+            vk->vkCmdUpdateBuffer(cmd,p.order.handle,16,floats*sizeof(float),triangles.data()+start);
+            barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, compute, read);
+            v.count = floats/9;
+            push();
+            vk->vkCmdDispatch(cmd,(v.count+255)/256,1,1);
+            start += floats;
+        }
+        v.count = count;
+        barrier(compute, write, compute, read | write);
+    }
+    v.pass = inspect ? 3u : 0u;
     // Resolve reads display-space splats. Convert the linear metal
     // reflectance using the same gamma as the camera shader.
     const auto axis = v.x;
@@ -587,25 +622,32 @@ void RayRenderer::recordPark(VkCommandBuffer cmd, const RayPushConstants &pc) {
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
 }
 
-bool RayRenderer::parkKey(int key) {
+bool RayRenderer::setSplatOverlay(bool geometry, bool on) {
+    if (!m_splatPass) return false;
+    if (geometry) {
+        if (!m_splats->surface && !m_physics) return false;
+        m_splatPass->geometry = on;
+    } else {
+        if (!m_splats->surface || !m_causticsActive) return false;
+        m_splatPass->view.gain = on ? 12 : 0;
+    }
+    emit static_cast<RayWindow*>(m_window)->splatOverlayChanged(m_splatPass->geometry,
+                                                               m_splatPass->view.gain > 0);
+    m_window->requestUpdate();
+    return true;
+}
+
+bool RayRenderer::splatKey(int key) {
     if (key == Qt::Key_Home)
         m_camera = m_initialCamera;
-    else if (m_splats->surface && key == Qt::Key_W) {
-        m_camera = m_initialCamera;
-        applyCamera({{-7.8, 5.5, 11.9}, {1, -1, 0}});
-        m_camera.filmScale = 24.f / 33;
-    } else if (m_splats->surface && key == Qt::Key_F) {
-        m_camera = m_initialCamera;
-        applyCamera({{3.5, -.2, 12.}, {0, -6.3, 4.8}});
-        m_camera.filmScale = 24.f / 33;
-    } else if (m_physics && key == Qt::Key_R)
+    else if (m_physics && key == Qt::Key_R)
         m_physics->command("restart", "");
     else if (m_physics && key == Qt::Key_Space)
         m_physics->command("pause", "");
-    else if (m_splats->surface && key == Qt::Key_G)
-        m_park->geometry = !m_park->geometry;
+    else if ((m_splats->surface || m_physics) && key == Qt::Key_G)
+        return setSplatOverlay(true, !m_splatPass->geometry);
     else if (m_splats->surface && m_causticsActive && key == Qt::Key_V)
-        m_park->view.gain = m_park->view.gain > 0 ? 0 : 12;
+        return setSplatOverlay(false, m_splatPass->view.gain == 0);
     else
         return false;
     markCameraMotion();
@@ -619,12 +661,30 @@ struct RayRenderer::SplatWriter {
     QSaveFile file;
     qint64 countOffset;
     uint32_t count = 0;
+    SplatSweep sweep;
     explicit SplatWriter(const QString &path) : file(path) {}
 };
 
-bool RayRenderer::exportSplats(const QString &path, const QImage &image, const float *hits) {
+bool RayRenderer::exportSplats(const QString &path, const QImage &image, const float *hits, uint32_t skyCount) {
     const auto *source = m_splats ? &*m_splats : nullptr;
-    const auto rest = source ? 3 * (source->coefficients - 1) : 0;
+    const auto rest = source ? 3 * (source->coefficients - 1) : (m_bakeViews > 1 ? 9u : 0u);
+    float x, y, z;
+    m_camera.getPosition(x, y, z);
+    auto inverse = [&](QVector3D v) {
+        if (!source)
+            return v;
+        QVector3D p;
+        for (int i = 0; i < 3; ++i) {
+            auto a = source->axes[i];
+            p += v[i] * QVector3D(a.x, a.y, a.z);
+        }
+        return p;
+    };
+    auto eye = QVector3D(x, y, z);
+    if (source)
+        eye -= QVector3D(source->at.x, source->at.y, source->at.z);
+    float pixel = m_camera.filmScale / image.height();
+    float scale = source ? 1.f / source->scale : 1.f;
     if (!m_writer) {
         m_writer = std::make_shared<SplatWriter>(path);
         auto &out = m_writer->file;
@@ -633,6 +693,17 @@ bool RayRenderer::exportSplats(const QString &path, const QImage &image, const f
         QByteArray header = "ply\nformat binary_little_endian 1.0\nelement vertex ";
         m_writer->countOffset = header.size();
         header += "0000000000\n";
+        // Keep the first camera with the bake, even for a multi-view file.
+        QVector3D target(m_camera.targetX, m_camera.targetY, m_camera.targetZ);
+        if (source) target -= QVector3D(source->at.x, source->at.y, source->at.z);
+        header += "comment ray_camera_v1";
+        for (auto position : {eye, target}) {
+            const auto local = scale * inverse(position);
+            for (int i = 0; i < 3; ++i) header += ' ' + QByteArray::number(local[i], 'g', 9);
+        }
+        header += ' ' + QByteArray::number(24.f / m_camera.filmScale, 'g', 9) + '\n';
+        const uint32_t sky = source ? source->skyCount : skyCount;
+        if (sky) header += "comment ray_sky_v1 " + QByteArray::number(sky) + '\n';
         auto property = [&](QByteArray name) { header += "property float " + name + "\n"; };
         for (auto k : {"x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"})
             property(k);
@@ -659,72 +730,89 @@ bool RayRenderer::exportSplats(const QString &path, const QImage &image, const f
     }
     auto &writer = *m_writer;
     auto &out = writer.file;
-    float x, y, z;
-    m_camera.getPosition(x, y, z);
-    auto inverse = [&](QVector3D v) {
-        if (!source)
-            return v;
-        QVector3D p;
-        for (int i = 0; i < 3; ++i) {
-            auto a = source->axes[i];
-            p += v[i] * QVector3D(a.x, a.y, a.z);
-        }
-        return p;
-    };
-    auto eye = QVector3D(x, y, z);
-    if (source)
-        eye -= QVector3D(source->at.x, source->at.y, source->at.z);
-    float pixel = m_camera.filmScale / image.height();
-    float scale = source ? 1.f / source->scale : 1.f;
     QByteArray block;
     block.reserve(1 << 20);
-    // Every sample covers one pixel on its tangent plane. Stretch along
-    // the projected ray at grazing incidence, with a limit near silhouettes.
-    for (int j = 0; j < image.height(); ++j)
-        for (int i = 0; i < image.width(); ++i) {
-            auto h = hits + 4 * (j * image.width() + i);
-            if (!(h[0] > 0 && std::isfinite(h[0])))
-                continue;
-            auto ray = m_camera.forward() + pixel * ((i + .5f - image.width() * .5f) * m_camera.right() -
-                                                     (j + .5f - image.height() * .5f) * m_camera.up());
-            auto pos = scale * inverse(eye + ray * h[0]);
-            auto n = inverse({h[1], h[2], h[3]}).normalized();
-            auto view = inverse(ray).normalized();
-            auto tangent = QVector3D::crossProduct(n, view);
-            if (tangent.lengthSquared() < 1.e-8f)
-                tangent = QVector3D::crossProduct(n, inverse(m_camera.right()));
-            tangent.normalize();
-            auto q = QQuaternion::fromAxes(tangent, QVector3D::crossProduct(n, tangent), n).normalized();
-            auto rgb = image.constScanLine(j) + 4 * i;
-            float row[62] = {pos.x(), pos.y(), pos.z(), n.x(), n.y(), n.z()};
-            for (int c = 0; c < 3; ++c)
-                row[6 + c] = (rgb[c] / 255.f - .5f) / .282094792f;
-            float *tail = row + 9 + rest;
-            float sigma = std::max(1.e-9f, .76f * pixel * h[0] * scale);
-            tail[0] = 4.6f;
-            tail[1] = std::log(sigma);
-            tail[2] = std::log(sigma / std::max(.2f, std::abs(QVector3D::dotProduct(n, view))));
-            tail[3] = std::log(.1f * sigma);
-            tail[4] = q.scalar();
-            tail[5] = q.x();
-            tail[6] = q.y();
-            tail[7] = q.z();
-            block.append(reinterpret_cast<const char *>(row), (17 + rest) * 4);
-            if (++writer.count > 65535u * 256u) {
-                qWarning("Too many splats, reduce views or resolution");
-                return false;
-            }
-            if (block.size() >= (1 << 20)) {
-                if (out.write(block) != block.size())
-                    return false;
-                block.clear();
-            }
+    const auto& limits = m_window->physicalDeviceProperties()->limits;
+    const uint32_t limit = std::min({65535u * 256u, limits.maxStorageBufferRange / 128u,
+                                     limits.maxComputeWorkGroupCount[0] * 256u});
+    auto append = [&](QVector3D pos, QVector3D n, QVector3D view, float sigma,
+                      const SplatAppearance& appearance) {
+        auto tangent = QVector3D::crossProduct(n, view);
+        if (tangent.lengthSquared() < 1.e-8f) {
+            const auto axis = std::abs(n.x()) < .9f ? QVector3D(1,0,0) : QVector3D(0,1,0);
+            tangent = QVector3D::crossProduct(n, axis);
         }
+        tangent.normalize();
+        auto q = QQuaternion::fromAxes(tangent, QVector3D::crossProduct(n, tangent), n).normalized();
+        float row[62] = {pos.x(), pos.y(), pos.z(), n.x(), n.y(), n.z()};
+        appearance.encode(row+6, rest);
+        float *tail = row + 9 + rest;
+        sigma = std::max(1.e-9f, sigma);
+        tail[0] = 4.6f;
+        tail[1] = std::log(sigma);
+        tail[2] = std::log(sigma / std::max(.2f, std::abs(QVector3D::dotProduct(n, view))));
+        tail[3] = std::log(.1f * sigma);
+        tail[4] = q.scalar();
+        tail[5] = q.x();
+        tail[6] = q.y();
+        tail[7] = q.z();
+        block.append(reinterpret_cast<const char *>(row), (17 + rest) * 4);
+        if (++writer.count > limit) {
+            qWarning("Too many splats for this device, reduce the resolution");
+            return false;
+        }
+        if (block.size() >= (1 << 20)) {
+            if (out.write(block) != block.size()) return false;
+            block.clear();
+        }
+        return true;
+    };
+    // The complete sky is sampled once at the first pose. Put it before
+    // the surfaces so later round trips can copy the same prefix intact.
+    if (skyCount) {
+        const QVector3D target(m_camera.targetX, m_camera.targetY, m_camera.targetZ);
+        const float radius = std::clamp(512.f * m_camera.distance, 512.f, 12000.f);
+        const float sigma = radius * std::sqrt(4.f * float(M_PI) / skyCount);
+        const float* sky = hits + 4 * image.width() * image.height();
+        for (uint32_t i = 0; i < skyCount; ++i) {
+            const auto* p = sky + 4*i;
+            const QVector3D d(p[0], p[1], p[2]);
+            const auto* rgb = reinterpret_cast<const unsigned char*>(p+3);
+            SplatAppearance appearance;
+            appearance.color = QVector3D(rgb[0],rgb[1],rgb[2]) / 255.f;
+            if (!append(target + d * radius, -d, d, sigma, appearance)) return false;
+        }
+        printf("Sweep sky: %u environment Gaussians\n", skyCount);
+    }
+    if (m_bakeViews > 1) {
+        if (writer.count > limit || !writer.sweep.collect(m_camera, image, hits, m_bakeView, m_bakeViews,
+                                                          limit - writer.count, inverse)) return false;
+        if (m_bakeView + 1 < m_bakeViews) return out.write(block) == block.size();
+        const auto origin = source ? QVector3D(source->at.x, source->at.y, source->at.z) : QVector3D();
+        for (const auto& sample : writer.sweep.samples) {
+            if (!append(scale * inverse(sample.position-origin), inverse(sample.normal).normalized(),
+                        inverse(sample.ray).normalized(), scale * sample.sigma, sample.appearance)) return false;
+        }
+    } else {
+        // A single view can stream directly to disk with no collector array.
+        auto forward = m_camera.forward(), right = m_camera.right(), up = m_camera.up();
+        for (int j = 0; j < image.height(); ++j)
+            for (int i = 0; i < image.width(); ++i) {
+                auto h = hits + 4 * (j * image.width() + i);
+                if (!(h[0] > 0 && std::isfinite(h[0]))) continue;
+                auto ray = forward + pixel * ((i + .5f - image.width() * .5f) * right -
+                                              (j + .5f - image.height() * .5f) * up);
+                auto rgb = image.constScanLine(j) + 4 * i;
+                SplatAppearance appearance;
+                appearance.color = QVector3D(rgb[0],rgb[1],rgb[2]) / 255.f;
+                appearance.support = 1.f;
+                if (!append(scale * inverse(eye + ray * h[0]), inverse({h[1], h[2], h[3]}).normalized(),
+                            inverse(ray).normalized(), .76f * pixel * h[0] * scale, appearance)) return false;
+            }
+    }
     if (out.write(block) != block.size())
         return false;
     printf("PLY bake: %u Gaussians\n", writer.count);
-    if (m_bakeView + 1 < m_bakeViews)
-        return true;
     if (!writer.count || !out.seek(writer.countOffset) ||
         out.write(QByteArray::number(writer.count).rightJustified(10, '0')) != 10)
         return false;

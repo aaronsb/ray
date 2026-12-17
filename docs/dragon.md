@@ -5,11 +5,69 @@ adjacent camera rays in different directions. The light it casts on the
 floor also folds and stretches across thousands of small triangles.
 The fastest way to tell those effects apart is to turn off the photon pass.
 
+## Antialiasing when the camera settles
+
+| One camera sample | Adaptive pinhole sampling |
+| --- | --- |
+| [![Speckled glass along the spine](media/dragon-interior.png)](media/dragon-interior.png) | [![The same dragon with smoother transmission](media/dragon-settled.png)](media/dragon-settled.png) |
+
+Open the images at full size. Look at the ridge between the shoulder and
+the tail. Both views used 128 frames, the same 1280 × 960 camera and the
+same caustics solver. The left capture predates camera antialiasing.
+The floor pattern remains sharp as the glass clears. These captures and
+timings show the first glass-only implementation. The current renderer
+also [samples opaque edges](light-field.md#settled-antialiasing) and
+[reuses directional camera paths](light-field.md#directional-camera-paths).
+
+Open [dragon.scene](../scenes/showcase/dragon.scene), press **Ctrl+D** and
+toggle **Antialias when settled**. The default is on. Stop moving the
+camera to let [divergent paths](light-field.md#settled-antialiasing) accumulate
+inside each pixel. Camera movement clears these samples. The
+[gallery](gallery.md#from-a-scan-to-a-casting) shows both dragons in full.
+
+For a rough measure, take the mean of the three 8-bit channels at a pixel
+and compare it with the mean of its four direct neighbors. Count absolute
+differences greater than 70. In the interior of the rectangle from
+(400, 180) to (1100, 560), with the upper bounds excluded, the count fell
+from 6,773 to 379. This also counts real edges. It measures local variation
+and cannot establish physical accuracy. Some tiny highlights and
+silhouette speckles remain.
+
+| View on Radeon RX 7900 XTX | Before | With settling |
+| --- | ---: | ---: |
+| Default view, 800 × 600, 80 frames | 59.5 ms | 60.4 ms |
+| Close view above, 1280 × 960, 128 frames | 66.2 ms | 78.3 ms |
+
+These are GPU averages for individual runs, including the photon passes.
+Extra work depends on how much glass fills the image and how quickly
+nearby rays diverge. The [close camera commands](#why-the-floor-can-also-lose-detail)
+recreate the framing of the right image.
+
+## How much does path reuse save?
+
+To isolate the camera work, use the same close view with caustics off.
+Leave settled antialiasing enabled in both runs.
+
+```sh
+printf '(include "../scenes/showcase/dragon.scene")\n(camera (at 3.8 5.5 6.7) (target 0 0.65 0))\n(render (caustics off))\n' > build/dragon-camera.scene
+RAY_DISABLE_OPTICS=1 ./build/ray --scene build/dragon-camera.scene --frames 96 --screenshot uncached.png
+./build/ray --scene build/dragon-camera.scene --frames 96 --screenshot cached.png
+```
+
+On a Radeon RX 7900 XTX at 800 × 600, two runs in opposite order averaged
+31.6 ms per frame without the pinhole cache and 16.5 ms with it. The
+first pair of final images differed by less than 0.03 levels per channel
+on average on an 8-bit scale. These measurements cover a stationary view.
+Orbiting exposes new paths, and enabling sunlight caustics adds separate
+photon work. Neither cost is represented by that speedup.
+
+## Earlier measurements
+
 The early showcase images and pixel counts below predate both the shared
 [smoothing rule](../scenes/lib/dragon.inc) and the separate
 [front reflection](light-field.md#a-glint-and-a-colored-edge). Setting
 **dragon-smoothing** to zero restores the scan’s original geometry. The
-current shader still traces the front reflection even at pinhole.
+current shader keeps the front reflection separate at pinhole.
 
 ## Hold the camera still and remove the caustics
 
@@ -67,10 +125,11 @@ the colored variation in that patch, including any genuine dispersion.
 It cannot establish the absolute accuracy of the light.
 
 The same RX 7900 XTX averaged 73.9 ms per frame for the earlier close
-view and 66.2 ms for the current one. At the default camera and 800 × 600,
+view and 66.2 ms for the improved photon pass before camera antialiasing.
+At the default camera and 800 × 600,
 an 80-frame run took 60.0 and 59.5 ms respectively. Both builds used 0.02
 cells for these comparisons. These figures include rendering during
-convergence. The current build rotates the spectral work after the first
+convergence. The improved photon pass rotates the spectral work after the first
 two passes, so the ray counts differ.
 
 In one eight-pass verification run the interior samples reached a receiver
@@ -120,7 +179,7 @@ with sixteen. In the one-ray control, 128 frames still left 1,378.
 
 This is evidence for spatial aliasing in this view. The threshold only counts dark pixels. It cannot establish physical accuracy. More camera samples also
 smooth real detail and cost more intersections. The diagnostic shaders
-were temporary. Ray has no supersampling switch. The regular lens control
+were temporary. The current camera chooses subpixel samples adaptively. The regular lens control
 samples a finite pupil, which changes depth of field.
 
 ## A different composition using the same scan

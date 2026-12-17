@@ -88,8 +88,23 @@ use body recipes for meshes. The loader rejects static OBJ, patch and
 instance declarations alongside the simulation.
 
 There are no implicit walls or ground. CSG shapes are visual only.
-Use `(bounds (box (min -2 -2 -2) (max 2 2 2)))` to add six invisible
-collision planes, as in the indoor physics include. Use
+A single `(bounds (box (min -2 -2 -2) (max 2 2 2)))` adds six invisible
+collision planes. To join spaces, put several boxes in one declaration or
+repeat `bounds`. Their union is the allowed space. Bodies can cross a shared
+opening if they fit. Gaps stay solid and disconnected rooms remain separate.
+
+```lisp
+(physics on)
+(bounds (box (at -2 0 0) (size 4 4 4))
+        (box (at  2 0 0) (size 4 2 2)))
+```
+
+Here a room connects to a narrower passage. For physics boxes, `at` is the
+center, `size` gives full dimensions and `half` gives half extents.
+The same spellings and `min` plus `max` work for box colliders and splat
+fallbacks. Containment is optional and independent of the contact cache.
+
+Use
 `(floor (y -2) terrace (collision on))` for a visible infinite colliding
 floor, as in [gumballs-outdoors.scene](../scenes/physics/gumballs-outdoors.scene).
 Floor collision defaults to off. Set position and dragging account for the
@@ -107,23 +122,25 @@ For an irregular support use `(collider (surface "surface.rsm"))`.
 A physics scene can load one static indexed triangle mesh in world
 coordinates. Add `(photons on)` inside the collider after the surface to
 let the same mesh receive caustics. It stays invisible to camera rays.
-The [bicycle experiment](../experiments/splats/README.md) reconstructs
-this mesh from a Gaussian capture and displays light on the splats.
-Objects can fall through holes or leave the reconstructed area.
+A [splat set](scene-format.md#gaussian-splat-sets) in a physics scene
+can generate approximate supports directly from capture data. The optional
+cache registers a more detailed mesh inside its crop. The full mesh stays
+resident for light transport. Outside the crop, inferred faces support
+collisions only. Holes and false contacts are possible in sparse areas.
 
-For a [splat set](scene-format.md#gaussian-splat-sets) with a cache, the
-same surface is registered automatically. The full mesh stays resident
-for light transport. Bullet groups nearby triangles into tiles, prepares
-smaller patches along the next 300 ms of predicted motion and caches
-individual triangle bounds within 75 ms of a possible contact. Unexpected
+Ray follows up to 300 ms of predicted motion in 25 ms segments. It
+prepares fine patches within 75 ms of a possible contact. Unexpected
 queries build that detail immediately. Sleeping bodies keep their supports
-ready. Unused bounds and patches expire as the simulation advances.
+ready. A 128-page clock cache recycles cold detail and expires unused
+patches after about half a second of simulated time. The cap applies to
+contact pages. The source index, mesh and GPU allocations are separate.
+See the [illustrated explanation](splats/pipeline.md#how-a-falling-object-finds-support).
 
 When even the smallest body in the scene is large, Bullet clusters nearby
 surface vertices once at load time and simplifies large convex hulls.
 This trades fine contact detail for lower cost. The collision geometry
-stays fixed when a body crosses a tile boundary. Press **G** in either
-cached park scene to inspect the full reconstruction.
+stays fixed when a body crosses a tile boundary. In the [park scenes](splats/park.md),
+press **G** to see active faces in gold and any registered surface in teal.
 
 In both dispensers, choose **shape → teapot** to pour only teapots.
 The opening mixed batch also includes one as its eighth object. Ray turns

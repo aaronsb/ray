@@ -7,7 +7,7 @@
 
 namespace parametric {
 
-// RSM1 is the little-endian triangle cache produced by experiments/splats/surface.py.
+// RSM1 is the little-endian triangle cache produced by tools/splats/surface.py.
 // The same immutable geometry supplies Bullet and the photon intersection hierarchy.
 inline std::shared_ptr<const Mesh> loadSurface(const std::filesystem::path& path, std::streamoff start = 0) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);

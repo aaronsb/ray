@@ -10,7 +10,7 @@ share `scenes/assets/bicycle.ply`. Extract the bicycle model's
 `point_cloud/iteration_30000/point_cloud.ply` from the
 [INRIA archive](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/pretrained/models.zip)
 under that name. The scenes also open without the dataset.
-[Preparation instructions](../../experiments/splats/README.md) cover
+[Preparation instructions](../../docs/splats/park.md) cover
 the optional collision surface and lighting cache.
 
 ## XYZ RGB Dragon

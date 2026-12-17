@@ -1,14 +1,14 @@
 #version 460
 #extension GL_EXT_ray_query : require
-#include "park.glsl"
+#include "splat.glsl"
 #include "spatial_hash.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) writeonly uniform image2D displayImage;
-layout(rgba16f,binding=4) readonly uniform image2D park;
+layout(rgba16f,binding=4) readonly uniform image2D splat;
 layout(rgba16f,binding=5) readonly uniform image2D geometry;
 layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
 layout(rgba16f,binding=14) readonly uniform image2D reflected;
-layout(std430,binding=13) buffer Hits { float header[5]; float primary[]; };
+layout(std430,binding=13) buffer Hits { float header[5]; uint primary[]; };
 layout(binding=8) uniform accelerationStructureEXT tlas;
 #define MESH_VERTEX_BINDING 9
 #define MESH_TRI_BINDING 10
@@ -57,16 +57,56 @@ float contact(vec3 p) {
     return visibility;
 }
 
+// Inspector only. Project the actual triangles currently held by Bullet's
+// contact cache. Positive depths have the same ordering as unsigned bits.
+float wedge(vec2 a,vec2 b) { return a.x*b.y-a.y*b.x; }
+void drawContact(uint triangle) {
+    if (triangle>=view.count) return;
+    vec2 p[3];
+    vec3 inv;
+    for (uint i=0u;i<3u;++i) {
+        uint j=9u*triangle+3u*i;
+        vec3 d=uintBitsToFloat(uvec3(bins[j],bins[j+1],bins[j+2]))-view.eye;
+        float z=dot(d,view.forward);
+        if (z<=.01) return;
+        inv[i]=1./z;
+        p[i]=.5*vec2(view.width,view.height)+vec2(dot(d,view.right),dot(d,view.down))*view.focal/z;
+    }
+    float area=wedge(p[1]-p[0],p[2]-p[0]);
+    if (abs(area)<1.e-5) return;
+    ivec2 lo=ivec2(max(vec2(0.),floor(min(p[0],min(p[1],p[2])))));
+    ivec2 hi=ivec2(min(vec2(view.width,view.height),ceil(max(p[0],max(p[1],p[2])))));
+    for (int y=lo.y;y<hi.y;++y)
+    for (int x=lo.x;x<hi.x;++x) {
+        vec2 q=vec2(x,y)+.5;
+        vec3 w=vec3(wedge(p[1]-q,p[2]-q),wedge(p[2]-q,p[0]-q),wedge(p[0]-q,p[1]-q))/area;
+        float edge=min(w.x,min(w.y,w.z));
+        if (edge<0.) continue;
+        uint z=floatBitsToUint(1./dot(w,inv)) & ~1u;
+        atomicMin(primary[4u*(uint(y)*view.width+uint(x))+3u],z|uint(edge<.055));
+    }
+}
+
 void main() {
+    if(view.pass==5u) {
+        drawContact(gl_WorkGroupID.x*256u+gl_LocalInvocationIndex);
+        return;
+    }
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(pixel,imageSize(park))))return;
+    if(any(greaterThanEqual(pixel,imageSize(splat))))return;
+    uint j=4u*(uint(pixel.y)*view.width+uint(pixel.x));
+    if(view.pass==4u) {
+        primary[j+3u]=floatBitsToUint(60000.);
+        return;
+    }
     vec2 uv=(vec2(pixel)+.5-.5*vec2(view.width,view.height))/view.focal;
     vec3 ray=view.forward+view.right*uv.x+view.down*uv.y;
     vec4 g=imageLoad(geometry,pixel);
     float depth=g.w>.5 ? g.x/g.w : 60000.;
-    float first=primary[4*(pixel.y*int(view.width)+pixel.x)];
+    float first=uintBitsToFloat(primary[j]);
     bool inspect=view.pass==3u;
-    vec3 rgb=inspect ? vec3(.035,.05,.07) : imageLoad(park,pixel).rgb;
+    vec3 rgb=imageLoad(splat,pixel).rgb;
+    if (inspect) rgb=vec3(.035,.05,.07)+.28*rgb;
     if (inspect) depth=60000.;
     if(inspect || g.y>.03) {
         rayQueryEXT q;
@@ -80,7 +120,8 @@ void main() {
                 MeshTriangle tri=meshTris[face];
                 vec3 a=meshVerts[tri.v0].posNx.xyz;
                 vec3 n=normalize(cross(meshVerts[tri.v1].posNx.xyz-a,meshVerts[tri.v2].posNx.xyz-a));
-                rgb=vec3(.35,.72,.74)*(.3+.7*max(0.,dot(n,normalize(vec3(.5,1,.4)))));
+                if (dot(n,ray)>0.) n=-n;
+                rgb=vec3(.35,.72,.74)*(.28+.72*max(0.,dot(n,normalize(vec3(-.5,1,-.6)))));
                 depth=hit;
             } else if(abs(hit-g.z/g.y)<.45 && abs(hit-depth)<.8) {
                 if(view.meshes>0u) rgb*=contact(view.eye+ray*hit);
@@ -91,10 +132,17 @@ void main() {
             }
         }
     }
+    if(inspect) {
+        uint bits=primary[j+3u];
+        float near=uintBitsToFloat(bits);
+        if (near<60000. && near<=depth+.15) {
+            rgb=(bits&1u)!=0u ? vec3(.84,.33,.1) : vec3(1.,.76,.24);
+            depth=min(depth,near);
+        }
+    }
     if(first>0. && first<=depth+.005) {
         vec3 hit=view.eye+first*ray;
-        uint j=4u*(uint(pixel.y)*view.width+uint(pixel.x));
-        vec3 n=vec3(primary[j+1],primary[j+2],primary[j+3]);
+        vec3 n=uintBitsToFloat(uvec3(primary[j+1],primary[j+2],primary[j+3]));
         if(!inspect && dot(n,view.plane.xyz)>.9999 && abs(dot(vec4(hit,1.),view.plane))<.002) {
             // Retain Ray's traced mirror path wherever it reaches a live mesh.
             float t;
@@ -106,6 +154,6 @@ void main() {
         }
         return;
     }
-    primary[4*(pixel.y*int(view.width)+pixel.x)]=0.;
+    primary[j]=0u;
     imageStore(displayImage,pixel,vec4(rgb,1.));
 }

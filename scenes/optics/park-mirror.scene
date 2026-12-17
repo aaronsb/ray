@@ -1,4 +1,4 @@
-; Full-length mirror on the grass beyond the bicycle
+; Full-length mirror and clear teapot on the grass beyond the bicycle
 ; Download https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/pretrained/models.zip
 ; Place bicycle/point_cloud/iteration_30000/point_cloud.ply at scenes/assets/bicycle.ply.
 ; The mirror also opens without the optional capture.
@@ -22,3 +22,6 @@
     (friction 0.82) (restitution 0.08))
 (emitter drop (bodies pot) (at 9 -0.9 -10.4) (yaw 35))
 (on start (emit drop))
+(control "Drop teapot" (emit drop))
+(control "Clear" (clear))
+(control "Restart" (restart))

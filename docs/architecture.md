@@ -30,6 +30,32 @@ Boolean operations and picks a boundary. A floor is a separate infinite
 plane. See [CSG data](../src/parametric/csg/csg.h) and the
 [interval routines](../shaders/includes/csg.glsl).
 
+The [root BVH](../src/parametric/csg/csg_bvh.h) stores nodes in preorder.
+On a hit the camera and lens queries advance to the first child. On a miss
+a branch gives the index past both subtrees. This avoids a traversal stack.
+Vulkan specialization constants let the driver omit Boolean interval stacks
+for scenes with only primitive roots and omit mesh traversal for scenes
+without mesh assets. A dispenser with no live bodies still has mesh assets.
+
+On one RX 7900 XTX with RADV at 800 × 600, the Cornell viewer went from
+894 to 280 MiB resident VRAM and the dragon from 1,019 to 444 MiB. These
+are per-client amdgpu fdinfo samples after 12 frames, including driver
+allocations. The compiler reported a drop in Cornell scratch size from
+270,592 to 60,928 bytes. In separate 96-frame runs the average GPU time
+fell from 9.8 to 3.0 ms for Cornell and from 50.9 to 34.1 ms for the dragon.
+Resolution, scene topology and driver compilation all affect these numbers.
+
+The [Gaussian rendering pipeline](splats/pipeline.md) accepts one optional
+3DGS PLY. The [splat pass](../src/apps/ray/splat.cpp) projects the capture
+and combines it with native hits using depth. Reflected views and scheduled
+local probes reuse that projection code. Bullet requests detailed contacts
+along predicted trajectories. An optional registered mesh also receives
+photons. The [exporter](splats/round-trip.md) uses the same primary hit
+depth and normals to write oriented samples back to PLY. During a sweep the
+[collector](../src/apps/ray/splat_sweep.h) reprojects these samples at each
+camera stop and fits directional color. A separate shader pass samples the
+full sky once.
+
 OBJ faces and tessellated Bézier patches use the same indexed triangles.
 Ray builds one Vulkan bottom-level acceleration structure per local mesh.
 Both [camera and photon rays](../shaders/includes/mesh.glsl) use the same
@@ -38,7 +64,7 @@ coordinates. Transforming rays into local space leaves the structure
 unchanged when a body moves, rotates or scales.
 
 The shared top-level structure reserves mask bit zero for analytic photon
-queries. The other seven bits select mesh assets. With more than seven
+queries and the optional world-space collision mesh. The other seven bits select mesh assets. With more than seven
 assets, the shader checks each candidate’s instance index before accepting
 it. The photon pass tests primitive bounding boxes and individual analytic
 surfaces. The camera still evaluates the full CSG expression.
@@ -107,7 +133,27 @@ two signed displacement bytes. Separate mesh and analytic ID ranges
 prevent a gather from pulling color across an object silhouette.
 This pass and the pupil passes 4–6 are mutually exclusive.
 
+The [directional pinhole cache](../shaders/includes/field/optics.glsl)
+occupies an optional tail of binding 13. Flag 2048 enables lookup, and
+4096 permits nearby angular matches during navigation. Each of 65,536
+buckets holds eight 64-byte records. The camera pass atomically claims
+destinations and stages up to 65,536 freshly traced paths. Pass 10 follows
+a compute barrier and publishes each destination once. The claims, slot
+indices and records occupy 38.25 MiB. General field dumps include the four
+counters after the rough reflection masks and omit the large table.
+
+For [settled antialiasing](light-field.md#settled-antialiasing), flag 1024 enables
+a second 16-byte record per pixel and 32,768 work slots after the two
+planes. The second plane holds the half-precision mean and weight, the
+attempt count and either a packed direction or a rough surface ID. Pass 8 compares neighbors and
+builds an indirect command. Pass 9 adds one ray per selected pixel before
+pass 7 reads the estimates. The fenced feedback slot gains a third word
+for pending camera work. A reset clears both planes before a new estimate
+starts, including pixels that a sliced display has yet to refresh.
+
 Ray reserves this space at viewport creation for live aperture changes.
+If the extra plane would exceed the storage buffer range, it retains the
+ordinary lens buffer when that fits.
 If it exceeds the device storage buffer range, Ray uses physical lens
 sampling directly and skips camera-side fringing. The photon pipeline
 uses a separate descriptor layout. The [display schedule](light-field.md#dense-mesh-display)
@@ -141,7 +187,8 @@ and the request buffer 7.4 MiB. Storage is dense even when work is sparse.
 The general diffuse field occupies about 6 MiB for 65,536 measurements,
 anchors and pending replacements plus a small queue. Directional reflection
 collectors and their [three priority queues](light-field.md#which-reflections-update-first)
-add about 8.9 MiB. Their 131,072 path masks add 8 MiB. Scenes with
+add about 8.9 MiB. Their 131,072 path masks add 8 MiB. The
+optional sharp reflection and glass cache adds 38.25 MiB. Scenes with
 active photon work also allocate a 64 MiB receiver hash with a 160-byte
 header for the grid transform and two generations of photon coverage.
 The room has a separate chart layout. These sizes cover individual components. Mesh data, acceleration structures,

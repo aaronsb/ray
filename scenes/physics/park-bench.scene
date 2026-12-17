@@ -2,10 +2,11 @@
 ; Download https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/pretrained/models.zip
 ; Copy bicycle/point_cloud/iteration_30000/point_cloud.ply to scenes/assets/bicycle.ply.
 ; Reload to see the capture. Optional reconstructed contacts and lighting use
-; build/bicycle/bicycle.rsc. See experiments/splats/README.md for preparation.
-; Missing capture or cache leaves a small invisible support for the three gems.
-; With the cache, press W for wide, F for path, D to drop, G for mesh, Home to return.
-(include "../lib/gems.inc")
+; build/bicycle/bicycle.rsc. See docs/splats/park.md for preparation.
+; The PLY alone supplies approximate contacts. A missing PLY leaves a small seat.
+; Ctrl+D opens the controls. W wide, F path, D drop on path, H hillside, G mesh.
+; Home returns to the seat. The hillside is outside the prepared mesh.
+(include "../lib/gem-palette.inc")
 (let support-x 0) (let support-y -2.1) (let support-z 0)
 (include "../lib/park.inc")
 (physics on (gravity 0 -9.81 0) (bands 13) (caustics on))
@@ -13,14 +14,37 @@
 (render (focal-length 37) (aperture 0) (caustic-grid 512) (caustic-cell-size 0.02))
 (projector (at -0.715472 3.046433 -1.559363) (intensity 25.895803) (pitch -18.37)
            (aperture 0.66 0.43) (pattern solid))
-(background 0.001 0.002 0.003)
+; A neutral environment also keeps the stones visible without the optional PLY.
+(background 0.23 0.29 0.36)
 (sun (intensity 0) (ambient 0))
-(body brilliant (shape round-brilliant) (material diamond))
-(body rectangle (shape emerald) (material pink-spinel))
-(body stepped (shape step-cut) (material aquamarine))
+(body brilliant (shape round-brilliant) (material diamond) (update-probe on))
+(body rectangle (shape emerald) (material pink-spinel) (update-probe on))
+(body stepped (shape step-cut) (material aquamarine) (update-probe on))
 (emitter top (bodies brilliant) (at -0.12 -0.85 0.24) (yaw 14))
 (emitter right (bodies rectangle) (at 0.94 -1.1 -0.42) (yaw -17))
 (emitter left (bodies stepped) (at -1.12 -1.25 -0.48) (yaw 51))
 (on start (emit top) (emit right) (emit left))
 (emitter path (bodies brilliant rectangle stepped) (at 0 -1 4.8) (count 3) (interval 0.5))
 (on (key d) (emit path))
+
+; The same emitters drive the inspector and the keyboard.
+(var gap 0.55 0.2 2)
+(var drop-x 0 -2.8 2.8)
+(buffer stones (capacity 40))
+(body cut (shape round-brilliant) (material gems) (buffer stones) (update-probe on))
+(body square (shape princess) (material gems) (buffer stones) (update-probe on))
+(body rose (shape hexagonal-rose) (material gems) (buffer stones) (update-probe on))
+(emitter single (bodies cut square rose) (at $drop-x 0.9 0) (interval $gap) (spin 1 2 0.7))
+(emitter batch (bodies cut square rose) (at $drop-x 0.9 0) (count 6) (interval $gap) (spin 1 2 0.7))
+(viewpoint hillside (at -17 -2 -15) (target -13 -6 -10) (focal-length 33) (key h))
+(emitter hillside (bodies cut square rose) (at -13 -2.5 -10) (count 3) (interval $gap))
+(control "Drop gem" (emit single))
+(control "Auto drop / stop" (repeat single))
+(control "Drop six gems" (emit batch))
+(control "Drop on path" (emit path))
+(control "Drop on hillside" (emit hillside))
+(control "Clear" (clear))
+(control "Restart" (restart))
+(on (key b) (emit batch))
+(on (key j) (emit hillside))
+(on (key c) (clear))

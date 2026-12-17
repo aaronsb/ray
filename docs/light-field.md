@@ -1,7 +1,7 @@
 # What converges in Ray?
 
 For a visual introduction, start with [Rays and splats](rays-and-splats.md)
-or [download the six-page PDF](rays-and-splats.pdf).
+or [download the seven-page PDF](rays-and-splats.pdf).
 
 ![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-guided.png)
 
@@ -17,15 +17,20 @@ What another frame improves depends on which kind of light you see.
 | Diffuse bounce | Incident RGB, variance, count and a surface location | Coverage and statistical error wherever the queue sends work |
 | Rough metal | Directional reflection estimates on visible surface patches | Up to 128 reflected rays per collector |
 | Concentrated reflected or refracted light | Receiver flux, retained projector paths and reverse guides when they fit | Sun and room sampling, or the response to moving optics |
-| View through glass or a mirror | Geometry, materials and the lighting found at the next surface | A new view gets new paths. A stationary pinhole repeats the same direction |
+| View through glass or a mirror | Directional estimates of both branches at the first hit | Reuse nearby paths during navigation, refresh stale estimates and refine pixel coverage at rest |
 
 Here **light field** means the collection of lighting measurements that
 Ray can query from different views. The general cache stores diffuse
-irradiance and a separate set of directional metal reflections.
+irradiance, rough reflection estimates and directional pinhole paths.
 Ray still intersects the scene to find the visible surface. It gathers
 nearby measurements there using Gaussian weights. Only the special
 [projection room](#the-projection-room) has closed-form visibility and
 charts for the whole enclosure.
+
+A [Gaussian PLY](splats/pipeline.md) supplies another source of radiance.
+Ray projects its existing colors for the camera, a mirror or a local probe.
+The live collectors continue to refine native lighting. A capture keeps its
+original coefficients until you [export a new dataset](splats/round-trip.md).
 
 ## Try it in the viewer
 
@@ -148,7 +153,7 @@ and skips the corresponding reflection path.
    Ray indexes the dominant plane of the surface at a spacing of roughly
    1.5 to 3 pixels in world units. Nearby facets can share a cell and
    occupy different slots. There are 131,072 slots.
-2. On the next frame up to 2,048 patches each trace 16 GGX directions.
+2. On the next frame up to 2,048 patches each trace 16 directions.
    The [update pass](../shaders/ray.comp) averages incident RGB over eight
    batches. Material tint is applied when the camera reads the result.
 3. Reconstruction tests object identity, distance to the surface plane,
@@ -156,6 +161,25 @@ and skips the corresponding reflection path.
    weights. A camera move can reuse compatible patches and request new
    ones for newly exposed surfaces. A first reveal uses a sharp reflection
    until there is a compatible estimate.
+
+### The rough sphere in Cornell
+
+A rare ray hitting the bright panel in [cornell.scene](../scenes/showcase/cornell.scene)
+can leave a permanent bright dot on the rough sphere. When a thin horizontal
+panel faces the patch, four rays now sample its area and twelve sample the
+GGX reflection lobe. Both follow the same visibility tests. If their solid
+angle densities are $p_A$ and $p_G$, each result gets the balance weight
+$p_G/(0.75p_G+0.25p_A)$. Away from the panel $p_A=0$. Without an eligible
+panel all sixteen directions come from GGX.
+
+| Earlier rough reflection | Panel and GGX sampling with settled edges |
+| --- | --- |
+| [![Scattered white dots around the panel](media/cornell-panel-before.png)](media/cornell-panel-before.png) | [![The bright rectangular reflection on the right sphere](media/cornell-panel.png)](media/cornell-panel.png) |
+
+Both captures requested 184 frames at 1280 × 960. The camera sits at
+`(1.25 1.65 3.65)` and looks at `(0.92 0.9 -0.5)`. Look just below the
+square highlight. The small image of the other sphere on the left can
+still show isolated bright spots. That path reaches the panel indirectly.
 
 ### Which reflections can survive a scene change?
 
@@ -291,6 +315,77 @@ grain around silhouettes. An edge radius above 32 pixels sends all
 lens-eligible pixels through physical sampling. A pinhole skips defocus
 and pupil tracing. With dispersive glass, Ray can
 reuse the same buffer for a [color gather](#a-glint-and-a-colored-edge).
+
+## Directional camera paths
+
+The camera still finds the closest surface. For glass or a sharp metal,
+the [pinhole cache](../shaders/includes/field/optics.glsl) can supply the
+remaining path. It keeps reflected and transmitted RGB separately along
+with the exit direction and spectral shift. A camera move leaves these
+world-space measurements in place.
+
+The shader looks in one bucket of eight anchors. For world position $p$,
+incident unit direction $v$ and approximate pixel width $h$ at the hit,
+a candidate has squared error
+
+$$
+e_i = \frac{\lVert p-p_i\rVert^2}{h^2} +
+      \frac{\lVert v-v_i\rVert^2}{0.005^2}.
+$$
+
+During navigation, compatible anchors with $e_i<1$ contribute weights
+$\exp(-3e_i)$. The object, material and scene pose must match. The shader
+also checks normal, age and pixel scale. For close matches it refreshes
+one phase in eight. Larger errors refresh one in two. A miss traces the
+full path. Only real traces enter the table.
+
+A stationary view requires the same hit and direction within numerical
+tolerance. Refreshes rotate across blocks every four frames during warmup
+and every 24 frames afterward. Lighting can lag while the underlying field
+settles. Mesh pose changes invalidate the whole directional pinhole cache.
+Rough reflections keep the more selective dependency test described above.
+Open pupils, jittered samples, selected mesh hits and diagnostics bypass
+this cache. Set `RAY_DISABLE_OPTICS=1` for a comparison. With `RAY_FIELD_DUMP`
+set, the screenshot log counts exact hits, Gaussian hits, traces and
+published records for the final frame. Each hit saves a path of variable length.
+
+## Settled antialiasing
+
+A checker edge, the reflected handle of a teapot and the silhouette of a
+[glass dragon](dragon.md#antialiasing-when-the-camera-settles) can all cut
+across one pixel. **Antialias when settled** adds subpixel rays when the
+pinhole camera and geometry hold still. It is on by default.
+
+The GPU compares linear RGB against each of four neighbors, dividing the
+distance between colors by the sum of their lengths plus 0.15. On glass
+it also compares exit directions on the same object. Ray uses the highest
+qualifying row.
+
+| Surface | Direction difference above | Or contrast above | Extra attempts | Frequency |
+| --- | ---: | ---: | ---: | --- |
+| Glass | 0.32 | 0.35 | 31 | Every frame |
+| Glass | 0.085 | 0.12 | 12 | Every second frame |
+| Glass | 0.03 | 0.045 | 4 | Every fourth frame |
+| Other | — | 0.35 | 12 | Every second frame |
+| Other | — | 0.12 | 4 | Every fourth frame |
+
+A compact queue admits up to 32,768 pixels each frame. Each gets a new
+low-discrepancy offset. Rays that hit another surface count toward edge
+coverage. The GPU averages full linear radiance, including the center
+sample for display. Named projectors use bounded highlight weights.
+The color gather limits its shift to light left after subtracting the
+center reflection.
+
+When a rough reflection spans at least two pixels, Ray skips comparisons
+within that same metal surface. Its own collectors already integrate a
+broad lobe. Averaging the temporary sharp fallback into the pixel would
+leave a thin outline after the reflection softens. The silhouette still
+gets coverage samples.
+
+A camera, lens, geometry or lighting edit restarts the subpixel estimates.
+They can include early lighting while the diffuse field and caustics settle.
+A feature missed by every center ray can escape detection. An open lens
+uses its pupil samples. The specialized room and diagnostics skip this queue.
 
 ## Dense mesh display
 
@@ -464,15 +559,15 @@ sets an approximate displacement in image space.
 
 The [lens buffer](../shaders/includes/field/lens.glsl) holds transmitted
 light, the separate front reflection, a mesh or analytic surface ID and a signed
-offset. A second dispatch takes five samples along that offset. Opposing
+offset. The color pass takes five samples along that offset. Opposing
 Gaussian weights shift red and blue by up to three pixels. Green stays
 at the center. The filter rejects other surfaces and adds the reflection
-afterward, preserving white catchlights. It uses only the current frame.
+afterward, preserving white catchlights. The gather can use settled transmission estimates.
 
 The physical red and blue paths can encounter entirely different facets.
 This estimate cannot discover those paths or reveal hidden objects.
-An open pupil uses the buffer for focus. Preview frames, partial dense
-mesh updates and the **F8** and **F9** diagnostics skip the fringe pass. Setting **dispersion** to zero disables both
+An open pupil uses the buffer for focus. Motion previews and the **F8** and **F9** diagnostics skip the fringe pass.
+Partial pinhole views can gather samples from the same stationary pose. Setting **dispersion** to zero disables both
 camera fringing and the spectral separation in the photon calculation.
 For a camera-only comparison, use the [fixed pendant](examples/fringing.scene)
 with caustics disabled. [Compare both images](gallery.md#a-closer-look-through-glass).
@@ -546,13 +641,13 @@ layouts, meshes and moving bodies.
 ## When more frames cannot help
 
 The [dragon comparison](dragon.md) separates speckled camera paths from the
-light they cast on the floor. A stationary pinhole can keep showing the same
+light they cast on the floor. With [settled antialiasing](#settled-antialiasing) off, a stationary pinhole can keep showing the same
 speckles after the diffuse queue empties. Increasing the photon grid in
 that situation targets the wrong measurement.
 
 | Change | What happens |
 | --- | --- |
-| Camera or live lens change | Reuse valid diffuse and photon data, request new coverage |
+| Camera or live lens change | Clear subpixel samples, reuse compatible directional, diffuse and photon data, request new coverage |
 | Mesh movement | Keep static diffuse measurements and unaffected reflection paths, reject moved reflectors, prioritize overlapping paths, and update live visibility and affected photon work |
 | Animated analytic geometry, material or light | Clear diffuse estimates and invalidate affected lighting state conservatively |
 | Preview edits or reload a scene | Create a new viewer and fresh field |
@@ -561,7 +656,7 @@ that situation targets the wrong measurement.
 
 Run `python3 tests/light_field.py` from the repository root on a Vulkan
 display. The [test](../tests/light_field.py) checks reflection convergence,
-angular priorities, convergence during motion, both positions of the
+angular priorities, exact and moving camera reuse, convergence during motion, both positions of the
 moving light, the diffuse queue budget, room
 coverage, early floor coverage, projector reuse on both swings and the
 progress of the stationary glass scene. The fixed three-gem test also
@@ -576,7 +671,8 @@ view at startup. Normal playback skips the reference traces and full dump.
 With Pillow installed, run `python3 tests/images.py` to compare contrast on
 both checkerboards against a pinhole view and check the red silhouette
 for partial coverage with five and eight pupil samples. It also checks
-settled reflections, color transfer when the walls swap, neutral illumination
+opaque silhouettes, settled glass with dispersion and caustics disabled,
+rough reflection outliers, sharp reflections, color transfer when the walls swap, neutral illumination
 and continuous coverage at the tall block’s edge. The optics tests check
 white reflections, two different glass spreads in the same frame and
 projected color separation with 8 and 13 bands.

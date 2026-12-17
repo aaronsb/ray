@@ -53,7 +53,7 @@ class Graph {
         auto label = kind;
         static const QSet<QString> named{"material", "materials",    "palette", "body",    "buffer",
                                          "emitter",  "action",       "var",     "let",     "choice",
-                                         "track", "control",  "newell-patch", "patches", "obj-mesh"};
+                                         "track", "control", "viewpoint", "newell-patch", "patches", "obj-mesh"};
         if (named.contains(kind) && !name.isEmpty()) {
             auto category = kind;
             if (kind == "var" || kind == "let" || kind == "choice" || kind == "track")

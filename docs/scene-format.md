@@ -155,13 +155,14 @@ Follow with logit `opacity`, three log scales and a scalar-first quaternion
 (`scale_0` through `scale_2`, `rot_0` through `rot_3`). The ceiling is
 16,776,960 splats, subject to device limits.
 
-For contact and photon reception add `(cache "garden.rsc")` inside
+In a physics scene Ray can infer local collision patches from the PLY
+without any bounds or extra files. For detailed support and photon reception add `(cache "garden.rsc")` inside
 `splat-set`. The optional cache includes world-space triangles, associations
 and a fixed environment. Regenerate it if the capture or registration
 changes. A physics scene can also supply a finite support using
 `(fallback (box (at 0 -1 0) (half 2 0.1 2)))`. It is used only when the
-capture or cache is missing. See the [park registration](../scenes/lib/park.inc)
-and [cache preparation](../experiments/splats/README.md).
+PLY is missing. See the [park registration](../scenes/lib/park.inc),
+[cache preparation](splats/park.md) and [rendering pipeline](splats/pipeline.md).
 
 ### Local reflections and refractions
 
@@ -192,21 +193,47 @@ printf '%s\n' '(splat-set "basic.ply")' > build/reload.scene
 ./build/ray --view --scene build/reload.scene
 ```
 
-Add `--splat-views 3` to sample three evenly spaced positions around the
-camera target. The valid range is 1–64. Ray freezes simulation after
-the first view and appends the other views to the same PLY. Use a pinhole
-camera for consistent depth. Each visible native surface sample becomes
-a Gaussian aligned with its tangent plane and colored by the rendered
-pixel. Sky, hidden surfaces and animation are absent. Overlapping samples
-remain separate. New glass and mirror samples retain a single baked color,
-so they cannot reproduce changing optics in another viewer.
+The default single view stores one constant-color Gaussian per valid native
+hit. Use a pinhole for consistent surface depth. Add `--splat-views 24` to
+capture a sweep around the current target. The valid range is 1–64.
+`--frames` sets the settling time at each stop. The command-line sweep
+holds the scene still after its first capture. Repeated observations refine
+the same collector where depth and normals agree. A native sweep stores
+degree-one directional color. Unseen surfaces, motion and material
+definitions remain outside the bake.
+
+Outdoor sweeps also sample the sky in every direction. The optional line
+`comment ray_sky_v1 N` identifies the first N vertices as distant environment
+splats. Ray uses their color and excludes them from depth and collision
+support. The vertices are ordinary Gaussians in other viewers.
+
+The optional PLY line `comment ray_camera_v1 ex ey ez tx ty tz mm`
+records the first eye position and target in file coordinates plus the focal
+length in millimeters. Ray applies the set transform to both points. An
+authored `camera` replaces this hint. The file remains readable by viewers
+that skip PLY comments.
 
 With an imported set, Ray preserves the original vertex records and
 transforms the new samples into that file's coordinates. Reuse its
 placement when reloading and omit the old cache. Choose a different
 output path and check the source dataset terms before sharing the result.
 
+Use **Render → Export Gaussian PLY…** for the current view or
+**Render → Export Gaussian sweep…** for several views. The
+[round-trip walkthrough](splats/round-trip.md) shows a native scene,
+its PLY-only reload and an edit baked into a second file.
+
 ## Camera and lens
+
+A named `viewpoint` adds a button in Developer controls and an unmodified
+letter shortcut. It changes the camera and focal length without restarting
+physics. **Home** restores the starting camera. Use a unique lowercase
+letter other than g, r or v. A shortcut cannot also trigger a physics hook.
+The name `home` is reserved.
+
+```lisp
+(viewpoint wide (at -7.8 5.5 11.9) (target 1 -1 0) (focal-length 33) (key w))
+```
 
 `(camera (at x y z) (target x y z))` defines a look-at pose. Keep the eye
 and target distinct and avoid looking straight along the Y axis. The

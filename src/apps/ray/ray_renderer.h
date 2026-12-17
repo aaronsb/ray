@@ -90,6 +90,20 @@ struct RayCamera {
         azimuth = std::remainder(azimuth + qDegreesToRadians(degrees), qDegreesToRadians(360.f));
     }
 
+    // Sample the same closed path by index so a slow frame cannot change
+    // the next camera. Short sweeps use one revolution to avoid aliasing.
+    RayCamera sweep(int index, int count) const {
+        if (!index) return *this;
+        RayCamera pose = *this;
+        const float phase = 2.f * float(M_PI) * index / count;
+        const bool full = count >= 16;
+        pose.orbit(360.f * (full ? 3 : 1) * index / count);
+        pose.elevation = std::clamp(elevation + qDegreesToRadians(25.f) *
+            std::sin((full ? 5 : 1) * phase), -1.48f, 1.48f);
+        pose.distance *= 1.f + .15f * std::sin((full ? 7 : 1) * phase);
+        return pose;
+    }
+
     void rotate(float dAzimuth, float dElevation) {
         azimuth += dAzimuth;
         elevation += dElevation;
@@ -158,6 +172,11 @@ public:
     void startNextFrame() override;
 
     bool fieldKey(int key);
+    bool viewpoint(const std::string& name);
+    bool queueSplatExport(const QString& path, int views, int frames);
+    bool exporting() const { return !m_exportPath.isEmpty(); }
+    void cancelExport();
+    bool setSplatOverlay(bool geometry, bool on);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
@@ -178,24 +197,12 @@ public:
         m_capturePending = screenshot;
     }
     void setBakeViews(int n) { m_bakeViews=n; }
-    bool nextBakeView() {
-        if(m_bakeView+1>=m_bakeViews) return false;
-        ++m_bakeView;
-        m_bakeStart=m_totalFrames;
-        m_camera.orbit(360.f/m_bakeViews);
-        markCameraMotion();
-        return true;
-    }
+    bool nextBakeView();
     uint32_t captureProgress() const {
-        if(m_bakeView) return m_totalFrames-m_bakeStart;
+        if (m_bakeView || exporting()) return m_totalFrames - m_bakeStart;
         return hasPhysics() || hasTracks() || autoSpin() || autoOrbit() ? totalFrames() : frameIndex();
     }
-    void finishCapture() {
-        m_bakeView = 0;
-        m_writer.reset();
-        m_capturePending = false;
-        m_window->requestUpdate();
-    }
+    void finishCapture();
     void markCameraMotion() {
         m_frameIndex = 0;
         m_window->requestUpdate();
@@ -269,6 +276,8 @@ private:
 
     LightField m_field;
     RayCamera m_initialCamera;
+    decltype(parametric::SceneData::viewpoints) m_viewpoints;
+    QString m_exportPath;
     void recordField(VkCommandBuffer cmd, RayPushConstants& pc);
 
     // Vulkan resources
@@ -300,20 +309,23 @@ private:
     void createPresentPipeline();
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
     std::optional<parametric::SplatSet> m_splats;
-    struct Park;
-    std::shared_ptr<Park> m_park;
+    struct SplatPass;
+    std::shared_ptr<SplatPass> m_splatPass;
     struct SplatWriter;
     std::shared_ptr<SplatWriter> m_writer;
     int m_bakeView=0, m_bakeViews=1;
     uint32_t m_bakeStart=0;
-    bool exportSplats(const QString&, const QImage&, const float*);
-    void initPark();
-    void releaseParkImages();
-    void recordPark(VkCommandBuffer cmd, const RayPushConstants& pc);
+    RayCamera m_bakeOrigin;
+    bool m_readbackQueued = false;
+    uint64_t m_exportSerial = 0;
+    bool exportSplats(const QString&, const QImage&, const float*, uint32_t skyCount);
+    void initSplatPass();
+    void releaseSplatPassImages();
+    void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
     void rasterSplats(VkCommandBuffer cmd, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
-    bool parkKey(int key);
+    bool splatKey(int key);
     QImage m_radianceProbe;
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
@@ -544,6 +556,10 @@ public:
 
 signals:
     void firstFrame();
+    void exportProgress(int view, int views);
+    void exportFinished(const QString& path, bool ok);
+    void splatOverlayChanged(bool geometry, bool caustics);
+    void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void closeRequested();

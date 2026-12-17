@@ -25,9 +25,13 @@ The [architecture guide](architecture.md) maps these features to code.
 | Feature | Current behavior and limits | Example |
 | --- | --- | --- |
 | Camera | Orbit, pan, zoom, authored poses and Gaussian depth of field with physical pupil samples at silhouettes and on glass. Selective sampling can produce blur boundaries. | [Focus pull](examples/focus.scene) and [lens study](../scenes/optics/lens-study.scene) |
+| Directional pinhole cache | Reuse transmission and sharp metal paths at compatible surface hits. | [Camera paths](light-field.md#directional-camera-paths) |
+| Settled antialiasing | Adaptive pinhole samples at silhouettes, texture and reflection edges, and divergent glass paths. | [Dragon comparison](dragon.md#antialiasing-when-the-camera-settles) |
 | Animation | Scalar and XYZ tracks with linear or smooth easing. Counts and topology stay fixed. | [Tracks](../scenes/materials/tracks.scene) |
+| Gaussian environments | One compatible PLY, depth-tested projection, local probes, one planar mirror and sparse collision patches. Added caustics need registered support. | [Pipeline](splats/pipeline.md) · [Park](splats/park.md) |
+| Gaussian export | Bake one view or sweep the camera to collect surfaces, directional color and sky. Imported records retain their harmonic order. | [Round trip](splats/round-trip.md) |
 | Physics | Bullet bodies, grab and release, impulses, timed actions and buffers. The world holds up to 48 bodies. | [Collision](../scenes/physics/collision.scene) |
-| Collision geometry | Explicit bounds or an opted-in floor. Decorative CSG alone cannot catch a falling body. | [Outdoor dispenser](../scenes/physics/gumballs-outdoors.scene) |
+| Collision geometry | Explicit bounds, an opted-in floor or [invisible boxes](physics.md#manipulating-bodies). Decorative CSG alone cannot catch a falling body. | [Outdoor dispenser](../scenes/physics/gumballs-outdoors.scene) |
 | Pendulum | A constrained bob with damping and a visual chain. Individual chain links have no independent simulation. | [Tour](../scenes/physics/pendant-tour.scene) |
 | Editor | Source tabs, dependency and relationship trees, checks, preview, commands and live controls. A new preview resets the simulation. | [Controls](scene-controls.md) |
 | Capture | PNG capture from a visible Vulkan viewer. The CLI can wait for a frame count. Animated scenes use elapsed time, so captures can differ between machines. | [Run and capture](../README.md#run-and-capture) |

@@ -53,17 +53,33 @@ struct PhysicsScene {
     std::vector<Hook> hooks;
     std::map<std::string, Body> bodies;
     std::vector<Emitter> emitters;
-    struct Box {
-        Vec min, max;
-    };
     struct Collider {
         Vec center, half;
+    };
+    struct Box {
+        Vec min, max;
+        Collider collider() const {
+            Collider c;
+            for (int i = 0; i < 3; ++i) {
+                c.center[i] = .5 * (max[i] + min[i]);
+                c.half[i] = .5 * (max[i] - min[i]);
+            }
+            return c;
+        }
+        bool contains(const Vec& p) const {
+            for (int i = 0; i < 3; ++i)
+                if (p[i] < min[i] || p[i] > max[i]) return false;
+            return true;
+        }
     };
     std::vector<Collider> colliders;
     std::shared_ptr<const Mesh> surface;
     bool surfacePhotons = false;
     // Photon query primitives without camera BVH roots.
     std::map<uint32_t, uint32_t> photonMaterials;
+    // Closed regions share one outer envelope for the editor and lighting
+    // grids. The actual simulation also excludes gaps in the union.
+    std::vector<Box> regions;
     std::optional<Box> bounds;
     std::optional<double> floorY;
     static constexpr double coordinateLimit = 1e6;
@@ -124,6 +140,29 @@ struct PhysicsScene {
         for (int i = 0; i < 3; i++)
             v[i] = number(p[i + 1], -bound, bound, p.head());
         return v;
+    }
+    static Box parseBox(const SExp& box) {
+        if (box.head() != "box" || box.size() != 3)
+            throw std::runtime_error("Expected (box (at x y z) (size width height depth))");
+        Box result{};
+        if (box[1].head() == "min" && box[2].head() == "max") {
+            result = {vector3(box[1], coordinateLimit), vector3(box[2], coordinateLimit)};
+        } else if (box[1].head() == "at" && (box[2].head() == "size" || box[2].head() == "half")) {
+            auto center = vector3(box[1], coordinateLimit);
+            auto extent = vector3(box[2], 2 * coordinateLimit);
+            for (int i = 0; i < 3; ++i) {
+                double half = extent[i] * (box[2].head() == "size" ? .5 : 1.);
+                result.min[i] = center[i] - half;
+                result.max[i] = center[i] + half;
+            }
+        } else {
+            throw std::runtime_error("Box needs at and size or half, or min and max");
+        }
+        for (int i = 0; i < 3; ++i)
+            if (result.min[i] < -coordinateLimit || result.max[i] > coordinateLimit ||
+                float(result.min[i]) >= float(result.max[i]))
+                throw std::runtime_error("Empty or out-of-range physics box");
+        return result;
     }
     static std::string choice(const SExp& p, std::initializer_list<const char*> values) {
         arity(p, 1);
@@ -239,14 +278,19 @@ struct PhysicsScene {
             throw std::runtime_error(type + " requires a name");
         const auto name = named ? symbol(form[1]) : type;
         // A scene can set its own scale alongside shared physics settings.
-        if (!named && !sections.insert(type).second && type != "physics")
+        if (!named && !sections.insert(type).second && type != "physics" && type != "bounds")
             throw std::runtime_error("Duplicate " + type);
         if (type == "bounds") {
-            arity(form, 1);
-            const auto& box = form[1];
-            if (box.head() != "box" || box.size() != 3 || box[1].head() != "min" || box[2].head() != "max")
-                throw std::runtime_error("Expected (bounds (box (min x y z) (max x y z)))");
-            bounds = Box{vector3(box[1], coordinateLimit), vector3(box[2], coordinateLimit)};
+            if (form.size() < 2) throw std::runtime_error("Bounds require at least one box");
+            for (size_t j = 1; j < form.size(); ++j) {
+                auto box = parseBox(form[j]);
+                regions.push_back(box);
+                if (!bounds) bounds = box;
+                for (int i = 0; i < 3; ++i) {
+                    bounds->min[i] = std::min(bounds->min[i], box.min[i]);
+                    bounds->max[i] = std::max(bounds->max[i], box.max[i]);
+                }
+            }
             return;
         }
         if (type == "view") {
@@ -418,6 +462,9 @@ struct PhysicsScene {
             if (!body.buffer.empty() && !buffers.count(body.buffer))
                 throw std::runtime_error(name + " references unknown buffer " + body.buffer);
         for (const auto& emitter : emitters) {
+            if (!regions.empty() && std::none_of(regions.begin(), regions.end(),
+                                      [&](const Box& b) { return b.contains(emitter.at); }))
+                throw std::runtime_error(emitter.name + " starts outside collision bounds");
             for (int i = 0; i < 3; ++i)
                 if (emitter.at[i] < lower(i) || emitter.at[i] > upper(i))
                     throw std::runtime_error(emitter.name + " starts outside collision bounds");
