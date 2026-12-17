@@ -7,10 +7,10 @@
   --md-code-bg-color: #19252d;
 }
 .md-typeset img { border-radius: .35rem }
-.md-content:has(#sweep) { max-width: 50rem; margin-inline: auto }
-.md-typeset h1:has(~ #sweep) { margin-bottom: .45em; font-weight: 650; color: #f0f6fa }
+.md-content:has(#examples) { width: 100%; max-width: 57rem; margin-inline: auto }
+.md-typeset h1:has(~ #examples) { margin-bottom: .45em; font-weight: 650; color: #f0f6fa }
 #sweep { overflow: hidden; border-radius: .6rem; background: #192830; box-shadow: 0 0 0 1px #ffffff20 }
-#stage { position: relative; aspect-ratio: 16/9 }
+#stage { position: relative; aspect-ratio: 4/3 }
 #stage img, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 0 }
 #stage img { object-position: center bottom }
 #stage canvas { cursor: grab }
@@ -32,6 +32,69 @@
 #sweep:fullscreen #stage { flex: 1; min-height: 0; aspect-ratio: auto }
 .arithmatex { overflow-x: auto }
 @media (max-width: 600px) {
-  #stage { aspect-ratio: 4/3 }
   #sweep button { font-size: .67rem; padding: .38rem .46rem }
+}
+
+/* Explore */
+#examples, .more { display: grid; gap: .75rem; margin: 1.25rem 0 }
+#examples { grid-template-columns: repeat(4, 1fr) }
+#examples a, .more a {
+  display: flex; align-items: center; gap: .65rem;
+  font-weight: 600; line-height: 1.25; font-size: .78rem
+}
+#examples a {
+  padding: .35rem; color: #d3e2ea; border-radius: .5rem;
+  background: #192831; border: 1px solid #31434d
+}
+#examples img { width: 3.3rem; aspect-ratio: 1.4; object-fit: cover }
+#examples a[aria-current], #examples a:hover { color: #9dfbe6; border-color: #6edbc5; background: #1b393d }
+.exhibit:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0, 2.05fr) minmax(0, 1fr);
+  align-items: center; gap: 1.6rem; margin: 1.25rem 0; scroll-margin-top: 11rem
+}
+.notes h2 { margin: 0; font-size: 1.3rem; line-height: 1.2; font-weight: 600; color: #f0f6fa }
+.notes { font-size: .77rem }
+.notes a:nth-of-type(-n+2) { display: block; margin: .45rem 0; font-weight: 600 }
+.shot { position: relative; border-radius: .6rem; overflow: hidden }
+.shot img { display: block; width: 100%; aspect-ratio: 4/3 }
+#diamond { aspect-ratio: 8/5 }
+.shot button, .compare span {
+  position: absolute; bottom: .8rem; left: .8rem; padding: .4rem .8rem;
+  background: #0b1c27ed; color: white; border-radius: 2rem; font-weight: 600; font-size: .72rem
+}
+.shot button { cursor: pointer; border: 1px solid #ffffff55 }
+.shot button:hover { background: #113d46 }
+.compare { --split: 45% }
+.compare .neutral { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0) }
+.compare .on { left: auto; right: .8rem }
+.compare input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  opacity: 0; cursor: ew-resize; touch-action: pan-y
+}
+.compare::before, .compare::after {
+  content: ""; position: absolute; left: var(--split); transform: translateX(-50%);
+  pointer-events: none; z-index: 1; background: white
+}
+.compare::before { inset-block: 0; width: 2px; box-shadow: 0 0 5px #0007 }
+.compare::after {
+  content: "↔"; top: 50%; transform: translate(-50%, -50%); font-size: 1.25rem;
+  color: #102328; width: 2rem; text-align: center; border-radius: 50%; box-shadow: 0 0 10px #0005
+}
+.compare:focus-within { outline: 3px solid #6edbc5; outline-offset: 3px }
+.more { grid-template-columns: repeat(3, 1fr) }
+.more a { flex-direction: column; align-items: start }
+.more img { width: 100%; aspect-ratio: 16/9; object-fit: cover }
+@media (max-width: 850px) {
+  .exhibit:not([hidden]) { grid-template-columns: 1fr; gap: 1rem }
+  #examples { grid-template-columns: 1fr 1fr; gap: .45rem }
+  #examples a { font-size: .72rem; gap: .4rem }
+  #examples img { width: 2.4rem }
+}
+@media (max-width: 560px) {
+  .more { grid-template-columns: 1fr }
+  #motion { top: .55rem; bottom: auto; left: .55rem; font-size: .66rem; padding: .28rem .55rem }
+}
+@media (max-width: 375px) {
+  #examples img { width: 1.8rem }
+  #examples a { font-size: .66rem }
 }
