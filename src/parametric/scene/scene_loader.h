@@ -12,6 +12,7 @@
 #include "../bezier/patch_group.h"
 #include "../lights/lights.h"
 #include "../mesh/mesh.h"
+#include "../mesh/splat_set.h"
 #include <fstream>
 #include <filesystem>
 #include <sstream>
@@ -29,6 +30,7 @@ struct PatchInstance {
     float rotX = 0, rotY = 0, rotZ = 0;
     std::string materialName;
     bool castsCaustics = true;  // (caustics off) keeps the object out of the caustic passes
+    bool updateProbe = false;
 };
 
 // Lens sampling and photon transport settings.
@@ -85,6 +87,8 @@ struct SceneData {
     std::map<std::string, Mesh> objMeshes;   // (obj-mesh name "file.obj")
     RenderSettings render;
     PhysicsScene physics;
+    std::optional<SplatSet> splats;
+    std::vector<uint32_t> probeRoots;
 
     BezierInstance toGPUInstance(const PatchInstance& inst) const {
         BezierInstance bi;
@@ -220,7 +224,7 @@ public:
         for (const auto& form : source.definitions) {
             const auto& op = form.head();
             if (op == "let" || op == "seed" || op == "material" || op == "materials" ||
-                op == "instance" || op == "shape" || op == "render" || op == "camera" ||
+                op == "instance" || op == "shape" || op == "collider" || op == "render" || op == "camera" ||
                 op == "sun" || op == "light" || op == "background")
                 loader.processTopLevel(form);
         }
@@ -269,6 +273,11 @@ public:
                 loader.processTopLevel(expr);
             }
             data.physics.seed = loader.math_.seed();
+            if (data.splats && data.splats->surface && data.physics.active()) {
+                if (data.physics.surface) throw std::runtime_error("Multiple collision surfaces");
+                data.physics.surface = data.splats->surface;
+                data.physics.surfacePhotons = true;
+            }
             data.physics.validate();
             for (const auto& [name, settings] : loader.smoothing_) {
                 if (auto it = data.objMeshes.find(name); it != data.objMeshes.end())
@@ -525,6 +534,70 @@ public:
                     it->second.limit = float(PhysicsScene::number(prop[1], 0, 1, key));
                 else
                     throw std::runtime_error("Unknown smooth-mesh property " + key);
+            }
+            return;
+        }
+        if (cmd == "splat-set") {
+            if (expr.size() < 2 || data_.splats)
+                throw std::runtime_error("Expected one (splat-set file [properties])");
+            auto& set = data_.splats.emplace();
+            set.path = std::filesystem::path(basePath_) / PhysicsScene::symbol(expr[1]);
+            std::set<std::string> seen;
+            const SExp* fallback = nullptr;
+            for (size_t i = 2; i < expr.size(); ++i) {
+                const auto& p = expr[i];
+                const auto key = p.head();
+                if (!seen.insert(key).second) throw std::runtime_error("Duplicate splat-set " + key);
+                if (key == "cache") {
+                    PhysicsScene::arity(p, 1);
+                    set.cache = std::filesystem::path(basePath_) / PhysicsScene::symbol(p[1]);
+                } else if (key == "scale") {
+                    PhysicsScene::arity(p, 1);
+                    set.scale = PhysicsScene::number(p[1], 1e-6, 1e6, key);
+                } else if (key == "at") {
+                    auto v = PhysicsScene::vector3(p, 1e6);
+                    set.at = {float(v[0]),float(v[1]),float(v[2])};
+                } else if (key == "basis") {
+                    PhysicsScene::arity(p, 9);
+                    auto n = [&](int k) {return float(PhysicsScene::number(p[k], -1, 1, key));};
+                    for (int j=0; j<3; ++j) set.axes[j] = {n(3*j+1),n(3*j+2),n(3*j+3)};
+                    for (int j=0; j<3; ++j) {
+                        auto a=set.axes[j], b=set.axes[(j+1)%3];
+                        if (std::abs(a.length()-1)>.001 || std::abs(a.x*b.x+a.y*b.y+a.z*b.z)>.001)
+                            throw std::runtime_error("Splat basis must be orthonormal");
+                    }
+                } else if (key == "fallback" && p.size()==2 && p[1].head()=="box") {
+                    fallback=&p;
+                } else throw std::runtime_error("Unknown splat-set property " + key);
+            }
+            set.read();
+            if (!fallback || set.surface) return;
+            // A scene may explicitly supply a finite support when the capture is absent.
+            SExp box = *fallback;
+            expr = box;
+        }
+        if (cmd == "collider" || cmd == "splat-set") {
+            if (expr.size() >= 2 && expr[1].head() == "surface") {
+                if (sampling_) return; // Static geometry never changes on track playback.
+                if (data_.physics.surface || expr.size() > 3 || expr[1].size() != 2 ||
+                    (expr.size() == 3 && expr[2].head() != "photons"))
+                    throw std::runtime_error("Expected one (collider (surface file) [(photons on|off)])");
+                auto path = std::filesystem::path(basePath_) / PhysicsScene::symbol(expr[1][1]);
+                data_.physics.surfacePhotons = expr.size() == 3 && PhysicsScene::choice(expr[2], {"on", "off"}) == "on";
+                data_.physics.surface = loadSurface(path);
+                return;
+            }
+            if (expr.size() < 2 || expr.size() > 3 || expr[1].head() != "box" || expr[1].size() != 3 ||
+                expr[1][1].head() != "at" || expr[1][2].head() != "half")
+                throw std::runtime_error("Expected (collider (box (at x y z) (half x y z)) [material])");
+            const auto c = PhysicsScene::vector3(expr[1][1], PhysicsScene::coordinateLimit);
+            const auto h = PhysicsScene::vector3(expr[1][2], PhysicsScene::coordinateLimit);
+            for (double extent : h)
+                if (extent < 1e-6) throw std::runtime_error("Collider half extents must be positive");
+            data_.physics.colliders.push_back({c, h});
+            if (expr.size() == 3) {
+                auto id = data_.csg.addBox(c[0], c[1], c[2], h[0], h[1], h[2]);
+                data_.physics.photonMaterials.emplace(id, requireMaterial(PhysicsScene::symbol(expr[2])));
             }
             return;
         }
@@ -991,6 +1064,8 @@ public:
                 inst.rotZ = static_cast<float>(prop[3].asNumber()) * DEG2RAD;
             } else if (key == "caustics" && prop.size() >= 2) {
                 inst.castsCaustics = symbolOn(prop[1]);
+            } else if (key == "update-probe") {
+                inst.updateProbe = PhysicsScene::choice(prop, {"on", "off"}) == "on";
             }
         }
 
@@ -1075,10 +1150,15 @@ public:
         }
 
         const SExp& geom = expr[1];
-        std::string matName = expr[2].asSymbol();
+        const bool probe = expr.size() == 4 && expr[2].head() == "update-probe";
+        if (expr.size() != 3 && !probe)
+            throw std::runtime_error("Expected (shape geometry [(update-probe on|off)] material)");
+        std::string matName = expr[expr.size()-1].asSymbol();
         uint32_t matId = requireMaterial(matName);
 
         uint32_t nodeIdx = processGeometry(geom, matId);
+        if (probe && PhysicsScene::choice(expr[2], {"on", "off"}) == "on")
+            data_.probeRoots.push_back(data_.csg.rootCount());
         data_.csg.addRoot(nodeIdx);
     }
 

@@ -127,6 +127,85 @@ The [shared dragon settings](../scenes/lib/dragon.inc) expose **dragon-smoothing
 in **Ctrl+D**. See [the glass and steel comparison](dragon.md#the-dispenser-test)
 to decide how much surface detail to keep.
 
+## Gaussian splat sets
+
+Add one optional Gaussian PLY to a scene with `(splat-set "capture.ply")`.
+The path is relative to the file containing the form. A missing file
+produces a warning and leaves the other objects visible. A present file
+with an unsupported header or wrong length fails validation.
+
+```lisp
+(splat-set "garden.ply"
+    (scale 2) (at 0 -1 0)
+    (basis 1 0 0  0 1 0  0 0 1))
+(material silver (type metal) (rgb 0.9 0.9 0.9) (roughness 0))
+(shape (sphere (at 0 1 0) (r 1)) (update-probe on) silver)
+```
+
+Ray computes `at + scale × basis × position`. The basis consists of three
+orthonormal rows. Defaults are zero translation, unit scale and the
+identity matrix. The GPU projects the ellipsoids with their directional
+color and compares depth with Ray objects. The viewer needs Vulkan ray
+queries and enough storage for the capture.
+
+The binary little-endian 3DGS PLY must contain only vertices, with float32
+properties in order. Supply XYZ, normals, `f_dc_0` through `f_dc_2`, then
+0, 9, 24 or 45 numbered `f_rest_*` coefficients for harmonic degrees 0–3.
+Follow with logit `opacity`, three log scales and a scalar-first quaternion
+(`scale_0` through `scale_2`, `rot_0` through `rot_3`). The ceiling is
+16,776,960 splats, subject to device limits.
+
+For contact and photon reception add `(cache "garden.rsc")` inside
+`splat-set`. The optional cache includes world-space triangles, associations
+and a fixed environment. Regenerate it if the capture or registration
+changes. A physics scene can also supply a finite support using
+`(fallback (box (at 0 -1 0) (half 2 0.1 2)))`. It is used only when the
+capture or cache is missing. See the [park registration](../scenes/lib/park.inc)
+and [cache preparation](../experiments/splats/README.md).
+
+### Local reflections and refractions
+
+Set `(update-probe on)` on a physics `body`, or before the final material
+name in a `shape` or `instance`. Each spawned body gets its own probe.
+The default is `off`, which uses the fixed probe when available or the
+scene sky. Local probes work directly from a loaded PLY without a cache.
+
+The light field schedules one 128 × 128 cube face per frame across all
+objects. A capture keeps one origin until all six faces are ready. The
+previous cube remains visible in the meantime. Moving less than 2% of
+the bounding diameter or less than one projected pixel defers a refresh.
+The scheduler favors missing data, larger apparent diameters, greater
+angular motion and longer waits. Radial travel counts even when the
+bearing stays constant. Turning the camera alone can reuse the cube.
+
+Each cube samples the captured surroundings at one position. Native
+objects still participate in ray intersections. A moving probe can lag
+behind the object. The [park mirror](../scenes/optics/park-mirror.scene)
+also shows a planar reflection with camera parallax on the first polished
+metal box whose shortest local axis is Z.
+
+### Export and reload
+
+```sh
+./build/ray --scene scenes/showcase/basic.scene --frames 30 --splat-out build/basic.ply
+printf '%s\n' '(splat-set "basic.ply")' > build/reload.scene
+./build/ray --view --scene build/reload.scene
+```
+
+Add `--splat-views 3` to sample three evenly spaced positions around the
+camera target. The valid range is 1–64. Ray freezes simulation after
+the first view and appends the other views to the same PLY. Use a pinhole
+camera for consistent depth. Each visible native surface sample becomes
+a Gaussian aligned with its tangent plane and colored by the rendered
+pixel. Sky, hidden surfaces and animation are absent. Overlapping samples
+remain separate. New glass and mirror samples retain a single baked color,
+so they cannot reproduce changing optics in another viewer.
+
+With an imported set, Ray preserves the original vertex records and
+transforms the new samples into that file's coordinates. Reuse its
+placement when reloading and omit the old cache. Choose a different
+output path and check the source dataset terms before sharing the result.
+
 ## Camera and lens
 
 `(camera (at x y z) (target x y z))` defines a look-at pose. Keep the eye

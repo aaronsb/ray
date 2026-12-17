@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 
 def render(directory, focus, aperture, samples):
@@ -15,12 +15,14 @@ def render(directory, focus, aperture, samples):
     return capture(directory, scene, 24)
 
 
-def capture(directory, scene, frames, *, indirect=False, dispersion=None):
+def capture(directory, scene, frames, *, indirect=False, dispersion=None, probe=None):
     source = directory / "focus.scene"
     image = directory / "focus.png"
     image.unlink(missing_ok=True)
     source.write_text(scene)
     env = os.environ.copy()
+    if probe is not None:
+        env["RAY_RADIANCE_PROBE"] = str(probe)
     if indirect:
         env["RAY_FIELD_BOUNCE"] = "1"
     options = [] if dispersion is None else ["--dispersion", str(dispersion)]
@@ -42,6 +44,25 @@ def region(image, box):
 
 def contrast(image, box):
     return ImageStat.Stat(region(image, box).convert("L")).stddev[0]
+
+
+def test_radiance_probe(directory):
+    # A central ray exits along -Z. Its weaker Fresnel reflection sees +Z.
+    scene = """
+    (camera (at 0 0 5) (target 0 0 0))
+    (background 0 0 0)
+    (sun (intensity 0) (ambient 0))
+    (material clear (type glass) (rgb 1 1 1) (ior 1.5))
+    (shape (sphere (at 0 0 0) (r 1)) clear)
+    """
+    probe = directory / "probe.png"
+    faces = Image.new("RGB", (16, 96), "red")
+    faces.paste("blue", (0, 80, 16, 96))
+    faces.save(probe)
+    frame = capture(directory, scene, 4, probe=probe)
+    red, _, blue = ImageStat.Stat(region(frame, (396, 296, 404, 304))).mean
+    assert blue > red + 80, (red, blue)
+    assert frame.getpixel((0, 0)) == (0, 0, 0), "probe replaced primary background"
 
 
 def test_focus(directory):
@@ -82,6 +103,68 @@ def test_reflection(directory):
         early, late = blue_contrast(first), blue_contrast(settled)
         print(name, "initial and settled reflection contrast", early, late)
         assert early > 40 and late > .7 * early, "settling erased reflection detail"
+
+
+def test_rough_panel(directory):
+    cornell = Path("scenes/showcase/cornell.scene").resolve()
+    scene = f'(include "{cornell}")\n(camera (at 0 2.3 7.6) (target 0 1.15 0))'
+    frame = capture(directory, scene, 160)
+    # The panel is bright. Count only isolated highlights in the dark
+    # reflection just below it, away from both the light and the silhouette.
+    panel = region(frame, (467, 268, 495, 289)).convert("L")
+    patch = region(frame, (467, 293, 506, 310)).convert("L")
+    excess = ImageChops.subtract(patch, patch.filter(ImageFilter.MedianFilter(5)))
+    spikes = sum(excess.histogram()[30:])
+    print("rough reflection bright outliers", spikes)
+    assert sum(panel.histogram()[241:]) > .15 * panel.width * panel.height, "lost the panel reflection"
+    assert spikes < .01 * patch.width * patch.height, "rough reflection retained isolated panel hits"
+
+
+def test_opaque_edges(directory):
+    # A white silhouette against black can only produce intermediate
+    # values by combining different surfaces inside the same pixel.
+    scene = """
+    (physics off)
+    (camera (at 0 0 5) (target 0 0 0))
+    (render (caustics off) (aperture 0) (focal-length 30))
+    (sun (intensity 0) (ambient 0))
+    (background 0 0 0)
+    (material white (type emissive) (rgb 1 1 1) (emissive 1))
+    (shape (sphere (at 0 0 0) (r 1)) white)
+    """
+
+    def mixed(frames):
+        image = capture(directory, scene, frames).convert("L")
+        return sum(image.histogram()[10:245]) / image.height
+
+    early, late = mixed(1), mixed(32)
+    print("opaque edge coverage per row", early, late)
+    assert early == 0 and late > .7, "missing subpixel silhouette coverage"
+
+
+def test_settled_glass(directory):
+    # Remove photon noise and spectral filtering. Sample the pinhole view
+    # once, then allow the queue time to visit divergent transmission paths.
+    dragon = Path("scenes/showcase/dragon.scene").resolve()
+    scene = f'(include "{dragon}")\n(render (caustics off))'
+    early = capture(directory, scene, 1, dispersion=0)
+    late = capture(directory, scene, 56, dispersion=0)
+
+    def spikes(frame):
+        patch = region(frame, (260, 194, 665, 360)).convert("L")
+        w, h = patch.size
+        values = patch.load()
+        return sum(abs(4 * values[x, y] - values[x-1, y] - values[x+1, y]
+                       - values[x, y-1] - values[x, y+1]) > 280
+                   for x in range(1, w-1) for y in range(1, h-1))
+
+    before, after = spikes(early), spikes(late)
+    print("dragon local brightness spikes", before, after)
+    assert before > 100 and after < .4 * before, "glass paths did not converge"
+    assert contrast(late, (300, 220, 530, 345)) > 10, "missing dragon detail"
+    # The diffuse reference sphere lies outside the transmission mask.
+    reference = (178, 321, 222, 365)
+    assert abs(contrast(early, reference) - contrast(late, reference)) < 3
 
 
 def test_fringe(directory):
@@ -164,9 +247,13 @@ def test_bounce(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
+        test_radiance_probe(Path(temp))
         test_focus(Path(temp))
         test_reflection(Path(temp))
+        test_rough_panel(Path(temp))
+        test_opaque_edges(Path(temp))
         test_bounce(Path(temp))
+        test_settled_glass(Path(temp))
         test_fringe(Path(temp))
         test_material_dispersion(Path(temp))
         test_projected_spectrum(Path(temp))

@@ -31,6 +31,10 @@ file(MAKE_DIRECTORY ${SHADER_BINARY_DIR})
 
 set(SHADERS
     ray.comp
+    park_sort.comp
+    park_vertex.vert
+    park_color.frag
+    park_resolve.comp
     room.comp
     caustics.comp
     present_vertex.vert
@@ -43,6 +47,9 @@ foreach(SHADER ${SHADERS})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
     # Collect all include files as dependencies
     file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
+    if(SHADER MATCHES "^park_")
+        list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/park.glsl)
+    endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
         COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}
@@ -110,6 +117,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/scene_editor.cpp
     src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
     src/apps/ray/ray_renderer.cpp
+    src/apps/ray/park.cpp
 )
 
 # ============ CLI TOOLS ============

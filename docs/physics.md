@@ -95,6 +95,36 @@ floor, as in [gumballs-outdoors.scene](../scenes/physics/gumballs-outdoors.scene
 Floor collision defaults to off. Set position and dragging account for the
 size and orientation of the collision shape.
 
+For a finite invisible support use
+`(collider (box (at 0 -1 0) (half 2 0.1 0.3)))` in a physics scene.
+Each box collider adds one static, axis-aligned Bullet box. Leave gaps by
+placing several boxes. An optional material, as in
+`(collider (box (at 0 -1 0) (half 2 0.1 0.3)) seat)`, also includes the
+box in photon queries. Declare the material first. Camera rays, including
+their reflections and shadow queries, never see these boxes.
+
+For an irregular support use `(collider (surface "surface.rsm"))`.
+A physics scene can load one static indexed triangle mesh in world
+coordinates. Add `(photons on)` inside the collider after the surface to
+let the same mesh receive caustics. It stays invisible to camera rays.
+The [bicycle experiment](../experiments/splats/README.md) reconstructs
+this mesh from a Gaussian capture and displays light on the splats.
+Objects can fall through holes or leave the reconstructed area.
+
+For a [splat set](scene-format.md#gaussian-splat-sets) with a cache, the
+same surface is registered automatically. The full mesh stays resident
+for light transport. Bullet groups nearby triangles into tiles, prepares
+smaller patches along the next 300 ms of predicted motion and caches
+individual triangle bounds within 75 ms of a possible contact. Unexpected
+queries build that detail immediately. Sleeping bodies keep their supports
+ready. Unused bounds and patches expire as the simulation advances.
+
+When even the smallest body in the scene is large, Bullet clusters nearby
+surface vertices once at load time and simplifies large convex hulls.
+This trades fine contact detail for lower cost. The collision geometry
+stays fixed when a body crosses a tile boundary. Press **G** in either
+cached park scene to inspect the full reconstruction.
+
 In both dispensers, choose **shape → teapot** to pour only teapots.
 The opening mixed batch also includes one as its eighth object. Ray turns
 the original Z-up patch model upright for physics. Both dispensers and both

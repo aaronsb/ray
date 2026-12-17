@@ -75,7 +75,7 @@ class Graph {
                     label += " " + atom(part);
         } else if (kind == "shape" && form.size() > 1)
             label += " " + head(form[1]);
-        else if (kind == "instance" || kind == "smooth-mesh")
+        else if (kind == "instance" || kind == "smooth-mesh" || kind == "splat-set")
             label += " " + name;
         order << id;
         auto& node = nodes[id];

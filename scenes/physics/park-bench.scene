@@ -1,0 +1,26 @@
+; Park bench • Mip-NeRF 360 bicycle, INRIA pretrained 3D Gaussians
+; Download https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/pretrained/models.zip
+; Copy bicycle/point_cloud/iteration_30000/point_cloud.ply to scenes/assets/bicycle.ply.
+; Reload to see the capture. Optional reconstructed contacts and lighting use
+; build/bicycle/bicycle.rsc. See experiments/splats/README.md for preparation.
+; Missing capture or cache leaves a small invisible support for the three gems.
+; With the cache, press W for wide, F for path, D to drop, G for mesh, Home to return.
+(include "../lib/gems.inc")
+(let support-x 0) (let support-y -2.1) (let support-z 0)
+(include "../lib/park.inc")
+(physics on (gravity 0 -9.81 0) (bands 13) (caustics on))
+(camera (at 2.600000 2.600000 6.400000) (target 0.000000 -1.650000 0.000000))
+(render (focal-length 37) (aperture 0) (caustic-grid 512) (caustic-cell-size 0.02))
+(projector (at -0.715472 3.046433 -1.559363) (intensity 25.895803) (pitch -18.37)
+           (aperture 0.66 0.43) (pattern solid))
+(background 0.001 0.002 0.003)
+(sun (intensity 0) (ambient 0))
+(body brilliant (shape round-brilliant) (material diamond))
+(body rectangle (shape emerald) (material pink-spinel))
+(body stepped (shape step-cut) (material aquamarine))
+(emitter top (bodies brilliant) (at -0.12 -0.85 0.24) (yaw 14))
+(emitter right (bodies rectangle) (at 0.94 -1.1 -0.42) (yaw -17))
+(emitter left (bodies stepped) (at -1.12 -1.25 -0.48) (yaw 51))
+(on start (emit top) (emit right) (emit left))
+(emitter path (bodies brilliant rectangle stepped) (at 0 -1 4.8) (count 3) (interval 0.5))
+(on (key d) (emit path))

@@ -1,4 +1,5 @@
 #include "scene_session.h"
+#include <QCheckBox>
 #include "scene_files.h"
 #include "scene_editor.h"
 #include <QApplication>
@@ -237,6 +238,13 @@ bool SceneSession::command(const QJsonArray& args) {
     } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {
         if (args.size() != 1)
             return false;
+    } else if (op == "antialias") {
+        if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
+        if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
+            QSignalBlocker block(box);
+            box->setChecked(args[1].toBool());
+        }
+        return true;
     } else if (op == "orbit" || op == "distance") {
         if (args.size() != 2 || !args[1].isDouble())
             return false;
@@ -589,6 +597,12 @@ void SceneSession::showInspector(const Scene& scene) {
         connect(pauseBody, &QPushButton::clicked, this, [this] { command({"pause"}); });
         layout->insertWidget(1, pauseBody);
     }
+    auto* antialias = new QCheckBox(tr("Antialias when settled"));
+    antialias->setObjectName("antialias");
+    antialias->setChecked(true);
+    antialias->setToolTip(tr("Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still."));
+    connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
+    layout->addWidget(antialias);
     addOrbitControls(layout);
     auto* tree = new QTreeWidget;
     tree->setHeaderLabels({"Definition", "Arguments"});

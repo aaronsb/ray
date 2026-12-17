@@ -161,6 +161,10 @@ public:
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
+    void setAntialias(bool on) {
+        m_antialias = on;
+        markCameraMotion();
+    }
     void setLens(float focalLength, float focusDistance, float aperture) {
         m_render.focalLength = focalLength;
         m_render.focusDistance = focusDistance;
@@ -173,10 +177,22 @@ public:
         m_captureFrames = captureFrames;
         m_capturePending = screenshot;
     }
+    void setBakeViews(int n) { m_bakeViews=n; }
+    bool nextBakeView() {
+        if(m_bakeView+1>=m_bakeViews) return false;
+        ++m_bakeView;
+        m_bakeStart=m_totalFrames;
+        m_camera.orbit(360.f/m_bakeViews);
+        markCameraMotion();
+        return true;
+    }
     uint32_t captureProgress() const {
+        if(m_bakeView) return m_totalFrames-m_bakeStart;
         return hasPhysics() || hasTracks() || autoSpin() || autoOrbit() ? totalFrames() : frameIndex();
     }
     void finishCapture() {
+        m_bakeView = 0;
+        m_writer.reset();
         m_capturePending = false;
         m_window->requestUpdate();
     }
@@ -266,6 +282,9 @@ private:
     VkImage m_storageImage = VK_NULL_HANDLE;
     VkDeviceMemory m_storageImageMemory = VK_NULL_HANDLE;
     VkImageView m_storageImageView = VK_NULL_HANDLE;
+    bool m_antialias = true;
+    bool m_aaStorage = false;
+    uint32_t m_aaFrames = 0;  // consecutive stationary frames using the antialiasing plane
     VkBuffer m_lensBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_lensMemory = VK_NULL_HANDLE;
 
@@ -279,6 +298,23 @@ private:
     static constexpr uint32_t sunPassLimit = 128;
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
+    std::optional<parametric::SplatSet> m_splats;
+    struct Park;
+    std::shared_ptr<Park> m_park;
+    struct SplatWriter;
+    std::shared_ptr<SplatWriter> m_writer;
+    int m_bakeView=0, m_bakeViews=1;
+    uint32_t m_bakeStart=0;
+    bool exportSplats(const QString&, const QImage&, const float*);
+    void initPark();
+    void releaseParkImages();
+    void recordPark(VkCommandBuffer cmd, const RayPushConstants& pc);
+    void rasterSplats(VkCommandBuffer cmd, VkFramebuffer target);
+    void scheduleProbes(VkCommandBuffer cmd);
+    std::vector<uint32_t> m_probeRoots;
+    bool parkKey(int key);
+    QImage m_radianceProbe;
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
     float m_prevCam[6] = {0, 0, 0, 0, 0, 0};  // Position and target of the previous frame
@@ -312,12 +348,14 @@ private:
         uint32_t triBase, triCount;
     };
     std::vector<MeshRange> m_meshRanges;
+    uint32_t m_surfaceMesh = UINT32_MAX;
     struct MeshInstanceRecord {
         std::string name;
         parametric::Transform xform;
         uint32_t materialId;
         uint32_t meshId;
         bool castsCaustics;
+        bool updateProbe = false;
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;

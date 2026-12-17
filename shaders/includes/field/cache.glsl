@@ -29,6 +29,17 @@ struct Gloss {
     vec3 mean;
     uint pose;
 };
+// Pinhole paths. Keep the two branches separate so the lens can project
+// dispersion in the current camera basis even after a view change.
+const uint opticalBudget = 65536u;
+struct Optical {
+    vec3 point;
+    uint surface;
+    vec3 incoming;
+    uint normal;
+    uvec4 radiance; // half RGB transmission + RGB reflection, snorm exit
+    uvec4 info;     // half XYZ angular shift + footprint, pose, frame
+};
 layout(std430, set=0, binding=13) buffer GI {
     uint jobs, groupsY, groupsZ, demand;
     uint counts[4];
@@ -52,6 +63,11 @@ layout(std430, set=0, binding=13) buffer GI {
     Gloss gloss[131072];
     Gloss targets[glossTiers*glossBudget];
     uint glossPaths[131072][16];
+    uint opticalCount, exactHits, gaussianHits, opticalTraces;
+    uint opticalClaims[524288];
+    uint opticalSlots[opticalBudget];
+    Optical opticalPending[opticalBudget];
+    Optical optics[524288];
 #endif
 } gi;
 

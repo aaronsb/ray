@@ -478,6 +478,18 @@ float nearestCSG(vec3 ro, vec3 rd, out int bestPrim, out vec3 normal) {
         }
     }
 
+    // Opaque world-space collision triangles share mask 1 with procedural
+    // bounds. They never enter the camera instance list or material array.
+    if (rayQueryGetIntersectionTypeEXT(rayQuery,true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        uint id = rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery,true);
+        uint face = rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery,true);
+        MeshTriangle tri = meshTris[meshBounds[id].firstTriangle+face];
+        vec3 a = meshVerts[tri.v0].posNx.xyz;
+        normal = normalize(cross(meshVerts[tri.v1].posNx.xyz-a,meshVerts[tri.v2].posNx.xyz-a));
+        if (dot(normal,rd)>0.) normal = -normal;
+        bestPrim = -2;
+        return rayQueryGetIntersectionTEXT(rayQuery,true);
+    }
     return bestPrim >= 0 ? bestT : -1.0;
 }
 
@@ -727,9 +739,9 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission,
             if (t > 0.001) tFloor = t;
         }
 
-        // Nearest surface: 1 = CSG dielectric, 2 = mesh, 3 = opaque CSG, 4 = floor
+        // Nearest surface: 1 = CSG dielectric, 2 = mesh, 3 = opaque CSG, 4 = floor, 5 = reconstructed surface
         float tBest = limit;
-        int kind = csgPrim >= 0 ? 3 : 0;
+        int kind = csgPrim >= 0 ? 3 : csgPrim == -2 ? 5 : 0;
         if (tMesh > 0.0 && tMesh < tBest)     { tBest = tMesh;   kind = 2; }
         if (tFloor > 0.0 && tFloor < tBest)   { tBest = tFloor;  kind = 4; }
         if (retainedSheet()) path |= pathCells(ro, ro + rd*tBest);
@@ -738,17 +750,17 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission,
 
         bool meshDielectric = (kind == 2) && matMesh < pc.numMaterials && materials[matMesh].ior > 1.001;
         if (meshDielectric && hops == 0 && !meshCasters) return NO_HIT;
-        if (kind == 3 || kind == 4 || (kind == 2 && !meshDielectric)) {
+        if (kind == 3 || kind == 4 || kind == 5 || (kind == 2 && !meshDielectric)) {
             if (hops == 0) return NO_HIT;
             uint receiver = kind == 2 ? (0x80000000u | instanceId)
-                          : kind == 3 ? uint(csgPrim) : FLOOR_RECEIVER;
+                          : kind == 3 ? uint(csgPrim) : kind == 5 ? 0x40000001u : FLOOR_RECEIVER;
             if (kind == 4 || (kind == 3 && primitives[csgPrim].type == PRIM_BOX)) {
                 back = -rd;
                 surface = receiver;
             }
             key = max(1u, pathKey(key, receiver));
             receiverNormal = (kind == 2) ? (dot(nMesh, rd) > 0.0 ? -nMesh : nMesh)
-                           : (kind == 3) ? nOpaque : vec3(0.0, 1.0, 0.0);
+                           : kind == 4 ? vec3(0.0, 1.0, 0.0) : nOpaque;
             return ro + rd * tBest;
         }
 

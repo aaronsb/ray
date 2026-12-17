@@ -3,6 +3,7 @@
 #include "../src/apps/ray/scene_session.h"
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -33,6 +34,70 @@
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    {
+        LightField::ProbeSchedule jobs;
+        jobs.init(2, 0);
+        auto step = [&] { return jobs.schedule({}, {0,0,1}, 800); };
+        jobs.request(0, {0,0,100}, 1);
+        jobs.request(1, {0,0,4}, 1);
+        for (int i=0; i<6; ++i) {
+            CHECK(step() && jobs.active == 1 && jobs.face == unsigned(i));
+            CHECK(!jobs.table[1].offset);
+            jobs.finishFace(5);
+        }
+        const auto first = jobs.table[1].offset;
+        CHECK(first && jobs.table[1].pose == 5);
+        for (int i=0; i<6; ++i) {
+            CHECK(step() && jobs.active == 0);
+            jobs.finishFace(6);
+        }
+        CHECK(jobs.table[0].offset && jobs.table[0].offset != first && !step());
+        jobs.request(0, {.05f,0,100}, 1);
+        CHECK(!step()); // Less than one pixel at this distance.
+        jobs.request(1, {0,0,3}, 1);
+        CHECK(step() && jobs.active == 1);
+        jobs.finishFace(7);
+        jobs.request(1, {1,0,3}, 1);
+        CHECK(step() && jobs.origin.x == 0 && jobs.table[1].offset == first);
+        jobs.targets[1].diameter = 0;
+        CHECK(!step() && !jobs.table[1].offset && !jobs.face);
+        parametric::SceneData scene;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (material silver (type metal))
+            (shape (sphere (at 0 0 0) (r 1)) (update-probe on) silver)
+            (shape (sphere (at 2 0 0) (r 1)) (update-probe off) silver)
+            (instance pot (update-probe on) silver)
+        )", scene));
+        CHECK(scene.probeRoots == std::vector<uint32_t>{0});
+        CHECK(scene.patchInstances.at(0).updateProbe);
+        parametric::SceneData bad;
+        CHECK(!parametric::SceneLoader::loadString(R"(
+            (material silver (type metal))
+            (shape (sphere (at 0 0 0) (r 1)) (update-probe maybe) silver)
+        )", bad));
+    }
+    // A preorder branch must skip exactly its descendants on a miss.
+    // Check an uneven tree, including a rebuild with no roots.
+    parametric::CSGScene solids;
+    parametric::CSGBVH hierarchy;
+    for (int i = 0; i < 13; ++i)
+        solids.addSphereShape(float((7*i)%13), 0, 0, .25f, 0);
+    hierarchy.build(solids);
+    for (unsigned i = 0; i < hierarchy.nodeCount(); ++i) {
+        const auto& node = hierarchy.nodes[i];
+        if (node.first != UINT32_MAX) continue;
+        unsigned end = i + 1;
+        for (int child = 0; child < 2; ++child) {
+            CHECK(end < hierarchy.nodeCount());
+            const auto& next = hierarchy.nodes[end];
+            end = next.first == UINT32_MAX ? next.skipOrCount : end + 1;
+        }
+        CHECK(end == node.skipOrCount);
+    }
+    CHECK(hierarchy.nodes.front().skipOrCount == hierarchy.nodeCount());
+    hierarchy.build({});
+    CHECK(hierarchy.empty() && hierarchy.rootIndices.empty());
+
     RayCamera camera;
     camera.azimuth = 0;
     camera.pan(3, -4);
@@ -143,6 +208,9 @@ int main(int argc, char** argv) {
                      "(physics off) (material m) (floor m (collision on))",
                      "(bounds (box (min 0 0 0) (max -1 2 3)))",
                      "(physics on) (material m) (floor m (collision typo))",
+                     "(physics on) (collider (box (at 0 0 0) (half 1 0 1)))",
+                     "(physics on) (collider (box (at 0 0 0) (half 1 1 1)) absent)",
+                     "(physics off) (collider (box (at 0 0 0) (half 1 1 1)))",
                      "(material m (family unknown))",
                      "(palette p (family unknown))",
                      "(palette p (family crystals))",
@@ -255,6 +323,114 @@ int main(int argc, char** argv) {
     CHECK(landing.instances().size() == 2 && landing.meshes().size() == 1);
     CHECK(landing.instances()[1].transform.scale == 2.f);
     CHECK(std::abs(landing.instances()[1].transform.py + 3.34f) < .02f);
+    parametric::SceneData slats;
+    CHECK(parametric::SceneLoader::loadString(R"(
+        (physics on)
+        (material wood)
+        (collider (box (at -1 0 0) (half 0.5 0.1 1)) wood)
+        (collider (box (at 1 0 0) (half 0.5 0.1 1)))
+        (body ball (shape sphere) (material glass))
+        (emitter board (bodies ball) (at -1 1 0))
+        (emitter gap (bodies ball) (at 0 1 0))
+        (on start (emit board) (emit gap))
+    )", slats));
+    CHECK(slats.csg.rootCount() == 0 && slats.csg.primitiveCount() == 1);
+    CHECK(slats.physics.photonMaterials.at(0) == slats.materials.find("wood"));
+    PhysicsWorld bench(slats.physics);
+    for (int i = 0; i < 12; ++i) bench.advance(.1);
+    CHECK(bench.instances().size() == 2);
+    CHECK(std::abs(bench.instances()[0].transform.py - .43f) < .02f);
+    CHECK(bench.instances()[1].transform.py < -1);
+    {
+        QTemporaryDir dir;
+        CHECK(dir.isValid());
+        const auto root = dir.path().toStdString();
+        auto platform = [&](uint32_t last) {
+            std::ofstream file(root + "/test.rsm", std::ios::binary);
+            uint32_t header[]{0x314d5352, 4, 2};
+            float points[]{-1,0,-1, 1,0,-1, 1,0,1, -1,0,1};
+            uint32_t triangles[]{0,2,1, 0,3,last};
+            file.write(reinterpret_cast<char*>(header), sizeof(header));
+            file.write(reinterpret_cast<char*>(points), sizeof(points));
+            file.write(reinterpret_cast<char*>(triangles), sizeof(triangles));
+        };
+        platform(2);
+        parametric::SceneData surface;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (physics on)
+            (collider (surface "test.rsm") (photons on))
+            (body ball (shape sphere) (material glass) (update-probe on))
+            (emitter platform (bodies ball) (at 0 1 0))
+            (emitter edge (bodies ball) (at 2 1 0))
+            (on start (emit platform) (emit edge))
+        )", surface, root));
+        CHECK(surface.physics.surface && surface.physics.surface->triangles.size() == 2);
+        CHECK(surface.physics.surfacePhotons && surface.physics.colliders.empty());
+        CHECK(surface.csg.rootCount() == 0);
+        PhysicsWorld ground(surface.physics);
+        CHECK(ground.surfaceStats().warmTiles == 0 && ground.surfaceStats().totalFaces == 2);
+        for (int i = 0; i < 20; ++i) ground.advance(.1);
+        CHECK(ground.instances().size() == 2);
+        CHECK(ground.instances()[0].updateProbe && ground.instances()[1].updateProbe);
+        CHECK(std::abs(ground.instances()[0].transform.py - .33f) < .02f);
+        CHECK(ground.instances()[1].transform.py < -1);
+        CHECK(ground.surfaceStats().fineFaces == 2);
+        for (int i = 0; i < 30; ++i) ground.advance(.1);
+        CHECK(ground.surfaceStats().fineFaces == 2); // sleeping support
+        CHECK(ground.move(0, 25, 5, 0));
+        for (int i = 0; i < 10; ++i) ground.advance(.1);
+        CHECK(ground.surfaceStats().warmTiles == 0 && ground.surfaceStats().fineFaces == 0);
+        CHECK(ground.command("restart"));
+        ground.advance(.01);
+        CHECK(ground.move(0, 0, 5, 0));
+        CHECK(ground.impulse(0, 0, -23, 0));
+        ground.advance(.01);
+        CHECK(ground.surfaceStats().warmTiles > 0 && ground.surfaceStats().fineFaces == 0);
+        ground.advance(.1);
+        ground.advance(.05);
+        CHECK(ground.surfaceStats().fineFaces == 2);
+        ground.advance(.1);
+        CHECK(ground.instances()[0].transform.py > 0);
+        CHECK(ground.command("clear"));
+        CHECK(ground.surfaceStats().warmTiles == 0);
+
+        const auto resource = R"((physics on) (splat-set "set.ply" (at 1 2 3) (scale 2)
+            (cache "set.rsc") (fallback (box (at 0 0 0) (half 1 1 1)))))";
+        parametric::SceneData absent;
+        CHECK(parametric::SceneLoader::loadString(resource, absent, root));
+        CHECK(absent.splats && !absent.splats->count && absent.physics.colliders.size() == 1);
+        {
+            std::ofstream file(root + "/set.ply", std::ios::binary);
+            file << "ply\nformat binary_little_endian 1.0\nelement vertex 1\n";
+            for (auto k : {"x","y","z","nx","ny","nz","f_dc_0","f_dc_1","f_dc_2","opacity",
+                           "scale_0","scale_1","scale_2","rot_0","rot_1","rot_2","rot_3"})
+                file << "property float " << k << "\n";
+            file << "end_header\n";
+            float sample[17]{};
+            sample[13]=1;
+            file.write(reinterpret_cast<char*>(sample), sizeof(sample));
+        }
+        parametric::SceneData visual;
+        CHECK(parametric::SceneLoader::loadString(R"((splat-set "set.ply"))", visual, root));
+        CHECK(visual.splats->count == 1 && !visual.physics.active() && visual.splats->stride() == 68);
+        {
+            std::ofstream file(root + "/set.rsc", std::ios::binary);
+            uint32_t header[11]{0x31435352,1,1};
+            file.write(reinterpret_cast<char*>(header),sizeof(header));
+            file << std::ifstream(root + "/test.rsm",std::ios::binary).rdbuf();
+        }
+        parametric::SceneData linked;
+        CHECK(parametric::SceneLoader::loadString(resource,linked,root));
+        CHECK(linked.splats->surface && linked.physics.surface == linked.splats->surface);
+        CHECK(linked.physics.colliders.empty() && linked.splats->at.y == 2 && linked.splats->scale == 2);
+        std::ofstream(root + "/set.ply", std::ios::binary) << "ply\n";
+        parametric::SceneData invalid;
+        CHECK(!parametric::SceneLoader::loadString(resource,invalid,root));
+        parametric::SceneData bad;
+        CHECK(!parametric::SceneLoader::loadString(R"((physics off) (collider (surface "test.rsm")))", bad, root));
+        platform(4);
+        CHECK(!parametric::SceneLoader::loadString(R"((physics on) (collider (surface "test.rsm")))", bad, root));
+    }
     CHECK(!indoor.variables.count("ior"));
     auto ior = [&](const char* name) {
         return indoor.materials.materials().at(indoor.materials.find(name)).ior;
@@ -292,6 +468,17 @@ int main(int argc, char** argv) {
         PhysicsWorld pots(selected.physics);
         pots.advance(.1);
         CHECK(pots.instances().at(0).shape == "teapot");
+        const auto& mesh = pots.meshes().at("teapot");
+        double alignment = 0;
+        for (const auto& t : mesh.triangles) {
+            const auto& a = mesh.vertices[t.v0];
+            const auto& b = mesh.vertices[t.v1];
+            const auto& c = mesh.vertices[t.v2];
+            const auto face = parametric::cross(b.position-a.position, c.position-a.position).normalized();
+            const auto n = (a.normal + b.normal + c.normal).normalized();
+            alignment += face.x*n.x + face.y*n.y + face.z*n.z;
+        }
+        CHECK(alignment > .95 * mesh.triangles.size());
     }
     CHECK(std::set<std::string>(first.begin(), first.end()).size() > 2);
     const auto& pool = indoor.physics.palettes.at("random");
@@ -806,6 +993,12 @@ int main(int argc, char** argv) {
     CHECK(clickLens("Start orbit") && last[1] == -12);
     CHECK(!session.command({"orbit", 361}) && !session.command({"orbit", "yes"}));
     CHECK(!session.command({"distance", 0}) && !session.command({"distance", -1}));
+    auto* aa = session.findChild<QCheckBox*>("antialias");
+    CHECK(aa && aa->isChecked());
+    aa->click();
+    CHECK(last[0] == "antialias" && last[1].isBool() && !last[1].toBool());
+    CHECK(!session.command({"antialias", 1}) && !session.command({"antialias"}));
+    CHECK(session.command({"antialias", true}) && aa->isChecked());
     CHECK(loads == lensLoads);
     CHECK(session.open("scenes/optics/caustics-box.scene"));
     CHECK(!session.findChildren<QComboBox*>().isEmpty());

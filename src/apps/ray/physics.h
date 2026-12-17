@@ -8,10 +8,13 @@
 class PhysicsWorld {
   public:
     static constexpr size_t capacity = parametric::PhysicsScene::capacity;
+    struct SurfaceStats { size_t warmTiles, fineFaces, totalFaces; };
+    SurfaceStats surfaceStats() const;
     struct Instance {
         std::string shape, material;
         parametric::Transform transform;
         bool fixed;
+        bool updateProbe = false;
     };
     explicit PhysicsWorld(const parametric::PhysicsScene&);
     ~PhysicsWorld();

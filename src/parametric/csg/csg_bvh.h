@@ -11,9 +11,9 @@ namespace parametric {
 // GPU-compatible BVH node for CSG (32 bytes, same as Bezier BVH)
 struct alignas(16) CSGBVHNode {
     float minX, minY, minZ;
-    uint32_t leftOrFirst;   // Left child index, or first root index if leaf
+    uint32_t first;  // First reordered root, or UINT32_MAX for a branch
     float maxX, maxY, maxZ;
-    uint32_t rightOrCount;  // Right child index, or root count if leaf (high bit = leaf flag)
+    uint32_t skipOrCount;  // Index after the subtree, or root count for a leaf
 };
 
 // BVH over CSG scene roots
@@ -23,6 +23,8 @@ public:
     std::vector<uint32_t> rootIndices;  // Reordered root indices
 
     void build(const CSGScene& scene) {
+        nodes.clear();
+        rootIndices.clear();
         auto aabbs = scene.computeRootAABBs();
         const auto& roots = scene.roots();
 
@@ -33,10 +35,9 @@ public:
             rootIndices[i] = static_cast<uint32_t>(i);
         }
 
-        nodes.clear();
         nodes.reserve(roots.size() * 2);
 
-        buildRecursive(aabbs, roots, 0, static_cast<uint32_t>(roots.size()));
+        buildRecursive(aabbs, 0, static_cast<uint32_t>(roots.size()));
     }
 
     bool empty() const { return nodes.empty(); }
@@ -46,9 +47,7 @@ private:
     static constexpr uint32_t MAX_LEAF_ROOTS = 2;
     static constexpr float AABB_EPSILON = 1e-4f;
 
-    uint32_t buildRecursive(const std::vector<AABB>& aabbs,
-                            const std::vector<uint32_t>& roots,
-                            uint32_t start, uint32_t count) {
+    void buildRecursive(const std::vector<AABB>& aabbs, uint32_t start, uint32_t count) {
         uint32_t nodeIdx = static_cast<uint32_t>(nodes.size());
         nodes.push_back({});
         CSGBVHNode& node = nodes[nodeIdx];
@@ -64,9 +63,9 @@ private:
 
         if (count <= MAX_LEAF_ROOTS) {
             // Leaf node
-            node.leftOrFirst = start;
-            node.rightOrCount = count | 0x80000000u;  // High bit = leaf flag
-            return nodeIdx;
+            node.first = start;
+            node.skipOrCount = count;
+            return;
         }
 
         // Find split axis (longest)
@@ -96,15 +95,12 @@ private:
         // Split at median
         uint32_t mid = count / 2;
 
-        // Build children
-        uint32_t leftChild = buildRecursive(aabbs, roots, start, mid);
-        uint32_t rightChild = buildRecursive(aabbs, roots, start + mid, count - mid);
-
-        // Update node (may have been reallocated)
-        nodes[nodeIdx].leftOrFirst = leftChild;
-        nodes[nodeIdx].rightOrCount = rightChild;
-
-        return nodeIdx;
+        // Preorder puts the left child immediately after its parent.
+        // On a miss both camera and lens traversal skip both children.
+        node.first = UINT32_MAX;
+        buildRecursive(aabbs, start, mid);
+        buildRecursive(aabbs, start + mid, count - mid);
+        nodes[nodeIdx].skipOrCount = static_cast<uint32_t>(nodes.size());
     }
 
     AABB computeBounds(const std::vector<AABB>& aabbs, uint32_t start, uint32_t count) {

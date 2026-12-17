@@ -30,7 +30,27 @@ void RayRenderer::initResources() {
     m_lastFrameTime = 0;
     if (!m_scenePrepared && m_scene) {
         auto& sceneData = *m_scene;
-        m_field.room = LightField::supportsRoom(sceneData);
+        setBakeViews(std::max(1,m_window->property("splatViews").toInt()));
+        if (sceneData.splats && sceneData.splats->count)
+            m_splats = std::move(sceneData.splats);
+        m_field.room = !m_splats && !m_window->property("splatExport").toBool() &&
+                       LightField::supportsRoom(sceneData);
+        if (m_splats && m_splats->probeSide) {
+            const auto side = int(m_splats->probeSide);
+            QFile cache(QString::fromStdString(m_splats->cache.string()));
+            QImage probe(side, 6*side, QImage::Format_RGBA8888);
+            if (cache.open(QIODevice::ReadOnly) && cache.seek(12) &&
+                cache.read(reinterpret_cast<char*>(probe.bits()),probe.sizeInBytes()) == probe.sizeInBytes())
+                m_radianceProbe = probe;
+        }
+        const auto probe = qEnvironmentVariable("RAY_RADIANCE_PROBE");
+        if (!probe.isEmpty() && !m_field.room && !m_splats) {
+            QImage image(probe);
+            if (image.isNull() || image.width() > 1024 || image.height() != 6 * image.width())
+                qWarning("Expected a vertical strip of six square probe faces, up to 1024 pixels each");
+            else
+                m_radianceProbe = image.convertToFormat(QImage::Format_RGBA8888);
+        }
         m_field.bounce = qEnvironmentVariableIsSet("RAY_FIELD_BOUNCE");
         printf("Light field: %s\n", m_field.room ? "room projection" : "world-space surfaces");
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
@@ -92,7 +112,18 @@ void RayRenderer::initResources() {
             }
         }
 
+        m_probeRoots = sceneData.probeRoots;
+        // Match the patch-first, then lexicographic OBJ order used by tracks.
+        std::map<std::string, std::vector<bool>> probeGroups;
+        for (const auto& p : sceneData.patchInstances) {
+            if (patches.empty() && !sceneData.objMeshes.count(p.patchGroupName)) continue;
+            probeGroups[sceneData.objMeshes.count(p.patchGroupName) ? p.patchGroupName : ""].push_back(p.updateProbe);
+        }
+        size_t probeIndex = 0;
+        for (const auto& group : probeGroups)
+            for (bool enabled : group.second) m_meshInstances.at(probeIndex++).updateProbe = enabled;
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
+        else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
             printf("  Meshes:     %zu tris, %u assets, %zu instances\n",
                    m_meshTriangles.size(), uint32_t(m_meshRanges.size()), m_meshInstances.size());
@@ -160,12 +191,14 @@ void RayRenderer::initResources() {
 void RayRenderer::initSwapChainResources() {
     createStorageImage();
     createDescriptorSet();
+    initPark();
     m_prevCamValid = false;
     m_frameIndex = 0;
     m_needsImageTransition = true;
 }
 
 void RayRenderer::releaseSwapChainResources() {
+    releaseParkImages();
     VkDevice dev = m_window->device();
 
     if (m_lensBuffer) {
@@ -194,6 +227,7 @@ void RayRenderer::releaseSwapChainResources() {
 }
 
 void RayRenderer::releaseResources() {
+    m_park.reset();
     VkDevice dev = m_window->device();
 
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -430,7 +464,7 @@ void RayRenderer::startNextFrame() {
 
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
-    if (m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
+    if (!m_bakeView && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
         m_meshInstances.clear();
         const auto bodies = m_physics->instances();
         emit static_cast<RayWindow*>(m_window)->bodiesChanged(bodies, m_physics->selected(),
@@ -438,7 +472,7 @@ void RayRenderer::startNextFrame() {
         auto appendBody = [&](const PhysicsWorld::Instance& body) {
             auto mesh = m_bodyMeshes.at(body.shape);
             m_meshInstances.push_back({body.shape, body.transform,
-                                       m_materials.find(body.material), mesh, true});
+                                       m_materials.find(body.material), mesh, true, body.updateProbe});
         };
         for (const auto& body : bodies) appendBody(body);
         if (auto chain = m_physics->chain()) appendBody(*chain);
@@ -446,7 +480,7 @@ void RayRenderer::startNextFrame() {
         m_causticsNeedUpdate = true;
         markCameraMotion();
     }
-    if (m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused()))
+    if (!m_bakeView && m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused()))
         advanceTracks(m_window->currentCommandBuffer(), m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 0);
     if (m_lastFrameTime > 0 || m_autoSpin || autoOrbit()) {
         float frameMs = m_lastFrameTime ? (now - m_lastFrameTime) / 1000000.0f : 16.67f;
@@ -477,14 +511,24 @@ void RayRenderer::startNextFrame() {
     }
     if (m_frameIndex >= uint32_t(m_window->concurrentFrameCount())) {
         // Bound idle redraws when a close view exceeds the directional cache.
-        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[2 * frame + 1];
-        m_quietFrames = (m_feedback[2 * frame] || glossy) ? 0 : m_quietFrames + 1;
+        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[3 * frame + 1];
+        const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[3 * frame + 2];
+        m_quietFrames = (m_feedback[3 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
     }
 
     const QSize sz = m_window->swapChainImageSize();
-    if (!m_field.room)
-        m_window->setTitle(QString("Ray · %1×%2 · %3 fps · %4 field frames · %5 photon passes")
-            .arg(sz.width()).arg(sz.height()).arg(m_fps, 0, 'f', 1).arg(m_field.frame+1).arg(m_causticPasses));
+    if (!m_field.room) {
+        QString title = QString("Ray · %1×%2 · %3 fps · %4 field frames · %5 photon passes")
+            .arg(sz.width()).arg(sz.height()).arg(m_fps, 0, 'f', 1).arg(m_field.frame+1).arg(m_causticPasses);
+        if (m_park) {
+            title += QString(" · %1 splats").arg(m_splats->count);
+            if (m_physics && m_splats->surface) {
+                auto stats = m_physics->surfaceStats();
+                title += QString(" · G mesh · %1/%2 detailed faces").arg(stats.fineFaces).arg(stats.totalFaces);
+            }
+        }
+        m_window->setTitle(title);
+    }
 
     if (m_field.room) {
         m_window->setTitle(QString("Ray · %1 · %2 passes · R finish · M move · G coverage · V caustics · C clear · Home")
@@ -509,7 +553,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_autoSpin && !m_meshInstances.empty()) ||
-        refine) {
+        m_field.probes.pending || refine) {
         m_window->requestUpdate();
     } else {
         m_lastFrameTime = 0;
@@ -549,16 +593,48 @@ void RayRenderer::createStorageImage() {
     const auto& limits = m_window->physicalDeviceProperties()->limits;
     const VkDeviceSize pixels = VkDeviceSize(sz.width()) * sz.height();
     const VkDeviceSize masks = VkDeviceSize((sz.width()+31)/32) * sz.height();
-    const VkDeviceSize lensBytes = 20 + (pixels + masks) * 16;
+    // Open-pupil work and pinhole AA never coexist. The second plane holds
+    // the running estimates, with 32768 queue slots after it (lens.glsl).
+    const VkDeviceSize aaBytes = 20 + (2*pixels + 32768) * 16;
+    m_aaStorage = !m_field.room && aaBytes <= limits.maxStorageBufferRange;
+    m_aaFrames = 0;
+    const VkDeviceSize lensBytes = m_aaStorage ? aaBytes : 20 + (pixels + masks) * 16;
     if (!m_field.room && lensBytes <= limits.maxStorageBufferRange)
-        createBuffer(lensBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+        createBuffer(lensBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                      m_lensBuffer, m_lensMemory);
 
     if (!m_cameraHistoryBuffer) {
-        createBuffer(64 + sizeof(m_field.changes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        // The fixed probe, per-owner lookup table and local cubes share
+        // the camera binding and survive window resizes.
+        const VkDeviceSize header = 64 + sizeof(m_field.changes);
+        const VkDeviceSize bytes = m_radianceProbe.sizeInBytes();
+        VkDeviceSize total = header + bytes;
+        if (m_splats && (!m_probeRoots.empty() ||
+            std::any_of(m_meshInstances.begin(), m_meshInstances.end(), [](const auto& m){ return m.updateProbe; }) ||
+            (m_physics && std::any_of(m_physics->scene().bodies.begin(), m_physics->scene().bodies.end(),
+                [](const auto& b){ return b.second.updateProbe; })))) {
+            size_t owners = m_csgScene.nodeCount() + (m_physics ? PhysicsWorld::capacity + 1 : m_meshInstances.size());
+            using Probes = LightField::ProbeSchedule;
+            size_t extra = owners*sizeof(Probes::Entry) + (owners+1)*6*Probes::faceWords*4;
+            if (total + extra <= limits.maxStorageBufferRange) {
+                m_field.probes.init(owners, bytes/4);
+                total += extra;
+            } else qWarning("Local probes exceed the device buffer range, using the fixed environment");
+        }
+        createBuffer(total, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     bytes ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                           : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                      m_cameraHistoryBuffer, m_cameraHistoryBufferMemory);
+        if (bytes) {
+            void* data;
+            if (m_devFuncs->vkMapMemory(m_window->device(), m_cameraHistoryBufferMemory, 0,
+                                        header + bytes, 0, &data) != VK_SUCCESS)
+                qFatal("Failed to upload environment probe");
+            memcpy(static_cast<char*>(data) + header, m_radianceProbe.constBits(), bytes);
+            m_devFuncs->vkUnmapMemory(m_window->device(), m_cameraHistoryBufferMemory);
+        }
     }
     m_prevCamValid = false;
 
@@ -608,7 +684,7 @@ uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
 // Order small dynamic buffer updates between compute dispatches. Multiple
 // input events in one frame coalesce into a single upload.
 static void updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
-                          VkBuffer buffer,size_t size,const void* data) {
+                          VkBuffer buffer,size_t size,const void* data, VkDeviceSize start = 0) {
     VkMemoryBarrier sync{};
     sync.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     sync.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
@@ -616,7 +692,7 @@ static void updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
     dev->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync,0,nullptr,0,nullptr);
     for (size_t offset=0;offset<size;offset+=65536) {
-        dev->vkCmdUpdateBuffer(cmd,buffer,offset,std::min<size_t>(65536,size-offset),
+        dev->vkCmdUpdateBuffer(cmd,buffer,start+offset,std::min<size_t>(65536,size-offset),
                                static_cast<const char*>(data)+offset);
     }
     sync.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1000,7 +1076,30 @@ void RayRenderer::createComputePipeline() {
     stageInfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stageInfo.module = shaderModule;
     stageInfo.pName = "main";
-    const auto specialization = causticSpecialization(m_render);
+    // Specialize on immutable scene topology, never the live instance count.
+    // The latter can be zero while the physics dispenser is waiting to drop.
+    struct DisplaySettings {
+        float cell;
+        VkBool32 booleanSolids;
+        VkBool32 meshAssets;
+        uint32_t probeSide;
+    };
+    const auto& nodes = m_csgScene.nodes();
+    const DisplaySettings settings{
+        m_render.causticCellSize,
+        std::any_of(nodes.begin(), nodes.end(), [](const auto& node) {
+            return node.type != uint32_t(parametric::CSGNodeType::Primitive);
+        }),
+        !m_meshRanges.empty(),
+        uint32_t(m_radianceProbe.width())
+    };
+    static constexpr VkSpecializationMapEntry entries[] = {
+        {0, offsetof(DisplaySettings, cell), sizeof(float)},
+        {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
+        {2, offsetof(DisplaySettings, meshAssets), sizeof(VkBool32)},
+        {3, offsetof(DisplaySettings, probeSide), sizeof(uint32_t)}
+    };
+    const VkSpecializationInfo specialization{4, entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
 
     VkComputePipelineCreateInfo pipelineInfo{};
@@ -1116,7 +1215,8 @@ void RayRenderer::createCausticsPipeline() {
     // Create caustic hash buffer (spatial hash for atomic accumulation)
     // Two transform vectors and two 512-bit photon occupancy masks.
     VkDeviceSize hashBufSize = (CAUSTIC_HASH_SIZE + 40) * sizeof(uint32_t);
-    createBuffer(hashBufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    createBuffer(hashBufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                  m_causticHashBuffer, m_causticHashBufferMemory);
     printf("  Created caustic hash buffer: %u cells, RGB (%.1f KB)\n", CAUSTIC_HASH_CELLS, hashBufSize / 1024.0f);
@@ -1220,6 +1320,10 @@ void RayRenderer::createCausticsPipeline() {
             }
         }
     }
+
+    if (m_physics)
+        for (const auto& [primitive, material] : m_physics->scene().photonMaterials)
+            primToMaterial.at(primitive) = material;
 
     size_t primMatBufSize = std::max(numPrims, size_t(1)) * sizeof(uint32_t);
     createBuffer(primMatBufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1890,7 +1994,7 @@ void RayRenderer::buildAccelerationStructures() {
         instances.push_back(inst);
     };
 
-    // Mask 1 is reserved for procedural CSG photon queries.
+    // Mask 1 covers procedural roots and the invisible surface in world space.
     std::vector<VkAabbPositionsKHR> boxes;
     for (uint32_t i = 0; m_causticsActive && i < m_csgScene.primitiveCount(); ++i) {
         const auto b = m_csgScene.computePrimitiveAABB(i);
@@ -1920,7 +2024,7 @@ void RayRenderer::buildAccelerationStructures() {
             if (!mesh.triCount) continue;
             VkAccelerationStructureGeometryKHR geom{};
             geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-            if (m_meshRanges.size() <= 7) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+            if (id == m_surfaceMesh || m_meshRanges.size() <= 7) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
             auto& data = geom.geometry.triangles;
             data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
             data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
@@ -1929,7 +2033,7 @@ void RayRenderer::buildAccelerationStructures() {
             data.maxVertex = uint32_t(m_meshVertices.size() - 1);
             data.indexType = VK_INDEX_TYPE_UINT32;
             data.indexData.deviceAddress = base + 3 * sizeof(uint32_t) * mesh.triBase;
-            add(geom, mesh.triCount, 2u << (id % 7u), id);
+            add(geom, mesh.triCount, id == m_surfaceMesh ? 1u : 2u << (id % 7u), id);
         }
         releaseInput();
     }
@@ -1992,6 +2096,15 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
     const auto previousPose = m_field.pose;
     uploadMeshInstances(cmdBuf);
+    auto& probes = m_field.probes;
+    if (m_park && !probes.table.empty()) {
+        scheduleProbes(cmdBuf);
+        if (probes.dirty) {
+            updateStorage(m_devFuncs, cmdBuf, m_cameraHistoryBuffer, probes.table.size()*sizeof(probes.table[0]),
+                          probes.table.data(), 64 + sizeof(m_field.changes) + m_radianceProbe.sizeInBytes());
+            probes.dirty = false;
+        }
+    }
     // One photon batch per frame, accumulated into the caustic hash
     recordCausticsPass(cmdBuf);
 
@@ -2006,7 +2119,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // Dense meshes can spend far more on the lens than on lighting.
     // Refresh the entire pose immediately, then distribute exact pixels over
     // an odd number of frames so each pixel visits all four field phases.
-    const bool dense = !m_physics && !m_scene && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
+    const bool dense = !m_splats && !m_physics && !m_scene && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
         [&](const auto& instance) { return m_meshRanges[instance.meshId].triCount >= 65536; });
     const bool capture = m_capturePending && captureProgress() + 1 >= m_captureFrames;
     const bool preview = dense && !m_frameIndex && !capture;
@@ -2044,6 +2157,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_field.clear || m_field.relight) m_field.glassFrame = 0;
     pc.fieldFrame = m_field.frame;
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
+    if (m_park && !probes.table.empty()) pc.fieldFlags |= 8192u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     pc.numMeshes = uint32_t(m_meshRanges.size());
@@ -2082,6 +2196,21 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         memcpy(m_prevCam, cur, sizeof(cur));
     }
 
+    // Never import camera samples from another view, edit, or pupil.
+    const bool aa = m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
+        !m_field.clear && !m_field.relight && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
+    if (aa && !m_aaFrames) {
+        // A sliced first sweep leaves some pixels untouched for several
+        // frames. An empty owner there prevents reading the previous view.
+        m_devFuncs->vkCmdFillBuffer(cmdBuf,m_lensBuffer,0,VK_WHOLE_SIZE,0);
+    }
+    m_aaFrames = aa ? m_aaFrames+1 : 0;
+    // Approximate directional matches are for navigation only. A stationary
+    // sweep always replaces those estimates with exact primary paths.
+    const bool optics = m_field.optics && !m_field.coverage && !m_field.bounce &&
+        m_render.aperture == 0 && previousPose == m_field.pose;
+    if (optics) pc.fieldFlags |= 2048u;
+    if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
     const uint32_t spanX = 16 * pc.pixelStride * pc.sliceCount;
     const uint32_t spanY = 16 * pc.pixelStride;
@@ -2089,26 +2218,24 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     uint32_t groupCountY = (pc.height + spanY - 1) / spanY;
     // A sliced dense-mesh update cannot gather neighbors from another pose.
     const bool projectLens = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
-    // Like defocus, the glass gather needs a complete neighborhood from one pose.
+    // Like defocus, the aa gather needs a complete neighborhood from one pose.
     const bool fringe = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture == 0 &&
         !m_field.coverage && !m_field.bounce && hasDispersiveGlass();
-    if (fringe || projectLens) {
-        if (fringe) pc.fieldFlags |= 256u;
+    if (aa || fringe || projectLens) {
+        if (aa) pc.fieldFlags |= 1024u;
+        if (aa || fringe) pc.fieldFlags |= 256u;
         else pc.fieldFlags |= 128u;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
-    if (projectLens || fringe) {
-        // A pinhole needs only the color gather. An open pupil marks
-        // silhouettes, gathers smooth regions and traces the compact queue.
-        const uint32_t firstPass = fringe ? 7u : 4u;
-        const uint32_t lastPass = fringe ? 7u : 6u;
-        for (uint32_t pass = firstPass; pass <= lastPass; ++pass) {
+    const bool depthPass = m_park || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
+    if (projectLens || fringe || aa || optics || depthPass) {
+        auto post = [&](uint32_t pass, bool indirect = false) {
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
             ready.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
             VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-            if (pass == 6) {
+            if (indirect) {
                 stages |= VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
                 ready.dstAccessMask |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
             }
@@ -2116,13 +2243,33 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                 stages, 0, 1, &ready, 0, nullptr, 0, nullptr);
             pc.updateGI = pass;
             m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-            if (pass == 6)
+            if (pass == 10)
+                m_devFuncs->vkCmdDispatch(cmdBuf, LightField::opticalBudget / 256, 1, 1);
+            else if (indirect)
                 m_devFuncs->vkCmdDispatchIndirect(cmdBuf, m_lensBuffer, 0);
             else
-                m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+                m_devFuncs->vkCmdDispatch(cmdBuf, (pc.width+15)/16, (pc.height+15)/16, 1);
+        };
+        pc.sliceCount = 1;
+        if (projectLens) {
+            post(4); // silhouettes
+            post(5); // gather and queue pupil rays
+            post(6,true);
+        } else if (aa || fringe) {
+            if (aa) {
+                post(8); // measure neighboring paths and queue subpixel samples
+                post(9,true);
+            }
+            post(7); // combine transmission, dispersion and front reflection
+        }
+        if (optics) post(10); // publish after all readers finish
+        if (depthPass) {
+            pc.pixelStride = 1;
+            post(11);
         }
     }
 
+    if (m_park) recordPark(cmdBuf, pc);
     if (pool) {
         m_devFuncs->vkCmdWriteTimestamp(cmdBuf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
     }
@@ -2136,9 +2283,13 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         0, 1, &ready, 0, nullptr, 0, nullptr);
-    const auto offset = m_window->currentFrame() * 2 * sizeof(uint32_t);
+    const auto offset = m_window->currentFrame() * 3 * sizeof(uint32_t);
     VkBufferCopy feedback[] = {{0, offset, 4}, {LightField::glossOffset, offset+4, 4}};
     m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_gaussianBuffer, m_feedbackBuffer, m_field.room ? 1 : 2, feedback);
+    if (aa) {
+        VkBufferCopy demand{12,offset+8,4};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf,m_lensBuffer,m_feedbackBuffer,1,&demand);
+    }
     ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     ready.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
@@ -2165,22 +2316,26 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 }
 
 void RayRenderer::createPresentPipeline() {
-    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
+    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present", false);
+}
+
+VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats) {
+    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/" + name;
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
         stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stage.pName = "main";
     }
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = createShaderModule(dir + "present_vertex.spv");
+    stages[0].module = createShaderModule(dir + "_vertex.spv");
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = createShaderModule(dir + "present_color.spv");
+    stages[1].module = createShaderModule(dir + "_color.spv");
 
     VkPipelineVertexInputStateCreateInfo vertex{};
     vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = splats ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo viewport{};
     viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     viewport.viewportCount = viewport.scissorCount = 1;
@@ -2201,8 +2356,16 @@ void RayRenderer::createPresentPipeline() {
     attachment.colorWriteMask = 0xf;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
-    blend.pAttachments = &attachment;
+    if (splats) {
+        attachment.blendEnable = VK_TRUE;
+        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    }
+    const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
+    blend.attachmentCount = splats ? 2 : 1;
+    blend.pAttachments = attachments;
 
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -2216,12 +2379,14 @@ void RayRenderer::createPresentPipeline() {
     info.pDepthStencilState = &depth;
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
-    info.layout = m_pipelineLayout;
-    info.renderPass = m_window->defaultRenderPass();
+    info.layout = layout;
+    info.renderPass = pass;
+    VkPipeline pipeline;
     auto dev = m_window->device();
-    auto result = m_devFuncs->vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &m_presentPipeline);
+    auto result = m_devFuncs->vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
     for (auto& stage : stages) m_devFuncs->vkDestroyShaderModule(dev, stage.module, nullptr);
-    if (result != VK_SUCCESS) qFatal("Failed to create presentation pipeline");
+    if (result != VK_SUCCESS) qFatal("Failed to create graphics pipeline");
+    return pipeline;
 }
 
 void RayRenderer::createMaterialBuffer() {
@@ -2334,7 +2499,7 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
-    const auto feedbackBytes = 2 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
+    const auto feedbackBytes = 3 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
     createBuffer(feedbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_feedbackBuffer, m_feedbackMemory);
@@ -2343,7 +2508,13 @@ void RayRenderer::createGaussianBuffer() {
         qFatal("Cannot map field request counters");
     m_feedback = static_cast<uint32_t*>(mapped);
 
-    createBuffer(m_field.bytes(),
+    using parametric::MaterialType;
+    const auto& materials = m_materials.materials();
+    m_field.optics = !m_field.room && !qEnvironmentVariableIsSet("RAY_DISABLE_OPTICS") &&
+        (m_physics || std::any_of(materials.begin(), materials.end(), [](const auto& m) {
+            return m.type == uint32_t(MaterialType::Glass) || m.type == uint32_t(MaterialType::Metal);
+        }));
+    createBuffer(m_field.bytes() + (m_field.optics ? LightField::opticalBytes : 0),
                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_gaussianBuffer, m_gaussianBufferMemory);
@@ -2411,6 +2582,8 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
         m_devFuncs->vkCmdDispatch(cmdBuf, LightField::glossBudget / 16, 1, 1);
         sync(compute, readWrite, transfer | compute, VK_ACCESS_TRANSFER_WRITE_BIT | readWrite);
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, LightField::glossOffset, LightField::glossCounters, 0);
+        if (m_field.optics)
+            m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, LightField::opticalOffset, 16, 0);
         sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, readWrite);
     } else {
         auto dispatch = [&](uint32_t pass, uint32_t x, uint32_t y, uint32_t z) {
@@ -2488,7 +2661,7 @@ void RayRenderer::createCSGBuffers() {
         m_devFuncs->vkUnmapMemory(dev, m_csgNodeBufferMemory);
     }
 
-    // Upload BVH-reordered root indices (or original roots if no BVH)
+    // Nonempty scenes always have a BVH.
     // Note: bvhRootIndices contains indices INTO roots[], not actual node indices
     // We need to dereference: reorderedRoots[i] = roots[bvhRootIndices[i]]
     if (!bvhRootIndices.empty()) {
@@ -2499,10 +2672,7 @@ void RayRenderer::createCSGBuffers() {
         m_devFuncs->vkMapMemory(dev, m_csgRootBufferMemory, 0, rootSize, 0, &data);
         memcpy(data, reorderedRoots.data(), reorderedRoots.size() * sizeof(uint32_t));
         m_devFuncs->vkUnmapMemory(dev, m_csgRootBufferMemory);
-    } else if (!roots.empty()) {
-        m_devFuncs->vkMapMemory(dev, m_csgRootBufferMemory, 0, rootSize, 0, &data);
-        memcpy(data, roots.data(), roots.size() * sizeof(uint32_t));
-        m_devFuncs->vkUnmapMemory(dev, m_csgRootBufferMemory);
+
     }
 
     if (!bvhNodes.empty()) {
@@ -2666,7 +2836,14 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     const auto dumpPath = qEnvironmentVariable("RAY_FIELD_DUMP");
     const VkDeviceSize imageBytes = VkDeviceSize(width) * height * 4;
     const VkDeviceSize verifySize = m_verifySheets && (m_sheetBands || (!m_physics && m_reversePipeline)) ? 3*48 : 0;
-    const VkDeviceSize bufferSize = imageBytes + (dumpPath.isEmpty() ? 0 : m_field.bytes() + verifySize);
+    const auto photonPath = qEnvironmentVariable("RAY_CAUSTIC_DUMP");
+    const VkDeviceSize photonOffset = imageBytes + (dumpPath.isEmpty() ? 0 : m_field.bytes() + verifySize);
+    const VkDeviceSize photonBytes = (!photonPath.isEmpty() && m_causticsActive && m_causticPasses)
+        ? CAUSTIC_HASH_SIZE * sizeof(uint32_t) : 0;
+    const bool ply = filename.endsWith(".ply",Qt::CaseInsensitive);
+    if (ply && (!m_lensBuffer || !m_window->property("splatExport").toBool())) return false;
+    const VkDeviceSize hitsOffset = photonOffset + photonBytes;
+    const VkDeviceSize bufferSize = hitsOffset + (ply ? 4*imageBytes : 0);
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingMemory;
     createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -2730,12 +2907,19 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
                                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                         stagingBuffer, 1, &region);
 
-    if (!dumpPath.isEmpty()) {
+    if (!dumpPath.isEmpty() || photonBytes || ply) {
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    }
+    if (photonBytes) {
+        // Skip the transform and path masks. Hash keys are world-space cells.
+        VkBufferCopy copy{160, photonOffset, photonBytes};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_causticHashBuffer, stagingBuffer, 1, &copy);
+    }
+    if (!dumpPath.isEmpty()) {
         VkBufferCopy copy{0, imageBytes, m_field.bytes()};
         m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_gaussianBuffer, stagingBuffer, 1, &copy);
         if (verifySize) {
@@ -2744,6 +2928,10 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
         }
     }
 
+    if (ply) {
+        VkBufferCopy hits{20, hitsOffset, 4*imageBytes};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_lensBuffer, stagingBuffer, 1, &hits);
+    }
     // Transition back to general
     transitionImageLayout(cmdBuf, m_storageImage,
                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
@@ -2769,7 +2957,26 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     // Create QImage - storage image is RGBA8
     QImage image(width, height, QImage::Format_RGBA8888);
     memcpy(image.bits(), data, imageBytes);
+    if (photonBytes) {
+        // Experimental offline splat receiver. Store the fixed-point flux
+        // table before any camera filtering or exposure adjustment.
+        struct Header { char magic[4]; float cell; uint32_t passes, interleaved; };
+        static_assert(sizeof(Header) == 16);
+        const Header header{{'R','C','F','1'}, m_render.causticCellSize, m_causticPasses, m_interleaveSun};
+        QFile dump(photonPath);
+        if (!dump.open(QIODevice::WriteOnly) ||
+            dump.write(reinterpret_cast<const char*>(&header), sizeof(header)) != sizeof(header) ||
+            dump.write(static_cast<const char*>(data) + photonOffset, photonBytes) != qint64(photonBytes))
+            qWarning("Failed to save caustic dump");
+    } else if (!photonPath.isEmpty()) {
+        qWarning("No active caustic map to dump");
+    }
     if (!dumpPath.isEmpty()) {
+        if (m_field.optics) {
+            auto stats = reinterpret_cast<const uint32_t*>(static_cast<const char*>(data) + imageBytes + LightField::opticalOffset);
+            printf("Optical paths: %u exact, %u Gaussian, %u traced, %u published\n",
+                   stats[1], stats[2], stats[3], std::min<uint32_t>(stats[0], LightField::opticalBudget));
+        }
         if (verifySize) {
             auto counters = reinterpret_cast<const uint32_t*>(static_cast<const char*>(data) + imageBytes + m_field.bytes());
             if (!m_physics) {
@@ -2787,6 +2994,8 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
             qWarning("Failed to save light field dump");
     }
 
+    const bool exported = ply && exportSplats(filename, image,
+        reinterpret_cast<const float*>(static_cast<const char*>(data)+hitsOffset));
     m_devFuncs->vkUnmapMemory(dev, stagingMemory);
 
     // Cleanup
@@ -2794,7 +3003,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
-    return image.save(filename);
+    return ply ? exported : image.save(filename);
 }
 
 // RayWindow implementation
@@ -2884,6 +3093,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 }
 
 bool RayRenderer::fieldKey(int key) {
+    if (m_park && parkKey(key)) return true;
     // Physics scenes own their unmodified keys. Do not steal a binding.
     if (m_physics && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
     if (key == Qt::Key_F9) {
@@ -2938,10 +3148,15 @@ void RayWindow::checkScreenshotReady() {
                m_renderer->averageGpuFrameMs(), m_renderer->causticPhotonGrid(), m_renderer->causticPhotonGrid(), double(m_renderer->causticPasses()));
         // Take screenshot
         if (m_renderer->saveScreenshot(m_screenshotFilename)) {
+            if (m_renderer->nextBakeView()) {
+                QTimer::singleShot(16,this,&RayWindow::checkScreenshotReady);
+                return;
+            }
             QString absPath = QFileInfo(m_screenshotFilename).absoluteFilePath();
             printf("Saved screenshot: %s\n", qPrintable(absPath));
         } else {
-            fprintf(stderr, "Failed to save screenshot\n");
+            fprintf(stderr, "Failed to save %s\n",qPrintable(m_screenshotFilename));
+            if(property("splatExport").toBool()) QCoreApplication::exit(1);
         }
 
         // Clear to prevent retaking
@@ -2973,6 +3188,8 @@ void RayRenderer::initPhysics(const parametric::PhysicsScene& scene) {
     resetPhysicsCamera();
     for (const auto& [name, mesh] : m_physics->meshes())
         m_bodyMeshes[name] = appendLocalMesh(mesh);
+    if (scene.surface && scene.surfacePhotons)
+        m_surfaceMesh = appendLocalMesh(*scene.surface);
     if (!m_materials.contains("glass"))
         m_materials.add("glass", {.98f, .99f, 1, 2, 0, 0, 1.46f, 0});
     if (!m_materials.contains("steel"))

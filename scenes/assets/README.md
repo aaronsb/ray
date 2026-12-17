@@ -3,6 +3,16 @@
 These files supply geometry for the example scenes. Open a scene that
 instances the geometry to see it lit and framed.
 
+## Optional bicycle capture
+
+[Park bench](../physics/park-bench.scene) and [park mirror](../optics/park-mirror.scene)
+share `scenes/assets/bicycle.ply`. Extract the bicycle model's
+`point_cloud/iteration_30000/point_cloud.ply` from the
+[INRIA archive](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/pretrained/models.zip)
+under that name. The scenes also open without the dataset.
+[Preparation instructions](../../experiments/splats/README.md) cover
+the optional collision surface and lighting cache.
+
 ## XYZ RGB Dragon
 
 [xyzrgb_dragon.obj](xyzrgb_dragon.obj) is the XYZ RGB Dragon scanned by

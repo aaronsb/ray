@@ -1,7 +1,7 @@
 #pragma once
 #include "sexp.h"
 #include "../materials/material.h"
-#include "../mesh/mesh.h"
+#include "../mesh/surface.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,6 +27,7 @@ struct PhysicsScene {
     struct Body {
         std::string shape, material, buffer;
         double friction = .72, restitution = .27, scale = 1;
+        bool updateProbe = false;
     };
     struct Emitter {
         std::string name;
@@ -55,6 +56,14 @@ struct PhysicsScene {
     struct Box {
         Vec min, max;
     };
+    struct Collider {
+        Vec center, half;
+    };
+    std::vector<Collider> colliders;
+    std::shared_ptr<const Mesh> surface;
+    bool surfacePhotons = false;
+    // Photon query primitives without camera BVH roots.
+    std::map<uint32_t, uint32_t> photonMaterials;
     std::optional<Box> bounds;
     std::optional<double> floorY;
     static constexpr double coordinateLimit = 1e6;
@@ -324,6 +333,8 @@ struct PhysicsScene {
                                         "prism", "step-cut", "mixed"});
             else if (type == "body" && key == "scale")
                 body.scale = scalar(.1, 10);
+            else if (type == "body" && key == "update-probe")
+                body.updateProbe = choice(p, {"on", "off"}) == "on";
             else if (type == "body" && key == "material") {
                 arity(p, 1);
                 body.material = symbol(p[1]);
@@ -396,6 +407,8 @@ struct PhysicsScene {
 
         if (pendulum && !bodies.count(pendulum->body))
             throw std::runtime_error("Unknown pendulum body " + pendulum->body);
+        if ((!colliders.empty() || surface) && !active())
+            throw std::runtime_error("Colliders require physics");
         if (floorY && !active())
             throw std::runtime_error("Floor collision requires physics");
         for (int i = 0; i < 3; ++i)

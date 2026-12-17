@@ -3,3 +3,7 @@ build/
 !docs/media/*.png
 .cache/
 compile_commands.json
+
+__pycache__/
+scenes/assets/*.ply
+*.rsc

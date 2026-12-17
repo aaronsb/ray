@@ -1,0 +1,111 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#include "park.glsl"
+#include "spatial_hash.glsl"
+layout(local_size_x=16, local_size_y=16) in;
+layout(rgba8,binding=3) writeonly uniform image2D displayImage;
+layout(rgba16f,binding=4) readonly uniform image2D park;
+layout(rgba16f,binding=5) readonly uniform image2D geometry;
+layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
+layout(rgba16f,binding=14) readonly uniform image2D reflected;
+layout(std430,binding=13) buffer Hits { float header[5]; float primary[]; };
+layout(binding=8) uniform accelerationStructureEXT tlas;
+#define MESH_VERTEX_BINDING 9
+#define MESH_TRI_BINDING 10
+#define MESH_BOUNDS_BINDING 11
+#define MESH_INSTANCE_BINDING 12
+#include "mesh.glsl"
+
+// Keep the gathering kernel local in 3D to avoid leaking through thin sheets.
+vec3 illumination(vec3 p) {
+    ivec3 base = causticGetCell3D(p);
+    vec3 sum = vec3(0);
+    for(int k=-1; k<=1; ++k)
+    for(int j=-1; j<=1; ++j)
+    for(int i=-1; i<=1; ++i) {
+        ivec3 cell = base+ivec3(i,j,k);
+        vec3 d=p/CAUSTIC_CELL_SIZE-vec3(cell)-.5;
+        float w=1.-dot(d,d)/2.25;
+        if(w<=0.) continue;
+        uint key=cellSignature(cell), slot=cellHash3D(cell);
+        uvec4 v=flux[slot];
+        if (v.x!=key && v.x!=0u) v=flux[alternateBucket(slot,key)];
+        if (v.x==key) sum+=vec3(v.yzw)*w*w;
+    }
+    float r=1.5*CAUSTIC_CELL_SIZE;
+    return sum*(view.gain*3./(3.14159265*r*r*fluxUnits()));
+}
+
+// Approximate the loss of diffuse skylight directly below an inserted mesh.
+// Its projected extent and height use the current rigid transform.
+float contact(vec3 p) {
+    float visibility=1.;
+    for(uint i=0u; i<uint(meshInstances.length()); ++i) {
+        MeshInstance obj=meshInstances[i];
+        if(obj.meshId==0xffffffffu) break;
+        MeshBounds b=meshBounds[obj.meshId];
+        vec4 center=vec4(.5*(b.low+b.high),1.);
+        vec3 d=vec3(dot(obj.l2w0,center),dot(obj.l2w1,center),dot(obj.l2w2,center))-p;
+        if(d.y<=0.) continue;
+        vec3 halfSize=.5*(b.high-b.low);
+        vec3 extent=vec3(length(obj.l2w0.xyz*halfSize),length(obj.l2w1.xyz*halfSize),
+                         length(obj.l2w2.xyz*halfSize));
+        float h=max(0.,d.y-extent.y);
+        vec2 xy=d.xz/max(vec2(.001),extent.xz+.4*h);
+        visibility*=1.-.46*exp(-1.65*dot(xy,xy)-1.3*h/max(.001,extent.y));
+    }
+    return visibility;
+}
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(pixel,imageSize(park))))return;
+    vec2 uv=(vec2(pixel)+.5-.5*vec2(view.width,view.height))/view.focal;
+    vec3 ray=view.forward+view.right*uv.x+view.down*uv.y;
+    vec4 g=imageLoad(geometry,pixel);
+    float depth=g.w>.5 ? g.x/g.w : 60000.;
+    float first=primary[4*(pixel.y*int(view.width)+pixel.x)];
+    bool inspect=view.pass==3u;
+    vec3 rgb=inspect ? vec3(.035,.05,.07) : imageLoad(park,pixel).rgb;
+    if (inspect) depth=60000.;
+    if(inspect || g.y>.03) {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q,tlas,gl_RayFlagsNoneEXT,1u,view.eye,.001,ray,60000.);
+        while(rayQueryProceedEXT(q)) {}
+        if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionTriangleEXT) {
+            float hit=rayQueryGetIntersectionTEXT(q,true);
+            if(inspect) {
+                uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
+                uint face=meshBounds[id].firstTriangle+rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
+                MeshTriangle tri=meshTris[face];
+                vec3 a=meshVerts[tri.v0].posNx.xyz;
+                vec3 n=normalize(cross(meshVerts[tri.v1].posNx.xyz-a,meshVerts[tri.v2].posNx.xyz-a));
+                rgb=vec3(.35,.72,.74)*(.3+.7*max(0.,dot(n,normalize(vec3(.5,1,.4)))));
+                depth=hit;
+            } else if(abs(hit-g.z/g.y)<.45 && abs(hit-depth)<.8) {
+                if(view.meshes>0u) rgb*=contact(view.eye+ray*hit);
+                if(view.gain>0.) {
+                    vec3 added=illumination(view.eye+ray*hit)*max(rgb,vec3(.03))*g.y;
+                    rgb=pow(pow(rgb,vec3(2.2))+added,vec3(1./2.2));
+                }
+            }
+        }
+    }
+    if(first>0. && first<=depth+.005) {
+        vec3 hit=view.eye+first*ray;
+        uint j=4u*(uint(pixel.y)*view.width+uint(pixel.x));
+        vec3 n=vec3(primary[j+1],primary[j+2],primary[j+3]);
+        if(!inspect && dot(n,view.plane.xyz)>.9999 && abs(dot(vec4(hit,1.),view.plane))<.002) {
+            // Retain Ray's traced mirror path wherever it reaches a live mesh.
+            float t;
+            vec3 normal;
+            uint mat;
+            if(hitMeshesRay(hit+.002*n,reflect(ray,n),.001,60000.,view.meshes,t,normal,mat)) return;
+            vec4 reflectedColor=imageLoad(reflected,pixel);
+            imageStore(displayImage,pixel,vec4(reflectedColor.rgb*pow(view.x,vec3(1./2.2)),1.));
+        }
+        return;
+    }
+    primary[4*(pixel.y*int(view.width)+pixel.x)]=0.;
+    imageStore(displayImage,pixel,vec4(rgb,1.));
+}

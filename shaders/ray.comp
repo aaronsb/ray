@@ -36,12 +36,18 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_INSTANCE_BINDING 4
 #include "includes/mesh.glsl"
 
+// Fixed at pipeline creation. Motion changes transforms and bounds but
+// never adds a new mesh asset or changes the analytic expression trees.
+layout(constant_id = 1) const bool booleanSolids = true;
+layout(constant_id = 2) const bool meshAssets = true;
+layout(constant_id = 3) const uint probeSide = 0u;
+
 // CSG BVH node (must match CPU CSGBVHNode struct)
 struct CSGBVHNode {
     float minX, minY, minZ;
-    uint leftOrFirst;   // Left child index, or first root index if leaf
+    uint first;        // 0xffffffff for an internal node
     float maxX, maxY, maxZ;
-    uint rightOrCount;  // Right child index, or root count if leaf (high bit = leaf flag)
+    uint skipOrCount;  // First node after the subtree, or leaf root count
 };
 
 layout(std430, set = 0, binding = 10) readonly buffer CSGBVHBuffer {
@@ -220,6 +226,62 @@ const float T_MAX = 1000.0;
 #endif
 
 #include "includes/geometry.glsl"
+
+// Same owner IDs as the directional collectors. Each entry is a cube
+// offset in words and the pose in which it was published.
+uvec2 probeFor(uint surface) {
+    if ((pc.fieldFlags & 8192u) == 0u || surface < 2u) return uvec2(0);
+    uint owner = (surface & 0x80000000u) != 0u ? pc.numCSGNodes + (surface & 0x7fffffffu) : surface-2u;
+    uint start = 6u*probeSide*probeSide + 2u*owner;
+    return uvec2(cam.probe[start],cam.probe[start+1u]);
+}
+
+vec4 cubeTexel(uint start, ivec2 xy) {
+    uvec2 p = uvec2(clamp(xy,ivec2(0),ivec2(127)));
+    uint at = start + 2u*(p.y*128u+p.x);
+    return vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u]));
+}
+
+// Primary misses keep the scene background for foreground extraction.
+vec3 escapedRadiance(vec3 dir, uint surface) {
+    uint offset = probeFor(surface).x;
+    if ((offset == 0u && probeSide == 0u) || surface == 0u) return skyGradient(dir);
+    vec3 a = abs(dir);
+    uint face;
+    vec2 uv;
+    if (a.x >= max(a.y,a.z)) {
+        face = dir.x > 0. ? 0u : 1u;
+        uv = vec2(-sign(dir.x)*dir.z,-dir.y)/a.x;
+    } else if (a.y >= a.z) {
+        face = dir.y > 0. ? 2u : 3u;
+        uv = vec2(dir.x,sign(dir.y)*dir.z)/a.y;
+    } else {
+        face = dir.z > 0. ? 4u : 5u;
+        uv = vec2(sign(dir.z)*dir.x,-dir.y)/a.z;
+    }
+    uv = uv*.5+.5;
+    vec4 local = vec4(0.);
+    if (offset != 0u) {
+        uint start = offset + 2u*face*128u*128u;
+        vec2 pos = uv*128.-.5;
+        ivec2 p = ivec2(floor(pos));
+        vec2 w = fract(pos);
+        local = mix(mix(cubeTexel(start,p),cubeTexel(start,p+ivec2(1,0)),w.x),
+                    mix(cubeTexel(start,p+ivec2(0,1)),cubeTexel(start,p+1),w.x),w.y);
+        if (local.a >= .999) return pow(local.rgb,vec3(2.2));
+    }
+    // A synthetic bake may only cover a few directions. Fill uncovered
+    // solid angle with the existing environment instead of opaque black.
+    vec3 background;
+    if (probeSide == 0u) background = skyGradient(dir);
+    else {
+        uvec2 ij = min(uvec2(uv*float(probeSide)),uvec2(probeSide-1u));
+        uint index = (face*probeSide+ij.y)*probeSide+ij.x;
+        background = pow(unpackUnorm4x8(cam.probe[index]).rgb,vec3(2.2));
+    }
+    if (local.a <= .001) return background;
+    return mix(background,pow(local.rgb/local.a,vec3(2.2)),local.a);
+}
 #include "patterns.glsl"
 #include "includes/sampling.glsl"
 
@@ -307,14 +369,15 @@ const int CSG_STACK_SIZE = 32;
 
 // Invocation-private scratch. glslc -O inlines the traversal into many
 // lighting paths. Function-local arrays would each be duplicated at every
-// call site. Traversals are sequential, with CSG evaluation nested inside
-// BVH traversal, so they need one independent set of stacks per invocation.
+// call site. Sequential traversals can share one set of stacks.
 uint traverseStack[CSG_STACK_SIZE];
 uint stateStack[CSG_STACK_SIZE];
 Interval resultStack[CSG_STACK_SIZE];
-uint csgBVHStack[32];
+
 
 Interval evaluateCSGNode(vec3 ro, vec3 rd, uint nodeIndex) {
+    if (!booleanSolids) return getPrimitiveInterval(ro,rd,csgNodes[nodeIndex].left);
+
     // Stack for traversal: stores (nodeIndex, visitState)
     // visitState: 0 = first visit, 1 = left done, 2 = right done (ready to process)
     int traversePtr = 0;
@@ -379,88 +442,35 @@ Interval evaluateCSGNode(vec3 ro, vec3 rd, uint nodeIndex) {
     return (resultPtr > 0) ? resultStack[0] : EMPTY_INTERVAL;
 }
 
-// CSG BVH helper functions
-bool isCSGBVHLeaf(uint nodeIdx) {
-    return (csgBVHNodes[nodeIdx].rightOrCount & 0x80000000u) != 0u;
-}
-
-uint csgBVHRootCount(uint nodeIdx) {
-    return csgBVHNodes[nodeIdx].rightOrCount & 0x7FFFFFFFu;
-}
-
-// CSG scene evaluation from buffers with BVH acceleration
-// Returns material ID via outMat
+// Nodes are stored in traversal order. A leaf always advances one node.
+// A missed branch jumps past both children without a private stack.
 bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 hitN, out int outMat, out uint hitRoot) {
     float closestT = tMax;
     bool hit = false;
-
-    // If no BVH, fall back to linear iteration
-    if (pc.numCSGBVHNodes == 0) {
-        for (uint i = 0; i < pc.numCSGRoots; i++) {
-            uint meshIdIndex = csgRoots[i];
-            CSGNode meshId = csgNodes[meshIdIndex];
-
-            Interval interval = evaluateCSGNode(ro, rd, meshIdIndex);
-
+    uint index = 0u;
+    while (index < pc.numCSGBVHNodes) {
+        CSGBVHNode node = csgBVHNodes[index++];
+        vec3 low = vec3(node.minX, node.minY, node.minZ);
+        vec3 high = vec3(node.maxX, node.maxY, node.maxZ);
+        if (!hitAABB(low,high,ro,rd,tMin,closestT)) {
+            if (node.first == 0xffffffffu) index = node.skipOrCount;
+            continue;
+        }
+        if (node.first == 0xffffffffu) continue;
+        for (uint i = 0u; i < node.skipOrCount; ++i) {
+            uint root = csgRoots[node.first+i];
+            Interval interval = evaluateCSGNode(ro,rd,root);
             float t;
             vec3 n;
-            if (firstHit(interval, tMin, closestT, t, n)) {
-                closestT = t;
-                hitT = t;
+            if (firstHit(interval,tMin,closestT,t,n)) {
+                closestT = hitT = t;
                 hitN = n;
-                outMat = int(meshId.materialId);
-                hitRoot = meshIdIndex;
+                outMat = int(csgNodes[root].materialId);
+                hitRoot = root;
                 hit = true;
             }
         }
-        return hit;
     }
-
-    // BVH traversal stack
-    int stackPtr = 0;
-    csgBVHStack[stackPtr++] = 0;  // Start with root node
-
-    while (stackPtr > 0) {
-        uint nodeIdx = csgBVHStack[--stackPtr];
-        CSGBVHNode node = csgBVHNodes[nodeIdx];
-
-        vec3 aabbMin = vec3(node.minX, node.minY, node.minZ);
-        vec3 aabbMax = vec3(node.maxX, node.maxY, node.maxZ);
-
-        // Skip if ray doesn't hit this node's AABB
-        if (!hitAABB(aabbMin, aabbMax, ro, rd, tMin, closestT)) {
-            continue;
-        }
-
-        if (isCSGBVHLeaf(nodeIdx)) {
-            // Leaf node - test all roots in this leaf
-            uint first = node.leftOrFirst;
-            uint count = csgBVHRootCount(nodeIdx);
-
-            for (uint i = 0; i < count; i++) {
-                uint meshIdIndex = csgRoots[first + i];
-                CSGNode meshId = csgNodes[meshIdIndex];
-
-                Interval interval = evaluateCSGNode(ro, rd, meshIdIndex);
-
-                float t;
-                vec3 n;
-                if (firstHit(interval, tMin, closestT, t, n)) {
-                    closestT = t;
-                    hitT = t;
-                    hitN = n;
-                    outMat = int(meshId.materialId);
-                hitRoot = meshIdIndex;
-                    hit = true;
-                }
-            }
-        } else {
-            // Internal node - push children
-            csgBVHStack[stackPtr++] = node.rightOrCount;
-            csgBVHStack[stackPtr++] = node.leftOrFirst;
-        }
-    }
-
     return hit;
 }
 
@@ -506,7 +516,7 @@ Ray getCameraRay(vec2 uv) {
 // Shadow rays contribute to the cached radiance as well as the eye path.
 bool hitMeshes(Ray r, float tMin, float tMax,
                out float hitT, out vec3 hitN, out uint hitMatId) {
-    bool blocked = hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshes, hitT, hitN, hitMatId);
+    bool blocked = meshAssets && hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshes, hitT, hitN, hitMatId);
     recordSegment(r.origin,r.direction,blocked ? hitT : tMax);
     return blocked;
 }
@@ -553,7 +563,7 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     if (abs(dy) <= panel.param1*scale) return 0.;
     vec3 center = vec3(panel.x, panel.y-sign(dy)*panel.param1*scale, panel.z);
     if (dot(n,center-p)+dot(abs(n.xz),halfSize) <= 0.) return 0.;
-    int samples = pc.updateGI == 0u && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
+    int samples = (pc.updateGI == 0u || pc.updateGI == 9u) && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
     float sum = 0.;
     for (int i=0; i<samples; ++i) {
         vec2 uv = samples == 1 ? (pc.updateGI == 0u ? vec2(.5) : vec2(rand(),rand())) :
@@ -720,6 +730,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 #include "field/cache.glsl"
 #include "field/surfaces.glsl"
 #include "field/gloss.glsl"
+#include "field/optics.glsl"
 
 vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
     // A fresh reveal has no sample population yet. Its central reflection
@@ -746,7 +757,8 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
 
 // MAIN RENDER LOOP
 // ============================================================================
-vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass) {
+vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver) {
+    uint frontReceiver = receiver;
     glass = false;
     vec3 color = vec3(0.0);
     vec3 throughput = vec3(1.0);
@@ -761,13 +773,17 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
     for (int bounce = 0; bounce <= MAX_BOUNCES; bounce++) {
         if (bounce == MAX_BOUNCES) {
             if (reflectionWeight == 0.) break;
-            if (!terminated) color += throughput * skyGradient(ray.direction);
+            if (!terminated) color += throughput * escapedRadiance(ray.direction, receiver);
             terminated = true;
         }
         if (terminated) {
             if (reflectionWeight == 0.) break;
+            // Use the direction actually followed, including a path that
+            // ended in total internal reflection at the bounce limit.
+            exitDirection = ray.direction;
             transmitted = color;
             ray = reflection;
+            receiver = frontReceiver;
             throughput = vec3(reflectionWeight);
             reflectionWeight = 0.;
             terminated = false;
@@ -782,7 +798,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
 #endif
 
         uint hitInstance;
-        bool hitMesh = (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
+        bool hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
                                       t,normal,hitMatId,hitInstance);
 
 #if FEATURE_CSG
@@ -827,7 +843,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
         if (!hitMesh && !hitFloorFlag) {
 #endif
             recordSegment(ray.origin,ray.direction,T_MAX);
-            color += throughput * skyGradient(ray.direction);
+            color += throughput * escapedRadiance(ray.direction, receiver);
             terminated = true;
             continue;
         }
@@ -835,10 +851,18 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
         recordSegment(ray.origin,ray.direction,t);
         vec3 hitPoint = ray.origin + t * ray.direction;
 
+        receiver = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
+        if (bounce == 0) frontReceiver = receiver;
         if (bounce == 0 && projecting() && (firstSurface & keepSharp) == 0u) {
-            uint owner = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
             uint mat = hitMesh ? hitMatId : hitFloorFlag ? pc.floorMaterialId : uint(csgMatId);
-            if (projectHit(hitPoint,owner,materials[mat])) return vec3(0.);
+            if (projectHit(hitPoint,receiver,materials[mat])) return vec3(0.);
+        }
+
+        if (bounce == 0 && !hitFloorFlag && pc.updateGI == 0u && (pc.fieldFlags & 2048u) != 0u &&
+            (!hitMesh || meshInstances[hitInstance].selected == 0u)) {
+            vec3 cached;
+            if (reconstructOptical(hitPoint,normal,ray.direction,hitMesh ? hitInstance : hitRoot,
+                                   hitMesh ? hitMatId : uint(csgMatId),hitMesh,cached)) return cached;
         }
 
         // Floor material (scene-defined)
@@ -886,7 +910,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
                     if (bounce == 0 && entering) {
                         reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
                         reflectionWeight = f;
-                        if (fringing() && mat.dispersion > 0. && mat.ior > 1.001 && hitRoot < 32767u)
+                        if (hitRoot < 32767u)
                             glassOwner = hitRoot+1u;
                     }
                     throughput *= 1. - f;
@@ -1003,7 +1027,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
                 reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
                 reflectionWeight = F;
                 throughput *= 1.-F;
-                if (fringing() && mat.dispersion > 0. && mat.ior > 1.001 && hitInstance < 32768u)
+                if (hitInstance < 32768u)
                     glassOwner = 0x8000u | hitInstance;
             } else if (F > .5) {
                 reflectOnly = true;
@@ -1034,7 +1058,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
     // Rays that exhausted max bounces without terminating (e.g., metal reflections
     // that never escaped to sky or hit diffuse) - add background with remaining throughput
     if (!terminated) {
-        color += throughput * skyGradient(ray.direction);
+        color += throughput * escapedRadiance(ray.direction, receiver);
     }
 
     // Keep invalid paths out of the display.
@@ -1049,7 +1073,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
 // depth z their maximum offset from the chief ray is R * abs(1 - z/focus).
 // This preserves defocused silhouettes even where the center ray misses.
 bool lensMayHitMesh(Ray chief, vec3 forward) {
-    if (pc.numMeshes == 0u) return false;
+    if (!meshAssets || pc.numMeshes == 0u) return false;
     for (uint i = 0u; i < uint(meshInstances.length()); ++i) {
         MeshInstance inst = meshInstances[i];
         if (inst.meshId == 0xffffffffu) break;
@@ -1073,41 +1097,85 @@ bool lensMayHitMesh(Ray chief, vec3 forward) {
 // the floor and background on the chief ray, including their normal shading.
 bool lensMayHitObject(Ray chief, vec3 forward) {
 #if FEATURE_CSG
-    if (pc.numCSGBVHNodes == 0u) return pc.numCSGRoots != 0u;
-    int count = 1;
-    csgBVHStack[0] = 0u;
-    while (count > 0) {
-        uint index = csgBVHStack[--count];
-        CSGBVHNode node = csgBVHNodes[index];
+    uint index = 0u;
+    while (index < pc.numCSGBVHNodes) {
+        CSGBVHNode node = csgBVHNodes[index++];
         vec3 low = vec3(node.minX, node.minY, node.minZ);
         vec3 high = vec3(node.maxX, node.maxY, node.maxZ);
         float z = dot((low + high) * .5 - chief.origin, forward);
         float span = dot((high - low) * .5, abs(forward));
-        if (z + span <= 0.) continue;
         float focus = cam.prevCamTarget.w;
         float pad = cam.projector.w * (abs(focus - z) + span) / focus;
-        if (!hitAABB(low - pad, high + pad, chief.origin, chief.direction, 0., T_MAX)) continue;
-        if (isCSGBVHLeaf(index) || count > 30) return true;
-        csgBVHStack[count++] = node.rightOrCount;
-        csgBVHStack[count++] = node.leftOrFirst;
+        if (z + span <= 0. || !hitAABB(low - pad, high + pad, chief.origin, chief.direction, 0., T_MAX)) {
+            if (node.first == 0xffffffffu) index = node.skipOrCount;
+        } else if (node.first != 0xffffffffu) return true;
     }
 #endif
     return false;
 }
 
-// Sixteen independent GGX directions per requested surface patch.
-// Strata extend across batches, so repeated updates refine the same lobe.
-Ray glossRay(uint job) {
+// Use four of the sixteen directions to sample a horizontal panel when
+// present. Both proposals follow the same visibility and bounce loop.
+// Balance in solid angle, including GGX paths that also reach the panel.
+Ray glossRay(uint job, out float weight) {
     Gloss g = gi.targets[job];
     uint id = gi.glossIds[job];
-    uint i = (gi.gloss[id].pose == cam.pose ? g.batches*16u : 0u) + gl_LocalInvocationIndex%16u;
+    uint batch = gi.gloss[id].pose == cam.pose ? g.batches : 0u;
+    uint lane = gl_LocalInvocationIndex%16u;
+    uint i = batch*16u + lane;
     rngState = pcgHash(id ^ pcgHash(i));
     float turn = float(pcgHash(id))/4294967296.;
     float u = fract(turn + .618033989*float(i));
     float v = (float(bitfieldReverse(i) >> 25u)+.5)/128.;
+    vec3 origin = g.point+g.normal*(2.*EPSILON);
+    weight = 1.;
+    for (uint k=0u; k<pc.numEmissiveLights; ++k) {
+        uint index = emissiveLights[k].primitiveIndex;
+        CSGPrimitive p = csgPrimitives[index];
+        CSGTransform tr = csgTransforms[index];
+        if (p.type != CSG_PRIM_BOX || p.param1 > .02*min(p.param0,p.param2) ||
+            tr.rotX != 0. || tr.rotY != 0. || tr.rotZ != 0.) continue;
+        vec2 size = tr.scale*vec2(p.param0,p.param2);
+        float dy = p.y-origin.y;
+        if (abs(dy) <= p.param1*tr.scale) continue;
+        vec3 center = vec3(p.x,p.y-sign(dy)*p.param1*tr.scale,p.z)-origin;
+        if (dot(g.normal,center)+dot(abs(g.normal.xz),size) <= 0.) continue;
+        vec3 d;
+        if (lane >= 12u) {
+            uint j = batch*4u+lane-12u;
+            vec2 uv = fract(vec2(turn,float(pcgHash(id+1u))/4294967296.) +
+                            vec2(.754877666,.569840296)*float(j));
+            vec2 delta = (2.*uv-1.)*size;
+            d = normalize(center+vec3(delta.x,0.,delta.y));
+            if (dot(d,g.normal) <= 0.) {
+                weight = 0.;
+                return Ray(origin,reflect(g.incoming,g.normal));
+            }
+        } else {
+            float offset = (float(bitfieldReverse(batch)>>29u)+.5)/8.;
+            v = (float(lane)+offset)/12.;
+            d = reflect(g.incoming,sampleGGX(g.normal,g.roughness,u,v));
+            if (dot(d,g.normal) <= 0.) {
+                weight = 4./3.;
+                return Ray(origin,reflect(g.incoming,g.normal));
+            }
+        }
+        weight = 4./3.;
+        float t = center.y/d.y;
+        if (t > 0. && all(lessThanEqual(abs(t*d.xz-center.xz),size))) {
+            vec3 h = normalize(d-g.incoming);
+            float nh = clamp(dot(g.normal,h),0.,1.);
+            float alpha = g.roughness*g.roughness;
+            float denom = (1.-nh*nh)+alpha*alpha*nh*nh;
+            float ggx = alpha*alpha*nh/(4.*PI*denom*denom*max(1e-6,dot(d,h)));
+            float panel = t*t/(4.*size.x*size.y*abs(d.y));
+            weight = ggx/(.75*ggx+.25*panel);
+        }
+        return Ray(origin,d);
+    }
     vec3 d = reflect(g.incoming,sampleGGX(g.normal,g.roughness,u,v));
     if (dot(d,g.normal) <= 0.) d = reflect(g.incoming,g.normal);
-    return Ray(g.point+g.normal*(2.*EPSILON),d);
+    return Ray(origin,d);
 }
 
 void publishGloss(uint job, bool activeJob, vec3 value) {
@@ -1144,8 +1212,14 @@ void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
 }
 
 void main() {
+    if (pc.updateGI == 10u) { publishOptical(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI==1u) { updateSurface(); return; }
     if (pc.updateGI==3u) { carryGloss(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    bool subpixel = pc.updateGI == 9u;
+    if (antialiasing() && pc.updateGI == 0u && all(equal(gl_GlobalInvocationID,uvec3(0)))) {
+        lensGroups = lensCount = 0u;
+        lensY = lensZ = 1u;
+    }
     bool glossy = pc.updateGI == 2u;
     uint job = gl_WorkGroupID.x*16u + gl_LocalInvocationIndex/16u;
     bool activeJob = false;
@@ -1192,11 +1266,21 @@ void main() {
         uint index = activePupil ? lens[edgeWords()+slot].work : 0u;
         pixel = ivec2(index%pc.width,index/pc.width);
     }
+    if (subpixel) {
+        uint slot = gl_WorkGroupID.x*256u + gl_LocalInvocationIndex;
+        if (slot >= min(lensCount,aaBudget)) return;
+        uint index = lens[aaSlot(slot)].work;
+        pixel = ivec2(index%pc.width,index/pc.width);
+    }
     if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
 
+    if (pc.updateGI == 8u) {
+        requestAA(pixel);
+        return;
+    }
     if (pc.updateGI == 7u) {
         uint tag = lens[lensIndex(pixel)].surface;
-        if (tag != 0u) displayPixel(pixel,ivec2(1),resolveGlass(pixel,tag));
+        if (tag != 0u) displayPixel(pixel,ivec2(1),resolveCenter(pixel,tag));
         return;
     }
     if (pc.updateGI == 4u) {
@@ -1211,12 +1295,35 @@ void main() {
             queueLens(pixel);
         return;
     }
+    refreshPhase = pcgHash(uint(pixel.x/8)+uint(pixel.y/8)*65537u);
     initRNG(pixel);
     ivec2 extent = min(ivec2(pc.pixelStride), ivec2(pc.width, pc.height) - pixel);
     vec2 uv = (vec2(pixel) + .5 * vec2(extent)) / vec2(pc.width, pc.height);
+    if (subpixel) uv += aaJitter(lensIndex(pixel))/vec2(pc.width,pc.height);
     uv.y = 1.0 - uv.y;
 
     Ray chief = getCameraRay(uv);
+    if (pc.updateGI == 11u) {
+        // The lens scratch plane is free after compositing. Record primary
+        // geometry once for the splat depth test and optional PLY capture.
+        float t = T_MAX, d;
+        vec3 n = vec3(0.), normal;
+        uint material, root;
+        int csgMaterial;
+        if (meshAssets && hitMeshesRay(chief.origin,chief.direction,EPSILON,t,pc.numMeshes,d,normal,material)) {
+            t=d; n=normal;
+        }
+        if (pc.numCSGRoots>0u && hitCSG(chief.origin,chief.direction,EPSILON,t,d,normal,csgMaterial,root)) {
+            t=d; n=normal;
+        }
+        if (pc.floorEnabled!=0u && hitFloorPlane(chief.origin,chief.direction,pc.floorY,EPSILON,t,d,normal)) {
+            t=d; n=normal;
+        }
+        float z=t<T_MAX ? t*dot(chief.direction,normalize(pc.camTarget-pc.camPos)) : 0.;
+        lens[lensIndex(pixel)] = LensPixel(floatBitsToUint(z),floatBitsToUint(n.x),
+                                           floatBitsToUint(n.y),floatBitsToUint(n.z));
+        return;
+    }
     vec3 color = vec3(0.);
     // Sample a circular pupil. Rays for the same pixel converge at one
     // axial depth.
@@ -1245,8 +1352,9 @@ void main() {
     float rotation = fract(52.9829189 * fract(dot(vec2(pixel), vec2(.06711056, .00583715))));
     float phase = 2. * PI * rotation;
     float radialOffset = samples > 1 ? rand() : 0.;
+    float glossWeight = 1.;
     if (glossy) {
-        if (activeJob) chief = glossRay(job);
+        if (activeJob) chief = glossRay(job,glossWeight);
         else samples = 0; // still participate in the workgroup reduction
     }
     float weightSum = 0.;
@@ -1262,9 +1370,10 @@ void main() {
             path.direction = normalize(focus - path.origin);
         }
         glassOwner = 0u;
-        angularShift = transmitted = vec3(0.);
+        exitDirection = angularShift = transmitted = vec3(0.);
         bool glass;
-        vec3 radiance = traceCameraPath(path, primaryMesh, primaryCSG, glass);
+        uint receiver = glossy ? gi.targets[job].surface : 0u;
+        vec3 radiance = traceCameraPath(path, primaryMesh, primaryCSG, glass, receiver);
         // A single refracted pupil sample can land on an intense projector
         // caustic. Use a normalized HDR average so agreeing highlights keep
         // their brightness while an isolated outlier has limited influence.
@@ -1274,8 +1383,12 @@ void main() {
         color += weight * radiance;
         weightSum += weight;
     }
+    if (subpixel) {
+        accumulateAA(lensIndex(pixel),color);
+        return;
+    }
     if (glossy) {
-        publishGloss(job,activeJob,color);
+        publishGloss(job,activeJob,color*glossWeight);
         return;
     }
     if (pupil) {
@@ -1296,9 +1409,10 @@ void main() {
         storeProjection(pixel,color);
         return;
     }
+    stageOptical(color);
     if (fringing()) {
-        if (glassOwner != 0u) {
-            storeGlass(pixel,color,right,up);
+        if (glassOwner != 0u || antialiasing()) {
+            storeCenter(pixel,color,right,up);
             return;
         }
         lens[lensIndex(pixel)].surface = 0u;

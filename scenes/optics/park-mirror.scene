@@ -1,0 +1,24 @@
+; Full-length mirror on the grass beyond the bicycle
+; Download https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/datasets/pretrained/models.zip
+; Place bicycle/point_cloud/iteration_30000/point_cloud.ply at scenes/assets/bicycle.ply.
+; The mirror also opens without the optional capture.
+(physics on (meters-per-unit 0.08) (caustics off))
+(let support-x 9) (let support-y -6.4) (let support-z -10.4)
+(include "../lib/park.inc")
+(camera (at -14 6 -35.5) (target 9 5 -5))
+(render (focal-length 26) (aperture 0))
+(sun (azimuth 50) (elevation 45) (intensity 0.7) (ambient 0.3))
+(background 0.22 0.31 0.48)
+(material rim (type metal) (rgb 0.16 0.13 0.09) (roughness 0.23))
+(material silver (type metal) (rgb 0.70 0.70 0.70) (roughness 0))
+(var yaw -97 -180 180)
+; 25 units high and 9.5 wide, including the frame.
+(shape (box (at 18 5.98 -11) (half 4.75 12.5 0.085) (rotate 0 $yaw 0)) rim)
+(shape (box (at 18 5.98 -11) (half 4.55 12.3 0.105) (rotate 0 $yaw 0)) silver)
+
+; R repeats the drop. This is the same patch teapot used by the dispenser.
+(material crystal (type glass) (rgb 1 1 1) (ior 1.41) (dispersion 0.004))
+(body pot (shape teapot) (material crystal) (scale 10) (update-probe on)
+    (friction 0.82) (restitution 0.08))
+(emitter drop (bodies pot) (at 9 -0.9 -10.4) (yaw 35))
+(on start (emit drop))

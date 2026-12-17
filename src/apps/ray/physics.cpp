@@ -1,4 +1,5 @@
 #include "physics.h"
+#include "surface_lod.h"
 #include "mesh/tessellate.h"
 #include <LinearMath/btConvexHullComputer.h>
 #include <btBulletDynamicsCommon.h>
@@ -34,9 +35,12 @@ Mesh model(const std::string& name) {
         auto& p = v.position;
         // Newell's pot has its lid on +Z. Center on the lid axis, since
         // the handle and spout extend different distances from it.
-        if (name == "teapot")
+        if (name == "teapot") {
             p = {p.x, p.z - (lo.z + hi.z) * .5f, -p.y};
-        else
+            // The patch normals are also Z-up. Use the same rotation for
+            // optical entry and exit, without the translation or scale.
+            v.normal = {v.normal.x, v.normal.z, -v.normal.y};
+        } else
             p = p - (lo + hi) * .5f;
         radius = std::max(radius, std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z));
     }
@@ -189,12 +193,14 @@ struct PhysicsWorld::Impl {
     btSequentialImpulseConstraintSolver solver;
     btDiscreteDynamicsWorld world{&dispatcher, &broadphase, &solver, &config};
     std::map<std::string, Mesh> meshes;
+    std::unique_ptr<SurfaceLod> surface;
     std::map<std::pair<std::string, double>, std::unique_ptr<btCollisionShape>> colliders;
     std::vector<std::unique_ptr<btRigidBody>> walls;
     struct Item {
         std::string shape, material;
         float scale;
         std::unique_ptr<btRigidBody> body;
+        bool updateProbe;
     };
     std::vector<Item> items;
     // Indices stay stable until clear, just like the renderer and picker IDs.
@@ -250,6 +256,24 @@ struct PhysicsWorld::Impl {
                 world.addRigidBody(wall.get());
                 walls.push_back(std::move(wall));
             }
+        if (scene.surface) {
+            double smallest = scene.bodies.empty() ? 1.0 : 10.0;
+            for (const auto& [name, body] : scene.bodies) smallest = std::min(smallest, body.scale);
+            surface = std::make_unique<SurfaceLod>(*scene.surface, float(smallest));
+            auto body = std::make_unique<btRigidBody>(0, nullptr, surface.get());
+            body->setFriction(.75);
+            world.addRigidBody(body.get());
+            walls.push_back(std::move(body));
+        }
+        for (const auto& box : scene.colliders) {
+            auto& shape = colliders[{"box-" + std::to_string(walls.size()), 1}];
+            shape = std::make_unique<btBoxShape>(vec(box.half));
+            auto wall = std::make_unique<btRigidBody>(0, nullptr, shape.get());
+            wall->setWorldTransform(btTransform(btQuaternion::getIdentity(), vec(box.center)));
+            wall->setFriction(.75);
+            world.addRigidBody(wall.get());
+            walls.push_back(std::move(wall));
+        }
         for (auto& [id, b] : scene.bodies)
             for (const auto& name : b.shape == "mixed" ? shapes : std::vector<std::string>{b.shape}) {
                 // Share the render mesh across sizes. Each collider has one immutable scale.
@@ -273,6 +297,20 @@ struct PhysicsWorld::Impl {
                     for (auto& v : m.vertices)
                         hull->addPoint({v.position.x, v.position.y, v.position.z}, false);
                     hull->optimizeConvexHull();
+                    // Dense model hulls make the support search expensive on
+                    // rough terrain. Keep the extreme points in 98 directions.
+                    if (surface && hull->getNumPoints() > 128) {
+                        auto reduced = std::make_unique<btConvexHullShape>();
+                        for (int i = -2; i <= 2; ++i)
+                            for (int j = -2; j <= 2; ++j)
+                                for (int k = -2; k <= 2; ++k) {
+                                    if (std::max({std::abs(i),std::abs(j),std::abs(k)}) != 2) continue;
+                                    btVector3 direction(i,j,k);
+                                    reduced->addPoint(hull->localGetSupportingVertexWithoutMargin(direction),false);
+                                }
+                        reduced->optimizeConvexHull();
+                        hull = std::move(reduced);
+                    }
                     hull->setMargin(.002);
                     hull->recalcLocalAabb();
                     c = std::move(hull);
@@ -297,6 +335,7 @@ struct PhysicsWorld::Impl {
         for (auto& i : items)
             world.removeRigidBody(i.body.get());
         items.clear();
+        if (surface) surface->clear();
         buffers.clear();
         jobs.clear();
         timers.clear();
@@ -435,7 +474,7 @@ struct PhysicsWorld::Impl {
         world.addRigidBody(body.get(), bodyGroup, -1);
         if (!b.buffer.empty())
             buffers[b.buffer].push_back(items.size());
-        items.push_back({name, material, float(b.scale), std::move(body)});
+        items.push_back({name, material, float(b.scale), std::move(body), b.updateProbe});
         for (const auto& h : scene.hooks)
             if (h.event == "delay" && h.body == id)
                 timers.emplace(tick + ticks(h.seconds), Timer{&h, items.size() - 1});
@@ -518,6 +557,10 @@ struct PhysicsWorld::Impl {
                 ++it;
         }
         fireTimers(); // Zero-delay events run after the emitter traversal.
+        if (surface) {
+            surface->beginTick();
+            for (const auto& item : items) surface->predict(*item.body);
+        }
         // Free-fall time scales with sqrt(length). Subdivide short falls so
         // contacts stay resolved without accelerating timers or emitters.
         for (int i = 0; i < substeps; ++i) {
@@ -618,7 +661,7 @@ std::vector<PhysicsWorld::Instance> PhysicsWorld::instances() const {
         x.py = p.y();
         x.pz = p.z();
         x.rotation = {q.x(), q.y(), q.z(), q.w()};
-        result.push_back({i.shape, i.material, x, i.body->isStaticObject()});
+        result.push_back({i.shape, i.material, x, i.body->isStaticObject(), i.updateProbe});
     }
     return result;
 }
@@ -635,6 +678,11 @@ std::optional<PhysicsWorld::Instance> PhysicsWorld::chain() const {
     x.pz = p.z();
     x.rotation = {q.x(), q.y(), q.z(), q.w()};
     return Instance{"chain", scene().pendulum->chain, x, false};
+}
+
+PhysicsWorld::SurfaceStats PhysicsWorld::surfaceStats() const {
+    if (!impl->surface) return {};
+    return {impl->surface->warmTiles(), impl->surface->fineFaces(), impl->surface->totalFaces()};
 }
 
 int PhysicsWorld::selected() const {

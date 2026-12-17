@@ -8,6 +8,7 @@ layout(std430, set = 0, binding = 5) readonly buffer CameraHistory {
     uint pose; // last geometry change, independent of camera motion
     vec4 gridOrigin, gridScale;
     uint changedCells[16];
+    uint probe[]; // Fixed RGBA8 cube, optional owner table and local RGBA16F cubes
 } cam;
 
 // Push constants - 128 bytes (aligned to 16)

@@ -1,0 +1,17 @@
+// Local axes match the Ray scene. The SH coefficients retain the capture's axes.
+layout(push_constant) uniform View {
+    vec3 eye; float focal;
+    vec3 right; uint width;
+    vec3 down; uint height;
+    vec3 forward; uint count;
+    vec3 x; uint pass;
+    vec3 y; float gain;
+    vec3 z; uint meshes;
+    vec4 plane;
+} view;
+layout(std430,binding=0) readonly buffer Centers { vec4 center[]; };
+layout(std430,binding=2) buffer Sort {
+    uvec4 draw;
+    uint bins[65536];
+    uint indices[]; // depth keys followed by the sorted point IDs
+};

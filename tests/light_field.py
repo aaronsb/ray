@@ -16,6 +16,7 @@ GLOSS_BUDGET = 2048
 GLOSS_DATA = GLOSS_QUEUE + 4 * (4 + 3 * GLOSS_BUDGET + 131072)
 GLOSS_TARGETS = GLOSS_DATA + 131072 * GLOSS.size
 GLOSS_PATHS = GLOSS_TARGETS + 3 * GLOSS_BUDGET * GLOSS.size
+OPTICAL_STATS = GLOSS_PATHS + 131072 * 64
 
 
 def capture(directory, scene, frames, *extra):
@@ -41,7 +42,7 @@ def capture(directory, scene, frames, *extra):
         pending, *counts = struct.unpack_from("<4I", data, GLOSS_QUEUE)
         assert sum(counts) == pending
         patches = GLOSS.iter_unpack(data[GLOSS_DATA:GLOSS_TARGETS])
-        paths = struct.iter_unpack("<16I", data[GLOSS_PATHS:])
+        paths = struct.iter_unpack("<16I", data[GLOSS_PATHS:OPTICAL_STATS])
         active = []
         for g, path in zip(patches, paths, strict=True):
             if g[3]:
@@ -76,6 +77,9 @@ def capture(directory, scene, frames, *extra):
         print(scene, frames, "frames,", settled, "of", len(active), "settled,", pending, "pending")
         return settled / len(active), pending
     if scene == "showcase/dragon":
+        published, exact, nearby, traced = struct.unpack_from("<4I", data, OPTICAL_STATS)
+        assert exact > traced > 0 and nearby == 0 and 0 < published <= traced, "invalid static path reuse"
+        print(scene, exact, "exact camera hits,", traced, "traced")
         solar = re.search(r"Solar verification: (\d+) interior hits, (\d+) guided, "
                           r"(\d+) with no corner hits", run.stdout)
         assert solar, run.stdout
@@ -137,6 +141,21 @@ def capture(directory, scene, frames, *extra):
     return batches, jobs
 
 
+def optical_motion(directory):
+    # A slow orbit moves the eye enough to invalidate exact paths while
+    # leaving some world-space footprints within the angular tolerance.
+    dump = directory / "orbit.bin"
+    command = ["./build/ray", "--debug", "--scene", "scenes/showcase/dragon.scene",
+               "--control-stdin", "--frames", "16", "--screenshot", str(directory / "orbit.png")]
+    run = subprocess.run(command, env=dict(os.environ, RAY_FIELD_DUMP=str(dump)),
+                         input='["orbit",0.5]\n', text=True, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, timeout=180)
+    assert run.returncode == 0 and dump.exists() and "VUID-" not in run.stdout, run.stdout
+    published, exact, nearby, traced = struct.unpack_from("<4I", dump.read_bytes(), OPTICAL_STATS)
+    print("orbit", exact, "exact,", nearby, "Gaussian,", traced, "traced")
+    assert nearby > 0 and 0 < published <= traced, "missing directional reuse or fresh paths"
+
+
 def reflection_change(directory):
     # Move an emissive sphere across a stationary metal in a single GPU session.
     # Its old position tests departing hits, its new one tests previous misses.
@@ -188,6 +207,7 @@ if __name__ == "__main__":
         capture(Path(temp), "optics/gem-spectrum", 8, "--orbit")
         capture(Path(temp), "showcase/dragon", 8)
         capture(Path(temp), "showcase/dragon", 8, "--dispersion", "0")
+        optical_motion(Path(temp))
         capture(Path(temp), "physics/dragon-drop", 8)
         capture(Path(temp), "physics/pendant", 10)
         capture(Path(temp), "physics/pendant", 85)

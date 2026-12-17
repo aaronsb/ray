@@ -1,5 +1,5 @@
 // The lens projects this frame's field estimates before display conversion.
-// No frame history: changing focus never invalidates a world-space collector.
+// Pinhole subpixel estimates are valid only for one fixed scene and view.
 struct LensPixel {
     uint rg, blueRadius; // linear HDR and signed circle of confusion, in pixels
     uint surface;        // same identity as the field, plus the two flags below
@@ -141,28 +141,134 @@ bool resolveLens(ivec2 p, out vec3 color) {
 // on glass, keeping the untinted first reflection out of the gather.
 bool fringing() { return (pc.fieldFlags & 256u) != 0u; }
 uint glassOwner;
-vec3 transmitted, angularShift;
+uint roughReceiver = 0u;
+vec3 transmitted, angularShift, exitDirection;
 
-void storeGlass(ivec2 p, vec3 radiance, vec3 right, vec3 up) {
+bool antialiasing() { return (pc.fieldFlags & 1024u) != 0u; }
+
+// A second plane at binding 17 holds one radiance estimate per camera
+// footprint. The first plane always contains the current center rays. Zero tags
+// mean unvisited pixels during a sliced first sweep.
+const uint aaBudget = 32768u;
+uint historyAt(uint id) { return pc.width*pc.height + id; }
+uint aaSlot(uint rank) { return 2u*pc.width*pc.height + rank; }
+
+vec3 frontRGB(uint id) {
+    return vec3(unpackHalf2x16(lens[id].blueRadius).y,unpackHalf2x16(lens[id].work));
+}
+
+void requestAA(ivec2 p) {
+    uint id = lensIndex(p);
+    uint owner = lens[id].surface & 65535u;
+    if (lens[id].surface == 0u) return;
+    LensPixel history = lens[historyAt(id)];
+    uint attempts = history.surface >> 16;
+    if (attempts >= 31u) return;
+    vec3 d = unpackSnorm4x8(history.work).xyz;
+    vec3 center = lensRGB(id)+frontRGB(id);
+    float turn = 0., contrast = 0.;
+    const ivec2 steps[4] = ivec2[](ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1));
+    for (int i=0; i<4; ++i) {
+        ivec2 q = p+steps[i];
+        if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(pc.width,pc.height)))) continue;
+        uint k = lensIndex(q);
+        if (lens[k].surface == 0u) continue;
+        // A GGX collector initially shows a sharp fallback. Averaging those
+        // early edges into the final blurred lobe leaves a permanent outline.
+        // Keep sampling across the silhouette, including other metals.
+        if (owner == 0u && history.work != 0u && (lens[k].surface & 65535u) == 0u &&
+            lens[historyAt(k)].work == history.work) continue;
+        // Chord length between the two transmitted directions, with a
+        // contrast fallback for rays that reached different receivers.
+        if (owner != 0u && (lens[k].surface & 65535u) == owner)
+            turn = max(turn,distance(d,unpackSnorm4x8(lens[historyAt(k)].work).xyz));
+        vec3 other = lensRGB(k)+frontRGB(k);
+        contrast = max(contrast,length(center-other)/(.15+length(center)+length(other)));
+    }
+    uint target = turn > .32 || contrast > .35 ? 31u :
+                  turn > .085 || contrast > .12 ? 12u :
+                  turn > .03 || contrast > .045 ? 4u : 0u;
+    // A shorter sequence resolves ordinary silhouettes and texture edges.
+    if (owner == 0u) target = contrast > .35 ? 12u : contrast > .12 ? 4u : 0u;
+    if (attempts >= target) return;
+    // Stagger lower priorities, even if the urgent queue is full.
+    uint period = target == 31u ? 1u : target == 12u ? 2u : 4u;
+    if ((pc.fieldFrame+pcgHash(id)) % period != 0u) return;
+    uint rank = atomicAdd(lensCount,1u);
+    if (rank >= aaBudget) return;
+    lens[aaSlot(rank)].work = id;
+    if (rank % 256u == 0u) atomicAdd(lensGroups,1u);
+}
+
+vec2 aaJitter(uint id) {
+    float i = float(lens[historyAt(id)].surface >> 16);
+    vec2 shift = vec2(pcgHash(id),pcgHash(id^0x9e3779b9u)) / 4294967296.;
+    return fract(shift+i*vec2(.754877666,.569840296))-.5;
+}
+
+// Match the pupil's bounded weighting for a subpixel projector hit.
+float sampleWeight(vec3 color) {
+    float peak = max(color.r,max(color.g,color.b));
+    return cam.sourcePrimitive == 0xffffffffu ? 1. : 1./(1.+4.*peak);
+}
+
+// Integrate complete radiance across silhouettes. A sample that lands
+// outside the center surface is real coverage, including a sky miss.
+void accumulateAA(uint id, vec3 color) {
+    uint slot = historyAt(id);
+    LensPixel h = lens[slot];
+    h.surface += 1u << 16;
+    if (!any(isnan(color)) && !any(isinf(color))) {
+        vec2 bw = unpackHalf2x16(h.blueRadius);
+        vec3 mean = vec3(unpackHalf2x16(h.rg),bw.x);
+        float w = sampleWeight(color);
+        mean = mix(mean,clamp(color,0.,65504.),w/(bw.y+w));
+        h.rg = packHalf2x16(mean.rg);
+        h.blueRadius = packHalf2x16(vec2(mean.b,bw.y+w));
+    }
+    lens[slot] = h;
+}
+
+vec3 resolvedRGB(uint id) {
+    vec3 center = lensRGB(id)+frontRGB(id);
+    if (!antialiasing()) return center;
+    LensPixel h = lens[historyAt(id)];
+    vec2 bw = unpackHalf2x16(h.blueRadius);
+    vec3 mean = vec3(unpackHalf2x16(h.rg),bw.x);
+    return mix(center,mean,bw.y/(bw.y+sampleWeight(center)));
+}
+
+void storeCenter(ivec2 p, vec3 radiance, vec3 right, vec3 up) {
+    if (glassOwner == 0u) {
+        if (antialiasing()) lens[historyAt(lensIndex(p))].work = roughReceiver;
+        vec3 c = clamp(radiance,0.,65504.);
+        lens[lensIndex(p)] = LensPixel(packHalf2x16(c.rg),packHalf2x16(vec2(c.b,0.)),1u<<16,0u);
+        return;
+    }
+    if (antialiasing())
+        lens[historyAt(lensIndex(p))].work = packSnorm4x8(vec4(exitDirection,0.));
     vec2 shift = vec2(dot(angularShift,right),-dot(angularShift,up));
     // Bound the approximation near the critical angle. Neighboring paths
     // need not follow the same sequence of facets as the central sample.
     shift *= .22 * float(pc.height) / cam.prevCamPos.w;
     shift /= max(1.,length(shift)/3.);
-    vec3 front = max(vec3(0.),radiance-transmitted);
+    vec3 front = clamp(radiance-transmitted,0.,65504.);
+    transmitted = clamp(transmitted,0.,65504.);
     uint tag = glassOwner | packSnorm4x8(vec4(0.,0.,shift/3.));
     // Two signed bytes for the shift, a 16-bit owner separates CSG and mesh surfaces.
     lens[lensIndex(p)] = LensPixel(packHalf2x16(transmitted.rg),
         packHalf2x16(vec2(transmitted.b,front.r)),tag,packHalf2x16(front.gb));
 }
 
-vec3 resolveGlass(ivec2 p, uint tag) {
+vec3 resolveCenter(ivec2 p, uint tag) {
     uint id = lensIndex(p);
-    vec3 center = lensRGB(id);
-    vec3 front = vec3(unpackHalf2x16(lens[id].blueRadius).y,unpackHalf2x16(lens[id].work));
+    vec3 center = resolvedRGB(id);
     vec2 shift = 3.*unpackSnorm4x8(tag).zw;
     float span = length(shift);
-    if (span < .15) return center+front;
+    if (span < .15) return center;
+    // Limit the spectral correction to the transmitted portion.
+    vec3 front = min(center,frontRGB(id));
+    center -= front;
     vec2 sum = vec2(0.), weight = vec2(0.);
     // Two opposing Gaussian footprints, one set of neighboring reads.
     // Leave green and most of the original detail at the center.
@@ -174,7 +280,7 @@ vec3 resolveGlass(ivec2 p, uint tag) {
         if ((lens[k].surface & 65535u) != (tag & 65535u)) continue;
         vec2 dr = vec2(d)-shift, db = vec2(d)+shift;
         vec2 w = exp(-1.4*vec2(dot(dr,dr),dot(db,db)));
-        sum += w*lensRGB(k).rb;
+        sum += w*max(vec2(0.),resolvedRGB(k).rb-frontRGB(k).rb);
         weight += w;
     }
     center.rb = mix(center.rb,sum/max(weight,vec2(1e-7)),.52*smoothstep(.15,1.,span));

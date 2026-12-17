@@ -8,6 +8,7 @@ uint glossIndex(ivec2 cell, uint surface) {
 // The field is cleared on analytic edits. Mesh slots carry the last pose
 // in which their geometry, transform or material changed.
 bool sameReceiver(uint surface, uint pose) {
+    if (probeFor(surface).y > pose) return false;
     if ((surface & 0x80000000u) == 0u) return true;
     MeshInstance inst = meshInstances[surface & 0x7fffffffu];
     return inst.meshId != 0xffffffffu && inst.changedPose <= pose;
@@ -72,13 +73,14 @@ void requestGloss(uint id, Gloss target, uint tier) {
 }
 
 vec4 reflectedLight(vec3 p, vec3 n, vec3 incoming, float roughness, uint surface) {
-    if ((pc.updateGI != 0u && pc.updateGI != 6u) || roughness < .015 || debugField() || showBounce()) return vec4(0.);
+    if ((pc.updateGI != 0u && pc.updateGI != 6u && pc.updateGI != 9u) || roughness < .015 || debugField() || showBounce()) return vec4(0.);
     // The median GGX half-vector slope is roughness squared. Reflection
     // doubles its small-angle spread. A patch several pixels wide would
     // erase detail from a reflection whose core is smaller than one pixel.
     float spread = 2.*roughness*roughness;
     float radiusPixels = spread * float(pc.height) / cam.prevCamPos.w;
     if (radiusPixels <= 1.) return vec4(0.);
+    if (radiusPixels >= 2.) roughReceiver = surface;
     vec3 outgoing = reflect(incoming,n);
     vec3 axis = abs(n);
     int drop = axis.x > max(axis.y,axis.z) ? 0 : (axis.y > axis.z ? 1 : 2);
@@ -115,6 +117,10 @@ vec4 reflectedLight(vec3 p, vec3 n, vec3 incoming, float roughness, uint surface
                 sum += vec4(g.mean,1.)*w;
             }
             if (!center) break;
+            if (pc.updateGI == 9u) {
+                id = pcgHash(id) & 131071u;
+                continue; // jittered coverage must never retarget the field
+            }
             uint epoch = pc.fieldFrame+1u;
             // Measure accumulated camera travel at the anchor itself. Pixel
             // offsets and different pupil samples should not cause churn.

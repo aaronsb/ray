@@ -1,0 +1,46 @@
+#version 460
+#include "park.glsl"
+layout(local_size_x=256) in;
+shared uint scan[256];
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (view.pass == 1u) {
+        // Exclusive prefix over the depth histogram, 256 bins per lane.
+        uint base = i * 256;
+        uint sum = 0;
+        for (uint j=0; j<256; ++j) sum += bins[base+j];
+        scan[i] = sum;
+        barrier();
+        for (uint step=1; step<256; step*=2) {
+            uint add = i>=step ? scan[i-step] : 0;
+            barrier();
+            scan[i] += add;
+            barrier();
+        }
+        if (i == 255) draw = uvec4(4,scan[i],0,0);
+        uint cursor = scan[i]-sum;
+        for (uint j=0; j<256; ++j) {
+            uint n = bins[base+j];
+            bins[base+j] = cursor;
+            cursor += n;
+        }
+        return;
+    }
+    if (i >= view.count) return;
+    if (view.pass == 0u) {
+        vec4 p = center[i];
+        vec3 d = p.xyz-view.eye;
+        float z = dot(view.forward,d);
+        uint key = 65536;
+        vec2 xy = vec2(dot(view.right,d),dot(view.down,d))*view.focal;
+        if (dot(vec4(p.xyz,1.),view.plane)>=0. && z>.01 && p.w>=1./255. && all(lessThan(abs(xy),.8*z*vec2(view.width,view.height)))) {
+            // Logarithmic buckets preserve depth precision close to the bench.
+            key = uint(clamp(59000.-4096.*log2(z),0.,65535.));
+            atomicAdd(bins[key],1);
+        }
+        indices[i] = key;
+    } else {
+        uint key = indices[i];
+        if (key<65536) indices[view.count+atomicAdd(bins[key],1)] = i;
+    }
+}

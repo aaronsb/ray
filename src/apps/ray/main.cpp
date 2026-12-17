@@ -29,6 +29,9 @@ int main(int argc, char* argv[]) {
                                         "Take screenshot on start and exit. Optionally specify filename.",
                                         "filename", "screenshot.png");
     parser.addOption(screenshotOption);
+    QCommandLineOption splatOut("splat-out", "Bake a Gaussian PLY from the rendered scene.", "file.ply");
+    parser.addOption(splatOut);
+    parser.addOption({"splat-views", "Number of evenly spaced orbit views for --splat-out.", "count", "1"});
 
     QCommandLineOption framesOption(QStringList() << "frames",
                                     "Number of frames to accumulate before screenshot (default: 30).",
@@ -73,6 +76,18 @@ int main(int argc, char* argv[]) {
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
     parser.process(app);
+    const bool bake = parser.isSet(splatOut);
+    if (bake && (parser.isSet(screenshotOption) || !parser.value(splatOut).endsWith(".ply", Qt::CaseInsensitive))) {
+        fprintf(stderr, "Use --splat-out file.ply separately from --screenshot.\n");
+        return 2;
+    }
+    const int views=parser.value("splat-views").toInt();
+    if ((parser.isSet("splat-views") && !bake) || views < 1 || views > 64 ||
+        (bake && (parser.isSet(orbitOption) || parser.isSet(spinOption) || !parser.value(framesOption).toUInt()))) {
+        fprintf(stderr, "Specify 1–64 fixed views with --splat-out and a positive --frames count.\n");
+        return 2;
+    }
+    const bool capturing = bake || parser.isSet(screenshotOption);
 
     bool valid = false;
     const float dispersion = parser.value(dispersionOption).toFloat(&valid);
@@ -100,7 +115,7 @@ int main(int argc, char* argv[]) {
     }
 
     printf("=== Ray's Bouncy Castle ===\n");
-    if (!parser.isSet("view") && !parser.isSet(screenshotOption))
+    if (!parser.isSet("view") && !capturing)
         printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
     printf("F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
@@ -115,7 +130,7 @@ int main(int argc, char* argv[]) {
         printf("Vulkan validation layers enabled\n");
     }
 
-    const bool direct = parser.isSet("view") || parser.isSet(screenshotOption);
+    const bool direct = parser.isSet("view") || capturing;
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
@@ -169,8 +184,10 @@ int main(int argc, char* argv[]) {
         window.resize(800, 600);
 
         // Handle screenshot on start
-        if (parser.isSet(screenshotOption)) {
-            QString filename = parser.value(screenshotOption);
+        if (capturing) {
+            window.setProperty("splatExport",bake);
+            window.setProperty("splatViews",views);
+            QString filename = parser.value(bake ? splatOut : screenshotOption);
             uint32_t frames = parser.value(framesOption).toUInt();
             bool exitAfter = !parser.isSet(noExitOption);
 
@@ -195,6 +212,10 @@ int main(int argc, char* argv[]) {
             if (args[0] == "distance") {
                 renderer->camera().distance = args[1].toDouble();
                 renderer->markCameraMotion();
+                return true;
+            }
+            if (args[0] == "antialias") {
+                renderer->setAntialias(args[1].toBool());
                 return true;
             }
             if (args[0] == "lens") {
