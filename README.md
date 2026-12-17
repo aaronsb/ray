@@ -90,7 +90,9 @@ at frame 128.
 Open a compatible 3DGS PLY with `(splat-set "capture.ply")`. Ray can mix
 it with live objects, sample it for reflections and build local collision
 surfaces as bodies move. **Render → Export Gaussian PLY…** also works on
-a scene built entirely from Ray geometry. Choose **Render → Export Gaussian
+a scene built entirely from Ray geometry. Even a single view records
+[directional color](docs/splats/bake-notes.md) at glass and metal hits.
+Choose **Render → Export Gaussian
 sweep…** to capture the far side of the objects and include the sky.
 
 [![A mirror reflects the bicycle while a glass teapot rests on the grass](docs/media/splat-mirror.png)](docs/splats/park.md)

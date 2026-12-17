@@ -16,7 +16,7 @@ environment looks like from a new direction. The quantities differ.
 | --- | --- | --- |
 | Ray light collector | An estimate made by tracing paths at a surface, with history or directional data depending on the pass | New ray measurements, motion and invalidation |
 | Imported Gaussian | A center, covariance, opacity and directional color encoded as spherical harmonics | Its projection and evaluated color vary with the view. The source record stays fixed |
-| Exported native sample | An oriented ellipsoid at a surface hit | A sweep fits directional color from multiple observations. A later bake preserves imported records |
+| Exported native sample | An oriented ellipsoid at a surface hit | Ray fits directional color when it discovers the hit. A later bake preserves imported records |
 
 ## Follow a pixel
 
@@ -105,23 +105,69 @@ index and visible capture still scale with dataset size.
 
 ## Going back to PLY
 
-The same depth and normal used for visibility locate a surface sample for
-export. Ray aligns an ellipsoid with the tangent plane, stretches it at
-grazing angles and stores a single view's color in the constant harmonic term.
+The camera locates surfaces. Each new surface sample then measures how
+its appearance changes with viewing direction. Even a single camera can
+capture that change on the near side of a sphere. Orbiting the camera
+during a [sweep](round-trip.md#capture-the-back-and-the-sky) adds the far side.
 
-During a [sweep](../../src/apps/ray/splat_sweep.h), Ray projects earlier
-collectors into each new view. A matching normal, axial depth and distance
-to the tangent plane let the new observation update a collector. Pixels
-without matching coverage can seed new ones. When space gets tight, Ray
-increases the sample spacing and the Gaussian footprint together.
+### Find the surface once
 
-For each color channel, Ray fits `c(d) = a + b · d`, where `d` points from
-the camera to the sample in file coordinates. It accumulates weighted means
-and covariance online. The slope solves a regularized least-squares system.
-Face-on views carry more weight. The first and opposite views get extra
-weight on even sweeps to keep reflections legible. The constant and slope
-become degree-one spherical harmonics. Glass and polished metal can change
-much faster with angle than this model can express.
+The primary pass saves depth, normal, surface ID and material ID. Ray
+reconstructs a world position and aligns a thin ellipsoid with its tangent
+plane. A grazing hit stretches the footprint along the projected ray.
+
+At each subsequent camera stop the [collector](../../src/apps/ray/splat_sweep.h)
+projects existing samples into the new view. Coverage requires matching
+surface and material IDs, similar normals, compatible depth and a small
+distance to the tangent plane. Uncovered hits seed new Gaussians. As the
+budget fills, spacing and footprint grow together. Each new Gaussian is
+shaded once, then written to the file. Later views only need its geometry.
+
+### Trace directions at the hit
+
+Ray shades the original viewing direction at every new hit. Diffuse and
+emissive surfaces keep that constant color. For glass and metal, Ray also
+places virtual eyes over the visible hemisphere at the discovery camera's
+distance from the hit. A Fibonacci pattern covers 64 directions, or 48 for
+rougher metals. An intersection between the hit and a virtual eye removes
+that observation from the fit. The original camera gives at least one
+visible direction even in a narrow recess.
+
+The [shader](../../shaders/ray.comp) starts the camera path at the known
+boundary, with the recorded normal and material. Reflection, transmission
+and secondary intersections follow the camera shading code. The analytic
+room uses its own [sphere and wall shading](../../shaders/includes/field/projection.glsl).
+Ray skips screen effects such as lens blur and selection outlines.
+For rough metal it averages four paths per direction above roughness 0.06.
+It caps individual path channels at 16 before averaging, then applies the
+display conversion and packs the result into eight bits per channel.
+
+### Fit the colors a viewer will show
+
+For each visible direction, let `d` point **from eye to hit** in PLY
+coordinates. The physical outgoing direction is `-d`. The [viewer](../../shaders/splat_vertex.vert)
+evaluates one channel as `max(0, 0.5 + Y(d) · a)`. The vector `Y` contains
+the 16 real spherical harmonics through degree three, starting with
+`Y₀ = 0.282094792`. With display color `cᵢ` and incidence weight
+`wᵢ = max(0.01, |n · dᵢ|)`, the exporter minimizes
+
+```text
+Σᵢ wᵢ (Y(dᵢ) · a − (cᵢ − 0.5))²
+  + 0.0002 (Σᵢ wᵢ) Σⱼ ℓⱼ(ℓⱼ + 1) aⱼ²
+```
+
+Here `ℓⱼ` is the degree of coefficient `j`. Higher bands pay a larger
+penalty, which limits ringing outside the sampled directions. The constant
+term is free. All three channels share one Cholesky factorization. A fit
+with total weight below 2 or regularized RMS error above 0.065 gets up to
+192 extra directions on a rotated hemisphere. The [writer](../../src/apps/ray/splat.cpp)
+fits and writes these in batches. Imported sets retain their harmonic order.
+
+This captures broad highlights. A sharp reflection can cross several
+checker squares within a small turn, faster than degree three can follow.
+See the [held-out views and measurements](bake-notes.md).
+
+### Capture the sky
 
 The [ray shader](../../shaders/ray.comp) samples the environment once on a
 Fibonacci sphere, using the same sky and display conversion as the live

@@ -51,10 +51,10 @@ and combines it with native hits using depth. Reflected views and scheduled
 local probes reuse that projection code. Bullet requests detailed contacts
 along predicted trajectories. An optional registered mesh also receives
 photons. The [exporter](splats/round-trip.md) uses the same primary hit
-depth and normals to write oriented samples back to PLY. During a sweep the
-[collector](../src/apps/ray/splat_sweep.h) reprojects these samples at each
-camera stop and fits directional color. A separate shader pass samples the
-full sky once.
+depth, normal, surface and material to resume camera paths with different
+view directions at each new glass or metal hit. The [collector](../src/apps/ray/splat_sweep.h)
+fits spherical harmonics and reprojects the footprint at later camera
+stops to avoid duplicate shading. A separate sweep pass samples the sky once.
 
 OBJ faces and tessellated Bézier patches use the same indexed triangles.
 Ray builds one Vulkan bottom-level acceleration structure per local mesh.

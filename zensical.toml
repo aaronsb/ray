@@ -18,6 +18,7 @@ nav = [
   {"Gaussian splats" = [
     {"Rendering pipeline" = "splats/pipeline.md"},
     {"Bake and reload" = "splats/round-trip.md"},
+    {"Directional color tests" = "splats/bake-notes.md"},
     {"The bicycle capture" = "splats/park.md"},
   ]},
   {"Rendering" = [

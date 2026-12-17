@@ -42,17 +42,18 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
     uint epoch = pc.fieldFrame + 1u;
-    bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
-    if (valid && gi.samples[id].status != 0u) {
-        atomicMax(gi.samples[id].epoch,epoch);
-    } else if ((valid || vacant || reclaim) && (primary || ((id + epoch) & 1u) == 0u)) {
-        // Give each location a primary-only turn. A refraction reaching
-        // the same patch first must not keep it in the last queue forever.
-        uint tier = primary ? (valid ? 2u : 0u) : 3u;
-        if (requestPatch(id,tier,p,patchSize))
-            gi.pending[id] = valid ? prior : Anchor(p,surface,n,patchSize);
+    if (pc.updateGI != 13u) {
+        bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
+        if (valid && gi.samples[id].status != 0u) {
+            atomicMax(gi.samples[id].epoch,epoch);
+        } else if ((valid || vacant || reclaim) && (primary || ((id + epoch) & 1u) == 0u)) {
+            // Give each location a primary-only turn. A refraction reaching
+            // the same patch first must not keep it in the last queue forever.
+            uint tier = primary ? (valid ? 2u : 0u) : 3u;
+            if (requestPatch(id,tier,p,patchSize))
+                gi.pending[id] = valid ? prior : Anchor(p,surface,n,patchSize);
+        }
     }
-
     // Reconstruct a broad estimate and a narrower, well-sampled one.
     // Mask both by actual surface identity, normal and tangent distance.
     // Widen the footprint only along planes to keep curved lookups bounded.

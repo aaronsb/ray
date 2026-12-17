@@ -134,26 +134,60 @@ int main(int argc, char** argv) {
         CHECK(view.sweep(0,24) == view);
         CHECK(view.sweep(1,24).elevation > 0 && view.sweep(1,24).distance > view.distance);
         CHECK(QVector3D::dotProduct(view.forward(),view.sweep(12,24).forward()) < -.999f);
-        QImage pixels(4,4,QImage::Format_RGBA8888);
-        pixels.fill(Qt::red);
-        float hits[64]{};
-        for (int i=0; i<16; ++i) { hits[4*i]=4; hits[4*i+3]=1; }
+        SplatHit hits[16];
+        for (auto& hit : hits) hit = {4,0,1,0}; // +Z
         SplatSweep sweep;
-        auto identity=[](QVector3D v){return v;};
-        CHECK(sweep.collect(view,pixels,hits,0,4,1000,identity));
-        CHECK(sweep.collect(view,pixels,hits,1,4,1000,identity));
+        const QSize size(4,4);
+        CHECK(sweep.collect(view,size,hits,0,4,1000));
+        CHECK(sweep.collect(view,size,hits,1,4,1000));
         CHECK(sweep.samples.size()==16);
-        hits[0]=2;
-        CHECK(sweep.collect(view,pixels,hits,2,4,1000,identity));
-        CHECK(sweep.samples.size()==17);
-        float sh[12]{};
-        sweep.samples.front().appearance.encode(sh,9);
-        CHECK(std::abs(sh[0]*.282094792f-.5f)<1.e-5f && std::abs(sh[5])<1.e-5f);
-        SplatAppearance fit;
-        fit.observe({1,0,0},{1,0,0},1,1);
-        fit.observe({-1,0,0},{0,0,1},1,1);
-        fit.encode(sh,9);
-        CHECK(std::abs(sh[0])<1.e-5f && sh[5]<-.9f && sh[11]>.9f);
+        hits[0].depth=2;
+        hits[1].material=1;
+        hits[2].surface=3;
+        CHECK(sweep.collect(view,size,hits,2,4,1000));
+        CHECK(sweep.samples.size()==19);
+        hits[0].packed=0x7fff7fffu;
+        CHECK(hits[0].normal()==QVector3D(0,0,-1));
+
+        // Recover a known degree-three appearance from a rotated hemisphere.
+        // Each color exercises a different channel and harmonic band.
+        SplatAppearance fit(16);
+        const auto normal = QVector3D(1,2,3).normalized();
+        for (int i=0;i<64;++i) {
+            auto d = SplatSweep::direction(normal,i,64);
+            float incidence = -QVector3D::dotProduct(normal,d);
+            CHECK(std::abs(d.length()-1)<1e-5 && std::abs(incidence-(i+.5)/64)<1e-5);
+            fit.observe(d,{.5f-.2f*d.y(),.5f+.3f*d.x()*d.y(),
+                           .5f+.1f*d.z()*(5*d.z()*d.z()-3)},incidence);
+        }
+        float sh[48]{};
+        CHECK(fit.encode(sh,16,0));
+        CHECK(std::abs(sh[3]-.2/.488602512)<1e-4);
+        CHECK(std::abs(sh[3+15+3]-.3/1.092548431)<1e-4);
+        CHECK(std::abs(sh[3+30+11]-.1/.373176333)<1e-4);
+        SplatAppearance sparse(16);
+        CHECK(!sparse.encode(sh,16));
+        sparse.observe(normal,{1,0,.5},1);
+        CHECK(sparse.needsRefinement());
+        CHECK(sparse.encode(sh,16));
+        CHECK(std::abs(sh[0]*.282094792f-.5f)<1.e-5f);
+        for (int i=3;i<48;++i) CHECK(std::abs(sh[i])<1.e-5f);
+
+        // A smooth lobe needs no extra probes. Alternating bright and dark
+        // paths cannot be explained by the band-limited fit.
+        SplatAppearance smooth(16), checker(16), dc(1);
+        for (int i=0;i<64;++i) {
+            auto d = SplatSweep::direction(normal,i,64);
+            float v = float(i%2);
+            smooth.observe(d,{.5f+.1f*d.x(),.3f,.8f},1);
+            checker.observe(d,{v,v,v},1);
+            dc.observe(d,{v,v,v},1);
+        }
+        CHECK(!smooth.needsRefinement());
+        CHECK(checker.needsRefinement());
+        float constant[3]{};
+        CHECK(dc.encode(constant,1));
+        for (auto c : constant) CHECK(std::abs(c)<1.e-5f);
     }
     for (auto src : {"(physics off) (body a (shape sphere) (material glass))",
                      "(smooth-mesh missing)",

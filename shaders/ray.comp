@@ -23,6 +23,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 const int MAX_BOUNCES = 8;
 layout(rgba8, set = 0, binding = 0) writeonly uniform image2D outputImage;
 #include "scene_buffers.glsl"
+#include "primary.glsl"
 
 // Helper to get background color as vec3
 vec3 getBackgroundColor() {
@@ -563,7 +564,7 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     if (abs(dy) <= panel.param1*scale) return 0.;
     vec3 center = vec3(panel.x, panel.y-sign(dy)*panel.param1*scale, panel.z);
     if (dot(n,center-p)+dot(abs(n.xz),halfSize) <= 0.) return 0.;
-    int samples = (pc.updateGI == 0u || pc.updateGI == 9u) && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
+    int samples = (pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u) && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
     float sum = 0.;
     for (int i=0; i<samples; ++i) {
         vec2 uv = samples == 1 ? (pc.updateGI == 0u ? vec2(.5) : vec2(rand(),rand())) :
@@ -735,7 +736,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
     // A fresh reveal has no sample population yet. Its central reflection
     // gives a deterministic estimate until the first batch is published.
-    if (pc.updateGI == 2u && roughness > .001) {
+    if ((pc.updateGI == 2u || pc.updateGI == 13u) && roughness > .001) {
         float u = rand();
         vec3 d = reflect(incoming, sampleGGX(n, roughness, u, rand()));
         if (dot(d,n) > 0.) return d;
@@ -757,7 +758,8 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
 
 // MAIN RENDER LOOP
 // ============================================================================
-vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver) {
+vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver,
+                     vec3 seedNormal, uint seedMaterial) {
     uint frontReceiver = receiver;
     glass = false;
     vec3 color = vec3(0.0);
@@ -797,57 +799,71 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         int csgMatId = 0;
 #endif
 
-        uint hitInstance;
-        bool hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
-                                      t,normal,hitMatId,hitInstance);
+        uint hitInstance, hitRoot;
+        bool hitMesh;
+        // A directional probe already knows its exact first intersection.
+        // Only the secondary rays need to find a new surface.
+        if (pc.updateGI == 13u && bounce == 0) {
+            t = 0.;
+            normal = seedNormal;
+            hitMatId = seedMaterial;
+            hitMesh = (receiver & 0x80000000u) != 0u;
+            hitInstance = receiver & 0x7fffffffu;
+            hitFloorFlag = receiver == 1u;
+            hitCSGFlag = !hitMesh && !hitFloorFlag;
+            hitRoot = receiver - 2u;
+            csgMatId = int(seedMaterial);
+        } else {
+            hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
+                                          t,normal,hitMatId,hitInstance);
 
 #if FEATURE_CSG
-        // CSG object test (interval-based, exact edges)
-        float csgT;
-        vec3 csgN;
-        int csgMat;
-        uint hitRoot;
-        float tMaxCSG = hitMesh ? t : T_MAX;
-        if ((bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
-            t = csgT;
-            normal = csgN;
-            hitCSGFlag = true;
-            csgMatId = csgMat;
-            hitMesh = false;
-        }
-#endif
-
-        // Scene-defined floor (runtime check)
-        if (pc.floorEnabled != 0u) {
-            float floorT;
-            vec3 floorN;
-#if FEATURE_CSG
-            float tMaxFloor = (hitMesh || hitCSGFlag) ? t : T_MAX;
-#else
-            float tMaxFloor = hitMesh ? t : T_MAX;
-#endif
-            if (hitFloorPlane(ray.origin, ray.direction, pc.floorY, EPSILON, tMaxFloor, floorT, floorN)) {
-                t = floorT;
-                normal = floorN;
-                hitFloorFlag = true;
+            // CSG object test (interval-based, exact edges)
+            float csgT;
+            vec3 csgN;
+            int csgMat;
+            float tMaxCSG = hitMesh ? t : T_MAX;
+            if ((bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
+                t = csgT;
+                normal = csgN;
+                hitCSGFlag = true;
+                csgMatId = csgMat;
                 hitMesh = false;
-#if FEATURE_CSG
-                hitCSGFlag = false;
-#endif
             }
-        }
+#endif
+
+            // Scene-defined floor (runtime check)
+            if (pc.floorEnabled != 0u) {
+                float floorT;
+                vec3 floorN;
+#if FEATURE_CSG
+                float tMaxFloor = (hitMesh || hitCSGFlag) ? t : T_MAX;
+#else
+                float tMaxFloor = hitMesh ? t : T_MAX;
+#endif
+                if (hitFloorPlane(ray.origin, ray.direction, pc.floorY, EPSILON, tMaxFloor, floorT, floorN)) {
+                    t = floorT;
+                    normal = floorN;
+                    hitFloorFlag = true;
+                    hitMesh = false;
+#if FEATURE_CSG
+                    hitCSGFlag = false;
+#endif
+                }
+            }
 
 #if FEATURE_CSG
-        if (!hitMesh && !hitFloorFlag && !hitCSGFlag) {
+            if (!hitMesh && !hitFloorFlag && !hitCSGFlag) {
 #else
-        if (!hitMesh && !hitFloorFlag) {
+            if (!hitMesh && !hitFloorFlag) {
 #endif
-            recordSegment(ray.origin,ray.direction,T_MAX);
-            color += throughput * escapedRadiance(ray.direction, receiver);
-            terminated = true;
-            continue;
-        }
+                recordSegment(ray.origin,ray.direction,T_MAX);
+                color += throughput * escapedRadiance(ray.direction, receiver);
+                terminated = true;
+                continue;
+            }
 
+        }
         recordSegment(ray.origin,ray.direction,t);
         vec3 hitPoint = ray.origin + t * ray.direction;
 
@@ -953,7 +969,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Material mat = materials[hitMatId];
         uint matType = mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
-        if (bounce==0 && meshInstances[hitInstance].selected!=0u) {
+        if (bounce==0 && pc.updateGI!=13u && meshInstances[hitInstance].selected!=0u) {
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
             color+=vec3(.05,.85,1.)*(.04+rim);
         }
@@ -1215,7 +1231,49 @@ void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
             imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, 1.0));
 }
 
+vec3 probeVector(LensPixel word) {
+    return uintBitsToFloat(uvec3(word.rg,word.blueRadius,word.surface));
+}
+
+// Test the segment from the collector towards a virtual eye. The discovery
+// ray (distance zero) is already known to be visible.
+bool probeBlocked(vec3 p, vec3 d, float distanceToEye) {
+    if (distanceToEye <= EPSILON) return false;
+    float t;
+    vec3 n;
+    uint mat;
+    int csgMat;
+    return (pc.floorEnabled != 0u && hitFloorPlane(p,d,pc.floorY,EPSILON,distanceToEye,t,n)) ||
+           (meshAssets && hitMeshesRay(p,d,EPSILON,distanceToEye,pc.numMeshes,t,n,mat)) ||
+           (pc.numCSGRoots != 0u && hitCSG(p,d,EPSILON,distanceToEye,t,n,csgMat));
+}
+
+void sampleAppearance(uint i) {
+    if (i >= pc.sliceIndex) return;
+    uint base = 3u*i;
+    vec3 p = probeVector(lens[base]), n = probeVector(lens[base+1u]);
+    vec3 d = probeVector(lens[base+2u]);
+    uint surface = lens[base].work, mat = lens[base+1u].work;
+    float distanceToEye = uintBitsToFloat(lens[base+2u].work);
+    lens[base+2u].work = 0u;
+    if (probeBlocked(p,-d,distanceToEye)) return;
+    rngState = pcgHash(floatBitsToUint(d.x) ^ pcgHash(floatBitsToUint(d.y)) ^ floatBitsToUint(p.z));
+    int count = materials[mat].type == MAT_METAL && materials[mat].roughness > .06 ? 4 : 1;
+    vec3 rgb = vec3(0.);
+    for (int j=0; j<count; ++j) {
+        glassOwner = 0u;
+        exitDirection = angularShift = transmitted = vec3(0.);
+        bool glass;
+        vec3 value = traceCameraPath(Ray(p,d),true,true,glass,surface,n,mat);
+        // Limit isolated HDR paths before averaging a rough specular lobe.
+        rgb += clamp(value,0.,16.);
+    }
+    lens[base+2u].work = packUnorm4x8(vec4(displayRGB(rgb/float(count)),1.));
+}
+
 void main() {
+    if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+
     if (pc.updateGI == 12u) {
         // Equal-area Fibonacci sphere, independent of the capture frustum.
         uint i = gl_WorkGroupID.x*256u + gl_LocalInvocationIndex;
@@ -1324,20 +1382,19 @@ void main() {
         // geometry once for the splat depth test and optional PLY capture.
         float t = T_MAX, d;
         vec3 n = vec3(0.), normal;
-        uint material, root;
+        uint material=0u, root, instance, surface=0u;
         int csgMaterial;
-        if (meshAssets && hitMeshesRay(chief.origin,chief.direction,EPSILON,t,pc.numMeshes,d,normal,material)) {
-            t=d; n=normal;
+        if (meshAssets && hitMeshesRay(chief.origin,chief.direction,EPSILON,t,pc.numMeshes,d,normal,material,instance)) {
+            t=d; n=normal; surface=0x80000000u | instance;
         }
         if (pc.numCSGRoots>0u && hitCSG(chief.origin,chief.direction,EPSILON,t,d,normal,csgMaterial,root)) {
-            t=d; n=normal;
+            t=d; n=normal; surface=2u+root; material=uint(csgMaterial);
         }
         if (pc.floorEnabled!=0u && hitFloorPlane(chief.origin,chief.direction,pc.floorY,EPSILON,t,d,normal)) {
-            t=d; n=normal;
+            t=d; n=normal; surface=1u; material=pc.floorMaterialId;
         }
         float z=t<T_MAX ? t*dot(chief.direction,normalize(pc.camTarget-pc.camPos)) : 0.;
-        lens[lensIndex(pixel)] = LensPixel(floatBitsToUint(z),floatBitsToUint(n.x),
-                                           floatBitsToUint(n.y),floatBitsToUint(n.z));
+        lens[lensIndex(pixel)] = LensPixel(floatBitsToUint(z),packPrimaryNormal(n),surface,material);
         return;
     }
     vec3 color = vec3(0.);
@@ -1389,7 +1446,7 @@ void main() {
         exitDirection = angularShift = transmitted = vec3(0.);
         bool glass;
         uint receiver = glossy ? gi.targets[job].surface : 0u;
-        vec3 radiance = traceCameraPath(path, primaryMesh, primaryCSG, glass, receiver);
+        vec3 radiance = traceCameraPath(path, primaryMesh, primaryCSG, glass, receiver, vec3(0.), 0u);
         // A single refracted pupil sample can land on an intense projector
         // caustic. Use a normalized HDR average so agreeing highlights keep
         // their brightness while an isolated outlier has limited influence.

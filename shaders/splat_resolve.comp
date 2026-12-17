@@ -1,6 +1,7 @@
 #version 460
 #extension GL_EXT_ray_query : require
 #include "splat.glsl"
+#include "primary.glsl"
 #include "spatial_hash.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) writeonly uniform image2D displayImage;
@@ -142,7 +143,7 @@ void main() {
     }
     if(first>0. && first<=depth+.005) {
         vec3 hit=view.eye+first*ray;
-        vec3 n=uintBitsToFloat(uvec3(primary[j+1],primary[j+2],primary[j+3]));
+        vec3 n=primaryNormal(primary[j+1]);
         if(!inspect && dot(n,view.plane.xyz)>.9999 && abs(dot(vec4(hit,1.),view.plane))<.002) {
             // Retain Ray's traced mirror path wherever it reaches a live mesh.
             float t;

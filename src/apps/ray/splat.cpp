@@ -665,9 +665,10 @@ struct RayRenderer::SplatWriter {
     explicit SplatWriter(const QString &path) : file(path) {}
 };
 
-bool RayRenderer::exportSplats(const QString &path, const QImage &image, const float *hits, uint32_t skyCount) {
+bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, uint32_t skyCount,
+                               const std::function<bool(uint32_t)>& trace) {
     const auto *source = m_splats ? &*m_splats : nullptr;
-    const auto rest = source ? 3 * (source->coefficients - 1) : (m_bakeViews > 1 ? 9u : 0u);
+    const auto rest = source ? 3 * (source->coefficients - 1) : 45u;
     float x, y, z;
     m_camera.getPosition(x, y, z);
     auto inverse = [&](QVector3D v) {
@@ -683,7 +684,6 @@ bool RayRenderer::exportSplats(const QString &path, const QImage &image, const f
     auto eye = QVector3D(x, y, z);
     if (source)
         eye -= QVector3D(source->at.x, source->at.y, source->at.z);
-    float pixel = m_camera.filmScale / image.height();
     float scale = source ? 1.f / source->scale : 1.f;
     if (!m_writer) {
         m_writer = std::make_shared<SplatWriter>(path);
@@ -736,7 +736,7 @@ bool RayRenderer::exportSplats(const QString &path, const QImage &image, const f
     const uint32_t limit = std::min({65535u * 256u, limits.maxStorageBufferRange / 128u,
                                      limits.maxComputeWorkGroupCount[0] * 256u});
     auto append = [&](QVector3D pos, QVector3D n, QVector3D view, float sigma,
-                      const SplatAppearance& appearance) {
+                      SplatAppearance& appearance) {
         auto tangent = QVector3D::crossProduct(n, view);
         if (tangent.lengthSquared() < 1.e-8f) {
             const auto axis = std::abs(n.x()) < .9f ? QVector3D(1,0,0) : QVector3D(0,1,0);
@@ -745,7 +745,7 @@ bool RayRenderer::exportSplats(const QString &path, const QImage &image, const f
         tangent.normalize();
         auto q = QQuaternion::fromAxes(tangent, QVector3D::crossProduct(n, tangent), n).normalized();
         float row[62] = {pos.x(), pos.y(), pos.z(), n.x(), n.y(), n.z()};
-        appearance.encode(row+6, rest);
+        if (!appearance.encode(row+6,1+rest/3)) return false;
         float *tail = row + 9 + rest;
         sigma = std::max(1.e-9f, sigma);
         tail[0] = 4.6f;
@@ -773,45 +773,108 @@ bool RayRenderer::exportSplats(const QString &path, const QImage &image, const f
         const QVector3D target(m_camera.targetX, m_camera.targetY, m_camera.targetZ);
         const float radius = std::clamp(512.f * m_camera.distance, 512.f, 12000.f);
         const float sigma = radius * std::sqrt(4.f * float(M_PI) / skyCount);
-        const float* sky = hits + 4 * image.width() * image.height();
+        const float* sky = static_cast<const float*>(staging) + 4 * size.width() * size.height();
         for (uint32_t i = 0; i < skyCount; ++i) {
             const auto* p = sky + 4*i;
             const QVector3D d(p[0], p[1], p[2]);
             const auto* rgb = reinterpret_cast<const unsigned char*>(p+3);
-            SplatAppearance appearance;
-            appearance.color = QVector3D(rgb[0],rgb[1],rgb[2]) / 255.f;
+            SplatAppearance appearance(1);
+            appearance.observe(d,QVector3D(rgb[0],rgb[1],rgb[2])/255.f,1.f);
             if (!append(target + d * radius, -d, d, sigma, appearance)) return false;
         }
         printf("Sweep sky: %u environment Gaussians\n", skyCount);
     }
-    if (m_bakeViews > 1) {
-        if (writer.count > limit || !writer.sweep.collect(m_camera, image, hits, m_bakeView, m_bakeViews,
-                                                          limit - writer.count, inverse)) return false;
-        if (m_bakeView + 1 < m_bakeViews) return out.write(block) == block.size();
-        const auto origin = source ? QVector3D(source->at.x, source->at.y, source->at.z) : QVector3D();
-        for (const auto& sample : writer.sweep.samples) {
-            if (!append(scale * inverse(sample.position-origin), inverse(sample.normal).normalized(),
-                        inverse(sample.ray).normalized(), scale * sample.sigma, sample.appearance)) return false;
+    auto& samples = writer.sweep.samples;
+    const size_t first = samples.size();
+    if (writer.count > limit) return false;
+    const size_t budget = std::min(first + limit - writer.count, m_bakeViews > 1 ?
+                                   SplatSweep::capacity : size_t(limit));
+    if (!writer.sweep.collect(m_camera, size, static_cast<const SplatHit*>(staging),
+                              m_bakeView, m_bakeViews, budget)) return false;
+
+    // Shade a collector only when it is discovered. Reprojected survivors
+    // are solely a coverage test. The viewport image never enters the fit.
+    auto probes = static_cast<SplatProbe*>(staging);
+    const auto capacity = std::min(size.width()*size.height()/3, 196608);
+    const QVector3D origin = source ? QVector3D(source->at.x,source->at.y,source->at.z) : QVector3D();
+    const auto& materials = m_materials.materials();
+    const int terms = 1 + rest/3;
+    auto directionCount = [&](const SplatSweep::Sample& s) {
+        if (m_field.room) return s.surface>=6 ? 64 : 0;
+        const auto& mat = materials.at(s.material);
+        if (mat.type == uint32_t(parametric::MaterialType::Glass)) return 64;
+        if (mat.type == uint32_t(parametric::MaterialType::Metal)) return mat.roughness>.2f ? 48 : 64;
+        return 0;
+    };
+    size_t tested = 0, rejected = 0, refined = 0;
+    auto queueDirections = [&](const SplatSweep::Sample& s, int count, int offset, float phase) {
+        const auto facing = QVector3D::dotProduct(s.ray,s.normal)<0 ? s.normal : -s.normal;
+        const float reach = (s.position - QVector3D(x,y,z)).length();
+        for (int i=0; i<count; ++i) {
+            auto d = SplatSweep::direction(facing,i,count,phase);
+            probes[offset+i] = {s.position,s.surface,s.normal,s.material,d,reach};
         }
-    } else {
-        // A single view can stream directly to disk with no collector array.
-        auto forward = m_camera.forward(), right = m_camera.right(), up = m_camera.up();
-        for (int j = 0; j < image.height(); ++j)
-            for (int i = 0; i < image.width(); ++i) {
-                auto h = hits + 4 * (j * image.width() + i);
-                if (!(h[0] > 0 && std::isfinite(h[0]))) continue;
-                auto ray = forward + pixel * ((i + .5f - image.width() * .5f) * right -
-                                              (j + .5f - image.height() * .5f) * up);
-                auto rgb = image.constScanLine(j) + 4 * i;
-                SplatAppearance appearance;
-                appearance.color = QVector3D(rgb[0],rgb[1],rgb[2]) / 255.f;
-                appearance.support = 1.f;
-                if (!append(scale * inverse(eye + ray * h[0]), inverse({h[1], h[2], h[3]}).normalized(),
-                            inverse(ray).normalized(), .76f * pixel * h[0] * scale, appearance)) return false;
+    };
+    auto gather = [&](SplatAppearance& fit, int offset, int count) {
+        tested += count;
+        for (int i=offset; i<offset+count; ++i) {
+            const auto& job = probes[i];
+            const auto rgba = job.result();
+            if (!rgba) { ++rejected; continue; }
+            const QVector3D rgb = QVector3D(rgba&255,(rgba>>8)&255,(rgba>>16)&255)/255.f;
+            const float incidence = std::abs(QVector3D::dotProduct(job.ray,job.normal));
+            fit.observe(inverse(job.ray).normalized(),rgb,std::max(.01f,incidence));
+        }
+    };
+    auto write = [&](const SplatSweep::Sample& s, SplatAppearance& fit) {
+        return append(scale*inverse(s.position-origin),inverse(s.normal).normalized(),
+                      inverse(s.ray).normalized(),scale*s.sigma,fit);
+    };
+    // Keep only the difficult fits until the end of each batch. A second
+    // rotated hemisphere reduces angular aliasing across sharp boundaries.
+    struct Pending { size_t index; SplatAppearance fit; };
+    std::vector<Pending> pending;
+    for (size_t start=first; start<samples.size();) {
+        size_t end = start;
+        int count = 0;
+        for (; end<samples.size(); ++end) {
+            const auto& s = samples[end];
+            const int extra = directionCount(s);
+            if (count+1+extra>capacity) break;
+            probes[count++] = {s.position,s.surface,s.normal,s.material,s.ray,0.f};
+            queueDirections(s,extra,count,0.f);
+            count += extra;
+        }
+        if (!count || !trace(count)) return false;
+        int next = 0;
+        pending.clear();
+        for (; start<end; ++start) {
+            const auto& s = samples[start];
+            const int extra = directionCount(s);
+            SplatAppearance fit(extra ? terms : 1);
+            gather(fit,next,1+extra);
+            next += 1+extra;
+            if (extra && fit.needsRefinement()) pending.push_back({start,fit});
+            else if (!write(s,fit)) return false;
+        }
+        refined += pending.size();
+        const int more = std::min(192,capacity);
+        for (size_t i=0; i<pending.size();) {
+            const int batch = std::min<int>(pending.size()-i,capacity/more);
+            for (int j=0; j<batch; ++j)
+                queueDirections(samples[pending[i+j].index],more,j*more,1.71f);
+            if (!trace(batch*more)) return false;
+            for (int j=0; j<batch; ++j) {
+                auto& entry = pending[i++];
+                gather(entry.fit,j*more,more);
+                if (!write(samples[entry.index],entry.fit)) return false;
             }
+        }
     }
+    printf("Radiance: %zu probes, %zu occluded, %zu refined, %d SH terms\n", tested,rejected,refined,terms);
     if (out.write(block) != block.size())
         return false;
+    if (m_bakeView+1 < m_bakeViews) return true;
     printf("PLY bake: %u Gaussians\n", writer.count);
     if (!writer.count || !out.seek(writer.countOffset) ||
         out.write(QByteArray::number(writer.count).rightJustified(10, '0')) != 10)

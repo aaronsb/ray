@@ -193,14 +193,14 @@ printf '%s\n' '(splat-set "basic.ply")' > build/reload.scene
 ./build/ray --view --scene build/reload.scene
 ```
 
-The default single view stores one constant-color Gaussian per valid native
-hit. Use a pinhole for consistent surface depth. Add `--splat-views 24` to
-capture a sweep around the current target. The valid range is 1–64.
-`--frames` sets the settling time at each stop. The command-line sweep
-holds the scene still after its first capture. Repeated observations refine
-the same collector where depth and normals agree. A native sweep stores
-degree-one directional color. Unseen surfaces, motion and material
-definitions remain outside the bake.
+The default single view collects visible native surfaces with pinhole
+rays. Ray traces additional directions at metal and glass hits and stores
+degree-three spherical harmonics in a native PLY. Diffuse surfaces use
+only the constant coefficient. Add `--splat-views 24` for a sweep around
+the current target. The valid range is 1–64. `--frames` sets the settling
+time at each stop. The command-line sweep holds the scene still after its
+first capture. Later views add uncovered surfaces. Unseen surfaces, motion
+and material definitions remain outside the bake.
 
 Outdoor sweeps also sample the sky in every direction. The optional line
 `comment ray_sky_v1 N` identifies the first N vertices as distant environment

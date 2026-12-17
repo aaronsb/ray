@@ -161,9 +161,12 @@ vec3 sphereColor(uint id,vec3 p,vec3 d) {
 
 // The analytic projector has no photon hash. Reuse binding 15 for
 // the same packed primary samples as the general camera export pass.
-layout(std430, binding=15) writeonly buffer RoomHits { uint header[5]; float hits[]; };
+#include "primary.glsl"
+layout(std430, binding=15) buffer RoomHits { uint header[5]; uint hits[]; };
+uint roomSurface;
 vec3 projectScene(vec3 d, out vec4 sampleHit) {
     sampleHit=vec4(0.);
+    roomSurface=0u;
     vec3 eye=pc.camPos;
     // Project analytic sphere silhouettes and recover their surface normals.
     float closest=1.e6;
@@ -180,7 +183,8 @@ vec3 projectScene(vec3 d, out vec4 sampleHit) {
     }
     if(obj!=0u) {
         sampleHit=vec4(closest,normalize(eye+d*closest-ball(obj).xyz));
-        return sphereColor(obj,eye+d*closest,d);
+        roomSurface=obj;
+        return pc.updateGI==11u ? vec3(0.) : sphereColor(obj,eye+d*closest,d);
     }
 
     // Inverse planar homographies for the room. Render interior surfaces
@@ -201,13 +205,39 @@ vec3 projectScene(vec3 d, out vec4 sampleHit) {
     }
     if(face>=5u) return vec3(0.);
     sampleHit=vec4(closest,normals[face]);
+    roomSurface=face;
     if(face==1u) {
         vec2 offset=eye.xz+(panel().y-eye.y)*d.xz/d.y-panel().xz;
-        if (all(lessThan(abs(offset),panelSize()))) return power();
+        if (all(lessThan(abs(offset),panelSize()))) { roomSurface=5u; return power(); }
     }
-    return readField(face,q,true);
+    return pc.updateGI==11u ? vec3(0.) : readField(face,q,true);
 }
+vec3 roomDisplay(vec3 rgb) {
+    float peak=max(rgb.r,max(rgb.g,rgb.b));
+    if(peak>.55 && !debugField() && !showFlux())
+        rgb*=(.55+.45*(peak-.55)/(peak-.1))/peak;
+    return pow(clamp(rgb,0.,1.),vec3(1./2.2));
+}
+
+void sampleRoom(uint i) {
+    if (i>=pc.sliceIndex) return;
+    uint k=12u*i, face=hits[k+3u];
+    vec3 p=uintBitsToFloat(uvec3(hits[k],hits[k+1u],hits[k+2u]));
+    vec3 d=uintBitsToFloat(uvec3(hits[k+8u],hits[k+9u],hits[k+10u]));
+    float reach=uintBitsToFloat(hits[k+11u]);
+    if (face>=6u && reach>0.) {
+        // The cutaway walls allow exterior views. Only the other sphere
+        // can obscure a point on the visible hemisphere.
+        vec4 other=ball(13u-face);
+        float t=clamp(dot(p-other.xyz,d),0.,reach);
+        if (length(p-d*t-other.xyz)<other.w) { hits[k+11u]=0u; return; }
+    }
+    vec3 rgb=face>=6u ? sphereColor(face,p,d) : face==5u ? power() : readField(face,p,false);
+    hits[k+11u]=packUnorm4x8(vec4(roomDisplay(rgb),1.));
+}
+
 void main() {
+    if (pc.updateGI==13u) { sampleRoom(gl_WorkGroupID.x*256u+gl_LocalInvocationIndex); return; }
     // This lab deliberately assumes the supplied Cornell chart order.
     if(pc.numCSGNodes!=8u || pc.numCSGPrimitives!=8u) return;
     if(pc.updateGI==6u) { cacheGlossyInputs(); return; }
@@ -226,7 +256,10 @@ void main() {
         projectScene(normalize(ray), sampleHit);
         sampleHit.x/=length(ray);
         uint start=4u*(px.y*pc.width+px.x);
-        for(uint i=0u;i<4u;++i) hits[start+i]=sampleHit[i];
+        hits[start]=floatBitsToUint(sampleHit.x);
+        hits[start+1u]=packPrimaryNormal(sampleHit.yzw);
+        hits[start+2u]=roomSurface;
+        hits[start+3u]=uint(csgNodes[roomSurface].materialId);
         return;
     }
     // Fixed spatial samples keep silhouettes stable without camera history.
@@ -236,8 +269,5 @@ void main() {
         vec2 uv=st+offset*cam.prevCamPos.w/float(pc.height);
         rgb+=.25*projectScene(normalize(f+uv.x*r-uv.y*up),sampleHit);
     }
-    float peak=max(rgb.r,max(rgb.g,rgb.b));
-    if(peak>.55 && !debugField() && !showFlux())
-        rgb*=(.55+.45*(peak-.55)/(peak-.1))/peak;
-    imageStore(outputImage,ivec2(px),vec4(pow(clamp(rgb,0.,1.),vec3(1./2.2)),1.));
+    imageStore(outputImage,ivec2(px),vec4(roomDisplay(rgb),1.));
 }

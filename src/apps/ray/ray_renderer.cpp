@@ -1,4 +1,5 @@
 #include "ray_renderer.h"
+#include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
 #include <QFile>
 #include <QFileInfo>
@@ -2347,6 +2348,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         if (optics) post(10); // publish after all readers finish
         if (depthPass) {
             pc.pixelStride = 1;
+            m_bakePC = pc;
+            m_bakePC.fieldFlags &= 4u | 16u | 512u | 8192u; // scene state, no display filters or debug overlays
             post(11);
         }
     }
@@ -2916,19 +2919,21 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
     // Create staging buffer
     const auto dumpPath = qEnvironmentVariable("RAY_FIELD_DUMP");
-    const VkDeviceSize imageBytes = VkDeviceSize(width) * height * 4;
+    const bool ply = filename.endsWith(".ply",Qt::CaseInsensitive);
+    const VkDeviceSize pixels = VkDeviceSize(width)*height;
+    const VkDeviceSize imageBytes = ply ? 0 : pixels*4;
+    const VkDeviceSize hitBytes = ply ? pixels*sizeof(SplatHit) : 0;
     const VkDeviceSize verifySize = m_verifySheets && (m_sheetBands || (!m_physics && m_reversePipeline)) ? 3*48 : 0;
     const VkDeviceSize hitsOffset = imageBytes + (dumpPath.isEmpty() ? 0 : m_field.bytes() + verifySize);
-    const bool ply = filename.endsWith(".ply",Qt::CaseInsensitive);
     if (ply && (!m_lensBuffer || !m_window->property("splatExport").toBool())) return false;
     const bool hasSky = m_lights.sun.intensity >= .001f || m_background.r || m_background.g || m_background.b;
     const uint32_t skyCount = ply && m_bakeViews > 1 && !m_bakeView && !m_splats && !m_field.room && hasSky
         ? std::min(131072u, width*height) : 0;
-    const VkDeviceSize skyOffset = hitsOffset + (ply ? 4*imageBytes : 0);
+    const VkDeviceSize skyOffset = hitsOffset + hitBytes;
     const VkDeviceSize bufferSize = skyOffset + 16*skyCount;
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingMemory;
-    createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    createBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  stagingBuffer, stagingMemory);
 
@@ -2967,27 +2972,22 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
 
-    // Transition storage image for transfer (it's in GENERAL layout)
-    transitionImageLayout(cmdBuf, m_storageImage,
-                          VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-    // Copy image to buffer
-    VkBufferImageCopy region{};
-    region.bufferOffset = 0;
-    region.bufferRowLength = 0;
-    region.bufferImageHeight = 0;
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.mipLevel = 0;
-    region.imageSubresource.baseArrayLayer = 0;
-    region.imageSubresource.layerCount = 1;
-    region.imageOffset = {0, 0, 0};
-    region.imageExtent = {width, height, 1};
-
-    m_devFuncs->vkCmdCopyImageToBuffer(cmdBuf, m_storageImage,
-                                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                        stagingBuffer, 1, &region);
+    if (!ply) {
+        transitionImageLayout(cmdBuf, m_storageImage,
+                              VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                              VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region{};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent = {width, height, 1};
+        m_devFuncs->vkCmdCopyImageToBuffer(cmdBuf, m_storageImage,
+                                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stagingBuffer, 1, &region);
+        transitionImageLayout(cmdBuf, m_storageImage,
+                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    }
 
     if (!dumpPath.isEmpty() || ply) {
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -3006,17 +3006,10 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     }
 
     if (ply) {
-        VkBufferCopy hits{20, hitsOffset, 4*imageBytes};
+        VkBufferCopy hits{20, hitsOffset, hitBytes};
         m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_lensBuffer, stagingBuffer, 1, &hits);
     }
-    // Transition back to general
-    transitionImageLayout(cmdBuf, m_storageImage,
-                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                          VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                          VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-
-    // Reuse the primary scratch plane after its readback. The image must
-    // already be back in GENERAL for the ray pipeline's descriptor set.
+    // Reuse the primary scratch plane after its readback.
     if (skyCount) {
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -3060,8 +3053,11 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkMapMemory(dev, stagingMemory, 0, bufferSize, 0, &data);
 
     // Create QImage - storage image is RGBA8
-    QImage image(width, height, QImage::Format_RGBA8888);
-    memcpy(image.bits(), data, imageBytes);
+    QImage image;
+    if (!ply) {
+        image = QImage(width, height, QImage::Format_RGBA8888);
+        memcpy(image.bits(), data, imageBytes);
+    }
     if (!dumpPath.isEmpty()) {
         if (m_field.optics) {
             auto stats = reinterpret_cast<const uint32_t*>(static_cast<const char*>(data) + imageBytes + LightField::opticalOffset);
@@ -3085,8 +3081,39 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
             qWarning("Failed to save light field dump");
     }
 
-    const bool exported = ply && exportSplats(filename, image,
-        reinterpret_cast<const float*>(static_cast<const char*>(data)+hitsOffset), skyCount);
+    // Visibility has been consumed before the first probe batch. Reuse
+    // that region of both buffers without touching the AA history plane.
+    auto trace = [&](uint32_t count) {
+        const VkDeviceSize bytes = VkDeviceSize(count) * sizeof(SplatProbe);
+        if (bytes > hitBytes || m_devFuncs->vkResetCommandPool(dev,cmdPool,0) != VK_SUCCESS ||
+            m_devFuncs->vkBeginCommandBuffer(cmdBuf,&beginInfo) != VK_SUCCESS) return false;
+        VkBufferCopy upload{hitsOffset,20,bytes};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf,stagingBuffer,m_lensBuffer,1,&upload);
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf,VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+        auto pc = m_bakePC;
+        pc.updateGI = 13;
+        pc.sliceIndex = count;
+        m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
+        m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
+            m_pipelineLayout,0,1,&m_descriptorSet,0,nullptr);
+        m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);
+        m_devFuncs->vkCmdDispatch(cmdBuf,(count+255)/256,1,1);
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+        VkBufferCopy readback{20,hitsOffset,bytes};
+        m_devFuncs->vkCmdCopyBuffer(cmdBuf,m_lensBuffer,stagingBuffer,1,&readback);
+        return m_devFuncs->vkEndCommandBuffer(cmdBuf) == VK_SUCCESS &&
+               m_devFuncs->vkQueueSubmit(queue,1,&submitInfo,VK_NULL_HANDLE) == VK_SUCCESS &&
+               m_devFuncs->vkQueueWaitIdle(queue) == VK_SUCCESS;
+    };
+    const bool exported = ply && exportSplats(filename, QSize(width,height),
+        static_cast<char*>(data)+hitsOffset, skyCount, trace);
     m_devFuncs->vkUnmapMemory(dev, stagingMemory);
 
     // Cleanup

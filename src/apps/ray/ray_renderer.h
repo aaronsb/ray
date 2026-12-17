@@ -10,6 +10,7 @@
 #include <QString>
 #include <vector>
 #include <memory>
+#include <functional>
 #include "../../parametric/bezier/patch_group.h"
 #include "../../parametric/mesh/tessellate.h"
 #include "../../parametric/mesh/mesh.h"
@@ -318,7 +319,9 @@ private:
     RayCamera m_bakeOrigin;
     bool m_readbackQueued = false;
     uint64_t m_exportSerial = 0;
-    bool exportSplats(const QString&, const QImage&, const float*, uint32_t skyCount);
+    RayPushConstants m_bakePC{};
+    bool exportSplats(const QString&, QSize, void* staging, uint32_t skyCount,
+                      const std::function<bool(uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);

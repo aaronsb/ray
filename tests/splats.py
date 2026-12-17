@@ -1,6 +1,8 @@
 """GPU regression test for native geometry -> Gaussian PLY -> mixed scene -> PLY."""
 from pathlib import Path
+import math
 import os
+import struct
 import subprocess
 import tempfile
 
@@ -18,11 +20,15 @@ def render(scene, output, views=1):
     assert run.returncode == 0 and output.exists() and "VUID-" not in run.stdout, run.stdout
 
 
+ROW = struct.Struct("<62f")
+
+
 def records(path):
     header, data = path.read_bytes().split(b"end_header\n", 1)
     count = int(header.split(b"element vertex ")[1].splitlines()[0])
     assert b"comment ray_camera_v1 " in header
-    assert count and len(data) == count * 68
+    assert header.count(b"property float f_rest_") == 45
+    assert count and len(data) == count * ROW.size
     return data
 
 
@@ -31,6 +37,20 @@ def test_round_trip(folder):
     render(scene, folder / "before.png")
     render(scene, folder / "basic.ply")
     source = records(folder / "basic.ply")
+    # Even one camera can observe the angular response of the chrome
+    # sphere. Purely diffuse checks must remain constant in every direction.
+    chrome = directional = floor = 0
+    for row in ROW.iter_unpack(source):
+        x, y, z = row[:3]
+        if abs(y+.01)<.0001:
+            floor += 1
+            assert not any(row[9:54])
+        if abs((x+4)**2+(y-1)**2+(z-2)**2-1) < .001:
+            chrome += 1
+            assert all(math.isfinite(k) for k in row)
+            if any(abs(k)>.01 for k in row[17:24]):
+                directional += 1
+    assert floor and chrome and directional > chrome*.6
     reload = folder / "reload.scene"
     reload.write_text('(splat-set "basic.ply")\n')
     render(reload, folder / "after.png")
@@ -52,7 +72,7 @@ def test_round_trip(folder):
         r, g, b = image.convert("RGB").split()
         red = ImageChops.subtract(r, ImageChops.lighter(g, b))
         assert red.getextrema()[1] > 40
-    print(f"Round trip preserved {len(source)//68} records and added {(len(combined)-len(source))//68}.")
+    print(f"Round trip preserved {len(source)//ROW.size} records and added {(len(combined)-len(source))//ROW.size}.")
 
 
 def test_camera_hint(folder):
@@ -77,8 +97,8 @@ def test_sweep(folder):
     header, data = ply.read_bytes().split(b"end_header\n", 1)
     count = int(header.split(b"element vertex ")[1].splitlines()[0])
     sky = int(header.split(b"comment ray_sky_v1 ")[1].splitlines()[0])
-    assert 0 < sky < count and len(data) == count * 104
-    assert header.count(b"property float f_rest_") == 9
+    assert 0 < sky < count and len(data) == count * ROW.size
+    assert header.count(b"property float f_rest_") == 45
     # All cameras look at the target. Even the opposite hemisphere must be present.
     up = '(camera (at 0 3 0) (target 0 4 -0.2))\n'
     view = folder / "compare.scene"

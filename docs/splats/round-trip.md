@@ -14,9 +14,13 @@ Give the reflections a moment to settle.
 
 Choose **Render → Save image…** for a PNG reference. Choose
 **Render → Export Gaussian PLY…** and save as `basic.ply` in a new folder.
-The export samples one full-resolution frame from the current camera. Pause
-motion first if the exact instant matters. Use a pinhole for the closest
-match between pixel color and surface depth.
+Ray finds visible surfaces from the current camera and traces additional
+directions at glass and metal hits. Pause motion first if the exact instant
+matters. The bake uses pinhole visibility, so use a pinhole for comparison.
+
+The walkthrough images below illustrate the earlier camera-color bake.
+See [the same scene with traced directional color](bake-notes.md) for a
+comparison with the current exporter.
 
 ## 2. Open just the splats
 
@@ -97,10 +101,10 @@ printf '%s\n' '(splat-set "sweep.ply")' > build/sweep.scene
 ./build/ray --view --scene build/sweep.scene
 ```
 
-Increase **frames per view** if lighting or reflections are still settling.
+Increase **frames per view** if indirect lighting is still settling.
 Increase **views** if turning the camera reveals holes. Each stop gives Ray
-a chance to refine the color of existing surface samples and collect newly
-visible surfaces. At 16 views and above the path makes three turns around
+a chance to collect newly visible surfaces. Each sample gets its directional
+fit when first discovered. At 16 views and above the path makes three turns around
 the target while elevation oscillates five times and distance seven times.
 Shorter sweeps make one turn. Check the starting distance in tight rooms.
 The camera can pass through walls.
@@ -111,7 +115,9 @@ The camera can pass through walls.
 
 Both views come from **one PLY**, with no live shapes. At 800 × 600 the
 24-view bake produced 1,612,979 surface Gaussians and 131,072 sky Gaussians
-(173 MiB total). The sky covers directions the camera never faced. Native
+in the [original downloadable example](https://github.com/aaronsb/ray/releases/tag/splat-basic-v1)
+(173 MiB). Repeating the sweep with degree-three color gave the same count
+in a 412.5 MiB PLY. The sky covers directions the camera never faced. Native
 sweeps sample the procedural sky or nonblack background once, except in
 the analytic room. An imported set keeps its own environment. Single-view
 exports keep the background empty.
@@ -121,7 +127,8 @@ broad changes with angle, but sharp reflections soften. The distant floor
 also loses detail at grazing angles. More time at each stop improves the
 source render. It cannot recover surfaces that no camera saw.
 
-A native single view uses 68 bytes per record and a native sweep uses 104.
+Both native export commands use 248 bytes per record, including 16
+harmonic coefficients per channel. Allow extra time for reflective scenes.
 Ray holds up to 4,194,304 surface collectors during a sweep, reducing sampling
 density as the budget fills. The file limit is 16,776,960 records, and the
 GPU can have a lower limit.
