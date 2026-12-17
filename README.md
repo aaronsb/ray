@@ -1,5 +1,7 @@
 # Ray’s Bouncy Castle
 
+**[Explore Ray in 3D and read the docs on GitHub Pages](https://aaronsb.github.io/ray/)** · Orbit a baked Gaussian scene in your browser.
+
 Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics.
 Edit a scene, move the camera, or grab a swinging diamond. Ray stores indirect
 light on surfaces and keeps fine caustics in a separate photon map.

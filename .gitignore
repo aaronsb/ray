@@ -7,3 +7,5 @@ compile_commands.json
 __pycache__/
 scenes/assets/*.ply
 *.rsc
+
+/tools/site/node_modules/

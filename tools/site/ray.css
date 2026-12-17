@@ -1,0 +1,37 @@
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #142831;
+  --md-primary-bg-color: #edf9ff;
+  --md-accent-fg-color: #92f8df;
+  --md-typeset-a-color: #6edbc5;
+  --md-default-bg-color: #10191f;
+  --md-code-bg-color: #19252d;
+}
+.md-typeset img { border-radius: .35rem }
+.md-content:has(#sweep) { max-width: 50rem; margin-inline: auto }
+.md-typeset h1:has(~ #sweep) { margin-bottom: .45em; font-weight: 650; color: #f0f6fa }
+#sweep { overflow: hidden; border-radius: .6rem; background: #192830; box-shadow: 0 0 0 1px #ffffff20 }
+#stage { position: relative; aspect-ratio: 16/9 }
+#stage img, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 0 }
+#stage img { object-position: center bottom }
+#stage canvas { cursor: grab }
+#stage canvas:active { cursor: grabbing }
+#sweep button { cursor: pointer; font: inherit; font-size: .72rem; font-weight: 600; padding: .35rem .65rem; border-radius: .4rem }
+#stage button, #stage output {
+  position: absolute; top: 12%; left: 50%; transform: translateX(-50%);
+  color: #fff; padding: .55rem .9rem; border-radius: 2rem;
+  background: #0b1c27ed; box-shadow: 0 4px 20px #182f4440; white-space: nowrap
+}
+#stage button:hover { background: #113d46 }
+#stage svg { display: inline-block; width: 1em; fill: #75eed6; vertical-align: -.12em; margin-right: .25rem }
+#stage small { margin-left: .42rem; font-size: .85em; font-weight: 400; color: #bee1ec }
+#stage output { font-size: .75rem; width: max-content; max-width: 95%; white-space: normal; text-align: center }
+#toolbar:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; padding: .35rem; gap: .18rem }
+#toolbar button:hover, #toolbar [aria-pressed=true] { background: #294a52; color: #96ffe2 }
+#fullscreen { margin-left: auto }
+#sweep:fullscreen { display: flex; flex-direction: column }
+#sweep:fullscreen #stage { flex: 1; min-height: 0; aspect-ratio: auto }
+.arithmatex { overflow-x: auto }
+@media (max-width: 600px) {
+  #stage { aspect-ratio: 4/3 }
+  #sweep button { font-size: .67rem; padding: .38rem .46rem }
+}

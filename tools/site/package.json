@@ -1,0 +1,13 @@
+{
+  "name": "ray-docs-viewer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@sparkjsdev/spark": "2.4.0",
+    "katex": "0.19.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,47 @@
+[project]
+site_name = "Ray’s Bouncy Castle"
+site_url = "https://aaronsb.github.io/ray/"
+site_description = "Explore Ray’s Gaussian splats, light transport, scene editor and physics."
+repo_url = "https://github.com/aaronsb/ray"
+repo_name = "aaronsb/ray"
+docs_dir = "build/pages/docs"
+site_dir = "build/site"
+extra_css = ["ray.css"]
+nav = [
+  {"Explore" = "index.md"},
+  {"Get started" = [
+    {"Build and run" = "start.md"},
+    {"Scene gallery" = "gallery.md"},
+    {"Workspace and controls" = "scene-controls.md"},
+    {"Feature matrix" = "feature-matrix.md"},
+  ]},
+  {"Gaussian splats" = [
+    {"Rendering pipeline" = "splats/pipeline.md"},
+    {"Bake and reload" = "splats/round-trip.md"},
+    {"The bicycle capture" = "splats/park.md"},
+  ]},
+  {"Rendering" = [
+    {"Rays and splats" = "rays-and-splats.md"},
+    {"Light field" = "light-field.md"},
+    {"Glass dragon" = "dragon.md"},
+    {"Architecture" = "architecture.md"},
+    {"Decision records" = "adr/README.md"},
+  ]},
+  {"Scenes" = [
+    {"Scene format" = "scene-format.md"},
+    {"Materials" = "materials.md"},
+    {"Physics" = "physics.md"},
+    {"Asset notes" = "assets.md"},
+  ]},
+]
+
+[project.theme]
+features = ["navigation.tabs", "navigation.top", "content.code.copy"]
+font = false
+logo = "ray.svg"
+favicon = "ray.svg"
+
+[project.theme.palette]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
