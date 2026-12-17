@@ -1,9 +1,10 @@
 ; A white slit beam refracts through a triangular glass prism.
-(var dispersion 0.05 0 0.06)
+(include "gems.inc")
 ; A 1.8 m gallery case, 3.06 m ceiling and 64.5 cm suspension.
 (let meters-per-unit 0.3)
 (let rate (/ 1 (sqrt $meters-per-unit)))
-(physics on (meters-per-unit $meters-per-unit) (gravity 0 -9.81 0) (dispersion $dispersion) (bands 13))
+(choice bands 13 8 3)
+(physics on (meters-per-unit $meters-per-unit) (gravity 0 -9.81 0) (bands $bands))
 (var focal-length 37 18 70)
 ; Focus between the lowest point and the far side of the arc.
 (var focus-distance 6.28 3 10)
@@ -38,14 +39,13 @@
 (shape (cylinder (at (+ $prism-x $beam-x) (- -1.28 (* 0.5 $filament-length)) (+ $prism-z 1.1))
                  (r $lamp-radius) (h $filament-length)) filament)
 (projector (source filament) (pitch $beam-pitch) (aperture 0.037 $beam-height) (pattern solid))
-(material crown (family amorphous) (type glass) (rgb 1 1 1) (ior 1.415))
+(material crown (family amorphous) (type glass) (rgb 1 1 1) (dispersion $dispersion) (ior 1.415))
 (body splitter (shape prism) (material crown))
 (emitter mount (bodies splitter) (at $prism-x -0.74 $prism-z) (yaw $prism-yaw) (fixed on))
 
 (material plaster (type diffuse) (rgb 0.59 0.55 0.52))
 (material velvet (type diffuse) (rgb 0.64 0.038 0.19))
 (material gold-link (family metals) (type metal) (rgb 1 0.72 0.32) (roughness 0.12))
-(include "gems.inc")
 
 (sun (intensity 0) (ambient 0.04))
 (background 0.055 0.047 0.056)
@@ -66,7 +66,7 @@
 
 (include "dragon.inc")
 (choice cut step-cut princess round-brilliant emerald dragon teapot)
-(material amber-glass (family amorphous) (type glass) (rgb 1 0.84 0.56) (ior 1.46))
+(material amber-glass (family amorphous) (type glass) (rgb 1 0.84 0.56) (dispersion $dispersion) (ior 1.46))
 (material silver (family metals) (type metal) (rgb 0.95 0.97 1) (roughness 0.025))
 (body jewel (shape $cut) (scale (if-eq $cut dragon 2 (if-eq $cut teapot 2 1)))
       (material (if-eq $cut dragon amber-glass (if-eq $cut teapot silver diamond))))

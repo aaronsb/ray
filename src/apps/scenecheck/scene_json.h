@@ -91,7 +91,7 @@ inline QByteArray physicsJson(const parametric::PhysicsScene& scene) {
                                      {"lightY", scene.lightY},
                                      {"lightZ", scene.lightZ},
                                      {"intensity", scene.intensity},
-                                     {"spread", scene.dispersion},
+                                     {"spread", scene.dispersion < 0 ? QJsonValue() : QJsonValue(scene.dispersion)},
                                      {"bands", scene.bands},
                                      {"caustics", scene.caustics},
                                      {"metalPercent", scene.metalPercent},

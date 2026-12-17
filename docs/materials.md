@@ -17,7 +17,7 @@ glass mesh can leave persistent flecks even on a perfectly smooth surface.
   (rgb 0.95 0.49 0.32) (roughness 0.08))
 (material brushed (base copper) (roughness 0.32))
 (material amber (family amorphous) (type glass)
-  (rgb 0.99 0.63 0.18) (ior 1.55))
+  (rgb 0.99 0.63 0.18) (ior 1.55) (dispersion 0.018))
 (sun (intensity 1))
 (shape (sphere (at -1 1 0) (r 1)) brushed)
 (shape (sphere (at 1 1 0) (r 1)) amber)
@@ -35,6 +35,7 @@ provides chalk, ink, chrome, brass, crystal, woods and other starting points.
 | `roughness` | 0.5, range 0–1 | Width of a metal’s specular lobe. Zero is polished. |
 | `metallic` | 0, range 0–1 | Bump strength on metal meshes in the current shader. Use `type metal` to select reflection. |
 | `ior` | 1, range 1–100 | Index of refraction. Supply a value above 1 for refractive glass. |
+| `dispersion` | 0.012, range 0–0.1 | Half the red-to-blue IOR range for glass. Zero keeps one index across all bands. |
 | `emissive` | 0, range 0–10⁹ | Radiance multiplier for `type emissive` |
 | `color2` or `rgb2` | Black, each channel 0–1 | Second pattern color |
 | `scale` | 1, range 10⁻⁶–10⁶ | Spatial frequency. Higher values produce smaller features. |
@@ -68,9 +69,20 @@ different approximations for each geometry path.
 
 Consequently, identical RGB values need not give matching apparent density
 on every shape. The general renderer has no rough-glass scattering control.
-Set `dispersion` in the physics scene or use `--dispersion` to change the
-spectral paths cast onto receivers. Pinhole physics scenes also use this
-value to [estimate color separation in glass](light-field.md#a-glint-and-a-colored-edge).
+
+**Dispersion.** Each glass material supplies its own index and spread.
+For the amber above, the red, green and blue indices are 1.532, 1.55
+and 1.568. The lower bound for a spectral sample is 1.001. A higher
+central index bends the ray more. A wider spread separates the colors.
+The [gem library](../scenes/lib/gems.inc) uses an exaggerated 0.05
+half-spread so you can see the effect in [Gem Spectrum](gallery.md#gem-spectrum).
+These are illustrative settings, without measured wavelength curves.
+
+The photon pass uses the material at each crossing. The pinhole camera can
+[estimate color separation in glass](light-field.md#a-glint-and-a-colored-edge)
+even when caustics and physics are off. For comparisons, `--dispersion`
+overrides every glass material. The older `(physics (dispersion ...))`
+also overrides material values when no command-line override is present.
 
 **Emission.** A visible emitter returns its color times `emissive`.
 For example, `(material panel (type emissive) (rgb 1 0.95 0.85) (emissive 15))`
@@ -139,6 +151,6 @@ independently of family. A body can draw a finish from a family with
 first. See [gems.inc](../scenes/lib/gems.inc) and the
 [physics guide](physics.md#recipes-palettes-and-events).
 
-The CPU and GPU share a 64-byte material layout. Keep
+The CPU and GPU share a 80-byte material layout. Keep
 [material.h](../src/parametric/materials/material.h) and
 [surface_material.glsl](../shaders/includes/surface_material.glsl) in sync.

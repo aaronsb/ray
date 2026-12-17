@@ -2,7 +2,9 @@
 
 Ray is an interactive Vulkan renderer with a Qt 6 scene editor and Bullet physics.
 Edit a scene, move the camera, or grab a swinging diamond. Ray stores indirect
-light on surfaces and keeps fine caustics in a separate photon map. The
+light on surfaces and keeps fine caustics in a separate photon map.
+Ray can [trace back to the lamp](docs/light-field.md#can-the-wall-see-the-lamp) through faceted or smooth glass.
+Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-can-also-lose-detail) whose corners missed the floor. The
 [light field guide](docs/light-field.md) shows what converges as you watch.
 
 [![A diamond swaying gently above ruby, emerald and sapphire](docs/media/pendant.gif)](docs/media/pendant-field.png)
@@ -50,6 +52,10 @@ blocks in shadow. [Compare the renders](docs/gallery.md#where-the-color-comes-fr
 | [Projection room](scenes/showcase/radiance-field.scene) | [Gem drop](scenes/physics/gem-drop.scene) |
 | [![A glass sphere and a rough reflector in a cutaway room](docs/media/light-field.png)](docs/media/light-field.png) | [![Faceted gems tumbling into a two-color case](docs/media/gem-drop.png)](docs/media/gem-drop.png) |
 | Press **R** to change the metal finish, **M** to move the glass and **V** to isolate caustics. | Press **Space** to pour ten more stones. Change the lamp radius to soften the projected colors. |
+
+Open [Gem Spectrum](scenes/optics/gem-spectrum.scene) for a fixed view of
+three cuts. Use **Ctrl+D → Camera orbit → Start orbit** to circle them at
+a fixed distance. [Compare the wall before and after reverse checks](docs/gallery.md#where-did-the-dots-go).
 
 Other starting points include the [pendant tour](scenes/physics/pendant-tour.scene),
 [animated focus pull](scenes/materials/tracks.scene), [glass dragon](scenes/showcase/dragon.scene)

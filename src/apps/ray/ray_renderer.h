@@ -2,6 +2,8 @@
 
 #include "physics.h"
 #include <QJsonArray>
+#include <QtMath>
+#include <array>
 #include <QVector3D>
 #include <QVulkanWindow>
 #include <QElapsedTimer>
@@ -82,6 +84,11 @@ struct RayCamera {
     float targetX = 0.0f;
     float targetY = 1.0f;
     float targetZ = 0.0f;
+
+    // Only azimuth changes. Even steep authored views keep their exact elevation.
+    void orbit(float degrees) {
+        azimuth = std::remainder(azimuth + qDegreesToRadians(degrees), qDegreesToRadians(360.f));
+    }
 
     void rotate(float dAzimuth, float dElevation) {
         azimuth += dAzimuth;
@@ -177,22 +184,19 @@ public:
         m_frameIndex = 0;
         m_window->requestUpdate();
     }
-    void setDispersion(float value) {
-        m_sheetsValid = false;
-        m_dispersion = value;
-        m_causticsNeedUpdate = true;
-        m_frameIndex = 0;
-        m_window->requestUpdate();
-    }
-    float dispersion() const { return m_dispersion; }
+    void setInitialDispersion(float value) { m_dispersionOverride = value; }
+    bool hasDispersiveGlass() const;
 
 
     // In-engine object editing (mesh instances)
     bool moveMesh(int index, float x, float y, float z);
     void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
-    void setAutoOrbit(bool on) { m_autoOrbit = on; m_window->requestUpdate(); }
-    bool autoOrbit() const { return m_autoOrbit; }
+    void setOrbitSpeed(float degreesPerSecond) {
+        m_orbitSpeed = degreesPerSecond;
+        m_window->requestUpdate();
+    }
+    bool autoOrbit() const { return m_orbitSpeed != 0; }
     void setFixedCausticGrid(uint32_t grid, bool fromCli = true) {  // 0 = default
         if (fromCli) m_causticGridFromCli = (grid != 0);
         m_causticPhotonGrid = grid ? std::min(grid, CAUSTIC_MAX_GRID) : 384;
@@ -320,7 +324,7 @@ private:
     // Bounded projectors can retain one sheet per source and band.
     std::vector<MeshInstanceRecord> m_sheetInstances;
     VkDeviceSize m_sheetBytes = 0;
-    bool m_sheetsValid = false;
+    uint32_t m_sheetBands = 0; // Zero if no retained spectral layers are valid.
     bool m_verifySheets = false;
     uint64_t changedFootprint() const;
     std::unique_ptr<PhysicsWorld> m_physics;
@@ -330,7 +334,8 @@ private:
     VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
     bool m_autoSpin = false;       // Spin the first instance every frame
-    bool m_autoOrbit = false;      // Orbit the camera every frame
+    float m_orbitSpeed = 0;
+    std::array<float, 5> m_reportedOrbit{};
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later
@@ -373,6 +378,9 @@ private:
     // Current: Traces through refractive CSG primitives (materials with real IOR > 1.0)
     // Skipped for: metals (complex IOR, reflect only), diffuse (no refraction)
     VkPipeline m_causticsPipeline = VK_NULL_HANDLE;
+    VkPipeline m_reversePipeline = VK_NULL_HANDLE;
+    VkBuffer m_guideBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_guideMemory = VK_NULL_HANDLE;
     VkPipelineLayout m_causticsPipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_causticsDescriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_causticsDescriptorPool = VK_NULL_HANDLE;
@@ -384,8 +392,11 @@ private:
     VkDeviceMemory m_causticHashBufferMemory = VK_NULL_HANDLE;
     static constexpr uint32_t CAUSTIC_HASH_CELLS = 4194304;  // 4M cells for 3D spatial hash
     static constexpr uint32_t CAUSTIC_HASH_SIZE = CAUSTIC_HASH_CELLS * 4;  // [signature, R, G, B] per cell
-    float m_dispersion = 0;
+    float m_dispersionOverride = -1;
     bool m_causticsNeedUpdate = true;    // Clear the hash and restart accumulation next frame
+    bool m_lightGridNeeded = false;      // Analytic refractors or a shared projector
+    bool m_solarMesh = false;           // Refractive mesh instances illuminated by the sun
+    bool m_interleaveSun = false;        // Mesh solar passes rotate RGB after two full passes
     bool m_causticsActive = false;       // Scene has refractive materials to trace
     uint32_t m_causticPasses = 0;        // Sheet passes since the last clear (seeds the jitter)
     parametric::RenderSettings m_render;  // Scene render directives
@@ -495,6 +506,7 @@ public:
 
 signals:
     void firstFrame();
+    void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void closeRequested();
 
@@ -519,7 +531,7 @@ private:
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;
     bool m_orbitOnStart = false;
-    float m_initialDispersion = 0;
+    float m_initialDispersion = -1;
     uint32_t m_causticGrid = 0;  // 0 = default
 
     // Screenshot on start

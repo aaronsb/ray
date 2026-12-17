@@ -101,6 +101,48 @@ def test_fringe(directory):
         assert white > .004 * area, "missing white panel reflection"
 
 
+def test_material_dispersion(directory):
+    # Both spheres share the same scene, illumination and index. Only the
+    # sphere on the right should change when the global override is removed.
+    scene = """
+    (physics off)
+    (camera (at 0 0 5) (target 0 0 0))
+    (render (caustics off) (aperture 0) (focal-length 30))
+    (sun (intensity 0) (ambient 1))
+    (material tiles (type checker) (rgb 1 1 1) (color2 0 0 0) (scale 5))
+    (material clear (type glass) (rgb 1 1 1) (ior 1.5) (dispersion 0))
+    (material split (base clear) (dispersion 0.05))
+    (shape (sphere (at -1 0 0) (r 0.95)) clear)
+    (shape (sphere (at 1 0 0) (r 0.95)) split)
+    (shape (box (at 0 0 -2.1) (half 8 8 0.1)) tiles)
+    """
+    neutral = capture(directory, scene, 24, dispersion=0)
+    authored = capture(directory, scene, 24)
+    delta = ImageChops.difference(neutral, authored)
+    left = ImageStat.Stat(region(delta, (70, 150, 395, 450))).mean
+    right = ImageStat.Stat(region(delta, (405, 150, 730, 450))).mean
+    print("clear and dispersive sphere changes", left, right)
+    # Small neutral differences come from scheduling the diffuse field.
+    assert max(left) - min(left) < .1 and min(right[0], right[2]) > right[1] + .5
+
+
+def test_projected_spectrum(directory):
+    scene = Path("scenes/optics/gem-spectrum.scene").read_text()
+    scene = scene.replace('"../lib/', '"' + str(Path("scenes/lib").resolve()) + '/')
+
+    def wall(source, spread=None):
+        # Above the stones, outside the camera-side glass filter.
+        return region(capture(directory, source, 48, dispersion=spread), (235, 70, 565, 280))
+
+    clear = wall(scene, 0)
+    full = wall(scene)
+    eight = wall(scene.replace("(choice bands 13 8 3)", "(choice bands 8 13 3)"))
+    split = ImageStat.Stat(ImageChops.difference(full, clear)).mean
+    change = ImageStat.Stat(ImageChops.difference(full, eight)).mean
+    print("wall change from zero to 13 bands and from 8 to 13", split, change)
+    assert min(split) > 2 and .05 < sum(change) < .6 * sum(split)
+
+
 def test_bounce(directory):
     scene = Path("scenes/showcase/radiosity.scene").read_text()
     scene = scene.replace('"../lib/', '"' + str(Path("scenes/lib").resolve()) + '/')
@@ -126,3 +168,5 @@ if __name__ == "__main__":
         test_reflection(Path(temp))
         test_bounce(Path(temp))
         test_fringe(Path(temp))
+        test_material_dispersion(Path(temp))
+        test_projected_spectrum(Path(temp))

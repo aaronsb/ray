@@ -43,21 +43,24 @@ vec3 readField(uint f,vec3 p,bool primary) {
     direct/=weight;
     uv=st*float(F)-.5;
     cell=ivec2(round(uv));
-    vec3 flux=vec3(0.);
+    vec2 flux=vec2(0.);
+    vec3 through=vec3(0.);
     weight=0.;
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
         ivec2 c=cell+ivec2(x,y);
         vec2 d=vec2(c)-uv;
         float w=exp(-1.2*dot(d,d));
         uint idx=address(f,c,F);
-        flux+=w*vec3(gi.flux[idx],gi.flux[idx+layer],gi.flux[idx+2u*layer]);
+        flux+=w*vec2(gi.flux[idx],gi.flux[idx+layer]);
+        through+=w*vec3(gi.flux[idx+2u*layer],gi.flux[idx+3u*layer],gi.flux[idx+4u*layer]);
         weight+=w;
     }
     float ma=min(float(pc.fieldFrame+1u),1024.);
     float mb=min(float(pc.causticPasses+1u),1024.);
-    flux/=weight*65536.*vec3(ma,mb,mb);
+    flux/=weight*65536.*vec2(ma,mb);
+    through/=weight*65536.*mb;
     vec3 glass=albedo(7u);
-    vec3 focused=power()*(flux.x*albedo(6u)+glass*(flux.y+glass*flux.z));
+    vec3 focused=power()*(flux.x*albedo(6u)+flux.y+glass*glass*through);
     if(showFlux()) return vec3(1.)-exp(-focused*14.);
     return albedo(f)*(power()*direct+bounce+focused);
 }
@@ -143,12 +146,17 @@ vec3 sphereColor(uint id,vec3 p,vec3 d) {
     }
     vec3 refl=environment(p,reflect(d,n));
     if(id==6u) return tint*refl;
-    float ior=materials[csgNodes[id].materialId].ior;
-    vec3 inside=refract(d,n,1./ior);
-    vec3 end=p-2.*dot(p-b.xyz,inside)*inside;
-    vec3 transmitted=refract(inside,normalize(b.xyz-end),ior);
-    float f=fresnel(clamp(-dot(n,d),0.,1.),ior);
-    return mix(tint*tint*environment(end,transmitted),tint*refl,f);
+    Material glass=materials[csgNodes[id].materialId];
+    float f=fresnel(clamp(-dot(n,d),0.,1.),glass.ior);
+    vec3 transmitted;
+    for (int c=0; c<3; ++c) {
+        vec3 end;
+        vec3 outgoing=throughSphere(p,n,d,b.xyz,spectralIOR(glass,float(c)-1.),end);
+        vec3 radiance=environment(end,outgoing);
+        if (glass.dispersion == 0.) return mix(tint*tint*radiance,refl,f);
+        transmitted[c]=radiance[c];
+    }
+    return mix(tint*tint*transmitted,refl,f);
 }
 
 vec3 projectScene(vec3 d) {

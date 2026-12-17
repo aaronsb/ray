@@ -23,9 +23,9 @@ Run these commands from the repository root.
 | `--no-exit` | Keep the viewer open after the capture. |
 | `--seconds s` | Limit idle refinement after a change to 0–86,400 seconds. Zero lets it finish. Captures and active playback can keep rendering. |
 | `--spin` | Rotate the first mesh continuously. Physics scenes disable auto-spin. |
-| `--orbit` | Orbit the camera continuously. |
+| `--orbit` | Start a horizontal orbit at 20°/s around the current target. |
 | `--caustic-grid n` | Override the scene grid. Use 1–512. The default is 384. |
-| `--dispersion n` | Override the IOR offset for caustics and pinhole mesh fringing in the range 0–0.1. If omitted, physics scenes use their authored value. Other scenes default to zero. |
+| `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -137,6 +137,13 @@ restarting the swing.
 emit or repeat a batch, spawn a body, pause, clear, restart or reset.
 See [physics and moving scenes](physics.md) for the differences.
 
+Under **Camera orbit · live**, set the target coordinates and **Distance**
+in scene units. Choose **Start orbit** to circle that point in a horizontal
+plane. The camera holds its elevation and distance to the target. A negative
+speed reverses direction and zero stops motion. You can pan or zoom to
+adjust the path during playback. An active orbit takes precedence over an
+animated camera while other tracks keep playing.
+
 In **Developer controls → Camera focus**, the sliders update the running
 scene. **Stop down** reduces the aperture diameter by √2 for one stop
 of extra depth of field. **Open up** reverses that step. From pinhole it
@@ -186,6 +193,8 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["select",0]` | Select a physics body by index. Use -1 to deselect |
 | `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
 | `["target",0,1,0]` | Change the Vulkan camera target |
+| `["distance",6]` | Set the distance from the eye to the target in scene units |
+| `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |
 

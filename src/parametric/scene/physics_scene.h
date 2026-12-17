@@ -77,7 +77,7 @@ struct PhysicsScene {
     double sourceRadius = 0, sourceLength = 0; // Zero length denotes a sphere.
     double pitch = 0, apertureX = .49, apertureY = .395;
     double lightY = 1.98, lightZ = .38, intensity = 12;
-    double lightX = -.65, dispersion = .008;
+    double lightX = -.65, dispersion = -1; // Negative leaves each glass material in control.
     std::string pattern = "solid", view = "wide";
     int bands = 3;
     double metalPercent = 75;
@@ -271,8 +271,8 @@ struct PhysicsScene {
                 caustics = choice(p, {"on", "off"}) == "on";
             else if (type == "physics" && key == "bands") {
                 const auto n = scalar(3, 13);
-                if (n != 3 && n != 13)
-                    throw std::runtime_error("bands must be 3 or 13");
+                if (n != int(n))
+                    throw std::runtime_error("bands must be an integer from 3 to 13");
                 bands = int(n);
             } else if (type == "pendulum" && key == "anchor")
                 swing.anchor = vector3(p, coordinateLimit);

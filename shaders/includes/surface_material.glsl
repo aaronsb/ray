@@ -1,4 +1,4 @@
-// std430, 64 bytes. Keep in sync with parametric::Material.
+// std430, 80 bytes. Keep in sync with parametric::Material.
 struct Material {
     float r, g, b;
     uint type;
@@ -6,4 +6,9 @@ struct Material {
     float r2, g2, b2, frequency;
     uint seed;
     float offsetX, offsetY, offsetZ;
+    float dispersion, pad0, pad1, pad2;
 };
+
+float spectralIOR(Material mat, float band) {
+    return max(1.001, mat.ior + mat.dispersion * band);
+}

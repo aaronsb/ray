@@ -37,7 +37,7 @@ enum class MaterialType : uint32_t {
 
 inline constexpr std::array materialTypeNames{"diffuse","metal","glass","emissive","checker","noise","marble","stripes","granite"};
 
-// GPU Material - 64 bytes
+// GPU Material. Keep the std430 array stride in surface_material.glsl in sync.
 struct alignas(16) Material {
     float r, g, b;          // albedo
     uint32_t type;          // MaterialType
@@ -48,8 +48,10 @@ struct alignas(16) Material {
     float r2=0, g2=0, b2=0, frequency=1;
     uint32_t seed=0;
     float offsetX=0, offsetY=0, offsetZ=0;
+    float dispersion = .012f; // Half the red-to-blue IOR range, used by glass
+    float padding[3]{};
 };
-static_assert(sizeof(Material)==64);
+static_assert(sizeof(Material)==80);
 
 // Material library builder
 class MaterialLibrary {
@@ -87,6 +89,11 @@ public:
 
     // Data accessor for GPU upload
     const std::vector<Material>& materials() const { return m_materials; }
+    void overrideDispersion(float offset) {
+        if (offset < 0) return;
+        for (auto& m : m_materials)
+            if (m.type == uint32_t(MaterialType::Glass)) m.dispersion = offset;
+    }
     uint32_t count() const { return static_cast<uint32_t>(m_materials.size()); }
 
     void clear();

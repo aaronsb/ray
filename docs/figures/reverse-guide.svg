@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 382" width="1000" height="382" role="img" aria-labelledby="title desc">
+  <title id="title">From a known landing to a nearby receiver</title>
+  <desc id="desc">A gold forward ray goes from a lamp through two faces of glass to a wall. A green reverse ray starts nearby and reaches the lamp through the same faces. A magnified quadrilateral in direction space shows four tests. Three reach the lamp and one misses.</desc>
+  <defs>
+    <style>
+      text {font-family:"IBM Plex Sans","DejaVu Sans",sans-serif;font-size:23px;fill:#152e40}
+      .head {font-weight:600;font-size:19px;letter-spacing:2px}
+      .label {font-weight:600}
+      .small {font-size:21px;fill:#415766}
+      .line {stroke-width:4;fill:none;stroke-linejoin:round;stroke-linecap:round}
+      .teal {fill:#006c64}
+      .gold {fill:#905410}
+    </style>
+    <marker id="forward" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><path d="M0 0 4 2 0 4Z" fill="#b06611"/></marker>
+    <marker id="back" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><path d="M0 0 4 2 0 4Z" fill="#00786e"/></marker>
+  </defs>
+  <rect width="1000" height="382" rx="18" fill="#f3f7f8"/>
+  <path d="M598 20V362" stroke="#c3d3d8" stroke-width="2"/>
+  <text class="head" x="25" y="38">THROUGH THE GLASS</text>
+  <text class="head" x="626" y="38">DIRECTIONS FROM B</text>
+  <rect x="26" y="286" width="544" height="20" fill="#bacbd4"/>
+  <path d="M26 286H570" stroke="#415766" stroke-width="3"/>
+  <text x="42" y="332" class="small">Wall surface</text>
+  <circle cx="80" cy="108" r="31" fill="#ffe0a1" stroke="#b06611" stroke-width="3"/>
+  <text x="48" y="170" class="label">Lamp</text>
+  <path d="M215 136 250 82H343L385 136 289 243Z" fill="#d8eaf4" stroke="#457494" stroke-width="3"/>
+  <path d="M215 136H385M250 82 270 136 289 243 331 136 343 82M270 136 296 82 331 136" fill="none" stroke="#a1c5da" stroke-width="2"/>
+  <path d="M103 92 165 109 227 126 358 166 416 226 474 286" class="line" stroke="#b06611" marker-mid="url(#forward)"/>
+  <path d="M534 286 452 219 370 153 239 99 169 110 99 121" class="line" stroke="#00786e" marker-mid="url(#back)"/>
+  <circle cx="474" cy="286" r="8" fill="#b06611"/>
+  <circle cx="534" cy="286" r="8" fill="#00786e"/>
+  <text x="465" y="332" class="label gold">A</text>
+  <text x="526" y="332" class="label teal">B</text>
+  <text class="gold" x="399" y="101">Forward</text>
+  <text class="teal" x="399" y="135">Reverse</text>
+  <path d="M666 127 886 70 936 208 716 265Z" fill="#d5eee9" stroke="#00786e" stroke-width="3"/>
+  <path d="M776 98.5 826 236.5M691 196 911 139" fill="none" stroke="#588a88" stroke-width="2" stroke-dasharray="7 6"/>
+  <g fill="#00786e" stroke="white" stroke-width="3">
+    <circle cx="733.5" cy="147.25" r="11"/>
+    <circle cx="843.5" cy="118.75" r="11"/>
+    <circle cx="758.5" cy="216.25" r="11"/>
+  </g>
+  <path d="M859 178 878 197M859 197 878 178" stroke="#b43d26" class="line"/>
+  <text x="800" y="307" text-anchor="middle" class="label teal">3 hit the lamp, 1 misses</text>
+  <text x="800" y="341" text-anchor="middle" class="small">One test per quadrant</text>
+</svg>

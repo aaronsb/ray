@@ -138,9 +138,8 @@ bool resolveLens(ivec2 p, out vec3 color) {
 }
 
 // With a pinhole the pupil buffer is idle. Use it to reconstruct dispersion
-// on glass meshes, keeping the untinted first reflection out of the gather.
-// Bits 16..31 of the display flags hold the selectable IOR offset in units of 0.0001.
-float fringeSpread() { return float(pc.fieldFlags >> 16u)*.0001; }
+// on glass, keeping the untinted first reflection out of the gather.
+bool fringing() { return (pc.fieldFlags & 256u) != 0u; }
 uint glassOwner;
 vec3 transmitted, angularShift;
 
@@ -151,8 +150,8 @@ void storeGlass(ivec2 p, vec3 radiance, vec3 right, vec3 up) {
     shift *= .22 * float(pc.height) / cam.prevCamPos.w;
     shift /= max(1.,length(shift)/3.);
     vec3 front = max(vec3(0.),radiance-transmitted);
-    uint tag = glassOwner | packSnorm4x8(vec4(0.,shift/3.,0.));
-    // Two signed bytes for the shift, one byte for the instance (max 48).
+    uint tag = glassOwner | packSnorm4x8(vec4(0.,0.,shift/3.));
+    // Two signed bytes for the shift, a 16-bit owner separates CSG and mesh surfaces.
     lens[lensIndex(p)] = LensPixel(packHalf2x16(transmitted.rg),
         packHalf2x16(vec2(transmitted.b,front.r)),tag,packHalf2x16(front.gb));
 }
@@ -161,7 +160,7 @@ vec3 resolveGlass(ivec2 p, uint tag) {
     uint id = lensIndex(p);
     vec3 center = lensRGB(id);
     vec3 front = vec3(unpackHalf2x16(lens[id].blueRadius).y,unpackHalf2x16(lens[id].work));
-    vec2 shift = 3.*unpackSnorm4x8(tag).yz;
+    vec2 shift = 3.*unpackSnorm4x8(tag).zw;
     float span = length(shift);
     if (span < .15) return center+front;
     vec2 sum = vec2(0.), weight = vec2(0.);
@@ -172,7 +171,7 @@ vec3 resolveGlass(ivec2 p, uint tag) {
         ivec2 q = p+d;
         if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(pc.width,pc.height)))) continue;
         uint k = lensIndex(q);
-        if ((lens[k].surface & 255u) != (tag & 255u)) continue;
+        if ((lens[k].surface & 65535u) != (tag & 65535u)) continue;
         vec2 dr = vec2(d)-shift, db = vec2(d)+shift;
         vec2 w = exp(-1.4*vec2(dot(dr,dr),dot(db,db)));
         sum += w*lensRGB(k).rb;

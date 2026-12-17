@@ -57,7 +57,7 @@ bool hitAABB(vec3 bmin, vec3 bmax, vec3 ro, vec3 rd, float tMin, float tMax) {
 
 // The direction retains its scale, so t is the same in world and local space.
 bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
-                  out float hitT, out vec3 hitN) {
+                  out float hitT, out vec3 hitN, out uint face) {
     MeshBounds bounds = meshBounds[meshId];
     if (bounds.triangleCount == 0u) return false;
     rayQueryEXT query;
@@ -72,18 +72,26 @@ bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
 
     hitT = rayQueryGetIntersectionTEXT(query, true);
     vec2 uv = rayQueryGetIntersectionBarycentricsEXT(query, true);
-    MeshTriangle tri = meshTris[bounds.firstTriangle + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)];
+    face = bounds.firstTriangle + rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+    MeshTriangle tri = meshTris[face];
     MeshVertex a = meshVerts[tri.v0], b = meshVerts[tri.v1], c = meshVerts[tri.v2];
-    hitN = normalize(vec3(a.posNx.w, a.nyzUV.xy) * (1. - uv.x - uv.y)
-                   + vec3(b.posNx.w, b.nyzUV.xy) * uv.x
-                   + vec3(c.posNx.w, c.nyzUV.xy) * uv.y);
+    vec3 na = vec3(a.posNx.w, a.nyzUV.xy);
+    vec3 nb = vec3(b.posNx.w, b.nyzUV.xy);
+    vec3 nc = vec3(c.posNx.w, c.nyzUV.xy);
+    hitN = normalize(na * (1. - uv.x - uv.y) + nb * uv.x + nc * uv.y);
     return true;
+}
+
+bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
+                  out float hitT, out vec3 hitN) {
+    uint unused;
+    return hitLocalMesh(meshId,ro,rd,tMin,tMax,hitT,hitN,unused);
 }
 
 // Closest triangle hit over every mesh instance, in world space.
 // numMeshes == 0 means no mesh is loaded.
 bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
-                  out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance) {
+                  out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance, out uint hitFace) {
     if (numMeshes == 0u) return false;
 
     bool hit = false;
@@ -104,7 +112,9 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
         // camera and projector rays miss the small objects in a display case.
         MeshBounds bounds = meshBounds[inst.meshId];
         if (!hitAABB(bounds.low, bounds.high, lo, ld, tMin, closestT)) continue;
-        if (hitLocalMesh(inst.meshId, lo, ld, tMin, closestT, t, n)) {
+        uint face;
+        if (hitLocalMesh(inst.meshId, lo, ld, tMin, closestT, t, n, face)) {
+            hitFace = face;
             hit = true;
             closestT = t;
             hitT = t;
@@ -116,6 +126,12 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
     }
 
     return hit;
+}
+
+bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
+                  out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance) {
+    uint unused;
+    return hitMeshesRay(ro,rd,tMin,tMax,numMeshes,hitT,hitN,hitMatId,hitInstance,unused);
 }
 
 bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,

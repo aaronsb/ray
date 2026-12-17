@@ -1,9 +1,9 @@
 # What converges in Ray?
 
 For a visual introduction, start with [Rays and splats](rays-and-splats.md)
-or [download the five-page PDF](rays-and-splats.pdf).
+or [download the six-page PDF](rays-and-splats.pdf).
 
-![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-field.png)
+![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-guided.png)
 
 Watch the plaster behind the [swinging pendant](../scenes/physics/pendant.scene).
 It changes slowly as light bounces off the walls. A spark crossing that same
@@ -16,7 +16,7 @@ What another frame improves depends on which kind of light you see.
 | --- | --- | --- |
 | Diffuse bounce | Incident RGB, variance, count and a surface location | Coverage and statistical error wherever the queue sends work |
 | Rough metal | Directional reflection estimates on visible surface patches | Up to 128 reflected rays per collector |
-| Concentrated reflected or refracted light | Flux on receivers, plus reusable projector paths when they fit | Sun and room sampling, or the response to moving optics |
+| Concentrated reflected or refracted light | Receiver flux, retained projector paths and reverse guides when they fit | Sun and room sampling, or the response to moving optics |
 | View through glass or a mirror | Geometry, materials and the lighting found at the next surface | A new view gets new paths. A stationary pinhole repeats the same direction |
 
 Here **light field** means the collection of lighting measurements that
@@ -289,7 +289,7 @@ The Gaussian approximates a circular aperture. Thin geometry missed by
 every central ray can lose coverage, and a few physical samples can leave
 grain around silhouettes. An edge radius above 32 pixels sends all
 lens-eligible pixels through physical sampling. A pinhole skips defocus
-and pupil tracing. With dispersive glass in a physics scene, Ray can
+and pupil tracing. With dispersive glass, Ray can
 reuse the same buffer for a [color gather](#a-glint-and-a-colored-edge).
 
 ## Dense mesh display
@@ -322,11 +322,35 @@ one direction across the sheet so adjacent rays describe a footprint.
 The display divides accumulated flux by the number of passes.
 
 [Photon transport](../shaders/caustics.comp) spreads a coherent footprint
-over the receiver. At a discontinuity the valid corners deposit separately.
+over the receiver. At a discontinuity in the analytic grid, valid corners deposit separately.
 A four-million-entry spatial hash stores fixed-point RGB flux. A second
 bucket helps with collisions. Subdivision, precision and peak concentration
 are bounded. A tiny receiver cell cannot recover a light path that was
 never sampled.
+
+### When every corner misses
+
+In the [sunlit dragon](dragon.md#why-the-floor-can-also-lose-detail), the
+mesh itself supplies the launch triangles. Ray interpolates a triangle
+only when its three paths agree and stay close. Otherwise the pass samples
+a fresh point inside it. Even a triangle with three failed corners can
+contribute. The sample carries the triangle’s projected flux and replaces
+the corner deposits. A shadowed sample contributes zero.
+
+For a nearby floor or box point, the solver holds the outgoing direction
+toward the sun fixed and predicts the turn needed to reach a second point
+on the triangle. It checks that ray against the actual mesh and solar disk.
+A successful pair splits the flux equally. For meshes with at least 65,536
+triangles, the solver checks one quarter of the 64-face blocks in each pass
+and rotates through all four groups. All torn triangles still get a forward
+sample. The receiver hash accumulates
+across passes. Sunlight changes direction each pass, so these checks have
+no persistent projector guide.
+
+With mesh casters and dispersion, two full RGB passes establish the image.
+Thereafter each pass updates one channel in turn. The gather divides each
+channel by its own count. At 128 passes each channel has 44 measurements
+per scheduled sample. A mesh-only scene skips the analytic launch grid.
 
 ### A moving projector scene
 
@@ -338,19 +362,22 @@ Three origins sample its side and one samples an end. Projected area
 determines their weights. The slit sends a fan through the prism. Incidence
 varies along the fan, so a single wavelength can already draw a curve.
 
-The pendant uses 13 spectral bands and four source origins. Its 52 sheets
+The pendant defaults to 13 spectral bands and four source origins. Its 52 sheets
 of 97 × 385 vertices occupy about 89 MiB. The receiving cells are 0.016
 units across, fifteen times finer per axis than the diffuse cells.
-Ray batches all 52 layers into one trace dispatch and one deposit dispatch
-per update. Both pendant scenes start with a pinhole. Opening the aperture
-enables four pupil samples by default.
+Ray batches all 52 layers together. Between tracing and deposition it
+queues and checks [sparse receiver paths](#can-the-wall-see-the-lamp).
+Both pendant scenes start with a pinhole. Opening the aperture
+enables four pupil samples by default. To compare spectral sampling, set
+**bands** to 8 for 32 sheets or 3 for 12. Each band uses its own index
+at every glass interface. Reducing the count leaves the spatial grid intact.
 For a primary glass hit with a named projector source, Ray weights each
 lens sample by `1 / (1 + 4 × max(R, G, B))` before averaging in linear
 light. This limits the influence of a single intense caustic seen through
 the [dragon](dragon.md#a-dragon-on-the-chain). A small real highlight
 seen by only one sample can also dim.
 
-For a bounded projector that fits the 96 MiB retention limit, each ray
+For a bounded projector that fits the 100 MiB retention limit, each ray
 records which cells of an 8 × 8 XY grid its external segments crossed.
 The mask includes empty space. Ray compares both old and new mesh bounds
 with those masks. A disjoint path retains its landing point, transmission
@@ -358,6 +385,64 @@ and receiver normal. Overlap causes retracing. Ignoring depth can cause
 extra work. A changed frame still rebuilds the receiver hash from the
 sheets. An unchanged projector can skip the pass. Larger or unbounded
 configurations use scratch storage.
+
+### Can the wall see the lamp?
+
+![A known lamp path guides four reverse directions from a nearby wall point.](figures/reverse-guide.svg)
+
+Look at the [fixed gems](gallery.md#gem-spectrum). A small lamp illuminates a
+large wall through a handful of facets. A uniform launch grid can leave one
+bright dot where an elongated spark belongs. Adjacent rays can also follow
+completely different routes. Ray uses a forward ray to find the first
+landing, then asks whether nearby points can see the same source through
+the same faces.
+
+1. **Find gaps.** On a dense retained sheet, a box face or floor hit with
+   fewer than two compatible grid neighbors becomes a candidate. The GPU
+   packs only the candidates that need a new solve into an indirect dispatch.
+2. **Walk backward.** Starting at the landing, the
+   [reverse shader](../shaders/includes/reverse.glsl) follows the outgoing
+   ray in reverse, using the material index for this band. It propagates
+   small changes in position and direction through refraction and total
+   internal reflection. The central path must reach the named emitter.
+3. **Aim at the source.** The resulting derivatives predict the footprint
+   of one launch cell on the wall. For a stretch of at least two receiver
+   cells, Ray tries four nearby locations, bounded to five cells from the
+   landing. Each location gets a small quadrilateral in direction space
+   covering the projected lamp. The [illustrated derivation](rays-and-splats.md#can-a-nearby-point-see-the-lamp)
+   gives the two-by-two solve.
+4. **Check visibility.** Ray tests one direction per quadrant against the
+   scene. A vote requires the same ordered mesh and triangle signature,
+   the same number of glass traversals, an open projector aperture and an
+   intersection with the emitting sphere or cylinder. A nearer blocker
+   rejects the connection.
+5. **Divide the existing flux.** The original landing has weight 4.
+   Each nearby point has weight 0–4 from its votes. Ray divides by the
+   weight sum before depositing. For example, counts of 3, 1, 0 and 0
+   leave half the energy at the landing. The other points receive 3/8,
+   1/8, 0 and 0. Quantization and hash collisions still affect stored flux.
+
+The [receiver guide](architecture.md#cpu-and-shader-contracts) caches
+the reverse direction, receiver, quantized offsets, votes and the cells
+crossed by the reverse probes, including rejected probes. A changed forward
+path replaces its guide. Changes overlapping only the reverse paths can
+trigger a new solve while keeping the forward landing. Camera movement
+alone preserves both. The angle matrices and triangle signature are
+temporary. The persistent results stay with the spectral sheet, separate
+from diffuse Gaussian estimates.
+
+Both solvers use the triangle plane for the intersection and the interpolated
+vertex normal for bending. For the raw interpolated normal $m$ and unit
+normal $n=m/\|m\|$, a small change $dm$ gives
+$dn=(I-nn^T)dm/\|m\|$. On a flat facet $dm=0$. On smooth glass even a
+parallel shift can change the ray direction. Ray carries that change
+through refraction and internal reflection at up to 12 mesh interfaces.
+
+Unstable derivatives, small footprints and failed checks keep the forward
+deposit. Point projectors, coarse projector grids and scratch sheets use
+forward reconstruction alone. A projector path missed by every grid sample
+can still leave a gap. Four tests estimate coverage, with no guarantee of
+absolute radiometric accuracy.
 
 ### A glint and a colored edge
 
@@ -371,23 +456,23 @@ weights transmission by `1 − F` and adds the untinted reflection with
 weight `F`. If transmission uses all eight iterations, the reflection
 still gets one intersection. Deeper interfaces use bounded paths.
 
-For pinhole physics scenes Ray can also estimate dispersion **inside**
-a glass mesh. It follows a second, lower-index direction through the
+With a pinhole camera Ray can estimate dispersion **inside** glass meshes
+and analytic shapes. Each material supplies its own IOR and spread. It follows a second, lower-index direction through the
 normals that the central ray already hit. This adds arithmetic without
 an extra set of intersection queries. The exit direction difference
 sets an approximate displacement in image space.
 
 The [lens buffer](../shaders/includes/field/lens.glsl) holds transmitted
-light, the separate front reflection, a mesh instance ID and a signed
+light, the separate front reflection, a mesh or analytic surface ID and a signed
 offset. A second dispatch takes five samples along that offset. Opposing
 Gaussian weights shift red and blue by up to three pixels. Green stays
-at the center. The filter rejects other instances and adds the reflection
+at the center. The filter rejects other surfaces and adds the reflection
 afterward, preserving white catchlights. It uses only the current frame.
 
 The physical red and blue paths can encounter entirely different facets.
 This estimate cannot discover those paths or reveal hidden objects.
-An open pupil uses the buffer for focus. The **F8** and **F9** diagnostics
-also skip the fringe pass. Setting **dispersion** to zero disables both
+An open pupil uses the buffer for focus. Preview frames, partial dense
+mesh updates and the **F8** and **F9** diagnostics skip the fringe pass. Setting **dispersion** to zero disables both
 camera fringing and the spectral separation in the photon calculation.
 For a camera-only comparison, use the [fixed pendant](examples/fringing.scene)
 with caustics disabled. [Compare both images](gallery.md#a-closer-look-through-glass).
@@ -415,8 +500,10 @@ between two sampled bands can still go undetected.
 
 The stripes on the velvet have a separate cause. At grazing incidence
 successive rows of the slit land far apart, even with dispersion disabled.
-Where the rows on both sides agree on the slope, Ray spreads each deposit
-across that footprint. Both operations happen in world space before the
+Ray measures the slope in both grid directions. Where the neighboring
+paths on both sides agree, it distributes the same flux across that footprint.
+This also fills gaps in a wide beam such as [Gem Spectrum](gallery.md#gem-spectrum).
+At a change of facet or receiver, isolated hits can still appear as spots. Both operations happen in world space before the
 camera samples the light. Coarse and scratch grids use the original
 spatial sheet reconstruction.
 
@@ -434,7 +521,10 @@ outside that contract takes the scene through general visibility.
 | --- | --- | --- |
 | Direct light | 256 × 256 | Visibility to 128 panel positions |
 | Diffuse bounce | 32 × 32 | 256 directions per batch |
-| Photon flux | 512 × 512 | Separate metal reflection, glass reflection and transmission |
+| Photon flux | 512 × 512 | Metal reflection, glass reflection and three transmitted color channels |
+
+The glass sphere refracts each color through an analytic chord using the
+material’s dispersion. The reflection keeps the incident color.
 
 An additional 64 groups sweep the room each frame. All 5,120 diffuse
 locations receive a first batch within 80 frames, including those behind
@@ -474,8 +564,12 @@ display. The [test](../tests/light_field.py) checks reflection convergence,
 angular priorities, convergence during motion, both positions of the
 moving light, the diffuse queue budget, room
 coverage, early floor coverage, projector reuse on both swings and the
-progress of the stationary glass scene. `RAY_VERIFY_SHEETS=1` retraces
-proposed reuse for comparison. `RAY_FIELD_DUMP` names a binary snapshot
+progress of the stationary glass scene. The fixed three-gem test also
+requires a validated path crossing more than one glass object. The dragon tests
+check for a successful smooth-glass projector connection and for sunlight
+reaching a receiver even when all three corners miss, with dispersion on and off.
+`RAY_VERIFY_SHEETS=1` retraces proposed reuse for comparison, including
+the reverse guide offsets, votes and dependency masks. `RAY_FIELD_DUMP` names a binary snapshot
 written alongside a screenshot. `RAY_FIELD_BOUNCE=1` selects the indirect
 view at startup. Normal playback skips the reference traces and full dump.
 
@@ -483,5 +577,6 @@ With Pillow installed, run `python3 tests/images.py` to compare contrast on
 both checkerboards against a pinhole view and check the red silhouette
 for partial coverage with five and eight pupil samples. It also checks
 settled reflections, color transfer when the walls swap, neutral illumination
-and continuous coverage at the tall block’s edge. A final test isolates
-camera dispersion and checks the white reflection on a fixed diamond.
+and continuous coverage at the tall block’s edge. The optics tests check
+white reflections, two different glass spreads in the same frame and
+projected color separation with 8 and 13 bands.

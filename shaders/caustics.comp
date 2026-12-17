@@ -7,6 +7,9 @@
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
+layout(constant_id = 1) const uint reverseMode = 0u;
+const bool solarPass = reverseMode == 2u;
+
 layout(push_constant) uniform PushConstants {
     uint gridWidth;        // Ray grid dimensions
     uint gridHeight;
@@ -17,18 +20,17 @@ layout(push_constant) uniform PushConstants {
     float lightDirX, lightDirY, lightDirZ;
     float lightIntensity;
     uint lightType;        // 0=directional(sun), 1=point, 2=spot
-    float lightRadius;
+    float lightRadius;  // Mesh solar pass uses cos(angular radius), lightPos holds sun axis
     // Floor parameters
     float floorY;
     // RGB spectral pass (zero dispersion uses one full-color pass)
-    float dispersion;
     uint band;
     uint bands;
     uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
     // Light grid: centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
     uint numMeshes;  // Local mesh asset count
-    uint mode;             // 0 = trace sheet vertices, 1 = splat sheet cells
+    uint mode;             // 0 trace, 1 splat, 2 queue reverse checks, 3/4 mesh sheet
     float gridExtent;      // Half-size of the grid in world units
     uint verifySheets;
     float jitterScale;     // 0 = grid fixed at cell centres, 1 = random per-pass offset
@@ -36,6 +38,7 @@ layout(push_constant) uniform PushConstants {
     uint meshVertBase, meshVertCount, meshTriBase, meshTriCount;
     uint meshInstance;     // Index into meshInstances
     uint meshRecordBase;   // Index into meshSheet for this instance's vertices
+    uint guideEnabled;
 } pc;
 
 struct CSGPrimitive {
@@ -87,6 +90,25 @@ struct SheetVertex {
 layout(std430, binding = 10) buffer SheetBuffer { SheetVertex sheet[]; };
 // Mesh caster sheet: one record per vertex of every refractive mesh instance
 layout(std430, binding = 11) buffer MeshSheetBuffer { SheetVertex meshSheet[]; };
+
+// Each retained area-light vertex owns one slot. Keep its reverse path
+// dependencies separate from the forward sheet shared by adjacent vertices.
+struct ReceiverGuide {
+    vec3 back;
+    uint receiver;
+    uvec2 support;
+    uint offsets;
+    uint votes;
+};
+layout(std430, binding = 12) buffer Guides { ReceiverGuide guides[]; };
+// Projectors and the per-mesh sun pass never run together. Binding 13
+// reuses the mesh sheet allocation as an indirect command and a packed list.
+layout(std430, binding = 13) buffer GuideQueue {
+    uint groupsX, groupsY, groupsZ, count;
+    uint indices[];
+} work;
+const uint FLOOR_RECEIVER = 0x40000000u;
+const uint NO_GUIDE = 0xffffffffu;
 
 // Rotation utilities (shared with ray.comp)
 #include "includes/transforms.glsl"
@@ -614,8 +636,10 @@ vec3 spectralResponse(float t) {
 // A retained projector dispatch owns one Z layer per wavelength and source
 // sample. The scratch path shares a single layer across sequential passes.
 bool retainedSheet() { return pc.lightType >= PROJECTOR && pc.meshTriBase != 0u; }
-uint spectralBand() { return retainedSheet() ? gl_WorkGroupID.z / pc.meshInstance : pc.band; }
-uint sourceSample() { return retainedSheet() ? gl_WorkGroupID.z % pc.meshInstance : pc.meshInstance; }
+uint reverseLayer;
+uint sheetLayer() { return reverseMode == 1u ? reverseLayer : gl_WorkGroupID.z; }
+uint spectralBand() { return retainedSheet() ? sheetLayer() / pc.meshInstance : pc.band; }
+uint sourceSample() { return retainedSheet() ? sheetLayer() % pc.meshInstance : pc.meshInstance; }
 
 // Include each refractor, reflection count and final receiver in the
 // correspondence test. Zero is reserved for missing sheet vertices.
@@ -641,24 +665,30 @@ uvec2 pathCells(vec3 origin, vec3 end) {
     return cells;
 }
 
-// Trace a light ray through up to MAX_DIELECTRIC_HOPS refractive objects to
-// the first opaque surface. Returns the landing position, or NO_HIT when the
+// The last of MAX_DIELECTRIC_HOPS queries must find a receiver. Trace through
+// up to three refractive objects to the first opaque surface.
+// Returns the landing position, or NO_HIT when the
 // ray never crossed a dielectric or was lost. transmission accumulates Beer's
 // law absorption; key identifies the chain of surfaces so that
 // neighbouring rays through different objects are not joined
 // into one sheet.
 // meshCasters: whether a refractive mesh may be the first surface. The light
 // grid says no, because the mesh sheet pass traces those from the mesh itself.
-vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out uint key, out vec3 receiverNormal, out uvec2 path) {
+vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission,
+                 out uint key, out vec3 receiverNormal, out uvec2 path,
+                 out vec3 back, out uint surface) {
+    back = vec3(0.);
+    surface = NO_GUIDE;
     path = uvec2(0);
     transmission = vec3(1.0);
-    float wavelength = float(spectralBand()) / float(max(1u, pc.bands - 1u));
+    float wavelength = pc.bands == 1u ? .5 : float(spectralBand()) / float(pc.bands - 1u);
     if (pc.bands == 3u) {
         transmission = vec3(0.);
         transmission[spectralBand()] = 1.;
-    } else if (pc.bands == 13u) {
+    } else if (pc.bands > 3u) {
         vec3 total = vec3(0.);
-        for (int i = 0; i < 13; ++i) total += spectralResponse(float(i)/12.);
+        for (uint i = 0u; i < pc.bands; ++i)
+            total += spectralResponse(float(i) / float(pc.bands - 1u));
         transmission = spectralResponse(wavelength) / total;
     }
     if (pc.lightType >= PROJECTOR) {
@@ -711,7 +741,11 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
         if (kind == 3 || kind == 4 || (kind == 2 && !meshDielectric)) {
             if (hops == 0) return NO_HIT;
             uint receiver = kind == 2 ? (0x80000000u | instanceId)
-                          : kind == 3 ? uint(csgPrim) : 0x40000000u;
+                          : kind == 3 ? uint(csgPrim) : FLOOR_RECEIVER;
+            if (kind == 4 || (kind == 3 && primitives[csgPrim].type == PRIM_BOX)) {
+                back = -rd;
+                surface = receiver;
+            }
             key = max(1u, pathKey(key, receiver));
             receiverNormal = (kind == 2) ? (dot(nMesh, rd) > 0.0 ? -nMesh : nMesh)
                            : (kind == 3) ? nOpaque : vec3(0.0, 1.0, 0.0);
@@ -720,7 +754,7 @@ vec3 tracePhoton(vec3 ro, vec3 rd, bool meshCasters, out vec3 transmission, out 
 
         uint matId = (kind == 1) ? primMaterialIds[csgPrim] : matMesh;
         Material mat = materials[matId];
-        float ior = max(1.001, mat.ior + pc.dispersion * (2.0 * wavelength - 1.0));
+        float ior = spectralIOR(mat, 2.0 * wavelength - 1.0);
 
         vec3 exitPos, exitDir;
         float pathLength;
@@ -929,7 +963,9 @@ void traceVertex(ivec2 idx) {
     vec3 transmission, normal;
     uint key;
     uvec2 path;
-    vec3 hit = tracePhoton(ro, rd, pc.lightType >= PROJECTOR, transmission, key, normal, path);
+    vec3 back;
+    uint surface;
+    vec3 hit = tracePhoton(ro, rd, pc.lightType >= PROJECTOR, transmission, key, normal, path, back, surface);
 
     SheetVertex sv;
     sv.pos = hit;
@@ -940,13 +976,15 @@ void traceVertex(ivec2 idx) {
     sv.pathHi = path.y;
     if (verify && reuse) {
         SheetVertex previous = sheet[index];
-        uint counter = uint(sheet.length())-1u;
+        uint counter = uint(sheet.length())-3u;
         atomicAdd(sheet[counter].pathLo,1u);
         if (sv.key != previous.key || (sv.key != 0u && (any(notEqual(sv.pos,previous.pos)) ||
             any(notEqual(sv.trans,previous.trans)) || any(notEqual(sv.normal,previous.normal)))))
             atomicAdd(sheet[counter].pathHi,1u);
     } else {
         sheet[index] = sv;
+        if (pc.guideEnabled != 0u && sv.key != 0u)
+            guides[index] = ReceiverGuide(back, surface, uvec2(0), 0u, 0u);
     }
 }
 
@@ -959,10 +997,9 @@ bool samePatch(SheetVertex a, SheetVertex b) {
            length(d) <= float(MAX_STRIP) * CAUSTIC_CELL_SIZE;
 }
 
-// At grazing incidence consecutive rows of a slit can land many cells
-// apart. Estimate a footprint only where both sides agree on the slope.
-vec3 slitFootprint(ivec2 idx, uint i, SheetVertex a) {
-    bool vertical = pc.lightDirY > pc.lightDirX;
+// Refraction can stretch either axis of the launch grid. Keep a sharp
+// focus across an axis unless both neighboring paths agree on its slope.
+vec3 footprintAxis(ivec2 idx, uint i, SheetVertex a, bool vertical) {
     int row = vertical ? idx.y : idx.x;
     if (row == 0 || row == int(vertical ? pc.gridHeight : pc.gridWidth)) return vec3(0.);
     uint stepIndex = vertical ? pc.gridWidth + 1u : 1u;
@@ -975,11 +1012,17 @@ vec3 slitFootprint(ivec2 idx, uint i, SheetVertex a) {
     return .5 * (forward + backward);
 }
 
-void depositStrip(vec3 p, vec3 extent, vec3 flux) {
-    int n = clamp(int(ceil(length(extent) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
-    for (int k = 0; k < n; ++k)
-        depositFlux(p + extent * ((float(k)+.5)/float(n) - .5), flux / float(n));
+void depositFootprint(vec3 p, vec3 dx, vec3 dy, vec3 flux) {
+    int nx = clamp(int(ceil(length(dx) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
+    int ny = clamp(int(ceil(length(dy) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
+    vec3 share = flux / float(nx * ny);
+    for (int y = 0; y < ny; ++y)
+    for (int x = 0; x < nx; ++x)
+        depositFlux(p + dx * ((float(x)+.5)/float(nx) - .5)
+                      + dy * ((float(y)+.5)/float(ny) - .5), share);
 }
+
+#include "reverse.glsl"
 
 // Adjacent bands share a launch ray. Each interval owns half of each
 // endpoint's energy. Integrating the linear RGB ramp at midpoints preserves
@@ -990,9 +1033,12 @@ void splatSpectrum(ivec2 idx, float cellFlux) {
     if (a.key == 0u) return;
     if (idx.x == 0 || idx.x == int(pc.gridWidth)) cellFlux *= .5;
     if (idx.y == 0 || idx.y == int(pc.gridHeight)) cellFlux *= .5;
-    vec3 extent = slitFootprint(idx, i, a);
+    vec3 dx = footprintAxis(idx, i, a, false);
+    vec3 dy = footprintAxis(idx, i, a, true);
+    // Spend the same flux once, even when the neighboring band is missing.
+    uint votes = guideVotes(i);
     if (pc.bands == 1u) {
-        depositStrip(a.pos, extent, a.trans * cellFlux);
+        depositGuided(i, votes, a, a.pos, dx, dy, a.trans * cellFlux);
         return;
     }
     uint stride = pc.meshTriBase * pc.meshInstance;
@@ -1001,13 +1047,22 @@ void splatSpectrum(ivec2 idx, float cellFlux) {
     if (band == 0u || !samePatch(a, sheet[i-stride])) local += .5;
     if (band + 1u < pc.bands && samePatch(a, sheet[i+stride])) {
         SheetVertex b = sheet[i+stride];
+        uint nextVotes = guideVotes(i+stride);
         int n = clamp(int(ceil(distance(a.pos,b.pos) / CAUSTIC_CELL_SIZE)), 1, MAX_STRIP);
         for (int j = 0; j < n; ++j) {
             float t = (float(j) + .5) / float(n);
-            depositStrip(mix(a.pos, b.pos, t), extent, mix(a.trans, b.trans, t) * (cellFlux / float(n)));
+            vec3 p = mix(a.pos, b.pos, t);
+            float share = cellFlux / float(n);
+            if ((votes | nextVotes) == 0u) {
+                depositFootprint(p,dx,dy,mix(a.trans,b.trans,t)*share);
+            } else {
+                // Keep each band's share on its own validated footprint.
+                depositGuided(i,votes,a,p,dx,dy,a.trans*((1.-t)*share));
+                depositGuided(i+stride,nextVotes,b,p,dx,dy,b.trans*(t*share));
+            }
         }
     } else local += .5;
-    if (local > 0.) depositStrip(a.pos, extent, a.trans * (cellFlux * local));
+    if (local > 0.) depositGuided(i, votes, a, a.pos, dx, dy, a.trans * (cellFlux * local));
 }
 
 // Splat one light-grid cell. Its four corner rays bound a quad on the
@@ -1024,9 +1079,9 @@ void splatCell(ivec2 idx) {
     // Flux through this light-grid cell (irradiance x area), in fixed-point units
     float cellFlux = pc.lightIntensity * spacing * spacing * fluxUnits();
 
-    // Dense projector grids can integrate along the spectrum once per
-    // vertex. The three independent RGB passes have no intermediate hues.
-    if (retainedSheet() && pc.bands != 3u && spacing * 3. <= CAUSTIC_CELL_SIZE) {
+    // Retained sheets share launch points across bands.
+    // Interpolate only where both paths land on the same local surface.
+    if (retainedSheet() && spacing * 2. <= CAUSTIC_CELL_SIZE) {
         splatSpectrum(idx, cellFlux);
         return;
     }
@@ -1105,8 +1160,7 @@ void splatCell(ivec2 idx) {
 
 // Mesh caster sheet. The caster's own triangles are the sheet: every lit vertex
 // is traced through the mesh to the receiver, and each lit triangle is splatted
-// over the triangle its three vertices land on. Continuous within a triangle,
-// so the only tears are true silhouettes and self-shadowing.
+// over the triangle its three vertices land on. Probe torn triangles separately.
 // ---------------------------------------------------------------------------
 
 vec3 meshWorldPos(MeshInstance inst, vec3 lp) {
@@ -1132,6 +1186,21 @@ void lightAt(vec3 p, out vec3 L, out float E) {
     }
 }
 
+// A sample can be a shared vertex or a point strictly inside a torn
+// triangle. Both must have a clear path to the source before refraction.
+bool sampleMesh(vec3 point, vec3 L, out SheetVertex sv, out vec3 back, out uint receiver) {
+    vec3 origin = point - L*.003;
+    float t;
+    vec3 n;
+    uint material;
+    int prim;
+    if (hitMeshesRay(origin,-L,.001,T_FAR,pc.numMeshes,t,n,material) ||
+        nearestCSG(origin,-L,prim,n) > 0.) return false;
+    uvec2 unused;
+    sv.pos = tracePhoton(origin,L,true,sv.trans,sv.key,sv.normal,unused,back,receiver);
+    return sv.pos.x > -100.;
+}
+
 void traceMeshVertex(uint i) {
     if (i >= pc.meshVertCount) return;
     MeshInstance inst = meshInstances[pc.meshInstance];
@@ -1140,37 +1209,44 @@ void traceMeshVertex(uint i) {
     vec3 wn = meshWorldNormal(inst, vec3(mv.posNx.w, mv.nyzUV.xy));
 
     SheetVertex sv;
-    sv.pos = NO_HIT;
-    sv.key = 0u;
-    sv.trans = vec3(1.0);
-    sv.pathLo = 0u;
-    sv.normal = vec3(0.0, 1.0, 0.0);
-    sv.pathHi = 0u;
-
-    vec3 L;
+    vec3 L, back;
     float E;
+    uint receiver;
     lightAt(wp, L, E);
-
-    if (dot(wn, -L) > 0.0) {  // Lit side: an entry surface
-        vec3 back = wp - L * 0.003;
-        // Anything between the vertex and the light shadows it
-        float st; vec3 sn; uint sm; int sp; vec3 on;
-        bool shadowed = hitMeshesRay(back, -L, 0.001, T_FAR, pc.numMeshes, st, sn, sm)
-                     || nearestCSG(back, -L, sp, on) > 0.0;
-        if (!shadowed) {
-            vec3 transmission, normal;
-            uint key;
-            uvec2 unused;
-            vec3 hit = tracePhoton(back, L, true, transmission, key, normal, unused);
-            if (hit.x > -100.0) {
-                sv.pos = hit;
-                sv.key = key;
-                sv.trans = transmission;
-                sv.normal = normal;
-            }
-        }
-    }
+    if (dot(wn,-L) <= 0. || !sampleMesh(wp,L,sv,back,receiver)) sv.key = 0u;
     meshSheet[pc.meshRecordBase + i] = sv;
+}
+
+// Shift a low-discrepancy sequence independently on each triangle, then
+// fold the square to sample its projected area uniformly. Share across bands.
+void sampleTear(uint t, vec3 a, vec3 b, vec3 c, vec3 L, float flux, bool empty) {
+    uvec3 h = pcg3d(uvec3(t,pc.meshInstance,0x9e3779b9u));
+    vec2 uv = fract(vec2(h.xy & 0xffffffu)/16777216. + float(pc.passIndex)*vec2(.754877666,.569840296));
+    if (uv.x+uv.y > 1.) uv = 1.-uv;
+    vec3 point = a+(b-a)*uv.x+(c-a)*uv.y;
+    SheetVertex sv;
+    vec3 back;
+    uint receiver;
+    if (!sampleMesh(point,L,sv,back,receiver)) return;
+    uint stats = uint(sheet.length())-3u;
+    if (pc.verifySheets != 0u) {
+        atomicAdd(sheet[stats].key,1u);
+        if (empty) atomicAdd(sheet[stats+2u].key,1u);
+    }
+    vec3 energy = flux*sv.trans;
+    vec3 neighbor;
+    vec3 target = b+(c-b)*uv.x+(a-b)*uv.y;
+    // Keep neighboring lanes together. On a dense scan rotate the extra
+    // reverse walk over blocks of faces, while sampling every tear forward.
+    // Four phases are coprime to the three spectral channels.
+    bool probe = pc.meshTriCount < 65536u || ((t/64u + pc.passIndex) & 3u) == 0u;
+    if (probe && receiver != NO_GUIDE &&
+        solarNeighbor(sv.pos,sv.normal,receiver,back,point,target,neighbor)) {
+        energy *= .5;
+        depositFlux(neighbor,energy);
+        if (pc.verifySheets != 0u) atomicAdd(sheet[stats+1u].key,1u);
+    }
+    depositFlux(sv.pos,energy);
 }
 
 void splatMeshTriangle(uint t) {
@@ -1208,6 +1284,10 @@ void splatMeshTriangle(uint t) {
                   length(b.pos - a.pos) < maxEdge && length(c.pos - b.pos) < maxEdge && length(a.pos - c.pos) < maxEdge;
 
     if (!intact) {
+        if (solarPass) {
+            sampleTear(t,w0,w1,w2,L,triFlux,(a.key|b.key|c.key) == 0u);
+            return;
+        }
         vec3 q = vec3(triFlux / 3.0);
         float size = sqrt(lightArea) * 0.8;
         if (a.key != 0u) stampFlux(a, q * a.trans, size);
@@ -1237,13 +1317,17 @@ void splatMeshTriangle(uint t) {
 void main() {
     ivec2 idx = ivec2(gl_GlobalInvocationID.xy);
     uint linear = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 16u) + gl_GlobalInvocationID.x;
-    if (pc.mode == 0u) {
+    if (reverseMode == 1u) {
+        solveReceiver(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex);
+    } else if (solarPass || pc.mode == 4u) {
+        splatMeshTriangle(linear);
+    } else if (pc.mode == 0u) {
         traceVertex(idx);
     } else if (pc.mode == 1u) {
         splatCell(idx);
+    } else if (pc.mode == 2u) {
+        queueReceiver(idx);
     } else if (pc.mode == 3u) {
         traceMeshVertex(linear);
-    } else {
-        splatMeshTriangle(linear);
     }
 }

@@ -40,7 +40,7 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name, Materi
         std::cout << " roughness=" << m.roughness;
         if (m.metallic > 0) std::cout << " metallic=" << m.metallic;
     } else if (m.type == 2) { // glass
-        std::cout << " ior=" << m.ior;
+        std::cout << " ior=" << m.ior << " dispersion=" << m.dispersion;
     } else if (m.type == 3) { // emissive
         std::cout << " emissive=" << m.emissive;
     } else if (m.type >= 4) {

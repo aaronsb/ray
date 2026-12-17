@@ -45,6 +45,23 @@ int main(int argc, char** argv) {
     auto y = camera.targetY;
     camera.screenPan(0, 12, 600);
     CHECK(camera.targetY > y);
+    const auto start = camera;
+    float eyeX, eyeY, eyeZ;
+    camera.orbit(90);
+    camera.getPosition(eyeX, eyeY, eyeZ);
+    CHECK(std::abs(eyeZ - start.targetZ) < 1e-5 && eyeX > start.targetX);
+    for (int step = 0; step < 720; ++step) {
+        camera.orbit(-.5f);
+        float x, y, z;
+        camera.getPosition(x, y, z);
+        CHECK(y == eyeY && std::abs(std::hypot(x-start.targetX, y-start.targetY, z-start.targetZ)
+                                    - start.distance) < 1e-5);
+    }
+    camera.orbit(-90);
+    CHECK(std::abs(camera.azimuth - start.azimuth) < 1e-4);
+    camera.elevation = 1.54f;
+    camera.orbit(1);
+    CHECK(camera.elevation == 1.54f);
     for (auto src : {"(physics off) (body a (shape sphere) (material glass))",
                      "(smooth-mesh missing)",
                      "(physics on) (smooth-mesh dragon (passes 1.5))",
@@ -59,6 +76,10 @@ int main(int argc, char** argv) {
                      "(material a) (material a)",
                      "(materials test 2.5 (type glass))",
                      "(material a (type typo))",
+                     "(physics on (bands 7.5))",
+                     "(physics on (bands 14))",
+                     "(material a (type glass) (dispersion -0.01))",
+                     "(material a (type glass) (dispersion 0.101))",
                      "(material a (rgb (random 2 1) 0 0))",
                      "(let x (sqrt -1))",
                      "(let x (/ 1 0))",
@@ -183,6 +204,26 @@ int main(int argc, char** argv) {
     CHECK(mats[1].r != mats[2].r && mats[1].b == mats[2].b);
     CHECK(mats[4].g == .75f && mats[4].roughness == .25f && mats[4].type == 1);
     CHECK(mats[3].r == b.materials.materials()[3].r && mats[3].r != c.materials.materials()[3].r);
+    parametric::SceneData glass;
+    CHECK(parametric::SceneLoader::loadString(R"(
+        (physics off)
+        (material plain (type glass) (ior 1.5))
+        (material split (base plain) (dispersion 0.04))
+        (materials cut 2 (base split))
+        (material clear (base split) (dispersion 0))
+    )", glass));
+    const auto& variants = glass.materials.materials();
+    CHECK(variants.size() == 5 && variants[0].dispersion == .012f);
+    CHECK(variants[2].dispersion == .04f && variants[3].dispersion == .04f && variants[4].dispersion == 0);
+    parametric::SceneData spectrum;
+    CHECK(parametric::SceneLoader::loadFile("scenes/optics/gem-spectrum.scene", spectrum));
+    CHECK(spectrum.physics.dispersion < 0 && spectrum.physics.bands == 13);
+    parametric::SceneData eight;
+    eight.overrides["bands"] = 1;
+    CHECK(parametric::SceneLoader::loadFile("scenes/optics/gem-spectrum.scene", eight));
+    CHECK(eight.physics.bands == 8);
+    for (const auto* name : {"diamond", "pink-spinel", "aquamarine"})
+        CHECK(spectrum.materials.materials().at(spectrum.materials.find(name)).dispersion == .05f);
     parametric::SceneData invalid;
     CHECK(!parametric::SceneLoader::lint(parametric::parseSExp("(choice m meshes typo) (render (lens-sampling $m))"),
                                          invalid));
@@ -743,6 +784,28 @@ int main(int argc, char** argv) {
     focal->setValue(50);
     CHECK(last[1] == 50 && last[2] == 7);
     CHECK(clickLens("Reset lens") && last[1] == 37 && last[2] == 6.28 && last[3] == 0);
+    auto control = [&](QString name) -> QDoubleSpinBox* {
+        for (auto* box : session.findChildren<QDoubleSpinBox*>())
+            if (box->accessibleName() == name) return box;
+        return nullptr;
+    };
+    auto* speed = control("Orbit speed");
+    auto* distance = control("Orbit distance");
+    auto* targetZ = control("Orbit target Z");
+    CHECK(speed && distance && targetZ);
+    session.updateOrbit(1, 2, 3, 5.9f, 0);
+    CHECK(last[0] == "lens" && distance->value() == 5.9 && targetZ->value() == 3);
+    CHECK(clickLens("Start orbit") && last[0] == "orbit" && last[1] == 20);
+    speed->setValue(-12);
+    CHECK(last[0] == "orbit" && last[1] == -12);
+    distance->setValue(8);
+    CHECK(last[0] == "distance" && last[1] == 8);
+    targetZ->setValue(-4);
+    CHECK(last[0] == "target" && last[1] == 1 && last[2] == 2 && last[3] == -4);
+    CHECK(clickLens("Stop orbit") && last[0] == "orbit" && last[1] == 0);
+    CHECK(clickLens("Start orbit") && last[1] == -12);
+    CHECK(!session.command({"orbit", 361}) && !session.command({"orbit", "yes"}));
+    CHECK(!session.command({"distance", 0}) && !session.command({"distance", -1}));
     CHECK(loads == lensLoads);
     CHECK(session.open("scenes/optics/caustics-box.scene"));
     CHECK(!session.findChildren<QComboBox*>().isEmpty());

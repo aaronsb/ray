@@ -35,14 +35,55 @@ printf '(include "../scenes/showcase/dragon.scene")\n(render (caustics off))\n' 
 
 ### Why the floor can also lose detail
 
+| Earlier corner deposits | Interior samples and reverse checks |
+| --- | --- |
+| [![Colored dots in the shadow beneath the dragon](media/dragon-corners.png)](media/dragon-corners.png) | [![Finer light patterns in a more neutral shadow](media/dragon-interior.png)](media/dragon-interior.png) |
+
+Open both images at full size. Look at the shadow just to the right of the
+front leg and the crossing white lines beneath the foot. Both captures used
+128 frames at 1280 × 960, the same camera, 32 smoothing passes and the
+same 0.02 receiver cell size. The finer cell size is now the scene default.
+The speckles **inside the glass** come from a separate camera path.
+
 Both dragons instance the same 249,882-triangle mesh. For sunlight the
 [mesh photon pass](../shaders/caustics.comp) traces lit vertices. A triangle
 can distribute its flux continuously when all three paths have the same
 nonzero path key and each landed edge is shorter than eight times the
-longest source edge. Otherwise valid corners deposit separately. This
-limits streaks across unrelated paths, at the cost of detail along folds.
-A finer receiver cell changes the deposit resolution. The mesh still
-supplies the same vertices.
+longest source edge. The earlier build deposited valid corners separately
+when this test failed. That reused the same points as the sun moved
+slightly each pass. With three misses it deposited nothing.
+
+Ray now picks a new point inside each failed triangle. It shifts a
+low-discrepancy sequence by a fixed offset for each triangle and folds
+the unit square across its diagonal. This samples the triangle uniformly.
+The sample carries the triangle’s projected area times the incident
+irradiance and transmission. When a [reverse check](light-field.md#when-every-corner-misses)
+succeeds, two landings share that amount.
+
+In a 130 × 26 patch of shadow starting at pixel (820, 509), the average
+difference between the brightest and dimmest RGB channel fell from 7.25
+to 3.14 on a 0–255 scale. Mean brightness stayed close to 118. This measures
+the colored variation in that patch, including any genuine dispersion.
+It cannot establish the absolute accuracy of the light.
+
+The same RX 7900 XTX averaged 73.9 ms per frame for the earlier close
+view and 66.2 ms for the current one. At the default camera and 800 × 600,
+an 80-frame run took 60.0 and 59.5 ms respectively. Both builds used 0.02
+cells for these comparisons. These figures include rendering during
+convergence. The current build rotates the spectral work after the first
+two passes, so the ray counts differ.
+
+In one eight-pass verification run the interior samples reached a receiver
+1,292,075 times. Of those, 66,245 came from triangles with three misses
+and 13,595 shared light with a verified neighbor. The groups can overlap.
+Counts include repeated visits and separate wavelength samples.
+
+To reproduce the close view, run these commands from the repository root.
+
+```sh
+printf '(include "../scenes/showcase/dragon.scene")\n(camera (at 3.8 5.5 6.7) (target 0 0.65 0))\n' > build/dragon-close.scene
+QT_SCALE_FACTOR=1.6 ./build/ray --scene build/dragon-close.scene --frames 128 --screenshot dragon-close.png
+```
 
 ## Follow the camera rays
 

@@ -14,9 +14,8 @@
 (var elevation 60 0 90)
 (sun (azimuth $azimuth) (elevation $elevation) (intensity 1.2) (color 1.0 0.98 0.94) (ambient 0.05))
 
-; The sheet grid controls incident sampling and the cell size controls
-; resolution on receivers. Both meshes cast by default.
-(render (caustics on) (mesh-caustics on))
+; The mesh supplies the launch triangles. Resolve narrow folds on the floor.
+(render (caustic-cell-size 0.02))
 
 (floor (y 0) gray-floor)
 

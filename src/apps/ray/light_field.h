@@ -33,7 +33,7 @@ struct LightField {
     static constexpr size_t layer = 5 * 512 * 512 * 4;
     static constexpr size_t patches = 5 * 32 * 32 * record;
     static constexpr size_t glassOffset = queue + stats + direct + layer;
-    static constexpr size_t glassBytes = 2 * layer + patches;
+    static constexpr size_t glassBytes = 4 * layer + patches;
     static constexpr size_t roomBytes = glassOffset + glassBytes + 2 * direct + 336 * 32;
 
     bool room = false;

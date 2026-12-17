@@ -108,6 +108,12 @@ void deposit(vec3 p,vec3 d,uint channel,float flux) {
     uint id=address(f,ivec2(chart(f,q)*float(F)),F);
     atomicAdd(gi.flux[channel*layer+id],uint(round(flux*65536.)));
 }
+// A chord has the same interior incidence angle at each end.
+vec3 throughSphere(vec3 p, vec3 n, vec3 d, vec3 centerPoint, float ior, out vec3 end) {
+    vec3 inside=refract(d,n,1./ior);
+    end=p-2.*dot(p-centerPoint,inside)*inside;
+    return refract(inside,normalize(centerPoint-end),ior);
+}
 void photons() {
     uint obj=6u+gl_GlobalInvocationID.z;
     uint pass=obj==6u?pc.fieldFrame:pc.causticPasses;
@@ -135,15 +141,16 @@ void photons() {
         deposit(p,reflect(d,n),0u,weight);
         return;
     }
-    float ior=materials[csgNodes[7].materialId].ior;
-    float f=fresnel(clamp(dot(-d,n),0.,1.),ior);
+    Material glass=materials[csgNodes[7].materialId];
+    float f=fresnel(clamp(dot(-d,n),0.,1.),glass.ior);
     deposit(p,reflect(d,n),1u,weight*f);
-    vec3 inside=refract(d,n,1./ior);
-    vec3 end=p-2.*dot(p-b.xyz,inside)*inside;
-    vec3 exitN=normalize(b.xyz-end);
-    vec3 outDir=refract(inside,exitN,ior);
-    float exitF=fresnel(clamp(dot(-inside,exitN),0.,1.),ior);
-    deposit(end,outDir,2u,weight*(1.-f)*(1.-exitF));
+    for (uint c=0u; c<3u; ++c) {
+        float ior=spectralIOR(glass,float(c)-1.);
+        vec3 end;
+        vec3 outDir=throughSphere(p,n,d,b.xyz,ior,end);
+        float exitF=fresnel(clamp(dot(outDir,normalize(end-b.xyz)),0.,1.),ior);
+        deposit(end,outDir,2u+c,weight*(1.-f)*(1.-exitF));
+    }
 }
 
 // The first-bounce estimator only reads finite, pre-integrated direct radiance.

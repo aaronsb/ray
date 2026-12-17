@@ -50,6 +50,8 @@ surfaces. The camera still evaluates the full CSG expression.
 2. `recordComputeCommands` uploads changed instances. In general scenes
    `recordCausticsPass` updates the receiver map before camera shading.
    [caustics.comp](../shaders/caustics.comp) traces and deposits light sheets.
+   For retained area sources, it also queues isolated landings and dispatches
+   [reverse checks](../shaders/includes/reverse.glsl) before deposition.
 3. `recordField` clears invalid estimates or dispatches the last frame’s
    requests indirectly. The first three words of storage binding 13 form
    a `VkDispatchIndirectCommand`. The GPU resets queue counters before
@@ -63,7 +65,7 @@ surfaces. The camera still evaluates the full CSG expression.
    visibility. On full frames with an open lens, the GPU marks silhouettes,
    [gathers defocused light](light-field.md#focus-and-depth-of-field) and
    indirectly dispatches the remaining physical pupil samples.
-   Pinhole physics views with dispersive glass reuse the lens records for
+   Complete pinhole views with dispersive glass reuse the lens records for
    [a separate color gather](light-field.md#a-glint-and-a-colored-edge).
    [room.comp](../shaders/room.comp) handles the specific
    cutaway matched by [LightField::supportsRoom](../src/apps/ray/light_field.h).
@@ -97,11 +99,12 @@ record. With an open pupil the work words hold one mask per 32 horizontal
 pixels followed by the pixel queue. Each row therefore needs an extra
 record for every 32 pixels.
 
-For a pinhole view with dispersive glass meshes in a physics scene,
-the upper 16 bits of the display flags encode the IOR offset in units
-of 0.0001. Pass 7 reads the same records as transmitted RGB, front
-reflection RGB, a mesh instance ID and a two-component offset. The
-instance ID prevents a gather from pulling color across a silhouette.
+For a complete pinhole view with dispersive glass, bit 8 of the display
+flags enables the color gather. The 80-byte material record supplies
+the IOR offset to both camera and photon shaders. Pass 7 reads the lens
+records as transmitted RGB, front reflection RGB, a 16-bit surface ID and
+two signed displacement bytes. Separate mesh and analytic ID ranges
+prevent a gather from pulling color across an object silhouette.
 This pass and the pupil passes 4–6 are mutually exclusive.
 
 Ray reserves this space at viewport creation for live aperture changes.
@@ -109,6 +112,31 @@ If it exceeds the device storage buffer range, Ray uses physical lens
 sampling directly and skips camera-side fringing. The photon pipeline
 uses a separate descriptor layout. The [display schedule](light-field.md#dense-mesh-display)
 refreshes the whole output image on a pose change.
+
+In the photon layout, binding 10 holds the 48-byte forward vertices.
+Binding 12 holds a 32-byte `ReceiverGuide` per allocated vertex for
+bounded area projectors. The GPU stores a direction and surface ID, a
+64-bit dependency mask, four signed offset components and a word for
+votes and flags. Only the owner of a slot writes it. Binding 13 uses the
+same allocation as the sun’s mesh sheet at binding 11. Projectors use
+it as a dispatch command, a request count and one 32-bit index per possible
+request. No frame needs both layouts of that allocation.
+
+Specialization constant 1 selects forward work (0), the projector solve (1)
+or the sunlit mesh triangle pass (2). Only the relevant reverse pipeline
+is built. Under sunlight, binding 11 holds the per-instance mesh vertices.
+The triangle pass can sample the interior and verify a displaced landing
+directly, without an indirect queue. The sun axis and cosine of its angular
+radius occupy the unused source position and radius slots. Field flag 512
+selects per-channel normalization for interleaved solar passes.
+
+For projectors, the forward pass prepares an indirect command.
+Mode 2 of the forward pipeline compacts requests. A barrier makes the
+command visible to the indirect stage and the indices visible to compute.
+Each group solves up to 256 requests. Another barrier publishes the results
+before spectral deposition. A camera-only frame can skip this whole sequence.
+At the pendant defaults, forward sheets occupy 88.9 MiB, guides 59.3 MiB
+and the request buffer 7.4 MiB. Storage is dense even when work is sparse.
 
 The general diffuse field occupies about 6 MiB for 65,536 measurements,
 anchors and pending replacements plus a small queue. Directional reflection

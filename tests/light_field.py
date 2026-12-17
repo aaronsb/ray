@@ -26,7 +26,7 @@ def capture(directory, scene, frames, *extra):
     command = ["./build/ray", "--debug", "--scene", str(source),
                "--frames", str(frames), "--screenshot", str(path.with_suffix(".png")), *extra]
     env = dict(os.environ, RAY_FIELD_DUMP=str(dump))
-    if scene.startswith("physics/"):
+    if scene.startswith("physics/") or scene in ("optics/gem-spectrum", "showcase/dragon"):
         env["RAY_VERIFY_SHEETS"] = "1"
     if frames == 10:
         env["RAY_FIELD_BOUNCE"] = "1"
@@ -75,12 +75,37 @@ def capture(directory, scene, frames, *extra):
         settled = sum(g[11] == 8 for g in active)
         print(scene, frames, "frames,", settled, "of", len(active), "settled,", pending, "pending")
         return settled / len(active), pending
+    if scene == "showcase/dragon":
+        solar = re.search(r"Solar verification: (\d+) interior hits, (\d+) guided, "
+                          r"(\d+) with no corner hits", run.stdout)
+        assert solar, run.stdout
+        interior, guided, recovered = map(int, solar.groups())
+        assert 0 < guided <= interior and 0 < recovered <= interior, solar[0]
+        print(scene, solar[0])
+        return
+    if scene.startswith("physics/") or scene == "optics/gem-spectrum":
+        guide = re.search(r"Reverse verification: (\d+) candidates, (\d+) guided, (\d+) reused, "
+                          r"(\d+) mismatches, (\d+) multi-object", run.stdout)
+        assert guide, run.stdout
+        candidates, guided, reused, mismatches, multiple = map(int, guide.groups())
+        assert 0 < guided <= candidates and mismatches == 0, guide[0]
+        if scene == "physics/dragon-drop":
+            # Only the smooth dragon can supply a glass path here.
+            print(scene, guide[0])
+            return
+        if scene == "optics/gem-spectrum":
+            assert multiple > 0, "no validated paths through multiple stones"
+            print(scene, guide[0])
+            return
+        if frames > 64:
+            assert reused > 0, "no reverse paths survived motion"
+            print(scene, guide[0])
     if scene.startswith("showcase/"):
         stats = list(struct.iter_unpack("<8I", data[QUEUE:QUEUE + 32768]))
         assert sum(row[0] for row in stats[:80]) == 5120
         assert sum(row[4] for row in stats) == 5 * 256**2
         assert all(row[0] + row[1] <= 256 and row[2] <= 64 for row in stats)
-        start = QUEUE + 32768 + 5 * (256**2 + 3 * 512**2) * 4
+        start = QUEUE + 32768 + 5 * (256**2 + 5 * 512**2) * 4
         count = 5120
     elif scene == "optics/glass-sphere":
         start, count = QUEUE, 65536
@@ -160,6 +185,10 @@ if __name__ == "__main__":
         capture(Path(temp), "reflection-priority", 48)
         reflection_change(Path(temp))
         capture(Path(temp), "showcase/radiance-field", 128, "--orbit")
+        capture(Path(temp), "optics/gem-spectrum", 8, "--orbit")
+        capture(Path(temp), "showcase/dragon", 8)
+        capture(Path(temp), "showcase/dragon", 8, "--dispersion", "0")
+        capture(Path(temp), "physics/dragon-drop", 8)
         capture(Path(temp), "physics/pendant", 10)
         capture(Path(temp), "physics/pendant", 85)
         capture(Path(temp), "physics/pendant-tour", 90)

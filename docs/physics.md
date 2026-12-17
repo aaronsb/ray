@@ -102,9 +102,10 @@ pendants use the [same dragon smoothing](../scenes/lib/dragon.inc).
 
 ## Recipes, palettes and events
 
-- `(physics (gravity 0 -9.81 0) (dispersion 0.008) (bands 3))`
-  sets world gravity, spectral spread and 3 or 13 photon bands.
-  Declare IOR on each glass material, for example `(material lens-glass (type glass) (ior 1.52))`.
+- `(physics (gravity 0 -9.81 0) (bands 3))` sets world gravity and the
+  number of photon bands (an integer from 3 to 13). Declare IOR and spread on each glass
+  material, for example `(material lens-glass (type glass) (ior 1.52) (dispersion 0.008))`.
+  The legacy physics property `(dispersion n)` overrides all glass spreads (0–0.06).
   Optional properties include `(metal-percent 75)` for mixed materials and `(caustics on)`.
 - `(projector (x -0.65) (pattern solid))` accepts solid, grid or stripes.
   `(view close)` selects the close camera. The default is wide.
@@ -203,17 +204,17 @@ exhibit adds the case, the softbox and the three colored gems.
 ```lisp
 (let meters-per-unit 0.3)
 (let rate (/ 1 (sqrt $meters-per-unit)))
-(physics on (meters-per-unit $meters-per-unit) (gravity 0 -9.81 0) (dispersion 0.05) (bands 13))
+(physics on (meters-per-unit $meters-per-unit) (gravity 0 -9.81 0) (bands 13))
 (view close)
 (render (focal-length 37) (focus-distance 6.28) (aperture 0))
 (material filament (type emissive) (rgb 1 1 1) (emissive 250000))
 (shape (cylinder (at 1.22 -1.304 2.79) (r 0.004) (h 0.048)) filament)
 (projector (source filament) (pitch 109) (aperture 0.037 0.405))
-(material crown (type glass) (ior 1.415))
+(material crown (type glass) (ior 1.415) (dispersion 0.05))
 (body splitter (shape prism) (material crown))
 (emitter mount (bodies splitter) (at 1.22 -0.74 1.69) (yaw 13) (fixed on))
 (on start (emit mount))
-(material diamond (type glass) (ior 2.417))
+(material diamond (type glass) (ior 2.417) (dispersion 0.05))
 (material link (type metal) (rgb 1 0.72 0.32))
 (body jewel (shape step-cut) (material diamond))
 (pendulum (body jewel) (anchor 0 2.35 0) (chain link)
@@ -255,6 +256,9 @@ Beam-height controls vertical spread. Cell-size sets photon deposit spacing.
 Omit `at`, `x` and `intensity` on a projector with a named source.
 The renderer refracts 13 bands through the same mesh and
 [interpolates their landing positions](light-field.md#how-the-prism-splits-white-light).
+Near isolated landings it can also [trace back to the filament](light-field.md#can-the-wall-see-the-lamp)
+through the moving stone and the fixed prism. The same check works with
+the spherical lamp in Gem Drop. It needs no extra scene directive.
 Set dispersion to zero to see a single white band and disable the
 [approximate color fringe](light-field.md#a-glint-and-a-colored-edge) on the gem. Change prism-yaw to steer the
 spectrum. The prism-x and prism-z controls move the emitter and prism

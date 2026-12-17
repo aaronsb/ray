@@ -62,7 +62,7 @@ int main(int argc, char* argv[]) {
     parser.addOption(causticGridOption);
 
     QCommandLineOption dispersionOption(
-        "dispersion", "IOR offset for caustics and pinhole mesh fringing (0 to 0.1).", "offset", "0");
+        "dispersion", "Override glass dispersion for all materials (0 to 0.1).", "offset", "0");
     parser.addOption(dispersionOption);
     parser.addOption({"dispenser", "Open the gumballs example."});
     QCommandLineOption secondsOption("seconds", "Optional idle refinement limit in seconds (0 = until settled).",
@@ -157,8 +157,7 @@ int main(int argc, char* argv[]) {
         });
 
         // Set scene file if specified
-        const float spread = scene->physics.active() && !parser.isSet(dispersionOption)
-                               ? scene->physics.dispersion : dispersion;
+        const float spread = parser.isSet(dispersionOption) ? dispersion : scene->physics.dispersion;
         window.setScene(session.path, std::move(scene));
 
         window.setRefinementBudget(budgetMs);
@@ -189,6 +188,15 @@ int main(int argc, char* argv[]) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
+            if (args[0] == "orbit") {
+                renderer->setOrbitSpeed(args[1].toDouble());
+                return true;
+            }
+            if (args[0] == "distance") {
+                renderer->camera().distance = args[1].toDouble();
+                renderer->markCameraMotion();
+                return true;
+            }
             if (args[0] == "lens") {
                 renderer->setLens(args[1].toDouble(), args[2].toDouble(), args[3].toDouble());
                 return true;
@@ -216,6 +224,7 @@ int main(int argc, char* argv[]) {
             }
             return false;
         };
+        QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
         if (direct) {

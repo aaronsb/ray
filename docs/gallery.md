@@ -42,7 +42,10 @@ physics by 1/60 second per frame. The GIF plays one half-swing forward
 and backward between turning points, omitting duplicate endpoints.
 Its 98 frames run at 25 fps for a calm 3.92-second loop. The linked
 [1920 × 1200 still](media/pendant-field.png) preserves the original detail.
-Normal playback uses elapsed time and allows damping.
+Normal playback uses elapsed time and allows damping. The loop predates
+the reverse solver. [See the updated pendant at 1920 × 1440](media/pendant-guided.png)
+for a frame from the live swing with [reverse checks](light-field.md#can-the-wall-see-the-lamp)
+enabled.
 
 ## A closer look through glass
 
@@ -64,6 +67,55 @@ On a Radeon RX 7900 XTX at 1200 × 900, the renderer reported 61.0 and
 61.3 ms per frame with dispersion off, 60.4 and 61.4 ms with it on.
 Those ranges overlap. The four runs isolate the camera approximation
 and say little about a moving projector with spectral caustics enabled.
+
+## Gem Spectrum
+
+| All spreads set to zero | Shared gem materials |
+| --- | --- |
+| [![White and tinted dots on the wall behind three stones](media/gem-spectrum-neutral.png)](media/gem-spectrum-neutral.png) | [![Rainbow streaks on the wall above a diamond, pink spinel and aquamarine](media/gem-spectrum.png)](media/gem-spectrum.png) |
+
+[Gem Spectrum](../scenes/optics/gem-spectrum.scene) holds three cuts still
+under a small white lamp. The diamond at upper left has an index of 2.417,
+the pink spinel at right 1.72 and the aquamarine below 1.58. Each uses the
+same exaggerated ±0.05 spread from the [gem library](../scenes/lib/gems.inc).
+The lamp, camera and cuts stay fixed between these 1920 × 1440 captures.
+Compare the [eight-band render](media/gem-spectrum-eight.png) with the
+13-band default. Reducing the number of wavelengths leaves the gaps
+between many of the same streaks. Use **Ctrl+D → bands** to compare them.
+
+Look above the diamond. White dots stretch into spectra as different
+wavelengths leave the stone in different directions. Gaps persist where
+adjacent rays cross different facets or miss the receiver. Turn **caustics**
+off to inspect just the colored edges inside each stone.
+
+```sh
+QT_SCALE_FACTOR=2.4 ./build/ray --scene scenes/optics/gem-spectrum.scene --frames 48 --screenshot spectrum.png
+QT_SCALE_FACTOR=2.4 ./build/ray --scene scenes/optics/gem-spectrum.scene --dispersion 0 --frames 48 --screenshot neutral.png
+```
+
+### Where did the dots go?
+
+| Forward sheet alone | With reverse checks |
+| --- | --- |
+| [![Separate white and cyan points on the upper wall](media/gem-forward-neutral.png)](media/gem-forward-neutral.png) | [![Several points extend along the direction of the spark](media/gem-spectrum-neutral.png)](media/gem-spectrum-neutral.png) |
+
+Both captures use zero dispersion. Open them full size and follow the
+white diagonal above the pink stone. In the earlier build, the lamp grid
+leaves a row of dots. The current renderer [checks nearby wall points](light-field.md#can-the-wall-see-the-lamp)
+by tracing toward the lamp. More of the line fills in. Isolated flecks
+remain where no nearby path passes the test. This happens automatically
+on eligible surfaces. The left image comes from the earlier executable.
+
+The reverse checks added about 2 ms per frame in both scenes below.
+Each cell shows the average GPU time per frame for two separate runs
+at 800 × 600 on a Radeon RX 7900 XTX under Wayland. Both builds used
+`--frames 110` with verification off. Physics advances in real time, so
+poses and the number of falling stones can differ between runs.
+
+| Scene | Forward sheet alone | With reverse checks |
+| --- | ---: | ---: |
+| Pendant (384 × 384 grid) | 28.3 ms, 28.1 ms | 30.7 ms, 30.1 ms |
+| Gem Drop (512 × 512 grid) | 16.8 ms, 16.6 ms | 19.1 ms, 18.5 ms |
 
 ## What stays sharp in a reflection?
 
@@ -107,6 +159,12 @@ the bright regions travel across the floor. The photon pass estimates
 their intensity from the area covered by neighboring light paths.
 
 ## From a scan to a casting
+
+[![Sunlight crossing beneath the front foot of the glass dragon](media/dragon-interior.png)](media/dragon-interior.png)
+
+The [sunlit dragon](../scenes/showcase/dragon.scene) tests the places where
+light paths diverge across a single triangle. [Compare the two builds](dragon.md#why-the-floor-can-also-lose-detail)
+at full size and follow the fine white lines on the floor.
 
 [![Amber dragon over a checker floor and wall](media/amber-dragon.png)](media/amber-dragon.png)
 

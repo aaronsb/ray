@@ -36,7 +36,7 @@ layout(std430, set=0, binding=13) buffer GI {
 #ifdef ROOM_FIELD
     uint stats[1024][8];
     float direct[5*256*256];
-    uint flux[3*5*512*512];
+    uint flux[5*5*512*512];
     Gaussian samples[5*32*32];
     uvec2 cells[5*256*256];
     vec4 glossyPosition[336];

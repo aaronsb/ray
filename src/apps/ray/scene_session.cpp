@@ -237,6 +237,12 @@ bool SceneSession::command(const QJsonArray& args) {
     } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {
         if (args.size() != 1)
             return false;
+    } else if (op == "orbit" || op == "distance") {
+        if (args.size() != 2 || !args[1].isDouble())
+            return false;
+        const double value = args[1].toDouble();
+        if (!std::isfinite(value) || (op == "orbit" ? std::abs(value) > 360 : value < .001 || value > 1e6))
+            return false;
     } else if (op == "select") {
         if (args.size() != 2 || args[1].toInt(-2) < -1)
             return false;
@@ -428,6 +434,76 @@ LensFields addLensControls(QVBoxLayout* layout, const SceneSession::Scene& scene
 }
 } // namespace
 
+void SceneSession::addOrbitControls(QVBoxLayout* layout) {
+    auto* group = new QGroupBox(tr("Camera orbit · live"));
+    layout->insertWidget(0, group);
+    auto* form = new QFormLayout(group);
+    auto field = [](QString name, double low, double high, double step) {
+        auto* box = new QDoubleSpinBox;
+        box->setProperty("commandName", name);
+        box->setAccessibleName(name);
+        box->setDecimals(3);
+        box->setRange(low, high);
+        box->setSingleStep(step);
+        box->setKeyboardTracking(false);
+        return box;
+    };
+    orbitButton = new QPushButton(tr("Start orbit"));
+    orbitButton->setCheckable(true);
+    orbitSpeed = field(tr("Orbit speed"), -360, 360, 1);
+    orbitSpeed->setDecimals(2);
+    orbitSpeed->setValue(20);
+    orbitSpeed->setSuffix(tr(" °/s"));
+    orbitSpeed->setToolTip(tr("Negative speed reverses direction. Zero stops the orbit."));
+    form->addRow(orbitButton, orbitSpeed);
+    connect(orbitButton, &QPushButton::toggled, group, [this](bool running) {
+        orbitButton->setText(running ? tr("Stop orbit") : tr("Start orbit"));
+        if (running && orbitSpeed->value() == 0) {
+            QSignalBlocker block(orbitSpeed);
+            orbitSpeed->setValue(20);
+        }
+        command({"orbit", running ? orbitSpeed->value() : 0.});
+    });
+    connect(orbitSpeed, &QDoubleSpinBox::valueChanged, group, [this](double speed) {
+        if (orbitButton->isChecked())
+            command({"orbit", speed});
+    });
+    orbitDistance = field(tr("Orbit distance"), .001, 1e6, .1);
+    form->addRow(tr("Distance"), orbitDistance);
+    connect(orbitDistance, &QDoubleSpinBox::valueChanged, group, [this](double value) {
+        command({"distance", value});
+    });
+    auto* row = new QHBoxLayout;
+    for (int i = 0; i < 3; ++i) {
+        const auto axis = QString("XYZ").mid(i, 1);
+        auto* box = orbitTarget[i] = field(tr("Orbit target %1").arg(axis), -1e6, 1e6, .1);
+        box->setPrefix(axis + " ");
+        box->setMinimumWidth(0);
+        box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        row->addWidget(box);
+        connect(box, &QDoubleSpinBox::valueChanged, group, [this] {
+            command({"target", orbitTarget[0]->value(), orbitTarget[1]->value(), orbitTarget[2]->value()});
+        });
+    }
+    form->addRow(row);
+}
+
+void SceneSession::updateOrbit(float x, float y, float z, float distance, float degreesPerSecond) {
+    if (!orbitButton) return;
+    auto sync = [](QDoubleSpinBox* box, float value) {
+        QSignalBlocker block(box);
+        box->setValue(value);
+    };
+    sync(orbitTarget[0], x);
+    sync(orbitTarget[1], y);
+    sync(orbitTarget[2], z);
+    sync(orbitDistance, distance);
+    QSignalBlocker block(orbitButton);
+    orbitButton->setChecked(degreesPerSecond != 0);
+    orbitButton->setText(degreesPerSecond ? tr("Stop orbit") : tr("Start orbit"));
+    if (degreesPerSecond) sync(orbitSpeed, degreesPerSecond);
+}
+
 void SceneSession::showInspector(const Scene& scene) {
     const bool visible = panel ? panel->isVisible() : inspect;
     auto* scroll = new QScrollArea(nullptr);
@@ -451,8 +527,6 @@ void SceneSession::showInspector(const Scene& scene) {
         connect(pause, &QPushButton::clicked, panel.get(), [this] { command({"pause-tracks"}); });
         connect(restart, &QPushButton::clicked, panel.get(), [this] { command({"restart-tracks"}); });
     }
-    if (scene.animated.empty() && !scene.physics.active() && scene.variables.empty() && scene.controls.buttons.empty())
-        layout->addWidget(new QLabel(tr("No controls declared in this scene.")));
     if (!scene.variables.empty()) {
         auto lens = addLensControls(layout, scene, [this](const QJsonArray& args) {
             if (accepting && dispatch)
@@ -515,6 +589,7 @@ void SceneSession::showInspector(const Scene& scene) {
         connect(pauseBody, &QPushButton::clicked, this, [this] { command({"pause"}); });
         layout->insertWidget(1, pauseBody);
     }
+    addOrbitControls(layout);
     auto* tree = new QTreeWidget;
     tree->setHeaderLabels({"Definition", "Arguments"});
     layout->addWidget(tree);

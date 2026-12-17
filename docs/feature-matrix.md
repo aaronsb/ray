@@ -13,11 +13,11 @@ The [architecture guide](architecture.md) maps these features to code.
 | Patterns | Checker, noise, granite, marble and stripes use local coordinates. No image texture lookup. | [Material library](../scenes/materials/material-library.scene) |
 | Direct illumination | Sun, point sources, analytic emitters and projectors. The loader also reads spotlights and gobos, which lack a live shading pass. | [Lighting](../scenes/showcase/lighting.scene) |
 | Sun shadows | Geometry queries with approximate visibility. Small all-glass sphere sets can use a smooth solar limb. General blockers can retain a fixed fraction of direct sunlight. | [Glass spheres](../scenes/optics/glass-sphere.scene) |
-| Reflection and refraction | Eight camera iterations plus one reserved hit for a pending glass reflection. Pinhole physics views can [approximate fringing](light-field.md#a-glint-and-a-colored-edge) on glass meshes. | [IOR scale](../scenes/optics/ior-scale.scene) |
+| Reflection and refraction | Eight camera iterations plus one reserved hit for a pending glass reflection. Pinhole views can [approximate fringing](light-field.md#a-glint-and-a-colored-edge) on glass meshes and analytic shapes. | [IOR scale](../scenes/optics/ior-scale.scene) |
 | Rough metal | Directional collectors retain paths outside changed regions. Angular change and apparent size prioritize refreshes. | [Moving light](examples/reflection-change.scene), [three distances](examples/reflection-priority.scene) and [four fixed metals](examples/rough-metal.scene) |
 | Diffuse bounce | One sampled bounce on the general static field. Meshes receive indirect light but stay outside the static bounce query. | [Radiosity box](../scenes/showcase/radiosity.scene) |
-| Sun caustics | Progressive light sheets, including per-mesh vertex paths for glass. Finite resolution and bounded concentration limit detail. | [Caustics](../scenes/optics/caustics.scene) |
-| Projector caustics | Shared grid through moving objects. Bounded cases can retain paths. Rebuilding receiver flux still costs work. | [Gem Drop](../scenes/physics/gem-drop.scene) |
+| Sun caustics | Progressive light sheets. [Glass meshes](dragon.md#why-the-floor-can-also-lose-detail) sample broken triangles internally and check nearby paths against the solar disk. | [Caustics](../scenes/optics/caustics.scene) |
+| Projector caustics | Bounded projectors retain light paths. Dense area-source sheets can [check gaps in reverse](light-field.md#can-the-wall-see-the-lamp) through faceted and smooth glass meshes onto box faces and floors. | [Gem Drop](../scenes/physics/gem-drop.scene), [Gem Spectrum](../scenes/optics/gem-spectrum.scene) |
 | Analytic room | Five wall charts, a square panel and two spheres under a checked scene contract. | [Radiance field](../scenes/showcase/radiance-field.scene) |
 
 ## Interaction and motion

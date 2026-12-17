@@ -2,7 +2,7 @@
 (include "../lib/gem-case.inc")
 (var size 4.5 0.5 4.8)
 (var yaw 155 0 360)
-(material amber (type glass) (rgb 1 0.79 0.42) (ior 1.32))
+(material amber (type glass) (rgb 1 0.79 0.42) (dispersion $glass-dispersion) (ior 1.32))
 (include "../lib/dragon.inc")
 (body sculpture (shape dragon) (scale $size) (material amber))
 (emitter tray (bodies sculpture) (at 0.1 0.68 -0.46) (yaw $yaw))

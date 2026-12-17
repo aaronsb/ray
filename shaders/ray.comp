@@ -148,8 +148,11 @@ vec3 sampleCausticMap(vec3 p, vec3 n) {
     }
 
     float kernelNorm = 3.0 / (3.14159265 * R * R);
-    // Every pass deposits the light's full flux, so the average over passes is the irradiance
-    vec3 irradiance = flux * kernelNorm / (fluxUnits() * passes);
+    // Mesh sunlight starts with two complete passes, then rotates R, G, B.
+    vec3 samples = vec3(passes);
+    if ((pc.fieldFlags & 512u) != 0u && passes > 2.)
+        samples = 2. + floor((passes - 2. + vec3(2.,1.,0.))/3.);
+    vec3 irradiance = flux * kernelNorm / (fluxUnits() * samples);
     // Sun tint and the same 0.85 scale the direct diffuse term uses
     return irradiance * lights[0].color * 0.85;
 }
@@ -729,6 +732,18 @@ vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
     return reflect(incoming,n);
 }
 
+// Follow the red direction through the same normals as green. Visibility,
+// absorption and total internal reflection still use the primary path.
+void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering,
+                    bool reflected, vec3 refracted, float reflectionWeight) {
+    if (glassOwner == 0u || reflectionWeight <= 0.) return;
+    float redIOR = spectralIOR(mat,-1.);
+    vec3 d = reflected ? reflect(redDirection,n)
+                       : refract(redDirection,n,entering ? 1./redIOR : redIOR);
+    redDirection = dot(d,d) > .5 ? d : refracted;
+    if (!entering && !reflected) angularShift = redDirection-refracted;
+}
+
 // MAIN RENDER LOOP
 // ============================================================================
 vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass) {
@@ -871,11 +886,14 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
                     if (bounce == 0 && entering) {
                         reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
                         reflectionWeight = f;
+                        if (fringing() && mat.dispersion > 0. && mat.ior > 1.001 && hitRoot < 32767u)
+                            glassOwner = hitRoot+1u;
                     }
                     throughput *= 1. - f;
 
                 }
 #endif
+                followSpectrum(redDirection,mat,n,entering,reflected,refracted,reflectionWeight);
                 if (reflected) {
                     ray.origin = hitPoint + n * EPSILON * 2.0;
                     ray.direction = reflect(ray.direction, n);
@@ -985,21 +1003,13 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass)
                 reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
                 reflectionWeight = F;
                 throughput *= 1.-F;
-                if (fringeSpread() > 0.) glassOwner = hitInstance+1u;
+                if (fringing() && mat.dispersion > 0. && mat.ior > 1.001 && hitInstance < 32768u)
+                    glassOwner = 0x8000u | hitInstance;
             } else if (F > .5) {
                 reflectOnly = true;
             }
 #endif
-            if (glassOwner != 0u && reflectionWeight > 0.) {
-                // Follow the lower-index direction through the same normals,
-                // without another intersection query. Keep the green path
-                // for visibility, absorption and total internal reflection.
-                float redIOR = max(1.001,mat.ior-fringeSpread());
-                vec3 d = reflectOnly ? reflect(redDirection,n)
-                                     : refract(redDirection,n,entering ? 1./redIOR : redIOR);
-                redDirection = dot(d,d) > .5 ? d : refracted;
-                if (!entering && !reflectOnly) angularShift = redDirection-refracted;
-            }
+            followSpectrum(redDirection,mat,n,entering,reflectOnly,refracted,reflectionWeight);
             if (reflectOnly) {
                 ray.origin = hitPoint + n * EPSILON * 2.0;
                 ray.direction = reflect(ray.direction,n);
@@ -1286,7 +1296,7 @@ void main() {
         storeProjection(pixel,color);
         return;
     }
-    if (fringeSpread() > 0.) {
+    if (fringing()) {
         if (glassOwner != 0u) {
             storeGlass(pixel,color,right,up);
             return;

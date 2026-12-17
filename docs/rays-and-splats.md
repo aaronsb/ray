@@ -213,3 +213,49 @@ That division of work is the idea behind Ray. **Trace the view, share
 the lighting that stays useful, and spend new rays where the answer
 can change.** The [light field guide](light-field.md) covers the full
 renderer, including the specialized two-sphere room.
+
+## Can a nearby point see the lamp?
+
+A caustic is the bright pattern where reflection or refraction concentrates
+light. Send a grid of rays from a small lamp through a gem. Two neighboring
+rays can leave through different facets and land far apart. Spreading light
+uniformly between them risks painting a streak where no light can go.
+
+![A lamp sends a ray through two facets to A. A reverse ray leaves B for the lamp. A magnified patch of directions shows three hits and a miss.](figures/reverse-guide.svg)
+
+*Figure 6. A gives Ray a starting direction. B is a nearby point on the
+same surface. The quadrilateral on the right is a small patch of directions
+as seen from B. The drawing exaggerates its size.*
+
+### Aim first, then check
+
+Ray walks from A back to the lamp. On smooth glass, shifting the hit also
+changes the surface normal. Ray tracks both changes at each crossing. Let
+$\Delta x$ be the step from A to B and $\Delta\theta$ the change in aim.
+Both have two components. In a plane across the lamp, the ray moves by
+
+$$
+\Delta s \approx J_x \Delta x + J_\theta \Delta\theta .
+$$
+
+The two matrices describe the response to moving and turning. To aim at
+a point $e$ on the lamp relative to the first hit, solve for the turn
+
+$$
+\Delta\theta = J_\theta^{-1}(e-J_x\Delta x).
+$$
+
+Ray tests four directions across that patch against the real geometry.
+A ray must follow the same sequence of mesh faces and reach the emitter.
+A different facet or a new blocker can invalidate a promising guess.
+
+### Share the light once
+
+The hits divide a fixed amount of light. The [reverse pass](../shaders/includes/reverse.glsl)
+caches projector results separately from the diffuse Gaussian collectors.
+Both survive camera motion. A projector still needs an initial hit.
+
+On the [sunlit dragon](dragon.md#why-the-floor-can-also-lose-detail), Ray also
+samples inside triangles when their corners disagree or all miss. A second
+landing gets half the light only if its reverse ray reaches the solar disk
+through the same faces.

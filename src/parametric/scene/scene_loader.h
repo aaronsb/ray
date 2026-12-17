@@ -1057,6 +1057,8 @@ public:
                 mat.metallic = scalar();
             else if (key == "ior")
                 mat.ior = scalar(1, 1, 100);
+            else if (key == "dispersion")
+                mat.dispersion = scalar(1, 0, .1);
             else if (key == "emissive")
                 mat.emissive = scalar(1, 0, 1e9);
             else
