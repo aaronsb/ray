@@ -640,7 +640,7 @@ void RayRenderer::startNextFrame() {
     // Always complete the first full-resolution sweep, even on a short timer.
     const bool photons = photonsPending();
     const bool refine = (m_displaySlices > 1 && m_frameIndex <= m_displaySlices) ||
-        ((photons || m_quietFrames < 5 * m_displaySlices) &&
+        ((photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_autoSpin && !m_meshInstances.empty()) ||
@@ -2331,6 +2331,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // Subpixel samples keep the light they were taken in. Replace them at
     // growing intervals while it settles, then twice more once it is quiet.
     bool refresh = false;
+    if (!aa) m_lightQuiet = m_lightBusy = 0;
     if (!aa || m_lightBusy > 8) m_aaRounds = 2;
     if (m_lightQuiet < 4) {
         for (uint32_t at = 24; at <= m_aaFrames; at *= 4) refresh |= at == m_aaFrames;
@@ -2339,7 +2340,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         --m_aaRounds;
         refresh = true;
     }
-    if (refresh) m_aaRefreshed = m_aaFrames;
+    if (refresh) {
+        m_aaRefreshed = m_aaFrames;
+        m_quietFrames = 0; // the demand of this round is a few frames away
+    }
     // Approximate directional matches are for navigation only. A stationary
     // sweep always replaces those estimates with exact primary paths.
     const bool optics = m_field.optics && !m_field.coverage && !m_field.bounce &&
