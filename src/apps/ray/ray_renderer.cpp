@@ -1228,6 +1228,12 @@ struct CausticsPushConstants {
 };
 static_assert(sizeof(CausticsPushConstants) == 128);
 
+// Experiment: RAY_MESH_BOUNCE lets fixed meshes reflect diffuse light.
+bool RayRenderer::meshBounce() const {
+    static const bool on = qEnvironmentVariableIsSet("RAY_MESH_BOUNCE");
+    return on && !m_physics && !m_scene && !m_autoSpin;
+}
+
 bool RayRenderer::hasDispersiveGlass() const {
     const auto& materials = m_materials.materials();
     auto dispersive = [&](uint32_t id) {
@@ -2637,7 +2643,7 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
         // Movable instances are live geometry. A swinging body must never
         // leave a permanent shadow in the static gallery's radiance cache.
         const auto meshes = pc.numMeshes;
-        pc.numMeshes = 0;
+        if (!meshBounce()) pc.numMeshes = 0;
         pc.updateGI = 1;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         m_devFuncs->vkCmdDispatchIndirect(cmdBuf, m_gaussianBuffer, 0);
@@ -3148,7 +3154,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
                 m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);
                 m_devFuncs->vkCmdDispatch(cmdBuf,(count+255)/256,1,1);
                 sync();
-                pc.numMeshes = 0; // as in recordField, movable meshes stay out
+                if (!meshBounce()) pc.numMeshes = 0; // as in recordField, movable meshes stay out
                 pc.updateGI = 1;
                 m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);
                 m_devFuncs->vkCmdDispatchIndirect(cmdBuf,m_gaussianBuffer,0);

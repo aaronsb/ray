@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include <fstream>
+#include <stdexcept>
 #include <map>
 #include <sstream>
 #include <tuple>
@@ -193,6 +194,63 @@ public:
     }
 
     // Load from OBJ file (basic loader - positions and faces only)
+    // Diffuse and emissive color of a material library entry. A triangle's
+    // materialId indexes this list until the scene assigns its own IDs.
+    struct FileMaterial {
+        std::string name;
+        Vec3 diffuse{.8f, .8f, .8f}, emission;
+    };
+    std::vector<FileMaterial> fileMaterials;
+
+    static void loadMTL(const std::string& path, std::vector<FileMaterial>& list) {
+        std::ifstream file(path);
+        std::string line;
+        FileMaterial* current = nullptr;
+        while (std::getline(file, line)) {
+            std::istringstream in(line);
+            std::string key;
+            in >> key;
+            if (key == "newmtl") {
+                std::string name;
+                in >> name;
+                auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
+                current = it == list.end() ? &list.emplace_back() : &*it;
+                current->name = name;
+            } else if (current && (key == "Kd" || key == "Ke")) {
+                Vec3 c;
+                if (in >> c.x >> c.y >> c.z) (key == "Kd" ? current->diffuse : current->emission) = c;
+            }
+        }
+    }
+
+    // Average normals only across edges flatter than the crease angle, so a
+    // wall and floor sharing vertices keep their own directions.
+    void computeCreaseNormals(float degrees) {
+        const float limit = std::cos(degrees * 3.14159265f / 180);
+        std::map<std::tuple<float, float, float>, std::vector<uint32_t>> around;
+        std::vector<Vec3> face(triangles.size());
+        for (uint32_t i = 0; i < triangles.size(); ++i) {
+            const auto& t = triangles[i];
+            const Vec3 a = vertices[t.v0].position, b = vertices[t.v1].position, c = vertices[t.v2].position;
+            face[i] = cross(b - a, c - a);
+            for (const auto& p : {a, b, c}) around[{p.x, p.y, p.z}].push_back(i);
+        }
+        std::vector<Vertex> split;
+        split.reserve(3 * triangles.size());
+        for (uint32_t i = 0; i < triangles.size(); ++i)
+            for (uint32_t* id : {&triangles[i].v0, &triangles[i].v1, &triangles[i].v2}) {
+                Vertex v = vertices[*id];
+                const Vec3 own = face[i].normalized();
+                Vec3 sum;
+                for (uint32_t j : around[{v.position.x, v.position.y, v.position.z}])
+                    if (dot(own, face[j].normalized()) > limit) sum = sum + face[j];
+                v.normal = sum.length() > 0 ? sum.normalized() : own;
+                *id = uint32_t(split.size());
+                split.push_back(v);
+            }
+        vertices = std::move(split);
+    }
+
     static Mesh loadOBJ(const std::string& path, uint32_t materialId = 0) {
         Mesh mesh;
         std::ifstream file(path);
@@ -228,6 +286,20 @@ public:
                 iss >> u >> v;
                 uvs.push_back({u, v});
             }
+            else if (prefix == "mtllib") {
+                std::string name;
+                iss >> name;
+                const auto slash = path.find_last_of("/\\");
+                loadMTL((slash == std::string::npos ? "" : path.substr(0, slash + 1)) + name, mesh.fileMaterials);
+            }
+            else if (prefix == "usemtl") {
+                std::string name;
+                iss >> name;
+                auto& list = mesh.fileMaterials;
+                auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
+                materialId = uint32_t(it - list.begin());
+                if (it == list.end()) { list.emplace_back(); list.back().name = name; }
+            }
             else if (prefix == "f") {
                 // Parse face - handles v, v/vt, v/vt/vn, v//vn formats
                 std::vector<uint32_t> faceVerts;
@@ -235,26 +307,33 @@ public:
 
                 while (iss >> vertStr) {
                     uint32_t vi = 0, ti = 0, ni = 0;
+                    // Negative indices count back from the latest vertex.
+                    auto index = [](const std::string& text, size_t count) {
+                        const long i = std::stol(text);
+                        return uint32_t(i < 0 ? std::max(0l, long(count) + 1 + i) : i);
+                    };
 
                     // Parse vertex index
                     size_t slash1 = vertStr.find('/');
                     if (slash1 == std::string::npos) {
-                        vi = std::stoi(vertStr);
+                        vi = index(vertStr, positions.size());
                     } else {
-                        vi = std::stoi(vertStr.substr(0, slash1));
+                        vi = index(vertStr.substr(0, slash1), positions.size());
                         size_t slash2 = vertStr.find('/', slash1 + 1);
                         if (slash2 != std::string::npos) {
                             if (slash2 > slash1 + 1) {
-                                ti = std::stoi(vertStr.substr(slash1 + 1, slash2 - slash1 - 1));
+                                ti = index(vertStr.substr(slash1 + 1, slash2 - slash1 - 1), uvs.size());
                             }
                             if (slash2 + 1 < vertStr.size()) {
-                                ni = std::stoi(vertStr.substr(slash2 + 1));
+                                ni = index(vertStr.substr(slash2 + 1), normals.size());
                             }
                         } else if (slash1 + 1 < vertStr.size()) {
-                            ti = std::stoi(vertStr.substr(slash1 + 1));
+                            ti = index(vertStr.substr(slash1 + 1), uvs.size());
                         }
                     }
 
+                    if (!vi || vi > positions.size())
+                        throw std::runtime_error("Face refers to a missing vertex in " + path);
                     // OBJ indices are 1-based
                     auto key = std::make_tuple(vi, ti, ni);
                     auto it = seen.find(key);

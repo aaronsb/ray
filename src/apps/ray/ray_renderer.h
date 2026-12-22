@@ -210,6 +210,7 @@ public:
     }
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
+    bool meshBounce() const;
 
 
     // In-engine object editing (mesh instances)

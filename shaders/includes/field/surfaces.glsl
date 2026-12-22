@@ -167,6 +167,16 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     int mat;
     uint root;
     bool hit = hitCSG(origin,d,EPSILON,T_MAX,t,n,mat,root);
+    // Fixed meshes can bounce light too. The renderer passes no meshes here
+    // when they might move.
+    float meshT;
+    vec3 meshN;
+    uint meshMat;
+    if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,hit ? t : T_MAX,meshT,meshN,meshMat)) {
+        Material m = materials[meshMat];
+        if (m.type != MAT_DIFFUSE) return vec3(0.);
+        return directDiffuse(origin+meshT*d,meshN,vec3(m.r,m.g,m.b));
+    }
     float floorT;
     vec3 floorN;
     if (pc.floorEnabled != 0u &&

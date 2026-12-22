@@ -121,6 +121,12 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
             // Rotation plus uniform scale: the normal only needs renormalizing
             hitN = normalize(vec3(dot(inst.l2w0.xyz, n), dot(inst.l2w1.xyz, n), dot(inst.l2w2.xyz, n)));
             hitMatId = inst.materialId;
+            if (hitMatId == 0xffffffffu) {
+                // Materials from the file. These surfaces are often single
+                // sheets, so shade whichever side the ray meets.
+                hitMatId = meshTris[face].materialId;
+                if (dot(hitN,rd) > 0.) hitN = -hitN;
+            }
             hitInstance = i;
         }
     }
