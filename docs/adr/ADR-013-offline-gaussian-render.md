@@ -165,7 +165,7 @@ Run these in order. Each has a result that would change the proposal.
 4. **Light layers.** Render two lamps separately and compare their sum with a joint render. *Differences beyond noise mean something in the pipeline is not linear.*
 5. **Simplify.** Merge to a half and a tenth of the count and measure the loss. *Prefer smarter placement if merging erases caustic edges.*
 6. **Mirrors.** Place mirrored Gaussians behind a flat mirror and compare a plain export with the live view. *Keep reflections out of plain exports if they show from the wrong side or cost too many Gaussians.*
-7. **Time.** Render the pendant over one swing with light curves. *Use keyframes if curves smear moving caustics.*
+7. **Time.** Render the pendant over one swing with light curves. *Use keyframes if curves smear moving caustics.* For characters, also try carrying each Gaussian along with the triangle it was placed on while a skeleton moves the mesh, as [Instant Skinned Gaussian Avatars](https://arxiv.org/abs/2510.13978) does for scanned people. Placement already knows the triangle, so nothing has to be learned, but light and contact shadows must be refreshed as the pose changes.
 
 ## Consequences
 
