@@ -43,6 +43,16 @@ The same work queue can serve both modes. Offline it ranks Gaussians by remainin
 - A standard file with final color for other viewers. PLY works today. glTF's `KHR_gaussian_splatting` extension is ratified and can declare linear color.
 - A companion file for Ray with IDs, materials, normals, light layers and curves.
 
+### Splat assets
+
+The operator proposes going past whole scenes: ship objects as reusable assets. An asset would hold three parts.
+
+- **Gaussians** for the look, in the object's own space. Copies share them and differ only in their transform.
+- **A volume**, such as a distance field or a simplified mesh. Physics collides with it, and light rays use it for shadows and bounce, so nothing has to trace the Gaussians.
+- **An optional rig.** Placement knows the triangle under each Gaussian, so each one can take its bone weights from there. Inverse kinematics then moves bones as it does for a mesh.
+
+A whole-scene bake stores finished light, and that light is wrong as soon as an object moves or turns. An asset therefore has to store surface color, normal and roughness, and collect light where it stands. Ray already gathers light at arbitrary points for the bake. Whether it can do so for many moving copies in an interactive frame is unknown. Directional color has to turn with the object.
+
 ## Evidence so far
 
 These are small CPU studies outside the renderer. The scripts are in [tools/splats/experiments](../../tools/splats/experiments).
@@ -166,6 +176,7 @@ Run these in order. Each has a result that would change the proposal.
 5. **Simplify.** Merge to a half and a tenth of the count and measure the loss. *Prefer smarter placement if merging erases caustic edges.*
 6. **Mirrors.** Place mirrored Gaussians behind a flat mirror and compare a plain export with the live view. *Keep reflections out of plain exports if they show from the wrong side or cost too many Gaussians.*
 7. **Time.** Render the pendant over one swing with light curves. *Use keyframes if curves smear moving caustics.* For characters, also try carrying each Gaussian along with the triangle it was placed on while a skeleton moves the mesh, as [Instant Skinned Gaussian Avatars](https://arxiv.org/abs/2510.13978) does for scanned people. Placement already knows the triangle, so nothing has to be learned, but light and contact shadows must be refreshed as the pose changes.
+8. **Assets.** Turn one mesh into a Gaussian asset with its own simple volume, then place it several times in a room, turned different ways, and compare with the live meshes. Next, let one copy fall and rest on another through the volumes. *Keep baked whole scenes only if relighting the copies costs more than tracing the meshes.*
 
 ## Consequences
 
