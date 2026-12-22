@@ -159,8 +159,10 @@ bool insideReceiver(uint receiver, vec3 p) {
     if (receiver == FLOOR_RECEIVER) return true;
     if (receiver == NO_GUIDE) return false;
     CSGPrimitive box = primitives[receiver];
-    vec3 halfSize = vec3(box.param0,box.param1,box.param2)*transforms[receiver].scale;
-    return all(lessThanEqual(abs(p-vec3(box.x,box.y,box.z)),halfSize+.0002));
+    CSGTransform t = transforms[receiver];
+    vec3 halfSize = vec3(box.param0,box.param1,box.param2)*t.scale;
+    vec3 local = transpose(buildRotationMatrix(t.rotX,t.rotY,t.rotZ))*(p-vec3(box.x,box.y,box.z));
+    return all(lessThanEqual(abs(local),halfSize+.0002));
 }
 
 // Sunlight fixes direction instead of emitter position. Find the receiver

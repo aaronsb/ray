@@ -2109,9 +2109,11 @@ void RayRenderer::buildAccelerationStructures() {
     };
 
     // Mask 1 covers procedural roots and the invisible surface in world space.
+    // The hierarchy is built once, so a shape on a track needs room to turn.
+    const bool turning = m_scene && m_scene->animated.count("shape");
     std::vector<VkAabbPositionsKHR> boxes;
     for (uint32_t i = 0; m_causticsActive && i < m_csgScene.primitiveCount(); ++i) {
-        const auto b = m_csgScene.computePrimitiveAABB(i);
+        const auto b = m_csgScene.computePrimitiveAABB(i, turning);
         boxes.push_back({b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z});
     }
     if (!boxes.empty()) {
