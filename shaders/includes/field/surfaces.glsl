@@ -42,7 +42,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
     uint epoch = pc.fieldFrame + 1u;
-    if (pc.updateGI != 13u && pc.updateGI != 15u) {
+    if (pc.updateGI != 13u && pc.updateGI < 15u) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
         if (valid && gi.samples[id].status != 0u) {
             atomicMax(gi.samples[id].epoch,epoch);

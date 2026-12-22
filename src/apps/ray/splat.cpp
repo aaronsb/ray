@@ -887,7 +887,7 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                     const auto& s = at[start+i];
                     points[i] = {s.position,s.surface,s.normal,s.material,s.ray,0.f};
                 }
-                if (!trace(uint32_t(n),15)) return false;
+                if (!trace(uint32_t(n),16)) return false;
                 for (size_t i=0; i<n; ++i) {
                     const auto& mat = mats.at(points[i].material);
                     QVector3D c = QVector3D(mat.r,mat.g,mat.b)*(points[i].position+points[i].normal+points[i].ray);

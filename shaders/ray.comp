@@ -1301,6 +1301,13 @@ void sampleLight(uint i) {
     uint surface = lens[base].work;
     rngState = pcgHash(i ^ pcgHash(floatBitsToUint(p.x)) ^ floatBitsToUint(p.z));
     vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),sampleCausticMap(p,n));
+    // Pass 16 includes the image on the surface, for judging visible detail.
+    Material m = materials[lens[base+1u].work];
+    if (pc.updateGI == 16u && hasImage(m) && (surface & 0x80000000u) != 0u) {
+        uint instance = surface & 0x7fffffffu;
+        vec3 image = imageColor(m.baseMap,instance,meshFaceAt(instance,p,n,lens[base+1u].work),p);
+        for (uint k=0u; k<3u; ++k) layers[k] *= image;
+    }
     for (uint k=0u; k<3u; ++k) {
         uvec3 bits = floatBitsToUint(layers[k]);
         lens[base+k].rg = bits.x;
@@ -1310,7 +1317,7 @@ void sampleLight(uint i) {
 }
 
 void main() {
-    if (pc.updateGI == 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 15u || pc.updateGI == 16u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 
