@@ -107,6 +107,7 @@ ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/images.py
 python3 tests/splats.py
+python3 tests/textures.py
 ```
 
 The first two commands work without a visible window. Install `spirv-val`

@@ -516,13 +516,21 @@ Ray getCameraRay(vec2 uv) {
 
 // Shadow rays contribute to the cached radiance as well as the eye path.
 bool hitMeshes(Ray r, float tMin, float tMax,
-               out float hitT, out vec3 hitN, out uint hitMatId) {
-    bool blocked = meshAssets && hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshes, hitT, hitN, hitMatId);
+               out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance, out uint hitFace) {
+    bool blocked = meshAssets && hitMeshesRay(r.origin, r.direction, tMin, tMax, pc.numMeshes, hitT, hitN,
+                                              hitMatId, hitInstance, hitFace);
     recordSegment(r.origin,r.direction,blocked ? hitT : tMax);
     return blocked;
 }
 
+bool hitMeshes(Ray r, float tMin, float tMax,
+               out float hitT, out vec3 hitN, out uint hitMatId) {
+    uint instance, face;
+    return hitMeshes(r,tMin,tMax,hitT,hitN,hitMatId,instance,face);
+}
+
 #include "projector.glsl"
+#include "image_texture.glsl"
 // AREA LIGHT SAMPLING IMPLEMENTATION
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
@@ -799,7 +807,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         int csgMatId = 0;
 #endif
 
-        uint hitInstance, hitRoot;
+        uint hitInstance, hitRoot, hitFace;
         bool hitMesh;
         // A directional probe already knows its exact first intersection.
         // Only the secondary rays need to find a new surface.
@@ -809,13 +817,15 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             hitMatId = seedMaterial;
             hitMesh = (receiver & 0x80000000u) != 0u;
             hitInstance = receiver & 0x7fffffffu;
+            if (hitMesh && hasImage(materials[seedMaterial]))
+                hitFace = meshFaceAt(hitInstance,ray.origin,seedNormal,seedMaterial);
             hitFloorFlag = receiver == 1u;
             hitCSGFlag = !hitMesh && !hitFloorFlag;
             hitRoot = receiver - 2u;
             csgMatId = int(seedMaterial);
         } else {
             hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
-                                          t,normal,hitMatId,hitInstance);
+                                          t,normal,hitMatId,hitInstance,hitFace);
 
 #if FEATURE_CSG
             // CSG object test (interval-based, exact edges)
@@ -969,6 +979,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Material mat = materials[hitMatId];
         uint matType = mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
+        if (hasImage(mat)) baseColor *= imageColor(mat.baseMap,hitInstance,hitFace,hitPoint);
         if (bounce==0 && pc.updateGI!=13u && meshInstances[hitInstance].selected!=0u) {
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
             color+=vec3(.05,.85,1.)*(.04+rim);

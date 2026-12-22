@@ -320,6 +320,40 @@ int main(int argc, char** argv) {
             CHECK(std::abs(polished.vertices[i].normal.length() - 1.f) < 1e-5f);
         }
     }
+    // Material libraries name images with options, spaces and either slash.
+    {
+        using parametric::Mesh;
+        CHECK(Mesh::mapFile("  -s 2 2 1 -clamp on -o .5 my stone.png \r") == "my stone.png");
+        CHECK(Mesh::mapFile("maps\\old\\wall 2.png") == "maps/old/wall 2.png");
+        CHECK(Mesh::mapFile("-s 1 2.png") == "2.png" && Mesh::mapFile("-dash.png") == "-dash.png");
+        CHECK(Mesh::mapFile(" -s 1 1 1 7") == "7" && Mesh::mapFile("  ").empty());
+        QTemporaryDir dir;
+        CHECK(dir.isValid());
+        const auto root = dir.path().toStdString() + "/";
+        std::ofstream(root + "wall.mtl") << "newmtl stone\nKd 0.5 0.6 0.7\nmap_Kd -s 1 1 1 maps\\my stone.png\n"
+                                            "newmtl plain\nKd 0.1 0.2 0.3\n"
+                                            "newmtl trim\nmap_Kd maps/my stone.png\n"
+                                            "newmtl lamp\nKe 2 2 2\nmap_Kd lamp.png\n";
+        std::ofstream(root + "wall.obj") << "mtllib wall.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+                                            "vt 0 0\nvt 3 0\nvt 3 -2\n"
+                                            "usemtl stone\nf 1/1 2/2 3/3\nusemtl plain\nf 1 3 4\n"
+                                            "usemtl trim\nf 1/1 3/3 4/2\nusemtl lamp\nf 1/1 2/2 4/3\n";
+        parametric::SceneData study;
+        CHECK(parametric::SceneLoader::loadString(R"(
+            (physics off)
+            (obj-mesh wall "wall.obj")
+            (instance wall (at 0 0 0) file-materials)
+        )", study, root));
+        const auto& images = study.materials.images();
+        CHECK(images.size() == 1 && images[0] == root + "maps/my stone.png");
+        auto map = [&](const char* name) { return study.materials.materials()[study.materials.find(name)].baseMap; };
+        CHECK(map("wall/stone") == 1 && map("wall/trim") == 1);
+        CHECK(map("wall/plain") == 0 && map("wall/lamp") == 0);
+        // Splitting vertices at creases keeps their coordinates.
+        const auto& wall = study.objMeshes.at("wall");
+        const auto& corner = wall.vertices[wall.triangles[0].v2];
+        CHECK(corner.u == 3 && corner.v == -2);
+    }
     const auto tree = parametric::parseSExp(R"(
         (physics off)
         (var seed 18 0 50)
