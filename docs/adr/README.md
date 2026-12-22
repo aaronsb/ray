@@ -18,5 +18,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [010 · Denoising](ADR-010-denoising-strategy.md) | Earlier filtering options. The display path has no temporal image history. |
 | [011 · Scattering model](ADR-011-path-scattering-model.md) | Earlier material and path design. See [materials](../materials.md) for current approximations. |
 | [012 · Gaussian global illumination](ADR-012-gaussian-gi.md) | Historical proposal. Today Ray gathers surface measurements and tracks focused light separately. |
+| [013 · Offline Gaussian render](ADR-013-offline-gaussian-render.md) | Working draft. Nothing is implemented, and its experiments decide whether it is accepted. |
 
 The repository has no record numbered 007.
