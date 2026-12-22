@@ -112,6 +112,10 @@ struct SplatSweep {
         V position, normal, ray;
         float sigma;
         uint32_t surface, material;
+        // Placed samples can set their own footprint axes. A null tangent
+        // leaves the footprint to the viewing direction.
+        V tangent;
+        float across = 0;
     };
 
     // Equal solid angles in the hemisphere facing the discovery camera.

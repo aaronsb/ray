@@ -47,12 +47,12 @@ struct SplatPlacement {
     void generate(float spacing, std::deque<Sample>& out) const {
         out.clear();
         for (const auto& s : solids) {
-            auto add = [&](V p, V n, float step) {
+            auto add = [&](V p, V n, float along, float across, V tangent) {
                 // Drop faces buried in, or resting against, another solid.
                 const V outside = p + .002f * n;
                 for (const auto& other : solids)
                     if (&other != &s && other.contains(outside)) return;
-                out.push_back({p, n, -n, .76f * step, s.surface, s.material});
+                out.push_back({p, n, -n, along, s.surface, s.material, tangent, across});
             };
             if (s.type == parametric::CSGPrimType::Sphere) {
                 const float r = s.half.x();
@@ -61,7 +61,7 @@ struct SplatPlacement {
                     const float z = 1 - 2 * (i + .5f) / count, a = i * 2.39996323f;
                     const float h = std::sqrt(std::max(0.f, 1 - z * z));
                     const V n(h * std::cos(a), h * std::sin(a), z);
-                    add(s.center + r * n, n, spacing);
+                    add(s.center + r * n, n, .76f * spacing, .76f * spacing, V());
                 }
                 continue;
             }
@@ -70,14 +70,19 @@ struct SplatPlacement {
                     const int a = (k + 1) % 3, b = (k + 2) % 3;
                     const int na = std::max(1, int(std::lround(2 * s.half[a] / spacing)));
                     const int nb = std::max(1, int(std::lround(2 * s.half[b] / spacing)));
-                    // A thin edge has fewer rows than the spacing asks for.
-                    const float step = std::min({spacing, 2 * s.half[a] / na, 2 * s.half[b] / nb});
+                    const float ha = 2 * s.half[a] / na, hb = 2 * s.half[b] / nb;
+                    // Half opacity falls at 1.177 sigma. In the outer rows,
+                    // put it on the edge of the face, half a step away.
+                    auto sigma = [](int i, int count, float step) {
+                        return (i == 0 || i == count - 1 ? .5f / 1.177f : .76f) * step;
+                    };
                     const V n = float(sign) * s.axis[k];
                     for (int j = 0; j < nb; ++j)
                         for (int i = 0; i < na; ++i)
                             add(s.center + s.half[k] * n +
                                     s.half[a] * ((2 * i + 1.f) / na - 1) * s.axis[a] +
-                                    s.half[b] * ((2 * j + 1.f) / nb - 1) * s.axis[b], n, step);
+                                    s.half[b] * ((2 * j + 1.f) / nb - 1) * s.axis[b], n,
+                                sigma(i, na, ha), sigma(j, nb, hb), s.axis[a]);
                 }
         }
     }

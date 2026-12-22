@@ -668,7 +668,7 @@ struct RayRenderer::SplatWriter {
 
 bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, uint32_t skyCount,
                                const std::function<bool(uint32_t, uint32_t)>& settle,
-                               const std::function<bool(uint32_t)>& trace) {
+                               const std::function<bool(uint32_t, uint32_t)>& trace) {
     const auto *source = m_splats ? &*m_splats : nullptr;
     const auto rest = source ? 3 * (source->coefficients - 1) : 45u;
     float x, y, z;
@@ -738,8 +738,9 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
     const uint32_t limit = std::min({65535u * 256u, limits.maxStorageBufferRange / 128u,
                                      limits.maxComputeWorkGroupCount[0] * 256u});
     auto append = [&](QVector3D pos, QVector3D n, QVector3D view, float sigma,
-                      SplatAppearance& appearance) {
-        auto tangent = QVector3D::crossProduct(n, view);
+                      SplatAppearance& appearance, QVector3D along = {}, float across = 0) {
+        const bool placedAxes = !along.isNull();
+        auto tangent = placedAxes ? along : QVector3D::crossProduct(n, view);
         if (tangent.lengthSquared() < 1.e-8f) {
             const auto axis = std::abs(n.x()) < .9f ? QVector3D(1,0,0) : QVector3D(0,1,0);
             tangent = QVector3D::crossProduct(n, axis);
@@ -752,8 +753,9 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
         sigma = std::max(1.e-9f, sigma);
         tail[0] = 4.6f;
         tail[1] = std::log(sigma);
-        tail[2] = std::log(sigma / std::max(.2f, std::abs(QVector3D::dotProduct(n, view))));
-        tail[3] = std::log(.1f * sigma);
+        tail[2] = std::log(placedAxes ? std::max(1.e-9f, across)
+                                      : sigma / std::max(.2f, std::abs(QVector3D::dotProduct(n, view))));
+        tail[3] = std::log(.1f * (placedAxes ? std::min(sigma, across) : sigma));
         tail[4] = q.scalar();
         tail[5] = q.x();
         tail[6] = q.y();
@@ -864,7 +866,8 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
     };
     auto write = [&](const SplatSweep::Sample& s, SplatAppearance& fit) {
         return append(scale*inverse(s.position-origin),inverse(s.normal).normalized(),
-                      inverse(s.ray).normalized(),scale*s.sigma,fit);
+                      inverse(s.ray).normalized(),scale*s.sigma,fit,
+                      inverse(s.tangent).normalized(),scale*s.across);
     };
     // Keep only the difficult fits until the end of each batch. A second
     // rotated hemisphere reduces angular aliasing across sharp boundaries.
@@ -881,7 +884,7 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
             queueDirections(s,extra,count,0.f);
             count += extra;
         }
-        if (!count || !trace(count)) return false;
+        if (!count || !trace(count,13)) return false;
         int next = 0;
         pending.clear();
         for (; start<end; ++start) {
@@ -899,12 +902,37 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
             const int batch = std::min<int>(pending.size()-i,capacity/more);
             for (int j=0; j<batch; ++j)
                 queueDirections(samples[pending[i+j].index],more,j*more,1.71f);
-            if (!trace(batch*more)) return false;
+            if (!trace(batch*more,13)) return false;
             for (int j=0; j<batch; ++j) {
                 auto& entry = pending[i++];
                 gather(entry.fit,j*more,more);
                 if (!write(samples[entry.index],entry.fit)) return false;
             }
+        }
+    }
+    // Linear light at each diffuse sample, before surface color and display
+    // conversion. Twelve floats: position, then direct, bounce and caustics.
+    const auto lightPath = qEnvironmentVariable("RAY_SPLAT_LIGHT");
+    if (!lightPath.isEmpty() && m_bakeView+1 == m_bakeViews) {
+        QFile light(lightPath);
+        if (!light.open(QIODevice::WriteOnly)) return false;
+        std::vector<float> rows;
+        for (size_t start=0; start<samples.size(); start+=capacity) {
+            const int count = std::min<size_t>(capacity,samples.size()-start);
+            for (int i=0; i<count; ++i) {
+                const auto& s = samples[start+i];
+                probes[i] = {s.position,s.surface,s.normal,s.material,s.ray,0.f};
+            }
+            if (!trace(count,15)) return false;
+            rows.clear();
+            for (int i=0; i<count; ++i) {
+                const auto& s = samples[start+i];
+                if (materials.at(s.material).type != uint32_t(parametric::MaterialType::Diffuse)) continue;
+                for (const auto& v : {s.position,probes[i].position,probes[i].normal,probes[i].ray})
+                    rows.insert(rows.end(),{v.x(),v.y(),v.z()});
+            }
+            const qint64 bytes = rows.size()*sizeof(float);
+            if (light.write(reinterpret_cast<const char*>(rows.data()),bytes) != bytes) return false;
         }
     }
     printf("Radiance: %zu probes, %zu occluded, %zu refined, %d SH terms\n", tested,rejected,refined,terms);

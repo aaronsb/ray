@@ -305,7 +305,9 @@ private:
     uint32_t m_quietFrames = 0;
     uint32_t m_displaySlices = 1;
     qint64 m_refineStart = 0;
-    static constexpr uint32_t sunPassLimit = 128;
+    // RAY_CAUSTIC_PASSES lets a bake accumulate past the interactive limit.
+    const uint32_t sunPassLimit = std::max(1, qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") ?
+                                              qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
@@ -322,7 +324,7 @@ private:
     RayPushConstants m_bakePC{};
     bool exportSplats(const QString&, QSize, void* staging, uint32_t skyCount,
                       const std::function<bool(uint32_t, uint32_t)>& settle,
-                      const std::function<bool(uint32_t)>& trace);
+                      const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);

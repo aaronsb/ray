@@ -1,6 +1,6 @@
 # ADR-013: Render light into Gaussians offline
 
-> Working draft, written before the experiments that decide it. Only the placement experiment exists in code, behind environment variables. See the [current architecture](../architecture.md) for what Ray does today.
+> Working draft, written before the experiments that decide it. Only the experiments exist in code, behind environment variables. See the [current architecture](../architecture.md) for what Ray does today.
 
 Status: Draft
 Date: 2026-12-22
@@ -20,9 +20,11 @@ Interactive mode must answer immediately. Producing a Gaussian dataset can take 
 
 ## Proposed decision
 
+Treat a splat dataset as the framebuffer: light is rendered into the scene, and a view is one way of reading it. Unlike a pixel grid, its resolution goes where it is chosen to go, and visibility is settled when it is read.
+
 Add an offline mode that computes light into Gaussians and exports the result. It shares Ray's intersection, material and photon code with interactive mode, which keeps its current behavior.
 
-1. **Place from geometry.** Sample surfaces directly. Derive spacing from the closest intended viewing distance and resolution, then refine where the light changes quickly.
+1. **Place from geometry.** Sample surfaces directly. Derive spacing from the closest intended viewing distance and resolution, then refine where the light changes quickly. A short photon pass shows where that is.
 2. **Collect linear light.** Keep running averages in linear floating point. Store surface color separately from the light arriving at the surface.
 3. **Solve directly.** Fit directional color and time curves by least squares. Use no neural network and no image-based training.
 4. **Feed light back.** Let bounce rays read light already stored where they land, so successive passes add bounces.
@@ -32,7 +34,9 @@ Add an offline mode that computes light into Gaussians and exports the result. I
 
 Each Gaussian carries a permanent ID, a surface and material ID and a position relative to its object. Light samples can carry a time, and animation advances on a fixed clock. These fields are cheap to include now and hard to add once files exist.
 
-Sharp reflections stay out of the stored color. Ray traces them live from the stored scene, and a plain export accepts softer ones.
+Sharp reflections stay out of the surface color. Ray traces them live from the stored scene. For other viewers, flat mirrors may be able to use mirrored Gaussians placed behind the surface, as trained captures often do. That is untested here.
+
+The same work queue can serve both modes. Offline it ranks Gaussians by remaining error. During interactive edits it can rank them by distance and visibility, as Ray does for reflections today.
 
 ### Output
 
@@ -63,7 +67,27 @@ The first experiment ran in Ray on the [radiosity box](../../scenes/showcase/rad
 
 Placement passes its test. Much of the gain comes from surfaces the sweep never saw. On the pixels it did cover, equal counts give 1.24 against 1.02 through the front, 4.82 against 1.39 inside and 2.36 against 1.40 close up, and the 0.16 million version is worse than the sweep in two of the three groups. The second row shows that better light alone does not explain the result.
 
+A later change makes the outermost Gaussians on a box face narrower across the edge, so half opacity falls on the edge itself. Error along edges fell from 19.6 to 10.3 inside the room, and the 0.16 million version then scored 1.51, 1.88 and 1.76, ahead of the sweep in all three groups.
+
 The scene has eight boxes and only matte or emissive surfaces. The sweep used its default path, which stays outside the room. Curved shapes, Boolean solids, meshes and infinite floors are untested. The live reference uses the same light cache, so these numbers do not measure whether the light itself is correct.
+
+### Render time, 22 December 2026
+
+The second experiment uses the glass spheres and cube of [caustics-box](../../scenes/optics/caustics-box.scene). It stores linear light at the Gaussians and compares the caustics on the floor with [a separate photon tracer](../../tools/splats/experiments/caustic_reference.cpp) that shares no code with Ray and follows the same glass rules. Two reference runs of 8 billion photons average to about 1.7% noise.
+
+| Passes | Error, 0.02 cells | Total light | Error, 0.01 cells | Total light | Error, 0.005 cells | Total light |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 31.5% | −0.1% | 39.5% | −0.4% | 45.3% | −2.2% |
+| 64 | 11.0% | −0.2% | 15.2% | −1.6% | 22.3% | −10.7% |
+| 256 | 7.0% | −0.3% | 9.6% | −2.2% | 17.6% | −12.8% |
+| 1,024 | 5.3% | −0.4% | 7.2% | −2.5% | 16.3% | −13.4% |
+| 4,096 | 4.6% | −0.4% | 6.3% | −2.6% | not run | not run |
+
+Longer renders keep improving, with most of the gain in the first 1,024 passes. Interactive mode stops at 128. Finer cells lose light because the photon table drops a cell when both of its slots are taken, and the lit floor needs about 3.9 of 4.2 million slots at 0.005. Depositing on the Gaussians would remove the table.
+
+A 200 million photon hint also shows where detail is needed. In a CPU study of the same floor, 16,384 patches placed by photon contrast lost 2.9% of the light's detail, against 3.2% for 65,536 evenly spaced patches.
+
+Shadow edges are still ragged in both versions, because each Gaussian samples a hard shadow at one point. Objects seen in the glass are blurred, as the first study predicts. This experiment covers sunlight through analytic glass. Bounce light, lamps and meshes are untested.
 
 The first study in the table models a mirror over a checkered floor and is not a measurement of Ray's exporter.
 
@@ -93,7 +117,8 @@ Run these in order. Each has a result that would change the proposal.
 3. **Feedback.** Compare stored-light bounces with a path-traced reference in a closed colored room. *Fall back to traced bounces if light leaks or gains energy.*
 4. **Light layers.** Render two lamps separately and compare their sum with a joint render. *Differences beyond noise mean something in the pipeline is not linear.*
 5. **Simplify.** Merge to a half and a tenth of the count and measure the loss. *Prefer smarter placement if merging erases caustic edges.*
-6. **Time.** Render the pendant over one swing with light curves. *Use keyframes if curves smear moving caustics.*
+6. **Mirrors.** Place mirrored Gaussians behind a flat mirror and compare a plain export with the live view. *Keep reflections out of plain exports if they show from the wrong side or cost too many Gaussians.*
+7. **Time.** Render the pendant over one swing with light curves. *Use keyframes if curves smear moving caustics.*
 
 ## Consequences
 
@@ -126,5 +151,5 @@ Run these in order. Each has a result that would change the proposal.
 - Should Gaussians on glass store color at all, or only geometry and material?
 - How should an infinite floor be sampled?
 - How are light layers kept small in scenes with many lamps?
-- Which scene becomes the fixed benchmark for all six experiments?
+- Which scenes become the fixed benchmark for the experiments?
 - Should a more mature library manage scenes and geometry? Placement needs only positions, normals, and surface and material IDs, so the source can change. This could also let Ray act as a renderer for Blender. Decide after the experiments show the approach works.

@@ -3083,7 +3083,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
     // Visibility has been consumed before the first probe batch. Reuse
     // that region of both buffers without touching the AA history plane.
-    auto trace = [&](uint32_t count) {
+    auto trace = [&](uint32_t count, uint32_t pass) {
         const VkDeviceSize bytes = VkDeviceSize(count) * sizeof(SplatProbe);
         if (bytes > hitBytes || m_devFuncs->vkResetCommandPool(dev,cmdPool,0) != VK_SUCCESS ||
             m_devFuncs->vkBeginCommandBuffer(cmdBuf,&beginInfo) != VK_SUCCESS) return false;
@@ -3095,7 +3095,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf,VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&barrier,0,nullptr,0,nullptr);
         auto pc = m_bakePC;
-        pc.updateGI = 13;
+        pc.updateGI = pass;
         pc.sliceIndex = count;
         m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
         m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
