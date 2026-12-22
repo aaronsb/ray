@@ -287,7 +287,8 @@ def test_baked(directory):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp:
-        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
-                     test_settled_edges, test_baked):
+    # Each test waits for its own screenshots, so none may see another's.
+    for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
+                 test_settled_edges, test_baked):
+        with tempfile.TemporaryDirectory() as temp:
             test(Path(temp))
