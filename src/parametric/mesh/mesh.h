@@ -5,9 +5,11 @@
 
 #include "../types.h"
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 #include <string>
 #include <fstream>
+#include <stdexcept>
 #include <map>
 #include <sstream>
 #include <tuple>
@@ -192,7 +194,126 @@ public:
         return gpu;
     }
 
-    // Load from OBJ file (basic loader - positions and faces only)
+    // Diffuse and emissive color of a material library entry, with the path
+    // of the image that multiplies the diffuse color, if any. A triangle's
+    // materialId indexes this list until the scene assigns its own IDs.
+    struct FileMaterial {
+        std::string name;
+        Vec3 diffuse{.8f, .8f, .8f}, emission;
+        std::string image;
+    };
+    std::vector<FileMaterial> fileMaterials;
+    std::vector<std::string> missingLibraries;
+    bool authoredNormals = false;
+
+    static std::string trimmed(const std::string& text) {
+        const auto first = text.find_first_not_of(" \t\r"), last = text.find_last_not_of(" \t\r");
+        return first == std::string::npos ? "" : text.substr(first, last - first + 1);
+    }
+
+    // Names run to the end of the line and may contain spaces.
+    static std::string restOfLine(std::istream& in) {
+        std::string text;
+        std::getline(in, text);
+        return trimmed(text);
+    }
+
+    // The file name of a map statement. It may contain spaces and Windows
+    // separators. Options and their values come first and are skipped.
+    static std::string mapFile(std::string text) {
+        auto trim = [&] { text = trimmed(text); };
+        // Remove the first word, but never the whole name.
+        auto drop = [&](auto&& matches) {
+            const auto end = text.find_first_of(" \t");
+            if (end == std::string::npos || !matches(text.substr(0, end))) return false;
+            text.erase(0, end);
+            trim();
+            return true;
+        };
+        auto number = [](const std::string& word) {
+            char* end = nullptr;
+            std::strtof(word.c_str(), &end);
+            return *end == 0;
+        };
+        static const std::map<std::string, int> words{
+            {"-blendu", 1}, {"-blendv", 1}, {"-cc", 1}, {"-clamp", 1}, {"-imfchan", 1}, {"-type", 1},
+            {"-bm", 0}, {"-boost", 0}, {"-mm", 0}, {"-o", 0}, {"-s", 0}, {"-t", 0}, {"-texres", 0}};
+        trim();
+        for (int values = 0; drop([&](const std::string& word) {
+                 const auto option = words.find(word);
+                 if (option != words.end()) values = option->second;
+                 return option != words.end();
+             });) {
+            if (values) drop([](const auto&) { return true; });
+            else for (int i = 0; i < 3 && drop(number); ++i) {}
+        }
+        std::replace(text.begin(), text.end(), '\\', '/');
+        return text;
+    }
+
+    static bool loadMTL(const std::string& path, std::vector<FileMaterial>& list) {
+        std::ifstream file(path);
+        if (!file.is_open()) return false;
+        std::string line;
+        FileMaterial* current = nullptr;
+        while (std::getline(file, line)) {
+            std::istringstream in(line);
+            std::string key;
+            in >> key;
+            if (key == "newmtl") {
+                const std::string name = restOfLine(in);
+                auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
+                current = it == list.end() ? &list.emplace_back() : &*it;
+                current->name = name;
+            } else if (current && key == "map_Kd") {
+                std::string name = mapFile(restOfLine(in));
+                const auto slash = path.find_last_of("/\\");
+                if (!name.empty() && name[0] != '/' && slash != std::string::npos)
+                    name = path.substr(0, slash + 1) + name;
+                current->image = name;
+            } else if (current && (key == "Kd" || key == "Ke")) {
+                Vec3 c;
+                if (in >> c.x >> c.y >> c.z) (key == "Kd" ? current->diffuse : current->emission) = c;
+            }
+        }
+        return true;
+    }
+
+    // Average normals only across edges flatter than the crease angle, so a
+    // wall and floor sharing vertices keep their own directions. Normals
+    // that came with the file stay as they are.
+    void computeCreaseNormals(float degrees) {
+        const float limit = std::cos(degrees * 3.14159265f / 180);
+        std::map<std::tuple<float, float, float>, std::vector<uint32_t>> around;
+        std::vector<Vec3> face(triangles.size());
+        for (uint32_t i = 0; i < triangles.size(); ++i) {
+            const auto& t = triangles[i];
+            const Vec3 a = vertices[t.v0].position, b = vertices[t.v1].position, c = vertices[t.v2].position;
+            face[i] = cross(b - a, c - a);
+            for (const auto& p : {a, b, c}) around[{p.x, p.y, p.z}].push_back(i);
+        }
+        std::vector<Vertex> split;
+        split.reserve(3 * triangles.size());
+        for (uint32_t i = 0; i < triangles.size(); ++i)
+            for (uint32_t* id : {&triangles[i].v0, &triangles[i].v1, &triangles[i].v2}) {
+                Vertex v = vertices[*id];
+                if (authoredNormals && v.normal.length() > 0) {
+                    *id = uint32_t(split.size());
+                    split.push_back(v);
+                    continue;
+                }
+                const Vec3 own = face[i].normalized();
+                Vec3 sum;
+                for (uint32_t j : around[{v.position.x, v.position.y, v.position.z}])
+                    if (dot(own, face[j].normalized()) > limit) sum = sum + face[j];
+                v.normal = sum.length() > 0 ? sum.normalized() : own;
+                *id = uint32_t(split.size());
+                split.push_back(v);
+            }
+        vertices = std::move(split);
+    }
+
+    // Read positions, normals, texture coordinates, faces and materials.
     static Mesh loadOBJ(const std::string& path, uint32_t materialId = 0) {
         Mesh mesh;
         std::ifstream file(path);
@@ -228,6 +349,28 @@ public:
                 iss >> u >> v;
                 uvs.push_back({u, v});
             }
+            else if (prefix == "mtllib") {
+                const auto slash = path.find_last_of("/\\");
+                const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
+                const std::string names = restOfLine(iss);
+                // One name with spaces, or several names.
+                if (!loadMTL(folder + names, mesh.fileMaterials)) {
+                    std::istringstream words(names);
+                    std::vector<std::string> missing;
+                    size_t count = 0;
+                    for (std::string name; words >> name; ++count)
+                        if (!loadMTL(folder + name, mesh.fileMaterials)) missing.push_back(folder + name);
+                    if (missing.size() == count) missing = {folder + names};
+                    mesh.missingLibraries.insert(mesh.missingLibraries.end(), missing.begin(), missing.end());
+                }
+            }
+            else if (prefix == "usemtl") {
+                const std::string name = restOfLine(iss);
+                auto& list = mesh.fileMaterials;
+                auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
+                materialId = uint32_t(it - list.begin());
+                if (it == list.end()) { list.emplace_back(); list.back().name = name; }
+            }
             else if (prefix == "f") {
                 // Parse face - handles v, v/vt, v/vt/vn, v//vn formats
                 std::vector<uint32_t> faceVerts;
@@ -235,26 +378,33 @@ public:
 
                 while (iss >> vertStr) {
                     uint32_t vi = 0, ti = 0, ni = 0;
+                    // Negative indices count back from the latest vertex.
+                    auto index = [](const std::string& text, size_t count) {
+                        const long i = std::stol(text);
+                        return uint32_t(i < 0 ? std::max(0l, long(count) + 1 + i) : i);
+                    };
 
                     // Parse vertex index
                     size_t slash1 = vertStr.find('/');
                     if (slash1 == std::string::npos) {
-                        vi = std::stoi(vertStr);
+                        vi = index(vertStr, positions.size());
                     } else {
-                        vi = std::stoi(vertStr.substr(0, slash1));
+                        vi = index(vertStr.substr(0, slash1), positions.size());
                         size_t slash2 = vertStr.find('/', slash1 + 1);
                         if (slash2 != std::string::npos) {
                             if (slash2 > slash1 + 1) {
-                                ti = std::stoi(vertStr.substr(slash1 + 1, slash2 - slash1 - 1));
+                                ti = index(vertStr.substr(slash1 + 1, slash2 - slash1 - 1), uvs.size());
                             }
                             if (slash2 + 1 < vertStr.size()) {
-                                ni = std::stoi(vertStr.substr(slash2 + 1));
+                                ni = index(vertStr.substr(slash2 + 1), normals.size());
                             }
                         } else if (slash1 + 1 < vertStr.size()) {
-                            ti = std::stoi(vertStr.substr(slash1 + 1));
+                            ti = index(vertStr.substr(slash1 + 1), uvs.size());
                         }
                     }
 
+                    if (!vi || vi > positions.size())
+                        throw std::runtime_error("Face refers to a missing vertex in " + path);
                     // OBJ indices are 1-based
                     auto key = std::make_tuple(vi, ti, ni);
                     auto it = seen.find(key);
@@ -291,6 +441,7 @@ public:
                 break;
             }
         }
+        mesh.authoredNormals = hasNormals;
         if (!hasNormals) {
             mesh.computeNormals();
         }

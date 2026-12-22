@@ -111,7 +111,11 @@ across the view. The pixel positions stay fixed.
    surface, normal and distance to the tangent plane on lookup. A gather
    considers up to 25 cells on a box face or axis-aligned plane and up to 27 elsewhere.
    An occupied slot can be reclaimed by a primary view after four absent
-   frames or a full display sweep, whichever takes longer. Hash collisions can still leave gaps.
+   frames or a full display sweep, whichever takes longer.
+   A cell can hold several faces of a column, step or ledge. A face that
+   finds its slot taken uses a second one, chosen by its direction and
+   plane, and a lookup tries that slot when the first holds another face.
+   A gap remains only where both slots are taken.
 2. **Request work.** One frame stamp coalesces requests for the same
    slot. The [GPU queue](../shaders/includes/field/cache.glsl) serves visible
    holes, urgent refinements, slower refinements and secondary paths in that
@@ -120,10 +124,11 @@ across the view. The pixel positions stay fixed.
    A camera translation generally moves nearby surfaces farther in pixels.
 3. **Measure on the next frame.** An indirect dispatch consumes up to 192
    requests. A general batch traces 32 stratified cosine-weighted directions
-   for one diffuse bounce. Analytic surfaces and the floor contribute.
-   A miss contributes ambient light. Meshes can receive the result. The
-   bounce ray itself only tests analytic solids and the floor. Meshes can
-   still cast shadows in the direct lighting evaluated at that hit.
+   for one diffuse bounce. Analytic surfaces, the floor and fixed meshes
+   contribute. A miss contributes ambient light. Every mesh can receive the
+   result. In a scene with physics or animation tracks, or once a command or
+   auto-spin has moved a mesh, the bounce ray and its shadow test skip
+   meshes. A moving one would leave a permanent shadow.
    The projector has its own transport pass.
 4. **Decide when to stop.** With `N` samples, Ray estimates error as
    `sqrt(max(0, E[|L|²] − |E[L]|²) / (N − 1))`. After six batches it can
@@ -666,7 +671,7 @@ reaching a receiver even when all three corners miss, with dispersion on and off
 `RAY_VERIFY_SHEETS=1` retraces proposed reuse for comparison, including
 the reverse guide offsets, votes and dependency masks. `RAY_FIELD_DUMP` names a binary snapshot
 written alongside a screenshot. `RAY_FIELD_BOUNCE=1` selects the indirect
-view at startup. Normal playback skips the reference traces and full dump.
+view at startup and `RAY_FIELD_COVERAGE=1` the coverage colors. Normal playback skips the reference traces and full dump.
 
 With Pillow installed, run `python3 tests/images.py` to compare contrast on
 both checkerboards against a pinhole view and check the red silhouette

@@ -53,6 +53,7 @@ void RayRenderer::initResources() {
                 m_radianceProbe = image.convertToFormat(QImage::Format_RGBA8888);
         }
         m_field.bounce = qEnvironmentVariableIsSet("RAY_FIELD_BOUNCE");
+        m_field.coverage = qEnvironmentVariableIsSet("RAY_FIELD_COVERAGE");
         printf("Light field: %s\n", m_field.room ? "room projection" : "world-space surfaces");
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 
@@ -351,6 +352,12 @@ void RayRenderer::releaseResources() {
     if (m_materialBufferMemory) {
         m_devFuncs->vkFreeMemory(dev, m_materialBufferMemory, nullptr);
         m_materialBufferMemory = VK_NULL_HANDLE;
+    }
+    if (m_imageBuffer) {
+        m_devFuncs->vkDestroyBuffer(dev, m_imageBuffer, nullptr);
+        m_devFuncs->vkFreeMemory(dev, m_imageBufferMemory, nullptr);
+        m_imageBuffer = VK_NULL_HANDLE;
+        m_imageBufferMemory = VK_NULL_HANDLE;
     }
 
     // Light buffer
@@ -727,6 +734,7 @@ void RayRenderer::createSceneBuffers() {
     // Create CSG, material, and light buffers
     createCSGBuffers();
     createMaterialBuffer();
+    if (!m_field.room) createImageBuffer();
     createLightBuffer();
     createEmissiveLightBuffer();
     createGaussianBuffer();
@@ -808,6 +816,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
             throw std::runtime_error("Track changed the scene layout");
     } catch (const std::exception& ex) {
         qWarning("Animation stopped at %.3fs: %s", m_trackTime, ex.what());
+        m_meshesMove = true; // the field holds no light from these meshes
         m_scene.reset();
         return;
     }
@@ -1033,7 +1042,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 17};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1086,14 +1095,19 @@ void RayRenderer::createDescriptorSet() {
     }
     m_devFuncs->vkUpdateDescriptorSets(dev, writes.size(), writes.data(), 0, nullptr);
     if (!m_field.room) {
-        VkDescriptorBufferInfo lens{m_lensBuffer ? m_lensBuffer : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
-        VkWriteDescriptorSet lensWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        lensWrite.dstSet = m_descriptorSet;
-        lensWrite.dstBinding = 17;
-        lensWrite.descriptorCount = 1;
-        lensWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        lensWrite.pBufferInfo = &lens;
-        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &lensWrite, 0, nullptr);
+        const VkDescriptorBufferInfo extra[] = {
+            {m_lensBuffer ? m_lensBuffer : m_gaussianBuffer, 0, VK_WHOLE_SIZE},
+            {m_imageBuffer, 0, VK_WHOLE_SIZE}
+        };
+        VkWriteDescriptorSet extraWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        extraWrite.dstSet = m_descriptorSet;
+        extraWrite.descriptorCount = 1;
+        extraWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        for (uint32_t i = 0; i < std::size(extra); ++i) {
+            extraWrite.dstBinding = 17 + i;
+            extraWrite.pBufferInfo = &extra[i];
+            m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        }
         VkWriteDescriptorSetAccelerationStructureKHR as{};
         as.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
         as.accelerationStructureCount = 1;
@@ -1118,7 +1132,8 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 18> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 19> bindings{};
+    bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
@@ -1166,6 +1181,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 booleanSolids;
         VkBool32 meshAssets;
         uint32_t probeSide;
+        VkBool32 imageTextures;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1174,15 +1190,17 @@ void RayRenderer::createComputePipeline() {
             return node.type != uint32_t(parametric::CSGNodeType::Primitive);
         }),
         !m_meshRanges.empty(),
-        uint32_t(m_radianceProbe.width())
+        uint32_t(m_radianceProbe.width()),
+        !m_materials.images().empty()
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
         {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
         {2, offsetof(DisplaySettings, meshAssets), sizeof(VkBool32)},
-        {3, offsetof(DisplaySettings, probeSide), sizeof(uint32_t)}
+        {3, offsetof(DisplaySettings, probeSide), sizeof(uint32_t)},
+        {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)}
     };
-    const VkSpecializationInfo specialization{4, entries, sizeof(settings), &settings};
+    const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
 
     VkComputePipelineCreateInfo pipelineInfo{};
@@ -1227,6 +1245,19 @@ struct CausticsPushConstants {
     uint32_t guideEnabled;
 };
 static_assert(sizeof(CausticsPushConstants) == 128);
+
+// Meshes that cannot move reflect diffuse light. A moving one would leave a
+// permanent shadow in the field, so it only receives light.
+bool RayRenderer::meshBounce() const {
+    return !m_physics && !m_scene && !m_meshesMove;
+}
+
+// Commands may move a mesh every frame. Drop the light it has reflected so far
+// once, and from then on let meshes only receive light.
+void RayRenderer::meshesMoved() {
+    if (meshBounce()) m_field.clear = true;
+    m_meshesMove = true;
+}
 
 bool RayRenderer::hasDispersiveGlass() const {
     const auto& materials = m_materials.materials();
@@ -2514,6 +2545,7 @@ void RayRenderer::createLightBuffer() {
 
 bool RayRenderer::moveMesh(int index,float x,float y,float z) {
     if (index<0 || size_t(index)>=m_meshInstances.size()) return false;
+    meshesMoved();
     auto& transform=m_meshInstances[index].xform;
     transform.px=x;
     transform.py=y;
@@ -2526,6 +2558,7 @@ bool RayRenderer::moveMesh(int index,float x,float y,float z) {
 
 void RayRenderer::rotateFirstMeshInstance(float ax, float ay, float az, float degrees) {
     if (m_meshInstances.empty()) return;
+    meshesMoved();
     auto& rec = m_meshInstances.front();
     rec.xform.rotateWorld(ax, ay, az, degrees * 3.14159265f / 180.0f);
     m_meshDirty = true;
@@ -2639,7 +2672,7 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
         // Movable instances are live geometry. A swinging body must never
         // leave a permanent shadow in the static gallery's radiance cache.
         const auto meshes = pc.numMeshes;
-        pc.numMeshes = 0;
+        if (!meshBounce()) pc.numMeshes = 0;
         pc.updateGI = 1;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         m_devFuncs->vkCmdDispatchIndirect(cmdBuf, m_gaussianBuffer, 0);

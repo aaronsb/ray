@@ -6,7 +6,9 @@ struct Material {
     float r2, g2, b2, frequency;
     uint seed;
     float offsetX, offsetY, offsetZ;
-    float dispersion, pad0, pad1, pad2;
+    float dispersion;
+    uint baseMap; // image that multiplies rgb, counted from 1
+    float pad0, pad1;
 };
 
 float spectralIOR(Material mat, float band) {

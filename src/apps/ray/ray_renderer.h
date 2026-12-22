@@ -210,6 +210,8 @@ public:
     }
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
+    bool meshBounce() const;
+    void meshesMoved();
 
 
     // In-engine object editing (mesh instances)
@@ -386,6 +388,7 @@ private:
     void resetPhysicsCamera();
     VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
+    bool m_meshesMove = false;     // Any mesh has moved since loading
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
@@ -414,6 +417,8 @@ private:
     // Material buffer
     VkBuffer m_materialBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
+    VkBuffer m_imageBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -502,6 +507,7 @@ private:
     bool m_meshDirty = true;
     void createCSGBuffers();
     void createMaterialBuffer();
+    void createImageBuffer();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();

@@ -1,6 +1,7 @@
 const uint side = 32u;
 const uint area = side*side;
 const uint budget = 192u;
+const uint patches = 65536u;
 struct Gaussian {
     vec3 mean;
     uint batches;
@@ -53,9 +54,9 @@ layout(std430, set=0, binding=13) buffer GI {
     vec4 glossyPosition[336];
     vec4 glossyLight[336];
 #else
-    Gaussian samples[65536];
-    Anchor anchors[65536];
-    Anchor pending[65536];
+    Gaussian samples[patches];
+    Anchor anchors[patches];
+    Anchor pending[patches];
     uint glossJobs;
     uint glossCounts[glossTiers];
     uint glossIds[glossTiers*glossBudget];

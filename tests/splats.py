@@ -1,12 +1,13 @@
 """GPU regression test for native geometry -> Gaussian PLY -> mixed scene -> PLY."""
 from pathlib import Path
 import math
-import os
 import struct
 import subprocess
 import tempfile
 
 from PIL import Image, ImageChops, ImageStat
+
+import gpu
 
 
 def render(scene, output, views=1):
@@ -15,9 +16,9 @@ def render(scene, output, views=1):
         args += ["--splat-out", str(output), "--splat-views", str(views)]
     else:
         args += ["--screenshot", str(output)]
-    run = subprocess.run(args, env={**os.environ, "QT_SCALE_FACTOR": "0.6"},
+    run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6"),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
-    assert run.returncode == 0 and output.exists() and "VUID-" not in run.stdout, run.stdout
+    gpu.check(run, output)
 
 
 ROW = struct.Struct("<62f")
