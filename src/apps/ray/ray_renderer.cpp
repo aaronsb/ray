@@ -576,7 +576,9 @@ void RayRenderer::startNextFrame() {
         const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[3 * frame + 1];
         const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[3 * frame + 2];
         m_quietFrames = (m_feedback[3 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
-        m_lightQuiet = m_feedback[3 * frame] || glossy || photonsPending() ? 0 : m_lightQuiet + 1;
+        const bool busy = m_feedback[3 * frame] || glossy || photonsPending();
+        m_lightQuiet = busy ? 0 : m_lightQuiet + 1;
+        m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
 
     const QSize sz = m_window->swapChainImageSize();
@@ -2327,8 +2329,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // Subpixel samples keep the light they were taken in. Replace them at
     // growing intervals while it settles, then twice more once it is quiet.
     bool refresh = false;
-    if (!aa || m_lightQuiet < 4) {
-        m_aaRounds = 2;
+    // A round itself asks for a little light, which must not start another.
+    if (!aa || m_lightBusy > 64) m_aaRounds = 2;
+    if (m_lightQuiet < 4) {
         for (uint32_t at = 24; at <= m_aaFrames; at *= 4) refresh |= at == m_aaFrames;
     } else if (m_aaRounds && (m_aaRounds == 2 || (m_aaFrames > m_aaRefreshed + 8 &&
                                                   !m_feedback[3 * m_window->currentFrame() + 2]))) {

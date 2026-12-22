@@ -299,6 +299,7 @@ private:
     bool m_aaStorage = false;
     uint32_t m_aaFrames = 0;  // consecutive stationary frames using the antialiasing plane
     uint32_t m_lightQuiet = 0;   // frames since the diffuse field or photons last asked for work
+    uint32_t m_lightBusy = 0;    // frames of such work since it was last quiet
     uint32_t m_aaRounds = 0;     // sampling rounds still owed once the light is quiet
     uint32_t m_aaRefreshed = 0;  // m_aaFrames at the last round
     VkBuffer m_lensBuffer = VK_NULL_HANDLE;
