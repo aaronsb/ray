@@ -87,7 +87,19 @@ Longer renders keep improving, with most of the gain in the first 1,024 passes. 
 
 A 200 million photon hint also shows where detail is needed. In a CPU study of the same floor, 16,384 patches placed by photon contrast lost 2.9% of the light's detail, against 3.2% for 65,536 evenly spaced patches.
 
-Shadow edges are still ragged in both versions, because each Gaussian samples a hard shadow at one point. Objects seen in the glass are blurred, as the first study predicts. This experiment covers sunlight through analytic glass. Bounce light, lamps and meshes are untested.
+### Placement by detail, 22 December 2026
+
+With even spacing, shadow edges are ragged, because each Gaussian samples a hard shadow at one point. Splitting patches by their light contrast, weighted by area, fixes this in the same way an image codec keeps detail only where it exists. Numbers are mean error against live views of the caustics-box floor, on a 0–255 scale.
+
+| Placement | 1.18 million | 0.29 million |
+| --- | ---: | ---: |
+| Camera sweep | 2.36 | not run |
+| Even spacing | 2.29 | 3.61 |
+| By detail | 1.61 | 2.06 |
+
+A quarter of the Gaussians placed by detail beats the full count placed evenly. In the smooth radiosity box there is little detail to find, and the two placements score about the same at full count. At 0.16 million, detail placement is worse in two of the three view groups there. A large Gaussian beside finer ones needs a half width near 0.62 of its patch. Narrower ones left dark pinholes. A cutoff for invisible contrast made the caustic floor worse, because the unused budget went into hard shadow edges.
+
+Objects seen in the glass are blurred, as the first study predicts. This experiment covers sunlight through analytic glass. Bounce light, lamps and meshes are untested.
 
 The first study in the table models a mirror over a checkered floor and is not a measurement of Ray's exporter.
 

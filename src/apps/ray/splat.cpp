@@ -829,6 +829,40 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
         if (count && !settle(uint32_t(count), rounds > 1 ? rounds : 3000)) return false;
         printf("Settled the diffuse field at %zu points\n", count);
     }
+    if (placed > 0 && qEnvironmentVariableIsSet("RAY_SPLAT_DETAIL")) {
+        using parametric::MaterialType;
+        const auto& mats = m_materials.materials();
+        auto points = static_cast<SplatProbe*>(staging);
+        const size_t room = std::min<size_t>(size_t(size.width())*size.height()/3,196608);
+        auto shade = [&](const std::vector<SplatPlacement::Sample>& at, std::vector<QVector3D>& color) {
+            color.clear();
+            for (size_t start=0; start<at.size(); start+=room) {
+                const size_t n = std::min(room,at.size()-start);
+                for (size_t i=0; i<n; ++i) {
+                    const auto& s = at[start+i];
+                    points[i] = {s.position,s.surface,s.normal,s.material,s.ray,0.f};
+                }
+                if (!trace(uint32_t(n),15)) return false;
+                for (size_t i=0; i<n; ++i) {
+                    const auto& mat = mats.at(points[i].material);
+                    QVector3D c = QVector3D(mat.r,mat.g,mat.b)*(points[i].position+points[i].normal+points[i].ray);
+                    // Judge detail as it is displayed, like displayRGB in ray.comp.
+                    const float peak = std::max({c.x(),c.y(),c.z()});
+                    if (m_lights.sun.intensity > 0 && peak > .75f) c *= (.75f+.25f*(peak-.75f)/(peak-.5f))/peak;
+                    for (int k=0; k<3; ++k) c[k] = std::pow(std::clamp(c[k],0.f,1.f),1/2.2f);
+                    color.push_back(c);
+                }
+            }
+            return true;
+        };
+        auto kind = [&](uint32_t material) {
+            const auto type = MaterialType(mats.at(material).type);
+            return type == MaterialType::Diffuse ? SplatPlacement::Shaded
+                 : type == MaterialType::Emissive ? SplatPlacement::Flat : SplatPlacement::Even;
+        };
+        SplatPlacement placement;
+        if (!placement.load(m_csgScene) || !placement.refine(placed,kind,shade,samples)) return false;
+    }
 
     // Shade a collector only when it is discovered. Reprojected survivors
     // are solely a coverage test. The viewport image never enters the fit.
