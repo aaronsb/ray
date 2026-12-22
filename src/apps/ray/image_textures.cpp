@@ -4,6 +4,24 @@
 #include <QVulkanFunctions>
 #include <cstring>
 
+// How solid a surface is at each texel. A mask counts by its alpha if any of
+// it is transparent, else by its brightness.
+static QImage coverage(const QString& path) {
+    const auto mask = QImage(path).convertToFormat(QImage::Format_RGBA8888);
+    if (mask.isNull()) return {};
+    QImage gray(mask.size(), QImage::Format_Grayscale8), alpha(mask.size(), QImage::Format_Grayscale8);
+    bool transparent = false;
+    for (int y = 0; y < mask.height(); ++y) {
+        const uchar* in = mask.constScanLine(y);
+        for (int x = 0; x < mask.width(); ++x, in += 4) {
+            gray.scanLine(y)[x] = uchar(qGray(in[0], in[1], in[2]));
+            alpha.scanLine(y)[x] = in[3];
+            transparent |= in[3] < 255;
+        }
+    }
+    return transparent ? alpha : gray;
+}
+
 void RayRenderer::createImageBuffer() {
     // A table of first texel, width and height, then the texels of every
     // image. The top bit of the height marks a mask in the alpha channel.
@@ -22,28 +40,31 @@ void RayRenderer::createImageBuffer() {
     for (size_t i = 0; i < paths.size(); ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
-        QImage mask(cut);
+        QImage mask = coverage(cut);
         if (!path.isEmpty() && image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(path));
         if (!cut.isEmpty() && mask.isNull()) qWarning("Cannot read mask %s, leaving the surface whole", qPrintable(cut));
         if (image.isNull()) { // white leaves the material's own color
-            image = QImage(mask.isNull() ? QSize(1, 1) : mask.size(), QImage::Format_RGBA8888);
+            image = QImage(1, 1, QImage::Format_RGBA8888);
             image.fill(Qt::white);
         }
+        // Color and mask share texels. Keep the detail of the larger one.
+        const QSize size = mask.isNull() ? image.size() : image.size().expandedTo(mask.size());
         const size_t reserve = paths.size() - i;
-        if (words.size() + size_t(image.width())*image.height() + reserve > limit) {
-            qWarning("No room for texture %s, using the material color", qPrintable(path));
+        if (words.size() + size_t(size.width())*size.height() + reserve > limit) {
+            qWarning("No room for texture %s, using the material color", qPrintable(path.isEmpty() ? cut : path));
             image = QImage(1, 1, QImage::Format_RGBA8888);
             image.fill(Qt::white);
             mask = {};
         }
-        // A mask image counts by its alpha if it has any, else by brightness.
         if (!mask.isNull()) {
-            mask = mask.convertToFormat(mask.hasAlphaChannel() ? QImage::Format_Alpha8 : QImage::Format_Grayscale8)
-                       .scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-            mask = mask.convertToFormat(mask.format() == QImage::Format_Alpha8 ? QImage::Format_Alpha8
-                                                                               : QImage::Format_Grayscale8);
-            for (int y = 0; y < image.height(); ++y)
-                for (int x = 0; x < image.width(); ++x)
+            auto fit = [&](QImage& from) {
+                if (from.size() != size)
+                    from = from.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(from.format());
+            };
+            fit(image);
+            fit(mask);
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width(); ++x)
                     image.scanLine(y)[4*x + 3] = mask.constScanLine(y)[x];
         }
         const size_t first = words.size(), row = image.width();

@@ -238,27 +238,44 @@ def test_cutout(directory):
     (directory / "panel.obj").write_text(obj)
     half = Image.new("L", (64, 64), 0)
     half.paste(255, (32, 0, 64, 64))
-    half.save(directory / "images" / "half.png")
-    run(directory, """(physics off)
+    alpha = Image.new("RGBA", half.size, (255, 255, 255, 0))
+    alpha.putalpha(half)
+    scene = """(physics off)
 (background 0 0 0)
 (sun (intensity 0) (ambient 0))
 (render (focal-length 24))
 (light (at 0 30 30) (rgb 1 1 1) (intensity 1800))
 (material wall (rgb 0.2 0.8 0.2))
+(material plain (rgb 0.8 0.1 0.1))
 (obj-mesh panel "panel.obj")
 (shape (box (at 0 0 -1) (half 4 4 0.1)) wall)
 (camera (at 0 0 4) (target 0 0 0))
 (instance panel (at 0 0 0) (scale 0.5) file-materials)
-""", directory / "cutout.png", 200)
-    with Image.open(directory / "cutout.png") as image:
-        frame = image.convert("RGB")
-    w, h = frame.size
-    pixel = lambda x, y: frame.getpixel((round(w/2 + x*h), round(h/2 + y*h)))
-    hole, solid, lit, shadow = pixel(-.12, 0), pixel(.12, 0), pixel(-.12, .3), pixel(.12, .3)
-    print("through the hole", hole, "panel", solid, "wall below the hole", lit, "and below the panel", shadow)
-    assert hole[1] > 1.5*hole[0] and hole[1] > 60, "the hole does not show the wall"
-    assert solid[0] > 1.5*solid[1], "the mask removed the solid half"
-    assert lit[1] > 1.5*shadow[1], "light does not pass through the hole"
+"""
+    small = Image.new("RGB", (1, 1), (230, 30, 30))
+    large = Image.new("RGB", (3, 5), (230, 30, 30))
+    whole = scene.replace("(scale 0.5) file-materials", "(scale 0.5) plain") + \
+        "(instance panel (at 0 0 30) (scale 0.5) file-materials)\n"
+    # Brightness, alpha, brightness in an opaque RGBA file, a mask larger than
+    # its color image, and an instance whose own material has no mask.
+    for name, mask, color, text in (("gray", half, large, scene), ("alpha", alpha, large, scene),
+                                    ("opaque alpha", half.convert("RGBA"), large, scene),
+                                    ("small color", half, small, scene), ("own material", half, large, whole)):
+        mask.save(directory / "images" / "half.png")
+        color.save(directory / "images" / "red.png")
+        run(directory, text, directory / "cutout.png", 120)
+        with Image.open(directory / "cutout.png") as image:
+            frame = image.convert("RGB")
+        w, h = frame.size
+        pixel = lambda x, y: frame.getpixel((round(w/2 + x*h), round(h/2 + y*h)))
+        hole, solid, lit, shadow = pixel(-.12, 0), pixel(.12, 0), pixel(-.12, .3), pixel(.12, .3)
+        print(name, "mask: hole", hole, "panel", solid, "wall below the hole", lit, "and below the panel", shadow)
+        assert solid[0] > 1.5*solid[1], "the mask removed the solid half"
+        if text is whole:
+            assert hole[0] > 1.5*hole[1], "a mask cut a material that has none"
+            continue
+        assert hole[1] > 1.5*hole[0] and hole[1] > 60, "the hole does not show the wall"
+        assert lit[1] > 1.5*shadow[1], "light does not pass through the hole"
 
 
 def test_baked(directory):

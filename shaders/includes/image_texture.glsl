@@ -72,8 +72,10 @@ uint meshFaceAt(uint instance, vec3 p, vec3 n, uint material) {
         float t;
         vec3 unused;
         uint face;
-        if (hitLocalMesh(inst.meshId,ro,rd,0.,2.*reach,t,unused,face) &&
-            (inst.materialId != 0xffffffffu || meshTris[face].materialId == material)) return face;
+        // Look past holes first. On the edge of one, take the card itself.
+        for (int holes = inst.materialId == 0xffffffffu && imageTextures ? 1 : 0; holes >= 0; --holes)
+            if (hitLocalMesh(inst.meshId,holes == 1,ro,rd,0.,2.*reach,t,unused,face) &&
+                (inst.materialId != 0xffffffffu || meshTris[face].materialId == material)) return face;
     }
     return noFace;
 }
