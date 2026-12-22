@@ -120,7 +120,7 @@ Sibenik Cathedral has 75,284 triangles, 46% of them smaller than one Gaussian at
 | Placed from triangles | 1.0 million | 11.5 |
 | Placed from triangles | 3.0 million | 10.5 |
 
-Triangles are cut along their longest edge until each piece is worth one Gaussian, and further where the light changes. The smallest ones share samples. The bake at one million takes under 15 seconds. Tripling the count helps little, so the remaining error is not about density. Three causes are visible:
+Triangles are cut along their longest edge until each piece is worth one Gaussian, and further where the light changes. The smallest ones share samples. The bake at one million took 8 seconds before a second settling pass was added, and has not been timed since. Tripling the count helps little, so the remaining error is not about density. Three causes are visible:
 
 - Pieces at the outline of an arch or column spill past the edge. Box faces had the same fault before their outer rows were narrowed.
 - Gaps between pieces show as faint dots on large walls.
