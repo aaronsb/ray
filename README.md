@@ -107,11 +107,25 @@ ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/images.py
 python3 tests/splats.py
+python3 tests/textures.py
 ```
 
 The first two commands work without a visible window. Install `spirv-val`
 before configuring to include shader validation in CTest. The Python checks
 use a Vulkan display with validation enabled. The image checks also need Pillow.
+
+KWin can supply a virtual display when no monitor is available, or to keep test windows off the desktop:
+
+```sh
+export XDG_RUNTIME_DIR=$(mktemp -d)
+dbus-run-session -- kwin_wayland --virtual --width 1600 --height 1200 \
+  --no-lockscreen --no-global-shortcuts --socket ray-test &
+WAYLAND_DISPLAY=ray-test QT_QPA_PLATFORM=wayland python3 tests/images.py
+```
+
+Use a separate shell for this. The private runtime directory matters: without it, the session replaces the desktop's document portal, which sandboxed applications need to open files.
+
+Set `QT_FORCE_STDERR_LOGGING=1` when you run Ray with `--debug` and capture its output. Without it, Qt may send validation errors to the system journal. The Python checks set it themselves.
 
 ## Documentation
 

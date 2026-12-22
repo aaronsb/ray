@@ -10,7 +10,10 @@ layout(push_constant) uniform View {
     vec4 plane;
 } view;
 layout(std430,binding=0) readonly buffer Centers { vec4 center[]; };
-layout(std430,binding=2) buffer Sort {
+#ifndef SORT_ACCESS
+#define SORT_ACCESS readonly // only the sort pass writes
+#endif
+layout(std430,binding=2) SORT_ACCESS buffer Sort {
     uvec4 draw;
     uint bins[65536];
     uint indices[]; // depth keys followed by the sorted point IDs

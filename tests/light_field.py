@@ -1,12 +1,13 @@
 """Optional integration check. Run from the repository root on a Vulkan display."""
 import math
-import os
 from pathlib import Path
 import re
 import struct
 import subprocess
 import tempfile
 import time
+
+import gpu
 
 QUEUE = (8 + 4 * 192) * 4
 RECORD = struct.Struct("<3fIfIfI")
@@ -26,14 +27,14 @@ def capture(directory, scene, frames, *extra):
     source = Path("docs/examples" if example else "scenes") / f"{scene}.scene"
     command = ["./build/ray", "--debug", "--scene", str(source),
                "--frames", str(frames), "--screenshot", str(path.with_suffix(".png")), *extra]
-    env = dict(os.environ, RAY_FIELD_DUMP=str(dump))
+    env = gpu.environment(RAY_FIELD_DUMP=str(dump))
     if scene.startswith("physics/") or scene in ("optics/gem-spectrum", "showcase/dragon"):
         env["RAY_VERIFY_SHEETS"] = "1"
     if frames == 10:
         env["RAY_FIELD_BOUNCE"] = "1"
     run = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, timeout=180)
-    assert run.returncode == 0 and dump.exists() and "VUID-" not in run.stdout, run.stdout
+    gpu.check(run, dump)
     data = dump.read_bytes()
     jobs, y, z, demand, *tiers = struct.unpack_from("<8I", data)
     assert (jobs, y, z) == (min(192, demand), 1, 1) and demand == sum(tiers)
@@ -147,10 +148,10 @@ def optical_motion(directory):
     dump = directory / "orbit.bin"
     command = ["./build/ray", "--debug", "--scene", "scenes/showcase/dragon.scene",
                "--control-stdin", "--frames", "16", "--screenshot", str(directory / "orbit.png")]
-    run = subprocess.run(command, env=dict(os.environ, RAY_FIELD_DUMP=str(dump)),
+    run = subprocess.run(command, env=gpu.environment(RAY_FIELD_DUMP=str(dump)),
                          input='["orbit",0.5]\n', text=True, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, timeout=180)
-    assert run.returncode == 0 and dump.exists() and "VUID-" not in run.stdout, run.stdout
+    gpu.check(run, dump)
     published, exact, nearby, traced = struct.unpack_from("<4I", dump.read_bytes(), OPTICAL_STATS)
     print("orbit", exact, "exact,", nearby, "Gaussian,", traced, "traced")
     assert nearby > 0 and 0 < published <= traced, "missing directional reuse or fresh paths"
@@ -165,7 +166,7 @@ def reflection_change(directory):
     command = [str(Path("build/ray").resolve()), "--scene", str(scene), "--no-exit",
                "--control-stdin", "--frames", "112", "--screenshot", str(first)]
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
-                          env=dict(os.environ, RAY_FIELD_DUMP=str(dump))) as ray:
+                          env=gpu.environment(RAY_FIELD_DUMP=str(dump))) as ray:
         deadline = time.monotonic() + 120
 
         def snapshot(pattern):
