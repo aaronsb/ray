@@ -2331,8 +2331,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // Subpixel samples keep the light they were taken in. Replace them at
     // growing intervals while it settles, then twice more once it is quiet.
     bool refresh = false;
-    // A round itself asks for a little light, which must not start another.
-    if (!aa || m_lightBusy > 64) m_aaRounds = 2;
+    if (!aa || m_lightBusy > 8) m_aaRounds = 2;
     if (m_lightQuiet < 4) {
         for (uint32_t at = 24; at <= m_aaFrames; at *= 4) refresh |= at == m_aaFrames;
     } else if (m_aaRounds && (m_aaRounds == 2 || (m_aaFrames > m_aaRefreshed + 8 &&
@@ -2395,8 +2394,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             if (aa) {
                 if (refresh) pc.fieldFlags |= 16384u;
                 post(8); // measure neighboring paths and queue subpixel samples
+                // Later rounds only read light. Glass scatters their rays over
+                // new patches, and measuring those would never end.
                 pc.fieldFlags &= ~16384u;
+                if (m_aaFrames >= 96) pc.fieldFlags |= 16384u;
                 post(9,true);
+                pc.fieldFlags &= ~16384u;
             }
             post(7); // combine transmission, dispersion and front reflection
         }
