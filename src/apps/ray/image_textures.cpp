@@ -39,12 +39,13 @@ void RayRenderer::createImageBuffer() {
     std::vector<uint32_t> words(std::max<size_t>(3*paths.size(), 1));
     for (size_t i = 0; i < paths.size(); ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
-        auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
+        // Drop the image's own alpha, or scaling would turn clear texels black.
+        auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
         QImage mask = coverage(cut);
         if (!path.isEmpty() && image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(path));
         if (!cut.isEmpty() && mask.isNull()) qWarning("Cannot read mask %s, leaving the surface whole", qPrintable(cut));
         if (image.isNull()) { // white leaves the material's own color
-            image = QImage(1, 1, QImage::Format_RGBA8888);
+            image = QImage(1, 1, QImage::Format_RGBX8888);
             image.fill(Qt::white);
         }
         // Color and mask share texels. Keep the detail of the larger one.
@@ -52,7 +53,7 @@ void RayRenderer::createImageBuffer() {
         const size_t reserve = paths.size() - i;
         if (words.size() + size_t(size.width())*size.height() + reserve > limit) {
             qWarning("No room for texture %s, using the material color", qPrintable(path.isEmpty() ? cut : path));
-            image = QImage(1, 1, QImage::Format_RGBA8888);
+            image = QImage(1, 1, QImage::Format_RGBX8888);
             image.fill(Qt::white);
             mask = {};
         }

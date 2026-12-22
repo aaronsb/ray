@@ -131,8 +131,8 @@ Materials with a `Ke` glow ignore their images. A `map_d` mask cuts holes
 where it is darker than half. If parts of the mask are transparent, its alpha
 counts instead. Light and shadows pass through the holes. Edges are hard,
 without partial transparency. Photons that cast caustics still treat the
-surface as whole, and so do reflections in the ground plane of a captured
-Gaussian scene. Ray does not read other maps, such as bump.
+surface as whole, and so does the planar mirror in a captured Gaussian
+scene. Ray does not read other maps, such as bump.
 
 ### Smoothing a mesh
 

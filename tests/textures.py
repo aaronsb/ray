@@ -252,7 +252,7 @@ def test_cutout(directory):
 (camera (at 0 0 4) (target 0 0 0))
 (instance panel (at 0 0 0) (scale 0.5) file-materials)
 """
-    small = Image.new("RGB", (1, 1), (230, 30, 30))
+    small = Image.new("RGBA", (2, 2), (230, 30, 30, 0))  # its own alpha means nothing
     large = Image.new("RGB", (3, 5), (230, 30, 30))
     whole = scene.replace("(scale 0.5) file-materials", "(scale 0.5) plain") + \
         "(instance panel (at 0 0 30) (scale 0.5) file-materials)\n"
