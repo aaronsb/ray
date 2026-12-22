@@ -98,8 +98,9 @@ public:
     void setTransform(uint32_t primIndex, float rotX, float rotY, float rotZ, float scale);
     CSGTransform& transform(uint32_t primIndex) { return m_transforms[primIndex]; }
 
-    // Compute AABB for a primitive
-    AABB computePrimitiveAABB(uint32_t primIndex) const;
+    // Compute AABB for a primitive. With anyRotation the box holds for every
+    // orientation, at the current size and position.
+    AABB computePrimitiveAABB(uint32_t primIndex, bool anyRotation = false) const;
 
     // Compute surface area for a primitive (for light sampling PDF)
     float computePrimitiveSurfaceArea(uint32_t primIndex) const;
@@ -230,10 +231,10 @@ inline void CSGScene::setTransform(uint32_t primIndex, float rotX, float rotY, f
     m_transforms[primIndex] = {rotX, rotY, rotZ, scale};
 }
 
-inline AABB CSGScene::computePrimitiveAABB(uint32_t primIndex) const {
+inline AABB CSGScene::computePrimitiveAABB(uint32_t primIndex, bool anyRotation) const {
     const CSGPrimitive& p = m_primitives[primIndex];
     const CSGTransform& xform = m_transforms[primIndex];
-    bool hasRotation = (xform.rotX != 0 || xform.rotY != 0 || xform.rotZ != 0);
+    bool hasRotation = anyRotation || (xform.rotX != 0 || xform.rotY != 0 || xform.rotZ != 0);
     float s = xform.scale;
 
     switch (static_cast<CSGPrimType>(p.type)) {

@@ -431,6 +431,17 @@ const vec3 NO_HIT = vec3(-1000.0);
 const float T_FAR = 1.0e4;
 const int MAX_DIELECTRIC_HOPS = 4;
 
+// Turn a ray about a shape's center into the frame its intersection code
+// expects. The rotation order matches getPrimitiveInterval in ray.comp.
+// Multiply a local normal or direction by the result to return to world space.
+mat3 unrotateRay(CSGTransform xform, vec3 center, inout vec3 ro, inout vec3 rd) {
+    if (xform.rotX == 0.0 && xform.rotY == 0.0 && xform.rotZ == 0.0) return mat3(1.0);
+    mat3 rot = buildRotationMatrix(xform.rotX, xform.rotY, xform.rotZ);
+    ro = center + transpose(rot) * (ro - center);
+    rd = transpose(rot) * rd;
+    return rot;
+}
+
 // One traversal finds both receivers and refractors. Classify the closest
 // surface only after comparing it with the floor and triangle instances.
 float nearestCSG(vec3 ro, vec3 rd, out int bestPrim, out vec3 normal) {
@@ -457,23 +468,25 @@ float nearestCSG(vec3 ro, vec3 rd, out int bestPrim, out vec3 normal) {
         float t = -1.0;
         float tNear, tFar;
         vec3 nNear = vec3(0.0, 1.0, 0.0), nFar;
+        vec3 localRo = ro, localRd = rd;
+        mat3 rot = unrotateRay(xform, center, localRo, localRd);
         if (prim.type == PRIM_SPHERE) {
-            t = hitSphere(ro, rd, center, prim.param0 * scale);
-            if (t > 0.0) nNear = normalize(ro + rd * t - center);
+            t = hitSphere(localRo, localRd, center, prim.param0 * scale);
+            if (t > 0.0) nNear = normalize(localRo + localRd * t - center);
         } else if (prim.type == PRIM_BOX) {
-            if (hitBox(ro, rd, center, vec3(prim.param0, prim.param1, prim.param2) * scale, tNear, tFar, nNear, nFar)) t = tNear;
+            if (hitBox(localRo, localRd, center, vec3(prim.param0, prim.param1, prim.param2) * scale, tNear, tFar, nNear, nFar)) t = tNear;
         } else if (prim.type == PRIM_CYLINDER) {
-            if (hitCylinder(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
+            if (hitCylinder(localRo, localRd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
         } else if (prim.type == PRIM_CONE) {
-            if (hitCone(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
+            if (hitCone(localRo, localRd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
         } else if (prim.type == PRIM_TORUS) {
-            if (hitTorus(ro, rd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
+            if (hitTorus(localRo, localRd, center, prim.param0 * scale, prim.param1 * scale, tNear, tFar, nNear, nFar)) t = tNear;
         }
 
         if (t > 0.001 && t < bestT) {
             bestT = t;
             bestPrim = i;
-            normal = nNear;
+            normal = rot * nNear;
             rayQueryGenerateIntersectionEXT(rayQuery, t);
         }
     }
@@ -501,6 +514,7 @@ bool refractThroughCSG(int primIdx, vec3 ro, vec3 rd, float tEntry, float ior,
     CSGTransform xform = transforms[primIdx];
     vec3 center = vec3(prim.x, prim.y, prim.z);
     float scale = xform.scale;
+    mat3 rot = unrotateRay(xform, center, ro, rd);
 
     vec3 hitEntry = ro + rd * tEntry;
     vec3 hitExit, normalEntry, normalExit, refracted;
@@ -604,8 +618,8 @@ bool refractThroughCSG(int primIdx, vec3 ro, vec3 rd, float tEntry, float ior,
 
     exitDir = refractRay(refracted, -normalExit, ior);
     if (length(exitDir) < 0.5) return false;
-    exitDir = normalize(exitDir);
-    exitPos = hitExit;
+    exitDir = normalize(rot * exitDir);
+    exitPos = center + rot * (hitExit - center);
     return true;
 }
 
