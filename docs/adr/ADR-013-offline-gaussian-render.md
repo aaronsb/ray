@@ -1,6 +1,6 @@
 # ADR-013: Render light into Gaussians offline
 
-> Working draft, written before the experiments that decide it. Nothing here is implemented. See the [current architecture](../architecture.md) for what Ray does today.
+> Working draft, written before the experiments that decide it. Only the placement experiment exists in code, behind environment variables. See the [current architecture](../architecture.md) for what Ray does today.
 
 Status: Draft
 Date: 2026-12-22
@@ -49,7 +49,23 @@ These are small CPU studies outside the renderer. The scripts are in [tools/spla
 | Can an SDF cut drop splats by center alone? | In the bicycle capture, splats left poking into a spherical cut were typically 0.2–2% of those removed, and 19% in the worst case. | Cull by center, then clip the few that remain. |
 | Does position separate objects? | Joining touching cells put 97.7% of splats in one group at 0.3 units and made 4,613 groups at 0.08. | Store IDs for native scenes. Captures need color, normals or a user selection as well. |
 
-The first study models a mirror over a checkered floor and is not a measurement of Ray's exporter.
+### Placement, 22 December 2026
+
+The first experiment ran in Ray on the [radiosity box](../../scenes/showcase/radiosity.scene) with a Radeon RX 7900 XTX. Each bake was compared with live renders from 18 cameras outside the sweep. Numbers are mean absolute error on a 0–255 scale.
+
+| Version | Surface Gaussians | Through the front | Inside the room | Close up |
+| --- | ---: | ---: | ---: | ---: |
+| Camera sweep, as exported today | 1.56 million | 2.41 | 11.61 | 12.46 |
+| Same points, light settled at the points | 1.56 million | 2.34 | 11.54 | 12.39 |
+| Placed from geometry | 1.56 million | 1.31 | 1.34 | 1.40 |
+| Placed from geometry | 0.39 million | 1.76 | 2.27 | 2.13 |
+| Placed from geometry | 0.16 million | 2.41 | 3.31 | 3.09 |
+
+Placement passes its test. Much of the gain comes from surfaces the sweep never saw. On the pixels it did cover, equal counts give 1.24 against 1.02 through the front, 4.82 against 1.39 inside and 2.36 against 1.40 close up, and the 0.16 million version is worse than the sweep in two of the three groups. The second row shows that better light alone does not explain the result.
+
+The scene has eight boxes and only matte or emissive surfaces. The sweep used its default path, which stays outside the room. Curved shapes, Boolean solids, meshes and infinite floors are untested. The live reference uses the same light cache, so these numbers do not measure whether the light itself is correct.
+
+The first study in the table models a mirror over a checkered floor and is not a measurement of Ray's exporter.
 
 ## What recent research offers
 
@@ -111,3 +127,4 @@ Run these in order. Each has a result that would change the proposal.
 - How should an infinite floor be sampled?
 - How are light layers kept small in scenes with many lamps?
 - Which scene becomes the fixed benchmark for all six experiments?
+- Should a more mature library manage scenes and geometry? Placement needs only positions, normals, and surface and material IDs, so the source can change. This could also let Ray act as a renderer for Blender. Decide after the experiments show the approach works.

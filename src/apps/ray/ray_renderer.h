@@ -321,6 +321,7 @@ private:
     uint64_t m_exportSerial = 0;
     RayPushConstants m_bakePC{};
     bool exportSplats(const QString&, QSize, void* staging, uint32_t skyCount,
+                      const std::function<bool(uint32_t, uint32_t)>& settle,
                       const std::function<bool(uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();

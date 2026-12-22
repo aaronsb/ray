@@ -1,7 +1,8 @@
 // Cache the main splat view and one reflected view while the camera is still.
 // Ray's meshes, photon grid and Bullet simulation remain live every frame.
 #include "ray_renderer.h"
-#include "splat_sweep.h"
+#include "splat_place.h"
+#include <set>
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -666,6 +667,7 @@ struct RayRenderer::SplatWriter {
 };
 
 bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, uint32_t skyCount,
+                               const std::function<bool(uint32_t, uint32_t)>& settle,
                                const std::function<bool(uint32_t)>& trace) {
     const auto *source = m_splats ? &*m_splats : nullptr;
     const auto rest = source ? 3 * (source->coefficients - 1) : 45u;
@@ -785,12 +787,46 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
         printf("Sweep sky: %u environment Gaussians\n", skyCount);
     }
     auto& samples = writer.sweep.samples;
-    const size_t first = samples.size();
+    // Placement experiment. RAY_SPLAT_LATE shades every sample after the last
+    // view, with the diffuse field settled at the samples themselves.
+    // RAY_SPLAT_PLACE=count also replaces the camera's samples with that many
+    // points taken from the geometry.
+    const int placed = qEnvironmentVariableIntValue("RAY_SPLAT_PLACE");
+    const bool late = placed > 0 || qEnvironmentVariableIsSet("RAY_SPLAT_LATE");
+    const size_t first = late ? 0 : samples.size();
     if (writer.count > limit) return false;
-    const size_t budget = std::min(first + limit - writer.count, m_bakeViews > 1 ?
+    const size_t budget = std::min(samples.size() + limit - writer.count, m_bakeViews > 1 ?
                                    SplatSweep::capacity : size_t(limit));
-    if (!writer.sweep.collect(m_camera, size, static_cast<const SplatHit*>(staging),
+    if (placed <= 0 && !writer.sweep.collect(m_camera, size, static_cast<const SplatHit*>(staging),
                               m_bakeView, m_bakeViews, budget)) return false;
+
+    if (late && m_bakeView+1 < m_bakeViews) return out.write(block) == block.size();
+    if (placed > 0) {
+        SplatPlacement placement;
+        if (!placement.load(m_csgScene) || m_floor.enabled || !m_meshInstances.empty()) {
+            qWarning("RAY_SPLAT_PLACE supports separate boxes and spheres only");
+            return false;
+        }
+        printf("Placed from geometry at spacing %.5f\n", placement.fit(placed, samples));
+    }
+    if (late) {
+        // One request per half patch is enough to reach every patch.
+        std::set<std::array<int,7>> seen;
+        auto points = static_cast<SplatProbe*>(staging);
+        const size_t room = size_t(size.width())*size.height()/3;
+        size_t count = 0;
+        for (const auto& s : samples) {
+            auto cell = [](float v) { return int(std::floor(v/.12f)); };
+            auto side = [](float v) { return int(std::lround(4*v)); };
+            if (!seen.insert({int(s.surface),cell(s.position.x()),cell(s.position.y()),cell(s.position.z()),
+                              side(s.normal.x()),side(s.normal.y()),side(s.normal.z())}).second) continue;
+            if (count == room) { qWarning("Too many diffuse patches to settle"); return false; }
+            points[count++] = {s.position,s.surface,s.normal,s.material,s.ray,0.f};
+        }
+        const int rounds = qEnvironmentVariableIntValue("RAY_SPLAT_LATE");
+        if (count && !settle(uint32_t(count), rounds > 1 ? rounds : 3000)) return false;
+        printf("Settled the diffuse field at %zu points\n", count);
+    }
 
     // Shade a collector only when it is discovered. Reprojected survivors
     // are solely a coverage test. The viewport image never enters the fit.

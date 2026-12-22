@@ -1271,7 +1271,18 @@ void sampleAppearance(uint i) {
     lens[base+2u].work = packUnorm4x8(vec4(displayRGB(rgb/float(count)),1.));
 }
 
+// Ask the diffuse field for light at known surface points, whether or not a
+// camera sees them. The next field pass measures the queued patches.
+void requestAppearance(uint i) {
+    if (i >= pc.sliceIndex) return;
+    uint base = 3u*i;
+    Material m = materials[lens[base+1u].work];
+    if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return;
+    gatherLight(probeVector(lens[base]),probeVector(lens[base+1u]),lens[base].work,true);
+}
+
 void main() {
+    if (pc.updateGI == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 
     if (pc.updateGI == 12u) {

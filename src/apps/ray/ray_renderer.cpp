@@ -3096,6 +3096,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&barrier,0,nullptr,0,nullptr);
         auto pc = m_bakePC;
         pc.updateGI = 13;
+        if (qEnvironmentVariableIsSet("RAY_DBG")) pc.fieldFlags |= 1u; // TEMP
         pc.sliceIndex = count;
         m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
         m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -3112,8 +3113,59 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
                m_devFuncs->vkQueueSubmit(queue,1,&submitInfo,VK_NULL_HANDLE) == VK_SUCCESS &&
                m_devFuncs->vkQueueWaitIdle(queue) == VK_SUCCESS;
     };
+    // Refine the diffuse field at the uploaded points without a camera:
+    // alternate between queueing patches and measuring them.
+    auto settle = [&](uint32_t count, uint32_t rounds) {
+        const VkDeviceSize bytes = VkDeviceSize(count) * sizeof(SplatProbe);
+        if (bytes > hitBytes || m_field.room) return false;
+        constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        constexpr auto transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        constexpr auto everything = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        auto sync = [&] {
+            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, everything, everything};
+            constexpr auto stages = compute | transfer | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+            m_devFuncs->vkCmdPipelineBarrier(cmdBuf,stages,stages,0,1,&barrier,0,nullptr,0,nullptr);
+        };
+        for (uint32_t done=0; done<rounds;) {
+            if (m_devFuncs->vkResetCommandPool(dev,cmdPool,0) != VK_SUCCESS ||
+                m_devFuncs->vkBeginCommandBuffer(cmdBuf,&beginInfo) != VK_SUCCESS) return false;
+            if (!done) {
+                VkBufferCopy upload{hitsOffset,20,bytes};
+                m_devFuncs->vkCmdCopyBuffer(cmdBuf,stagingBuffer,m_lensBuffer,1,&upload);
+            }
+            m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
+            m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
+                m_pipelineLayout,0,1,&m_descriptorSet,0,nullptr);
+            for (uint32_t i=0; i<16 && done<rounds; ++i, ++done) {
+                auto pc = m_bakePC;
+                pc.fieldFrame = ++m_field.frame;
+                pc.sliceIndex = count;
+                pc.sliceCount = 1;
+                pc.updateGI = 14;
+                // Clear the queue, fill it, then measure what it holds.
+                m_devFuncs->vkCmdFillBuffer(cmdBuf,m_gaussianBuffer,0,4,0);
+                m_devFuncs->vkCmdFillBuffer(cmdBuf,m_gaussianBuffer,12,20,0);
+                sync();
+                m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);
+                m_devFuncs->vkCmdDispatch(cmdBuf,(count+255)/256,1,1);
+                sync();
+                pc.numMeshes = 0; // as in recordField, movable meshes stay out
+                pc.updateGI = 1;
+                m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);
+                m_devFuncs->vkCmdDispatchIndirect(cmdBuf,m_gaussianBuffer,0);
+                sync();
+            }
+            m_devFuncs->vkCmdFillBuffer(cmdBuf,m_gaussianBuffer,0,4,0);
+            m_devFuncs->vkCmdFillBuffer(cmdBuf,m_gaussianBuffer,12,20,0);
+            sync();
+            if (m_devFuncs->vkEndCommandBuffer(cmdBuf) != VK_SUCCESS ||
+                m_devFuncs->vkQueueSubmit(queue,1,&submitInfo,VK_NULL_HANDLE) != VK_SUCCESS ||
+                m_devFuncs->vkQueueWaitIdle(queue) != VK_SUCCESS) return false;
+        }
+        return true;
+    };
     const bool exported = ply && exportSplats(filename, QSize(width,height),
-        static_cast<char*>(data)+hitsOffset, skyCount, trace);
+        static_cast<char*>(data)+hitsOffset, skyCount, settle, trace);
     m_devFuncs->vkUnmapMemory(dev, stagingMemory);
 
     // Cleanup
