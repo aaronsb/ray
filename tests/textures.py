@@ -228,6 +228,28 @@ def test_buried(directory):
     assert wall[1] > 20 and wall[0] - wall[1] < 3, "light came through the floor"
 
 
+def test_settled_edges(directory):
+    # No light enters this box, but a patch counts as ambient until it is
+    # measured. Subpixel samples from that time must not stay on the pattern.
+    write_panel(directory, "map_Kd images/fine.png", (1, 1, 1))
+    fine = Image.new("RGB", (64, 64), (60, 60, 60))
+    for y in range(64):
+        for x in range(y % 2, 64, 2):
+            fine.putpixel((x, y), (250, 250, 250))
+    fine.save(directory / "images" / "fine.png")
+    walls = "".join(f"(shape (box (at {x} {y} {z}) (half {a} {b} {c})) white)\n" for x, y, z, a, b, c in (
+        (0, 0, -3.1, 3.2, 3.2, .1), (0, 0, 3.1, 3.2, 3.2, .1), (-3.1, 0, 0, .1, 3.2, 3.2),
+        (3.1, 0, 0, .1, 3.2, 3.2), (0, -3.1, 0, 3.2, .1, 3.2), (0, 3.1, 0, 3.2, .1, 3.2)))
+    run(directory, EVEN + "(material white (rgb 0.9 0.9 0.9))\n" + walls +
+        "(camera (at 0 0 2.5) (target 0 0 0))\n(instance panel (at 0 0 -1) (scale 0.5) file-materials)\n",
+        directory / "dark.png", 600)
+    with Image.open(directory / "dark.png") as image:
+        gray = list(image.convert("L").getdata())
+    stale = sum(v > 20 for v in gray) / len(gray)
+    print("pixels that keep early light: %.2f%%" % (100 * stale))
+    assert stale < .01, "antialiasing kept light from before the field settled"
+
+
 def test_baked(directory):
     write_panel(directory, MAP)
     run(directory, FRONT, directory / "panel.ply")
@@ -250,5 +272,5 @@ def test_baked(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
-                     test_baked):
+                     test_settled_edges, test_baked):
             test(Path(temp))

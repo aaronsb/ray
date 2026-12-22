@@ -388,7 +388,10 @@ leave a thin outline after the reflection softens. The silhouette still
 gets coverage samples.
 
 A camera, lens, geometry or lighting edit restarts the subpixel estimates.
-They can include early lighting while the diffuse field and caustics settle.
+While the diffuse field and caustics settle, Ray repeats the samples after
+24, 96, 384 and further quadrupled frame counts, and twice more once they
+are quiet. Each time the old average keeps a quarter of its weight, so early
+lighting fades without a flash.
 A feature missed by every center ray can escape detection. An open lens
 uses its pupil samples. The specialized room and diagnostics skip this queue.
 
