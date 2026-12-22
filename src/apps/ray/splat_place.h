@@ -6,6 +6,7 @@
 #include "csg/csg.h"
 #include <array>
 #include <functional>
+#include <map>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -562,6 +563,45 @@ struct SplatPlacement {
     // Cover triangles by cutting the longest edge in half until each piece is
     // worth one Gaussian, then keep cutting where the light changes. Pieces
     // too small to matter share one sample per patch of accumulated area.
+    // Area, mean and spread of many small triangles.
+    struct Cluster {
+        double area = 0, mean[3]{}, second[6]{};
+        V normal;
+        uint32_t surface = 0, material = 0;
+
+        void add(const Facet& f, double weight) {
+            const V c = (f.a + f.b + f.c) / 3;
+            auto spread = [&](const V& d, double w) {
+                const double v[3] = {d.x(), d.y(), d.z()};
+                for (int i = 0, k = 0; i < 3; ++i) for (int j = i; j < 3; ++j) second[k++] += w * v[i] * v[j];
+            };
+            for (const V& p : {f.a, f.b, f.c}) spread(p - c, weight / 12);
+            spread(c, weight);
+            for (int i = 0; i < 3; ++i) mean[i] += weight * c[i];
+            area += weight;
+            normal += float(weight) * f.normal;
+            surface = f.surface;
+            material = f.material;
+        }
+        Sample sample(float widen) const {
+            const V c(float(mean[0] / area), float(mean[1] / area), float(mean[2] / area)), n = normal.normalized();
+            const V x = V::crossProduct(n, std::abs(n.x()) < .9f ? V(1, 0, 0) : V(0, 1, 0)).normalized();
+            const V y = V::crossProduct(n, x);
+            auto along = [&](const V& a, const V& b) {
+                double sum = 0;
+                for (int i = 0, k = 0; i < 3; ++i) for (int j = i; j < 3; ++j, ++k) {
+                    const double m = second[k] / area - mean[i] * mean[j] / (area * area);
+                    sum += i == j ? a[i] * m * b[i] : (a[i] * b[j] + a[j] * b[i]) * m;
+                }
+                return float(sum);
+            };
+            const float xx = along(x, x), xy = along(x, y), yy = along(y, y);
+            const float mid = .5f * (xx + yy), lean = std::hypot(.5f * (xx - yy), xy), turn = .5f * std::atan2(2 * xy, xx - yy);
+            return {c, n, -n, widen * std::sqrt(std::max(1e-14f, mid + lean)), surface, material,
+                    std::cos(turn) * x + std::sin(turn) * y, widen * std::sqrt(std::max(1e-14f, mid - lean))};
+        }
+    };
+
     static bool cover(std::vector<Facet>& facets, size_t target, const Shade& shade,
                       std::deque<Sample>& out) {
         // Footprint widths in standard deviations of the area they stand for.
@@ -593,18 +633,26 @@ struct SplatPlacement {
             return Sample{p, f.normal, -f.normal, 0, f.surface, f.material, V(), 0};
         };
         std::vector<Facet> pieces;
-        size_t shared = 0;
-        double pooled = 0;
+        // Triangles too small for a Gaussian of their own join the others in
+        // the same cube that face the same way.
+        const float cube = std::sqrt(cell / 8);
+        // The two halves of a quad go the same way.
+        std::map<std::array<int, 8>, Cluster> clusters;
+        auto tiny = [&](const Facet& f) { return areaOf(f) < cell / 16; };
+        std::unordered_set<std::array<int, 6>, EdgeHash> split;
+        for (const auto& f : facets)
+            if (tiny(f)) {
+                const Facet g = longestFirst(f);
+                split.insert(edgeKey(g.a, g.b));
+            }
         for (const auto& f : facets) {
             const float area = areaOf(f);
-            if (area < .25f * cell / 4) {
-                pooled += area;
-                if (pooled < .25 * cell) continue;
-                pooled = 0;
-                auto s = at(f, 1/3.f, 1/3.f, 1/3.f);
-                s.sigma = .5f * std::sqrt(.25f * cell);
-                out.push_back(s);
-                ++shared;
+            const Facet longest = longestFirst(f);
+            if (tiny(f) || (area < cell / 8 && split.count(edgeKey(longest.a, longest.b)))) {
+                const V c = (f.a + f.b + f.c) / 3;
+                clusters[{int(std::floor(c.x() / cube)), int(std::floor(c.y() / cube)), int(std::floor(c.z() / cube)),
+                          int(std::lround(f.normal.x())), int(std::lround(f.normal.y())), int(std::lround(f.normal.z())),
+                          int(f.surface), int(f.material)}].add(f, area);
                 continue;
             }
             std::vector<Facet> stack{f};
@@ -620,6 +668,8 @@ struct SplatPlacement {
         // Two pieces that share their longest edge make one four-sided footprint,
         // which covers a flat wall far more evenly than two triangles.
         std::vector<std::array<uint32_t, 2>> footprints;
+        const size_t shared = clusters.size();
+        for (const auto& [key, cluster] : clusters) out.push_back(cluster.sample(square));
         std::vector<char> alive(pieces.size(), 1);
         auto pair = [&] {
             footprints.clear();
@@ -661,7 +711,8 @@ struct SplatPlacement {
                     const V d = color[k + j] - mean;
                     detail += .25f * (std::abs(d.x()) + std::abs(d.y()) + std::abs(d.z()));
                 }
-                queue.push({detail * areaOf(pieces[i]), i});
+                // Flat areas still split evenly while the budget lasts.
+                queue.push({(detail + 1e-4f) * areaOf(pieces[i]), i});
             }
             measured = pieces.size();
             return true;

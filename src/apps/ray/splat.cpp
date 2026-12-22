@@ -3,6 +3,9 @@
 #include "ray_renderer.h"
 #include "splat_place.h"
 #include <set>
+#include <map>
+#include <QMatrix4x4>
+#include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -803,6 +806,9 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                               m_bakeView, m_bakeViews, budget)) return false;
 
     if (late && m_bakeView+1 < m_bakeViews) return out.write(block) == block.size();
+    // Asset experiment. RAY_SPLAT_ASSET places Gaussians once on each mesh,
+    // without looking at light, and gives every instance a copy of them.
+    const bool assets = placed > 0 && qEnvironmentVariableIsSet("RAY_SPLAT_ASSET");
     // Triangles from every mesh instance, facing whichever side is lit.
     std::vector<SplatPlacement::Facet> facets;
     // Points close enough together to reach every light field patch.
@@ -841,6 +847,10 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                                         inst.materialId == UINT32_MAX ? tri.materialId : inst.materialId};
                 f.normal = QVector3D::crossProduct(f.b-f.a,f.c-f.a).normalized();
                 if (f.normal.isNull()) continue;
+                // An asset cannot wait for light to choose its outer side.
+                const auto& v = m_meshVertices[tri.v0];
+                if (assets && QVector3D::dotProduct(f.normal,QVector3D(m[0]*v.nx+m[1]*v.ny+m[2]*v.nz,
+                        m[4]*v.nx+m[5]*v.ny+m[6]*v.nz, m[8]*v.nx+m[9]*v.ny+m[10]*v.nz)) < 0) f.normal *= -1;
                 facets.push_back(f);
             }
         }
@@ -906,7 +916,68 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                  : type == MaterialType::Emissive ? SplatPlacement::Flat : SplatPlacement::Even;
         };
         SplatPlacement placement;
-        if (!facets.empty()) {
+        if (assets && !facets.empty()) {
+            auto matrix = [&](uint32_t instance) {
+                float m[12];
+                m_meshInstances[instance].xform.worldFromLocal(m);
+                return QMatrix4x4(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],0,0,0,1);
+            };
+            std::map<uint32_t,std::vector<uint32_t>> copies;
+            std::vector<double> area(m_meshInstances.size());
+            double total = 0;
+            for (uint32_t i=0; i<m_meshInstances.size(); ++i) copies[m_meshInstances[i].meshId].push_back(i);
+            for (const auto& f : facets) {
+                const double a = .5*QVector3D::crossProduct(f.b-f.a,f.c-f.a).length();
+                area[f.surface & 0x7fffffffu] += a;
+                total += a;
+            }
+            auto plain = [&](const std::vector<SplatPlacement::Sample>& at, std::vector<QVector3D>& color) {
+                color.assign(at.size(),QVector3D(.5f,.5f,.5f));
+                return true;
+            };
+            samples.clear();
+            for (const auto& [mesh, instances] : copies) {
+                std::vector<SplatPlacement::Facet> own;
+                for (const auto& f : facets)
+                    if ((f.surface & 0x7fffffffu) == instances[0]) own.push_back(f);
+                std::deque<SplatPlacement::Sample> model;
+                if (own.empty()) continue;
+                if (!SplatPlacement::cover(own,size_t(std::max(1.,placed*area[instances[0]]/total)),plain,model)) return false;
+                const auto back = matrix(instances[0]).inverted();
+                for (uint32_t i : instances) {
+                    const auto move = matrix(i)*back;
+                    const float size = move.mapVector(QVector3D(1,0,0)).length();
+                    for (auto s : model) {
+                        s.position = move.map(s.position);
+                        s.normal = move.mapVector(s.normal).normalized();
+                        s.ray = -s.normal;
+                        s.tangent = move.mapVector(s.tangent).normalized();
+                        s.sigma *= size;
+                        s.across *= size;
+                        s.surface = 0x80000000u|i;
+                        if (m_meshInstances[i].materialId != UINT32_MAX) s.material = m_meshInstances[i].materialId;
+                        samples.push_back(s);
+                    }
+                }
+                printf("Asset %u: %zu Gaussians, %zu copies\n", mesh, model.size(), instances.size());
+            }
+            if (!settleSamples()) return false;
+            // How long one relighting of every copy takes on the GPU.
+            QElapsedTimer clock;
+            clock.start();
+            size_t lit = 0;
+            for (size_t start=0; start<samples.size(); start+=room) {
+                const size_t n = std::min(room,samples.size()-start);
+                for (size_t i=0; i<n; ++i) {
+                    const auto& s = samples[start+i];
+                    points[i] = {s.position,s.surface,s.normal,s.material,s.ray,0.f};
+                }
+                const qint64 before = clock.nsecsElapsed();
+                if (!trace(uint32_t(n),15)) return false;
+                lit += clock.nsecsElapsed()-before;
+            }
+            printf("Relit %zu Gaussians in %.2f ms\n", samples.size(), lit*1e-6);
+        } else if (!facets.empty()) {
             std::vector<SplatPlacement::Sample> sides;
             for (const auto& f : facets)
                 for (float side : {1.f,-1.f})

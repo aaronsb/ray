@@ -66,6 +66,23 @@ Timings of 22 December 2026 on a Radeon RX 7900 XTX, 800 × 600 with an orbiting
 
 Copies of solid meshes are already cheap to trace, so Gaussians do not win by default. They have to win by detail: a distant copy must shrink to a few hundred Gaussians, which a mesh with masked leaves cannot do gracefully. Coarser versions of each asset are therefore part of the design. Ray also tests mesh instances one after another. Putting them in one ray tracing hierarchy would help large scenes with or without Gaussians.
 
+#### First test, 22 December 2026
+
+Six teapots stand, float and lean at different angles in a colored room with one lamp. `RAY_SPLAT_ASSET` places Gaussians once on the teapot, without looking at light, gives each instance a copy and then collects light at every copy. The alternative places the same total number on the whole scene, denser where the light changes. Numbers are mean error against live views from five places, on a 0–255 scale.
+
+| Surface Gaussians | Placed per scene | Shared by copies |
+| --- | ---: | ---: |
+| 0.3 million | 5.7 | 4.4 |
+| 1.0 million | 4.3 | 3.3 |
+
+Sharing costs no quality here. Part of the difference comes from choosing a surface's outer side: an asset uses its own normals, while the scene version guesses from brightness and gets some pots wrong. Relighting takes 1.9 ms for 0.3 million Gaussians, 5.8 ms for 1.0 million and 17.5 ms for 3.0 million, measured from the CPU with one lamp and light already in the field. A moving copy also needs new measurements there, which this does not include.
+
+This test does not cover several things. Rays still hit the real mesh and not a simpler volume. The teapot has one matte color, and all copies use the same detail at every distance.
+
+Two faults remain. Shadow edges on a copy are as coarse as its Gaussians, because its placement cannot know where shadows fall. Bands of dark dots appear on the teapot where the Gaussian size changes. Pairing halves of curved quads and widening single triangles did not remove them, and their cause is unknown. Tiny triangles used to add such dots as well. They now join by position and direction, with one Gaussian fitted to each group, and the same grouping could make coarser versions.
+
+#### Related work
+
 Published work covers parts of this. [Relightable 3D Gaussians](https://arxiv.org/abs/2311.16043) stores normal, albedo and roughness on each Gaussian. [Gaussian Splatting with Discretized SDF for Relightable Assets](https://openaccess.thecvf.com/content/ICCV2025/supplemental/Zhu_Gaussian_Splatting_with_ICCV_2025_supplemental.pdf) (title and search result only, not read) pairs Gaussians with a distance field. A [2026 workshop paper](https://arxiv.org/abs/2612.27441) (search summary only) converts meshes with materials into relightable Gaussians.
 
 ## Evidence so far
