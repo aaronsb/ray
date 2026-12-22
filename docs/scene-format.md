@@ -127,8 +127,11 @@ There are no mipmaps, so a distant fine pattern relies on antialiasing in
 the settled view. A missing image prints a warning and leaves `Kd`.
 Normals in the file are kept. Without them, Ray smooths across edges
 flatter than 40 degrees.
-Materials with a `Ke` glow ignore their image. Ray does not read other
-maps, such as bump and transparency.
+Materials with a `Ke` glow ignore their image. A `map_d` mask cuts holes
+where it is darker than half, or where its alpha is below half if it has an
+alpha channel. Light and shadows pass through the holes. Edges are hard,
+without partial transparency, and photons that cast caustics still treat the
+surface as whole. Ray does not read other maps, such as bump.
 
 ### Smoothing a mesh
 

@@ -200,7 +200,7 @@ public:
     struct FileMaterial {
         std::string name;
         Vec3 diffuse{.8f, .8f, .8f}, emission;
-        std::string image;
+        std::string image, mask;
     };
     std::vector<FileMaterial> fileMaterials;
     std::vector<std::string> missingLibraries;
@@ -265,12 +265,12 @@ public:
                 auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
                 current = it == list.end() ? &list.emplace_back() : &*it;
                 current->name = name;
-            } else if (current && key == "map_Kd") {
+            } else if (current && (key == "map_Kd" || key == "map_d")) {
                 std::string name = mapFile(restOfLine(in));
                 const auto slash = path.find_last_of("/\\");
                 if (!name.empty() && name[0] != '/' && slash != std::string::npos)
                     name = path.substr(0, slash + 1) + name;
-                current->image = name;
+                (key == "map_d" ? current->mask : current->image) = name;
             } else if (current && (key == "Kd" || key == "Ke")) {
                 Vec3 c;
                 if (in >> c.x >> c.y >> c.z) (key == "Kd" ? current->diffuse : current->emission) = c;

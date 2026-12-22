@@ -228,6 +228,39 @@ def test_buried(directory):
     assert wall[1] > 20 and wall[0] - wall[1] < 3, "light came through the floor"
 
 
+def test_cutout(directory):
+    # The left half of the panel is cut away. The wall behind it must show
+    # there. The panel's shadow falls below it, and only the right half casts one.
+    write_panel(directory, "map_Kd images/red.png\n\tmap_d images/half.png", (1, 1, 1))
+    obj = (directory / "panel.obj").read_text()
+    for old, new in ((LEFT, 0), (RIGHT, 1)):
+        obj = obj.replace(f"vt {old} ", f"vt {new} ")
+    (directory / "panel.obj").write_text(obj)
+    half = Image.new("L", (64, 64), 0)
+    half.paste(255, (32, 0, 64, 64))
+    half.save(directory / "images" / "half.png")
+    run(directory, """(physics off)
+(background 0 0 0)
+(sun (intensity 0) (ambient 0))
+(render (focal-length 24))
+(light (at 0 30 30) (rgb 1 1 1) (intensity 1800))
+(material wall (rgb 0.2 0.8 0.2))
+(obj-mesh panel "panel.obj")
+(shape (box (at 0 0 -1) (half 4 4 0.1)) wall)
+(camera (at 0 0 4) (target 0 0 0))
+(instance panel (at 0 0 0) (scale 0.5) file-materials)
+""", directory / "cutout.png", 200)
+    with Image.open(directory / "cutout.png") as image:
+        frame = image.convert("RGB")
+    w, h = frame.size
+    pixel = lambda x, y: frame.getpixel((round(w/2 + x*h), round(h/2 + y*h)))
+    hole, solid, lit, shadow = pixel(-.12, 0), pixel(.12, 0), pixel(-.12, .3), pixel(.12, .3)
+    print("through the hole", hole, "panel", solid, "wall below the hole", lit, "and below the panel", shadow)
+    assert hole[1] > 1.5*hole[0] and hole[1] > 60, "the hole does not show the wall"
+    assert solid[0] > 1.5*solid[1], "the mask removed the solid half"
+    assert lit[1] > 1.5*shadow[1], "light does not pass through the hole"
+
+
 def test_baked(directory):
     write_panel(directory, MAP)
     run(directory, FRONT, directory / "panel.ply")
@@ -249,6 +282,6 @@ def test_baked(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
+        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried, test_cutout,
                      test_baked):
             test(Path(temp))

@@ -6,7 +6,8 @@
 
 void RayRenderer::createImageBuffer() {
     // A table of first texel, width and height, then the texels of every
-    // image. image_texture.glsl reads the same words.
+    // image. The top bit of the height marks a mask in the alpha channel.
+    // image_texture.glsl reads the same words.
     const auto& paths = m_materials.images();
     // Leave most of the device's memory to the renderer.
     VkPhysicalDeviceMemoryProperties device;
@@ -19,21 +20,36 @@ void RayRenderer::createImageBuffer() {
                                                 largest / 4) / sizeof(uint32_t);
     std::vector<uint32_t> words(std::max<size_t>(3*paths.size(), 1));
     for (size_t i = 0; i < paths.size(); ++i) {
-        const auto path = QString::fromStdString(paths[i]);
+        const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
-        // One white texel leaves the material's own color.
-        const bool missing = image.isNull();
+        QImage mask(cut);
+        if (!path.isEmpty() && image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(path));
+        if (!cut.isEmpty() && mask.isNull()) qWarning("Cannot read mask %s, leaving the surface whole", qPrintable(cut));
+        if (image.isNull()) { // white leaves the material's own color
+            image = QImage(mask.isNull() ? QSize(1, 1) : mask.size(), QImage::Format_RGBA8888);
+            image.fill(Qt::white);
+        }
         const size_t reserve = paths.size() - i;
-        if (missing || words.size() + size_t(image.width())*image.height() + reserve > limit) {
-            qWarning(missing ? "Cannot read texture %s, using the material color"
-                             : "No room for texture %s, using the material color", qPrintable(path));
+        if (words.size() + size_t(image.width())*image.height() + reserve > limit) {
+            qWarning("No room for texture %s, using the material color", qPrintable(path));
             image = QImage(1, 1, QImage::Format_RGBA8888);
             image.fill(Qt::white);
+            mask = {};
+        }
+        // A mask image counts by its alpha if it has any, else by brightness.
+        if (!mask.isNull()) {
+            mask = mask.convertToFormat(mask.hasAlphaChannel() ? QImage::Format_Alpha8 : QImage::Format_Grayscale8)
+                       .scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            mask = mask.convertToFormat(mask.format() == QImage::Format_Alpha8 ? QImage::Format_Alpha8
+                                                                               : QImage::Format_Grayscale8);
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    image.scanLine(y)[4*x + 3] = mask.constScanLine(y)[x];
         }
         const size_t first = words.size(), row = image.width();
         words[3*i] = uint32_t(first);
         words[3*i+1] = uint32_t(image.width());
-        words[3*i+2] = uint32_t(image.height());
+        words[3*i+2] = uint32_t(image.height()) | (mask.isNull() ? 0u : 0x80000000u);
         words.resize(first + row*image.height());
         for (int y = 0; y < image.height(); ++y)
             memcpy(&words[first + y*row], image.constScanLine(y), row*sizeof(uint32_t));

@@ -3,7 +3,7 @@
 layout(constant_id = 4) const bool imageTextures = false;
 
 // Three words per image (first texel, width and height), then RGBA8 texels
-// from the top row down.
+// from the top row down. The top bit of the height marks a mask in alpha.
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {
     uint imageWords[];
 };
@@ -12,23 +12,34 @@ bool hasImage(Material m) {
     return imageTextures && m.type == MAT_DIFFUSE && m.baseMap != 0u;
 }
 
-vec3 imageTexel(uint first, uvec2 size, ivec2 p) {
+vec4 imageTexel(uint first, uvec2 size, ivec2 p) {
     uvec2 q = uvec2(p + ivec2(size)) % size;
-    return pow(unpackUnorm4x8(imageWords[first + q.y*size.x + q.x]).rgb, vec3(2.2));
+    vec4 texel = unpackUnorm4x8(imageWords[first + q.y*size.x + q.x]);
+    return vec4(pow(texel.rgb, vec3(2.2)), texel.a);
 }
 
-// Bilinear with repeat wrapping, filtered in linear light. OBJ places v = 0
-// at the bottom of the image.
-vec3 sampleImage(uint image, vec2 uv) {
+// Color and mask, bilinear with repeat wrapping, filtered in linear light.
+// OBJ places v = 0 at the bottom of the image.
+vec4 sampleImage(uint image, vec2 uv) {
     uint entry = 3u*(image-1u);
     uint first = imageWords[entry];
-    uvec2 size = uvec2(imageWords[entry+1u],imageWords[entry+2u]);
+    uvec2 size = uvec2(imageWords[entry+1u],imageWords[entry+2u] & 0x7fffffffu);
     uv = fract(uv);
     vec2 pos = vec2(uv.x,1.-uv.y)*vec2(size) - .5;
     ivec2 p = ivec2(floor(pos));
     vec2 w = fract(pos);
     return mix(mix(imageTexel(first,size,p),imageTexel(first,size,p+ivec2(1,0)),w.x),
                mix(imageTexel(first,size,p+ivec2(0,1)),imageTexel(first,size,p+1),w.x),w.y);
+}
+
+// Called by the ray traversal in mesh.glsl. True where a mask leaves a hole.
+bool cutAway(uint face, vec2 at) {
+    if (!imageTextures) return false;
+    MeshTriangle tri = meshTris[face];
+    Material m = materials[tri.materialId];
+    if (!hasImage(m) || (imageWords[3u*(m.baseMap-1u)+2u] & 0x80000000u) == 0u) return false;
+    vec2 a = meshVerts[tri.v0].nyzUV.zw, b = meshVerts[tri.v1].nyzUV.zw, c = meshVerts[tri.v2].nyzUV.zw;
+    return sampleImage(m.baseMap, a + at.x*(b-a) + at.y*(c-a)).a < .5;
 }
 
 const uint noFace = 0xffffffffu;
@@ -47,7 +58,7 @@ vec3 imageColor(uint image, uint instance, uint face, vec3 p) {
     float area2 = dot(n,n);
     vec2 weight = area2 > 0. ? vec2(dot(cross(ap,ac),n),dot(cross(ab,ap),n))/area2 : vec2(0.);
     return sampleImage(image, a.nyzUV.zw + weight.x*(b.nyzUV.zw-a.nyzUV.zw)
-                                         + weight.y*(c.nyzUV.zw-a.nyzUV.zw));
+                                         + weight.y*(c.nyzUV.zw-a.nyzUV.zw)).rgb;
 }
 
 // Triangle under a known surface point. Look along the normal from just
