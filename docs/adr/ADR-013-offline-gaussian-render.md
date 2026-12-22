@@ -124,13 +124,15 @@ Triangles are cut along their longest edge until each piece is worth one Gaussia
 
 - Pieces at the outline of an arch or column spilled past the edge. Footprints now stop at open edges and convex creases, and slivers no longer reach far outside their triangle.
 - Gaps between pieces showed as faint dots on large walls. Two pieces that share their longest edge now make one four-sided footprint, which leaves no thin spot where corners meet.
-- Narrow curved surfaces have dark streaks where the light field has no measurement. The live view shows them too. The field holds 65,536 patches, about as many as this interior asks for.
+- Narrow curved surfaces had dark streaks where the light field had no measurement. The live view showed them too. Table size was not the cause: a cell of the field kept one face, so the other faces of a column or ledge stayed dark. A second slot per cell brings the unmeasured share of two test views from 8% to under 0.5%.
 
 Walls modeled as a single sheet need a side to face. Choosing the brighter side works only once the ambient fallback is off, because an unmeasured side otherwise looks brighter than a dim real one. The sweep's path runs partly outside the building, which counts against it here.
 
 With the model's own image textures and brighter lamps, the same comparison gives 35.0 for the sweep, 12.2 at one million and 11.2 at three million. Detail placement judges light and texture together, so stone joints and floor tiles draw samples too.
 
 With footprints that stop at outlines and four-sided pieces, the textured scores become about 12.0 and 11.0. Two bakes with the same settings differ by up to 0.2, so the visible change is larger than the measured one: the dots and the dark spikes around the balustrade are gone.
+
+The second slot also corrects the live reference, so later scores use new reference views. Against those, one million Gaussians go from 12.4 to 9.6 and three million reach 8.6. Repeated bakes now agree within 0.03. A field table four times larger improved the score by only 2%, so its size stays.
 
 Two ideas to test later: fit one smooth curve along a light edge and lay Gaussians along it, which could carry a moving shadow through time, and place Gaussians directly on Bézier patches from their exact tangents and curvature.
 
@@ -193,6 +195,8 @@ Run these in order. Each has a result that would change the proposal.
 
 ## Open questions
 
+- Would a short optional training step, starting from the direct solve and changing only shape and opacity, be worth its time as a finishing pass?
+- Can Ray's refresh scheduler, which spends work by distance and visible change, also order updates when someone edits a Gaussian scene interactively?
 - Should Gaussians on glass store color at all, or only geometry and material?
 - How should an infinite floor be sampled?
 - How are light layers kept small in scenes with many lamps?

@@ -53,6 +53,7 @@ void RayRenderer::initResources() {
                 m_radianceProbe = image.convertToFormat(QImage::Format_RGBA8888);
         }
         m_field.bounce = qEnvironmentVariableIsSet("RAY_FIELD_BOUNCE");
+        m_field.coverage = qEnvironmentVariableIsSet("RAY_FIELD_COVERAGE");
         printf("Light field: %s\n", m_field.room ? "room projection" : "world-space surfaces");
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 

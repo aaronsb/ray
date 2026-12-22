@@ -111,7 +111,11 @@ across the view. The pixel positions stay fixed.
    surface, normal and distance to the tangent plane on lookup. A gather
    considers up to 25 cells on a box face or axis-aligned plane and up to 27 elsewhere.
    An occupied slot can be reclaimed by a primary view after four absent
-   frames or a full display sweep, whichever takes longer. Hash collisions can still leave gaps.
+   frames or a full display sweep, whichever takes longer.
+   A cell can hold several faces of a column, step or ledge. A face that
+   finds its slot taken uses a second one, chosen by its direction and
+   plane, and a lookup tries that slot when the first holds another face.
+   A gap remains only where both slots are taken.
 2. **Request work.** One frame stamp coalesces requests for the same
    slot. The [GPU queue](../shaders/includes/field/cache.glsl) serves visible
    holes, urgent refinements, slower refinements and secondary paths in that
@@ -666,7 +670,7 @@ reaching a receiver even when all three corners miss, with dispersion on and off
 `RAY_VERIFY_SHEETS=1` retraces proposed reuse for comparison, including
 the reverse guide offsets, votes and dependency masks. `RAY_FIELD_DUMP` names a binary snapshot
 written alongside a screenshot. `RAY_FIELD_BOUNCE=1` selects the indirect
-view at startup. Normal playback skips the reference traces and full dump.
+view at startup and `RAY_FIELD_COVERAGE=1` the coverage colors. Normal playback skips the reference traces and full dump.
 
 With Pillow installed, run `python3 tests/images.py` to compare contrast on
 both checkerboards against a pinhole view and check the red silhouette
