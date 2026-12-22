@@ -125,6 +125,8 @@ library and may contain spaces or backslashes. Ray ignores options such as
 and repeat wrapping, converts it to linear color and multiplies it by `Kd`.
 There are no mipmaps, so a distant fine pattern relies on antialiasing in
 the settled view. A missing image prints a warning and leaves `Kd`.
+Normals in the file are kept. Without them, Ray smooths across edges
+flatter than 40 degrees.
 Materials with a `Ke` glow ignore their image. Ray does not read other
 maps, such as bump and transparency.
 

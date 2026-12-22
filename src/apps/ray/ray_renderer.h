@@ -211,16 +211,13 @@ public:
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
     bool meshBounce() const;
+    void meshesMoved();
 
 
     // In-engine object editing (mesh instances)
     bool moveMesh(int index, float x, float y, float z);
     void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
-    void setAutoSpin(bool on) {
-        if (m_autoSpin != on && !m_meshInstances.empty()) m_field.clear = true; // see meshBounce
-        m_autoSpin = on;
-        m_window->requestUpdate();
-    }
+    void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;
         m_window->requestUpdate();
@@ -391,6 +388,7 @@ private:
     void resetPhysicsCamera();
     VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
+    bool m_meshesMove = false;     // Any mesh has moved since loading
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};

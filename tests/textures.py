@@ -3,6 +3,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import time
 
 from PIL import Image, ImageStat
 
@@ -162,6 +163,71 @@ def test_bounce(directory):
     assert tint["image"][0] - tint["image"][1] > 30 > abs(tint["white"][0] - tint["white"][1]) + 25
 
 
+BOUNCE = """(physics off)
+(background 0 0 0)
+(sun (intensity 0) (ambient 0))
+(render (focal-length 24))
+(light (at 0.4 0 2) (rgb 1 1 1) (intensity 6))
+(obj-mesh panel "panel.obj")
+(material white (rgb 0.9 0.9 0.9))
+"""
+
+
+def patch(path, left, top, right, bottom):
+    # Mean color of a box, in image heights from the center of the top edge.
+    with Image.open(path) as image:
+        w, h = image.size
+        box = (w/2 + left*h, top*h, w/2 + right*h, bottom*h)
+        return ImageStat.Stat(image.convert("RGB").crop([round(v) for v in box])).mean
+
+
+def test_moved(directory):
+    # Move the lit panel away after its light has settled on the block.
+    write_panel(directory, "", linear((230, 30, 30)))
+    source, first = directory / "moved.scene", directory / "moved.png"
+    source.write_text(BOUNCE + """(shape (box (at 0 -1.1 0.6) (half 1.2 0.1 1.2)) white)
+(camera (at 0 1.5 4) (target 0 -0.8 0.5))
+(instance panel (at 0 0 -0.5) (scale 0.5) file-materials)
+""")
+    command = [str(Path("build/ray").resolve()), "--scene", str(source), "--no-exit", "--control-stdin",
+               "--frames", "200", "--screenshot", str(first)]
+    deadline = time.monotonic() + 60
+
+    def wait(pattern):
+        while not (found := list(directory.glob(pattern))):
+            assert ray.poll() is None and time.monotonic() < deadline, "no screenshot"
+            time.sleep(.05)
+        time.sleep(.3)
+        return found[0]
+
+    with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
+                          env=gpu.environment(RAY_FIELD_BOUNCE="1")) as ray:
+        try:
+            before = patch(wait(first.name), -.08, .52, .08, .58)
+            print('["move",0,0,50,0]', file=ray.stdin, flush=True)
+            time.sleep(2)
+            print('["screenshot"]', file=ray.stdin, flush=True)
+            after = patch(wait("raytrace_*.png"), -.08, .52, .08, .58)
+        finally:
+            ray.terminate()
+    print("bounced light before and after the panel moves away", before, after)
+    assert before[0] > 100 and max(after) < 5, "a moved mesh left its light behind"
+
+
+def test_buried(directory):
+    # A red panel under the floor must not color the white wall above it.
+    write_panel(directory, "", linear((230, 30, 30)))
+    run(directory, BOUNCE + """(material ground (rgb 0.5 0.5 0.5))
+(floor (y -1) ground)
+(shape (box (at 0 0 -1) (half 2 1 0.1)) white)
+(camera (at 0 0.5 4) (target 0 0 -1))
+(instance panel (at 0 -1.3 1) (scale 1.5) (rotate -90 0 0) file-materials)
+""", directory / "buried.png", 200, RAY_FIELD_BOUNCE="1")
+    wall = patch(directory / "buried.png", -.1, .5, .1, .6)
+    print("wall above a buried panel", wall)
+    assert wall[1] > 20 and wall[0] - wall[1] < 3, "light came through the floor"
+
+
 def test_baked(directory):
     write_panel(directory, MAP)
     run(directory, FRONT, directory / "panel.ply")
@@ -183,5 +249,6 @@ def test_baked(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_baked):
+        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
+                     test_baked):
             test(Path(temp))

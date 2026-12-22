@@ -203,14 +203,25 @@ public:
         std::string image;
     };
     std::vector<FileMaterial> fileMaterials;
+    std::vector<std::string> missingLibraries;
+    bool authoredNormals = false;
+
+    static std::string trimmed(const std::string& text) {
+        const auto first = text.find_first_not_of(" \t\r"), last = text.find_last_not_of(" \t\r");
+        return first == std::string::npos ? "" : text.substr(first, last - first + 1);
+    }
+
+    // Names run to the end of the line and may contain spaces.
+    static std::string restOfLine(std::istream& in) {
+        std::string text;
+        std::getline(in, text);
+        return trimmed(text);
+    }
 
     // The file name of a map statement. It may contain spaces and Windows
     // separators. Options and their values come first and are skipped.
     static std::string mapFile(std::string text) {
-        auto trim = [&] {
-            const auto first = text.find_first_not_of(" \t\r"), last = text.find_last_not_of(" \t\r");
-            text = first == std::string::npos ? "" : text.substr(first, last - first + 1);
-        };
+        auto trim = [&] { text = trimmed(text); };
         // Remove the first word, but never the whole name.
         auto drop = [&](auto&& matches) {
             const auto end = text.find_first_of(" \t");
@@ -240,8 +251,9 @@ public:
         return text;
     }
 
-    static void loadMTL(const std::string& path, std::vector<FileMaterial>& list) {
+    static bool loadMTL(const std::string& path, std::vector<FileMaterial>& list) {
         std::ifstream file(path);
+        if (!file.is_open()) return false;
         std::string line;
         FileMaterial* current = nullptr;
         while (std::getline(file, line)) {
@@ -249,15 +261,12 @@ public:
             std::string key;
             in >> key;
             if (key == "newmtl") {
-                std::string name;
-                in >> name;
+                const std::string name = restOfLine(in);
                 auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
                 current = it == list.end() ? &list.emplace_back() : &*it;
                 current->name = name;
             } else if (current && key == "map_Kd") {
-                std::string name;
-                std::getline(in, name);
-                name = mapFile(name);
+                std::string name = mapFile(restOfLine(in));
                 const auto slash = path.find_last_of("/\\");
                 if (!name.empty() && name[0] != '/' && slash != std::string::npos)
                     name = path.substr(0, slash + 1) + name;
@@ -267,10 +276,12 @@ public:
                 if (in >> c.x >> c.y >> c.z) (key == "Kd" ? current->diffuse : current->emission) = c;
             }
         }
+        return true;
     }
 
     // Average normals only across edges flatter than the crease angle, so a
-    // wall and floor sharing vertices keep their own directions.
+    // wall and floor sharing vertices keep their own directions. Normals
+    // that came with the file stay as they are.
     void computeCreaseNormals(float degrees) {
         const float limit = std::cos(degrees * 3.14159265f / 180);
         std::map<std::tuple<float, float, float>, std::vector<uint32_t>> around;
@@ -286,6 +297,11 @@ public:
         for (uint32_t i = 0; i < triangles.size(); ++i)
             for (uint32_t* id : {&triangles[i].v0, &triangles[i].v1, &triangles[i].v2}) {
                 Vertex v = vertices[*id];
+                if (authoredNormals && v.normal.length() > 0) {
+                    *id = uint32_t(split.size());
+                    split.push_back(v);
+                    continue;
+                }
                 const Vec3 own = face[i].normalized();
                 Vec3 sum;
                 for (uint32_t j : around[{v.position.x, v.position.y, v.position.z}])
@@ -334,14 +350,22 @@ public:
                 uvs.push_back({u, v});
             }
             else if (prefix == "mtllib") {
-                std::string name;
-                iss >> name;
                 const auto slash = path.find_last_of("/\\");
-                loadMTL((slash == std::string::npos ? "" : path.substr(0, slash + 1)) + name, mesh.fileMaterials);
+                const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
+                const std::string names = restOfLine(iss);
+                // One name with spaces, or several names.
+                if (!loadMTL(folder + names, mesh.fileMaterials)) {
+                    std::istringstream words(names);
+                    std::vector<std::string> missing;
+                    size_t count = 0;
+                    for (std::string name; words >> name; ++count)
+                        if (!loadMTL(folder + name, mesh.fileMaterials)) missing.push_back(folder + name);
+                    if (missing.size() == count) missing = {folder + names};
+                    mesh.missingLibraries.insert(mesh.missingLibraries.end(), missing.begin(), missing.end());
+                }
             }
             else if (prefix == "usemtl") {
-                std::string name;
-                iss >> name;
+                const std::string name = restOfLine(iss);
                 auto& list = mesh.fileMaterials;
                 auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
                 materialId = uint32_t(it - list.begin());
@@ -417,6 +441,7 @@ public:
                 break;
             }
         }
+        mesh.authoredNormals = hasNormals;
         if (!hasNormals) {
             mesh.computeNormals();
         }

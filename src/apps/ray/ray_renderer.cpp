@@ -816,6 +816,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
             throw std::runtime_error("Track changed the scene layout");
     } catch (const std::exception& ex) {
         qWarning("Animation stopped at %.3fs: %s", m_trackTime, ex.what());
+        m_meshesMove = true; // the field holds no light from these meshes
         m_scene.reset();
         return;
     }
@@ -1248,7 +1249,14 @@ static_assert(sizeof(CausticsPushConstants) == 128);
 // Meshes that cannot move reflect diffuse light. A moving one would leave a
 // permanent shadow in the field, so it only receives light.
 bool RayRenderer::meshBounce() const {
-    return !m_physics && !m_scene && !m_autoSpin;
+    return !m_physics && !m_scene && !m_meshesMove;
+}
+
+// Commands may move a mesh every frame. Drop the light it has reflected so far
+// once, and from then on let meshes only receive light.
+void RayRenderer::meshesMoved() {
+    if (meshBounce()) m_field.clear = true;
+    m_meshesMove = true;
 }
 
 bool RayRenderer::hasDispersiveGlass() const {
@@ -2535,6 +2543,7 @@ void RayRenderer::createLightBuffer() {
 
 bool RayRenderer::moveMesh(int index,float x,float y,float z) {
     if (index<0 || size_t(index)>=m_meshInstances.size()) return false;
+    meshesMoved();
     auto& transform=m_meshInstances[index].xform;
     transform.px=x;
     transform.py=y;
@@ -2547,6 +2556,7 @@ bool RayRenderer::moveMesh(int index,float x,float y,float z) {
 
 void RayRenderer::rotateFirstMeshInstance(float ax, float ay, float az, float degrees) {
     if (m_meshInstances.empty()) return;
+    meshesMoved();
     auto& rec = m_meshInstances.front();
     rec.xform.rotateWorld(ax, ay, az, degrees * 3.14159265f / 180.0f);
     m_meshDirty = true;

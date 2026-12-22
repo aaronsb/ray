@@ -349,6 +349,35 @@ int main(int argc, char** argv) {
         auto map = [&](const char* name) { return study.materials.materials()[study.materials.find(name)].baseMap; };
         CHECK(map("wall/stone") == 1 && map("wall/trim") == 1);
         CHECK(map("wall/plain") == 0 && map("wall/lamp") == 0);
+        // Names may contain spaces, and indices may count back.
+        std::ofstream(root + "two bricks.mtl") << "newmtl brick red\r\nKd 1 0 0\r\nnewmtl brick blue\r\nKd 0 0 1\r\n";
+        std::ofstream(root + "bricks.obj") << "mtllib two bricks.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+                                              "usemtl brick red\nf 1 2 3\nusemtl brick blue\nf -4 -2 -1\n";
+        const auto bricks = Mesh::loadOBJ(root + "bricks.obj");
+        CHECK(bricks.missingLibraries.empty() && bricks.fileMaterials.size() == 2 && bricks.triangles.size() == 2);
+        CHECK(bricks.fileMaterials[bricks.triangles[0].materialId].diffuse.x == 1);
+        CHECK(bricks.fileMaterials[bricks.triangles[1].materialId].diffuse.z == 1);
+        CHECK(bricks.vertices[bricks.triangles[1].v0].position.x == 0 &&
+              bricks.vertices[bricks.triangles[1].v2].position.z == 1);
+        std::ofstream(root + "lost.obj") << "mtllib gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n";
+        CHECK(Mesh::loadOBJ(root + "lost.obj").missingLibraries == std::vector<std::string>{root + "gone.mtl"});
+        for (const char* face : {"0 1 2", "1 2 4", "-4 1 2"}) {
+            std::ofstream(root + "bad.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf " << face << "\n";
+            bool rejected = false;
+            try { Mesh::loadOBJ(root + "bad.obj"); } catch (const std::exception&) { rejected = true; }
+            CHECK(rejected);
+        }
+        // Two faces at a right angle keep their own normals. Normals in the
+        // file win over the crease.
+        const std::string corner90 = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
+        std::ofstream(root + "corner.obj") << corner90 << "f 1 2 3\nf 1 4 2\n";
+        std::ofstream(root + "smooth.obj") << corner90 << "vn 0 0.6 0.8\nf 1//1 2//1 3//1\nf 1//1 4//1 2//1\n";
+        auto creased = Mesh::loadOBJ(root + "corner.obj"), authored = Mesh::loadOBJ(root + "smooth.obj");
+        creased.computeCreaseNormals(40);
+        authored.computeCreaseNormals(40);
+        CHECK(creased.vertices[creased.triangles[0].v0].normal.z == 1 &&
+              creased.vertices[creased.triangles[1].v0].normal.y == 1);
+        for (const auto& v : authored.vertices) CHECK(v.normal.y == .6f && v.normal.z == .8f);
         // Splitting vertices at creases keeps their coordinates.
         const auto& wall = study.objMeshes.at("wall");
         const auto& corner = wall.vertices[wall.triangles[0].v2];
