@@ -3096,7 +3096,6 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&barrier,0,nullptr,0,nullptr);
         auto pc = m_bakePC;
         pc.updateGI = 13;
-        if (qEnvironmentVariableIsSet("RAY_DBG")) pc.fieldFlags |= 1u; // TEMP
         pc.sliceIndex = count;
         m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
         m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
