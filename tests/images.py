@@ -226,6 +226,38 @@ def test_projected_spectrum(directory):
     assert min(split) > 2 and .05 < sum(change) < .6 * sum(split)
 
 
+def test_rotated_caustic(directory):
+    # Quarter turns about X and Y put a box's sides along other world axes.
+    # The same solid built without a rotation must cast the same light.
+    def cast(half, turn, extra="", frames=48):
+        return capture(directory, f"""
+        {extra}
+        (camera (at 0 9 0.01) (target 0 0 0))
+        (background 0 0 0)
+        (sun (azimuth 30) (elevation 60) (intensity 1) (ambient 0))
+        (material clear (type glass) (rgb 1 1 1) (ior 1.5))
+        (material white (type diffuse) (rgb 0.8 0.8 0.8))
+        (floor (y 0) white)
+        (shape (box (at 0 2.5 0) (half {half}) (rotate {turn})) clear)
+        (shape (sphere (at 3 1 3) (r 0.3)) clear)
+        (shape (sphere (at -3 1 -3) (r 0.3)) clear)
+        """, frames)
+
+    def changed(a, b):
+        # Percentage of pixels that differ by more than sampling noise.
+        counts = ImageChops.difference(a, b).convert("L").histogram()
+        return 100*sum(counts[9:])/sum(counts)
+
+    plain = cast("0.8 0.3 0.2", "0 0 0")
+    turned = changed(plain, cast("0.3 0.2 0.8", "90 90 0"))
+    # Photon bounds are built once, before a track has turned the shape.
+    moving = changed(plain, cast("0.2 0.3 0.8", "0 $turn 0", "(track turn (key 0 0) (key 0.2 90))", 120))
+    dark = changed(plain, cast("0.8 0.3 0.2", "0 0 0", "(render (caustics off))"))
+    print("rotated caustic: turned, on a track, caustics off", turned, moving, dark)
+    assert dark > .8, "the box casts no caustic"
+    assert turned < .05 and moving < .05, "caustic ignores the rotation"
+
+
 def test_bounce(directory):
     scene = Path("scenes/showcase/radiosity.scene").read_text()
     scene = scene.replace('"../lib/', '"' + str(Path("scenes/lib").resolve()) + '/')
@@ -257,3 +289,4 @@ if __name__ == "__main__":
         test_fringe(Path(temp))
         test_material_dispersion(Path(temp))
         test_projected_spectrum(Path(temp))
+        test_rotated_caustic(Path(temp))
