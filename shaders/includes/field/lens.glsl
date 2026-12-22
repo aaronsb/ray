@@ -163,7 +163,8 @@ void requestAA(ivec2 p) {
     if (lens[id].surface == 0u) return;
     LensPixel history = lens[historyAt(id)];
     uint attempts = history.surface >> 16;
-    if (attempts >= 31u) return;
+    bool refresh = (pc.fieldFlags & 16384u) != 0u;
+    if (attempts >= 31u && !refresh) return;
     vec3 d = unpackSnorm4x8(history.work).xyz;
     vec3 center = lensRGB(id)+frontRGB(id);
     float turn = 0., contrast = 0.;
@@ -190,6 +191,14 @@ void requestAA(ivec2 p) {
                   turn > .03 || contrast > .045 ? 4u : 0u;
     // A shorter sequence resolves ordinary silhouettes and texture edges.
     if (owner == 0u) target = contrast > .35 ? 12u : contrast > .12 ? 4u : 0u;
+    // Earlier samples hold light that has changed since. Let another round
+    // outweigh them, without showing the bare center ray in between.
+    if (refresh && attempts > 0u) {
+        vec2 bw = unpackHalf2x16(history.blueRadius);
+        lens[historyAt(id)].blueRadius = packHalf2x16(vec2(bw.x,target == 0u ? 0. : .25*bw.y));
+        lens[historyAt(id)].surface = history.surface & 65535u;
+        attempts = 0u;
+    }
     if (attempts >= target) return;
     // Stagger lower priorities, even if the urgent queue is full.
     uint period = target == 31u ? 1u : target == 12u ? 2u : 4u;
