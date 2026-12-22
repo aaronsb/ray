@@ -302,7 +302,7 @@ def test_rotated_receiver(directory):
     # accepted on a slab turned a quarter turn and on its unrotated equal.
     teapot = Path("scenes/assets/teapot-patches.scene").resolve()
     source, image, dump = (directory / name for name in ("slab.scene", "slab.png", "slab.bin"))
-    env = dict(os.environ, RAY_VERIFY_SHEETS="1", RAY_FIELD_DUMP=str(dump))
+    env = gpu.environment(RAY_VERIFY_SHEETS="1", RAY_FIELD_DUMP=str(dump))
     accepted = []
     for slab in ("(half 0.7 0.1 1.5)", "(half 1.5 0.1 0.7) (rotate 0 90 0)"):
         source.write_text(f"""
@@ -317,7 +317,7 @@ def test_rotated_receiver(directory):
         run = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", "24",
                               "--screenshot", str(image)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              env=env, text=True, timeout=180)
-        assert run.returncode == 0 and "VUID-" not in run.stdout, run.stdout
+        gpu.check(run, image)
         accepted.append(int(re.search(r"interior hits, (\d+) guided", run.stdout)[1]))
     print("landings accepted on a plain and a rotated slab", *accepted)
     # Photon rounding can move a few landings across the edge.
