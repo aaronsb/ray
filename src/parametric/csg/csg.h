@@ -99,7 +99,7 @@ public:
     CSGTransform& transform(uint32_t primIndex) { return m_transforms[primIndex]; }
 
     // Compute AABB for a primitive. With anyRotation the box holds for every
-    // orientation, for bounds that outlive the current transform.
+    // orientation, at the current size and position.
     AABB computePrimitiveAABB(uint32_t primIndex, bool anyRotation = false) const;
 
     // Compute surface area for a primitive (for light sampling PDF)
