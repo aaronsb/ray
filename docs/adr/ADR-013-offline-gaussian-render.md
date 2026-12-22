@@ -120,15 +120,17 @@ Sibenik Cathedral has 75,284 triangles, 46% of them smaller than one Gaussian at
 | Placed from triangles | 1.0 million | 11.5 |
 | Placed from triangles | 3.0 million | 10.5 |
 
-Triangles are cut along their longest edge until each piece is worth one Gaussian, and further where the light changes. The smallest ones share samples. With image textures the bake takes 21 seconds. Tripling the count helps little, so the remaining error is not about density. Three causes are visible:
+Triangles are cut along their longest edge until each piece is worth one Gaussian, and further where the light changes. The smallest ones share samples. With image textures the bake takes 21 seconds. Tripling the count helps little, so the remaining error is not about density. Three causes were visible:
 
-- Pieces at the outline of an arch or column spill past the edge. Box faces had the same fault before their outer rows were narrowed.
-- Gaps between pieces show as faint dots on large walls.
+- Pieces at the outline of an arch or column spilled past the edge. Footprints now stop at open edges and convex creases, and slivers no longer reach far outside their triangle.
+- Gaps between pieces showed as faint dots on large walls. Two pieces that share their longest edge now make one four-sided footprint, which leaves no thin spot where corners meet.
 - Narrow curved surfaces have dark streaks where the light field has no measurement. The live view shows them too. The field holds 65,536 patches, about as many as this interior asks for.
 
 Walls modeled as a single sheet need a side to face. Choosing the brighter side works only once the ambient fallback is off, because an unmeasured side otherwise looks brighter than a dim real one. The sweep's path runs partly outside the building, which counts against it here.
 
 With the model's own image textures and brighter lamps, the same comparison gives 35.0 for the sweep, 12.2 at one million and 11.2 at three million. Detail placement judges light and texture together, so stone joints and floor tiles draw samples too.
+
+With footprints that stop at outlines and four-sided pieces, the textured scores become about 12.0 and 11.0. Two bakes with the same settings differ by up to 0.2, so the visible change is larger than the measured one: the dots and the dark spikes around the balustrade are gone.
 
 Two ideas to test later: fit one smooth curve along a light edge and lay Gaussians along it, which could carry a moving shadow through time, and place Gaussians directly on Bézier patches from their exact tangents and curvature.
 

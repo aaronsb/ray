@@ -508,25 +508,85 @@ struct SplatPlacement {
     }
 
     // One triangle of a mesh instance in world space.
-    struct Facet { V a, b, c, normal; uint32_t surface, material; };
+    // The rim bits mark edges ab, bc and ca that form an outline.
+    struct Facet { V a, b, c, normal; uint32_t surface, material, rim = 0; };
+
+    // Edges compare by their rounded end points, in either direction.
+    struct EdgeHash {
+        size_t operator()(const std::array<int, 6>& k) const {
+            size_t h = 0;
+            for (int v : k) h = (h ^ uint32_t(v)) * 0x9E3779B97F4A7C15ull, h ^= h >> 29;
+            return h;
+        }
+    };
+    template<class T> using EdgeMap = std::unordered_map<std::array<int, 6>, T, EdgeHash>;
+    static std::array<int, 6> edgeKey(const V& p, const V& q) {
+        std::array<int, 3> a, b;
+        for (int i = 0; i < 3; ++i) {
+            a[i] = int(std::lround(p[i] * 5000));
+            b[i] = int(std::lround(q[i] * 5000));
+        }
+        if (b < a) std::swap(a, b);
+        return {a[0], a[1], a[2], b[0], b[1], b[2]};
+    }
+
+    // Mark open edges and convex creases. Past those, a footprint shows in
+    // front of whatever lies behind. At a concave crease the wall hides it.
+    static void findRims(std::vector<Facet>& facets, float bend) {
+        EdgeMap<std::vector<uint32_t>> shared;
+        auto corner = [](const Facet& f, int i) { return i % 3 == 0 ? f.a : i % 3 == 1 ? f.b : f.c; };
+        for (uint32_t i = 0; i < facets.size(); ++i)
+            for (int e = 0; e < 3; ++e)
+                shared[edgeKey(corner(facets[i], e), corner(facets[i], e + 1))].push_back(4 * i + e);
+        size_t rims = 0;
+        for (uint32_t i = 0; i < facets.size(); ++i) {
+            Facet& f = facets[i];
+            for (int e = 0; e < 3; ++e) {
+                const V a = corner(f, e), b = corner(f, e + 1);
+                V out = V::crossProduct(b - a, f.normal).normalized();
+                if (V::dotProduct(out, corner(f, e + 2) - a) > 0) out = -out;
+                bool rim = true;
+                for (uint32_t other : shared[edgeKey(a, b)]) {
+                    if (other / 4 == i) continue;
+                    const V d = corner(facets[other / 4], other % 4 + 2) - a;
+                    const float fall = std::atan2(-V::dotProduct(d, f.normal), V::dotProduct(d, out));
+                    // A second sheet folded back onto this one hides nothing.
+                    if (fall < bend && fall > -3.1f) rim = false;
+                }
+                if (rim) { f.rim |= 1u << e; ++rims; }
+            }
+        }
+        printf("Outlines: %zu of %zu triangle edges\n", rims, 3 * facets.size());
+    }
 
     // Cover triangles by cutting the longest edge in half until each piece is
     // worth one Gaussian, then keep cutting where the light changes. Pieces
     // too small to matter share one sample per patch of accumulated area.
-    static bool cover(const std::vector<Facet>& facets, size_t target, const Shade& shade,
+    static bool cover(std::vector<Facet>& facets, size_t target, const Shade& shade,
                       std::deque<Sample>& out) {
+        // Footprint widths in standard deviations of the area they stand for.
+        // Wider ones blur textures, narrower ones leave dark pinholes.
+        constexpr float triangle = 1.9f, square = 2.4f;
+        constexpr float spill = .25f;     // reach past an ordinary edge, in footprint sizes
+        constexpr float bend = .436332f;  // 25 degrees makes a convex crease an outline
+        findRims(facets, bend);
         auto areaOf = [](const Facet& f) { return .5f * V::crossProduct(f.b - f.a, f.c - f.a).length(); };
         double total = 0;
         for (const auto& f : facets) total += areaOf(f);
         const float cell = float(4 * total / target); // coarse pieces use a quarter of the budget
-        auto halve = [](Facet f) {
+        auto longestFirst = [](Facet f) {
             const float ab = (f.b - f.a).lengthSquared(), bc = (f.c - f.b).lengthSquared(),
                         ca = (f.a - f.c).lengthSquared();
-            if (bc >= ab && bc >= ca) f = {f.b, f.c, f.a, f.normal, f.surface, f.material};
-            else if (ca >= ab) f = {f.c, f.a, f.b, f.normal, f.surface, f.material};
+            const uint32_t r = f.rim;
+            if (bc >= ab && bc >= ca) f = {f.b, f.c, f.a, f.normal, f.surface, f.material, r >> 1 | (r & 1) << 2};
+            else if (ca >= ab) f = {f.c, f.a, f.b, f.normal, f.surface, f.material, r >> 2 | (r & 3) << 1};
+            return f;
+        };
+        auto halve = [&](Facet f) {
+            f = longestFirst(f);
             const V m = .5f * (f.a + f.b);
-            return std::pair{Facet{f.a, m, f.c, f.normal, f.surface, f.material},
-                             Facet{m, f.b, f.c, f.normal, f.surface, f.material}};
+            return std::pair{Facet{f.a, m, f.c, f.normal, f.surface, f.material, f.rim & 5},
+                             Facet{m, f.b, f.c, f.normal, f.surface, f.material, f.rim & 3}};
         };
         auto at = [](const Facet& f, float u, float v, float w) {
             const V p = u * f.a + v * f.b + w * f.c;
@@ -557,7 +617,31 @@ struct SplatPlacement {
                 stack.push_back(right);
             }
         }
+        // Two pieces that share their longest edge make one four-sided footprint,
+        // which covers a flat wall far more evenly than two triangles.
+        std::vector<std::array<uint32_t, 2>> footprints;
         std::vector<char> alive(pieces.size(), 1);
+        auto pair = [&] {
+            footprints.clear();
+            EdgeMap<uint32_t> waiting;
+            for (uint32_t i = 0; i < pieces.size(); ++i) {
+                if (!alive[i]) continue;
+                const Facet f = longestFirst(pieces[i]);
+                if (!(f.rim & 1)) {
+                    const auto k = edgeKey(f.a, f.b);
+                    const auto found = waiting.find(k);
+                    if (found == waiting.end()) { waiting[k] = i; continue; }
+                    const Facet& g = pieces[found->second];
+                    if (V::dotProduct(f.normal, g.normal) > .995f && f.surface == g.surface && f.material == g.material) {
+                        footprints.push_back({found->second, i});
+                        waiting.erase(found);
+                        continue;
+                    }
+                }
+                footprints.push_back({i, i});
+            }
+            for (const auto& [k, i] : waiting) footprints.push_back({i, i});
+        };
         std::priority_queue<std::pair<float, size_t>> queue;
         size_t count = pieces.size() + shared, measured = 0;
         auto measure = [&] {
@@ -583,8 +667,14 @@ struct SplatPlacement {
             return true;
         };
         if (!measure()) return false;
-        while (count < target && !queue.empty() && queue.top().first > 0) {
-            size_t batch = std::max<size_t>(1, std::min(target - count, count / 6));
+        while (!queue.empty() && queue.top().first > 0) {
+            size_t used = count;
+            if (count >= target) {
+                pair();
+                used = footprints.size() + shared;
+                if (used + target / 100 >= target) break;
+            }
+            size_t batch = std::max<size_t>(1, std::min(target - used, count / 6));
             for (; batch && !queue.empty() && queue.top().first > 0; --batch) {
                 const size_t i = queue.top().second;
                 queue.pop();
@@ -595,27 +685,70 @@ struct SplatPlacement {
             }
             if (!measure()) return false;
         }
-        for (size_t i = 0; i < pieces.size(); ++i) {
-            if (!alive[i]) continue;
-            const Facet& f = pieces[i];
+        pair();
+        size_t pairs = 0;
+        for (const auto& [first, second] : footprints) {
+            const Facet& f = pieces[first];
+            const bool both = first != second;
+            pairs += both;
             auto s = at(f, 1/3.f, 1/3.f, 1/3.f);
-            // Shape the footprint from the spread of the triangle's corners.
-            V e = f.b - f.a;
-            if (e.lengthSquared() < 1e-16f) continue;
-            const V x = e.normalized(), y = V::crossProduct(f.normal, x).normalized();
+            const float own = areaOf(f), other = both ? areaOf(pieces[second]) : 0;
+            if (own + other < 1e-12f) continue;
+            const V center = both ? (pieces[second].a + pieces[second].b + pieces[second].c) / 3 : s.position;
+            const V middle = (own * s.position + other * center) / (own + other);
+            // Shape the footprint from the spread of its area.
+            const V x = (f.b - f.a).normalized(), y = V::crossProduct(f.normal, x).normalized();
             float xx = 0, xy = 0, yy = 0;
-            for (const V& p : {f.a, f.b, f.c}) {
-                const float u = V::dotProduct(p - s.position, x), v = V::dotProduct(p - s.position, y);
-                xx += u * u / 12; xy += u * v / 12; yy += v * v / 12;
+            struct Outline { V p, q; float slack; };
+            const float slack = spill * std::sqrt(own + other);
+            std::vector<Outline> outlines;
+            for (const Facet* g : {&f, both ? &pieces[second] : static_cast<const Facet*>(nullptr)}) {
+                if (!g) continue;
+                const float part = (g == &f ? own : other) / (own + other);
+                auto spread = [&](const V& d, float weight) {
+                    const float u = V::dotProduct(d, x), v = V::dotProduct(d, y);
+                    xx += weight * u * u; xy += weight * u * v; yy += weight * v * v;
+                };
+                const V own = (g->a + g->b + g->c) / 3;
+                for (const V& p : {g->a, g->b, g->c}) spread(p - own, part / 12);
+                spread(own - middle, part);
+                const Facet h = longestFirst(*g); // a pair shares its first edge
+                if (!both) outlines.push_back({h.a, h.b, h.rim & 1 ? 0 : slack});
+                outlines.push_back({h.b, h.c, h.rim & 2 ? 0 : slack});
+                outlines.push_back({h.c, h.a, h.rim & 4 ? 0 : slack});
             }
+            s.position = middle;
+            const float widen = both ? square * square : triangle * triangle;
+            xx *= widen; xy *= widen; yy *= widen;
+            // Pull the footprint back at each outline: the side past it moves
+            // onto the edge at half opacity and the opposite side stays. At
+            // other edges this only stops slivers from reaching far outside.
+            float cx = 0, cy = 0;
+            for (int pass = 0; pass < 2; ++pass)
+                for (const auto& [p, q, past] : outlines) {
+                    V out = V::crossProduct(q - p, f.normal).normalized();
+                    if (V::dotProduct(out, s.position - p) > 0) out = -out;
+                    const float dx = V::dotProduct(out, x), dy = V::dotProduct(out, y);
+                    const float gx = xx * dx + xy * dy, gy = xy * dx + yy * dy;
+                    const float variance = gx * dx + gy * dy;
+                    const float reach = 1.177f * std::sqrt(variance);
+                    const float room = V::dotProduct(out, p - s.position) - cx * dx - cy * dy + past;
+                    if (reach <= room || variance < 1e-14f) continue;
+                    const float keep = std::max(.1f, .5f * (reach + room) / reach);
+                    const float shift = (keep - 1) * reach / variance, cut = (1 - keep * keep) / variance;
+                    cx += shift * gx; cy += shift * gy;
+                    xx -= cut * gx * gx; xy -= cut * gx * gy; yy -= cut * gy * gy;
+                }
+            s.position += cx * x + cy * y;
             const float mid = .5f * (xx + yy), spread = std::hypot(.5f * (xx - yy), xy);
             const float turn = .5f * std::atan2(2 * xy, xx - yy);
             s.tangent = std::cos(turn) * x + std::sin(turn) * y;
-            s.sigma = 1.9f * std::sqrt(mid + spread);
-            s.across = 1.9f * std::sqrt(std::max(1e-14f, mid - spread));
+            s.sigma = std::sqrt(mid + spread);
+            s.across = std::sqrt(std::max(1e-14f, mid - spread));
             out.push_back(s);
         }
-        printf("Triangle placement: %zu triangles, %zu pieces, %zu shared samples\n", facets.size(), out.size() - shared, shared);
+        printf("Triangle placement: %zu triangles, %zu pieces, %zu of them pairs, %zu shared samples\n",
+               facets.size(), out.size() - shared, pairs, shared);
         return !out.empty();
     }
 };
