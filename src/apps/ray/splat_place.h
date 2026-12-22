@@ -4,8 +4,10 @@
 // Covers boxes and spheres that stand alone as root shapes.
 #include "splat_sweep.h"
 #include "csg/csg.h"
+#include <array>
 #include <functional>
 #include <queue>
+#include <unordered_map>
 #include <unordered_set>
 
 struct SplatPlacement {
@@ -117,9 +119,35 @@ struct SplatPlacement {
     struct Face { uint32_t solid; int k, sign, na, nb; };
     struct Patch { uint32_t face; int level, i, j; };
     static constexpr int maxLevel = 7;
+    // A straight light edge crossing a patch, in units of the patch: points
+    // q with dot(q,normal) = offset, where q runs from 0 to 1 on both axes.
+    struct Edge { float nx, ny, offset; };
+    using Polygon = std::vector<std::array<float, 2>>;
+
+    // Keep the part of a polygon with lo <= dot(q,n) - offset <= hi.
+    static Polygon slab(Polygon poly, const Edge& e, float lo, float hi) {
+        for (int side : {0, 1}) {
+            Polygon next;
+            auto inside = [&](const std::array<float, 2>& q) {
+                const float d = q[0] * e.nx + q[1] * e.ny - e.offset;
+                return side ? hi - d : d - lo;
+            };
+            for (size_t i = 0; i < poly.size(); ++i) {
+                const auto &a = poly[i], &b = poly[(i + 1) % poly.size()];
+                const float da = inside(a), db = inside(b);
+                if (da >= 0) next.push_back(a);
+                if ((da >= 0) != (db >= 0)) {
+                    const float t = da / (da - db);
+                    next.push_back({a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])});
+                }
+            }
+            poly = std::move(next);
+        }
+        return poly;
+    }
 
     bool refine(size_t target, const std::function<Kind(uint32_t)>& kind, const Shade& shade,
-                std::deque<Sample>& out) const {
+                std::deque<Sample>& out, bool stretch) const {
         const float coarse = 2 * fit(target, out);
         std::deque<Sample> spheres;
         for (const auto& s : out)
@@ -145,7 +173,10 @@ struct SplatPlacement {
             return 4 * h[(f.k + 1) % 3] * h[(f.k + 2) % 3] / (float(f.na << p.level) * (f.nb << p.level));
         };
         std::unordered_set<uint64_t> leaves;
+        std::unordered_map<uint64_t, Edge> edges; // leaves drawn as four stretched samples
+        auto spent = [&] { return leaves.size() + 3 * edges.size(); };
         std::priority_queue<std::pair<float, uint64_t>> queue;
+        std::unordered_map<uint64_t, float> rank; // current score of patches with an edge
         std::vector<Patch> fresh;
         auto unpack = [](uint64_t v) {
             return Patch{uint32_t(v >> 48), int(v >> 44 & 15), int(v >> 22 & 0x3fffff), int(v & 0x3fffff)};
@@ -155,6 +186,7 @@ struct SplatPlacement {
         // footprint never sits beside a very fine one.
         std::function<void(Patch)> split = [&](Patch p) {
             if (p.level >= maxLevel || !leaves.erase(key(p))) return;
+            edges.erase(key(p));
             const auto& f = faces[p.face];
             for (auto [di, dj] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
                 const int i = p.i + di, j = p.j + dj;
@@ -163,6 +195,138 @@ struct SplatPlacement {
                 if (leaves.count(key(wide))) split(wide);
             }
             for (int c = 0; c < 4; ++c) insert({p.face, p.level + 1, 2 * p.i + (c & 1), 2 * p.j + (c >> 1)});
+        };
+        // Look for one clean edge in each high contrast patch. Samples on an
+        // 8 x 8 grid separate light from dark, then two bisections across
+        // the edge locate it far more finely than the grid does.
+        struct Candidate { Patch patch; float detail; };
+        std::vector<Candidate> sharp;
+        auto brightness = [](const V& c) { return c.x() + c.y() + c.z(); };
+        auto findEdges = [&] {
+            constexpr int side = 8, cells = side * side;
+            std::vector<Sample> points;
+            std::vector<V> color;
+            for (const auto& c : sharp)
+                for (int n = 0; n < cells; ++n)
+                    points.push_back(point(c.patch, (n % side + .5f) / side, (n / side + .5f) / side, 0));
+            if (!shade(points, color)) return false;
+            struct Search { size_t index; float nx, ny, middle, x[2], y[2], lo[2], hi[2], residual; };
+            std::vector<Search> found;
+            for (size_t i = 0; i < sharp.size(); ++i) {
+                const V* c = &color[cells * i];
+                const auto& solid = solids[faces[sharp[i].patch.face].solid];
+                float low = 1e9f, high = -1e9f;
+                bool open = true;
+                for (int n = 0; n < cells; ++n) {
+                    low = std::min(low, brightness(c[n]));
+                    high = std::max(high, brightness(c[n]));
+                    open &= !buried(solid, points[cells * i + n].position, points[cells * i + n].normal);
+                }
+                if (!open) continue;
+                const float middle = .5f * (low + high);
+                V mean[2];
+                float cx[2]{}, cy[2]{}, count[2]{};
+                for (int n = 0; n < cells; ++n) {
+                    const int k = brightness(c[n]) > middle;
+                    mean[k] += c[n];
+                    cx[k] += (n % side + .5f) / side;
+                    cy[k] += (n / side + .5f) / side;
+                    ++count[k];
+                }
+                if (!count[0] || !count[1]) continue;
+                for (int k : {0, 1}) { mean[k] /= count[k]; cx[k] /= count[k]; cy[k] /= count[k]; }
+                float residual = 0;
+                for (int n = 0; n < cells; ++n) {
+                    const V d = c[n] - mean[brightness(c[n]) > middle];
+                    residual += (std::abs(d.x()) + std::abs(d.y()) + std::abs(d.z())) / cells;
+                }
+                const V step = mean[1] - mean[0];
+                const float contrast = std::abs(step.x()) + std::abs(step.y()) + std::abs(step.z());
+                // A smooth ramp leaves too much behind on both sides.
+                if (contrast < .08f || residual > .15f * contrast) continue;
+                sharp[i].detail = 2 * contrast * count[0] * count[1] / (cells * cells);
+                Search f{i, cx[1] - cx[0], cy[1] - cy[0], middle, {}, {}, {}, {}, residual};
+                const float length = std::hypot(f.nx, f.ny);
+                if (length < .1f) continue;
+                f.nx /= length;
+                f.ny /= length;
+                float dark = -9, light = 9;
+                for (int n = 0; n < cells; ++n) {
+                    const float d = (n % side + .5f) / side * f.nx + (n / side + .5f) / side * f.ny;
+                    if (brightness(c[n]) > middle) light = std::min(light, d);
+                    else dark = std::max(dark, d);
+                }
+                const float start = .5f * (dark + light);
+                for (int k : {0, 1}) { // two probes, a little either side of the patch center
+                    const float t = .5f * (f.ny - f.nx) + (k ? .3f : -.3f);
+                    f.x[k] = f.ny * t;
+                    f.y[k] = -f.nx * t;
+                    f.lo[k] = start - .35f;
+                    f.hi[k] = start + .35f;
+                }
+                found.push_back(f);
+            }
+            auto probe = [&](auto at, std::vector<V>& result) {
+                points.clear();
+                for (const auto& f : found)
+                    for (int k : {0, 1}) {
+                        const float d = at(f, k);
+                        points.push_back(point(sharp[f.index].patch, f.x[k] + d * f.nx, f.y[k] + d * f.ny, 0));
+                    }
+                return shade(points, result);
+            };
+            std::vector<V> first, last;
+            if (!probe([](const Search& f, int k) { return f.lo[k]; }, first) ||
+                !probe([](const Search& f, int k) { return f.hi[k]; }, last)) return false;
+            std::vector<char> valid(found.size());
+            for (size_t i = 0; i < found.size(); ++i) {
+                valid[i] = true;
+                for (int k : {0, 1})
+                    valid[i] &= brightness(first[2 * i + k]) <= found[i].middle &&
+                                brightness(last[2 * i + k]) > found[i].middle;
+            }
+            for (int step = 0; step < 8; ++step) {
+                std::vector<V> at;
+                if (!probe([](const Search& f, int k) { return .5f * (f.lo[k] + f.hi[k]); }, at)) return false;
+                for (size_t i = 0; i < found.size(); ++i)
+                    for (int k : {0, 1}) {
+                        auto& f = found[i];
+                        (brightness(at[2 * i + k]) > f.middle ? f.hi[k] : f.lo[k]) = .5f * (f.lo[k] + f.hi[k]);
+                    }
+            }
+            for (size_t i = 0; i < found.size(); ++i) {
+                if (!valid[i]) continue;
+                const auto& f = found[i];
+                float px[2], py[2];
+                for (int k : {0, 1}) {
+                    const float d = .5f * (f.lo[k] + f.hi[k]);
+                    px[k] = f.x[k] + d * f.nx;
+                    py[k] = f.y[k] + d * f.ny;
+                }
+                Edge e{py[0] - py[1], px[1] - px[0], 0};
+                const float length = std::hypot(e.nx, e.ny);
+                if (length < .1f) continue;
+                e.nx /= length;
+                e.ny /= length;
+                if (e.nx * f.nx + e.ny * f.ny < 0) { e.nx = -e.nx; e.ny = -e.ny; }
+                e.offset = e.nx * px[0] + e.ny * py[0];
+                // The line must explain the whole grid, or the edge is curved.
+                int wrong = 0;
+                const V* c = &color[cells * f.index];
+                for (int n = 0; n < cells; ++n) {
+                    const float d = (n % side + .5f) / side * e.nx + (n / side + .5f) / side * e.ny - e.offset;
+                    wrong += std::abs(d) > .04f && (d > 0) != (brightness(c[n]) > f.middle);
+                }
+                if (wrong) continue;
+                const auto& patch = sharp[f.index].patch;
+                edges[key(patch)] = e;
+                // What stays wrong is the soft rim of the thin samples.
+                const float score = (f.residual + .12f * sharp[f.index].detail) * area(patch);
+                rank[key(patch)] = score;
+                queue.push({score, key(patch)});
+            }
+            sharp.clear();
+            return true;
         };
         auto measure = [&] {
             std::vector<Sample> points;
@@ -197,8 +361,9 @@ struct SplatPlacement {
                         detail += std::abs(d.x()) + std::abs(d.y()) + std::abs(d.z());
                     }
                 queue.push({detail / seen * area(patches[i]), key(patches[i])});
+                if (stretch && seen == 4 && detail / seen > .04f) sharp.push_back({patches[i], detail / seen});
             }
-            return true;
+            return !stretch || findEdges();
         };
         for (uint32_t n = 0; n < solids.size(); ++n) {
             const auto& s = solids[n];
@@ -217,25 +382,100 @@ struct SplatPlacement {
                 }
         }
         if (!measure()) return false;
-        while (leaves.size() + spheres.size() < target && !queue.empty() && queue.top().first > 0) {
+        const size_t reserve = stretch ? target / 25 : 0;
+        target -= reserve;
+        while (spent() + spheres.size() < target && !queue.empty() && queue.top().first > 0) {
             // Split in batches, since each one costs a trip to the GPU.
-            const size_t room = target - leaves.size() - spheres.size();
+            const size_t room = target - spent() - spheres.size();
             size_t batch = std::max<size_t>(1, std::min(room / 3, leaves.size() / 8));
             while (batch && !queue.empty() && queue.top().first > 0) {
-                const auto patch = unpack(queue.top().second);
+                const auto [score, id] = queue.top();
+                const auto patch = unpack(id);
                 queue.pop();
-                if (!leaves.count(key(patch))) continue;
+                const auto known = rank.find(id);
+                if (!leaves.count(id) || (known != rank.end() && known->second != score)) continue;
                 split(patch);
                 --batch;
             }
             if (!measure()) return false;
         }
+        // An edge that only clips the corner of a patch can slip between its
+        // four test points. Follow each edge into the patches around it.
+        std::unordered_set<uint64_t> tested;
+        for (bool found = stretch; found;) {
+            const size_t before = edges.size();
+            for (const auto& [id, edge] : edges) {
+                const Patch p = unpack(id);
+                const auto& f = faces[p.face];
+                for (int dj = -1; dj <= 1; ++dj)
+                    for (int di = -1; di <= 1; ++di) {
+                        const int i = p.i + di, j = p.j + dj;
+                        if (i < 0 || j < 0 || i >= f.na << p.level || j >= f.nb << p.level) continue;
+                        std::vector<Patch> near{{p.face, p.level, i, j}};
+                        if (p.level) near.push_back({p.face, p.level - 1, i >> 1, j >> 1});
+                        for (int c = 0; c < 4 && p.level < maxLevel; ++c)
+                            near.push_back({p.face, p.level + 1, 2 * i + (c & 1), 2 * j + (c >> 1)});
+                        for (const auto& q : near)
+                            if (leaves.count(key(q)) && !edges.count(key(q)) && tested.insert(key(q)).second)
+                                sharp.push_back({q, 0});
+                    }
+            }
+            if (!findEdges()) return false;
+            found = edges.size() > before;
+        }
         out = std::move(spheres);
         size_t levels[maxLevel + 1]{};
+        // Cover each side of an edge with a thin sample against the edge and
+        // a wide one for the rest of the patch.
+        auto drawEdge = [&](const Patch& p, const Edge& e) {
+            const auto& f = faces[p.face];
+            const auto& s = solids[f.solid];
+            const int a = (f.k + 1) % 3, b = (f.k + 2) % 3;
+            const float w = 2 * s.half[a] / (f.na << p.level), h = 2 * s.half[b] / (f.nb << p.level);
+            const Polygon square{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+            constexpr float thin = 1 / 6.f;
+            for (float sign : {-1.f, 1.f}) {
+                const Edge out_{sign * e.nx, sign * e.ny, sign * e.offset};
+                for (bool rim : {true, false}) {
+                    const auto poly = rim ? slab(square, out_, 0, thin) : slab(square, out_, .8f * thin, 9);
+                    // Moments of the clipped polygon, in world units.
+                    double m = 0, mx = 0, my = 0, xx = 0, xy = 0, yy = 0;
+                    for (size_t i = 0; i < poly.size(); ++i) {
+                        const double x0 = poly[i][0] * w, y0 = poly[i][1] * h;
+                        const double x1 = poly[(i + 1) % poly.size()][0] * w, y1 = poly[(i + 1) % poly.size()][1] * h;
+                        const double c = x0 * y1 - x1 * y0;
+                        m += c / 2;
+                        mx += c * (x0 + x1) / 6;
+                        my += c * (y0 + y1) / 6;
+                        xx += c * (x0 * x0 + x0 * x1 + x1 * x1) / 12;
+                        yy += c * (y0 * y0 + y0 * y1 + y1 * y1) / 12;
+                        xy += c * (x0 * y1 + 2 * x0 * y0 + 2 * x1 * y1 + x1 * y0) / 24;
+                    }
+                    if (m < 1e-3 * w * h) continue;
+                    mx /= m; my /= m;
+                    xx = xx / m - mx * mx; yy = yy / m - my * my; xy = xy / m - mx * my;
+                    const double mid = (xx + yy) / 2, spread = std::hypot((xx - yy) / 2, xy);
+                    const double turn = .5 * std::atan2(2 * xy, xx - yy);
+                    Sample q = point(p, float(mx / w), float(my / h), 0);
+                    q.tangent = float(std::cos(turn)) * s.axis[a] + float(std::sin(turn)) * s.axis[b];
+                    // A uniform strip has a half width of 1.73 deviations.
+                    // These scales put half opacity on the sides of the rim
+                    // and let the ends and the wide samples overlap.
+                    q.sigma = float((rim ? 2.2 : 1.7) * std::sqrt(mid + spread));
+                    q.across = float((rim ? 1.47 : 1.6) * std::sqrt(std::max(1e-12, mid - spread)));
+                    out.push_back(q);
+                }
+            }
+        };
         for (uint64_t id : leaves) {
             const Patch p = unpack(id);
             const auto& f = faces[p.face];
             const auto& s = solids[f.solid];
+            if (const auto edge = edges.find(id); edge != edges.end()) {
+                drawEdge(p, edge->second);
+                ++levels[p.level];
+                continue;
+            }
             Sample sample = point(p, .5f, .5f, 0);
             if (buried(s, sample.position, sample.normal)) continue;
             // Stay inside the patch wherever the face ends or gets finer.
@@ -251,6 +491,8 @@ struct SplatPlacement {
                     if (!inside) width = .5f / 1.177f;
                     else if (!leaves.count(key(next)) && !(p.level && leaves.count(key(wide))))
                         width = std::min(width, .62f);
+                    else if (edges.count(key(next)) || (p.level && edges.count(key(wide))))
+                        width = std::min(width, .5f);
                 }
                 return width * length / (count << p.level);
             };
@@ -261,7 +503,7 @@ struct SplatPlacement {
         }
         printf("Detail placement: %zu samples, patches per level", out.size());
         for (size_t n : levels) printf(" %zu", n);
-        printf("\n");
+        printf(", %zu with an edge\n", edges.size());
         return true;
     }
 };

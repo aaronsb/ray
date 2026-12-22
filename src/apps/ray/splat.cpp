@@ -861,7 +861,8 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                  : type == MaterialType::Emissive ? SplatPlacement::Flat : SplatPlacement::Even;
         };
         SplatPlacement placement;
-        if (!placement.load(m_csgScene) || !placement.refine(placed,kind,shade,samples)) return false;
+        if (!placement.load(m_csgScene) || !placement.refine(placed,kind,shade,samples,
+                                                                     qEnvironmentVariableIsSet("RAY_SPLAT_STRETCH"))) return false;
     }
 
     // Shade a collector only when it is discovered. Reprojected survivors

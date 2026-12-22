@@ -99,6 +99,15 @@ With even spacing, shadow edges are ragged, because each Gaussian samples a hard
 
 A quarter of the Gaussians placed by detail beats the full count placed evenly. In the smooth radiosity box there is little detail to find, and the two placements score about the same at full count. At 0.16 million, detail placement is worse in two of the three view groups there. A large Gaussian beside finer ones needs a half width near 0.62 of its patch. Narrower ones left dark pinholes. A cutoff for invisible contrast made the caustic floor worse, because the unused budget went into hard shadow edges.
 
+Stretching Gaussians along light edges helps a little more. Ray finds patches crossed by one straight edge, locates it by bisection, and lays a thin sample along each side with a wider one behind it. Following each edge into neighboring patches matters, because an edge that clips a corner slips between the first four test points.
+
+| Placement by detail | 1.18 million | 0.29 million |
+| --- | ---: | ---: |
+| Round samples | 1.61 | 2.06 |
+| Stretched along edges | 1.61 | 1.97 |
+
+At 0.29 million, error near edges fell from 19.1 to 17.1 and the wavy shadow outlines disappeared. At the larger count the score did not change. The hoped-for match between the two counts was not reached.
+
 Objects seen in the glass are blurred, as the first study predicts. This experiment covers sunlight through analytic glass. Bounce light, lamps and meshes are untested.
 
 The first study in the table models a mirror over a checkered floor and is not a measurement of Ray's exporter.
