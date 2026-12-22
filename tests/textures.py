@@ -1,12 +1,12 @@
 """Vulkan checks for OBJ base-color images. Run from the project root with Pillow."""
-import os
 from pathlib import Path
-import re
 import struct
 import subprocess
 import tempfile
 
 from PIL import Image, ImageStat
+
+import gpu
 
 # Quadrants of the test image, as (right half, top half).
 COLORS = {(0, 1): (230, 40, 40), (1, 1): (40, 200, 60), (0, 0): (50, 70, 220), (1, 0): (220, 210, 60)}
@@ -52,15 +52,12 @@ def run(directory, scene, output, frames=60, **env):
     source = directory / "panel.scene"
     source.write_text(scene)
     output.unlink(missing_ok=True)
-    # Without this, Qt may send warnings to the system journal.
-    env = {**os.environ, "QT_FORCE_STDERR_LOGGING": "1", **env}
+    env = gpu.environment(**env)
     option = "--splat-out" if output.suffix == ".ply" else "--screenshot"
     result = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", str(frames),
                              option, str(output)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=env, text=True, timeout=180)
-    # QVulkanWindow reuses a swapchain semaphore early. Accept only that report.
-    reports = set(re.findall(r"VUID-[\w-]+", result.stdout)) - {"VUID-vkQueueSubmit-pSignalSemaphores-00067"}
-    assert result.returncode == 0 and output.exists() and not reports, (reports, result.stdout)
+    gpu.check(result, output)
     return result.stdout
 
 

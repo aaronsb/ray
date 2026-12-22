@@ -1,10 +1,11 @@
 """Vulkan image checks for focus, reflections and diffuse bounce. Run from the project root with Pillow."""
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
+
+import gpu
 
 
 def render(directory, focus, aperture, samples):
@@ -20,7 +21,7 @@ def capture(directory, scene, frames, *, indirect=False, dispersion=None, probe=
     image = directory / "focus.png"
     image.unlink(missing_ok=True)
     source.write_text(scene)
-    env = os.environ.copy()
+    env = gpu.environment()
     if probe is not None:
         env["RAY_RADIANCE_PROBE"] = str(probe)
     if indirect:
@@ -29,7 +30,7 @@ def capture(directory, scene, frames, *, indirect=False, dispersion=None, probe=
     run = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", str(frames),
                           "--screenshot", str(image), *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          env=env, text=True, timeout=180)
-    assert run.returncode == 0 and image.exists() and "VUID-" not in run.stdout, run.stdout
+    gpu.check(run, image)
     with Image.open(image) as frame:
         return frame.convert("RGB")
 
