@@ -110,6 +110,26 @@ At 0.29 million, error near edges fell from 19.1 to 17.1 and the wavy shadow out
 
 Objects seen in the glass are blurred, as the first study predicts. This experiment covers sunlight through analytic glass. Bounce light, lamps and meshes are untested.
 
+### A mesh scene, 22 December 2026
+
+Sibenik Cathedral has 75,284 triangles, 46% of them smaller than one Gaussian at a budget of one million. The test used flat material colors, two point lights and mesh bounce light, which Ray leaves out by default. Numbers are mean error against live views from five places inside, on a 0–255 scale.
+
+| Version | Surface Gaussians | Error |
+| --- | ---: | ---: |
+| Camera sweep | 3.1 million | 37.9 |
+| Placed from triangles | 1.0 million | 11.5 |
+| Placed from triangles | 3.0 million | 10.5 |
+
+Triangles are cut along their longest edge until each piece is worth one Gaussian, and further where the light changes. The smallest ones share samples. The bake at one million takes under 15 seconds. Tripling the count helps little, so the remaining error is not about density. Three causes are visible:
+
+- Pieces at the outline of an arch or column spill past the edge. Box faces had the same fault before their outer rows were narrowed.
+- Gaps between pieces show as faint dots on large walls.
+- Narrow curved surfaces have dark streaks where the light field has no measurement. The live view shows them too. The field holds 65,536 patches, about as many as this interior asks for.
+
+Walls modeled as a single sheet need a side to face. Choosing the brighter side works only once the ambient fallback is off, because an unmeasured side otherwise looks brighter than a dim real one. The sweep's path runs partly outside the building, which counts against it here.
+
+Two ideas to test later: fit one smooth curve along a light edge and lay Gaussians along it, which could carry a moving shadow through time, and place Gaussians directly on Bézier patches from their exact tangents and curvature.
+
 The first study in the table models a mirror over a checkered floor and is not a measurement of Ray's exporter.
 
 ## What recent research offers

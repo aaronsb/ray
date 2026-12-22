@@ -506,4 +506,116 @@ struct SplatPlacement {
         printf(", %zu with an edge\n", edges.size());
         return true;
     }
+
+    // One triangle of a mesh instance in world space.
+    struct Facet { V a, b, c, normal; uint32_t surface, material; };
+
+    // Cover triangles by cutting the longest edge in half until each piece is
+    // worth one Gaussian, then keep cutting where the light changes. Pieces
+    // too small to matter share one sample per patch of accumulated area.
+    static bool cover(const std::vector<Facet>& facets, size_t target, const Shade& shade,
+                      std::deque<Sample>& out) {
+        auto areaOf = [](const Facet& f) { return .5f * V::crossProduct(f.b - f.a, f.c - f.a).length(); };
+        double total = 0;
+        for (const auto& f : facets) total += areaOf(f);
+        const float cell = float(4 * total / target); // coarse pieces use a quarter of the budget
+        auto halve = [](Facet f) {
+            const float ab = (f.b - f.a).lengthSquared(), bc = (f.c - f.b).lengthSquared(),
+                        ca = (f.a - f.c).lengthSquared();
+            if (bc >= ab && bc >= ca) f = {f.b, f.c, f.a, f.normal, f.surface, f.material};
+            else if (ca >= ab) f = {f.c, f.a, f.b, f.normal, f.surface, f.material};
+            const V m = .5f * (f.a + f.b);
+            return std::pair{Facet{f.a, m, f.c, f.normal, f.surface, f.material},
+                             Facet{m, f.b, f.c, f.normal, f.surface, f.material}};
+        };
+        auto at = [](const Facet& f, float u, float v, float w) {
+            const V p = u * f.a + v * f.b + w * f.c;
+            return Sample{p, f.normal, -f.normal, 0, f.surface, f.material, V(), 0};
+        };
+        std::vector<Facet> pieces;
+        size_t shared = 0;
+        double pooled = 0;
+        for (const auto& f : facets) {
+            const float area = areaOf(f);
+            if (area < .25f * cell / 4) {
+                pooled += area;
+                if (pooled < .25 * cell) continue;
+                pooled = 0;
+                auto s = at(f, 1/3.f, 1/3.f, 1/3.f);
+                s.sigma = .5f * std::sqrt(.25f * cell);
+                out.push_back(s);
+                ++shared;
+                continue;
+            }
+            std::vector<Facet> stack{f};
+            while (!stack.empty()) {
+                const Facet g = stack.back();
+                stack.pop_back();
+                if (areaOf(g) <= 1.4f * cell) { pieces.push_back(g); continue; }
+                const auto [left, right] = halve(g);
+                stack.push_back(left);
+                stack.push_back(right);
+            }
+        }
+        std::vector<char> alive(pieces.size(), 1);
+        std::priority_queue<std::pair<float, size_t>> queue;
+        size_t count = pieces.size() + shared, measured = 0;
+        auto measure = [&] {
+            std::vector<Sample> points;
+            for (size_t i = measured; i < pieces.size(); ++i) {
+                points.push_back(at(pieces[i], 1/3.f, 1/3.f, 1/3.f));
+                points.push_back(at(pieces[i], .7f, .15f, .15f));
+                points.push_back(at(pieces[i], .15f, .7f, .15f));
+                points.push_back(at(pieces[i], .15f, .15f, .7f));
+            }
+            std::vector<V> color;
+            if (!shade(points, color)) return false;
+            for (size_t i = measured, k = 0; i < pieces.size(); ++i, k += 4) {
+                const V mean = .25f * (color[k] + color[k+1] + color[k+2] + color[k+3]);
+                float detail = 0;
+                for (int j = 0; j < 4; ++j) {
+                    const V d = color[k + j] - mean;
+                    detail += .25f * (std::abs(d.x()) + std::abs(d.y()) + std::abs(d.z()));
+                }
+                queue.push({detail * areaOf(pieces[i]), i});
+            }
+            measured = pieces.size();
+            return true;
+        };
+        if (!measure()) return false;
+        while (count < target && !queue.empty() && queue.top().first > 0) {
+            size_t batch = std::max<size_t>(1, std::min(target - count, count / 6));
+            for (; batch && !queue.empty() && queue.top().first > 0; --batch) {
+                const size_t i = queue.top().second;
+                queue.pop();
+                alive[i] = 0;
+                const auto [left, right] = halve(pieces[i]);
+                for (const auto& half : {left, right}) { pieces.push_back(half); alive.push_back(1); }
+                ++count;
+            }
+            if (!measure()) return false;
+        }
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            if (!alive[i]) continue;
+            const Facet& f = pieces[i];
+            auto s = at(f, 1/3.f, 1/3.f, 1/3.f);
+            // Shape the footprint from the spread of the triangle's corners.
+            V e = f.b - f.a;
+            if (e.lengthSquared() < 1e-16f) continue;
+            const V x = e.normalized(), y = V::crossProduct(f.normal, x).normalized();
+            float xx = 0, xy = 0, yy = 0;
+            for (const V& p : {f.a, f.b, f.c}) {
+                const float u = V::dotProduct(p - s.position, x), v = V::dotProduct(p - s.position, y);
+                xx += u * u / 12; xy += u * v / 12; yy += v * v / 12;
+            }
+            const float mid = .5f * (xx + yy), spread = std::hypot(.5f * (xx - yy), xy);
+            const float turn = .5f * std::atan2(2 * xy, xx - yy);
+            s.tangent = std::cos(turn) * x + std::sin(turn) * y;
+            s.sigma = 1.9f * std::sqrt(mid + spread);
+            s.across = 1.9f * std::sqrt(std::max(1e-14f, mid - spread));
+            out.push_back(s);
+        }
+        printf("Triangle placement: %zu triangles, %zu pieces, %zu shared samples\n", facets.size(), out.size() - shared, shared);
+        return !out.empty();
+    }
 };

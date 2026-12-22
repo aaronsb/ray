@@ -803,22 +803,65 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                               m_bakeView, m_bakeViews, budget)) return false;
 
     if (late && m_bakeView+1 < m_bakeViews) return out.write(block) == block.size();
-    if (placed > 0) {
+    // Triangles from every mesh instance, facing whichever side is lit.
+    std::vector<SplatPlacement::Facet> facets;
+    // Points close enough together to reach every light field patch.
+    auto coverFacets = [&](bool bothSides) {
+        samples.clear();
+        for (const auto& f : facets) {
+            const float longest = std::max({(f.b-f.a).length(),(f.c-f.b).length(),(f.a-f.c).length()});
+            const int n = std::clamp(int(std::ceil(longest/.2f)),1,64);
+            for (int i=0; i<n; ++i)
+                for (int j=0; j<n-i; ++j) {
+                    const QVector3D p = f.a+(i+1/3.f)/n*(f.b-f.a)+(j+1/3.f)/n*(f.c-f.a);
+                    for (float side : {1.f,-1.f})
+                        if (side > 0 || bothSides)
+                            samples.push_back({p,side*f.normal,-side*f.normal,.1f,f.surface,f.material,{},0});
+                }
+        }
+    };
+    if (placed > 0 && !m_meshInstances.empty()) {
+        if (!m_csgScene.roots().empty() || m_floor.enabled || !qEnvironmentVariableIsSet("RAY_SPLAT_DETAIL")) {
+            qWarning("Mesh placement needs RAY_SPLAT_DETAIL and a scene of meshes alone");
+            return false;
+        }
+        for (uint32_t i=0; i<m_meshInstances.size(); ++i) {
+            const auto& inst = m_meshInstances[i];
+            const auto& range = m_meshBounds.at(inst.meshId);
+            float m[12];
+            inst.xform.worldFromLocal(m);
+            auto world = [&](uint32_t v) {
+                const auto& p = m_meshVertices[v];
+                return QVector3D(m[0]*p.px+m[1]*p.py+m[2]*p.pz+m[3], m[4]*p.px+m[5]*p.py+m[6]*p.pz+m[7],
+                                 m[8]*p.px+m[9]*p.py+m[10]*p.pz+m[11]);
+            };
+            for (uint32_t t=range.firstTriangle; t<range.firstTriangle+range.triangleCount; ++t) {
+                const auto& tri = m_meshTriangles[t];
+                SplatPlacement::Facet f{world(tri.v0),world(tri.v1),world(tri.v2),{},0x80000000u|i,
+                                        inst.materialId == UINT32_MAX ? tri.materialId : inst.materialId};
+                f.normal = QVector3D::crossProduct(f.b-f.a,f.c-f.a).normalized();
+                if (f.normal.isNull()) continue;
+                facets.push_back(f);
+            }
+        }
+        coverFacets(true);
+        printf("Mesh placement: %zu triangles\n", facets.size());
+    } else if (placed > 0) {
         SplatPlacement placement;
-        if (!placement.load(m_csgScene) || m_floor.enabled || !m_meshInstances.empty()) {
+        if (!placement.load(m_csgScene) || m_floor.enabled) {
             qWarning("RAY_SPLAT_PLACE supports separate boxes and spheres only");
             return false;
         }
         printf("Placed from geometry at spacing %.5f\n", placement.fit(placed, samples));
     }
-    if (late) {
+    auto settleSamples = [&] {
         // One request per half patch is enough to reach every patch.
         std::set<std::array<int,7>> seen;
         auto points = static_cast<SplatProbe*>(staging);
         const size_t room = size_t(size.width())*size.height()/3;
         size_t count = 0;
         for (const auto& s : samples) {
-            auto cell = [](float v) { return int(std::floor(v/.12f)); };
+            auto cell = [&](float v) { return int(std::floor(v/(facets.empty() ? .12f : .2f))); };
             auto side = [](float v) { return int(std::lround(4*v)); };
             if (!seen.insert({int(s.surface),cell(s.position.x()),cell(s.position.y()),cell(s.position.z()),
                               side(s.normal.x()),side(s.normal.y()),side(s.normal.z())}).second) continue;
@@ -828,7 +871,9 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
         const int rounds = qEnvironmentVariableIntValue("RAY_SPLAT_LATE");
         if (count && !settle(uint32_t(count), rounds > 1 ? rounds : 3000)) return false;
         printf("Settled the diffuse field at %zu points\n", count);
-    }
+        return true;
+    };
+    if (late && !settleSamples()) return false;
     if (placed > 0 && qEnvironmentVariableIsSet("RAY_SPLAT_DETAIL")) {
         using parametric::MaterialType;
         const auto& mats = m_materials.materials();
@@ -861,7 +906,21 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
                  : type == MaterialType::Emissive ? SplatPlacement::Flat : SplatPlacement::Even;
         };
         SplatPlacement placement;
-        if (!placement.load(m_csgScene) || !placement.refine(placed,kind,shade,samples,
+        if (!facets.empty()) {
+            std::vector<SplatPlacement::Sample> sides;
+            for (const auto& f : facets)
+                for (float side : {1.f,-1.f})
+                    sides.push_back({(f.a+f.b+f.c)/3,side*f.normal,-side*f.normal,0,f.surface,f.material,{},0});
+            std::vector<QVector3D> color;
+            if (!shade(sides,color)) return false;
+            for (size_t i=0; i<facets.size(); ++i)
+                if (color[2*i+1].lengthSquared() > color[2*i].lengthSquared()) facets[i].normal *= -1;
+            // The other side no longer competes for the field's limited patches.
+            coverFacets(false);
+            if (!settleSamples()) return false;
+            samples.clear();
+            if (!SplatPlacement::cover(facets,placed,shade,samples)) return false;
+        } else if (!placement.load(m_csgScene) || !placement.refine(placed,kind,shade,samples,
                                                                      qEnvironmentVariableIsSet("RAY_SPLAT_STRETCH"))) return false;
     }
 
