@@ -109,6 +109,25 @@ The final argument names the instance material. `(caustics off)` here
 excludes the amber instance from the sunlight mesh sheet pass. Camera
 visibility still includes it.
 
+### Colors and images from an OBJ file
+
+Name `file-materials` as the instance material to use the OBJ's own
+material library.
+
+```lisp
+(obj-mesh chapel "chapel.obj")
+(instance chapel (at 0 0 0) file-materials)
+```
+
+Ray reads `Kd`, `Ke` and `map_Kd`. The image path is relative to the
+library and may contain spaces or backslashes. Ray ignores options such as
+`-s`. It samples the image at the `vt` coordinates with bilinear filtering
+and repeat wrapping, converts it to linear color and multiplies it by `Kd`.
+There are no mipmaps, so a distant fine pattern relies on antialiasing in
+the settled view. A missing image prints a warning and leaves `Kd`.
+Materials with a `Ke` glow ignore their image. Ray does not read other
+maps, such as bump and transparency.
+
 ### Smoothing a mesh
 
 Use one `smooth-mesh` per named OBJ or physics casting (`dragon` or

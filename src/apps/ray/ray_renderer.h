@@ -418,6 +418,8 @@ private:
     // Material buffer
     VkBuffer m_materialBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
+    VkBuffer m_imageBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -506,6 +508,7 @@ private:
     bool m_meshDirty = true;
     void createCSGBuffers();
     void createMaterialBuffer();
+    void createImageBuffer();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();

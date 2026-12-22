@@ -10,7 +10,7 @@ The [architecture guide](architecture.md) maps these features to code.
 | Analytic solids | Sphere, box, cylinder, cone and torus. Camera paths combine intervals for union, intersection and subtraction. Photon queries work on individual primitives. | [CSG showcase](../scenes/showcase/demo.scene) |
 | Bézier data | Load bicubic patches and tessellate for rendering. Instances share mesh geometry. | [Teapots](../scenes/showcase/teapot.scene) |
 | OBJ | Shared triangle meshes with optional bounded [smoothing](scene-format.md#smoothing-a-mesh). Very detailed glass can alias. | [Dragon comparison](dragon.md) |
-| Patterns | Checker, noise, granite, marble and stripes use local coordinates. No image texture lookup. | [Material library](../scenes/materials/material-library.scene) |
+| Patterns | Checker, noise, granite, marble and stripes use local coordinates. OBJ meshes can use base-color images from their material library. | [Material library](../scenes/materials/material-library.scene) |
 | Direct illumination | Sun, point sources, analytic emitters and projectors. The loader also reads spotlights and gobos, which lack a live shading pass. | [Lighting](../scenes/showcase/lighting.scene) |
 | Sun shadows | Geometry queries with approximate visibility. Small all-glass sphere sets can use a smooth solar limb. General blockers can retain a fixed fraction of direct sunlight. | [Glass spheres](../scenes/optics/glass-sphere.scene) |
 | Reflection and refraction | Eight camera iterations plus one reserved hit for a pending glass reflection. Pinhole views can [approximate fringing](light-field.md#a-glint-and-a-colored-edge) on glass meshes and analytic shapes. | [IOR scale](../scenes/optics/ior-scale.scene) |

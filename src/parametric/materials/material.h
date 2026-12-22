@@ -49,7 +49,8 @@ struct alignas(16) Material {
     uint32_t seed=0;
     float offsetX=0, offsetY=0, offsetZ=0;
     float dispersion = .012f; // Half the red-to-blue IOR range, used by glass
-    float padding[3]{};
+    uint32_t baseMap = 0;     // Image that multiplies the albedo, counted from 1. 0 for none
+    float padding[2]{};
 };
 static_assert(sizeof(Material)==80);
 
@@ -96,10 +97,19 @@ public:
     }
     uint32_t count() const { return static_cast<uint32_t>(m_materials.size()); }
 
+    // Image files used as Material::baseMap. Materials share repeated paths.
+    uint32_t addImage(const std::string& path) {
+        auto it = std::find(m_images.begin(), m_images.end(), path);
+        if (it == m_images.end()) it = m_images.insert(it, path);
+        return uint32_t(it - m_images.begin()) + 1;
+    }
+    const std::vector<std::string>& images() const { return m_images; }
+
     void clear();
 
 private:
     std::vector<Material> m_materials;
+    std::vector<std::string> m_images;
     struct Entry {
         std::string name;
         MaterialFamily family = MaterialFamily::Unspecified;
@@ -136,6 +146,7 @@ inline std::string MaterialLibrary::nameForIndex(uint32_t idx) const {
 
 inline void MaterialLibrary::clear() {
     m_materials.clear();
+    m_images.clear();
     m_entries.clear();
     m_nameIndex.clear();
 }

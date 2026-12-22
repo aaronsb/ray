@@ -5,6 +5,7 @@
 
 #include "../types.h"
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 #include <string>
 #include <fstream>
@@ -193,14 +194,51 @@ public:
         return gpu;
     }
 
-    // Load from OBJ file (basic loader - positions and faces only)
-    // Diffuse and emissive color of a material library entry. A triangle's
+    // Diffuse and emissive color of a material library entry, with the path
+    // of the image that multiplies the diffuse color, if any. A triangle's
     // materialId indexes this list until the scene assigns its own IDs.
     struct FileMaterial {
         std::string name;
         Vec3 diffuse{.8f, .8f, .8f}, emission;
+        std::string image;
     };
     std::vector<FileMaterial> fileMaterials;
+
+    // The file name of a map statement. It may contain spaces and Windows
+    // separators. Options and their values come first and are skipped.
+    static std::string mapFile(std::string text) {
+        auto trim = [&] {
+            const auto first = text.find_first_not_of(" \t\r"), last = text.find_last_not_of(" \t\r");
+            text = first == std::string::npos ? "" : text.substr(first, last - first + 1);
+        };
+        // Remove the first word, but never the whole name.
+        auto drop = [&](auto&& matches) {
+            const auto end = text.find_first_of(" \t");
+            if (end == std::string::npos || !matches(text.substr(0, end))) return false;
+            text.erase(0, end);
+            trim();
+            return true;
+        };
+        auto number = [](const std::string& word) {
+            char* end = nullptr;
+            std::strtof(word.c_str(), &end);
+            return *end == 0;
+        };
+        static const std::map<std::string, int> words{
+            {"-blendu", 1}, {"-blendv", 1}, {"-cc", 1}, {"-clamp", 1}, {"-imfchan", 1}, {"-type", 1},
+            {"-bm", 0}, {"-boost", 0}, {"-mm", 0}, {"-o", 0}, {"-s", 0}, {"-t", 0}, {"-texres", 0}};
+        trim();
+        for (int values = 0; drop([&](const std::string& word) {
+                 const auto option = words.find(word);
+                 if (option != words.end()) values = option->second;
+                 return option != words.end();
+             });) {
+            if (values) drop([](const auto&) { return true; });
+            else for (int i = 0; i < 3 && drop(number); ++i) {}
+        }
+        std::replace(text.begin(), text.end(), '\\', '/');
+        return text;
+    }
 
     static void loadMTL(const std::string& path, std::vector<FileMaterial>& list) {
         std::ifstream file(path);
@@ -216,6 +254,14 @@ public:
                 auto it = std::find_if(list.begin(), list.end(), [&](const auto& m) { return m.name == name; });
                 current = it == list.end() ? &list.emplace_back() : &*it;
                 current->name = name;
+            } else if (current && key == "map_Kd") {
+                std::string name;
+                std::getline(in, name);
+                name = mapFile(name);
+                const auto slash = path.find_last_of("/\\");
+                if (!name.empty() && name[0] != '/' && slash != std::string::npos)
+                    name = path.substr(0, slash + 1) + name;
+                current->image = name;
             } else if (current && (key == "Kd" || key == "Ke")) {
                 Vec3 c;
                 if (in >> c.x >> c.y >> c.z) (key == "Kd" ? current->diffuse : current->emission) = c;
@@ -251,6 +297,7 @@ public:
         vertices = std::move(split);
     }
 
+    // Read positions, normals, texture coordinates, faces and materials.
     static Mesh loadOBJ(const std::string& path, uint32_t materialId = 0) {
         Mesh mesh;
         std::ifstream file(path);

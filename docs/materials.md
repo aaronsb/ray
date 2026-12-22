@@ -124,7 +124,8 @@ coordinates on instances. A CSG solid takes its coordinate frame from
 the first operand. The floor uses world X and Z with local Y set to zero.
 `checker` alternates cells, `stripes` splits each X period in half,
 `noise` interpolates lattice values and `marble` distorts veins with five
-noise octaves. The current shader has no image texture sampler.
+noise octaves. An OBJ mesh can also
+[use the images in its material library](scene-format.md#colors-and-images-from-an-obj-file).
 
 ### Granite
 

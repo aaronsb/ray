@@ -171,11 +171,14 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     // when they might move.
     float meshT;
     vec3 meshN;
-    uint meshMat;
-    if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,hit ? t : T_MAX,meshT,meshN,meshMat)) {
+    uint meshMat, instance, face;
+    if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,hit ? t : T_MAX,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
         if (m.type != MAT_DIFFUSE) return vec3(0.);
-        return directDiffuse(origin+meshT*d,meshN,vec3(m.r,m.g,m.b));
+        vec3 p = origin+meshT*d;
+        vec3 albedo = vec3(m.r,m.g,m.b);
+        if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
+        return directDiffuse(p,meshN,albedo);
     }
     float floorT;
     vec3 floorN;
