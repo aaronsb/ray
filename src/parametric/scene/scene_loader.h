@@ -105,9 +105,11 @@ struct SceneData {
         bi.rotX = inst.rotX;
         bi.rotY = inst.rotY;
         bi.rotZ = inst.rotZ;
-        bi.materialId = materials.find(inst.materialName);
+        bi.materialId = inst.materialName == fileMaterials ? UINT32_MAX : materials.find(inst.materialName);
         return bi;
     }
+
+    static constexpr const char* fileMaterials = "file-materials";
 
     // Patch-group instances for GPU upload (obj-mesh instances excluded)
     std::vector<BezierInstance> buildInstances() const {
@@ -303,7 +305,8 @@ public:
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
             for (const auto& instance : data.patchInstances)
-                loader.requireMaterial(instance.materialName);
+                if (instance.materialName != SceneData::fileMaterials) loader.requireMaterial(instance.materialName);
+                else loader.useFileMaterials(instance.patchGroupName);
             auto builtin = [](const std::string& m) {
                 return m == "glass" || m == "gold" || m == "steel" || m == "copper";
             };
@@ -1039,7 +1042,30 @@ public:
         data_.patchGroups[name] = std::move(patches);
     }
 
+    // Give an OBJ's own materials scene IDs, once per mesh.
+    void useFileMaterials(const std::string& name) {
+        const auto found = data_.objMeshes.find(name);
+        if (found == data_.objMeshes.end()) throw std::runtime_error("file-materials needs an OBJ mesh");
+        auto& mesh = found->second;
+        if (mesh.fileMaterials.empty()) throw std::runtime_error("No materials in the file for " + name);
+        if (data_.materials.contains(name + "/" + mesh.fileMaterials[0].name)) return;
+        std::vector<uint32_t> ids;
+        for (const auto& m : mesh.fileMaterials) {
+            Material out;
+            const float glow = std::max({m.emission.x, m.emission.y, m.emission.z});
+            const Vec3 c = glow > 0 ? m.emission * (1 / glow) : m.diffuse;
+            out.type = uint32_t(glow > 0 ? MaterialType::Emissive : MaterialType::Diffuse);
+            out.r = c.x; out.g = c.y; out.b = c.z;
+            out.emissive = glow;
+            if (glow <= 0 && !m.image.empty()) out.baseMap = data_.materials.addImage(m.image);
+            ids.push_back(data_.materials.add(name + "/" + m.name, out, MaterialFamily::Unspecified));
+        }
+        for (auto& t : mesh.triangles) t.materialId = ids.at(t.materialId);
+        mesh.computeCreaseNormals(40);
+    }
+
     // (instance name (at x y z) (scale s) (rotate rx ry rz) material)
+    // For an OBJ, the material file-materials keeps the file's own colors.
     // (obj-mesh name "file.obj") - path relative to the scene file.
     // Placed with the same (instance name ...) form as patch groups.
     void processObjMesh(const SExp& expr) {

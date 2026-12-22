@@ -28,7 +28,8 @@ const char* goboPatternName(uint32_t pattern) {
     }
 }
 
-void dumpMaterial(const Material& m, size_t idx, const std::string& name, MaterialFamily family) {
+void dumpMaterial(const Material& m, size_t idx, const std::string& name, MaterialFamily family,
+                  const std::vector<std::string>& images) {
     uint32_t type = m.type;
     std::cout << "  [" << idx << "] ";
     if (!name.empty()) std::cout << "\"" << name << "\" ";
@@ -47,6 +48,7 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name, Materi
         std::cout << " color2(" << m.r2 << ", " << m.g2 << ", " << m.b2
                   << ") scale=" << m.frequency << " seed=" << m.seed;
     }
+    if (m.baseMap) std::cout << " image=" << images.at(m.baseMap - 1);
     std::cout << "\n";
 }
 
@@ -134,7 +136,8 @@ int main(int argc, char* argv[]) {
             std::cout << "\nMaterials:\n";
             for (size_t i = 0; i < data.materials.materials().size(); i++) {
                 std::string name = data.materials.nameForIndex(static_cast<uint32_t>(i));
-                dumpMaterial(data.materials.materials()[i], i, name, data.materials.family(i));
+                dumpMaterial(data.materials.materials()[i], i, name, data.materials.family(i),
+                             data.materials.images());
             }
 
             for (const auto& [name, v] : data.variables) {

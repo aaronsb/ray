@@ -210,12 +210,17 @@ public:
     }
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
+    bool meshBounce() const;
 
 
     // In-engine object editing (mesh instances)
     bool moveMesh(int index, float x, float y, float z);
     void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
-    void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
+    void setAutoSpin(bool on) {
+        if (m_autoSpin != on && !m_meshInstances.empty()) m_field.clear = true; // see meshBounce
+        m_autoSpin = on;
+        m_window->requestUpdate();
+    }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;
         m_window->requestUpdate();
@@ -414,6 +419,8 @@ private:
     // Material buffer
     VkBuffer m_materialBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
+    VkBuffer m_imageBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -502,6 +509,7 @@ private:
     bool m_meshDirty = true;
     void createCSGBuffers();
     void createMaterialBuffer();
+    void createImageBuffer();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();

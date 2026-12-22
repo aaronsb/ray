@@ -1,10 +1,11 @@
 """Vulkan image checks for focus, reflections and diffuse bounce. Run from the project root with Pillow."""
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
+
+import gpu
 
 
 def render(directory, focus, aperture, samples):
@@ -15,23 +16,52 @@ def render(directory, focus, aperture, samples):
     return capture(directory, scene, 24)
 
 
-def capture(directory, scene, frames, *, indirect=False, dispersion=None, probe=None):
+def capture(directory, scene, frames, *, indirect=False, coverage=False, dispersion=None, probe=None):
     source = directory / "focus.scene"
     image = directory / "focus.png"
     image.unlink(missing_ok=True)
     source.write_text(scene)
-    env = os.environ.copy()
+    env = gpu.environment()
     if probe is not None:
         env["RAY_RADIANCE_PROBE"] = str(probe)
     if indirect:
         env["RAY_FIELD_BOUNCE"] = "1"
+    if coverage:
+        env["RAY_FIELD_COVERAGE"] = "1"
     options = [] if dispersion is None else ["--dispersion", str(dispersion)]
     run = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", str(frames),
                           "--screenshot", str(image), *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          env=env, text=True, timeout=180)
-    assert run.returncode == 0 and image.exists() and "VUID-" not in run.stdout, run.stdout
+    gpu.check(run, image)
     with Image.open(image) as frame:
         return frame.convert("RGB")
+
+
+def test_narrow_steps(directory):
+    # Treads and risers narrower than one light field patch share its cell.
+    # Each face still needs its own measurement. One slot per cell misses 54%.
+    vertices, faces = [], []
+    for i in range(20):
+        y, z = i * .08, -i * .08
+        for quad in ([(-1, y, z), (1, y, z), (1, y + .08, z), (-1, y + .08, z)],
+                     [(-1, y + .08, z), (1, y + .08, z), (1, y + .08, z - .08), (-1, y + .08, z - .08)]):
+            faces.append([len(vertices) + k for k in (1, 2, 3, 4)])
+            vertices += quad
+    (directory / "steps.obj").write_text("".join("v %g %g %g\n" % v for v in vertices) +
+                                         "".join("f %d %d %d %d\n" % tuple(f) for f in faces))
+    image = capture(directory, """(physics off)
+(background 0 0 0)
+(sun (intensity 0) (ambient 1))
+(material plain (type diffuse) (rgb 1 1 1))
+(obj-mesh steps "steps.obj")
+(camera (at 0 2.6 2.6) (target 0 0.8 -0.8))
+(instance steps (at 0 0 0) plain)
+""", 240, coverage=True)
+    pixels = [image.getpixel((x, y)) for y in range(0, image.height, 2) for x in range(0, image.width, 2)]
+    steps = [p for p in pixels if max(p) > 60]  # the background is black
+    missing = sum(b > 200 and r < 90 for r, g, b in steps) / len(steps)
+    print("narrow steps without a measurement: %.2f%%" % (100 * missing))
+    assert len(steps) > .1 * len(pixels) and missing < .1, "faces that share a cell lost their light"
 
 
 def region(image, box):
@@ -253,6 +283,7 @@ if __name__ == "__main__":
         test_rough_panel(Path(temp))
         test_opaque_edges(Path(temp))
         test_bounce(Path(temp))
+        test_narrow_steps(Path(temp))
         test_settled_glass(Path(temp))
         test_fringe(Path(temp))
         test_material_dispersion(Path(temp))

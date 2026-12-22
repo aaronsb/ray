@@ -1,10 +1,19 @@
-// The general field stores incident diffuse light in world space. Dynamic
-// meshes receive it but never contribute stale shadows to the static field.
+// The general field stores incident diffuse light in world space. Meshes
+// that can move receive it but never leave stale shadows in it.
 const float patchSize = .24;
 
 uint patchIndex(ivec3 cell, uint surface) {
     uvec3 c = uvec3(cell);
-    return pcgHash(c.x*73856093u ^ c.y*19349663u ^ c.z*83492791u ^ pcgHash(surface)) & 65535u;
+    return pcgHash(c.x*73856093u ^ c.y*19349663u ^ c.z*83492791u ^ pcgHash(surface)) & (patches-1u);
+}
+
+// A cell can hold several faces of a column, step or ledge. A face that finds
+// its home slot taken uses a second one, chosen by its direction and plane.
+uint secondIndex(uint home, ivec3 cell, vec3 p, vec3 n) {
+    // Measured from the cell so that it changes slowly along a curve.
+    uint plane = uint(int(round(dot(p/patchSize-vec3(cell)-.5,n)*2.)));
+    uvec3 turn = uvec3(ivec3(round(n))+2);
+    return pcgHash(home ^ pcgHash(turn.x + 8u*turn.y + 64u*turn.z + 512u*plane)) & (patches-1u);
 }
 
 bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
@@ -33,15 +42,26 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     }
     vec3 grid = (frame*p)/patchSize;
     ivec3 cell = ivec3(floor(grid));
+    uint epoch = pc.fieldFrame + 1u;
     uint id = patchIndex(cell,key);
     Anchor prior = gi.anchors[id];
     bool valid = matches(prior,surface,p,n) && all(equal(ivec3(floor((frame*prior.point)/patchSize)),cell));
+    if (!valid && prior.surface != 0u) {
+        uint second = secondIndex(id,cell,p,n);
+        Anchor other = gi.anchors[second];
+        bool found = matches(other,surface,p,n) && all(equal(ivec3(floor((frame*other.point)/patchSize)),cell));
+        // Move in only while the home slot is still in view.
+        if (found || epoch - gi.samples[id].epoch <= max(4u, pc.sliceCount)) {
+            id = second;
+            prior = other;
+            valid = found;
+        }
+    }
     // A single glass silhouette can reveal thousands of remote cells.
     // Keep these paths from evicting the visible room or starving refinement.
     bool vacant = prior.surface == 0u;
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
-    uint epoch = pc.fieldFrame + 1u;
     if (pc.updateGI != 13u) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
         if (valid && gi.samples[id].status != 0u) {
@@ -71,7 +91,12 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         if (r2 >= limit*limit) continue;
         uint k = patchIndex(c,key);
         Anchor a = gi.anchors[k];
-        if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor((frame*a.point)/patchSize)),c))) continue;
+        if (a.surface == 0u) continue;
+        if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor((frame*a.point)/patchSize)),c))) {
+            k = secondIndex(k,c,p,n);
+            a = gi.anchors[k];
+            if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor((frame*a.point)/patchSize)),c))) continue;
+        }
         vec3 d = (a.point-p)/patchSize;
         float d2 = dot(d,d);
         vec3 light = gi.samples[k].mean;
@@ -167,6 +192,19 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     int mat;
     uint root;
     bool hit = hitCSG(origin,d,EPSILON,T_MAX,t,n,mat,root);
+    // Fixed meshes can bounce light too. The renderer passes no meshes here
+    // when they might move.
+    float meshT;
+    vec3 meshN;
+    uint meshMat, instance, face;
+    if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,hit ? t : T_MAX,meshT,meshN,meshMat,instance,face)) {
+        Material m = materials[meshMat];
+        if (m.type != MAT_DIFFUSE) return vec3(0.);
+        vec3 p = origin+meshT*d;
+        vec3 albedo = vec3(m.r,m.g,m.b);
+        if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
+        return directDiffuse(p,meshN,albedo);
+    }
     float floorT;
     vec3 floorN;
     if (pc.floorEnabled != 0u &&
