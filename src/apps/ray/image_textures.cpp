@@ -8,7 +8,15 @@ void RayRenderer::createImageBuffer() {
     // A table of first texel, width and height, then the texels of every
     // image. image_texture.glsl reads the same words.
     const auto& paths = m_materials.images();
-    const size_t limit = m_window->physicalDeviceProperties()->limits.maxStorageBufferRange / sizeof(uint32_t);
+    // Leave most of the device's memory to the renderer.
+    VkPhysicalDeviceMemoryProperties device;
+    m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceMemoryProperties(m_window->physicalDevice(), &device);
+    VkDeviceSize largest = 0;
+    for (uint32_t i = 0; i < device.memoryHeapCount; ++i)
+        if (device.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            largest = std::max(largest, device.memoryHeaps[i].size);
+    const size_t limit = std::min<VkDeviceSize>(m_window->physicalDeviceProperties()->limits.maxStorageBufferRange,
+                                                largest / 4) / sizeof(uint32_t);
     std::vector<uint32_t> words(std::max<size_t>(3*paths.size(), 1));
     for (size_t i = 0; i < paths.size(); ++i) {
         const auto path = QString::fromStdString(paths[i]);

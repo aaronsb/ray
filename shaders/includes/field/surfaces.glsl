@@ -1,5 +1,5 @@
-// The general field stores incident diffuse light in world space. Dynamic
-// meshes receive it but never contribute stale shadows to the static field.
+// The general field stores incident diffuse light in world space. Meshes
+// that can move receive it but never leave stale shadows in it.
 const float patchSize = .24;
 
 uint patchIndex(ivec3 cell, uint surface) {
@@ -192,12 +192,17 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     int mat;
     uint root;
     bool hit = hitCSG(origin,d,EPSILON,T_MAX,t,n,mat,root);
+    float nearest = hit ? t : T_MAX;
+    float floorT;
+    vec3 floorN;
+    bool onFloor = pc.floorEnabled != 0u && hitFloorPlane(origin,d,pc.floorY,EPSILON,nearest,floorT,floorN);
+    if (onFloor) nearest = floorT;
     // Fixed meshes can bounce light too. The renderer passes no meshes here
     // when they might move.
     float meshT;
     vec3 meshN;
     uint meshMat, instance, face;
-    if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,hit ? t : T_MAX,meshT,meshN,meshMat,instance,face)) {
+    if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
         if (m.type != MAT_DIFFUSE) return vec3(0.);
         vec3 p = origin+meshT*d;
@@ -205,10 +210,7 @@ vec3 incidentLight(vec3 origin, vec3 d) {
         if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
         return directDiffuse(p,meshN,albedo);
     }
-    float floorT;
-    vec3 floorN;
-    if (pc.floorEnabled != 0u &&
-        hitFloorPlane(origin,d,pc.floorY,EPSILON,hit ? t : T_MAX,floorT,floorN)) {
+    if (onFloor) {
         vec3 p = origin + floorT*d;
         return directDiffuse(p,floorN,surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z)));
     }

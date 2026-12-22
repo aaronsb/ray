@@ -124,10 +124,11 @@ across the view. The pixel positions stay fixed.
    A camera translation generally moves nearby surfaces farther in pixels.
 3. **Measure on the next frame.** An indirect dispatch consumes up to 192
    requests. A general batch traces 32 stratified cosine-weighted directions
-   for one diffuse bounce. Analytic surfaces and the floor contribute.
-   A miss contributes ambient light. Meshes can receive the result. The
-   bounce ray itself only tests analytic solids and the floor. Meshes can
-   still cast shadows in the direct lighting evaluated at that hit.
+   for one diffuse bounce. Analytic surfaces, the floor and fixed meshes
+   contribute. A miss contributes ambient light. Every mesh can receive the
+   result. In a scene with physics or animation tracks, or once a command or
+   auto-spin has moved a mesh, the bounce ray and its shadow test skip
+   meshes. A moving one would leave a permanent shadow.
    The projector has its own transport pass.
 4. **Decide when to stop.** With `N` samples, Ray estimates error as
    `sqrt(max(0, E[|L|²] − |E[L]|²) / (N − 1))`. After six batches it can

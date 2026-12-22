@@ -1049,6 +1049,8 @@ public:
         auto& mesh = found->second;
         if (mesh.fileMaterials.empty()) throw std::runtime_error("No materials in the file for " + name);
         if (data_.materials.contains(name + "/" + mesh.fileMaterials[0].name)) return;
+        for (const auto& library : mesh.missingLibraries)
+            std::fprintf(stderr, "Cannot read material library %s, using plain gray\n", library.c_str());
         std::vector<uint32_t> ids;
         for (const auto& m : mesh.fileMaterials) {
             Material out;
