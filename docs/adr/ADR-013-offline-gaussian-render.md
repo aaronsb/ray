@@ -53,6 +53,21 @@ The operator proposes going past whole scenes: ship objects as reusable assets. 
 
 A whole-scene bake stores finished light, and that light is wrong as soon as an object moves or turns. An asset therefore has to store surface color, normal and roughness, and collect light where it stands. Ray already gathers light at arbitrary points for the bake. Whether it can do so for many moving copies in an interactive frame is unknown. Directional color has to turn with the object.
 
+The purpose is larger scenes that keep ray-traced light: rays meet the volumes, and the eye sees the Gaussians. A tree grown from an L-system is a good first asset. It is costly as geometry, its leaves are masked cards, and one bake can serve a forest. Selecting a part with a distance field could also hand that part to physics, so a branch could sway or break off.
+
+Timings of 22 December 2026 on a Radeon RX 7900 XTX, 800 × 600 with an orbiting camera, show where this can pay off:
+
+| Scene | Time per frame |
+| --- | ---: |
+| 64 teapots, 1.0 million triangles in all | 5.5 ms |
+| 1,024 teapots, 16.6 million triangles in all | 13.4 ms |
+| 1.1 million Gaussians | 9.4 ms |
+| 3.1 million Gaussians | 22.5 ms |
+
+Copies of solid meshes are already cheap to trace, so Gaussians do not win by default. They have to win by detail: a distant copy must shrink to a few hundred Gaussians, which a mesh with masked leaves cannot do gracefully. Coarser versions of each asset are therefore part of the design. Ray also tests mesh instances one after another. Putting them in one ray tracing hierarchy would help large scenes with or without Gaussians.
+
+Published work covers parts of this. [Relightable 3D Gaussians](https://arxiv.org/abs/2311.16043) stores normal, albedo and roughness on each Gaussian. [Gaussian Splatting with Discretized SDF for Relightable Assets](https://openaccess.thecvf.com/content/ICCV2025/supplemental/Zhu_Gaussian_Splatting_with_ICCV_2025_supplemental.pdf) (title and search result only, not read) pairs Gaussians with a distance field. A [2026 workshop paper](https://arxiv.org/abs/2612.27441) (search summary only) converts meshes with materials into relightable Gaussians.
+
 ## Evidence so far
 
 These are small CPU studies outside the renderer. The scripts are in [tools/splats/experiments](../../tools/splats/experiments).
@@ -176,7 +191,7 @@ Run these in order. Each has a result that would change the proposal.
 5. **Simplify.** Merge to a half and a tenth of the count and measure the loss. *Prefer smarter placement if merging erases caustic edges.*
 6. **Mirrors.** Place mirrored Gaussians behind a flat mirror and compare a plain export with the live view. *Keep reflections out of plain exports if they show from the wrong side or cost too many Gaussians.*
 7. **Time.** Render the pendant over one swing with light curves. *Use keyframes if curves smear moving caustics.* For characters, also try carrying each Gaussian along with the triangle it was placed on while a skeleton moves the mesh, as [Instant Skinned Gaussian Avatars](https://arxiv.org/abs/2510.13978) does for scanned people. Placement already knows the triangle, so nothing has to be learned, but light and contact shadows must be refreshed as the pose changes.
-8. **Assets.** Turn one mesh into a Gaussian asset with its own simple volume, then place it several times in a room, turned different ways, and compare with the live meshes. Next, let one copy fall and rest on another through the volumes. *Keep baked whole scenes only if relighting the copies costs more than tracing the meshes.*
+8. **Assets.** Turn one mesh into a Gaussian asset with its own simple volume, then place it several times in a room, turned different ways, and compare with the live meshes. Next, let one copy fall and rest on another through the volumes. Include a masked tree at several distances, with coarser versions. *Keep to meshes if relit copies cost more than tracing them at equal quality.*
 
 ## Consequences
 
