@@ -486,23 +486,28 @@ struct RayRenderer::SplatPass {
 
 // Triangles up close and Gaussian levels further away, chosen per instance by
 // size on screen. See splat_levels.h and field/levels.glsl.
+// As in field/clouds.glsl
+static constexpr uint32_t cloudMaterial = 0xfffffff0u, standMaterial = 0xffffff00u;
 struct RayRenderer::LevelPass {
     struct Asset {
         std::vector<SplatLevels::Level> levels;
         QVector3D center;
         float radius = 0;
+        bool soft = false;
     };
     struct Picked {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, runs = 500000;
+    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
     char *mapped = nullptr;
     uint32_t *lastSeen = nullptr, frame = 16;
     std::map<uint32_t, Asset> assets; // by mesh
+    std::vector<Asset> far;           // clouds and forest, already in their places
+    uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t hiddenCount = 0;
     float used = 0;                   // the splat width in pixels that fits
@@ -520,7 +525,7 @@ struct RayRenderer::LevelPass {
         : r(renderer), view(renderer, capacity), assets(std::move(found)) {
         const VkDeviceSize bytes = all.size() * sizeof(all[0]);
         view.upload(splats, bytes, [&](char *p) { memcpy(p, all.data(), bytes); });
-        pickBytes = 16 + r.m_meshInstances.size() * sizeof(Picked);
+        pickBytes = 16 + (r.m_meshInstances.size() + r.m_worldTree->far.size()) * sizeof(Picked);
         const int frames = r.m_window->concurrentFrameCount();
         r.createBuffer(pickBytes * frames, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging.handle, staging.memory);
@@ -539,7 +544,7 @@ struct RayRenderer::LevelPass {
         // The resolve pass leaves the depth of the splats in this buffer.
         view.vk->vkDestroyBuffer(view.device, view.samples.handle, nullptr);
         view.vk->vkFreeMemory(view.device, view.samples.memory, nullptr);
-        r.createBuffer(depthPixels * 4ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        r.createBuffer((depthPixels + depthBlocks) * 4ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, view.samples.handle, view.samples.memory);
     }
     SplatPass::Buffer staging;
@@ -583,6 +588,14 @@ struct RayRenderer::LevelPass {
             if (!far || z < -radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + radius * sx ||
                 std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + radius * sy) continue;
             visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius, int32_t(lastSeen[i] - recent) < 0});
+        }
+        for (const auto &a : far) {
+            const auto d = a.center - eye;
+            const float z = QVector3D::dotProduct(d, forward);
+            if (z < -a.radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + a.radius * sx ||
+                std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + a.radius * sy) continue;
+            // Clouds are soft, so wider splats will do.
+            visible.push_back({still, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, false});
         }
         // Coarsen every tree alike when the splats do not fit.
         const auto pickFor = [](const Visible &v, float width) {
@@ -1622,8 +1635,48 @@ bool RayRenderer::showLevels(bool on) {
         for (auto &s : built.splats) s.below += 128 * uint32_t(all.size());
         all.insert(all.end(), built.splats.begin(), built.splats.end());
     }
+    std::vector<std::future<SplatLevels>> growing;
+    for (const auto &group : m_worldTree->far)
+        growing.push_back(std::async(std::launch::async, [&group] {
+            std::map<uint32_t, std::vector<SplatLevels::Piece>> puffs;
+            for (const auto &p : group) {
+                SplatLevels::Piece piece;
+                piece.at = QVector3D(p.at[0], p.at[1], p.at[2]);
+                piece.area = 2 * p.area; // half of a piece that faces any way shows
+                for (int k = 0; k < 6; ++k) piece.cov[k] = p.cov[k];
+                for (int k : {0, 3, 5}) piece.facing[k] = piece.area / 3;
+                puffs[p.kind == 0 ? cloudMaterial : standMaterial + uint32_t(p.kind) - 1].push_back(piece);
+            }
+            SplatLevels built;
+            built.build(puffs, packNormal);
+            return built;
+        }));
+    std::vector<LevelPass::Asset> far;
+    for (size_t i = 0; i < growing.size(); ++i) {
+        SplatLevels built = growing[i].get();
+        auto &asset = far.emplace_back();
+        QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
+        for (const auto &p : m_worldTree->far[i])
+            for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p.at[j]), hi[j] = std::max(hi[j], p.at[j]);
+        asset.center = (lo + hi) / 2;
+        asset.radius = (hi - lo).length() / 2 + 100;
+        asset.soft = m_worldTree->far[i][0].kind == 0;
+        for (auto &l : built.levels) {
+            l.first += uint32_t(all.size());
+            asset.levels.push_back(l);
+        }
+        for (auto &s : built.splats) s.below += 128 * uint32_t(all.size());
+        all.insert(all.end(), built.splats.begin(), built.splats.end());
+    }
     if (assets.empty()) return false;
     m_levelPass = std::make_shared<LevelPass>(*this, std::move(assets), all);
+    m_levelPass->far = std::move(far);
+    for (uint32_t i = 0; i < m_meshInstances.size(); ++i) {
+        float m[12];
+        m_meshInstances[i].xform.worldFromLocal(m);
+        if (m[0] == 1 && m[5] == 1 && m[10] == 1 && !m[3] && !m[7] && !m[11] && m_meshInstances[i].materialId == UINT32_MAX) { m_levelPass->still = i; break; }
+        if (i + 1 == m_meshInstances.size()) m_levelPass->far.clear();
+    }
     m_levelPass->view.resize();
     printf("Splat levels: %zu Gaussians, %.1f MB, %lld ms\n", all.size(), all.size() * sizeof(all[0]) / 1048576., timer.elapsed());
     fflush(stdout);
@@ -1672,11 +1725,11 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
     pc.sliceIndex = UINT32_MAX;
     v.count = LevelPass::capacity;
-    for (uint32_t pass : {26u, 27u, 25u, 28u}) {
+    for (uint32_t pass : {29u, 26u, 27u, 25u, 28u}) {
         pc.updateGI = pass;
         vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         if (pass == 25) vk->vkCmdDispatchIndirect(cmd, p.groups.handle, 0);
-        else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : 1, 1, 1);
+        else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : pass == 29 ? ((pc.width + 7) / 8 * ((pc.height + 7) / 8) + 255) / 256 : 1, 1, 1);
         barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
         if (stopAfter == int(pass)) return;

@@ -583,6 +583,7 @@ private:
     bool m_treeDirty = false;
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
+    std::string m_gaussianFile;
     float m_levelNear = .5f, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     void pickLevels();
     bool levelsSettling() const;

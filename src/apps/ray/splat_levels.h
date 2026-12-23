@@ -157,6 +157,11 @@ struct SplatLevels {
             }
             if (p.area > 0) pieces[t.material].push_back(p);
         }
+        build(pieces, packNormal);
+    }
+
+    // Levels over pieces of any kind, by material.
+    template <class Pack> void build(std::map<uint32_t, std::vector<Piece>>& pieces, Pack&& packNormal) {
         for (auto& [material, list] : pieces) arrange(list.data(), list.size());
         std::vector<std::map<uint32_t, uint32_t>> sizes;
         for (bool more = true; more;) {

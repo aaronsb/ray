@@ -13,7 +13,9 @@ from pathlib import Path
 
 import numpy as np
 
+import clouds
 import plants
+import stands
 import terrain
 
 # Where a species likes to grow: height in the valley from 0 to 1, how wet the
@@ -106,8 +108,22 @@ def place(land, trees, under, seed):
 def spread(n, rng):
     """Places for trees: an even square around the valley that thins out."""
     x, z = rng.uniform(-1600, 1600, (2, n))
-    keep = rng.uniform(0, 1, n) < 1 - .92 * terrain.step(600, 1500, np.hypot(x, z))
+    keep = rng.uniform(0, 1, n) < thinning(np.hypot(x, z))
     return x[keep], z[keep]
+
+
+def thinning(r):
+    """Share of the trees at a distance that are whole trees, not Gaussians."""
+    return 1 - terrain.step(600, 1500, r)
+
+
+def write_gaussians(path, colors, groups):
+    """Colors, then groups: a count and 11 numbers for each Gaussian. They are
+    place, shape, the area it would hide, and 0 for cloud or 1 up for a color."""
+    with open(path, "wb") as f:
+        f.write(np.array([len(colors)], "<u4").tobytes() + np.array(colors, "<f4").tobytes())
+        for group in groups:
+            f.write(np.array([len(group)], "<u4").tobytes() + group.astype("<f4").tobytes())
 
 
 def write_ground(path, vertices, normals, groups):
@@ -132,6 +148,7 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--trees", type=int, default=1000)
     parser.add_argument("--under", type=int, default=1000, help="bushes, ferns and grass")
+    parser.add_argument("--clouds", type=int, default=170)
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
@@ -153,6 +170,17 @@ def main():
         f"newmtl {m}\nKd {r} {g} {b}\n" + "translucent .6\n" * m.startswith("leaf") for m, (r, g, b) in colors.items()))
     with ProcessPoolExecutor() as pool:
         triangles = dict(pool.map(write_plant, [(args.folder, *m, args.seed) for m in plants.models()]))
+    forest = [k for k, name in enumerate(COVERS) if name.startswith("forest")]
+
+    def forested(x, z):
+        y = land.height(x, z)[0]
+        d = np.maximum(4, np.hypot(x, z) / 160)
+        slope = np.hypot(land.height(x + d, z)[0] - y, land.height(x, z + d)[0] - y) / d
+        return np.isin(cover(land, x, y, z, slope, np.zeros(len(x), bool)), forest).astype(float)
+
+    puffs = clouds.make(land, args.seed, args.clouds)
+    trees = stands.make(land, forested, thinning, args.seed)
+    write_gaussians(args.folder / "far.bin", stands.COLORS, puffs + trees)
     things = place(land, args.trees, args.under, args.seed)
     lines = [f"(instance {name} (at {px:.2f} {h:.2f} {pz:.2f}) (scale {scale:.2f}) (rotate 0 {turn:.0f} 0) file-materials)\n"
              for name, px, h, pz, scale, turn in things]
@@ -172,7 +200,8 @@ def main():
 (background 0.45 0.62 0.85)
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.00005))
 (obj-mesh ground "ground.obj") (instance ground (at 0 0 0) file-materials)
-""" + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in triangles) + "".join(lines) + f"""(render (caustics off) (focal-length 30))
+""" + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in triangles) + "".join(lines) + f"""(gaussians "far.bin")
+(render (caustics off) (focal-length 30))
 (track eye (loop on) (ease spline) {keys[0]})
 (track look (loop on) (ease spline) {keys[1]})
 (camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
@@ -180,7 +209,7 @@ def main():
 """)
     total = sum(triangles[t[0]] for t in things)
     print(f"{scene}: {len(things)} plants of {len(triangles)} models. The models have {sum(triangles.values()) / 1e6:.1f} million "
-          f"triangles, the scene {total / 1e9:.1f} billion.")
+          f"triangles, the scene {total / 1e9:.1f} billion. {len(puffs)} clouds and the far forest are {sum(map(len, puffs + trees)) / 1e6:.2f} million Gaussians.")
 
 
 if __name__ == "__main__":

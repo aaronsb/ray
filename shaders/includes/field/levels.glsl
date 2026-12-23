@@ -15,9 +15,32 @@ layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]
 struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
-// How far one can see into the splats of the last frame, 0 for all the way,
-// then the frame each instance was last in view. The CPU reads the latter.
-layout(std430, binding=27) readonly buffer LevelDepth { float levelDepth[]; };
+// How far one can see into the splats of the last frame, 0 for all the way.
+// The end of the buffer holds blocks of 8 x 8 pixels: how far one can see
+// through the most open pixel, past traced surfaces and splats alike.
+layout(std430, binding=27) buffer LevelDepth { float levelDepth[]; };
+const uint depthBlocks = 480u*270u;
+uint levelPixels() { return uint(levelDepth.length())-depthBlocks; }
+uvec2 blockGrid() { return (uvec2(pc.width,pc.height)+7u)/8u; }
+bool hasBlocks() { return pc.width*pc.height <= levelPixels() && blockGrid().x*blockGrid().y <= depthBlocks; }
+
+// Pass 29 fills the blocks.
+void openBlocks(uint i) {
+    uvec2 grid = blockGrid();
+    if (!hasBlocks() || i >= grid.x*grid.y) return;
+    ivec2 corner = 8*ivec2(i%grid.x,i/grid.x);
+    float open = 0.;
+    for (int k=0; k<64; ++k) {
+        ivec2 at = corner+ivec2(k & 7,k >> 3);
+        if (at.x >= int(pc.width) || at.y >= int(pc.height)) continue;
+        uint q = lensIndex(at);
+        float front = abs(uintBitsToFloat(lens[q].rg)), seen = levelDepth[q];
+        open = max(open,min(front == 0. ? 1.e30 : front,seen == 0. ? 1.e30 : seen));
+    }
+    levelDepth[levelPixels()+i] = open;
+}
+
+// The frame each instance was last in view, for the CPU.
 layout(std430, binding=28) writeonly buffer LevelSeen { uint levelSeen[]; };
 
 // Sun light on pieces that face any way, seen from one side: the mean over
@@ -62,15 +85,17 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     vec2 slope = vec2(dot(d,right),dot(d,down))/z, screen = vec2(pc.width,pc.height), at = .5*screen+slope*focal;
     float reach = 2.*depth*focal/z+4.;
     if (any(lessThan(at,vec2(-reach))) || any(greaterThan(at,screen+reach))) return false;
-    // Visible if any of five points in its footprint is open that far.
-    bool earlier = pc.width*pc.height <= uint(levelDepth.length()), open = false;
-    for (int k=0; k<5 && !open; ++k) {
-        vec2 off = k == 0 ? vec2(0.) : max(1.,.35*reach)*vec2((k & 1)*2-1,(k & 2)-1);
-        uint q = lensIndex(clamp(ivec2(at+off),ivec2(0),ivec2(screen)-1));
-        float front = abs(uintBitsToFloat(lens[q].rg)), seen = earlier ? levelDepth[q] : 0.;
-        open = (front == 0. || z < front+2.*depth+.05*z/focal) && (seen == 0. || z < seen+margin+2.*depth);
+    // Visible if any of nine blocks across its footprint is open that far.
+    // A few single pixels could all lie on leaves with gaps between them.
+    if (hasBlocks()) {
+        bool open = false;
+        ivec2 last = ivec2(blockGrid())-1;
+        for (int k=0; k<9 && !open; ++k) {
+            ivec2 block = clamp(ivec2(floor((at+.6*reach*vec2(k%3-1,k/3-1))/8.)),ivec2(0),last);
+            open = z < levelDepth[levelPixels()+uint(block.y*(last.x+1)+block.x)]+margin+2.*depth+.05*z/focal;
+        }
+        if (!open) return false;
     }
-    if (!open) return false;
     // Merged splats overlap their neighbors and look soft. Drawn narrower they
     // cover less, so the alpha below rises to make up for it.
     s.cov *= mix(1.,pickedSharp*pickedSharp,s.spread);

@@ -2,9 +2,11 @@
 // hitWorldTree in shaders/includes/mesh.glsl follows it.
 #include "world_tree.h"
 #include <QVulkanFunctions>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 
 RayRenderer::WorldTree::~WorldTree() {
     auto* vk = r.m_devFuncs;
@@ -59,7 +61,8 @@ void RayRenderer::WorldTree::createCanopy() {
         list.push_back(at);
     }
     constexpr int n = 512;
-    struct { float x, z, cell, haze; } head{0, 0, 1, r.m_lights.haze()};
+    struct { float x, z, cell, haze, u, v, size, base, color[8][4]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}};
+    for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
     std::vector<std::array<float, 4>> cells(n * n);
     if (!list.empty()) {
         head.cell = std::max(1.f, 1.02f * std::max(hi[0] - lo[0], hi[1] - lo[1]) / (n - 4));
@@ -85,13 +88,87 @@ void RayRenderer::WorldTree::createCanopy() {
     }
     for (auto& c : cells)
         if (c[0] > 0) c[1] /= c[0], c[2] = std::sqrt(std::max(.01f, c[2] / c[0] - c[1] * c[1]));
+    // What lies in the light of the sun, in a map seen from the sun: how much
+    // cloud each ray crosses, and the mean and spread of its place along it.
+    std::vector<const std::vector<Puff>*> clouds;
+    for (const auto& group : far)
+        if (group[0].kind == 0) clouds.push_back(&group);
+    if (!clouds.empty()) {
+        float x, y, z;
+        r.m_lights.sun.getDirection(x, y, z);
+        const QVector3D sun(x, y, z), u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+        constexpr int side = 2048;
+        float low[2] = {1e30f, 1e30f}, high[2] = {-1e30f, -1e30f};
+        head.base = 1e30f;
+        for (const auto* cloud : clouds)
+            for (const auto& p : *cloud) {
+                const QVector3D at(p.at[0], p.at[1], p.at[2]);
+                const float a[] = {QVector3D::dotProduct(at, u), QVector3D::dotProduct(at, v)};
+                for (int k = 0; k < 2; ++k) low[k] = std::min(low[k], a[k]), high[k] = std::max(high[k], a[k]);
+                head.base = std::min(head.base, at.y());
+            }
+        head.size = 1.02f * std::max(high[0] - low[0], high[1] - low[1]) / (side - 8);
+        head.u = low[0] - 4 * head.size;
+        head.v = low[1] - 4 * head.size;
+        const size_t first = cells.size();
+        cells.resize(first + size_t(side) * side);
+        std::vector<double> squares(size_t(side) * side); // too large for a float
+        for (const auto* cloud : clouds)
+            for (const auto& p : *cloud) {
+                const QVector3D at(p.at[0], p.at[1], p.at[2]);
+                auto along = [&](const QVector3D& d) {
+                    return d.x() * d.x() * p.cov[0] + d.y() * d.y() * p.cov[3] + d.z() * d.z() * p.cov[5] +
+                           2 * (d.x() * d.y() * p.cov[1] + d.x() * d.z() * p.cov[2] + d.y() * d.z() * p.cov[4]);
+                };
+                const float wide = std::max(std::sqrt((along(u) + along(v)) / 2), .5f * head.size), far = along(sun), place = QVector3D::dotProduct(at, sun);
+                const float a = (QVector3D::dotProduct(at, u) - head.u) / head.size - .5f, b = (QVector3D::dotProduct(at, v) - head.v) / head.size - .5f;
+                const int reach = int(2.5f * wide / head.size) + 1;
+                const float peak = p.area / (6.2831853f * wide * wide), sharp = .5f * head.size * head.size / (wide * wide);
+                for (int j = int(std::lround(b)) - reach; j <= int(std::lround(b)) + reach; ++j)
+                    for (int i = int(std::lround(a)) - reach; i <= int(std::lround(a)) + reach; ++i) {
+                        if (i < 0 || j < 0 || i >= side || j >= side) continue;
+                        const float t = peak * std::exp(-sharp * ((i - a) * (i - a) + (j - b) * (j - b)));
+                        auto& cell = cells[first + size_t(j) * side + i];
+                        cell[0] += t, cell[1] += t * place, squares[size_t(j) * side + i] += t * (double(place) * place + far);
+                    }
+            }
+        for (size_t i = first; i < cells.size(); ++i) {
+            auto& c = cells[i];
+            if (c[0] < 1e-4f) { c = {}; continue; }
+            c[1] /= c[0], c[2] = std::sqrt(std::max(25.f, float(squares[i - first] / c[0] - double(c[1]) * c[1])));
+        }
+    }
     const VkDeviceSize bytes = sizeof(head) + cells.size() * sizeof(cells[0]);
-    r.createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
+    // After the clouds, the air along each block of pixels: 16 numbers.
+    r.createBuffer(bytes + 480 * 271 * 64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
     memcpy(data, &head, sizeof(head));
     memcpy(static_cast<char*>(data) + sizeof(head), cells.data(), cells.size() * sizeof(cells[0]));
     r.m_devFuncs->vkUnmapMemory(r.m_window->device(), canopyMemory);
+}
+
+void RayRenderer::WorldTree::loadGaussians(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    uint32_t n = 0;
+    size_t total = 0;
+    auto read = [&](void* to, size_t bytes) { return bool(file.read(static_cast<char*>(to), std::streamsize(bytes))); };
+    if (!read(&n, 4) || n > colors.size() || !read(colors.data(), 12 * n)) {
+        qWarning("Cannot read Gaussians from %s", path.c_str());
+        return;
+    }
+    const uint32_t kinds = n;
+    while (read(&n, 4) && n && n < 4000000) {
+        auto& group = far.emplace_back(n);
+        if (!read(group.data(), n * sizeof(Puff)) ||
+            std::any_of(group.begin(), group.end(), [&](const Puff& p) { return !(p.kind >= 0 && p.kind <= kinds); })) {
+            qWarning("Bad Gaussians in %s", path.c_str());
+            far.pop_back();
+            break;
+        }
+        total += n;
+    }
+    printf("  %zu distant Gaussians in %zu groups\n", total, far.size());
 }
 
 void RayRenderer::createWorldTree() {
@@ -136,6 +213,7 @@ void RayRenderer::createWorldTree() {
     createBuffer(sizes.buildScratchSize + alignment, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.scratch, t.scratchMemory);
     t.scratchAddress = (address(t.scratch) + alignment - 1) & ~(alignment - 1);
+    if (!m_gaussianFile.empty()) t.loadGaussians(m_gaussianFile);
     t.createCanopy();
     printf("  Instance tree over %u meshes\n", t.count);
 }
@@ -143,17 +221,21 @@ void RayRenderer::createWorldTree() {
 void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     auto& t = *m_worldTree;
     const int frame = m_window->currentFrame();
-    auto* out = t.mapped + size_t(frame) * t.count;
+    // Most of it stays the same, so only moving meshes are worked out again.
+    const bool first = t.instances.empty();
+    if (first) t.instances.resize(t.count);
     for (uint32_t i = 0; i < t.count; ++i) {
         const auto& rec = m_meshInstances[i];
-        VkAccelerationStructureInstanceKHR inst{};
-        rec.xform.worldFromLocal(&inst.transform.matrix[0][0]);
-        inst.instanceCustomIndex = i;
+        auto& inst = t.instances[i];
+        if (first || rec.moves || m_meshDirty) {
+            rec.xform.worldFromLocal(&inst.transform.matrix[0][0]);
+            inst.instanceCustomIndex = i;
+            inst.accelerationStructureReference = t.levels[m_meshLevels[rec.meshId]];
+        }
         inst.mask = (rec.moves ? 2u : 1u) | (t.asSplats[i] ? 0u : 4u);
-        inst.accelerationStructureReference = t.levels[m_meshLevels[rec.meshId]];
-        out[i] = inst;
     }
-    auto geometry = t.geometry(t.inputAddress + frame * VkDeviceSize(t.count) * sizeof(*out));
+    memcpy(t.mapped + size_t(frame) * t.count, t.instances.data(), t.count * sizeof(t.instances[0]));
+    auto geometry = t.geometry(t.inputAddress + frame * VkDeviceSize(t.count) * sizeof(t.instances[0]));
     auto build = t.buildInfo(geometry);
     build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
     build.dstAccelerationStructure = t.tree.handle;

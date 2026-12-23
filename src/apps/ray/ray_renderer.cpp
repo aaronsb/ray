@@ -67,6 +67,7 @@ void RayRenderer::initResources() {
         m_csgScene = std::move(sceneData.csg);
         m_materials = std::move(sceneData.materials);
         m_lights = std::move(sceneData.lights);
+        m_gaussianFile = sceneData.gaussians;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         m_render = sceneData.render;
@@ -2467,6 +2468,16 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         if (aa) pc.fieldFlags |= 1024u;
         if (aa || fringe) pc.fieldFlags |= 256u;
         else pc.fieldFlags |= 128u;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    }
+    if (m_worldTree && !m_worldTree->far.empty()) {
+        // Light the air before the pixels that look through it.
+        RayPushConstants air = pc;
+        air.updateGI = 30;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 255) / 256, 1, 1);
+        VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);

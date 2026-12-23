@@ -95,6 +95,7 @@ struct SceneData {
     RenderSettings render;
     PhysicsScene physics;
     std::optional<SplatSet> splats;
+    std::string gaussians; // file with clouds and distant forest, for landscapes
     std::vector<uint32_t> probeRoots;
 
     BezierInstance toGPUInstance(const PatchInstance& inst) const {
@@ -662,6 +663,9 @@ public:
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
+        } else if (cmd == "gaussians") {
+            if (expr.size() != 2) throw std::runtime_error("gaussians requires a file path");
+            data_.gaussians = basePath_ + expr[1].asSymbol();
         } else if (cmd == "obj-mesh") {
             processObjMesh(expr);
         } else if (cmd == "instance") {

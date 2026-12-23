@@ -51,8 +51,10 @@ void main() {
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
     gl_Position=vec4(2.*(slope*view.focal+offset)/vec2(view.width,view.height),0,1);
     if (live) {
-        color=vec4(unpackHalf2x16(shape[id].sh[0]),unpackHalf2x16(shape[id].sh[1]).x,p.w);
-        surface=vec3(min(z,60000.),view.meshes == 7u ? -2. : 0.,view.width);
+        vec2 last = unpackHalf2x16(shape[id].sh[1]);
+        color=vec4(unpackHalf2x16(shape[id].sh[0]),last.x,p.w);
+        // Below -1.5 pixels compare depths, below -2.5 it is a cloud.
+        surface=vec3(view.meshes == 7u ? z : min(z,60000.),view.meshes == 7u ? -2.-last.y : 0.,view.width);
         return;
     }
     color=vec4(radiance(id,normalize(mat3(view.x,view.y,view.z)*d)),p.w);

@@ -1,10 +1,13 @@
 // Light and air of a landscape, a scene of many copies. The light patches are
 // too small for it, so a map of the canopy tells how much sky a point sees.
-layout(std430, binding=30) readonly buffer Canopy {
+layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
-    vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread
+    vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
+    vec4 standColor[8]; // of distant forest
+    vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
+#include "clouds.glsl"
 
 // Share of the sky's light that the leaves above p let through.
 float skyShare(vec3 p) {
@@ -43,5 +46,6 @@ vec3 throughAir(vec3 color, vec3 dir, float far) {
     float up = clamp(dir.y*far*thin,-1.5,20.), share = abs(up) < 1.e-3 ? 1. : (1.-exp(-up))/up;
     vec3 left = exp(-canopyPlace.w*far*share*vec3(.70,.95,1.35));
     vec3 level = normalize(vec3(dir.x,max(dir.y,.02),dir.z));
-    return mix(landscapeAir(level,normalize(sun.direction),sun.color,sun.intensity),color,left);
+    vec3 air = landscapeAir(level,normalize(sun.direction),sun.color,sun.intensity)*mix(.22,1.,sunlitAir(dir,far));
+    return mix(air,color,left);
 }
