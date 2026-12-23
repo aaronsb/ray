@@ -101,7 +101,7 @@ def save(image, path):
 
 def joints(model):
     """Places on the texture for the surfaces that have joints."""
-    return np.concatenate([uv if m.startswith(("limestone-wall", "footing-wall", "roof-tile", "slate", "cobbles")) else np.full(uv.shape, np.nan) for m, _, _, uv in model.solids])
+    return np.concatenate([uv if m.startswith(("limestone-wall", "limestone-floor", "footing-wall", "roof-tile", "slate", "cobbles")) else np.full(uv.shape, np.nan) for m, _, _, uv in model.solids])
 
 
 def of(model, colors):

@@ -51,7 +51,7 @@ class Mesh:
         self.f, self.uv, self.n = f[:, ::3], t[f[:, 1::3]], n[f[:, 2::3]]
 
 
-JOINTS = "limestone-wall", "footing-wall", "plaster", "roof-tile", "slate", "cobbles"
+JOINTS = "limestone-wall", "limestone-floor", "footing-wall", "plaster", "roof-tile", "slate", "cobbles"
 
 
 def textured(name, mesh, at=(0, 0, 0), floors=(0.,)):

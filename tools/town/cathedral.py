@@ -361,7 +361,7 @@ def furniture(m):
         out = .35 * (3 - k)
         m.add(STONE, block(-FACE - .05, -.02, CHOIR + 1.2 - out, FACE + .05, .16 * (k + 1), APSE + (.1 if k < 2 else 0)))
     ring = np.vstack([5.32 * np.stack([np.cos(np.radians(36. * np.arange(6))), np.sin(np.radians(36. * np.arange(6)))], 1)]) + (0, APSE)
-    m.add(WALLS, flat(ring, -.02, .5))
+    m.add("limestone-floor", flat(ring, -.02, .5))
     high = .48
     p = APSE - 1.6
     m.add(STONE, block(-1.5, high, p, 1.5, high + .95, p + .95))
@@ -431,7 +431,7 @@ def cathedral():
     m.add("timber", at(column(circle(0, 0, 1, 8, np.pi / 8), [(RIDGE - 2., 1.), (RIDGE + 1.6, 1.)]), 0, c))
     # What it stands on, and its floor.
     m.add("footing-wall", block(-14.75, -6., -.15, 14.75, 0, APSE + .9), block(-ARM - WALL - .15, -6., CROSS - WALL - .15, ARM + WALL + .15, -.001, CHOIR + WALL + .15))
-    m.add(WALLS, block(-AISLE - .05, -.01, 1.2, AISLE + .05, .015, APSE), block(-ARM - .05, -.01, CROSS - .05, ARM + .05, .014, CHOIR + .05))
+    m.add("limestone-floor", block(-AISLE - .05, -.01, 1.2, AISLE + .05, .015, APSE), block(-ARM - .05, -.01, CROSS - .05, ARM + .05, .014, CHOIR + .05))
     m.add("flagstones", block(-1.15, 0, 1.3, 1.15, .03, CHOIR + .1), block(-ARM, 0, c - 1.15, ARM, .028, c + 1.15))
     furniture(m)
     m.door = (0, Z0 + 3.5)
