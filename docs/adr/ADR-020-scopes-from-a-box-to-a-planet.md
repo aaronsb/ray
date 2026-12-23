@@ -122,7 +122,7 @@ Shapes in a landscape keep measured patches of light, as the walls of a room wit
 
 ### Tiles by angle, tried on `explore/scopes`
 
-The ridge at 30 mm, then twice at 200 mm with a return to 30 mm in between. The angle counts from 1200 lines at 30 mm, so the ordinary view is unchanged.
+The ridge at 30 mm, then twice at 200 mm with a return to 30 mm in between. The angle counts from 1200 lines at 30 mm, so the ordinary view is unchanged. These figures come from a window of 800 x 600, not of the size used elsewhere in this record.
 
 | View | GPU before | GPU now | Gaussians drawn before | Now |
 | --- | ---: | ---: | ---: | ---: |
