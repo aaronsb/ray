@@ -256,7 +256,7 @@ bool SceneSession::command(const QJsonArray& args) {
     } else if (op == "splat-count") {
         if (args.size() != 2 || args[1].toInt() < 1000 || args[1].toInt() > 4000000) return false;
     } else if (op == "level-pixels") {
-        if (args.size() != 3 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
+        if (args.size() < 3 || args.size() > 5 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
     } else if (op == "splat-size") {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
     } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory" || op == "shadow-cache" || op == "splat-levels") {

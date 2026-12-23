@@ -1584,6 +1584,23 @@ struct LiveSplat {
 layout(std430,binding=19) buffer LiveCenters { vec4 liveCenter[]; };
 layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 
+// Pass 27 sizes the pass that expands the groups, pass 28 the sorting.
+void sizeLevels(uint i, bool sorting) {
+    if (sorting) {
+        uint n = min(levelCount,uint(liveCenter.length()));
+        if (n+i < uint(liveCenter.length())) liveCenter[n+i] = vec4(0.);
+        if (i == 0u) {
+            levelSeen[levelSeen.length()-1] = levelCount; // for the CPU
+            sortGroups = (n+255u)/256u;
+            sortY = sortZ = 1u;
+        }
+    } else if (i == 0u) {
+        runCount = min(runCount,uint(run.length()));
+        runGroups = (runCount+15u)/16u;
+        runY = runZ = 1u;
+    }
+}
+
 mat3 symmetric(float m[6]) { return mat3(m[0],m[1],m[2],m[1],m[3],m[4],m[2],m[4],m[5]); }
 
 // Follow the mesh. False for a Gaussian that is out of sight, or whose mesh
@@ -1625,15 +1642,17 @@ bool placeLive(uint i, out vec3 p, out vec3 n) {
 // pass 18 first averages the image under each one.
 void sampleLight(uint i) {
     if (i >= pc.sliceIndex) return;
-    uint base = 3u*i, surface, material;
+    uint base = 3u*i, surface, material, slot = 0u;
     bool levels = pc.updateGI == 25u, living = pc.updateGI >= 17u && !levels, averaging = pc.updateGI == 18u;
     vec3 p, n;
     PlacedLevel placed;
     if (levels) {
-        if (!placeLevel(i,placed)) {
-            liveCenter[i] = vec4(0.);
-            return;
-        }
+        if (i/16u >= runCount) return;
+        Run r = run[i/16u];
+        if (i%16u >= r.count || !placeLevel(r.first+i%16u,r.instance,r.margin,placed)) return;
+        slot = atomicAdd(levelCount,1u);
+        if (slot >= uint(liveCenter.length())) return;
+        i = pcgHash(r.first+i%16u) ^ r.instance; // the same light in every frame
         p = placed.p;
         n = placed.n;
         surface = placed.surface;
@@ -1687,12 +1706,12 @@ void sampleLight(uint i) {
         vec4 wp = vec4(p,1.);
         vec3 base = m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp))) : vec3(m.r,m.g,m.b);
         vec3 rgb = displayRGB(base*(layers[0]+layers[1]+layers[2]));
-        liveCenter[i] = vec4(placed.p,placed.alpha);
+        liveCenter[slot] = vec4(placed.p,placed.alpha);
         mat3 c = placed.cov;
-        live[i].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
-        live[i].face = 0xffffffffu;
-        live[i].rgb[0] = packHalf2x16(rgb.rg);
-        live[i].rgb[1] = packHalf2x16(vec2(rgb.b,0.));
+        live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
+        live[slot].face = 0xffffffffu;
+        live[slot].rgb[0] = packHalf2x16(rgb.rg);
+        live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,0.));
         return;
     }
     if (living) {
@@ -1716,6 +1735,8 @@ void sampleLight(uint i) {
 
 void main() {
     if (pc.updateGI == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 27u || pc.updateGI == 28u) { sizeLevels(gl_LocalInvocationIndex,pc.updateGI == 28u); return; }
     if (pc.updateGI == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 1u || pc.updateGI == 21u || pc.updateGI == 23u) { updateSurface(); return; }

@@ -190,7 +190,9 @@ public:
     bool setSplatSize(float size);
     // Triangles up close, Gaussian levels further away
     bool showLevels(bool on);
-    void setLevelPixels(float near, float pixels) { m_levelNear = near, m_levelPixels = pixels; markCameraMotion(); }
+    void setLevelPixels(float near, float pixels, float margin, float sharp) {
+        m_levelNear = near, m_levelPixels = pixels, m_levelMargin = margin, m_levelSharp = sharp;
+        markCameraMotion(); }
     // Light memory, see light_memory.cpp
     bool canRememberLight() const;
     bool rememberLight(bool on);
@@ -581,8 +583,9 @@ private:
     bool m_treeDirty = false;
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
-    float m_levelNear = .5f, m_levelPixels = 1; // widths on screen: triangles above, coarsest splat
+    float m_levelNear = .5f, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     void pickLevels();
+    bool levelsSettling() const;
     QString levelStatus() const;
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void createWorldTree();

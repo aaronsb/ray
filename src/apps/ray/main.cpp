@@ -220,7 +220,7 @@ int main(int argc, char* argv[]) {
             if (args[0] == "light-memory") return renderer->rememberLight(args[1].toBool());
             if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
-            if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble()), true;
+            if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1)), true;
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
             if (args[0] == "export-ply")

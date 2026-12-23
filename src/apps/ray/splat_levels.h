@@ -18,7 +18,8 @@ struct SplatLevels {
         float shape[6]; // covariance xx xy xz yy yz zz
         uint32_t normal; // packed, the main direction
         float spread;    // 0 all face one way, 1 any way
-        uint32_t material, pad = 0;
+        uint32_t material;
+        uint32_t below = 0; // first splat two levels finer times 32, plus how many
     };
     static_assert(sizeof(Splat) == 56);
     struct Level {
@@ -105,6 +106,7 @@ struct SplatLevels {
             if (p.area > 0) pieces[t.material].push_back(p);
         }
         for (auto& [material, list] : pieces) arrange(list.data(), list.size());
+        std::vector<std::map<uint32_t, uint32_t>> sizes;
         for (bool more = true; more;) {
             Level level{uint32_t(splats.size()), 0, 0};
             double sigma = 0, area = 0;
@@ -115,6 +117,22 @@ struct SplatLevels {
                     area += p.area;
                 }
             level.count = uint32_t(splats.size()) - level.first;
+            // Runs of 16 keep their order, one material after the other.
+            if (levels.size() >= 2) {
+                const auto &fine = levels[levels.size() - 2];
+                uint32_t next = fine.first, at = level.first;
+                for (const auto& [material, list] : pieces) {
+                    uint32_t left = sizes[levels.size() - 2][material];
+                    for (size_t i = 0; i < list.size(); ++i, ++at) {
+                        const uint32_t n = std::min(16u, left);
+                        splats[at].below = next * 32 + n;
+                        next += n;
+                        left -= n;
+                    }
+                }
+            }
+            auto& own = sizes.emplace_back();
+            for (const auto& [material, list] : pieces) own[material] = uint32_t(list.size());
             level.sigma = float(sigma / area);
             levels.push_back(level);
             more = false;

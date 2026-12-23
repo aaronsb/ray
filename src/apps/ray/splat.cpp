@@ -129,6 +129,7 @@ struct RayRenderer::SplatPass {
     VkRenderPass pass{};
     VkFramebuffer framebuffer{};
     VkPipeline sort{}, project{}, resolve{};
+    VkBuffer sizes{}; // holds the number of splats at byte 16 if a shader counts them
     View view{};
     RayCamera previous{};
     bool dirty = true, geometry = false;
@@ -491,19 +492,20 @@ struct RayRenderer::LevelPass {
         float radius = 0;
     };
     struct Picked {
-        uint32_t instance, first, start;
+        uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160;
+    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, runs = 500000;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
-    SplatPass::Buffer splats, picks, seen;
+    SplatPass::Buffer splats, picks, seen, groups;
     char *mapped = nullptr;
     uint32_t *lastSeen = nullptr, frame = 16;
     std::map<uint32_t, Asset> assets; // by mesh
-    uint32_t count = 0, drawn = 0;    // splats and instances this frame
+    uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t hiddenCount = 0;
     float used = 0;                   // the splat width in pixels that fits
+    int settling = 60;                // frames to go on drawing in a still view
     struct Visible {
         uint32_t instance;
         const Asset *asset;
@@ -524,10 +526,15 @@ struct RayRenderer::LevelPass {
         check(view.vk->vkMapMemory(view.device, staging.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&mapped)));
         r.createBuffer(pickBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, picks.handle, picks.memory);
-        r.createBuffer(r.m_meshInstances.size() * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        r.createBuffer(32 + runs * 16ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, groups.handle, groups.memory);
+        // One word per instance, then the number of splats drawn.
+        r.createBuffer(r.m_meshInstances.size() * 4 + 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
         check(view.vk->vkMapMemory(view.device, seen.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&lastSeen)));
         std::fill_n(lastSeen, r.m_meshInstances.size(), frame);
+        lastSeen[r.m_meshInstances.size()] = 0;
+        view.sizes = groups.handle;
         // The resolve pass leaves the depth of the splats in this buffer.
         view.vk->vkDestroyBuffer(view.device, view.samples.handle, nullptr);
         view.vk->vkFreeMemory(view.device, view.samples.memory, nullptr);
@@ -536,7 +543,7 @@ struct RayRenderer::LevelPass {
     }
     SplatPass::Buffer staging;
     ~LevelPass() {
-        for (auto &b : {splats, picks, staging, seen}) {
+        for (auto &b : {splats, picks, staging, seen, groups}) {
             view.vk->vkDestroyBuffer(view.device, b.handle, nullptr);
             view.vk->vkFreeMemory(view.device, b.memory, nullptr);
         }
@@ -565,37 +572,45 @@ struct RayRenderer::LevelPass {
                                m[8] * c.x() + m[9] * c.y() + m[10] * c.z() + m[11]);
             const float scale = inst.xform.scale, radius = a.radius * scale;
             const auto d = at - eye;
+            // Trees change at slightly different distances, so no line shows.
+            const float vary = 1 + .5f * (float((i * 2654435761u) >> 16 & 1023) / 1023 - .5f);
             const float pixels = scale * focal / std::max(.01f, d.length() - radius);
-            const bool far = a.levels[0].sigma * pixels < r.m_levelNear && r.m_levelNear > 0;
+            const bool far = a.levels[0].sigma * pixels * vary < r.m_levelNear;
             changed |= bool(asSplats[i]) != far;
             asSplats[i] = far;
             const float z = QVector3D::dotProduct(d, forward);
             if (!far || z < -radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + radius * sx ||
                 std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + radius * sy) continue;
-            visible.push_back({i, &a, pixels, .5f * radius, int32_t(lastSeen[i] - recent) < 0});
+            visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius, int32_t(lastSeen[i] - recent) < 0});
         }
-        // Coarsen every tree alike until the splats fit.
+        // Coarsen every tree alike when the splats do not fit.
         const auto pickFor = [](const Visible &v, float width) {
             size_t level = 0;
             while (level + 1 < v.asset->levels.size() && (v.asset->levels[level + 1].sigma * v.pixels <= width ||
                                                           (v.hidden && v.asset->levels[level].count > 16))) ++level;
-            return v.asset->levels[level];
+            return level;
         };
-        for (used = r.m_levelPixels;; used *= 1.15f) {
-            uint64_t total = 0;
-            for (const auto &v : visible) total += pickFor(v, used).count;
-            if (total <= capacity || used > 1e4f) break;
+        // The GPU told how many splats an earlier frame drew.
+        splatCount = lastSeen[r.m_meshInstances.size()];
+        if (splatCount) {
+            const float change = std::sqrt(splatCount / (.8f * capacity));
+            if (change > 1.05f || change < .9f) used *= std::clamp(change, .9f, 1.2f), settling = 8;
         }
+        if (settling) --settling;
+        used = std::max(used, r.m_levelPixels);
         for (const auto &v : visible) {
-            const auto l = pickFor(v, used);
-            if (count + l.count > capacity) break;
+            const auto &levels = v.asset->levels;
+            const size_t level = pickFor(v, used);
+            const bool alone = v.hidden || level + 2 >= levels.size();
+            const auto &l = levels[alone ? level : level + 2];
             hiddenCount += v.hidden;
-            out[drawn++] = {v.instance, l.first, count, v.margin};
+            out[drawn++] = {v.instance, l.first, count, alone, v.margin};
             count += l.count;
         }
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;
+        memcpy(head + 3, &r.m_levelSharp, 4);
         return changed;
     }
 };
@@ -651,7 +666,8 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
             barrier(compute, write, compute, read | write);
         v.pass = i;
         push();
-        vk->vkCmdDispatch(cmd, i == 1 ? 1 : (v.count + 255) / 256, 1, 1);
+        if (i != 1 && p.sizes) vk->vkCmdDispatchIndirect(cmd, p.sizes, 16);
+        else vk->vkCmdDispatch(cmd, i == 1 ? 1 : (v.count + 255) / 256, 1, 1);
     }
     barrier(compute, write, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
             VK_ACCESS_INDIRECT_COMMAND_READ_BIT | read);
@@ -1036,8 +1052,9 @@ void RayRenderer::bindLiveSplats() {
                                 m_levelPass ? m_levelPass->splats.handle : m_gaussianBuffer,
                                 m_levelPass ? m_levelPass->picks.handle : m_gaussianBuffer,
                                 m_levelPass ? m_levelPass->view.samples.handle : m_gaussianBuffer,
-                                m_levelPass ? m_levelPass->seen.handle : m_gaussianBuffer};
-    for (uint32_t i = 0; i < 6; ++i) {
+                                m_levelPass ? m_levelPass->seen.handle : m_gaussianBuffer,
+                                m_levelPass ? m_levelPass->groups.handle : m_gaussianBuffer};
+    for (uint32_t i = 0; i < 7; ++i) {
         const VkDescriptorBufferInfo info{buffers[i], 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = m_descriptorSet;
@@ -1593,6 +1610,7 @@ bool RayRenderer::showLevels(bool on) {
             asset.levels.push_back(l);
         }
         printf("\n");
+        for (auto &s : built.splats) s.below += 32 * uint32_t(all.size());
         all.insert(all.end(), built.splats.begin(), built.splats.end());
     }
     if (assets.empty()) return false;
@@ -1615,8 +1633,10 @@ void RayRenderer::pickLevels() {
         m_treeDirty = true;
 }
 
+bool RayRenderer::levelsSettling() const { return m_levelPass && m_levelPass->settling; }
+
 QString RayRenderer::levelStatus() const {
-    return m_levelPass ? QString(" · %1 trees and %4 hidden as %2 splats of %3 px").arg(m_levelPass->drawn - m_levelPass->hiddenCount).arg(m_levelPass->count).arg(m_levelPass->used, 0, 'f', 2).arg(m_levelPass->hiddenCount) : QString();
+    return m_levelPass ? QString(" · %1 trees and %4 hidden as %2 splats of %3 px").arg(m_levelPass->drawn - m_levelPass->hiddenCount).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_levelPass->hiddenCount) : QString();
 }
 
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
@@ -1636,11 +1656,19 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     barrier(compute, read | write, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     vk->vkCmdCopyBuffer(cmd, p.staging.handle, p.picks.handle, 1, &copy);
     barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
-    pc.updateGI = 25;
-    pc.sliceIndex = v.count = p.count;
-    vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vk->vkCmdDispatch(cmd, (p.count + 255) / 256, 1, 1);
-    barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, read | write);
+    // Find the groups in view, expand and light them, then sort and draw.
+    vk->vkCmdFillBuffer(cmd, p.groups.handle, 0, 32, 0);
+    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
+    pc.sliceIndex = UINT32_MAX;
+    v.count = LevelPass::capacity;
+    for (uint32_t pass : {26u, 27u, 25u, 28u}) {
+        pc.updateGI = pass;
+        vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        if (pass == 25) vk->vkCmdDispatchIndirect(cmd, p.groups.handle, 0);
+        else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : 1, 1, 1);
+        barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+    }
     v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
     v.focal = pc.height / m_camera.filmScale;
     v.right = m_camera.right();
