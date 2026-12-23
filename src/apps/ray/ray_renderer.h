@@ -777,6 +777,7 @@ signals:
     void spotChanged(const Spot& spot); // on a planet
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void walkChanged(bool on);
+    void arrived(); // where goto has sent the camera
     void closeRequested();
 
 public slots:

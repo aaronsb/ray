@@ -51,6 +51,8 @@ class SceneSession : public QMainWindow {
     // A command as typed, such as "exposure -1". Returns why it did nothing.
     QString run(const QString& line);
     void ready();
+    void arrived(); // where goto has sent the camera
+    int patience = 5000; // milliseconds that commands from standard input wait for that
     void exportProgress(int view, int views);
     void exportFinished(const QString& file, bool ok);
     void updateSplatOverlay(bool geometry, bool caustics);
@@ -140,10 +142,13 @@ class SceneSession : public QMainWindow {
     void showInspector(const Scene& scene);
     void readInput();
     void drainInput();
+    void resumeInput();
     bool inspect, accepting = false;
     Values values;
     Window window;
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
+    QTimer* arrival = nullptr; // runs while input waits for the end of a goto
+    bool waiting() const;
     QByteArray pending;
 };

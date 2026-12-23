@@ -626,6 +626,7 @@ void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
     r.lookFrom({at.x(), at.y(), at.z()});
     if (r.m_walking) r.startWalker();
     r.markCameraMotion();
+    emit static_cast<RayWindow*>(r.m_window)->arrived();
 }
 
 // Clouds go to where the wind has taken them, and with them all else that has

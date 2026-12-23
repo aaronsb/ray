@@ -77,7 +77,7 @@ int main(int argc, char* argv[]) {
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
-    parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, otherwise off).", "live|log|off"});
+    parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, but off for captures and with --control-stdin).", "live|log|off"});
     parser.addOption({"commands", "List all commands and keys, then exit."});
     parser.addPositionalArgument("scene", "A scene file, or the name of one below the scene folder, for the viewer alone.", "[scene]");
     // The parser knows no values that may be left out.
@@ -145,8 +145,7 @@ int main(int argc, char* argv[]) {
         path = found.file;
     }
     const bool direct = parser.isSet("view") || capturing || !named.isEmpty();
-    // In a terminal the figures are there unless somebody says otherwise.
-    const QString statsMode = parser.isSet("stats") ? parser.value("stats") : !capturing && stats::Terminal::possible() ? "live" : "off";
+    const QString statsMode = Console::mode(parser.value("stats"), stats::Terminal::possible(), capturing || parser.isSet("control-stdin"));
 
     printf("=== Ray's Bouncy Castle ===\n");
     if (statsMode != "live" || !stats::Terminal::possible()) { // the display has them otherwise
@@ -371,6 +370,8 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
+        // The frame that arrives is still being recorded.
+        QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (direct) {
             window.show();
             return owner;

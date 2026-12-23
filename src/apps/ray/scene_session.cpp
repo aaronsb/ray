@@ -51,6 +51,7 @@ SceneSession::~SceneSession() {
 
 void SceneSession::ready() {
     accepting = true;
+    if (arrival) arrival->stop();
     if (input)
         input->setEnabled(true);
     if (panel)
@@ -269,6 +270,20 @@ bool SceneSession::command(const QJsonArray& args) {
     remark.clear();
     if (!dispatch || !dispatch(args)) return refuse(!remark.isEmpty() ? remark : commands::noEffect(args, here ? here() : commands::Here{}));
     if (!remark.isEmpty()) say(remark);
+    if (op == "goto" && input) {
+        // The camera moves with the next frame, and would undo what other
+        // commands do to it before. A hidden window may never draw that frame.
+        if (!arrival) {
+            arrival = new QTimer(this);
+            arrival->setSingleShot(true);
+            arrival->callOnTimeout([this] {
+                qWarning("The camera has not arrived yet, so goto may undo the commands that follow. Is the window hidden?");
+                resumeInput();
+            });
+        }
+        input->setEnabled(false);
+        arrival->start(patience);
+    }
     if (op == "antialias")
         if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
             QSignalBlocker block(box);
@@ -286,6 +301,20 @@ bool SceneSession::command(const QJsonArray& args) {
     return true;
 }
 
+bool SceneSession::waiting() const { return arrival && arrival->isActive(); }
+
+void SceneSession::arrived() {
+    if (!waiting()) return;
+    arrival->stop();
+    resumeInput();
+}
+
+void SceneSession::resumeInput() {
+    if (!accepting) return; // ready() does it later
+    input->setEnabled(true);
+    drainInput();
+}
+
 void SceneSession::readInput() {
 #ifdef Q_OS_UNIX
     char bytes[4096];
@@ -301,7 +330,7 @@ void SceneSession::readInput() {
 
 void SceneSession::drainInput() {
     int end;
-    while (accepting && (end = pending.indexOf('\n')) >= 0) {
+    while (accepting && !waiting() && (end = pending.indexOf('\n')) >= 0) {
         const auto line = pending.left(end);
         pending.remove(0, end + 1);
         if (!command(QJsonDocument::fromJson(line).array()))

@@ -15,6 +15,10 @@ Console::Console(bool live, bool typing) : terminal(live, typing), keyboard(0, Q
     sampling.start();
 }
 
+QString Console::mode(const QString& asked, bool terminal, bool unattended) {
+    return !asked.isEmpty() ? asked : terminal && !unattended ? "live" : "off";
+}
+
 void Console::show() {
     stats::Figures now;
     now.seconds = uptime.elapsed() * 1e-3;

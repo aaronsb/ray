@@ -11,6 +11,9 @@
 class Console {
   public:
     Console(bool live, bool typing);
+    // "live", "log" or "off". What somebody asks for comes first. Otherwise a
+    // terminal has the display, unless a script or a capture is at work.
+    static QString mode(const QString& asked, bool terminal, bool unattended);
     std::function<void(stats::Figures&)> figures; // adds those of the viewer
     std::function<commands::Here()> here;
     std::function<QString(const QString&)> run; // returns why a command did nothing

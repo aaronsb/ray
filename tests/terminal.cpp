@@ -235,6 +235,11 @@ int main(int argc, char** argv) {
             }
     }
 
+    // Who gets the display without asking: a person at a terminal, and no script.
+    CHECK(Console::mode("", true, false) == "live" && Console::mode("", true, true) == "off" && Console::mode("", false, false) == "off");
+    for (const char* asked : {"live", "log", "off"})
+        for (int i = 0; i < 4; ++i) CHECK(Console::mode(asked, i & 1, i & 2) == asked);
+
     // Everything together fits any terminal, and the prompt is there from two lines on.
     {
         const Keys keys = [](int width, int height, bool color) { return commands::keyBlock(scene(), width, height, color); };

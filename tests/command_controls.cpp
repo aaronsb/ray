@@ -166,8 +166,9 @@ int main(int argc, char** argv) {
     CHECK(!pipe(ends) && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO);
     SceneSession scripted(false, true);
     std::vector<QJsonArray> sent;
+    bool refusing = false;
     scripted.createWindow = [&](std::unique_ptr<SceneSession::Scene>) {
-        scripted.dispatch = [&](const QJsonArray& args) { return sent.push_back(args), true; };
+        scripted.dispatch = [&](const QJsonArray& args) { return sent.push_back(args), !refusing; };
         QTimer::singleShot(0, &scripted, [&] { scripted.ready(); });
         return std::make_unique<QWidget>();
     };
@@ -180,5 +181,30 @@ int main(int argc, char** argv) {
     CHECK(sent.size() == 2 && (sent[0] == QJsonArray{"lens", 50, 7, .25}) && (sent[1] == QJsonArray{"goto", "1@43.7,-10.04,500"}));
     CHECK(rejected.size() == 2 && rejected[0].contains("lens needs more") && rejected[1].contains("Latitude goes from"));
     CHECK(scripted.findChild<QDoubleSpinBox*>("focal-length")->value() == 50 && scripted.findChild<QDoubleSpinBox*>("focus-distance")->value() == 7 && scripted.findChild<QDoubleSpinBox*>("aperture")->value() == .25);
+
+    // What follows a goto waits until the camera is there, also what arrives
+    // in the meantime. The goto above still holds the line.
+    const auto tell = [&](const QByteArray& text) { return write(ends[1], text.constData(), size_t(text.size())) == text.size(); };
+    const auto until = [&](size_t count, int ms) {
+        for (int i = 0; i < ms / 10 && sent.size() < count; ++i) app.processEvents(QEventLoop::AllEvents, 10), QThread::msleep(10);
+        return sent.size();
+    };
+    scripted.patience = 60000;
+    scripted.arrived();
+    sent.clear();
+    CHECK(tell("[\"goto\",\"1,2,3\"]\n[\"turn\",90]\n") && until(2, 300) == 1);
+    CHECK(tell("[\"turn\",80]\n[\"goto\",\"4,5,6\"]\n[\"turn\",70]\n") && until(2, 300) == 1);
+    scripted.arrived();
+    CHECK(until(5, 1000) == 4 && (sent[1] == QJsonArray{"turn", 90}) && (sent[2] == QJsonArray{"turn", 80}) && sent[3][0] == "goto");
+    scripted.arrived();
+    CHECK(until(5, 1000) == 5 && (sent[4] == QJsonArray{"turn", 70}));
+    scripted.arrived(); // nobody waits for this one
+    // One that is refused holds nothing up, and nor does one that never arrives.
+    sent.clear();
+    refusing = true;
+    CHECK(tell("[\"goto\",\"1,2,3\"]\n[\"turn\",60]\n") && until(2, 1000) == 2);
+    sent.clear();
+    refusing = false, scripted.patience = 50;
+    CHECK(tell("[\"goto\",\"1,2,3\"]\n[\"turn\",50]\n") && until(2, 2000) == 2);
     return 0;
 }
