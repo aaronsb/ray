@@ -35,6 +35,7 @@ set(SHADERS
     splat_vertex.vert
     splat_color.frag
     splat_resolve.comp
+    smooth.comp
     room.comp
     caustics.comp
     present_vertex.vert
@@ -131,6 +132,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
     src/apps/ray/walk.cpp
+    src/apps/ray/smooth.cpp
 )
 
 # ============ CLI TOOLS ============

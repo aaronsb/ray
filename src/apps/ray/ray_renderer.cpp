@@ -237,6 +237,7 @@ void RayRenderer::initSwapChainResources() {
 
 void RayRenderer::releaseSwapChainResources() {
     releaseSplatPassImages();
+    m_smooth.reset();
     VkDevice dev = m_window->device();
 
     if (m_lensBuffer) {
@@ -2435,6 +2436,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_camera.getPosition(eye.x, eye.y, eye.z);
         m_land->update(cmdBuf, {eye.x, eye.y, eye.z}, std::exchange(m_landHome, false));
         m_landChanged = m_land->changed;
+        m_landMoved |= m_land->changed;
         m_treeDirty |= m_land->changed;
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
@@ -2463,6 +2465,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
 
+    const RayCamera view = shiftView();
     RayPushConstants pc{};
     pc.width = sz.width();
     pc.height = sz.height();
@@ -2470,7 +2473,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // Dense meshes can spend far more on the lens than on lighting.
     // Refresh the entire pose immediately, then distribute exact pixels over
     // an odd number of frames so each pixel visits all four field phases.
-    const bool dense = !liveSplats() && !m_splats && !m_physics && !m_scene && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
+    const bool dense = !liveSplats() && !m_splats && !m_physics && !m_scene && !m_levelPass && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
         [&](const auto& instance) { return m_meshRanges[instance.meshId].triCount >= 65536; });
     const bool capture = m_capturePending && captureProgress() + 1 >= m_captureFrames;
     const bool preview = dense && !m_frameIndex && !capture;
@@ -2688,6 +2691,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
     if (m_levelPass) recordLevels(cmdBuf, pc);
+    m_camera = view;
+    if (m_levelPass) smoothEdges(cmdBuf);
+    mark(cmdBuf, "smooth");
     if (pool) {
         m_devFuncs->vkCmdWriteTimestamp(cmdBuf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
     }

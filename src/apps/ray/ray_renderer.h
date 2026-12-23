@@ -428,6 +428,14 @@ private:
                       const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
+    struct SmoothPass;
+    std::shared_ptr<SmoothPass> m_smooth;
+    RayCamera m_restView;
+    int m_restFrames = 1; // since the view changed
+    uint32_t m_shift = 0;
+    bool m_landMoved = false; // tiles changed since the last frame
+    void smoothEdges(VkCommandBuffer cmd);
+    RayCamera shiftView();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
     void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
