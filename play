@@ -90,10 +90,13 @@ else
     echo "$branch" >"$home/${branch//\//-}/branch"
 fi
 
-# Bullet may lie where the build of this checkout found it.
+# Where Bullet is no package of the system, an earlier build of this checkout or
+# of the one it belongs to knows where it lies.
 options=()
-bullet=$(sed -n 's/^BULLET_ROOT:[A-Z]*=//p' build/CMakeCache.txt 2>/dev/null || true)
-[ -z "$bullet" ] || options+=("-DBULLET_ROOT=$bullet")
+for cache in build/CMakeCache.txt "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/build/CMakeCache.txt"; do
+    bullet=$(sed -n 's/^BULLET_ROOT:[A-Z]*=//p' "$cache" 2>/dev/null || true)
+    [ -z "$bullet" ] || { options+=("-DBULLET_ROOT=$bullet"); break; }
+done
 log=$home/${branch//\//-}/build.log
 echo "Building $branch ($(git -C "$tree" log -1 --format='%h, %cr')). The first time takes a few minutes."
 build() {
