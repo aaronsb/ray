@@ -52,7 +52,30 @@ The classes need single months. The four numbers of the field give them if warmt
 
 **Two stations as an example.** [Konza Prairie](https://lter.konza.ksu.edu/about/site-description.html) in Kansas has 835 mm a year, about three quarters of it in the growing season, -3 degrees in January and 27 in July. With a mean of 12.8 degrees (AmeriFlux, seen in a search result) the limit is 536 mm. It is wetter than that, so its class is Dfa: cold winter, no dry season, hot summer. The [station in northern Colorado](https://www.ars.usda.gov/ARSUserFiles/np211/Cheyenne%20CPER%20LTAR%20Proposal.pdf) has 340 mm and a mean of 8.6 degrees, with most rain in summer. Its limit is 452 mm and half of it 226, so its class is BSk, a cold steppe. The seasons without a dry month were assumed.
 
-## Climate, and what Ray has
+## Climate
+
+Layer 3 of ADR-023. The rules of the classes and two stations worked out are [above](#the-main-classes-of-köppen-and-geiger).
+
+The field holds four numbers: the mean warmth of a year, its swing between summer and winter, the rain of a year, and the share of it that falls in the warmer half. These are what the classes of Köppen and Geiger are made from, so a class is a name worked out from the field. A spec may ask for a range of the numbers, or name a class as shorthand.
+
+Ray has none of them yet. The clouds know a wet belt, dry belts and fronts, which gives the pattern of rain and not its amount. There is no season, and no sea that would soften the swing. The table at the end of this section lists what is missing and how to start.
+
+**Kinds compete by how well they fit,** as trees do today in `likes`. One more competitor is needed, which is nobody. Today some tree always wins, also on an ice cap.
+
+**Two grasses test the spec.** They must differ by data only:
+
+```lisp
+(thing big-bluestem (group grass)
+  (needs (warmth 12.8 4) (rain 835 200) (summer-rain 0.75 0.2) (fire 0.5)))
+(thing blue-grama (group grass)
+  (needs (warmth 8.6 5) (rain 340 120) (summer-rain 0.75 0.2)))
+```
+
+The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/about/site-description.html), class Dfa, and of the [plains of northern Colorado](https://www.ars.usda.gov/ARSUserFiles/np211/Cheyenne%20CPER%20LTAR%20Proposal.pdf), class BSk. The spreads are guesses. The first place also shows the limit of climate: its rain would be enough for woodland, and drought, fire and grazing keep it grass. So how often a place burns has to be a field too, or forest wins wherever tallgrass could grow. How grass is drawn is not part of this record.
+
+**A check without pictures.** On the land of the Earth, [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) find 30.2 % arid, 24.6 % cold, 19.0 % tropical, 13.4 % temperate and 12.8 % polar climates. Measured warmth and rain of the Earth test the names, and our formulas on its real heights and coasts test the field. Our own planet has no sea and need not match.
+
+**Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 has the values of other bodies.
 
 | What it needs | What Ray has |
 | --- | --- |

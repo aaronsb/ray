@@ -58,7 +58,17 @@ The fixed order costs something: trees cannot make soil that other trees then li
 
 The engine asks any generator the same question: what lies in this box, down to this size? A box has a frame, a place in doubles and three edges. The answer is plain data, a list of pieces. Each has a key, a box, its form (triangles, Gaussians, copies of a shared model, texture pages), materials as numbers, its size in bytes, a guess at what it costs to make, the key of what stands in for it, and the keys of its finer parts. It asks one more thing, the light around the box: its sources with place or direction, color and size, the light from beyond the pieces, and what fills the space between, such as air. The generator also names the keys that have changed.
 
-**The test is a second generator,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. Up is a wish of the world, for walking and for land. And light from beyond has to be an answer, since endless lamps would be endlessly bright if nothing between them took light away.
+**The test is a second generator,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. Up is a wish of the world, for walking and for land.
+
+Light from beyond has to be an answer, because of [Olbers' paradox](https://math.ucr.edu/home/baez/physics/Relativity/GR/olbers.html): with endless lamps, every line of sight ends on one, so the whole sky is as bright as the surface of a lamp. Added up as points that hide nothing, as Ray adds its lamps, their light has no limit at all. There are three ways out:
+
+| Way | What it costs |
+| --- | --- |
+| Something between the lamps takes light away | One falling exponential for each ray, and a haze in the picture. Far lamps get dim and not only small |
+| A bound on the distance | Next to nothing. Lamps at the bound appear and vanish as the camera moves, so they need a fade, which is the first way with another curve |
+| Lamps that thin out faster than one over the distance | Nothing for each ray. The lattice gets a middle and is no longer the same everywhere |
+
+Ray would take the first. It also bounds what has to be loaded: beyond five times the length in which light falls to a third, less than 1 % is left. With lamps of .1 m radius every 4 m and a length of 100 m, the sky has 5 % of the brightness of a lamp. About 8 million lamps lie within that bound, so they have to be merged with distance, as lamps are today. The generator states the length and the light from beyond, and the engine needs no rule of its own.
 
 Today the engine fails this test. `LiveLand` is a part of the renderer, `m_land` appears in 30 lines of `ray_renderer.cpp` and 19 of `splat.cpp`, and seven shader files know land or its air.
 
@@ -87,26 +97,7 @@ About eleven fields of one byte take 70 KB a tile in system memory until the mix
 
 ### Climate
 
-The field holds four numbers: the mean warmth of a year, its swing between summer and winter, the rain of a year, and the share of it that falls in the warmer half. These are what the classes of Köppen and Geiger are made from, so a class is a name worked out from the field. A spec may ask for a range of the numbers, or name a class as shorthand.
-
-Ray has none of them yet. The clouds know a wet belt, dry belts and fronts, which gives the pattern of rain and not its amount. There is no season, and no sea that would soften the swing. The page of figures lists [what is missing and how to start](../generated-world.md#climate-and-what-ray-has).
-
-**Kinds compete by how well they fit,** as trees do today in `likes`. One more competitor is needed, which is nobody. Today some tree always wins, also on an ice cap.
-
-**Two grasses test the spec.** They must differ by data only:
-
-```lisp
-(thing big-bluestem (group grass)
-  (needs (warmth 12.8 4) (rain 835 200) (summer-rain 0.75 0.2) (fire 0.5)))
-(thing blue-grama (group grass)
-  (needs (warmth 8.6 5) (rain 340 120) (summer-rain 0.75 0.2)))
-```
-
-The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/about/site-description.html), class Dfa, and of the [plains of northern Colorado](https://www.ars.usda.gov/ARSUserFiles/np211/Cheyenne%20CPER%20LTAR%20Proposal.pdf), class BSk. The spreads are guesses. The first place also shows the limit of climate: its rain would be enough for woodland, and drought, fire and grazing keep it grass. So how often a place burns has to be a field too, or forest wins wherever tallgrass could grow. How grass is drawn is not part of this record.
-
-**A check without pictures.** On the land of the Earth, [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) find 30.2 % arid, 24.6 % cold, 19.0 % tropical, 13.4 % temperate and 12.8 % polar climates. Measured warmth and rain of the Earth test the names, and our formulas on its real heights and coasts test the field. Our own planet has no sea and need not match.
-
-**Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 has the values of other bodies.
+Four numbers for each place, the mean warmth of a year, its swing, the rain and its season, decide by how well each kind fits what grows there, and [the page of figures](../generated-world.md#climate) has the reasons, the two grasses that test it, a check against the Earth and what it means for bodies without plants or air.
 
 ### The spec of a thing
 
