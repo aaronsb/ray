@@ -230,8 +230,8 @@ struct Weather::Air {
     std::vector<Vortex> vortices;
     std::vector<Wave> eddies, streaks, puffs, tones;
     std::vector<Small> lows; // where they started
-    std::array<Wave, 2> comb;
-    Wave bases, rolls;
+    std::array<Wave, 2> comb, rolls;
+    Wave bases;
     Small street;
 
     // For each place on a map of the ball: where its air came from, and how
@@ -284,7 +284,7 @@ Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(
     stir();
     const Vec home = unit(Planet::start);
     const F3 v = flow({F{} + float(home[0]), F{} + float(home[1]), F{} + float(home[2])}, 0);
-    street = small3(unit({v.x[0], v.y[0], v.z[0]})), rolls = Wave(seed, 5e3, 12);
+    street = small3(unit({v.x[0], v.y[0], v.z[0]})), rolls = {Wave(seed, 10e3, 12), Wave(seed, 5e3, 12)};
     narrowness();
     average();
 }
@@ -442,7 +442,7 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
         line += near * (std::abs(v[1]) - .035f), all += near;
     }
     const F front = bump((size(q.y) - line / all) / (.042f * (1 + .4f * clip(t2, -2, 2))));
-    F level = -.12f + .75f * rain - .9f * dry + 1.7f * front - 1.1f * bump(away / float(1600 * km));
+    F level = -.03f + .75f * rain - .9f * dry + 1.7f * front - 1.1f * bump(away / float(1600 * km));
     const F loose = clip(.55f + .4f * t3 + .3f * rain - .8f * front, .05, 1); // how much it breaks into cells
     const F soft = (.9f - .52f * loose) * strong + .4f * fair;
     hidden += soft * soft;
@@ -458,7 +458,7 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
             if (far[k] > 1200) continue;
             const Vec d{x[k], y[k], z[k]};
             const double around = std::atan2(dot(d, f), dot(d, e)) + (v.center[1] > 0 ? 2.6 : -2.6) * std::log(far[k] + 40.);
-            level[k] += float(1.5 * std::sin(2 * around + .5 * t2[k]) * rules::step(60, 260, far[k]) * (1 - rules::step(420, 1200, far[k])));
+            level[k] += float(1.2 * std::sin(2 * around + .5 * t2[k]) * rules::step(60, 260, far[k]) * (1 - rules::step(420, 1200, far[k])));
         }
     }
     for (const auto& w : streaks) {
@@ -470,9 +470,10 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
     for (const auto& w : comb) add(w, p, .5f * loose * open * (1 - .7f * fair), F{} + float(.6 * w.wave / Planet::radius), true);
     // Around the start the wind has rolled up streets of clouds here and there.
     if (any(fair)) {
-        const F some = fair * step(-.3f, .9f, puffs[3](p));
-        const F along = .88f * (p.x * street[0] + p.y * street[1] + p.z * street[2]);
-        add(rolls, {p.x - along * street[0], p.y - along * street[1], p.z - along * street[2]}, .4f * some, F{} + float(rolls.wave / Planet::radius), false);
+        const F some = .3f * fair * step(-1.2f, 1.6f, puffs[2](p) + .4f * puffs[4](p));
+        const F along = .84f * (p.x * street[0] + p.y * street[1] + p.z * street[2]), bent = float(2.4 * km) * puffs[3](p) + float(.6 * km) * puffs[4](p);
+        const F3 at{p.x - along * street[0], p.y - along * street[1] + bent, p.z - along * street[2]};
+        for (const auto& w : rolls) add(w, at, some, F{} + float(w.wave / Planet::radius), false);
     }
     for (const auto& w : puffs) {
         const bool broad = w.wave > 60e3;

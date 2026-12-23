@@ -323,6 +323,14 @@ int main() {
             const double dry = (bands[3] / count[3] + bands[5] / count[5]) / 2, storms = (bands[1] / count[1] + bands[7] / count[7]) / 2;
             check(dry < storms && dry < bands[4] / count[4], "the sky is clearest between the tropics and the lows");
         }
+        for (int seed = 2; seed < 8; ++seed) {
+            const Weather another(seed);
+            double mean = 0;
+            for (int k = 0; k < 4000; ++k) mean += another.cover(spread(k, 4000), 8000) / 4000;
+            printf("Seed %d: cover %.3f\n", seed, mean);
+            check(mean > .44 && mean < .56, "about half of the sky is covered with any seed");
+        }
+
         // Where wide cells say that some share is covered, small ones agree.
         std::vector<Vec> up;
         for (int k = 0; k < places; ++k) up.push_back(spread(k, places));
