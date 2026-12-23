@@ -53,11 +53,13 @@ struct RayRenderer::WorldTree {
     uint32_t lampCount = 0;
     std::vector<char> lampBytes; // the list of the last tree
     bool lampsWritten = false;
+    int lampSettling = 0;                // frames that shadows of lamps still need in a still view
+    size_t lampsLit = 0, groundLit = 0;  // in that list
     struct Bounces;
     std::shared_ptr<Bounces> bounces;
     void createLamps();
     void recordLamps(VkCommandBuffer cmd);
-    std::array<size_t, 2> lampsAndGround() const; // that it lights, as last written
+    void clearAsked(VkCommandBuffer cmd); // the queue of rays, see field/levels.glsl
     // Clouds and distant forest, already in place, in groups: place, six
     // numbers of the shape, the area it would hide, and 0 for cloud or 1 up
     // for one of the colors.

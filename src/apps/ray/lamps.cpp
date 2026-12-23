@@ -88,20 +88,27 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
             l.at = narrow(r.m_land->frame.toScene(r.m_land->start.toWorld(wide(l.at))));
             l.aim = narrow(r.m_land->frame.fromScene(r.m_land->start, wide(l.aim)));
         }
+    // A new view has places without answers.
+    if (lampSettling) --lampSettling;
+    if (!r.m_frameIndex && !all.empty()) lampSettling = std::max(lampSettling, 60);
     // Most of the time nothing has changed.
     const auto* raw = reinterpret_cast<const char*>(all.data());
     if (lampsWritten && lampBytes.size() == all.size() * sizeof(Lamp) && std::equal(lampBytes.begin(), lampBytes.end(), raw)) return;
     lampsWritten = true;
     lampBytes.assign(raw, raw + all.size() * sizeof(Lamp));
+    if (!all.empty() || lampCount) lampSettling = std::max(lampSettling, 60); // shadows need about 50 frames
+    groundLit = std::count_if(all.begin(), all.end(), [](const Lamp& l) { return l.soft; });
+    lampsLit = all.size() - groundLit;
     const auto tree = lamp_tree::trees(all);
     lampCount = uint32_t(tree.size());
     std::vector<char> bytes(16 + tree.size() * sizeof(Lamp));
     std::memcpy(bytes.data(), &lampCount, 4);
     if (lampCount) std::memcpy(bytes.data() + 16, tree.data(), tree.size() * sizeof(Lamp));
     updateStorage(r.m_devFuncs, cmd, lamps, bytes.size(), bytes.data());
+    // What is still in the queue counts lamps by their places in the old list.
+    clearAsked(cmd);
 }
 
-std::array<size_t, 2> RayRenderer::WorldTree::lampsAndGround() const {
-    const size_t all = lampBytes.size() / sizeof(Lamp), ground = bounces ? std::min(all, bounces->soft.size()) : 0;
-    return {all - ground, ground};
+bool RayRenderer::lampsSettling() const {
+    return m_worldTree && (m_worldTree->lampSettling || (m_worldTree->bounces && m_worldTree->bounces->job.valid()));
 }

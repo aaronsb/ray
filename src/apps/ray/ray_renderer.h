@@ -630,8 +630,10 @@ private:
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     void pickLevels();
     bool levelsSettling() const;
+    bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
+    void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
     void recordWorldTree(VkCommandBuffer cmd);
 
