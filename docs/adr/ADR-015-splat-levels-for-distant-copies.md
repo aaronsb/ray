@@ -62,7 +62,17 @@ The generator now grows eight species of western North America at real sizes, wi
 - A map of 512 x 512 cells holds the leaf area over the ground and its height. The light of the sky fades through the leaves above a point, for traced surfaces and splats alike.
 - The sky's light is blue from above and warm from the ground. Shadows of trees block all of the sun, where rooms keep 30%.
 - Leaves pass on part of the sunlight that falls on their far side. Haze fades distant trees.
-- The measurements above are from before these changes.
+- The measurements above are from before these changes. Afterwards, fresh runs take 39 to 47 ms traced and 64 to 66 ms with splats, for the same view.
+- A group of splats is now cut in the direction that leaves the thinnest halves. That lowers the error of the upper half by 2 to 5%. Levels of all models build in parallel, in a quarter of a second.
+- Mirrors trace the triangles, also where the camera sees splats. A chrome sphere of 100 m shows the valley, its trees and its own shadow correctly, with some grain.
+
+### Ground to the horizon
+
+- `tools/landscape/terrain.py` gives the height at any place from the seed alone. It sums bands of detail from 65 km down to 4 m. Each band is noise minus what a coarser grid can show of it, so far ground can leave out bands that are too small to see. One place computed alone and among thousands of others differs by less than a billionth of a meter.
+- Nine square rings of 320 x 320 cells, each twice as coarse as the last, reach 82 km to each side with 1.4 million triangles. The ground bends down as on Earth, by 8 m at 10 km and 785 m at 100 km.
+- Haze thins out with height, takes blue light away first, and fades to the color of the sky behind it.
+- The view with mountains 50 to 80 km away takes 38 ms traced and 65 ms with splats, about as long as the valley alone.
+- The rings are fixed around the valley. A camera that travels needs rings that follow it. A planet needs tiles on the six sides of a cube around it, and positions measured from the camera.
 
 ## Toward world scale
 
@@ -86,7 +96,8 @@ Published systems agree on four steps from near to far. Ray has the first two.
 - Fade between levels and between triangles and splats. Trees now switch at slightly different distances, which hides the line but not the switch.
 - Real needles. A spray of needles is one flat piece, which shows up close. Shared twigs would keep the memory small.
 - Bounce light between trees and slopes. Light patches of 0.24 units cannot fill a landscape, so it is only estimated.
-- The ground stays triangles. A distance field or a formula could give it detail at any scale.
+- The ground is a fixed mesh. Built on the graphics card around the camera, the same bands could give it detail at any scale.
+- One rule for detail and for the number of rays, without special cases for mirrors: follow how wide a pixel's ray is, through every bounce. It widens with distance, a bulging mirror spreads it by twice its width over the radius, and a hollow one narrows it up to the focus and spreads it beyond. Where the ray is wider than a leaf it could meet merged geometry, and where what it covers varies much the scheduler would send more rays. For a mirror ball of 50 m radius seen from 400 m, a pixel covers about 5 m of forest 500 m behind the camera, and about 0.3 m seen from 2 m. A deep hollow mirror with many bounces is the hardest test. Not built yet. Igehy, "Tracing Ray Differentials", 1999, describes the width of rays, not read again for this record.
 - Grass and litter need placing around the camera instead of a list in the scene.
 
 ## Related work
@@ -103,4 +114,5 @@ Checked on 22 December 2026. Each entry says what was read.
 - **Van Muijden, 2017, [GPU-based Procedural Placement in Horizon Zero Dawn](https://www.guerrilla-games.com/media/News/Files/GDC2017_VanMuijden_GPUBasedProceduralPlacementInHorizonZeroDawn.pdf).** Read: the slides.
 - **Bruneton and Neyret, 2012, [Real-time Realistic Rendering and Lighting of Forests](https://diglib.eg.org/handle/10.1111/v31i2pp373-382).** Read: abstract and appendix.
 - **Hu, 2023, [BroadLeaf](https://80.lv/articles/broadleaf-developing-a-real-time-solution-for-rendering-trees/).** Merges leaves by place and orientation. Read: an interview, through a summary.
+- **Cook and DeRose, 2005, Wavelet Noise.** The idea of noise minus its coarse part. Not read again for this record.
 - **Bechtold, 2004, [Largest-Crown-Width Prediction Models for 53 Species in the Western United States](https://research.fs.usda.gov/treesearch/7732).** The source of the crown widths. Read: equations and coefficients.

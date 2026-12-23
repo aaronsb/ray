@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <utility>
 #include <vector>
 
 struct SplatLevels {
@@ -69,21 +70,72 @@ struct SplatLevels {
         return out;
     }
 
-    // Order the pieces so that each run of 4^k of them lies close together.
+    // Order the pieces so that each run of 4^k of them makes one good splat.
+    // A splat can be long or flat, so of several ways to cut a group in two
+    // the best leaves halves that are thin. This keeps limbs apart.
     static void arrange(Piece* p, size_t n) {
         if (n <= 4) return;
         size_t block = 4;
         while (block * 4 < n) block *= 4;
-        QVector3D lo = p[0].at, hi = lo;
-        for (size_t i = 1; i < n; ++i)
-            for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p[i].at[j]), hi[j] = std::max(hi[j], p[i].at[j]);
-        const auto size = hi - lo;
-        const int axis = size.x() > size.y() && size.x() > size.z() ? 0 : size.y() > size.z() ? 1 : 2;
         const size_t half = std::max<size_t>(1, (n / 2 + block / 2) / block) * block;
         if (half >= n) return arrange(p, block), arrange(p + block, n - block);
-        std::nth_element(p, p + half, p + n, [&](const Piece& a, const Piece& b) { return a.at[axis] < b.at[axis]; });
+        // Large groups are round whatever the cut, so only small ones try.
+        QVector3D cuts[6] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        int tries = 3;
+        if (n <= 4096) {
+            const auto axes = shape(p, n).second;
+            for (const auto& a : axes) cuts[tries++] = a;
+        } else {
+            QVector3D lo = p[0].at, hi = lo;
+            for (size_t i = 1; i < n; ++i)
+                for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p[i].at[j]), hi[j] = std::max(hi[j], p[i].at[j]);
+            const auto size = hi - lo;
+            cuts[0] = cuts[size.x() > size.y() && size.x() > size.z() ? 0 : size.y() > size.z() ? 1 : 2];
+            tries = 1;
+        }
+        auto cut = [&](const QVector3D& d) {
+            std::nth_element(p, p + half, p + n, [&](const Piece& a, const Piece& b) {
+                return QVector3D::dotProduct(a.at, d) < QVector3D::dotProduct(b.at, d);
+            });
+        };
+        int best = 0, last = 0;
+        for (double least = 1e300; last < tries; ++last) {
+            if (tries == 1) break;
+            cut(cuts[last]);
+            const double cost = half * shape(p, half).first + (n - half) * shape(p + half, n - half).first;
+            if (cost < least) least = cost, best = last;
+        }
+        if (best != last - 1) cut(cuts[best]);
         arrange(p, half);
         arrange(p + half, n - half);
+    }
+
+    // The footprint of a group, as the area of its two larger sides plus some
+    // for its length, and its axes from long to short.
+    static std::pair<double, std::array<QVector3D, 3>> shape(const Piece* p, size_t n) {
+        const auto all = merge(p, n);
+        double m[3][3] = {{all.cov[0], all.cov[1], all.cov[2]}, {all.cov[1], all.cov[3], all.cov[4]}, {all.cov[2], all.cov[4], all.cov[5]}};
+        double v[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        // Jacobi rotations turn the covariance to its own axes.
+        for (int round = 0; round < 4; ++round)
+            for (int a = 0; a < 2; ++a)
+                for (int b = a + 1; b < 3; ++b) {
+                    if (std::abs(m[a][b]) < 1e-15) continue;
+                    const double turn = .5 * std::atan2(2 * m[a][b], m[b][b] - m[a][a]), c = std::cos(turn), s = std::sin(turn);
+                    for (auto& row : m) { const double x = row[a], y = row[b]; row[a] = c * x - s * y, row[b] = s * x + c * y; }
+                    for (int k = 0; k < 3; ++k) { const double x = m[a][k], y = m[b][k]; m[a][k] = c * x - s * y, m[b][k] = s * x + c * y; }
+                    for (auto& row : v) { const double x = row[a], y = row[b]; row[a] = c * x - s * y, row[b] = s * x + c * y; }
+                }
+        std::array<int, 3> order{0, 1, 2};
+        std::sort(order.begin(), order.end(), [&](int a, int b) { return m[a][a] > m[b][b]; });
+        std::array<QVector3D, 3> axes;
+        double w[3];
+        for (int i = 0; i < 3; ++i) {
+            const int k = order[i];
+            axes[i] = QVector3D(float(v[0][k]), float(v[1][k]), float(v[2][k]));
+            w[i] = std::sqrt(std::max(0., m[k][k]));
+        }
+        return {w[0] * w[1] + w[1] * w[2] + w[0] * w[2], axes};
     }
 
     template <class Pack> void build(const std::vector<Triangle>& triangles, Pack&& packNormal) {

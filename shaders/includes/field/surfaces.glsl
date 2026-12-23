@@ -163,7 +163,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     if (!lampsOnly && getSunLight(dir,light) && (litShare(n,dir)>0. || throughLeaf>0.)) {
         float visibility = 1.;
 #if FEATURE_SHADOWS
-        vec3 origin = p + (throughLeaf > 0. && dot(n,dir) < 0. ? -n : n)*(2.*EPSILON);
+        vec3 origin = p + (throughLeaf > 0. && dot(n,dir) < 0. ? -n : n)*(2.*EPSILON + (manyInstances ? 1.e-6*length(p) : 0.));
         float t;
         vec3 normal;
         uint mesh;
@@ -176,7 +176,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             if (visibility < 0.) {
                 visibility = 1.;
                 if (hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
-                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS ? 0. : .3;
+                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS || manyInstances ? 0. : .3;
             }
         }
 #endif

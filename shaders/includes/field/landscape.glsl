@@ -34,12 +34,14 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     return pc.skyAmbient*(sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04);
 }
 
-// What the air between the camera and a surface does to its color.
+// What the air between the camera and a surface does to its color. Air thins
+// out with height, and it scatters blue light away first.
 vec3 throughAir(vec3 color, vec3 dir, float far) {
     if (canopyPlace.w <= 0.) return color;
-    vec3 sunward, sun;
-    getSunLight(sunward,sun);
-    float glow = pow(max(0.,dot(dir,sunward)),5.);
-    vec3 air = sun*(vec3(.10,.16,.30)+glow*vec3(.30,.21,.10));
-    return mix(air,color,exp(-canopyPlace.w*far));
+    Light sun = lights[0];
+    const float thin = 1./2500.; // per unit of height above the camera
+    float up = clamp(dir.y*far*thin,-1.5,20.), share = abs(up) < 1.e-3 ? 1. : (1.-exp(-up))/up;
+    vec3 left = exp(-canopyPlace.w*far*share*vec3(.70,.95,1.35));
+    vec3 level = normalize(vec3(dir.x,max(dir.y,.02),dir.z));
+    return mix(landscapeAir(level,normalize(sun.direction),sun.color,sun.intensity),color,left);
 }

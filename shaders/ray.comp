@@ -217,7 +217,7 @@ bool getSunLight(out vec3 direction, out vec3 color) {
 // ============================================================================
 const float PI = 3.14159265359;
 const float EPSILON = 0.0001;
-const float T_MAX = 1000.0;
+const float T_MAX = manyInstances ? 1.0e6 : 1000.0; // a landscape reaches the horizon
 
 // ============================================================================
 // LIBRARY INCLUDES
@@ -252,7 +252,12 @@ vec4 cubeTexel(uint start, ivec2 xy) {
 // Primary misses keep the scene background for foreground extraction.
 vec3 escapedRadiance(vec3 dir, uint surface) {
     uint offset = probeFor(surface).x;
-    if ((offset == 0u && probeSide == 0u) || surface == 0u) return (manyInstances ? .2 : 1.)*skyGradient(dir);
+    if ((offset == 0u && probeSide == 0u) || surface == 0u) {
+        if (!manyInstances || lights[0].intensity < .001) return skyGradient(dir);
+        Light sun = lights[0];
+        float off = acos(clamp(dot(normalize(dir),normalize(sun.direction)),-1.,1.))/max(1.e-4,pc.sunAngularRadius);
+        return landscapeAir(normalize(dir),normalize(sun.direction),sun.color,sun.intensity)+(off < 1. ? 20.*sun.intensity*sun.color : vec3(0.));
+    }
     vec3 a = abs(dir);
     uint face;
     vec2 uv;
@@ -1032,6 +1037,7 @@ struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float thro
 vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver,
                      vec3 seedNormal, uint seedMaterial) {
     uint frontReceiver = receiver;
+    vec3 ray0 = ray.direction;
     firstDepth = 0.;
     glass = false;
     vec3 color = vec3(0.0);
@@ -1377,7 +1383,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         if (i < part) transmitted += light;
     }
 
-    if (manyInstances && firstDepth > 0.) color = throughAir(color,redDirection,firstDepth);
+    if (manyInstances && firstDepth > 0.) color = throughAir(color,ray0,firstDepth);
 
     // Keep invalid paths out of the display.
     if (any(isnan(color)) || any(isinf(color))) {

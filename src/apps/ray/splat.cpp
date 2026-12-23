@@ -4,6 +4,7 @@
 #include "splat_place.h"
 #include "splat_levels.h"
 #include "world_tree.h"
+#include <future>
 #include <set>
 #include <map>
 #include <QMatrix4x4>
@@ -1586,6 +1587,7 @@ bool RayRenderer::showLevels(bool on) {
     for (const auto &inst : m_meshInstances) ++copies[inst.meshId];
     std::map<uint32_t, LevelPass::Asset> assets;
     std::vector<SplatLevels::Splat> all;
+    std::map<uint32_t, std::future<SplatLevels>> building;
     for (const auto &[mesh, n] : copies) {
         if (n < 8) continue; // the ground stays triangles
         const auto &range = m_meshRanges[mesh];
@@ -1598,12 +1600,19 @@ bool RayRenderer::showLevels(bool on) {
             for (const auto &p : {triangles.back().a, triangles.back().b, triangles.back().c})
                 for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p[j]), hi[j] = std::max(hi[j], p[j]);
         }
-        SplatLevels built;
-        built.build(triangles, packNormal);
+        building[mesh] = std::async(std::launch::async, [list = std::move(triangles)] {
+            SplatLevels built;
+            built.build(list, packNormal);
+            return built;
+        });
         auto &asset = assets[mesh];
         asset.center = (lo + hi) / 2;
         asset.radius = (hi - lo).length() / 2;
-        printf("Levels of mesh %u, %u copies:", mesh, n);
+    }
+    for (auto &[mesh, result] : building) {
+        SplatLevels built = result.get();
+        auto &asset = assets[mesh];
+        printf("Levels of mesh %u, %u copies:", mesh, copies[mesh]);
         for (auto &l : built.levels) {
             printf(" %u (%.3f)", l.count, l.sigma);
             l.first += uint32_t(all.size());
