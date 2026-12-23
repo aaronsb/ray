@@ -70,6 +70,7 @@ void RayRenderer::initResources() {
         m_materials = std::move(sceneData.materials);
         m_lights = std::move(sceneData.lights);
         m_gaussianFile = sceneData.gaussians;
+        m_wind = sceneData.wind;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         m_render = sceneData.render;
@@ -615,6 +616,7 @@ void RayRenderer::startNextFrame() {
             markCameraMotion();
         }
     }
+    if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const std::array orbit{m_camera.targetX, m_camera.targetY, m_camera.targetZ,
                            m_camera.distance, m_orbitSpeed};
@@ -715,7 +717,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || (m_land && (m_landChanged || m_land->busy())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
         m_window->requestUpdate();
     } else {
         m_lastFrameTime = 0;
@@ -2602,6 +2604,16 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     if (m_worldTree) {
+        if (windy()) {
+            // With the colors of distant forest: how far clouds have moved, and the time.
+            float words[3][4];
+            const auto drift = cloudDrift();
+            for (int k = 0; k < 3; ++k) {
+                std::copy_n(m_worldTree->colors[size_t(k) + 1].data(), 3, words[k]);
+                words[k][3] = k == 0 ? drift.x() : k == 1 ? drift.z() : float(std::fmod(m_windTime, 36000.));
+            }
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
+        }
         // Light the air before the pixels that look through it.
         RayPushConstants air = pc;
         air.updateGI = 30;

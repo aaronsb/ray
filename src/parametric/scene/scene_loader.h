@@ -101,6 +101,7 @@ struct SceneData {
     std::optional<SplatSet> splats;
     std::string gaussians; // file with clouds and distant forest, for landscapes
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
+    std::array<float, 2> wind{}; // moves clouds, units per second along x and z
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -689,6 +690,17 @@ public:
             PhysicsScene::arity(expr[1], 1);
             if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n))");
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+        } else if (cmd == "wind") {
+            PhysicsScene::arity(expr, 2);
+            double speed = 0, azimuth = 0;
+            for (int i : {1, 2}) {
+                PhysicsScene::arity(expr[i], 1);
+                const auto& key = expr[i].head();
+                if (key == "speed") speed = PhysicsScene::number(expr[i][1], 0, 1000, "wind speed");
+                else if (key == "azimuth") azimuth = PhysicsScene::number(expr[i][1], -360, 360, "wind azimuth") * M_PI / 180;
+                else throw std::runtime_error("Unknown wind property " + key);
+            }
+            data_.wind = {float(speed * std::sin(azimuth)), float(speed * std::cos(azimuth))};
         } else if (cmd == "gaussians") {
             if (expr.size() != 2) throw std::runtime_error("gaussians requires a file path");
             data_.gaussians = basePath_ + expr[1].asSymbol();

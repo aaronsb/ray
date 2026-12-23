@@ -593,6 +593,10 @@ private:
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
+    std::array<float, 2> m_wind{};
+    double m_windTime = 0;
+    bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
+    QVector3D cloudDrift() const { return {float(m_wind[0] * m_windTime), 0, float(m_wind[1] * m_windTime)}; }
     void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;

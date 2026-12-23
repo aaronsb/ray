@@ -171,6 +171,7 @@ HEAD = """(physics off)
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 """
 TAIL = """(gaussians "far.bin")
+(wind (speed 9) (azimuth 115))
 (render (caustics off) (focal-length 30))
 (track eye (loop on) (ease spline) {})
 (track look (loop on) (ease spline) {})

@@ -315,6 +315,9 @@ for how it works.
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics. They have the air of the Earth, where
   one unit is a meter and y is 0 at the sea.
+- `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
+  shadows along, in units per second and in degrees as for the sun. Clouds
+  then also roll and change, and the view never comes to rest.
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.

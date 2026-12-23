@@ -12,6 +12,7 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 
 // Cloud between p and the sun, and how dense it is at p.
 float cloudToward(vec3 p, vec3 sun, out float density) {
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     vec3 u = normalize(cross(vec3(0.,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5;
     ivec2 c = ivec2(floor(at));
@@ -29,6 +30,19 @@ float cloudToward(vec3 p, vec3 sun, out float density) {
         density += w.x*w.y*cell.x*exp(-.5*t*t)/(2.5066*cell.z);
     }
     return above;
+}
+
+// How a puff has moved with the wind. It also rolls around its place on the
+// bubble it sits on, small ones faster, and thins out and thickens again as
+// droplets form. breath is how thick it is now.
+vec3 rollPuff(uint material, vec3 at, float size, out float breath) {
+    breath = 1.;
+    float time = standColor[3].w;
+    if (material != cloudMaterial || time == 0.) return vec3(0.);
+    uint own = pcgHash(floatBitsToUint(at.x) ^ pcgHash(floatBitsToUint(at.z)));
+    float around = 6.2831853*float(own >> 10 & 1023u)/1023., turned = 6.2831853*float(own & 1023u)/1023.+time*3.5/max(size,12.);
+    breath = .82+.30*sin(.7*turned+around);
+    return vec3(standColor[1].w,0.,standColor[2].w)+.42*size*exp(-size/160.)*vec3(cos(around)*cos(turned),.8*sin(turned),sin(around)*cos(turned));
 }
 
 // Share of the sun that reaches the land.
