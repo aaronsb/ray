@@ -55,6 +55,7 @@ struct RayRenderer::LiveLand {
         QVector3D own;                    // the same center from the origin
         uint32_t first = UINT32_MAX;      // of its Gaussians in the buffer
         uint64_t used = 0, stamp = 0;
+        uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
         float radius() const { return (hi - lo).length() / 2; }
@@ -104,6 +105,7 @@ struct RayRenderer::LiveLand {
     std::vector<Node*> shown[kinds];
     uint32_t others = 0; // instances of the scene itself, which come first
     bool changed = false; // other tiles than in the last frame
+    bool replanted = false; // among them some that rays meet
 
   private:
     std::vector<uint32_t> models, coverMaterial;
@@ -115,6 +117,9 @@ struct RayRenderer::LiveLand {
     std::vector<Node*> groundOwner, treeOwner, smallOwner, anchorOwner, skyOwner;
     uint64_t now = 0, stamps = 0; // frames so far
     int pending = 0;
+    Focus focus, soon;         // the view, and where it is turning to
+    QVector3D trail;           // the direction of view, following with a delay
+    QElapsedTimer sinceFrame;
     float reach = treeReach; // of whole trees, less when there are too many
 
     std::vector<std::thread> threads;
@@ -129,6 +134,7 @@ struct RayRenderer::LiveLand {
     Node& want(Kind kind, const Tile& tile);
     void rank(Node& n) const;
     bool splits(Node& n) const;
+    float closer(const Node& n) const;
     bool hidden(const Tile& tile, const Vec& from) const; // below the horizon
     void makeSky(Node& n) const;
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;

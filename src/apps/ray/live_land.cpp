@@ -421,7 +421,10 @@ void RayRenderer::LiveLand::rank(Node& n) const {
     const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
     const Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
     const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * t.size();
-    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f), std::memory_order_relaxed);
+    // What shows in the middle comes before what is behind the camera.
+    const auto d = (n.kind == Sky ? sky : frame).toScene(at) - eye;
+    const float look = std::max(focus.at(d, float(.7 * t.size())), soon.at(d, float(.7 * t.size())));
+    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look, std::memory_order_relaxed);
 }
 
 // A tile gives way to four when its cells, or the Gaussians on them, would
@@ -434,7 +437,18 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
     if (n.kind == Ground) return n.away < fine * size;
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
-    return n.away < (t.level == 1 ? reach : t.level == 2 ? sketchReach : 3.25f * size);
+    if (t.level == 1) return n.away < reach;
+    return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n);
+}
+
+// Forest in the middle of the picture shows single trees from further away. A
+// tile that has them keeps them for a while, or a small turn would switch it
+// back and forth.
+float RayRenderer::LiveLand::closer(const Node& n) const {
+    if (focus.edge >= 1) return 1;
+    const auto d = middle(n) - eye;
+    const float share = (std::max(focus.at(d, n.radius()), soon.at(d, n.radius())) - focus.edge) / (1 - focus.edge);
+    return (1 + share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
 }
 
 bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from) const {
@@ -464,6 +478,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
             all &= child[i]->ready;
         }
         if (all) {
+            n.split = now;
             for (auto* c : child)
                 if (c) visit(*c);
             return;
@@ -558,15 +573,24 @@ void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
 }
 
 void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
-    changed = false;
+    changed = replanted = false;
     eye = at;
+    focus = r.focus();
+    // In a steady turn the trail is .15 seconds behind, and tiles need about
+    // twice that to get ready.
+    trail = sinceFrame.isValid() ? trail + std::min(1.f, sinceFrame.nsecsElapsed() * 1e-9f / .15f) * (focus.forward - trail) : focus.forward;
+    sinceFrame.start();
+    soon = focus.leading(trail, 2);
     eyeWorld = frame.toWorld(at);
     eyeSky = sky.toWorld(eye - r.cloudDrift());
     ++now;
     const bool first = now == 1;
-    std::vector<uint64_t> before[kinds];
-    for (int k = 0; k < kinds; ++k)
-        for (auto* n : shown[k]) before[k].push_back(n->stamp);
+    // Rays meet the ground and whole trees, but no Gaussians.
+    std::vector<uint64_t> before[kinds][2], after[2];
+    const auto list = [&](int k, std::vector<uint64_t>* to) {
+        for (auto* n : shown[k]) to[k == Forest && n->tile.level].push_back(n->stamp);
+    };
+    for (int k = 0; k < kinds; ++k) list(k, before[k]);
     while (!freed.empty() && freed.front().frame + 5 < now) {
         const auto f = freed.front();
         freed.pop_front();
@@ -656,11 +680,12 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             n->stamp = ++stamps;
         }
     }
-    changed |= first;
+    changed |= first, replanted |= first;
     for (int k = 0; k < kinds; ++k) {
-        std::vector<uint64_t> after;
-        for (auto* n : shown[k]) after.push_back(n->stamp);
-        changed |= after != before[k];
+        for (auto& a : after) a.clear();
+        list(k, after);
+        replanted |= after[0] != before[k][0];
+        changed |= replanted || after[1] != before[k][1];
     }
     // Forget tiles that nobody asked for in a while.
     if (now % 64 == 0)
@@ -1116,7 +1141,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         // Trees of a tile are in use now, so the tile stays for long enough.
         WorldTree::Sketched sketched;
         for (const auto* n : shown[Forest])
-            if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
+            if (n->tile.level == 1 && n->away < sketchReach + 300 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
         const std::vector<const Node*> ground(shown[Ground].begin(), shown[Ground].end());
         // The map holds as far as all trees are on it. Tiles may still be missing.
         float all = sketchReach;
@@ -1152,7 +1177,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         moveSky(cmd);
     }
     mappedAt = now;
-    changed = true;
+    changed = replanted = true;
     constexpr VkDeviceSize head = 8 * 4 + 8 * 16; // before the cells, see createCanopy
     VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
     r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);

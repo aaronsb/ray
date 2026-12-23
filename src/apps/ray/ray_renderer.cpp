@@ -2483,9 +2483,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         parametric::Vec3 eye;
         m_camera.getPosition(eye.x, eye.y, eye.z);
         m_land->update(cmdBuf, {eye.x, eye.y, eye.z});
-        m_landChanged = m_land->changed;
-        m_landMoved |= m_land->changed;
-        m_treeDirty |= m_land->changed;
+        m_landChanged = m_land->replanted;
+        m_landMoved |= m_land->replanted;
+        m_treeDirty |= m_land->replanted;
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }

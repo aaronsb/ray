@@ -485,7 +485,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000, tileSplats = 20000000;
+    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000, tileSplats = 20000000;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
@@ -496,8 +496,10 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t plants = 0;              // of those instances, single plants
-    float used = 0;                   // the splat width in pixels that fits
+    float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
+    float room = capacity / 2;        // what the splats in view may come to
+    int resting = 0;                  // frames since the camera last moved
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
     int settling = 60;                // frames to go on drawing in a still view
@@ -505,6 +507,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance;
         const Asset *asset;
         float pixels, margin;
+        float focus; // of the detail in the middle, this much
     };
     std::vector<Visible> visible;
     size_t pickBytes = 0;
@@ -582,7 +585,7 @@ struct RayRenderer::LevelPass {
 
     // Returns true when an instance changed between triangles and splats.
     bool pick(QVector3D eye, QVector3D right, QVector3D down, QVector3D forward, float focal, float width, float height,
-              std::vector<char> &asSplats, std::vector<char> &left) {
+              const Focus &focus, std::vector<char> &asSplats, std::vector<char> &left) {
         bool changed = false;
         // Rays need the trees drawn as triangles and those near enough to cast
         // a shadow by rays into the view. Maps hold the shadows of the rest.
@@ -631,7 +634,7 @@ struct RayRenderer::LevelPass {
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
-            if (far && inView(d, radius)) ++plants, visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
+            if (far && inView(d, radius)) ++plants, visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius, focus.at(d, radius)});
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
@@ -639,7 +642,7 @@ struct RayRenderer::LevelPass {
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             if (inView(d, a.radius))
-                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f, focus.at(d, a.radius)});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
@@ -684,15 +687,27 @@ struct RayRenderer::LevelPass {
                     const auto &a = far[n->plants[i].model];
                     const float scale = n->plants[i].scale, radius = a.radius * scale;
                     const auto d = n->middles[i] + drift - eye;
-                    if (inView(d, radius)) visible.push_back({r.m_land->skyBase(*n) + uint32_t(i), &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius});
+                    if (inView(d, radius)) visible.push_back({r.m_land->skyBase(*n) + uint32_t(i), &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius)});
                 }
             }
-        // Coarsen every tree alike when the splats do not fit.
-        const auto pickFor = [](const Visible &v, float width) {
+        // Coarsen all trees when the splats do not fit, those toward the edges
+        // of the picture first. With room for everything all are alike.
+        const float finest = r.m_levelPixels, least = finest * focus.edge;
+        const auto pickFor = [finest](const Visible &v, float middle) {
+            const float width = std::max(finest, middle / v.focus);
             size_t level = 0;
             while (level + 1 < v.asset->levels.size() && v.asset->levels[level + 1].sigma * v.pixels <= width) ++level;
             return level;
         };
+        // A moving view has to be quick. One that rests can take its time, so it
+        // gets finer bit by bit, up to twice the splats.
+        const bool moved = eye != lastEye || forward != lastForward;
+        lastEye = eye, lastForward = forward;
+        resting = moved ? 0 : resting + 1;
+        if (moved) settling = 50; // the opening of the eye takes a moment too
+        if (r.m_land && r.m_land->changed) settling = std::max(settling, 24); // new tiles blend in over 16 frames
+        if (!resting) room = std::max(.5f * capacity, .95f * room);
+        else if (resting > 15 && room < capacity) room = std::min(float(capacity), 1.02f * room), settling = std::max(settling, 8);
         // The GPU leaves out what is hidden and tells how much an earlier frame
         // drew. With that share, the CPU can tell what a width will bring, so
         // a sudden view never asks for more than fits.
@@ -704,22 +719,19 @@ struct RayRenderer::LevelPass {
         };
         const uint32_t ago = r.m_window->concurrentFrameCount();
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
-            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * capacity) / before), .02f, 1.f);
+            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.f);
             share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
-        // The eye also needs a moment after the view changes.
-        if (eye != lastEye || forward != lastForward) settling = 50;
-        lastEye = eye, lastForward = forward;
-        used = std::max(used, r.m_levelPixels);
+        used = std::max(used, least);
         float expected = share * wanted(used);
-        if (expected > .9f * capacity || (expected < .72f * capacity && used > r.m_levelPixels)) {
-            float low = r.m_levelPixels, high = 40;
+        if (expected > .9f * room || (expected < .72f * room && used > least)) {
+            float low = least, high = 40;
             for (int k = 0; k < 10; ++k) {
                 const float middle = std::sqrt(low * high);
-                (share * wanted(middle) > .8f * capacity ? low : high) = middle;
+                (share * wanted(middle) > .8f * room ? low : high) = middle;
             }
             // Finer again only bit by bit, which hides the change.
-            const float next = share * wanted(r.m_levelPixels) <= .8f * capacity ? r.m_levelPixels : high;
+            const float next = share * wanted(least) <= .8f * room ? least : high;
             if (std::abs(next / used - 1) > .01f) settling = std::max(settling, 8);
             used = std::max(next, .9f * used);
         }
@@ -1805,27 +1817,32 @@ bool RayRenderer::showLevels(bool on) {
     return true;
 }
 
+Focus RayRenderer::focus() const {
+    const auto size = m_window->swapChainImageSize();
+    return {m_camera.right(), -m_camera.up(), m_camera.forward(), .5f * m_camera.filmScale * std::hypot(1.f, float(size.width()) / std::max(1, size.height())), m_focusEdge};
+}
+
 // Before the instance tree is built, which hides far trees from camera rays.
 void RayRenderer::pickLevels() {
     const auto size = m_window->swapChainImageSize();
     float x, y, z;
     m_camera.getPosition(x, y, z);
     if (m_levelPass->pick({x, y, z}, m_camera.right(), -m_camera.up(), m_camera.forward(), size.height() / m_camera.filmScale,
-                          size.width(), size.height(), m_worldTree->asSplats, m_worldTree->left))
+                          size.width(), size.height(), focus(), m_worldTree->asSplats, m_worldTree->left))
         m_treeDirty = true;
 }
 
 bool RayRenderer::levelsSettling() const { return m_levelPass && m_levelPass->settling; }
 
 QString RayRenderer::levelStatus() const {
-    return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_worldTree->traced) : QString();
+    return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(std::max(m_levelPass->used, m_levelPixels), 0, 'f', 2).arg(m_worldTree->traced) : QString();
 }
 
 void RayRenderer::levelStats(stats::Figures &to) const {
     if (!m_levelPass) return;
     const auto &p = *m_levelPass;
     to.splats = p.count ? p.splatCount : 0;
-    to.splatPixels = p.used;
+    to.splatPixels = std::max(p.used, m_levelPixels);
     to.splatPlants = p.plants;
     if (m_land) to.treePlants = m_worldTree->near.size();
 }

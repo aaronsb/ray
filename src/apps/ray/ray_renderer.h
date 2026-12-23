@@ -1,5 +1,6 @@
 #pragma once
 
+#include "focus.h"
 #include "physics.h"
 #include "pointer_hold.h"
 #include "walker.h"
@@ -192,8 +193,8 @@ public:
     bool setSplatSize(float size);
     // Triangles up close, Gaussian levels further away
     bool showLevels(bool on);
-    void setLevelPixels(float near, float pixels, float margin, float sharp) {
-        m_levelNear = near, m_levelPixels = pixels, m_levelMargin = margin, m_levelSharp = sharp;
+    void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
+        m_levelNear = near, m_levelPixels = pixels, m_levelMargin = margin, m_levelSharp = sharp, m_focusEdge = edge;
         markCameraMotion(); }
     // Light memory, see light_memory.cpp
     bool canRememberLight() const;
@@ -628,6 +629,8 @@ private:
     std::shared_ptr<LevelPass> m_levelPass;
     std::string m_gaussianFile;
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
+    float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
+    Focus focus() const;
     void pickLevels();
     bool levelsSettling() const;
     QString levelStatus() const;
