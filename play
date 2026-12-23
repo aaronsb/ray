@@ -37,7 +37,7 @@ flock -n 9 || { echo "Another ./play is at work, waiting for it." >&2; flock 9; 
 
 if [ ! -e "$home/clone/.git" ]; then
     echo "Making a clone in $home, once." >&2
-    git clone --quiet --no-checkout --reference-if-able "$mine" --dissociate "$url" "$home/clone" 9>&-
+    git clone --quiet --no-checkout --reference-if-able "$(git -C "$mine" rev-parse --path-format=absolute --git-common-dir)" --dissociate "$url" "$home/clone" 9>&-
 fi
 cd "$home/clone"
 git fetch --quiet --prune origin 9>&- || echo "No connection, so this uses what was fetched last." >&2
