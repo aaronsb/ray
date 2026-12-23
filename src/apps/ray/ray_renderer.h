@@ -460,6 +460,8 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatKey(int key);
     QImage m_radianceProbe;
+    VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
+    VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
     float m_prevCam[6] = {0, 0, 0, 0, 0, 0};  // Position and target of the previous frame
@@ -632,7 +634,11 @@ private:
     void uploadLights(VkCommandBuffer cmd);
     static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
     std::array<float, 2> m_wind{};
-    double m_windTime = qEnvironmentVariable("RAY_SKY_START").toDouble(), m_windFrom = 0; // clouds stand where they were at m_windFrom
+    static double skyStart() {
+        const double at = qEnvironmentVariable("RAY_SKY_START").toDouble();
+        return std::isfinite(at) ? std::clamp(at, 0., 1e6) : 0;
+    }
+    double m_windTime = skyStart(), m_windFrom = 0; // clouds stand where they were at m_windFrom
     bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
     QVector3D cloudDrift() const { return {float(m_wind[0] * (m_windTime - m_windFrom)), 0, float(m_wind[1] * (m_windTime - m_windFrom))}; }
     void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);

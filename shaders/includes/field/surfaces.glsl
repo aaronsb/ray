@@ -31,20 +31,16 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 
 // Patches of this size cannot fill a landscape, so land and plants take plain
 // sky light. Shapes keep patches as in a room, because they can have a roof,
-// up to where a patch is a few pixels wide.
-const float patchesReach = 60.;
+// up to where a patch is 5 pixels wide: 60 m through a lens of 30 mm.
+#define patchesReach (.2*patchSize*float(pc.height)/cam.prevCamPos.w)
 float fieldSure = 0.; // how well the last answer was known, 0 to 1
-
-#ifndef ROOM_FIELD
-// Ground and plants, not the meshes that the scene brings itself.
-bool ofLand(uint surface) {
-    return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes);
-}
-#endif
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #ifndef ROOM_FIELD
-    if (manyInstances && (bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) return landscapeLight(p,n);
+    if (manyInstances && (!hasLand || bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) {
+        fieldSure = 1.;
+        return landscapeLight(p,n);
+    }
 #endif
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
@@ -243,13 +239,16 @@ bool splatted(uint surface) {
 }
 
 #if FEATURE_CAUSTIC_MAP
-// The photons only meet shapes and the scene's own meshes. In a landscape the
-// air, clouds, hills and trees take their share of the sun here.
-vec3 causticLight(vec3 p, vec3 n) {
+// On a land the photons only meet shapes and the scene's own meshes. The air,
+// clouds, hills and trees take their share of the sun here.
+vec3 causticLight(vec3 p, vec3 n, uint surface) {
+#ifndef ROOM_FIELD
+    if (hasLand && ofLand(surface)) return vec3(0.);
+#endif
     vec3 found = sampleCausticMap(p,n);
 #ifndef ROOM_FIELD
     vec3 sun, color;
-    if (manyInstances && any(greaterThan(found,vec3(0.))) && getSunLight(sun,color)) {
+    if (hasLand && any(greaterThan(found,vec3(0.))) && getSunLight(sun,color)) {
         float leaves = treeShade(p,sun);
         found *= cloudShade(p)*hillShade(p)*airGain(p,sun)*(leaves < 0. ? 1. : leaves);
     }
@@ -266,7 +265,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
-    result += causticLight(p,n)*albedo;
+    result += causticLight(p,n,surface)*albedo;
 #endif
     return result;
 }
@@ -307,7 +306,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
     if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
 #ifndef ROOM_FIELD
-        if (manyInstances && (m.type == MAT_METAL || m.type == MAT_GLASS)) passOn(m,origin+meshT*d,meshN,d,p);
+        if (hasLand && (m.type == MAT_METAL || m.type == MAT_GLASS)) passOn(m,origin+meshT*d,meshN,d,p);
 #endif
         if (m.type != MAT_DIFFUSE) return false;
         bounceSurfaceId = 0x80000000u | instance;
@@ -323,7 +322,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
         if (!hit) {
             if (thisPass == 1u) light = vec3(pc.skyAmbient);
 #ifndef ROOM_FIELD
-            if (manyInstances && thisPass == 1u) light = openSky(origin,d);
+            if (hasLand && thisPass == 1u) light = openSky(origin,d);
 #endif
             return false;
         }
@@ -332,8 +331,8 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
 #ifndef ROOM_FIELD
         // A place on the edge of a floor can lie a hair inside the wall. What
         // leaves the wall on its far side has not seen the light there.
-        if (manyInstances && m.type != MAT_GLASS && dot(d,n) > 0.) return false;
-        if (manyInstances && (m.type == MAT_METAL || m.type == MAT_GLASS)) {
+        if (hasLand && m.type != MAT_GLASS && dot(d,n) > 0.) return false;
+        if (hasLand && (m.type == MAT_METAL || m.type == MAT_GLASS)) {
             passOn(m,origin+t*d,n,d,p);
         }
 #endif
@@ -421,7 +420,7 @@ void updateSurface() {
 #ifndef ROOM_FIELD
     // In a landscape a ray goes on by way of mirrors, and from wall to wall
     // until one already knows its light. The land knows the light it gets.
-    const bool walks = manyInstances && thisPass == 1u;
+    const bool walks = hasLand && thisPass == 1u;
 #else
     const bool walks = false;
 #endif

@@ -81,6 +81,11 @@ vec3 openSky(vec3 p, vec3 d) {
     return pc.skyAmbient*day*sky+night;
 }
 
+// Ground and plants, not the shapes and meshes that the scene brings itself.
+bool ofLand(uint surface) {
+    return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes);
+}
+
 const int shadeSide = 4096;
 
 // Share of the sun between the plants, -1 outside the map.
@@ -207,14 +212,16 @@ float askSun(uint splat, vec3 p, vec3 sun) {
 // own, it leans on a cell four times as wide, which fills much sooner.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it stands in
-    // until there are enough of them.
-    float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
+    // until there are enough of them. It knows no roofs, so shapes only go by
+    // their rays.
+    bool shape = hasLand && !ofLand(surface);
+    float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
     // The map knows no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
     if (!land && far == 1.) return mapped;
-    bool bare = far == 1. || (land && mapped < 0. && away > 1000.);
+    bool bare = far == 1. || (land && !shape && mapped < 0. && away > 1000.);
     if (bare) {
         bool sure;
         float hills = hillShade(p,sure);

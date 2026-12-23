@@ -29,7 +29,7 @@ layout(push_constant) uniform PushConstants {
     uint passIndex;        // Accumulation pass; seeds the per-pass grid jitter
     // Light grid: centred on the refractive geometry's bounding sphere
     float gridCenterX, gridCenterY, gridCenterZ;
-    uint numMeshes;  // Local mesh asset count
+    uint numMeshes;  // Mesh instances of the scene itself, before those of a land
     uint mode;             // 0 trace, 1 splat, 2 queue reverse checks, 3/4 mesh sheet
     float gridExtent;      // Half-size of the grid in world units
     uint verifySheets;
