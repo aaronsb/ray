@@ -583,10 +583,7 @@ private:
     void buildAccelerationStructures();
 
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
-    static constexpr VkMemoryPropertyFlags hostMemory =
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    static constexpr VkMemoryPropertyFlags directMemory = hostMemory | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    bool directVideoMemory() const;
+    bool createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory);
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                       VkMemoryPropertyFlags properties, VkBuffer& buffer,
                       VkDeviceMemory& memory);
