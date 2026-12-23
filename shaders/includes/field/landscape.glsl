@@ -10,8 +10,9 @@ const int canopyCells = 512;
 // Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
 // place along the light and its spread, then how much leaf the light crosses.
 layout(std430, binding=32) readonly buffer Shade {
-    vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from the middle of the canopy it holds
+    vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from shadeMiddle it holds
     vec4 shadeSun;   // the sun of the maps, and where places along its light count from
+    vec4 shadeMiddle; // x and z of the camera they were made for
     uvec2 shade[];
 };
 #include "clouds.glsl"
@@ -65,7 +66,7 @@ const int shadeSide = 4096;
 
 // Share of the sun between the plants, -1 outside the map.
 float treeShade(vec3 p, vec3 sun) {
-    if (shadePlace.w > 1. && distance(p.xz,canopyPlace.xy+.5*float(canopyCells)*canopyPlace.z) > shadePlace.w) return -1.;
+    if (shadePlace.w > 1. && distance(p.xz,shadeMiddle.xy) > shadePlace.w) return -1.;
     // A sun that moves leaves the map behind, a little until it is made anew.
     if (dot(sun,shadeSun.xyz) < .9994) return -1.;
     sun = shadeSun.xyz;
@@ -103,22 +104,34 @@ bool sunBlocked(vec3 p, vec3 sun) {
     return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh) || hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat);
 }
 
-// Where the answer for a key is stored. Of two slots, take the one that has
-// it, or else the one with fewer rays in it.
+// Where the answer for a key is stored, in one of four places. A new key takes
+// the one that nobody asked for in a while, or else the one with the fewest
+// rays. A word holds 20 bits of the key, the time of its last use in steps of
+// 32 frames, how many rays there were and how many met nothing.
+uint sunTime() { return pc.fieldFrame >> 5 & 15u; }
 uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
-    tag = pcgHash(key ^ 0x9e3779b9u) >> 8;
-    uint slot = key & (sunSlots-1u), a = sunSeen[slot], b = sunSeen[slot^1u];
-    if (a >> 8 != tag && (b >> 8 == tag || (b >> 4 & 15u) < (a >> 4 & 15u))) {
-        slot ^= 1u;
-        a = b;
+    tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
+    uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
+    rays = uvec2(0u);
+    for (uint slot=first; slot<first+4u; ++slot) {
+        uint word = sunSeen[slot], age = now-(word >> 8) & 15u;
+        if (word >> 12 == tag && (word & 0xf0u) != 0u) {
+            if (age != 0u) sunSeen[slot] = (word & ~0xf00u) | now << 8;
+            rays = uvec2(word >> 4 & 15u,word & 15u);
+            return slot;
+        }
+        uint idle = (age > 1u ? 32u : 16u)-(word >> 4 & 15u);
+        if (idle > most) {
+            most = idle;
+            best = slot;
+        }
     }
-    rays = a >> 8 == tag ? uvec2(a >> 4 & 15u,a & 15u) : uvec2(0u);
-    return slot;
+    return best;
 }
 void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
-    if (rays.x == 15u) rays = uvec2(8u,(rays.y+1u)/2u);
-    sunSeen[slot] = tag << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
+    if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+7u)/15u); // the old ones count for less
+    sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
 }
 
 // The share of the sun for a splat: from its rays so far, or a guess. It is
@@ -179,7 +192,8 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
     uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
-    if (rays.x < 4u || (chance & (rays.x < 12u ? 1u : 31u)) == 0u) {
+    // Where the wide cell knows enough, the rest can come a little later.
+    if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
         if (bare) meshMask = 8u;
@@ -211,7 +225,7 @@ void sendSun(uint i) {
     getSunLight(sun,color);
     rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
     uint word = sunSeen[a.slot];
-    storeSun(a.slot,a.tag,word >> 8 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),sunBlocked(p,sun));
+    storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),sunBlocked(p,sun));
 }
 
 float groundNoise(vec2 p) {
@@ -314,7 +328,7 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
     mat3 turn = mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz); // takes a direction of the scene to the world
     vec3 local = vec3(dot(inst.w2l0,vec4(p,1.)),dot(inst.w2l1,vec4(p,1.)),dot(inst.w2l2,vec4(p,1.)));
     vec3 at = local+mod(round(vec3(standColor[5].w,standColor[6].w,standColor[7].w)+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)),4096.);
-    float grain = worldNoise(at,min(1024.,exp2(round(log2(.3*cell)))),0u).w-.5;
+    float grain = worldNoise(at,ldexp(1.,min(10,int(round(log2(.3*cell))))),0u).w-.5;
     for (int k=0; k<3; ++k) {
         vec3 c = unpackUnorm4x8(floatBitsToUint(corner[k].z)).rgb;
         c *= c;

@@ -172,7 +172,7 @@ struct RayRenderer::LiveLand {
     static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     uint64_t mappedAt = 0;
     bool mappedEarly = false; // tiles were still missing
-    QVector3D mappedSun;
+    QVector3D mappedSun, cloudSun;
     VkBuffer spare{};
     VkDeviceMemory spareMemory{};
     char* spareMap = nullptr;

@@ -513,6 +513,7 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
     }
     turnSun(from, to);
     mappedSun = to.fromScene(from, mappedSun);
+    cloudSun = to.fromScene(from, cloudSun);
     r.uploadLights(cmd);
     // Things of the scene itself stay in the world.
     const auto at = to.toScene(start.at);
@@ -1099,11 +1100,12 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const Vec blown = eyeSky;
         const double gone = std::sqrt(dot({blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}, {blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}));
         nextClouds = weather && (next.at != frame.at || gone > .15 * cloudReach || want > 1.4f * cloudReach || want < .6f * cloudReach || mappedEarly ||
-                                 r.cloudDrift().length() > 1500 || QVector3D::dotProduct(sun, next.fromScene(frame, mappedSun)) < .99998f);
+                                 r.cloudDrift().length() > 1500 || QVector3D::dotProduct(sun, next.fromScene(frame, cloudSun)) < .99998f);
         if (nextClouds) {
             nextSkyTime = r.m_windTime;
             nextSky = next.blown(windAxis, windTurn * nextSkyTime);
             cloudsMapped = eyeSky, cloudReach = want;
+            cloudSun = frame.fromScene(next, sun);
         }
         mapped = eyeWorld;
         mappedSun = frame.fromScene(next, sun);
@@ -1127,7 +1129,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             const auto hills = timer.elapsed();
             if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart);
             const auto sky = timer.elapsed() - hills;
-            tree.fillShade(all, sketched, sun, valid, spareMap);
+            tree.fillShade(all, sketched, sun, valid, around, spareMap);
             const auto trees = timer.elapsed() - sky - hills;
             std::vector<std::array<float, 4>> canopy;
             const auto place = tree.fillCanopy(all, sketched, canopy);

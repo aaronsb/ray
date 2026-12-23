@@ -29,7 +29,7 @@ Still pictures and exports may trace everything, as they do now for lamps.
 | --- | --- | --- | --- |
 | Which lamps reach a surface | Per surface cell | None, new cells are traced before drawing | On main |
 | Bounce light of moving lamps | Per lamp place | Blend of older places | On main, off by default |
-| Does a place see the sun, up to 250 m away | Per splat, or per cell as wide as a pixel | The map of plant shadows below | On explore/clouds |
+| Does a place see the sun, up to 250 m away | Per splat, or per cell as wide as a pixel, with four places for each key, of which the one out of use goes first | The map of plant shadows below | On explore/clouds |
 | The same, further away | The map of plant shadows | | On explore/clouds |
 | Sunlit air between clouds | None, lit once per block of 8 x 8 pixels | | On explore/clouds |
 | What a widened ray meets, such as in a mirror | | Merged splats or a coarser world | Planned |
