@@ -66,6 +66,8 @@ int main() {
     const double r = std::sqrt(dot(Planet::start, Planet::start));
     printf("The start lies at %.1f degrees, %.0f m high\n", std::asin(Planet::start[1] / r) * 180 / M_PI, floor);
     check(std::abs(r - Planet::radius - floor) < 5, "the start lies on the ground");
+    const auto home = planet.ground(Planet::under(Planet::start, 0));
+    check(std::count_if(home.cover.begin(), home.cover.end(), [](auto c) { return c <= Land::Forest3; }) > n * n / 2, "the start lies in a forest");
 
     // Tiles along all sides of all faces, in all their corners, and inside.
     std::vector<Tile> some;
@@ -186,10 +188,54 @@ int main() {
     printf("Forest %.1f%%, meadow %.1f%%, field %.1f%%, rock %.1f%%, snow %.1f%%\n", 100 * mean[2], 100 * mean[3], 100 * mean[4], 100 * mean[5], 100 * mean[6]);
     for (int i = 0; i < 3; ++i)
         printf("  on tiles of level %d: %.1f, %.1f, %.1f, %.1f, %.1f\n", 4 + 4 * i, 100 * coarse[i][0], 100 * coarse[i][1], 100 * coarse[i][2], 100 * coarse[i][3], 100 * coarse[i][4]);
-    check(low > 0 && low < 100 && high > 2500 && high < 4500, "heights are those of a planet without seas");
-    check(mean[2] > .5 && mean[3] > .05 && mean[4] > .05 && mean[5] > .01 && mean[6] > .01, "there is some of everything");
+    check(low > 4 && low < 100 && high > 2500 && high < 4500, "heights are those of a planet without seas");
+    check(mean[2] > .6 && mean[2] < .7 && mean[3] + mean[4] > .2 && mean[3] + mean[4] < .3 && mean[4] > .05, "most land is forest, and much is open");
+    check(mean[5] > .025 && mean[5] < .07 && mean[6] > .025 && mean[6] < .06, "some land is too steep or too high for plants");
     for (const auto& c : coarse)
-        for (int j = 0; j < 5; ++j) check(std::abs(c[j] - mean[j + 2]) < .04, "wide cells have the covers of small ones");
+        for (int j = 0; j < 5; ++j) check(std::abs(c[j] - mean[j + 2]) < .02, "wide cells have the covers of small ones");
+
+    // Mountains have no folds: where the slope turns, it takes some cells.
+    // Two sides as steep as 45 degrees that met in a line would be a jump of 2.
+    // Such wide cells tell where mountains are, but not where their crests are.
+    std::vector<Vec> mountains;
+    for (int k = 0; k < 4000; ++k)
+        if (const Vec p = spread(k, 4000); planet.height({p[0] * Planet::radius, p[1] * Planet::radius, p[2] * Planet::radius}, 32768) > 1200) mountains.push_back(p);
+    printf("Jumps of the slope between cells on %zu mountains, and shifts to the next level:\n", mountains.size());
+    for (int level = 0; level < 8; ++level) {
+        std::vector<float> jumps;
+        double shift[3]{}; // mean, mean square, and the most on a tile, in cells of this level
+        parallel(mountains.size(), [&](size_t k) {
+            const Tile t = Planet::under(mountains[k], level + 1);
+            const auto wide = planet.ground(t), fine = planet.ground(t.child(int(k % 4)));
+            std::vector<float> own;
+            double sum = 0, square = 0;
+            const double c = fine.tile.cell();
+            const auto& h = fine.height;
+            for (int j = 1; j < n; ++j)
+                for (int i = 1; i < n; ++i) {
+                    const size_t at = size_t(j) * (n + 1) + i;
+                    own.push_back(float(std::max(std::abs(h[at - 1] + h[at + 1] - 2. * h[at]), std::abs(h[at - n - 1] + h[at + n + 1] - 2. * h[at])) / c));
+                }
+            for (int j = 0; j <= n; j += 2)
+                for (int i = 0; i <= n; i += 2) {
+                    const int x = i / 2 + (k & 1 ? n / 2 : 0), z = j / 2 + (k & 2 ? n / 2 : 0);
+                    const double d = (h[size_t(j) * (n + 1) + i] - wide.height[size_t(z) * (n + 1) + x]) / c;
+                    sum += d / (33 * 33), square += d * d / (33 * 33);
+                }
+            std::lock_guard hold(lock);
+            jumps.insert(jumps.end(), own.begin(), own.end());
+            shift[0] += sum / double(mountains.size()), shift[1] += square / double(mountains.size()), shift[2] = std::max(shift[2], std::abs(sum));
+        });
+        const auto above = [&](double share) {
+            const auto at = jumps.begin() + ptrdiff_t(double(jumps.size()) * (1 - share));
+            std::nth_element(jumps.begin(), at, jumps.end());
+            return double(*at);
+        };
+        const double some = above(.01), few = above(.001);
+        printf("  level %d: 1%% above %.2f, .1%% above %.2f; %+.3f cells on average, %.2f as a root mean square, %.2f on the worst tile\n", level, some, few, shift[0], std::sqrt(shift[1]), shift[2]);
+        check(some < 1 && few < 1.7, "crests are round");
+        check(std::abs(shift[0]) < .1 && std::sqrt(shift[1]) < .5, "levels show the same mountains");
+    }
 
     // Heights of single places are those of the tiles.
     for (size_t k = 0; k < some.size(); k += 7) {
