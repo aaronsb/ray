@@ -4,6 +4,7 @@
 # keeps a clone below ~/.cache/ray-play, with a folder and a build for every
 # branch. It never deletes any of them.
 set -euo pipefail
+{ # read to the end before it starts, since a pull may change this file meanwhile
 
 usage() {
     cat <<'END'
@@ -138,3 +139,4 @@ echo "Opening $(basename "$file" .scene). A new version takes up to 40 seconds t
 cd "$OLDPWD" # pictures land where you are
 exec 9>&-
 exec "$tree/build/ray" --view --scene "$tree/$file" --stats live "${extra[@]}"
+}

@@ -112,7 +112,11 @@ def main():
             waiting = subprocess.Popen([work / "play", "boxes"], cwd=elsewhere, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             time.sleep(1)
             assert waiting.poll() is None, "went on without the lock"
+            whole = (work / "play").read_bytes()
+            with open(work / "play", "r+b") as script:  # as a pull that comes in between
+                script.write(b"exit 9 #" * (len(whole) // 8))
         text = waiting.communicate(timeout=60)[0]
+        (work / "play").write_bytes(whole)
         assert waiting.returncode == 0 and "waiting for it" in text, text
         assert before == (git(work, "rev-parse", "HEAD"), git(work, "status", "--porcelain", "--branch"), git(work, "worktree", "list"))
 
