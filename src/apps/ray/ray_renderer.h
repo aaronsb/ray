@@ -5,6 +5,7 @@
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
+#include "spot.h"
 #include "walker.h"
 #include <QJsonArray>
 #include <QSet>
@@ -259,6 +260,7 @@ public:
     void turn(float degrees); // to the left, on the spot
     // The address of the camera on a planet, and a jump to another one.
     std::optional<Place> place() const;
+    std::optional<Spot> spot() const;
     bool goTo(const Place& to, std::string* why = nullptr);
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
@@ -530,6 +532,7 @@ private:
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
+    std::optional<Spot> m_reportedSpot;
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later
@@ -768,6 +771,7 @@ signals:
     void exposureChanged(float stops, bool adapts);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
+    void spotChanged(const Spot& spot); // on a planet
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void walkChanged(bool on);
     void closeRequested();

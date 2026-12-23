@@ -4,15 +4,19 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPushButton>
 #include <QSlider>
 #include <QStatusBar>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <cstdio>
@@ -121,6 +125,35 @@ int main(int argc, char** argv) {
     line->setText("fly");
     press(Qt::Key_Return);
     CHECK(session.statusBar()->currentMessage().contains("only while walking on a land"));
+
+    // Only a scene on a planet shows where the camera is and copies its address.
+    willing = true;
+    CHECK(!session.findChild<QLabel*>("spot") && !session.findChild<QDoubleSpinBox*>("exposure"));
+    session.updateSpot({1, 2, 3, 4}); // which nobody shows here
+    QApplication::clipboard()->setText("before");
+    CHECK(session.run("copy-address") == "copy-address works only on a planet." && QApplication::clipboard()->text() == "before");
+    QTemporaryDir folder;
+    const auto put = [&](const char* name, const char* text) {
+        QFile file(folder.filePath(name));
+        return file.open(QIODevice::WriteOnly) && file.write(text) > 0;
+    };
+    CHECK(put("covers.mtl", "newmtl soil\nKd .1 .1 .1\n") && put("covers.obj", "mtllib covers.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl soil\nf 1 2 3\n"));
+    CHECK(put("ball.scene", "(obj-mesh covers \"covers.obj\") (planet (seed 1)) (sun (haze 0.000025)) (render (caustics off))"));
+    CHECK(session.open(folder.filePath("ball.scene")));
+    auto* spot = session.findChild<QLabel*>("spot");
+    CHECK(spot);
+    session.updateSpot({43.6907387, -10.0435876, 500.06, 336.21});
+    for (const char* part : {"Latitude 43.69074", "Longitude -10.04359", "Height 500.1 m", "336.2 m above ground"}) CHECK(spot->text().contains(part));
+    const QString valley = "1@43.6907387,-10.0435876,500.06,7.59,-5.67";
+    session.address = [&] { return valley; };
+    QPushButton* copy = nullptr;
+    for (auto* button : session.findChildren<QPushButton*>())
+        if (button->text() == commands::title("copy-address")) copy = button;
+    CHECK(copy && copy->text().contains("F3"));
+    copy->click();
+    CHECK(QApplication::clipboard()->text() == valley && session.statusBar()->currentMessage().contains(valley));
+    // What was copied is what goto takes.
+    CHECK(session.run("goto " + QApplication::clipboard()->text()).isEmpty() && (last == QJsonArray{"goto", valley}));
 
     // Scripts send the same commands as JSON lines on standard input. The
     // fields of the lens follow, and do not send it once more.

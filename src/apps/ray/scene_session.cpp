@@ -1,5 +1,6 @@
 #include "scene_session.h"
 #include <QCheckBox>
+#include <QClipboard>
 #include "scene_files.h"
 #include "scene_editor.h"
 #include <QApplication>
@@ -139,6 +140,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     info.splats = scene->splats;
     info.viewpoints = scene->viewpoints;
     info.render = scene->render;
+    info.planet = scene->planet;
     auto next = createWindow(std::move(scene));
     if (!next) {
         path = oldPath;
@@ -250,6 +252,15 @@ bool SceneSession::command(const QJsonArray& args) {
     }
     if (op == "reload")
         return open(path) || refuse(tr("The scene could not be loaded and stays as it was."));
+    if (op == "copy-address") {
+        const auto text = address ? address() : QString();
+        if (text.isEmpty()) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));
+        QApplication::clipboard()->setText(text);
+        printf("Copied %s\n", qPrintable(text));
+        fflush(stdout);
+        if (!direct) statusBar()->showMessage(tr("Copied %1").arg(text), 8000);
+        return true;
+    }
     reason.clear();
     if (!dispatch || !dispatch(args)) return refuse(!reason.isEmpty() ? reason : commands::noEffect(args, here ? here() : commands::Here{}));
     if (op == "antialias")
@@ -542,7 +553,8 @@ void SceneSession::showInspector(const Scene& scene) {
     scroll->setWidget(content);
     scroll->setWidgetResizable(true);
     auto* layout = new QVBoxLayout(content);
-    contactInfo = nullptr;
+    contactInfo = nullptr, spotInfo = nullptr;
+    if (scene.planet) addPlace(layout);
     if (scene.splats || !scene.viewpoints.empty()) addCaptureControls(layout, scene);
     targets = nullptr;
     pauseBody = nullptr;
@@ -751,6 +763,28 @@ void SceneSession::updateShadowCache(bool on) {
 
 void SceneSession::updateLightMemory(bool on) {
     if (auto* box = panel ? panel->findChild<QCheckBox*>("light-memory") : nullptr) box->setChecked(on);
+}
+
+// Where the camera is on a planet.
+void SceneSession::addPlace(QVBoxLayout* layout) {
+    auto* group = new QGroupBox(tr("Place on the planet"));
+    layout->addWidget(group);
+    auto* form = new QVBoxLayout(group);
+    spotInfo = new QLabel;
+    spotInfo->setObjectName("spot");
+    spotInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    form->addWidget(spotInfo);
+    auto* copy = new QPushButton(commands::title("copy-address"));
+    copy->setToolTip(commands::tooltip("copy-address"));
+    connect(copy, &QPushButton::clicked, group, [this] { command({"copy-address"}); });
+    form->addWidget(copy);
+}
+
+void SceneSession::updateSpot(const Spot& spot) {
+    if (!spotInfo) return;
+    const auto degrees = [](double v) { return QString::number(v, 'f', 5) + QString::fromUtf8("°"); };
+    spotInfo->setText(tr("Latitude %1    Longitude %2\nHeight %3    %4")
+                          .arg(degrees(spot.latitude), degrees(spot.longitude), QString::fromStdString(Spot::length(spot.height)), QString::fromStdString(spot.overGround())));
 }
 
 // How bright a landscape looks: by eyes that adapt, by hand, or both.

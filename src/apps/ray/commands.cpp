@@ -81,6 +81,8 @@ const std::vector<Command>& table() {
          {address()}, "goto 1@43.6907387,-10.0435876,500.06,7.59,-5.67", {}, &planet,
          "An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. "
          "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1."},
+        {"copy-address", "view", "Copy the address", "Put the address of the camera on the clipboard, for goto, and write it into the terminal.",
+         {}, "copy-address", {{"F3", "copy address"}}, &planet},
         {"exposure", "view", "Exposure", "Correct the brightness in stops, and say whether the eye adapts to the light.",
          {control(number("STOPS", -10, 10), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
           control(optional(toggle("ADAPTS")), "Eyes adapt to the light",

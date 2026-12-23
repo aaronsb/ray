@@ -566,20 +566,25 @@ bool RayRenderer::LiveLand::movable() const {
     return planet && !others && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled;
 }
 
-std::optional<Place> RayRenderer::LiveLand::place() const {
-    if (!planet) return {};
+RayRenderer::LiveLand::Vec RayRenderer::LiveLand::camera() const {
     parametric::Vec3 at;
     r.m_camera.getPosition(at.x, at.y, at.z);
+    return frame.toWorld({at.x, at.y, at.z});
+}
+
+std::optional<Place> RayRenderer::LiveLand::place() const {
+    if (!planet) return {};
     Vec ahead{};
     const auto look = r.m_camera.forward();
     for (int k = 0; k < 3; ++k)
         for (int j = 0; j < 3; ++j) ahead[k] += frame.axis[j][k] * look[j];
-    return Place::of(body, frame.toWorld({at.x, at.y, at.z}), ahead);
+    return Place::of(body, camera(), ahead);
 }
 
-double RayRenderer::LiveLand::aboveGround() const {
-    const double away = std::sqrt(dot(eyeWorld, eyeWorld));
-    return away - Planet::radius - planet->height(unit(eyeWorld), 2);
+std::optional<Spot> RayRenderer::LiveLand::spot() const {
+    const auto here = place();
+    if (!here) return {};
+    return Spot{here->latitude, here->longitude, here->height, here->height - planet->height(unit(camera()), 2)};
 }
 
 bool RayRenderer::LiveLand::go(const Place& to, std::string* why) {

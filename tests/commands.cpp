@@ -226,7 +226,9 @@ int main(int argc, char** argv) {
     // Keys do what they did.
     {
         const Here plain;
-        Here walking, room, park, bench, dispenser, land;
+        Here walking, room, park, bench, dispenser, land, ball;
+        ball.land = ball.landscape = ball.planet = true;
+        CHECK(press("F3", ball) == QJsonArray{"copy-address"} && press("F3", plain).isEmpty() && press("F3", land).isEmpty());
         walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
         CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));

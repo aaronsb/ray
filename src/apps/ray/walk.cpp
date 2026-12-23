@@ -28,6 +28,8 @@ void RayRenderer::turn(float degrees) {
 
 std::optional<Place> RayRenderer::place() const { return m_land ? m_land->place() : std::nullopt; }
 
+std::optional<Spot> RayRenderer::spot() const { return m_land ? m_land->spot() : std::nullopt; }
+
 bool RayRenderer::goTo(const Place& to, std::string* why) {
     if (!m_land) {
         if (why) *why = "This scene has no planet.";

@@ -1,11 +1,19 @@
 #pragma once
 #include <algorithm>
+#include <charconv>
 #include <string>
 #include <vector>
 
 // Text for a terminal: a label, then parts that start at multiples of a cell,
 // so they stay in place while they change. A cell of 1 packs them.
 namespace columns {
+
+// Always with a point, whatever the language of the desktop.
+inline std::string fixed(double v, int digits) {
+    char text[64];
+    const auto end = std::to_chars(text, text + sizeof(text), v, std::chars_format::fixed, digits);
+    return end.ec == std::errc() ? std::string(text, end.ptr) : "-";
+}
 
 struct Part {
     std::string text;

@@ -2,6 +2,7 @@
 #include "../../parametric/scene/scene_loader.h"
 #include "commands.h"
 #include "physics.h"
+#include "spot.h"
 #include <QJsonArray>
 #include <QMainWindow>
 #include <functional>
@@ -36,6 +37,7 @@ class SceneSession : public QMainWindow {
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
+    std::function<QString()> address; // of the camera on a planet, or nothing
     QString reason; // from dispatch, when it knows better than the table why a command did nothing
     QString path;
     QString untitledSource;
@@ -58,6 +60,7 @@ class SceneSession : public QMainWindow {
     bool adapts() const { return eyesAdapt; }
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
+    void updateSpot(const Spot& spot);
     void updateWalk(bool on);
     void updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected, bool paused);
 
@@ -74,10 +77,12 @@ class SceneSession : public QMainWindow {
     void saveRender(bool splats, bool sweep = false);
     class QProgressDialog* exportDialog = nullptr;
     QLabel* contactInfo = nullptr;
+    QLabel* spotInfo = nullptr;
     void addTargets(QVBoxLayout*, const parametric::PhysicsScene&);
     void addOrbitControls(QVBoxLayout*);
     void addLiveSplatControls(QVBoxLayout* layout);
     void addExposureControls(QVBoxLayout* layout);
+    void addPlace(QVBoxLayout* layout);
     float exposureStops = 0;
     bool eyesAdapt = true;
     bool followingLens = false; // the fields show what a command has set, and send nothing

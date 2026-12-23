@@ -259,6 +259,11 @@ int main(int argc, char* argv[]) {
         }
 
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
+        session.address = [&window] {
+            auto* r = window.renderer();
+            const auto place = r && !r->exporting() ? r->place() : std::nullopt;
+            return place ? QString::fromStdString(place->text()) : QString();
+        };
         window.command = [&session](const QJsonArray& args) { return session.command(args); };
         session.dispatch = [&window, &session](const QJsonArray& args) {
             auto* renderer = window.renderer();
@@ -362,6 +367,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::exposureChanged, &session, &SceneSession::updateExposure);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
+        QObject::connect(&window, &RayWindow::spotChanged, &session, &SceneSession::updateSpot);
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });

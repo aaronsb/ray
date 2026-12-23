@@ -1,4 +1,5 @@
 #pragma once
+#include "spot.h"
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,7 @@ struct Figures {
     std::optional<uint64_t> vram, vramBudget, ram; // bytes
     std::optional<double> cpu; // 100 is one core
     std::optional<uint64_t> threads;
+    std::optional<Spot> spot; // on a planet
 };
 
 // What the renderer notes for each frame, until somebody takes it.

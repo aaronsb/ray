@@ -631,6 +631,10 @@ void RayRenderer::startNextFrame() {
         m_reportedOrbit = orbit;
         emit static_cast<RayWindow*>(m_window)->orbitChanged(orbit[0], orbit[1], orbit[2], orbit[3], orbit[4]);
     }
+    if (const auto here = spot(); here && !(here == m_reportedSpot)) {
+        m_reportedSpot = here;
+        emit static_cast<RayWindow*>(m_window)->spotChanged(*here);
+    }
     m_lastFrameTime = now;
     const auto frame = m_window->currentFrame();
     if (m_stats) noteFrame(interval);

@@ -36,6 +36,7 @@ Figures many() {
     f.splats = 1234567, f.splatPixels = .61, f.splatPlants = 8421, f.treePlants = 5120, f.treeMeshes = 5640;
     f.ground = 412, f.forest = 388, f.sky = 96, f.waiting = 12, f.busy = 3, f.workers = 24;
     f.pixelRays = 212004, f.splatRays = 400120, f.rayBudget = 524288, f.vram = 3328599654, f.vramBudget = 16320875724;
+    f.spot = Spot{43.6907387, -10.0435876, 500.06, 336.21};
     return f;
 }
 commands::Here scene(bool walking = false) {
@@ -250,6 +251,21 @@ int main(int argc, char** argv) {
             for (const auto& l : display(many(), here, &p, atoi(argv[2]), atoi(argv[3]), false)) printf("%s\n", plain(l).c_str());
             return 0;
         }
+    }
+
+    // On a planet the display says where the camera is, and offers its address.
+    {
+        auto here = scene();
+        const auto all = [&](const Figures& f) {
+            const Keys keys = [&](int width, int height, bool color) { return commands::keyBlock(here, width, height, color); };
+            std::string text;
+            for (const auto& l : display(f, keys, nullptr, 80, 60, false)) text += l + "\n";
+            return text;
+        };
+        CHECK(all(some()).find("place ") == std::string::npos && all(some()).find("F3 copy address") == std::string::npos);
+        here.planet = true;
+        CHECK(all(many()).find("\nplace    lat 43.69074    lon -10.04359   height 500.1 m  336.2 m above ground\n") != std::string::npos);
+        CHECK(all(many()).find("F3 copy address") != std::string::npos);
     }
 
     // Type, and see the answer above the display.

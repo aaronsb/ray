@@ -2,7 +2,6 @@
 #include "stats.h"
 #include "columns.h"
 #include <algorithm>
-#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -11,12 +10,7 @@
 
 namespace stats {
 namespace {
-// Always with a point, whatever the language of the desktop.
-std::string fixed(double v, int digits) {
-    char text[64];
-    const auto end = std::to_chars(text, text + sizeof(text), v, std::chars_format::fixed, digits);
-    return end.ec == std::errc() ? std::string(text, end.ptr) : "-";
-}
+using columns::fixed;
 std::string grouped(uint64_t v) {
     auto text = std::to_string(v);
     for (int at = int(text.size()) - 3; at > 0; at -= 3) text.insert(size_t(at), ",");
@@ -115,6 +109,7 @@ std::string logLine(const Figures& f) {
     count("pixel-rays", f.pixelRays), count("splat-rays", f.splatRays), count("ray-budget", f.rayBudget);
     count("vram-mib", f.vram, 1 << 20), count("vram-budget-mib", f.vramBudget, 1 << 20), count("ram-mib", f.ram, 1 << 20);
     real("cpu", f.cpu, 0), count("threads", f.threads);
+    if (f.spot) real("latitude", f.spot->latitude, 7), real("longitude", f.spot->longitude, 7), real("height-m", f.spot->height, 2), real("above-ground-m", f.spot->above, 2);
     return line;
 }
 
@@ -131,6 +126,8 @@ std::vector<std::string> layout(const Figures& f, int width, bool color) {
     if (f.frameMs) parts.push_back({"median " + fixed(*f.frameMs, 1) + " ms"});
     if (f.slowestMs) parts.push_back({"slowest " + fixed(*f.slowestMs, 1) + " ms"});
     done("frames");
+    if (f.spot) parts = {{"lat " + fixed(f.spot->latitude, 5)}, {"lon " + fixed(f.spot->longitude, 5)}, {"height " + Spot::length(f.spot->height)}, {f.spot->overGround()}};
+    done("place");
     if (f.gpuMs) parts.push_back({fixed(*f.gpuMs, 2) + " ms"});
     for (const auto& [name, ms] : f.passes) parts.push_back({name + " " + fixed(ms, 2)});
     done("GPU");
