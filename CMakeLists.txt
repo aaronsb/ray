@@ -68,6 +68,13 @@ target_include_directories(ray_scene INTERFACE ${CMAKE_SOURCE_DIR}/src/parametri
 add_library(raycore INTERFACE)
 target_link_libraries(raycore INTERFACE ray_scene)
 
+# Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
+# loop and not in another. That rounds differently, and neighbors must agree on
+# every bit of their edge.
+add_library(ray_land src/parametric/land/land.cpp)
+target_link_libraries(ray_land PUBLIC ray_scene)
+target_compile_options(ray_land PRIVATE -ffp-contract=off)
+
 target_include_directories(raycore INTERFACE
     ${CMAKE_SOURCE_DIR}/src/core
     ${Vulkan_INCLUDE_DIRS}
@@ -174,6 +181,10 @@ if(BUILD_TESTING)
     add_executable(light_memory_test tests/light_memory.cpp)
     target_link_libraries(light_memory_test PRIVATE ray_scene)
     add_test(NAME light_memory COMMAND light_memory_test)
+    find_package(Threads REQUIRED)
+    add_executable(land_test tests/land.cpp)
+    target_link_libraries(land_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME land COMMAND land_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

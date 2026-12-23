@@ -77,14 +77,20 @@ class Terrain:
                 out += s * t * a[c + p - 1, d + q - 1]
         return 4.5 * out
 
-    def height(self, x, z, fine=True):
-        """Height and how mountainous it is, 0 to 1, at any places."""
+    def height(self, x, z, fine=True, cell=None):
+        """Height and how mountainous it is, 0 to 1, at any places.
+
+        With a cell size in meters, detail goes by it and not by the distance
+        from the valley, as in src/parametric/land.
+        """
         shape = np.shape(x)
         x, z = np.ravel(np.asarray(x, float)), np.ravel(np.asarray(z, float))
         far = np.maximum(np.abs(x), np.abs(z))
 
         def seen(wave):
             """The weight of a band: none if the mesh out there cannot show it."""
+            if cell:
+                return np.full(len(x), step(1, 2, wave / (4 * cell)))
             return step(1, 2, wave * RING / (8 * np.maximum(far, 1)))
 
         def sized(wave, layer=0):
