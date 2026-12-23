@@ -63,17 +63,4 @@ std::vector<std::string> layout(const Figures& f, int width, bool color);
 // Draws lines from the cursor down, wipes what is below, and goes back up.
 // The cursor rests on the first line, so the next drawing covers this one.
 std::string redraw(const std::vector<std::string>& lines);
-
-// Standard output, as a log or as a display that stays in place.
-class Terminal {
-  public:
-    explicit Terminal(bool live);
-    ~Terminal();
-    Terminal(const Terminal&) = delete;
-    Terminal& operator=(const Terminal&) = delete;
-    void show(const Figures& f);
-
-  private:
-    bool live;
-};
 } // namespace stats

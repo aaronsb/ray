@@ -138,6 +138,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
     src/apps/ray/stats.cpp
+    src/apps/ray/terminal.cpp
+    src/apps/ray/console.cpp
     src/apps/ray/frame_stats.cpp
 )
 
@@ -211,6 +213,11 @@ if(BUILD_TESTING)
     add_test(NAME command_controls COMMAND command_controls_test)
     set_tests_properties(command_controls PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(terminal_test tests/terminal.cpp src/apps/ray/console.cpp src/apps/ray/terminal.cpp src/apps/ray/stats.cpp src/apps/ray/commands.cpp)
+        target_link_libraries(terminal_test PRIVATE Qt6::Gui util)
+        add_test(NAME terminal COMMAND terminal_test)
+    endif()
     add_executable(land_test tests/land.cpp)
     target_link_libraries(land_test PRIVATE ray_land Threads::Threads)
     add_test(NAME land COMMAND land_test)

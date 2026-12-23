@@ -28,7 +28,7 @@ Run these commands from the repository root.
 | `--orbit` | Start a horizontal orbit at 20°/s around the current target. |
 | `--caustic-grid n` | Override the scene grid. Use 1–512. The default is 384. |
 | `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
-| `--stats`, `--stats live`, `--stats log` | Show [running performance figures](#watch-the-performance) in the terminal, with or without `--view`. |
+| `--stats live`, `--stats log`, `--stats off` | Show [figures, keys and a prompt](#the-terminal) in the terminal, or only figures as lines, or nothing. In a terminal `live` is the default. |
 | `--commands` | List all [commands and keys](#commands-and-keys) and exit. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
@@ -39,14 +39,16 @@ For a single native launch try `./build/ray -platform wayland --view`.
 Qt selects the platform at launch. A test process can set
 `QT_QPA_PLATFORM=xcb` independently of the build.
 
-## Watch the performance
+## The terminal
 
 ```sh
-./build/ray --view --scene scenes/physics/pendant.scene --stats
+./build/ray --view --scene scenes/physics/pendant.scene
 ./build/ray --scene scenes/physics/pendant.scene --stats log > figures.txt
 ```
 
-`--stats` shows figures of the running program in the terminal and renews them twice a second. `live` is the default and draws them again in the same place, as wide as the terminal is at that moment. Other messages appear above the display. `log` adds one line each time, and `live` does the same when the output goes to a file or a pipe.
+When Ray opens a window from a terminal, its messages scroll by as usual and a display stays below them. It has figures of the running program, renewed twice a second, the keys that work in this scene at this moment, and a prompt. A low terminal shows fewer groups of keys. `--stats log` prints one line of figures each time and never moves the cursor. `--stats off` shows no figures. Without a terminal, for example with the output in a file, and for captures nothing is shown unless you ask for it.
+
+Type a [command](#commands-and-keys) at the prompt, such as `exposure -1`, `walk on` or `save-image view.png`, and press Enter. The answer appears above the display, also when a command does nothing here. `help` lists the commands and `help exposure` explains one. Tab completes a name, Up and Down go through earlier lines, Ctrl+U clears the line. Ctrl+C ends Ray and Ctrl+Z stops it until `fg`. In the background Ray leaves the terminal alone and only prints its messages. With `--control-stdin` there is no prompt.
 
 The display has the frame rate with the median and the slowest frame since the last figures, the mean time on the GPU in all and for each pass, splats, plants and meshes in the ray tree, tiles of a live landscape, lamps, memory, processor load and threads. A processor load of 100 % is one core. A scene without tiles or splats has no line for them. `at rest` means that the picture is finished and no frame was drawn.
 
@@ -54,7 +56,7 @@ The display has the frame rate with the median and the slowest frame since the l
 
 A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
 
-Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, and only with `--stats`.
+Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
 
 ## Preview the root scene
 
@@ -72,7 +74,7 @@ Press **Ctrl+Enter** to focus the command line below the menu bar.
 A drawer filters menu actions and scene controls as you type. Use Up and
 Down to select, Tab to complete, Enter to run, and Esc to cancel. Choosing
 a field opens the dock and focuses that field. Type `@` to search files.
-The line also takes [commands](#commands-and-keys), such as `exposure -1`.
+The line also takes [commands](#commands-and-keys) as the terminal does.
 
 **View → Explorer** contains three independent sections. Click a section
 header to collapse it and give the others more room.
@@ -131,11 +133,12 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 
 Click the viewer before using [its keys](#commands-and-keys). The
 [projection room](light-field.md#the-projection-room) and captures add some.
-Viewpoints and physics scenes can assign their own keys.
+Viewpoints and physics scenes can assign their own keys, which the terminal
+shows under `scene`.
 
 ## Commands and keys
 
-Keys, Developer controls, the command line of the editor and
+Keys, Developer controls, the terminal, the command line of the editor and
 [scripts](#driving-a-session-from-a-parent-process) all use the same commands.
 Type them as in the first column. Words in capitals stand for values, and
 those in brackets may be left out. Quotes hold a name with spaces together.

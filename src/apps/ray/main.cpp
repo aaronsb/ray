@@ -7,14 +7,12 @@
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QPointer>
-#include <QTimer>
 #include <cstdio>
 
 #include "ray_renderer.h"
-#include "commands.h"
 #include "scene_session.h"
 #include "scene_files.h"
-#include "stats.h"
+#include "console.h"
 #include <QDir>
 #include <QDateTime>
 
@@ -79,20 +77,20 @@ int main(int argc, char* argv[]) {
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
-    parser.addOption({"stats", "Show running performance figures in the terminal: live stays in place, log adds a line each time (default live).", "live|log"});
+    parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, otherwise off).", "live|log|off"});
     parser.addOption({"commands", "List all commands and keys, then exit."});
     // The parser knows no values that may be left out.
+    const QStringList modes{"live", "log", "off"};
     auto arguments = app.arguments();
     for (qsizetype i = 1; i < arguments.size(); ++i)
-        if (arguments[i] == "--stats" && (i + 1 == arguments.size() || arguments[i + 1].startsWith('-'))) arguments[i] = "--stats=live";
+        if (arguments[i] == "--stats" && !modes.contains(arguments.value(i + 1))) arguments[i] = "--stats=live";
     parser.process(arguments);
     if (parser.isSet("commands")) {
-        printf("%s", qPrintable(commands::everything(80)));
+        printf("%s", qPrintable(commands::everything(std::min(stats::Terminal::width(), 100))));
         return 0;
     }
-    const auto statsMode = parser.value("stats");
-    if (parser.isSet("stats") && statsMode != "live" && statsMode != "log") {
-        fprintf(stderr, "Use --stats live or --stats log.\n");
+    if (parser.isSet("stats") && !modes.contains(parser.value("stats"))) {
+        fprintf(stderr, "Use --stats live, --stats log or --stats off.\n");
         return 2;
     }
     const bool bake = parser.isSet(splatOut);
@@ -132,33 +130,25 @@ int main(int argc, char* argv[]) {
         }
         path = dir.absoluteFilePath(files.first());
     }
+    const bool direct = parser.isSet("view") || capturing;
+    // In a terminal the figures are there unless somebody says otherwise.
+    const QString statsMode = parser.isSet("stats") ? parser.value("stats") : !capturing && stats::Terminal::possible() ? "live" : "off";
 
     printf("=== Ray's Bouncy Castle ===\n");
-    const bool direct = parser.isSet("view") || capturing;
-    commands::Here everywhere;
-    everywhere.editor = !direct, everywhere.landscape = everywhere.lampMemory = true;
-    printf("%s", qPrintable(commands::keyLine(everywhere)));
+    if (statsMode != "live" || !stats::Terminal::possible()) { // the display has them otherwise
+        commands::Here everywhere;
+        everywhere.editor = !direct, everywhere.landscape = everywhere.lampMemory = true;
+        printf("%s", qPrintable(commands::keyLine(everywhere)));
+    }
 
-    // Figures come from the window that is there now, twice a second at most.
-    std::unique_ptr<stats::Terminal> terminal;
+    // Figures come from the window that is there now.
+    std::unique_ptr<Console> console;
     QPointer<RayWindow> shown;
-    stats::Process process;
-    QElapsedTimer uptime;
-    QTimer sampling;
-    if (parser.isSet("stats")) {
-        terminal = std::make_unique<stats::Terminal>(statsMode == "live");
-        uptime.start();
-        sampling.setSingleShot(true); // a late one does not hurry the next
-        sampling.setInterval(500);
-        sampling.callOnTimeout([&] {
-            stats::Figures figures;
-            figures.seconds = uptime.elapsed() * 1e-3;
-            if (shown && shown->renderer()) shown->renderer()->readStats(figures);
-            process.read(figures);
-            terminal->show(figures);
-            sampling.start();
-        });
-        sampling.start();
+    if (statsMode != "off") {
+        console = std::make_unique<Console>(statsMode == "live", !parser.isSet("control-stdin") && !capturing);
+        console->figures = [&](stats::Figures& to) {
+            if (shown && shown->renderer()) shown->renderer()->readStats(to);
+        };
     }
 
     // Vulkan setup
@@ -172,6 +162,14 @@ int main(int argc, char* argv[]) {
     }
 
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
+    if (console) {
+        console->run = [&](const QString& line) { return session.run(line); };
+        console->here = [&] {
+            auto here = session.here ? session.here() : commands::Here{};
+            here.editor = !direct;
+            return here;
+        };
+    }
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
     // Qt creates the logical device after the window is exposed. Keep the
@@ -187,7 +185,7 @@ int main(int argc, char* argv[]) {
         auto owner = std::make_unique<RayWindow>();
         RayWindow& window = *owner;
         window.setVulkanInstance(&inst);
-        if (terminal) {
+        if (console) {
             window.countFrames();
             shown = &window;
         }
