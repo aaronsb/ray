@@ -587,15 +587,17 @@ std::optional<Spot> RayRenderer::LiveLand::spot() const {
     return Spot{here->latitude, here->longitude, here->height, here->height - planet->height(unit(camera()), 2)};
 }
 
-bool RayRenderer::LiveLand::go(const Place& to, std::string* why) {
+bool RayRenderer::LiveLand::go(const Place& to, std::string* remark) {
     const auto no = [&](const char* reason) {
-        if (why) *why = reason;
+        if (remark) *remark = reason;
         return false;
     };
     if (!planet) return no("This scene has no planet.");
     if (to.body != body) return no("This planet is not the one in the address.");
     const Vec at = to.world(), off{at[0] - start.at[0], at[1] - start.at[1], at[2] - start.at[2]};
     if (!movable() && dot(off, off) > 5e4 * 5e4) return no("Things in this scene stay at its start, so places more than 50 km from there are out of reach.");
+    const double deep = planet->height(unit(at), 2) - to.height;
+    if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
     going = to;
     return true;
 }
@@ -622,7 +624,7 @@ void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
     if (std::hypot(look.x(), look.z()) < 1e-3f) c.azimuth = -float(to.heading * place_math::degree); // straight up or down
     const auto at = frame.toScene(eyeWorld);
     r.lookFrom({at.x(), at.y(), at.z()});
-    if (r.m_walker) r.m_walker->shift({at.x(), at.y(), at.z()});
+    if (r.m_walking) r.startWalker();
     r.markCameraMotion();
 }
 

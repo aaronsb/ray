@@ -255,7 +255,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 
 Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the number of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. A PNG that Ray saves on a planet carries the address in its text field `Place`.
 
-`goto` ends an orbit and pauses the camera path. A scene with things of its own, such as spheres, stays at its start, so there `goto` reaches 50 km and no more.
+`goto` ends an orbit. It also pauses all tracks, as a camera path would pull the view back, but not while you walk. If you walk, you arrive in flight more than 30 m above the ground, and on foot below that. A scene with things of its own, such as spheres, stays at its start, so there `goto` reaches 50 km and no more. An address below the ground is accepted, with a warning.
 
 ## Show a live scene as splats
 

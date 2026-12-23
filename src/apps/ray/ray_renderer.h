@@ -261,7 +261,8 @@ public:
     // The address of the camera on a planet, and a jump to another one.
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
-    bool goTo(const Place& to, std::string* why = nullptr);
+    // The remark says why not, or what to know about the place.
+    bool goTo(const Place& to, std::string* remark = nullptr);
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;
@@ -340,6 +341,7 @@ private:
     bool m_flying = false; // while walking on a land
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
+    void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void lookFrom(const parametric::Vec3& eye);
@@ -533,6 +535,7 @@ private:
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
     std::optional<Spot> m_reportedSpot;
+    std::optional<Place> m_recordedPlace; // of the last frame, for pictures of it
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later

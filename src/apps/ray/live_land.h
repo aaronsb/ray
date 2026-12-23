@@ -81,10 +81,11 @@ struct RayRenderer::LiveLand {
     // The camera or the sun of the renderer was just set from the scene file.
     void cameraFromStart();
     // Where the camera is on a planet, and a jump to another place with the next
-    // frame. False, and why, when the scene has to stay where it is.
+    // frame. False when the scene has to stay where it is. The remark says why, or
+    // what to know about the place.
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
-    bool go(const Place& to, std::string* why);
+    bool go(const Place& to, std::string* remark);
     void sunFromStart();
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty(); }

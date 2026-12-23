@@ -40,9 +40,9 @@ int main(int argc, char** argv) {
     QJsonArray last;
     bool willing = true;
     commands::Here here;
-    QString reason;
+    QString remark;
     session.createWindow = [&](std::unique_ptr<SceneSession::Scene>) {
-        session.dispatch = [&](const QJsonArray& args) { return last = args, session.reason = reason, willing; };
+        session.dispatch = [&](const QJsonArray& args) { return last = args, session.remark = remark, willing; };
         session.here = [&] { return here; };
         session.ready();
         return std::make_unique<QWidget>();
@@ -88,11 +88,14 @@ int main(int argc, char** argv) {
     CHECK(session.run("").contains("starts with its name"));
     willing = false;
     CHECK(session.run("exposure 1").contains("only in a landscape"));
-    reason = "Too far."; // the viewer knows better
+    remark = "Too far."; // the viewer knows better
     CHECK(session.run("goto 1@1,2,3") == "Too far.");
-    reason.clear();
+    remark.clear();
     CHECK(session.run("goto 1@1,2,3") == "goto works only on a planet.");
     willing = true;
+    remark = "Below the ground."; // which is no reason to refuse
+    CHECK(session.run("goto 1@1,2,3").isEmpty() && session.statusBar()->currentMessage() == remark);
+    remark.clear();
 
     // So does the command line of the editor.
     auto* line = session.findChild<QLineEdit*>("commandLine");

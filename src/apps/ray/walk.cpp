@@ -30,14 +30,14 @@ std::optional<Place> RayRenderer::place() const { return m_land ? m_land->place(
 
 std::optional<Spot> RayRenderer::spot() const { return m_land ? m_land->spot() : std::nullopt; }
 
-bool RayRenderer::goTo(const Place& to, std::string* why) {
+bool RayRenderer::goTo(const Place& to, std::string* remark) {
     if (!m_land) {
-        if (why) *why = "This scene has no planet.";
+        if (remark) *remark = "This scene has no planet.";
         return false;
     }
-    if (!m_land->go(to, why)) return false;
+    if (!m_land->go(to, remark)) return false;
     setOrbitSpeed(0);
-    m_tracksPaused = true; // a path would pull the camera back
+    if (!m_walking) m_tracksPaused = true; // a path would pull the camera back
     m_window->requestUpdate();
     return true;
 }
@@ -61,14 +61,7 @@ bool RayRenderer::setWalking(bool on) {
         setOrbitSpeed(0);
         if (!m_walker) buildWalker();
         moveWalkerScenery();
-        // High above a land, one goes on flying.
-        if (m_land) {
-            const auto eye = eyeOf(m_camera);
-            m_flying = eye.y - m_land->height(eye.x, eye.z) > 30;
-            m_walker->fly(m_flying);
-        }
-        m_walker->start(eyeOf(m_camera));
-        m_walkCamera = m_camera;
+        startWalker();
     } else if (m_scene) {
         // Rejoin the path, also while the tracks are paused.
         try {
@@ -80,6 +73,14 @@ bool RayRenderer::setWalking(bool on) {
     markCameraMotion();
     emit static_cast<RayWindow*>(m_window)->walkChanged(on);
     return true;
+}
+
+// Begin at the camera, with nothing left of an earlier walk or fall.
+void RayRenderer::startWalker() {
+    const auto eye = eyeOf(m_camera);
+    if (m_land) m_flying = m_walker->startAbove(eye, m_land->height(eye.x, eye.z));
+    else m_walker->start(eye);
+    m_walkCamera = m_camera;
 }
 
 void RayRenderer::buildWalker() {

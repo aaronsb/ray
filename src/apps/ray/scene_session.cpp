@@ -229,6 +229,12 @@ bool SceneSession::refuse(const QString& why) {
     return false;
 }
 
+void SceneSession::say(const QString& text) {
+    printf("%s\n", qPrintable(text));
+    fflush(stdout);
+    if (!direct) statusBar()->showMessage(text, 8000);
+}
+
 QString SceneSession::run(const QString& line) {
     const auto [args, wrong] = commands::parse(line);
     if (!wrong.isEmpty()) return wrong;
@@ -257,13 +263,12 @@ bool SceneSession::command(const QJsonArray& args) {
         const auto text = address ? address() : QString();
         if (text.isEmpty()) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));
         QApplication::clipboard()->setText(text);
-        printf("Copied %s\n", qPrintable(text));
-        fflush(stdout);
-        if (!direct) statusBar()->showMessage(tr("Copied %1").arg(text), 8000);
+        say(tr("Copied %1").arg(text));
         return true;
     }
-    reason.clear();
-    if (!dispatch || !dispatch(args)) return refuse(!reason.isEmpty() ? reason : commands::noEffect(args, here ? here() : commands::Here{}));
+    remark.clear();
+    if (!dispatch || !dispatch(args)) return refuse(!remark.isEmpty() ? remark : commands::noEffect(args, here ? here() : commands::Here{}));
+    if (!remark.isEmpty()) say(remark);
     if (op == "antialias")
         if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
             QSignalBlocker block(box);

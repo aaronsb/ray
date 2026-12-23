@@ -38,7 +38,9 @@ class SceneSession : public QMainWindow {
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
     std::function<QString()> address; // of the camera on a planet, or nothing
-    QString reason; // from dispatch, when it knows better than the table why a command did nothing
+    // From dispatch: why a command did nothing, when it knows better than the
+    // table, or what to know about one that worked.
+    QString remark;
     QString path;
     QString untitledSource;
     bool open(QString file);
@@ -110,6 +112,7 @@ class SceneSession : public QMainWindow {
     bool render(const QString& file, const QString& source, const Values& overrides, bool drafts = false);
     bool error(const QString& message);
     bool refuse(const QString& why);
+    void say(const QString& text); // in the terminal, and in the status bar of the editor
     QString refused; // why the last command did nothing
     bool direct;
     SceneEditor* editor = nullptr;

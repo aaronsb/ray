@@ -688,6 +688,7 @@ void RayRenderer::startNextFrame() {
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     const auto recording = m_frameTimer.nsecsElapsed();
     recordComputeCommands(cmdBuf);
+    m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
 
     m_frameIndex++;
     m_totalFrames++;
@@ -3649,7 +3650,8 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
-    if (const auto here = place(); here && !ply) image.setText("Place", QString::fromStdString(here->text()));
+    // The camera may have moved on since the frame in the picture.
+    if (m_recordedPlace && !ply) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
     return ply ? exported : image.save(filename);
 }
 
