@@ -98,6 +98,12 @@ A room of 8 x 8 x 4 m was put above the first valley, with two open windows to t
 - A long lens shows the limits in meters. The ridge at a focal length of 200 mm in place of 30 has trees of a few smooth blobs. The frame draws 36,000 Gaussians out of 2 million allowed and takes 10 ms, so the time for finer ones is there. A small window and a mirror far away ask the same question as this lens.
 - The scene uses 5.6 GB of video memory, the room alone .4 to .5 GB.
 
+### A stone costs a stone, tried on `explore/scopes`
+
+Both shaders run over the picture. For each block of 16 x 16 pixels they ask the same question, whether a ray through it can meet the box around a shape or the shadow of that box, and only one of them goes on. The valley with the stone behind the camera takes 14 to 17 ms, against 24 to 28 before and 13 to 15 without the stone. A tower, a slab and a mirror ball in view look the same as before. All six GPU suites pass.
+
+Facing the corner in the room still takes 15 to 18 ms, since every pixel there meets a wall.
+
 ### Tiles by angle, tried on `explore/scopes`
 
 The ridge at 30 mm, then twice at 200 mm with a return to 30 mm in between. The angle counts from 1200 lines at 30 mm, so the ordinary view is unchanged.
