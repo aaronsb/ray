@@ -310,6 +310,8 @@ void RayRenderer::releaseResources() {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
         for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         m_passPipelines.clear();
+        m_devFuncs->vkDestroyPipeline(dev, m_shapePipeline, nullptr);
+        m_shapePipeline = VK_NULL_HANDLE;
         m_computePipeline = VK_NULL_HANDLE;
     }
     if (m_pipelineLayout) {
@@ -1377,6 +1379,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 manyInstances;
         uint32_t onlyPass;
         VkBool32 bare;
+        VkBool32 shared;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1389,6 +1392,7 @@ void RayRenderer::createComputePipeline() {
         !m_materials.images().empty(),
         bool(m_worldTree),
         UINT32_MAX,
+        false,
         false
     };
     static constexpr VkSpecializationMapEntry entries[] = {
@@ -1399,7 +1403,8 @@ void RayRenderer::createComputePipeline() {
         {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)},
         {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)},
         {6, offsetof(DisplaySettings, onlyPass), sizeof(uint32_t)},
-        {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)}
+        {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)},
+        {8, offsetof(DisplaySettings, shared), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1413,14 +1418,19 @@ void RayRenderer::createComputePipeline() {
         qFatal("Failed to create compute pipeline");
     }
     const auto& materials = m_materials.materials();
-    if (m_worldTree && !m_csgScene.rootCount() && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
-        std::all_of(materials.begin(), materials.end(), [](const auto& m) { return m.type == uint32_t(parametric::MaterialType::Diffuse); })) {
+    // Only what covers the land has to be matte. Shapes may be of anything.
+    const auto matte = [&](uint32_t id) { return id >= materials.size() || materials[id].type == uint32_t(parametric::MaterialType::Diffuse); };
+    if (m_worldTree && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
+        std::all_of(m_meshTriangles.begin(), m_meshTriangles.end(), [&](const auto& t) { return matte(t.materialId); }) &&
+        std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); })) {
+        const bool shared = m_csgScene.rootCount();
         std::map<uint32_t, std::future<VkPipeline>> made;
-        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
-            made[pass] = std::async(std::launch::async, [&, pass] {
+        const auto make = [&](uint32_t pass, bool bare) {
+            return std::async(std::launch::async, [&, pass, bare] {
                 DisplaySettings own = settings;
                 own.onlyPass = pass;
-                own.bare = true;
+                own.bare = bare;
+                own.shared = shared;
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;
@@ -1428,6 +1438,11 @@ void RayRenderer::createComputePipeline() {
                 VkPipeline pipeline{};
                 return m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
             });
+        };
+        // The other passes ask for the shadows of shapes everywhere.
+        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
+            if (!shared || !pass) made[pass] = make(pass, true);
+        if (shared) m_shapePipeline = make(0, false).get();
         for (auto& [pass, pipeline] : made)
             if (auto p = pipeline.get()) m_passPipelines[pass] = p;
     }
@@ -2708,6 +2723,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "air");
     bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    if (m_shapePipeline) {
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_shapePipeline);
+        m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    }
     bindPass(cmdBuf, UINT32_MAX);
     mark(cmdBuf, "camera");
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
