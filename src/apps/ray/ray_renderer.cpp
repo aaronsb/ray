@@ -2914,6 +2914,42 @@ uint32_t RayRenderer::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags 
     return 0;
 }
 
+// A buffer in video memory that the CPU can write (resizable BAR). False, with
+// nothing created, when the CPU cannot reach most of video memory, when the
+// buffer may not live there, or when it does not fit. Without resizable BAR
+// only a window of 256 MB is open, and drivers need it themselves.
+bool RayRenderer::createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) {
+    VkPhysicalDeviceMemoryProperties device;
+    m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceMemoryProperties(m_window->physicalDevice(), &device);
+    VkDeviceSize largest = 0;
+    for (uint32_t i = 0; i < device.memoryHeapCount; ++i)
+        if (device.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) largest = std::max(largest, device.memoryHeaps[i].size);
+
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = usage;
+    if (m_devFuncs->vkCreateBuffer(m_window->device(), &info, nullptr, &buffer) != VK_SUCCESS) return false;
+    VkMemoryRequirements needs;
+    m_devFuncs->vkGetBufferMemoryRequirements(m_window->device(), buffer, &needs);
+    constexpr VkMemoryPropertyFlags direct = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (uint32_t i = 0; i < device.memoryTypeCount; ++i) {
+        const auto& type = device.memoryTypes[i];
+        if (!(needs.memoryTypeBits & (1u << i)) || (type.propertyFlags & direct) != direct ||
+            device.memoryHeaps[type.heapIndex].size < largest / 2) continue;
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize = needs.size;
+        allocation.memoryTypeIndex = i;
+        if (m_devFuncs->vkAllocateMemory(m_window->device(), &allocation, nullptr, &memory) != VK_SUCCESS) continue;
+        if (m_devFuncs->vkBindBufferMemory(m_window->device(), buffer, memory, 0) == VK_SUCCESS) return true;
+        m_devFuncs->vkFreeMemory(m_window->device(), memory, nullptr);
+    }
+    m_devFuncs->vkDestroyBuffer(m_window->device(), buffer, nullptr);
+    buffer = VK_NULL_HANDLE;
+    memory = VK_NULL_HANDLE;
+    return false;
+}
+
 void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                    VkMemoryPropertyFlags properties,
                                    VkBuffer& buffer, VkDeviceMemory& memory) {
