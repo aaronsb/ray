@@ -107,7 +107,7 @@ across the view. The pixel positions stay fixed.
 ## How the next batch is chosen
 
 1. **Locate the receiver.** The general renderer hashes a surface ID and
-   a 0.24-unit cell into 65,536 slots. A box also keys by face. It checks the actual cell,
+   a 0.24-unit cell into 262,144 slots. A box also keys by face. It checks the actual cell,
    surface, normal and distance to the tangent plane on lookup. A gather
    considers up to 25 cells on a box face or axis-aligned plane and up to 27 elsewhere.
    An occupied slot can be reclaimed by a primary view after four absent
@@ -145,6 +145,21 @@ job counts when Qt reuses a completed frame slot. Eligible requests can be stagg
 one, two or four frames. Five empty sweeps allow a full cycle and a chance
 to reclaim a slot. Once photon work finishes, a stationary view can idle.
 Playback, simulation, motion and pending screenshots can still request frames.
+
+## Shadows of many lamps
+
+Traced for every pixel, a glowing sphere needs four shadow rays, or 16 in the soft edge of a shadow. Sixteen lamps then cost most of a frame. The [shadow cache](../shaders/includes/field/shadows.glsl) shares that work between pixels and frames.
+
+1. **Find a cell.** A cell is a small cube of space for surfaces facing one way. It spans 8 to 16 pixels at any distance, and there is room for 262,144 of them. Cells outside the view stay for 1,200 frames without costing any rays.
+2. **Test the lamps.** Before a frame is drawn, each cell in view sends one ray to every lamp, from a point that a pixel just shaded. A lamp that stands still is tested 64 times and then once every 16 frames, until it or a shape moves.
+3. **Ask the neighbors.** A cell joins its findings with those of the cells around it. If all of them saw a lamp, or none did, the pixels trust that.
+4. **Trace the edges.** Where the findings differ, a shadow edge is near. Those lamps share up to 16 rays per pixel, spread by how much light each one could add. The limit holds for any number of lamps.
+
+Each pixel still works out its own light from the shape and distance of the lamp. Only the question of what the lamp can see is shared, so textures and outlines stay sharp. Point lights use the same path. The sun, spotlights and glowing panels do not. The first 32 lamps have cells, and later ones go straight to step 4.
+
+A shadow thinner than a cell can be missing until a test ray meets it. Soft edges show slightly more grain than with full tracing. Press **F4** to compare the two. Exports and `--screenshot` always trace every lamp for every pixel, while **Ctrl+Shift+P** saves the view as shown. The title of a separate viewer window counts the cells in use.
+
+`python3 tests/lamp_shadows.py` moves lamps along a track and compares both methods at the same moments. It also checks light sent on by a mirror and the width of soft edges.
 
 ## Rough metal collectors
 

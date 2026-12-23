@@ -184,8 +184,10 @@ before spectral deposition. A camera-only frame can skip this whole sequence.
 At the pendant defaults, forward sheets occupy 88.9 MiB, guides 59.3 MiB
 and the request buffer 7.4 MiB. Storage is dense even when work is sparse.
 
-The general diffuse field occupies about 6 MiB for 65,536 measurements,
-anchors and pending replacements plus a small queue. Directional reflection
+The general diffuse field occupies about 24 MiB for 262,144 measurements,
+anchors and pending replacements plus a small queue. The
+[shadow cache](light-field.md#shadows-of-many-lamps) at binding 23 takes 17 MiB. Passes 22, 23
+and 24 list, test and merge its cells before each display pass. Directional reflection
 collectors and their [three priority queues](light-field.md#which-reflections-update-first)
 add about 8.9 MiB. Their 131,072 path masks add 8 MiB. The
 optional sharp reflection and glass cache adds 38.25 MiB. Scenes with

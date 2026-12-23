@@ -9,7 +9,7 @@
 struct LightField {
     static constexpr size_t budget = 192;
     static constexpr size_t queue = (8 + 4 * budget) * 4;
-    static constexpr size_t capacity = 65536;
+    static constexpr size_t capacity = 262144;
     static constexpr size_t record = 32;
     static constexpr size_t glossOffset = queue + capacity * (record + 2 * 32);
     static constexpr size_t glossBudget = 2048;
@@ -127,6 +127,7 @@ struct LightField {
     bool room = false, optics = false;
     bool clear = true, relight = false;
     bool follow = false; // lights moved this frame and nothing else
+    bool remembered = false; // and only lamps that the light memory covers
     uint32_t lightFrame = 0; // the frame they last did, plus one, or 0 for never
     bool coverage = false, bounce = false, flux = false, shifted = false, polished = false;
     uint32_t frame = 0, glassFrame = 0, pose = 0;

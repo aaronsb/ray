@@ -106,6 +106,7 @@ sweep…** to capture the far side of the objects and include the sky.
 ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/live_splats.py
+python3 tests/lamp_shadows.py
 python3 tests/images.py
 python3 tests/splats.py
 python3 tests/textures.py

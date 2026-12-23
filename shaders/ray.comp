@@ -37,7 +37,7 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_INSTANCE_BINDING 4
 #define MESH_CUTOUTS
 // The light field outlives a frame. A moving mesh would leave its shadow there.
-#define SKIP_MOVING (pc.updateGI == 1u)
+#define SKIP_MOVING (pc.updateGI == 1u || pc.updateGI == 21u)
 #include "includes/mesh.glsl"
 
 // Fixed at pipeline creation. Motion changes transforms and bounds but
@@ -294,7 +294,8 @@ vec3 escapedRadiance(vec3 dir, uint surface) {
 // Forward declarations - implementations after hitCSG and hitMeshes
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
-bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist);
+bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow);
+vec3 lampPlace; // of the lamp that pass 21 remembers
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo);
 #endif
 
@@ -538,8 +539,14 @@ bool hitMeshes(Ray r, float tMin, float tMax,
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
 
-// Shadow test for area lights - returns true if point is in shadow
-bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
+bool sightKnown = false; // whether the shadow cache knows this point
+#ifndef ROOM_FIELD
+#include "field/shadows.glsl"
+#endif
+
+// Shadow test for lamps. Glowing shapes do not shade each other, but they do
+// stand in the way of a point light.
+bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow) {
     // Test against mesh instances
     float shadowT;
     vec3 shadowN;
@@ -556,7 +563,7 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
     if (hitCSG(origin, dir, EPSILON, maxDist, csgShadowT, csgShadowN, shadowMat)) {
         // Don't count the emissive object itself as blocking (it IS the light)
         Material mat = materials[shadowMat];
-        if (mat.type != MAT_EMISSIVE) {
+        if (!throughGlow || mat.type != MAT_EMISSIVE) {
             return true;
         }
     }
@@ -569,7 +576,7 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
 // random box face would point away from the receiver half the time.
 // Passes whose colors reach a picture or a file as they are. The field's own
 // passes use one random sample and average over time.
-bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || pc.updateGI >= 15u; }
+bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || (pc.updateGI >= 15u && pc.updateGI <= 18u); }
 
 // Field updates accumulate across batches. Live shading uses a fixed
 // low-discrepancy pattern to keep a still view stable.
@@ -591,7 +598,7 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
         float distance = length(d);
         d /= distance;
         float cosine = dot(n,d);
-        if (cosine > 0. && !inShadowAreaLight(p+n*(2.*EPSILON),d,distance-4.*EPSILON))
+        if (cosine > 0. && !inShadowAreaLight(p+n*(2.*EPSILON),d,distance-4.*EPSILON,true))
             sum += cosine * abs(d.y) / (distance*distance);
     }
     return sum * 4.*halfSize.x*halfSize.y / (PI*float(samples));
@@ -599,14 +606,20 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
 
 // A flat, polished metal box also shows the sphere to its surroundings.
 struct Mirror { vec3 center, normal, u, v, tint; vec2 size; };
-Mirror mirror; // the one flatMirror found last
+Mirror mirror; // the one loadMirror set up last
 
-bool flatMirror(uint root, vec3 p, vec3 light) {
+bool polishedBox(uint root) {
     CSGNode node = csgNodes[csgRoots[root]];
     if (node.type != CSG_NODE_PRIMITIVE) return false;
     Material metal = materials[node.materialId];
+    return metal.type == MAT_METAL && metal.roughness <= .02 && csgPrimitives[node.left].type == CSG_PRIM_BOX;
+}
+
+// Set up the side of a mirror that faces a point.
+void loadMirror(uint root, vec3 p, out bool usable) {
+    CSGNode node = csgNodes[csgRoots[root]];
+    Material metal = materials[node.materialId];
     CSGPrimitive box = csgPrimitives[node.left];
-    if (metal.type != MAT_METAL || metal.roughness > .02 || box.type != CSG_PRIM_BOX) return false;
     CSGTransform tr = csgTransforms[node.left];
     vec3 h = tr.scale*vec3(box.param0,box.param1,box.param2);
     mat3 rot = buildRotationMatrix(tr.rotX,tr.rotY,tr.rotZ);
@@ -614,78 +627,230 @@ bool flatMirror(uint root, vec3 p, vec3 light) {
     vec3 n = rot[0], u = rot[1], v = rot[2];
     if (h.y < h.x && h.y <= h.z) { h = h.yzx; n = rot[1]; u = rot[2]; v = rot[0]; }
     else if (h.z < h.x && h.z < h.y) { h = h.zxy; n = rot[2]; u = rot[0]; v = rot[1]; }
-    if (h.x > .2*min(h.y,h.z)) return false;
+    usable = h.x <= .2*min(h.y,h.z);
     vec3 center = vec3(box.x,box.y,box.z);
-    // The light and the receiver must face the same side.
-    if (dot(light-center,n) < 0.) n = -n;
+    if (dot(p-center,n) < 0.) n = -n;
     mirror = Mirror(center+h.x*n,n,u,v,vec3(metal.r,metal.g,metal.b),h.yz);
-    return dot(light-mirror.center,n) > 0. && dot(p-mirror.center,n) > 0.;
+    usable = usable && dot(p-mirror.center,n) > 0.;
 }
 
-// The irradiance of a glowing sphere has a closed form, so only its shadow
-// needs samples. Four rays settle lit and dark points, penumbras take more.
-// Seen in a mirror, the sphere stands behind the glass and only the part
-// inside the frame counts.
-float sphereIrradiance(vec3 center, float radius, vec3 p, vec3 n, bool mirrored) {
-    Mirror m = mirror;
-    if (mirrored) center -= 2.*dot(center-m.center,m.normal)*m.normal;
-    vec3 d = center-p;
+// Where a lamp is, or its image behind a mirror.
+struct Glow { vec3 center; float radius; vec3 light; };
+
+bool isGlowingSphere(uint i) {
+    // Point lights follow the emitters in the shadow cache's list.
+    if (i >= pc.numEmissiveLights) {
+        uint type = lights[i-pc.numEmissiveLights+1u].type;
+        return type == LIGHT_POINT || type >= PROJECTOR;
+    }
+    uint index = emissiveLights[i].primitiveIndex;
+    return csgPrimitives[index].type == CSG_PRIM_SPHERE && index != cam.sourcePrimitive;
+}
+
+// Pass 21 lights the scene with one small white lamp at lampPlace instead.
+Glow glowOf(uint i) {
+    if (pc.updateGI == 21u) return Glow(lampPlace,.02,vec3(2500.));
+    if (i >= pc.numEmissiveLights) {
+        Light l = lights[i-pc.numEmissiveLights+1u];
+        return Glow(l.direction,0.,l.color*l.intensity);
+    }
+    uint index = emissiveLights[i].primitiveIndex;
+    CSGPrimitive s = csgPrimitives[index];
+    Material m = materials[csgNodes[emissiveLights[i].nodeIndex].materialId];
+    return Glow(vec3(s.x,s.y,s.z),s.param0*csgTransforms[index].scale,vec3(m.r,m.g,m.b)*m.emissive);
+}
+
+// The light of a glowing sphere has a closed form, so only its shadow needs
+// rays. Seen in a mirror, the sphere stands behind the glass and only the
+// part inside the frame counts. Returns the light without shadows and leaves
+// the image of the lamp in the argument.
+vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
+    if (root >= 0) {
+        // The light and the receiver must face the same side.
+        if (dot(s.center-mirror.center,mirror.normal) <= 0.) return vec3(0.);
+        s.center -= 2.*dot(s.center-mirror.center,mirror.normal)*mirror.normal;
+        s.light *= mirror.tint;
+    }
+    vec3 d = s.center-p;
     float distance = length(d);
-    if (distance <= radius) return 0.;
+    if (distance <= s.radius) return vec3(0.);
     d /= distance;
-    float cosine = dot(n,d), size = radius/distance;
-    if (cosine <= -size) return 0.;
-    vec3 origin = p+n*(2.*EPSILON);
-    if (mirrored) {
+    float cosine = dot(n,d), size = s.radius/distance;
+    if (cosine <= -size) return vec3(0.);
+    if (i >= pc.numEmissiveLights) { // a point light
+        if (distance < .01) return vec3(0.);
+        uint type = lights[i-pc.numEmissiveLights+1u].type;
+        return s.light*cosine/max(distance*distance,.01)*(type >= PROJECTOR ? projection(-d,type,cam.projector.xyz) : 1.);
+    }
+    if (root >= 0) {
         // Most points see no part of the sphere through the frame.
-        float t = dot(m.center-p,m.normal)/dot(d,m.normal);
-        vec3 at = p+t*d-m.center;
-        vec2 over = abs(vec2(dot(at,m.u),dot(at,m.v)))-m.size;
-        if (max(over.x,over.y) > 2.*radius*t/distance/max(.2,abs(dot(d,m.normal)))) return 0.;
+        float t = dot(mirror.center-p,mirror.normal)/dot(d,mirror.normal);
+        vec3 at = p+t*d-mirror.center;
+        vec2 over = abs(vec2(dot(at,mirror.u),dot(at,mirror.v)))-mirror.size;
+        if (max(over.x,over.y) > 2.*s.radius*t/distance/max(.2,abs(dot(d,mirror.normal)))) return vec3(0.);
     }
     // Part of the sphere is below the horizon near grazing angles.
     float facing = cosine >= size ? cosine : (cosine+size)*(cosine+size)/(4.*size);
+    return s.light*size*size*facing;
+}
+
+// Whether ray i of up to 16 from a point reaches a lamp, or its image in the
+// mirror found last. A sunflower pattern over the disk, coarse points first.
+// With shared rays a lamp may get a single one, so the pattern starts at a
+// different ring for each pixel. A point light must see past nothing at all.
+bool sphereRay(Glow s, vec3 p, vec3 n, bool mirrored, int i, float turn, float ring, bool point) {
+    vec3 d = normalize(s.center-p);
     vec3 u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.))), v = cross(d,u);
-    bool live = finalLight();
-    float turn = 6.2831853*rand();
-    int lit = 0, tested = live ? 4 : 1;
-    for (int i=0; i<tested; ++i) {
-        // A sunflower pattern over the disk, coarse points first.
-        float r = radius*sqrt((float(bitfieldReverse(uint(i)) >> 28u)+(live ? .5 : rand()*16.))/16.);
-        float a = turn+2.3999632*float(i);
-        vec3 to = center+r*(cos(a)*u+sin(a)*v)-origin, from = origin;
-        float left = length(to);
-        to /= left;
-        left -= radius;
-        bool blocked = false;
-        for (int leg=mirrored ? 0 : 1; leg<2 && !blocked; ++leg) {
-            float reach = left;
-            if (leg == 0) {
-                reach = dot(m.center-from,m.normal)/dot(to,m.normal);
-                vec3 off = from+reach*to-m.center;
-                blocked = reach <= 0. || abs(dot(off,m.u)) > m.size.x || abs(dot(off,m.v)) > m.size.y;
-            }
-            blocked = blocked || inShadowAreaLight(from,to,reach-4.*EPSILON);
-            // Go on from the glass toward the real sphere.
-            from += reach*to+m.normal*(2.*EPSILON);
-            to = reflect(to,m.normal);
-            left -= reach;
+    float r = s.radius*sqrt(finalLight() ? fract((float(bitfieldReverse(uint(i)) >> 28u)+.5)/16.+ring)
+                                         : (float(bitfieldReverse(uint(i)) >> 28u)+rand()*16.)/16.);
+    float a = turn+2.3999632*float(i);
+    vec3 from = p+n*(2.*EPSILON), to = s.center+r*(cos(a)*u+sin(a)*v)-from;
+    float left = length(to);
+    to /= left;
+    left -= s.radius;
+    for (int leg=mirrored ? 0 : 1; leg<2; ++leg) {
+        float reach = left;
+        if (leg == 0) {
+            reach = dot(mirror.center-from,mirror.normal)/dot(to,mirror.normal);
+            vec3 off = from+reach*to-mirror.center;
+            if (reach <= 0. || abs(dot(off,mirror.u)) > mirror.size.x || abs(dot(off,mirror.v)) > mirror.size.y) return false;
         }
-        if (!blocked) ++lit;
-        // Neighboring Gaussians overlap and average the penumbra themselves.
-        if (i == 3 && lit != 0 && lit != 4 && pc.updateGI != 17u) tested = 16;
+        if (inShadowAreaLight(from,to,reach-4.*EPSILON,!point)) return false;
+        // Go on from the glass toward the real sphere.
+        from += reach*to+mirror.normal*(2.*EPSILON);
+        to = reflect(to,mirror.normal);
+        left -= reach;
     }
-    return size*size*facing*float(lit)/float(tested);
+    return true;
+}
+
+float brightness(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
+
+// All glowing spheres, each directly and then once by way of each mirror. The
+// shadow cache also covers point lights, which mirrors do not pass on.
+vec3 sampleSpheres(vec3 p, vec3 n) {
+    // Remembered lamps are not measured again with everything else.
+    if (pc.updateGI == 1u && (pc.fieldFlags & 131072u) != 0u) return vec3(0.);
+    uint lamps = pc.updateGI == 21u ? 1u : sightKnown ? shadowSources() :
+                 pc.updateGI == 23u ? min(shadowSources(),shadowLamps) : pc.numEmissiveLights;
+    if (lamps == 0u) return vec3(0.);
+    // Find the mirrors once for all lamps. Skip the search in scenes with
+    // many solids.
+    uint mirrors = 0u;
+    if (pc.numCSGRoots <= 32u && pc.updateGI != 23u)
+        for (uint root=0u; root<pc.numCSGRoots; ++root) mirrors |= uint(polishedBox(root)) << root;
+    vec3 result = vec3(0.);
+    // Pixels start at different places, so that neighbors do not miss the
+    // same lamp.
+    float turn = 6.2831853*rand(), start = sightKnown ? rand() : 0., ring = sightKnown ? rand() : 0.;
+
+    // With the shadow cache, add up what is known first. The rest shares one
+    // set of rays by brightness, so more lamps do not mean more rays.
+    const uint room = 24u;
+    uint doubt[room], doubts = 0u;
+    float upTo[room], known = 0., open = 0.;
+    if (sightKnown) {
+        uint left = mirrors;
+        for (int root=-1; ; root=findLSB(left), left&=left-1u) {
+            bool usable = true;
+            if (root >= 0) loadMirror(uint(root),p,usable);
+            for (uint i=0u; usable && i<(root < 0 ? lamps : pc.numEmissiveLights); ++i) {
+                if (!isGlowingSphere(i)) continue;
+                uint bit = i < shadowLamps ? 1u << i : 0u;
+                bool sure = ((sightLit ^ sightDark) & bit) != 0u;
+                Glow s = glowOf(i);
+                vec3 light = root < 0 && sure && (sightDark & bit) != 0u ? vec3(0.) : sphereLight(s,p,n,root,i);
+                float weight = brightness(light);
+                if (weight > 0.) {
+                    if (root < 0 && sure) {
+                        result += light;
+                        known += weight;
+                    } else {
+                        // A full list lets the last entry stand for several.
+                        open += weight;
+                        uint at = min(doubts,room-1u);
+                        float others = at == 0u ? 0. : upTo[at-1u];
+                        if (doubts < room || rand()*(open-others) < weight) doubt[at] = i | uint(root+1) << 16;
+                        upTo[at] = open;
+                        doubts = at+1u;
+                    }
+                }
+            }
+            if (left == 0u) break;
+        }
+    }
+
+    // Four rays settle lit and dark points, penumbras take more.
+    uint tasks = sightKnown ? min(doubts,1u) : lamps*(1u+uint(bitCount(mirrors)));
+    uint left = mirrors, lamp = 0u;
+    int root = -1;
+    bool usable = true;
+    for (uint task=0u; task<tasks; ++task) {
+        Glow s;
+        vec3 light = vec3(0.), sum = vec3(0.);
+        int tested = finalLight() ? 4 : 1, lit = 0;
+        if (sightKnown) {
+            // Neighboring Gaussians overlap and average the noise themselves.
+            tested = int(ceil((pc.updateGI == 17u ? 4. : 16.)*open/(open+known)));
+        } else {
+            lamp = task%lamps;
+            if (task != 0u && lamp == 0u) {
+                root = findLSB(left);
+                left &= left-1u;
+                loadMirror(uint(root),p,usable);
+            }
+            if (!usable || (pc.updateGI != 21u && !isGlowingSphere(lamp))) continue;
+            s = glowOf(lamp);
+            light = sphereLight(s,p,n,root,lamp);
+            if (light == vec3(0.)) continue;
+        }
+        uint pick = noCell;
+        for (int i=0; i<tested; ++i) {
+            if (sightKnown) {
+                float at = open*(float(i)+start)/float(tested);
+                uint next = pick == noCell ? 0u : pick;
+                while (next+1u < doubts && upTo[next] < at) ++next;
+                if (next != pick) {
+                    pick = next;
+                    lamp = doubt[pick] & 65535u;
+                    int before = root;
+                    root = int(doubt[pick] >> 16)-1;
+                    if (root >= 0 && root != before) loadMirror(uint(root),p,usable);
+                    s = glowOf(lamp);
+                    light = sphereLight(s,p,n,root,lamp);
+                    light /= brightness(light);
+                    if (doubts == 1u && lamp >= pc.numEmissiveLights) tested = 1; // no penumbra
+                }
+            }
+            if (sphereRay(s,p,n,root >= 0,i,turn,ring,lamp >= pc.numEmissiveLights)) {
+                ++lit;
+                sum += light;
+            }
+            if (sightKnown) {
+                if (doubts == 1u && i == 3 && (lit == 0 || lit == 4)) tested = 4;
+            // Neighboring Gaussians overlap and average the penumbra themselves.
+            } else if (i == 3 && lit != 0 && lit != 4 && pc.updateGI != 17u) tested = 16;
+        }
+        result += sum*(sightKnown ? open : 1.)/float(tested);
+        if (pc.updateGI == 23u && lamp < shadowLamps) {
+            if (lit != 0) sightLit |= 1u << lamp;
+            else sightDark |= 1u << lamp;
+        }
+    }
+    return result;
 }
 
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
-    if (pc.numEmissiveLights == 0) return vec3(0.0);
+    sightKnown = shadowCaching() && (pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 17u);
+    if (sightKnown) recallSight(hitPoint,normal);
 
-    vec3 result = vec3(0.0);
+    vec3 result = albedo*sampleSpheres(hitPoint,normal);
+    if (pc.updateGI == 21u || pc.updateGI == 23u) return result;
 
     for (uint i = 0; i < pc.numEmissiveLights; i++) {
         EmissiveLight eLight = emissiveLights[i];
+        if (isGlowingSphere(i)) continue;
         if (pc.updateGI!=0u && pc.updateGI!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
@@ -695,20 +860,6 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         if (primitive.type == CSG_PRIM_BOX && primitive.param1 <= .02*min(primitive.param0,primitive.param2)
             && tr.rotX == 0. && tr.rotY == 0. && tr.rotZ == 0.) {
             result += emissiveColor * albedo * panelIrradiance(primitive,tr.scale,hitPoint,normal);
-            continue;
-        }
-
-        if (primitive.type == CSG_PRIM_SPHERE && eLight.primitiveIndex != cam.sourcePrimitive) {
-            vec3 center = vec3(primitive.x,primitive.y,primitive.z);
-            float radius = primitive.param0*tr.scale;
-            // Directly, then once by way of each mirror. Skip the search in
-            // scenes with many solids.
-            int mirrors = pc.numCSGRoots <= 32u ? int(pc.numCSGRoots) : 0;
-            for (int root=-1; root<mirrors; ++root) {
-                if (root >= 0 && !flatMirror(uint(root),hitPoint,center)) continue;
-                vec3 tint = root < 0 ? vec3(1.) : mirror.tint;
-                result += emissiveColor * albedo * tint * sphereIrradiance(center,radius,hitPoint,normal,root >= 0);
-            }
             continue;
         }
 
@@ -747,7 +898,7 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 
         // Shadow test
         vec3 shadowOrigin = hitPoint + normal * EPSILON * 2.0;
-        if (inShadowAreaLight(shadowOrigin, lightDir, dist - EPSILON * 4.0)) {
+        if (inShadowAreaLight(shadowOrigin, lightDir, dist - EPSILON * 4.0, true)) {
             continue;
         }
 
@@ -868,6 +1019,9 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
     if (!entering && !reflected) angularShift = redDirection-refracted;
 }
 
+// A matte surface at the end of a path, still to be lit.
+struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; };
+
 // MAIN RENDER LOOP
 // ============================================================================
 vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver,
@@ -882,6 +1036,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     Ray reflection;
     float reflectionWeight = 0.;
     vec3 redDirection = ray.direction;
+    // Light both ends in one place. The compiler copies the light code into
+    // every call and runs out of IDs with several.
+    Matte ends[2];
+    ends[0].weight = ends[1].weight = vec3(0.);
+    int part = 0;
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
     for (int bounce = 0; bounce <= MAX_BOUNCES; bounce++) {
@@ -896,6 +1055,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             // ended in total internal reflection at the bounce limit.
             exitDirection = ray.direction;
             transmitted = color;
+            part = 1;
             ray = reflection;
             receiver = frontReceiver;
             throughput = vec3(reflectionWeight);
@@ -1000,7 +1160,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             Material floorMat = materials[pc.floorMaterialId];
             vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
 
-            color += throughput * shadeDiffuse(hitPoint,normal,floorColor,1u,bounce == 0);
+            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0);
             terminated = true;
             continue;
         }
@@ -1071,7 +1231,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.origin = hitPoint + normal * EPSILON * 2.0;
                 ray.direction = metalDirection(ray.direction,normal,mat.roughness);
             } else {
-                color += throughput * shadeDiffuse(hitPoint,normal,matColor,2u + hitRoot,bounce == 0);
+                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0);
                 terminated = true;
                 continue;
             }
@@ -1107,7 +1267,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            color += throughput * shadeDiffuse(hitPoint,normal,baseColor,0x80000000u | hitInstance,bounce == 0);
+            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0);
             terminated = true;
             continue;
         }
@@ -1190,6 +1350,14 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     // that never escaped to sky or hit diffuse) - add background with remaining throughput
     if (!terminated) {
         color += throughput * escapedRadiance(ray.direction, receiver);
+    }
+
+    for (int i = 0; i <= part; ++i) {
+        Matte end = ends[i];
+        if (end.weight == vec3(0.)) continue;
+        vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
+        color += light;
+        if (i < part) transmitted += light;
     }
 
     // Keep invalid paths out of the display.
@@ -1510,6 +1678,10 @@ void sampleLight(uint i) {
 }
 
 void main() {
+    if (pc.updateGI == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 1u || pc.updateGI == 21u || pc.updateGI == 23u) { updateSurface(); return; }
     if (pc.updateGI >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
@@ -1527,7 +1699,6 @@ void main() {
         return;
     }
     if (pc.updateGI == 10u) { publishOptical(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI==1u) { updateSurface(); return; }
     if (pc.updateGI==3u) { carryGloss(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     bool subpixel = pc.updateGI == 9u;
     if (antialiasing() && pc.updateGI == 0u && all(equal(gl_GlobalInvocationID,uvec3(0)))) {

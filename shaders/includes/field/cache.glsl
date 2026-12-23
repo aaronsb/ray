@@ -1,7 +1,7 @@
 const uint side = 32u;
 const uint area = side*side;
 const uint budget = 192u;
-const uint patches = 65536u;
+const uint patches = 262144u;
 struct Gaussian {
     vec3 mean;
     uint batches;

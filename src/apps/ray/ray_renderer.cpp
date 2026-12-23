@@ -233,6 +233,8 @@ void RayRenderer::releaseSwapChainResources() {
 void RayRenderer::releaseResources() {
     m_splatPass.reset();
     m_livePass.reset();
+    m_memoryPass.reset();
+    m_shadowPass.reset();
     VkDevice dev = m_window->device();
 
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -476,6 +478,7 @@ bool RayRenderer::queueSplatExport(const QString& path, int views, int frames) {
     m_bakeOrigin = m_camera;
     m_capturePending = true;
     m_captureFrames = frames;
+    rememberLight(false); // the bake measures its own light
     m_window->setProperty("splatExport", true);
     m_window->requestUpdate();
     return true;
@@ -577,10 +580,10 @@ void RayRenderer::startNextFrame() {
     }
     if (m_frameIndex >= uint32_t(m_window->concurrentFrameCount())) {
         // Bound idle redraws when a close view exceeds the directional cache.
-        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[3 * frame + 1];
-        const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[3 * frame + 2];
-        m_quietFrames = (m_feedback[3 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
-        const bool busy = m_feedback[3 * frame] || glossy || photonsPending();
+        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[4 * frame + 1];
+        const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[4 * frame + 2];
+        m_quietFrames = (m_feedback[4 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
+        const bool busy = m_feedback[4 * frame] || glossy || photonsPending();
         m_lightQuiet = busy ? 0 : m_lightQuiet + 1;
         m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
@@ -604,6 +607,8 @@ void RayRenderer::startNextFrame() {
         if (m_gpuFrameMs > 0) m_shownGpuMs += (m_gpuFrameMs - m_shownGpuMs) * (m_shownGpuMs > 0 ? .1f : 1.f);
         title += QString(" · %1 ms GPU").arg(m_shownGpuMs, 0, 'f', 1);
         if (const auto lamps = m_lights.emissiveCount()) title += QString(" · %1 lamps").arg(lamps);
+        if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
+        title += lightMemoryStatus();
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -653,7 +658,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || refine) {
         m_window->requestUpdate();
     } else {
         m_lastFrameTime = 0;
@@ -825,7 +830,9 @@ void RayRenderer::applyTrackCamera(const parametric::SceneData& frame) {
 }
 
 void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
-    m_trackTime += std::min(dt, .1);
+    if (!m_seeking) m_trackTime += std::min(dt, .1);
+    m_tracksPaused = m_seeking;
+    m_seeking = false;
     parametric::SceneData frame;
     try {
         frame = parametric::SceneLoader::sample(*m_scene, m_trackTime);
@@ -873,12 +880,14 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     const bool materials = changed.count("material") || changed.count("materials");
     const bool lights = changed.count("sun") || changed.count("light");
     // Emitters that move or change their glow leave every receiver in place.
-    bool onlyLights = true;
+    // A track that holds still leaves everything in place.
+    bool onlyLights = true, anything = false;
     if (materials) {
         frame.materials.overrideDispersion(m_dispersionOverride);
         const uint32_t emissive = uint32_t(parametric::MaterialType::Emissive);
         for (size_t i = 0; i < frame.materials.count(); ++i) {
             const auto &before = m_materials.materials()[i], &after = frame.materials.materials()[i];
+            anything |= memcmp(&before, &after, sizeof(after)) != 0;
             if ((before.type != emissive || after.type != emissive) && memcmp(&before, &after, sizeof(after)))
                 onlyLights = false;
         }
@@ -889,10 +898,12 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         for (const auto& node : before.nodes())
             if (node.type == uint32_t(parametric::CSGNodeType::Primitive))
                 glows[node.left] = m_materials.materials()[node.materialId].type == uint32_t(parametric::MaterialType::Emissive);
-        for (size_t i = 0; i < glows.size(); ++i)
-            if (!glows[i] && (memcmp(&before.primitives()[i], &frame.csg.primitives()[i], sizeof(before.primitives()[i])) ||
-                              memcmp(&before.transforms()[i], &frame.csg.transforms()[i], sizeof(before.transforms()[i]))))
-                onlyLights = false;
+        for (size_t i = 0; i < glows.size(); ++i) {
+            if (!memcmp(&before.primitives()[i], &frame.csg.primitives()[i], sizeof(before.primitives()[i])) &&
+                !memcmp(&before.transforms()[i], &frame.csg.transforms()[i], sizeof(before.transforms()[i]))) continue;
+            anything = true;
+            if (!glows[i]) onlyLights = false;
+        }
     }
     if (shapes) {
         m_csgScene = std::move(frame.csg);
@@ -911,15 +922,25 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         m_materials.updatePrefix(frame.materials);
     }
     if (lights) {
+        const auto before = m_lights.buildBuffer();
+        // The size of the sun and the sky are not in that buffer.
+        anything |= m_lights.skyAmbient() != frame.lights.skyAmbient() ||
+                    m_lights.sunAngularRadius() != frame.lights.sunAngularRadius();
         m_lights.sun = frame.lights.sun;
         std::copy(frame.lights.pointLights.begin(), frame.lights.pointLights.end(), m_lights.pointLights.begin());
-        upload(m_lightBuffer, m_lights.buildBuffer());
+        const auto after = m_lights.buildBuffer();
+        anything |= memcmp(before.data(), after.data(), after.size() * sizeof(after[0])) != 0;
+        upload(m_lightBuffer, after);
     }
-    if (shapes || materials || lights) {
+    if (anything) {
         findEmissiveLights();
         upload(m_emissiveLightBuffer, m_lights.emissiveBuffer());
         // The indirect-light cache is invalid once a surface moves.
-        if (onlyLights && !m_field.room && !m_field.clear) m_field.follow = true;
+        if (onlyLights && !m_field.room && !m_field.clear) {
+            m_field.follow = true;
+            m_field.remembered = m_memoryPass && !lights;
+            m_memoryRest = 0;
+        }
         else m_field.clear = true;
         m_sheetBands = 0;
         m_causticsNeedUpdate = true;
@@ -1083,7 +1104,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 19};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 22};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1162,6 +1183,8 @@ void RayRenderer::createDescriptorSet() {
         write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
         bindLiveSplats();
+        bindLightMemory();
+        bindShadowCache();
     }
 }
 
@@ -1174,8 +1197,8 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 21> bindings{};
-    for (uint32_t i : {19u, 20u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    std::array<VkDescriptorSetLayoutBinding, 24> bindings{};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -2322,14 +2345,15 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.bgB = m_background.b;
     pc.skyAmbient = m_lights.skyAmbient();
     pc.updateGI = 0;
-    if (m_field.clear) m_field.frame = 0;
+    if (m_field.clear) m_field.frame = 0, m_shadowReset = true;
     if (m_field.clear || m_field.relight) m_field.glassFrame = 0;
     pc.fieldFrame = m_field.frame;
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
     if (m_splatPass && !probes.table.empty()) pc.fieldFlags |= 8192u;
     if (m_field.clear) m_field.lightFrame = 0;
-    else if (m_field.follow) m_field.lightFrame = m_field.frame + 1;
-    if (m_field.follow && !m_field.clear) pc.fieldFlags |= 32768u;
+    else if (m_field.follow && !m_field.remembered) m_field.lightFrame = m_field.frame + 1;
+    if (m_field.follow && !m_field.clear && !m_field.remembered) pc.fieldFlags |= 32768u;
+    if (m_memoryPass) pc.fieldFlags |= 131072u;
     if (liveSplats()) pc.fieldFlags |= 65536u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
@@ -2387,7 +2411,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_lightQuiet < 4) {
         for (uint32_t at = 24; at <= m_aaFrames; at *= 4) refresh |= at == m_aaFrames;
     } else if (m_aaRounds && (m_aaRounds == 2 || (m_aaFrames > m_aaRefreshed + 8 &&
-                                                  !m_feedback[3 * m_window->currentFrame() + 2]))) {
+                                                  !m_feedback[4 * m_window->currentFrame() + 2]))) {
         --m_aaRounds;
         refresh = true;
     }
@@ -2402,6 +2426,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (optics) pc.fieldFlags |= 2048u;
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
+    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending) {
+        recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
+        m_shadowReset = false;
+        pc.fieldFlags |= 262144u;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    }
     const uint32_t spanX = 16 * pc.pixelStride * pc.sliceCount;
     const uint32_t spanY = 16 * pc.pixelStride;
     uint32_t groupCountX = (pc.width + spanX - 1) / spanX;
@@ -2482,13 +2512,14 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         0, 1, &ready, 0, nullptr, 0, nullptr);
-    const auto offset = m_window->currentFrame() * 3 * sizeof(uint32_t);
+    const auto offset = m_window->currentFrame() * 4 * sizeof(uint32_t);
     VkBufferCopy feedback[] = {{0, offset, 4}, {LightField::glossOffset, offset+4, 4}};
     m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_gaussianBuffer, m_feedbackBuffer, m_field.room ? 1 : 2, feedback);
     if (aa) {
         VkBufferCopy demand{12,offset+8,4};
         m_devFuncs->vkCmdCopyBuffer(cmdBuf,m_lensBuffer,m_feedbackBuffer,1,&demand);
     }
+    if (pc.fieldFlags & 262144u) copyShadowCount(cmdBuf, offset + 12);
     ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     ready.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
@@ -2700,7 +2731,7 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
-    const auto feedbackBytes = 3 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
+    const auto feedbackBytes = 4 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
     createBuffer(feedbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_feedbackBuffer, m_feedbackMemory);
@@ -2708,6 +2739,7 @@ void RayRenderer::createGaussianBuffer() {
     if (m_devFuncs->vkMapMemory(m_window->device(), m_feedbackMemory, 0, feedbackBytes, 0, &mapped) != VK_SUCCESS)
         qFatal("Cannot map field request counters");
     m_feedback = static_cast<uint32_t*>(mapped);
+    memset(m_feedback, 0, feedbackBytes);
 
     using parametric::MaterialType;
     const auto& materials = m_materials.materials();
@@ -2742,6 +2774,7 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
     }
     m_field.follow = false;
     if (m_field.clear) {
+        forgetLight();
         sync(compute, readWrite, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, VK_WHOLE_SIZE, 0);
         sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -2773,6 +2806,7 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, readWrite);
+    if (m_memoryPass) recordLightMemory(cmdBuf, pc);
 
     if (!m_field.room) {
         if ((pc.fieldFlags & 64u) && pc.fieldFrame) {
@@ -2953,6 +2987,13 @@ bool RayRenderer::createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage
 void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                    VkMemoryPropertyFlags properties,
                                    VkBuffer& buffer, VkDeviceMemory& memory) {
+    if (!tryBuffer(size, usage, properties, buffer, memory)) qFatal("Failed to allocate a buffer of %llu MB", size >> 20);
+}
+
+// For memory that Ray can do without.
+bool RayRenderer::tryBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                                   VkMemoryPropertyFlags properties,
+                                   VkBuffer& buffer, VkDeviceMemory& memory) {
     VkDevice dev = m_window->device();
 
     VkBufferCreateInfo bufferInfo{};
@@ -2962,7 +3003,8 @@ void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     if (m_devFuncs->vkCreateBuffer(dev, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
-        qFatal("Failed to create buffer");
+        buffer = VK_NULL_HANDLE;
+        return false;
     }
 
     VkMemoryRequirements memRequirements;
@@ -2980,10 +3022,14 @@ void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     }
 
     if (m_devFuncs->vkAllocateMemory(dev, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
-        qFatal("Failed to allocate buffer memory");
+        m_devFuncs->vkDestroyBuffer(dev, buffer, nullptr);
+        buffer = VK_NULL_HANDLE;
+        memory = VK_NULL_HANDLE;
+        return false;
     }
 
     m_devFuncs->vkBindBufferMemory(dev, buffer, memory, 0);
+    return true;
 }
 
 void RayRenderer::createImage(uint32_t width, uint32_t height, VkFormat format,
@@ -3458,7 +3504,9 @@ bool RayRenderer::fieldKey(int key) {
         if (key == Qt::Key_A + preset.key - 'a') return viewpoint(name);
     if (m_splatPass && splatKey(key)) return true;
     // Physics scenes own their unmodified keys. Do not steal a binding.
-    if (m_physics && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (m_physics && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (key == Qt::Key_F4) return cacheShadows(!m_cacheShadows);
+    if (key == Qt::Key_F5) return rememberLight(!m_memoryPass);
     if (key == Qt::Key_F6) return showSplats(!m_showSplats);
     if (key == Qt::Key_F9) {
         m_field.bounce = !m_field.bounce;

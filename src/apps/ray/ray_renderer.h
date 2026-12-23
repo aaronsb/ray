@@ -188,6 +188,12 @@ public:
     bool showSplats(bool on);
     bool showingSplats() const { return m_showSplats; }
     bool setSplatSize(float size);
+    // Light memory, see light_memory.cpp
+    bool canRememberLight() const;
+    bool rememberLight(bool on);
+    // Shadow cache, see shadow_cache.cpp
+    bool cacheShadows(bool on);
+    bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
@@ -251,6 +257,20 @@ public:
         if (!m_scene) return false;
         if (restart) m_trackTime = 0;
         m_tracksPaused = restart ? false : !m_tracksPaused;
+        if (m_tracksPaused) {
+            printf("Tracks paused at %.4f\n", m_trackTime);
+            fflush(stdout);
+        }
+        m_window->requestUpdate();
+        return true;
+    }
+
+    // Show one moment of the tracks and stay there.
+    bool seekTracks(double seconds) {
+        if (!m_scene) return false;
+        m_trackTime = seconds;
+        m_tracksPaused = false;
+        m_seeking = true;
         m_window->requestUpdate();
         return true;
     }
@@ -276,7 +296,7 @@ private:
 
     RayCamera m_camera;
     double m_trackTime = 0;
-    bool m_tracksPaused = false;
+    bool m_tracksPaused = false, m_seeking = false;
     void applyCamera(const parametric::SceneCamera& camera);
     void applyTrackCamera(const parametric::SceneData& frame);
 
@@ -349,6 +369,20 @@ private:
     void createPresentPipeline();
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
     std::optional<parametric::SplatSet> m_splats;
+    struct MemoryPass;
+    std::shared_ptr<MemoryPass> m_memoryPass;
+    int m_memoryRest = 0; // frames since a lamp last moved
+    void bindLightMemory();
+    void recordLightMemory(VkCommandBuffer cmd, RayPushConstants pc);
+    void forgetLight();
+    QString lightMemoryStatus() const;
+    struct ShadowPass;
+    std::shared_ptr<ShadowPass> m_shadowPass;
+    bool m_cacheShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
+    void bindShadowCache();
+    void copyShadowCount(VkCommandBuffer cmd, VkDeviceSize at);
+    bool m_shadowReset = false; // a shape changed
+    void recordShadowCache(VkCommandBuffer cmd, RayPushConstants pc, bool shapesMoved);
     struct SplatPass;
     std::shared_ptr<SplatPass> m_splatPass;
     // Gaussians placed on this scene's meshes, drawn in place of them
@@ -583,6 +617,8 @@ private:
     void buildAccelerationStructures();
 
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
+    bool tryBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
+                   VkBuffer& buffer, VkDeviceMemory& memory);
     bool createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory);
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                       VkMemoryPropertyFlags properties, VkBuffer& buffer,
@@ -629,6 +665,8 @@ signals:
     void exportProgress(int view, int views);
     void exportFinished(const QString& path, bool ok);
     void splatOverlayChanged(bool geometry, bool caustics);
+    void lightMemoryChanged(bool on);
+    void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);

@@ -12,7 +12,8 @@ import gpu
 QUEUE = (8 + 4 * 192) * 4
 RECORD = struct.Struct("<3fIfIfI")
 GLOSS = struct.Struct("<3fI3ff3fI3fI")
-GLOSS_QUEUE = QUEUE + 65536 * (RECORD.size + 2 * 32)
+PATCHES = 262144
+GLOSS_QUEUE = QUEUE + PATCHES * (RECORD.size + 2 * 32)
 GLOSS_BUDGET = 2048
 GLOSS_DATA = GLOSS_QUEUE + 4 * (4 + 3 * GLOSS_BUDGET + 131072)
 GLOSS_TARGETS = GLOSS_DATA + 131072 * GLOSS.size
@@ -113,13 +114,13 @@ def capture(directory, scene, frames, *extra):
         start = QUEUE + 32768 + 5 * (256**2 + 5 * 512**2) * 4
         count = 5120
     elif scene == "optics/glass-sphere":
-        start, count = QUEUE, 65536
+        start, count = QUEUE, PATCHES
         assert f"caustic history {min(frames,128)}.0 passes" in run.stdout, run.stdout
     elif frames == 10:
         # The direct view must get floor coverage even when the gem requests
         # the same cells through a low-priority refracted path.
-        anchors = QUEUE + 65536 * RECORD.size
-        points = struct.iter_unpack("<3fI4f", data[anchors:anchors + 65536 * 32])
+        anchors = QUEUE + PATCHES * RECORD.size
+        points = struct.iter_unpack("<3fI4f", data[anchors:anchors + PATCHES * 32])
         floor = [(x, z) for x, y, z, surface, nx, ny, nz, radius in points
                  if surface and abs(y + 1.4) < .001 and ny > .99]
         assert len(floor) > 200, f"only {len(floor)} floor locations at frame 10"
@@ -129,7 +130,7 @@ def capture(directory, scene, frames, *extra):
         result = re.search(r"Photon verification: (\d+) reused, (\d+) mismatches", run.stdout)
         assert result and int(result[1]) > 0 and int(result[2]) == 0, run.stdout
         print(result[0])
-        start, count = QUEUE, 65536
+        start, count = QUEUE, PATCHES
     # Above its two state bits, the last word holds the frame of the last measurement.
     records = [(*r[:7], r[7] & 3) for r in RECORD.iter_unpack(data[start:start + count * RECORD.size])]
     assert start != QUEUE or max(r[7] >> 2 for r in RECORD.iter_unpack(data[start:start + count * RECORD.size])) <= frames

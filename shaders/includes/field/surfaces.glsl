@@ -1,6 +1,9 @@
 // The general field stores incident diffuse light in world space. Meshes
 // that can move receive it but never leave stale shadows in it.
 const float patchSize = .24;
+#ifndef ROOM_FIELD
+#include "field/memory.glsl"
+#endif
 
 uint patchIndex(ivec3 cell, uint surface) {
     uvec3 c = uvec3(cell);
@@ -101,6 +104,9 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         vec3 d = (a.point-p)/patchSize;
         float d2 = dot(d,d);
         vec3 light = gi.samples[k].mean;
+#ifndef ROOM_FIELD
+        if (lightMemory()) light += memoryLight[k].rgb;
+#endif
         if (debugField()) {
             uint status = gi.samples[k].status & 3u;
             light = status == 1u ? vec3(.02,.7,.18) :
@@ -142,9 +148,10 @@ float sphereVisibility(vec3 p, vec3 dir) {
 }
 
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
+    bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
-    if (getSunLight(dir,light) && dot(n,dir)>0.) {
+    if (!lampsOnly && getSunLight(dir,light) && dot(n,dir)>0.) {
         float visibility = 1.;
 #if FEATURE_SHADOWS
         vec3 origin = p + n*(2.*EPSILON);
@@ -169,7 +176,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     result += sampleEmissiveLights(p,n,albedo);
 #endif
 #if FEATURE_POINT_LIGHTS
-    result += evaluatePointLights(p,n,albedo);
+    if (!lampsOnly && !sightKnown) result += evaluatePointLights(p,n,albedo);
 #endif
     return result;
 }
@@ -193,9 +200,11 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     return result;
 }
 
-// Sample exactly one diffuse bounce. Projectors, glass and explicit
-// emitters belong to the live direct and caustic terms.
-vec3 incidentLight(vec3 origin, vec3 d) {
+// Follow one diffuse bounce. False if it leaves the scene or meets a surface
+// that does not scatter. Projectors, glass and explicit emitters belong to
+// the live direct and caustic terms.
+bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 albedo, out vec3 light) {
+    light = vec3(0.);
     float t;
     vec3 n;
     int mat;
@@ -211,12 +220,9 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     float meshT;
     vec3 meshN;
     uint meshMat, instance, face;
-    // Find the surface first and light it in one place. The compiler copies
-    // directDiffuse into every call and runs out of IDs with several.
-    vec3 p, normal, albedo;
     if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
-        if (m.type != MAT_DIFFUSE) return vec3(0.);
+        if (m.type != MAT_DIFFUSE) return false;
         p = origin+meshT*d;
         normal = meshN;
         albedo = vec3(m.r,m.g,m.b);
@@ -226,40 +232,127 @@ vec3 incidentLight(vec3 origin, vec3 d) {
         normal = floorN;
         albedo = surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z));
     } else {
-        if (!hit) return vec3(pc.skyAmbient);
+        if (!hit) {
+            if (pc.updateGI == 1u) light = vec3(pc.skyAmbient);
+            return false;
+        }
         Material m = materials[mat];
-        if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return vec3(0.);
+        if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return false;
         p = origin+t*d;
         normal = n;
         albedo = surfaceColor(m,csgLocalPoint(root,p));
     }
-    return directDiffuse(p,normal,albedo);
+    return true;
 }
 
-void updateSurface() {
-    uint tier;
-    uint id = nextPatch(tier);
-    Anchor a = gi.pending[id];
-    Anchor old = gi.anchors[id];
-    bool reset = old.surface != a.surface || any(notEqual(a.point,old.point)) ||
-                 any(notEqual(a.normal,old.normal));
+#ifndef ROOM_FIELD
+// Average the rays of one job into one state. Four jobs share a workgroup.
+void remember(uint job, uint state, vec3 light) {
     uint lane = gl_LocalInvocationIndex;
-    const uint lanes = 32u;
-    vec3 light = vec3(0.);
-    if (lane < lanes) {
-        uint batch = reset ? 0u : gi.samples[id].batches;
+    terms[lane] = vec4(light,0.);
+    barrier();
+    for (uint jump=memoryRays/2u; jump>0u; jump>>=1u) {
+        if (lane%memoryRays < jump) terms[lane] += terms[lane+jump];
+        barrier();
+    }
+    if (lane%memoryRays != 0u || job >= min(memoryQueued,memoryJobs) || state >= memoryJob[job].count) return;
+    uint id = memoryJob[job].id, at = memoryJob[job].slot[state]*patches+id, name = patchName(gi.anchors[id]);
+    uvec2 entry = remembered[at];
+    uint n = visits(entry,name);
+    vec3 before = vec3(unpackHalf2x16(entry.x),unpackHalf2x16(entry.y & 0xffffu).x);
+    vec3 mean = mix(before,terms[lane].xyz/float(memoryRays),1./float(n+1u));
+    remembered[at] = uvec2(packHalf2x16(mean.rg),
+                           (packHalf2x16(vec2(mean.b,0.)) & 0xffffu) | name << 16 | min(n+1u,63u) << 26);
+}
+#endif
+
+// Pass 1 measures all light that has no memory, one patch per workgroup.
+// Pass 21 measures remembered lamps. Its states share the bounce rays, which
+// are the same for every lamp. Pass 23 finds the lamps that shadow cells see.
+// All light their points in a single place, because the compiler copies
+// directDiffuse into every call and runs out of IDs with several.
+void updateSurface() {
+    bool remembering = pc.updateGI == 21u, sighting = pc.updateGI == 23u;
+    uint lane = gl_LocalInvocationIndex, tier, id, job = 0u, states = 1u;
+    uint lanes = 32u;
+    Anchor a;
+    bool reset = false, busy;
+#ifndef ROOM_FIELD
+    if (remembering) {
+        lanes = memoryRays;
+        job = 4u*gl_WorkGroupID.x + lane/lanes;
+        lane %= lanes;
+        busy = job < min(memoryQueued,memoryJobs);
+        id = busy ? memoryJob[job].id : 0u;
+        states = busy ? memoryJob[job].count : 0u;
+        a = gi.anchors[id];
+    } else if (sighting) {
+        uint slot = gl_WorkGroupID.x*256u+lane;
+        id = slot < shadowCount ? shadowList[slot] : 0u;
+        busy = false;
+        // A cell that has seen enough looks again only now and then.
+        if (slot < shadowCount && (shadowCell[id].tests*shadowRays < 64u || ((shadowFrame+id) & 15u) == 0u)) states = shadowRays;
+        else states = 0u;
+        a = Anchor(vec3(shadowCell[id].at[0],shadowCell[id].at[1],shadowCell[id].at[2]),0u,
+                   normalize(unpackSnorm4x8(shadowCell[id].normal).xyz+vec3(0.,1e-9,0.)),0.);
+    } else
+#endif
+    {
+        id = nextPatch(tier);
+        a = gi.pending[id];
+        Anchor old = gi.anchors[id];
+        reset = old.surface != a.surface || any(notEqual(a.point,old.point)) || any(notEqual(a.normal,old.normal));
+        busy = lane < lanes;
+    }
+    vec3 p, normal, albedo, light = vec3(0.);
+    bool hit = false;
+    if (busy) {
+        uint batch = remembering ? pc.fieldFrame : reset ? 0u : gi.samples[id].batches;
         rngState = pcgHash(id*lanes+lane) ^ pcgHash(batch);
         // Rotate the stratified disk for each batch so the same angular
         // sectors do not always coincide with the same radial strata.
         float radius2 = (float(lane)+rand())/float(lanes);
         float turn = float(pcgHash(id ^ pcgHash(batch))) / 4294967296.;
-        float angle = fract(turn + (float(bitfieldReverse(lane) >> 27) + rand())/float(lanes));
+        float angle = fract(turn + (float(bitfieldReverse(lane) >> (remembering ? 26 : 27)) + rand())/float(lanes));
         vec3 d = cosineWeightedHemisphere(a.normal,radius2,angle);
-        light = incidentLight(a.point + a.normal*(2.*EPSILON),d);
-        if (any(isnan(light)) || any(isinf(light))) light = vec3(0.);
-        // Bound rare near-emitter outliers before caching them across views.
-        light *= min(1.,4./max(.001,dot(light,vec3(.2126,.7152,.0722))));
+        hit = bounceSurface(a.point + a.normal*(2.*EPSILON),d,p,normal,albedo,light);
     }
-    integratePatch(id,light,lanes,reset);
-    if (lane==0u) gi.anchors[id] = a;
+#ifndef ROOM_FIELD
+    if (sighting) {
+        rngState = pcgHash(id ^ pcgHash(shadowFrame));
+        // Points beside this one may lie inside a curved wall. The next frame
+        // brings another pixel's point, and the neighbors have theirs.
+        hit = true;
+        p = a.point;
+        normal = a.normal;
+        albedo = vec3(1.);
+        sightLit = sightDark = 0u;
+    }
+#endif
+    for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : 1u); ++state) {
+        if (hit && state < states) {
+#ifndef ROOM_FIELD
+            if (remembering) lampPlace = memoryPlace[memoryJob[job].slot[state]].xyz;
+#endif
+            light = directDiffuse(p,normal,albedo);
+            if (any(isnan(light)) || any(isinf(light))) light = vec3(0.);
+            // Bound rare near-emitter outliers before caching them across views.
+            light *= min(1.,(remembering ? 16. : 4.)/max(.001,dot(light,vec3(.2126,.7152,.0722))));
+        } else if (remembering) light = vec3(0.);
+#ifndef ROOM_FIELD
+        if (remembering) remember(job,state,light);
+        else if (!sighting)
+#endif
+            integratePatch(id,light,lanes,reset);
+    }
+#ifndef ROOM_FIELD
+    if (sighting && states != 0u) {
+        shadowCell[id].freshLit = sightLit;
+        shadowCell[id].freshDark = sightDark;
+        shadowCell[id].lit |= sightLit;
+        shadowCell[id].dark |= sightDark;
+        ++shadowCell[id].tests;
+    }
+#endif
+    if (!remembering && !sighting && lane==0u) gi.anchors[id] = a;
 }

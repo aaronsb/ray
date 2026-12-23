@@ -119,6 +119,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/light_memory.cpp
+    src/apps/ray/shadow_cache.cpp
     src/apps/ray/walk.cpp
 )
 
@@ -168,6 +170,9 @@ if(BUILD_TESTING)
     add_executable(walker_test tests/walker.cpp)
     target_link_libraries(walker_test PRIVATE ray_physics)
     add_test(NAME walker COMMAND walker_test)
+    add_executable(light_memory_test tests/light_memory.cpp)
+    target_link_libraries(light_memory_test PRIVATE ray_scene)
+    add_test(NAME light_memory COMMAND light_memory_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
