@@ -135,11 +135,12 @@ def main():
     a = (i * (n + 1) + j).ravel()
     faces = np.concatenate([np.stack([a, a + 1, a + n + 2], -1), np.stack([a, a + n + 2, a + n + 1], -1)])
     write_obj(args.folder / "ground.obj", "land.mtl", vertices, [("ground", faces)])
-    colors = {"ground": (.15, .16, .07)}
+    colors = {"ground": (.20, .15, .08)}
     for name, variant in plants.models():
         bark, green = plants.colors(name, variant)
         colors |= {f"bark-{name}": bark, f"leaf-{name}{variant}": green}
-    (args.folder / "land.mtl").write_text("".join(f"newmtl {m}\nKd {r} {g} {b}\n" for m, (r, g, b) in colors.items()))
+    (args.folder / "land.mtl").write_text("".join(
+        f"newmtl {m}\nKd {r} {g} {b}\n" + "translucent .6\n" * m.startswith("leaf") for m, (r, g, b) in colors.items()))
     with ProcessPoolExecutor() as pool:
         triangles = dict(pool.map(write_plant, [(args.folder, *m, args.seed) for m in plants.models()]))
     things = place(ground, across, size, args.trees, args.under, args.seed)
@@ -158,7 +159,7 @@ def main():
 ; Written by tools/landscape/generate.py with seed {args.seed}.
 (physics off)
 (background 0.45 0.62 0.85)
-(sun (azimuth 130) (elevation 38) (color 1.0 0.94 0.84) (intensity 1.1) (ambient 0.28))
+(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.0004))
 (obj-mesh ground "ground.obj") (instance ground (at 0 0 0) file-materials)
 """ + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in triangles) + "".join(lines) + f"""(render (caustics off) (focal-length 30))
 (track eye (loop on) (ease spline) {keys[0]})

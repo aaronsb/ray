@@ -761,6 +761,8 @@ public:
                 sun.angularRadius = static_cast<float>(prop[1].asNumber());
             } else if (key == "ambient" && prop.size() >= 2) {
                 sun.ambient = static_cast<float>(prop[1].asNumber());
+            } else if (key == "haze" && prop.size() >= 2) {
+                sun.haze = static_cast<float>(prop[1].asNumber());
             }
         }
     }
@@ -1075,6 +1077,7 @@ public:
             out.type = uint32_t(glow > 0 ? MaterialType::Emissive : MaterialType::Diffuse);
             out.r = c.x; out.g = c.y; out.b = c.z;
             out.emissive = glow;
+            out.through = m.through;
             if (glow <= 0 && !(m.image.empty() && m.mask.empty()))
                 out.baseMap = data_.materials.addImage(m.image, m.mask);
             ids.push_back(data_.materials.add(name + "/" + m.name, out, MaterialFamily::Unspecified));

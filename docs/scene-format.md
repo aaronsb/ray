@@ -119,7 +119,8 @@ material library.
 (instance chapel (at 0 0 0) file-materials)
 ```
 
-Ray reads `Kd`, `Ke` and `map_Kd`. The image path is relative to the
+Ray reads `Kd`, `Ke` and `map_Kd`. Its own line `translucent 0.6` lets a
+thin leaf pass on that share of the sunlight it would reflect. The image path is relative to the
 library and may contain spaces or backslashes. Ray ignores options such as
 `-s`. It samples the image at the `vt` coordinates with bilinear filtering
 and repeat wrapping, converts it to linear color and multiplies it by `Kd`.
@@ -298,6 +299,9 @@ and body width grow with it.
   sets directional light. Azimuth starts at +Z and increases toward +X.
   Angles and the apparent disk radius are in degrees. A direction vector
   can replace the angles.
+  `(haze 0.0004)` is the part of the view that the air hides per unit of
+  distance. It works in landscapes, which are scenes of 32 or more meshes
+  without physics or caustics.
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.

@@ -4,8 +4,8 @@
 struct RayRenderer::WorldTree {
     RayRenderer& r;
     AccelerationStructure tree;
-    VkBuffer input{}, scratch{};
-    VkDeviceMemory inputMemory{}, scratchMemory{};
+    VkBuffer input{}, scratch{}, canopy{};
+    VkDeviceMemory inputMemory{}, scratchMemory{}, canopyMemory{};
     VkAccelerationStructureInstanceKHR* mapped = nullptr;
     VkDeviceAddress inputAddress = 0, scratchAddress = 0;
     std::vector<VkDeviceAddress> levels; // of m_bottomLevels
@@ -14,6 +14,7 @@ struct RayRenderer::WorldTree {
 
     explicit WorldTree(RayRenderer& renderer) : r(renderer) {}
     ~WorldTree();
+    void createCanopy();
     static VkAccelerationStructureGeometryKHR geometry(VkDeviceAddress input) {
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
         g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;

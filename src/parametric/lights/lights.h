@@ -54,6 +54,7 @@ struct SunLight {
     float intensity = 0.0f;    // Default 0 = no light unless scene defines it
     float angularRadius = 0.53f;  // Sun's angular radius in degrees (~0.53 for real sun)
     float ambient = 0.15f;     // Sky ambient contribution (0 = no ambient, e.g. space)
+    float haze = 0;            // Part of the view lost per unit of distance, in landscapes
 
     // Convert azimuth/elevation to direction vector
     void getDirection(float& x, float& y, float& z) const {
@@ -123,6 +124,7 @@ public:
 
     // Get sky ambient level (0 = no ambient, e.g. space)
     float skyAmbient() const { return sun.ambient; }
+    float haze() const { return sun.haze; }
 };
 
 } // namespace parametric

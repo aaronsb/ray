@@ -4,6 +4,7 @@ const float patchSize = .24;
 #ifndef ROOM_FIELD
 #include "field/memory.glsl"
 #include "field/levels.glsl"
+#include "field/landscape.glsl"
 #endif
 
 uint patchIndex(ivec3 cell, uint surface) {
@@ -27,7 +28,9 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     // Patches of this size cannot fill a landscape. Take plain sky light.
-    if (manyInstances) return vec3(pc.skyAmbient);
+#ifndef ROOM_FIELD
+    if (manyInstances) return landscapeLight(p,n);
+#endif
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
     // Anchors and Gaussian distances remain in world units.
@@ -150,20 +153,24 @@ float sphereVisibility(vec3 p, vec3 dir) {
     return visible;
 }
 
+// Light that a thin leaf lets through from its other side, set by the caller.
+float throughLeaf = 0.;
+
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
-    if (!lampsOnly && getSunLight(dir,light) && litShare(n,dir)>0.) {
+    if (!lampsOnly && getSunLight(dir,light) && (litShare(n,dir)>0. || throughLeaf>0.)) {
         float visibility = 1.;
 #if FEATURE_SHADOWS
-        vec3 origin = p + n*(2.*EPSILON);
+        vec3 origin = p + (throughLeaf > 0. && dot(n,dir) < 0. ? -n : n)*(2.*EPSILON);
         float t;
         vec3 normal;
         uint mesh;
         int mat;
         if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
-            visibility = .3;
+            // Rooms are bright all around. In a landscape the sky light does that.
+            visibility = manyInstances ? 0. : .3;
         } else {
             visibility = sphereVisibility(origin,dir);
             if (visibility < 0.) {
@@ -173,7 +180,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             }
         }
 #endif
-        result = albedo*light*litShare(n,dir)*visibility*.85;
+        // Leaves keep more blue than they pass on, so they glow yellow-green.
+        result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
     }
 #if FEATURE_AREA_LIGHTS
     result += sampleEmissiveLights(p,n,albedo);

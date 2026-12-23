@@ -2,6 +2,8 @@
 // hitWorldTree in shaders/includes/mesh.glsl follows it.
 #include "world_tree.h"
 #include <QVulkanFunctions>
+#include <array>
+#include <cmath>
 #include <cstring>
 
 RayRenderer::WorldTree::~WorldTree() {
@@ -14,6 +16,82 @@ RayRenderer::WorldTree::~WorldTree() {
     vk->vkFreeMemory(dev, scratchMemory, nullptr);
     vk->vkDestroyBuffer(dev, input, nullptr);
     vk->vkFreeMemory(dev, inputMemory, nullptr);
+    vk->vkDestroyBuffer(dev, canopy, nullptr);
+    vk->vkFreeMemory(dev, canopyMemory, nullptr);
+}
+
+// A map of what shades the ground from the sky, seen from above. Each cell
+// holds the area of leaf over a unit of ground, and the mean and spread of
+// its height. skyShare in shaders/includes/field/landscape.glsl reads it.
+void RayRenderer::WorldTree::createCanopy() {
+    struct Crown { double area = 0, x[3]{}, xx[3]{}; };
+    std::vector<Crown> crowns(r.m_meshRanges.size());
+    std::vector<uint32_t> copies(crowns.size());
+    for (const auto& rec : r.m_meshInstances) ++copies[rec.meshId];
+    for (size_t m = 0; m < crowns.size(); ++m) {
+        const auto& range = r.m_meshRanges[m];
+        auto& c = crowns[m];
+        if (copies[m] < 2) continue; // the ground itself
+        for (uint32_t i = 0; i < range.triCount; ++i) {
+            const auto& t = r.m_meshTriangles[range.triBase + i];
+            const auto &a = r.m_meshVertices[t.v0], &b = r.m_meshVertices[t.v1], &d = r.m_meshVertices[t.v2];
+            const QVector3D p(a.px, a.py, a.pz), q(b.px, b.py, b.pz), s(d.px, d.py, d.pz);
+            const double area = .5 * QVector3D::crossProduct(q - p, s - p).length();
+            const auto at = (p + q + s) / 3;
+            c.area += area;
+            for (int k = 0; k < 3; ++k) c.x[k] += area * at[k], c.xx[k] += area * at[k] * at[k];
+        }
+        for (int k = 0; k < 3 && c.area > 0; ++k) c.x[k] /= c.area, c.xx[k] = std::max(0., c.xx[k] / c.area - c.x[k] * c.x[k]);
+    }
+    struct Copy { float x, y, z, area, wide, tall; };
+    std::vector<Copy> list;
+    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    for (const auto& rec : r.m_meshInstances) {
+        const auto& c = crowns[rec.meshId];
+        if (c.area <= 0) continue;
+        float m[12];
+        rec.xform.worldFromLocal(m);
+        const float scale = std::sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
+        Copy at{0, 0, 0, float(c.area) * scale * scale, scale * float(std::sqrt((c.xx[0] + c.xx[2]) / 2)), scale * float(std::sqrt(c.xx[1]))};
+        float* out[] = {&at.x, &at.y, &at.z};
+        for (int k = 0; k < 3; ++k) *out[k] = float(m[4 * k] * c.x[0] + m[4 * k + 1] * c.x[1] + m[4 * k + 2] * c.x[2]) + m[4 * k + 3];
+        lo[0] = std::min(lo[0], at.x), hi[0] = std::max(hi[0], at.x), lo[1] = std::min(lo[1], at.z), hi[1] = std::max(hi[1], at.z);
+        list.push_back(at);
+    }
+    constexpr int n = 512;
+    struct { float x, z, cell, haze; } head{0, 0, 1, r.m_lights.haze()};
+    std::vector<std::array<float, 4>> cells(n * n);
+    if (!list.empty()) {
+        head.cell = std::max(1.f, 1.02f * std::max(hi[0] - lo[0], hi[1] - lo[1]) / (n - 4));
+        head.x = lo[0] - 2 * head.cell;
+        head.z = lo[1] - 2 * head.cell;
+    }
+    for (const auto& c : list) {
+        // At least a cell wide, so that every copy leaves its whole area.
+        const float s = std::max(c.wide, .5f * head.cell), u = (c.x - head.x) / head.cell - .5f, w = (c.z - head.z) / head.cell - .5f;
+        const int reach = std::min(8, int(2 * s / head.cell) + 1);
+        float sum = 0;
+        for (const bool add : {false, true})
+            for (int j = -reach; j <= reach; ++j)
+                for (int i = -reach; i <= reach; ++i) {
+                    const int x = int(std::lround(u)) + i, z = int(std::lround(w)) + j;
+                    if (x < 0 || z < 0 || x >= n || z >= n) continue;
+                    const float dx = (x - u) * head.cell, dz = (z - w) * head.cell, share = std::exp(-.5f * (dx * dx + dz * dz) / (s * s));
+                    if (!add) { sum += share; continue; }
+                    const float a = c.area * share / sum / (head.cell * head.cell);
+                    auto& cell = cells[z * n + x];
+                    cell[0] += a, cell[1] += a * c.y, cell[2] += a * (c.y * c.y + c.tall * c.tall);
+                }
+    }
+    for (auto& c : cells)
+        if (c[0] > 0) c[1] /= c[0], c[2] = std::sqrt(std::max(.01f, c[2] / c[0] - c[1] * c[1]));
+    const VkDeviceSize bytes = sizeof(head) + cells.size() * sizeof(cells[0]);
+    r.createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
+    void* data = nullptr;
+    if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
+    memcpy(data, &head, sizeof(head));
+    memcpy(static_cast<char*>(data) + sizeof(head), cells.data(), cells.size() * sizeof(cells[0]));
+    r.m_devFuncs->vkUnmapMemory(r.m_window->device(), canopyMemory);
 }
 
 void RayRenderer::createWorldTree() {
@@ -58,6 +136,7 @@ void RayRenderer::createWorldTree() {
     createBuffer(sizes.buildScratchSize + alignment, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.scratch, t.scratchMemory);
     t.scratchAddress = (address(t.scratch) + alignment - 1) & ~(alignment - 1);
+    t.createCanopy();
     printf("  Instance tree over %u meshes\n", t.count);
 }
 

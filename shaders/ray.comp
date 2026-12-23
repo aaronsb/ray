@@ -252,7 +252,7 @@ vec4 cubeTexel(uint start, ivec2 xy) {
 // Primary misses keep the scene background for foreground extraction.
 vec3 escapedRadiance(vec3 dir, uint surface) {
     uint offset = probeFor(surface).x;
-    if ((offset == 0u && probeSide == 0u) || surface == 0u) return skyGradient(dir);
+    if ((offset == 0u && probeSide == 0u) || surface == 0u) return (manyInstances ? .2 : 1.)*skyGradient(dir);
     vec3 a = abs(dir);
     uint face;
     vec2 uv;
@@ -1025,7 +1025,7 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
 float cameraReach = 0.; // where the splats of the last frame close the view, 0 for never
 float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 // A matte surface at the end of a path, still to be lit.
-struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; };
+struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
 
 // MAIN RENDER LOOP
 // ============================================================================
@@ -1143,7 +1143,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 if (bounce == 0 && cameraReach > 0.) {
                     // Splats cover this pixel. What shows between them is dim.
                     firstDepth = cameraReach;
-                    return vec3(.5*pc.skyAmbient)*vec3(.2,.3,.1);
+                    return throughAir(vec3(.15*pc.skyAmbient)*vec3(.2,.3,.1),ray.direction,firstDepth);
                 }
                 color += throughput * escapedRadiance(ray.direction, receiver);
                 terminated = true;
@@ -1176,7 +1176,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             Material floorMat = materials[pc.floorMaterialId];
             vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
 
-            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0);
+            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.);
             terminated = true;
             continue;
         }
@@ -1247,7 +1247,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.origin = hitPoint + normal * EPSILON * 2.0;
                 ray.direction = metalDirection(ray.direction,normal,mat.roughness);
             } else {
-                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0);
+                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.);
                 terminated = true;
                 continue;
             }
@@ -1283,7 +1283,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0);
+            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through);
             terminated = true;
             continue;
         }
@@ -1371,10 +1371,13 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     for (int i = 0; i <= part; ++i) {
         Matte end = ends[i];
         if (end.weight == vec3(0.)) continue;
+        throughLeaf = end.through;
         vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
         color += light;
         if (i < part) transmitted += light;
     }
+
+    if (manyInstances && firstDepth > 0.) color = throughAir(color,redDirection,firstDepth);
 
     // Keep invalid paths out of the display.
     if (any(isnan(color)) || any(isinf(color))) {
@@ -1670,6 +1673,7 @@ void sampleLight(uint i) {
         material = placed.material;
         facingSpread = placed.spread;
         facingViewer = normalize(pc.camPos-p);
+        throughLeaf = materials[material].through;
         // Light a random piece of the group on the side in view, so that
         // shadows of the group on itself come out on average.
         rngState = pcgHash(i ^ pcgHash(surface));
@@ -1716,7 +1720,7 @@ void sampleLight(uint i) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);
         vec3 base = m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp))) : vec3(m.r,m.g,m.b);
-        vec3 rgb = displayRGB(base*(layers[0]+layers[1]+layers[2]));
+        vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         liveCenter[slot] = vec4(placed.p,placed.alpha);
         mat3 c = placed.cov;
         live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);

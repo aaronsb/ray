@@ -201,6 +201,7 @@ public:
         std::string name;
         Vec3 diffuse{.8f, .8f, .8f}, emission;
         std::string image, mask;
+        float through = 0; // from a line "translucent .5", which only Ray reads
     };
     std::vector<FileMaterial> fileMaterials;
     std::vector<std::string> missingLibraries;
@@ -271,6 +272,8 @@ public:
                 if (!name.empty() && name[0] != '/' && slash != std::string::npos)
                     name = path.substr(0, slash + 1) + name;
                 (key == "map_d" ? current->mask : current->image) = name;
+            } else if (current && key == "translucent") {
+                in >> current->through;
             } else if (current && (key == "Kd" || key == "Ke")) {
                 Vec3 c;
                 if (in >> c.x >> c.y >> c.z) (key == "Kd" ? current->diffuse : current->emission) = c;

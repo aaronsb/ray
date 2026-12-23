@@ -57,6 +57,13 @@ The generator now grows eight species of western North America at real sizes, wi
 - Blocks of 16 pixels show that splats shift the mean color a little more than before.
 - Merging groups by place alone rounds off long shapes. Bark of a Douglas fir starts at 44 by 2 cm and is 55 by 17 cm two levels on, since pieces of neighboring limbs join. Merging along limbs and by direction should keep them thin.
 
+### Light of a landscape
+
+- A map of 512 x 512 cells holds the leaf area over the ground and its height. The light of the sky fades through the leaves above a point, for traced surfaces and splats alike.
+- The sky's light is blue from above and warm from the ground. Shadows of trees block all of the sun, where rooms keep 30%.
+- Leaves pass on part of the sunlight that falls on their far side. Haze fades distant trees.
+- The measurements above are from before these changes.
+
 ## Toward world scale
 
 Published systems agree on four steps from near to far. Ray has the first two.
@@ -78,7 +85,7 @@ Published systems agree on four steps from near to far. Ray has the first two.
 - Can groups of splats share sunlight between frames, as the shadow cache does for lamps, or read it from a coarse map of the canopy?
 - Fade between levels and between triangles and splats. Trees now switch at slightly different distances, which hides the line but not the switch.
 - Real needles. A spray of needles is one flat piece, which shows up close. Shared twigs would keep the memory small.
-- Bounce light. Landscapes use plain sky light, because patches of 0.24 units cannot fill them.
+- Bounce light between trees and slopes. Light patches of 0.24 units cannot fill a landscape, so it is only estimated.
 - The ground stays triangles. A distance field or a formula could give it detail at any scale.
 - Grass and litter need placing around the camera instead of a list in the scene.
 
