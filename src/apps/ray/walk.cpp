@@ -18,6 +18,14 @@ parametric::Vec3 eyeOf(const RayCamera& camera) {
 }
 } // namespace
 
+void RayRenderer::turn(float degrees) {
+    parametric::Vec3 eye;
+    m_camera.getPosition(eye.x, eye.y, eye.z);
+    m_camera.azimuth += degrees * 3.14159265f / 180;
+    lookFrom(eye);
+    markCameraMotion();
+}
+
 void RayRenderer::lookFrom(const parametric::Vec3& eye) {
     // Keep the orbit distance, so that orbiting resumes around a point ahead.
     const auto ahead = m_camera.forward() * m_camera.distance;

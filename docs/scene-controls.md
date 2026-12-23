@@ -274,6 +274,7 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["select",0]` | Select a physics body by index. Use -1 to deselect |
 | `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
 | `["target",0,1,0]` | Change the Vulkan camera target |
+| `["turn",90]` | Turn the camera on the spot, in degrees to the left |
 | `["distance",6]` | Set the distance from the eye to the target in scene units |
 | `["viewpoint","wide"]` | Jump to a named viewpoint or `home` |
 | `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |

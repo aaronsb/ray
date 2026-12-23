@@ -58,24 +58,37 @@ bool lampBlocked(vec3 p, uint i) {
 }
 
 // The part of the lamp that a place sees, from its rays so far. worth is the
-// light of the lamp in steps that an eye can tell apart here.
-float lampSeen(vec3 p, vec3 n, uint i, float worth) {
+// light of the lamp in steps that an eye can tell apart here. It also decides
+// how large a piece of the world shares an answer: a lamp that matters has
+// shadows as fine as a pixel, and a faint one needs few answers, which come
+// soon and outlast a look elsewhere. No edge is finer than the half shadow
+// that the size of the lamp draws behind something a little away.
+float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
     Lamp s = landLamp[i];
     vec3 which = vec3(uintBitsToFloat(s.own & 0x3fffffffu),1.,0.);
-    uint tag, broadTag = 0u, broadSlot = noSlot;
+    float pixel = length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height), wide = 1.5*pixel*clamp(sqrt(16./worth),1.,8.);
+    wide = max(max(1.e-3,wide),min(8.,(s.soft != 0u ? 2. : .5)*s.radius/far));
+    int level = int(ceil(log2(wide)));
+    uint tag, broadTag = 0u, broadSlot = noSlot, slot;
     uvec2 rays, broad = uvec2(0u);
-    uint slot;
-    if (lampSplat) slot = sunSlot(lampKey,which,tag,rays);
-    else {
-        int level = int(ceil(log2(max(1.e-3,1.5*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))));
-        slot = sunSlot(cellKey(p,n,lampKey,level),which,tag,rays);
-        broadSlot = sunSlot(cellKey(p,n,lampKey,level+2),which,broadTag,broad);
+    bool own = lampSplat && worth > 4.; // a splat close to a lamp has its own
+    if (own) {
+        slot = sunSlot(lampKey,which,tag,rays);
+        broadSlot = sunSlot(placeKey(p),which,broadTag,broad);
     }
-    // One ray soon, more over the next frames, and then one now and again. A
-    // faint lamp and a small splat ask less often.
+    else {
+        // Splats of a tree share what a piece of it sees, on all its sides.
+        uint surface = lampSplat ? 1u : lampKey;
+        if (lampSplat) { level = max(level,0); n = vec3(1.); }
+        slot = sunSlot(cellKey(p,n,surface,level),which,tag,rays);
+        if (worth > 1.) broadSlot = sunSlot(cellKey(p,n,surface,level+2),which,broadTag,broad);
+    }
+    // One ray soon, more over the next frames, and then one now and again. All
+    // pixels of a cell together ask for about two in a frame.
     float often = rays.x == 0u ? 1. : rays.x < 12u ? .25 : 1./64.;
-    float dice = float(pcgHash(tag ^ pcgHash(pc.fieldFrame ^ i*0x9e3779b9u)))/4294967296.;
-    if (dice < often*min(1.,worth)*lampFootprint) {
+    float share = own ? lampFootprint : min(1.,2.*pixel*pixel/exp2(2.*float(level)));
+    float dice = float(pcgHash(tag ^ pcgHash(pc.fieldFrame ^ i*0x9e3779b9u ^ pcgHash(floatBitsToUint(p.x) ^ floatBitsToUint(p.z)))))/4294967296.;
+    if (dice < often*min(1.,worth)*share) {
         uint k = atomicAdd(sunAsked,1u);
         if (k < sunBudget) sunRequest[k] = SunRequest(float[](p.x,p.y,p.z),slot,tag,i+1u,broadSlot,broadTag);
     }
@@ -123,7 +136,7 @@ vec3 lampLight(vec3 p, vec3 n) {
         vec3 light = s.light*beamShare(s,-d)/(far*far)*lit;
         float worth = dot(light,eye)/stepHere;
         if (worth <= 0.) continue;
-        sum += light*(worth < .25 ? .6 : lampSeen(p,n,k,worth));
+        sum += light*(worth < .25 ? .6 : lampSeen(p,n,k,worth,far));
     }
     return sum;
 }

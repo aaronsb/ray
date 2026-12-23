@@ -121,7 +121,7 @@ void adaptEye() {
         ++seen;
     }
     float want = seen > 0 ? clamp(pow((least < 1. ? .13 : .085)/exp(sum/float(seen)),.75),least,lampLit() ? 4000. : 7.) : 1.;
-    standColor[0].w = exp(mix(log(now),log(want),.08));
+    standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // eyes close sooner than they open
 }
 
 // Pass 30, for one block or one cell of the map.

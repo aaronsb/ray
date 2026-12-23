@@ -69,7 +69,7 @@ layout(std430, binding=29) buffer LevelRuns {
 // as much as one for every splat. Splats therefore only ask, and pass 31
 // sends the rays of all of them side by side. Until then they make do with an
 // estimate from the map of the canopy.
-const uint sunSlots = 1u << 23, sunBudget = 1u << 18;
+const uint sunSlots = 1u << 24, sunBudget = 1u << 19;
 struct SunRequest { float at[3]; uint slot, tag, lamp, broadSlot, broadTag; }; // lamp 0 is the sun
 const uint noSlot = 0xffffffffu;
 layout(std430, binding=31) buffer SunSeen {

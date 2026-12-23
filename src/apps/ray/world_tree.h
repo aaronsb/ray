@@ -14,7 +14,7 @@ struct RayRenderer::WorldTree {
     std::vector<VkDeviceAddress> levels; // of m_bottomLevels
     // Which places see the sun, as SunSeen in field/levels.glsl. Forgotten
     // when a mesh moves, since its shadow moves along.
-    static constexpr VkDeviceSize sunBytes = 16 + (1 << 23) * 4ull + (1 << 18) * 32ull;
+    static constexpr VkDeviceSize sunBytes = 16 + (1 << 24) * 4ull + (1 << 19) * 32ull;
     bool sunStale = true;
     std::vector<VkAccelerationStructureInstanceKHR> instances; // as last written
     std::vector<char> asSplats;          // instances that camera rays pass through

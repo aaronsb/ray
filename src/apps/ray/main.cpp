@@ -243,6 +243,10 @@ int main(int argc, char* argv[]) {
                 renderer->setOrbitSpeed(args[1].toDouble());
                 return true;
             }
+            if (args[0] == "turn") { // degrees to the left, on the spot
+                renderer->turn(float(args[1].toDouble()));
+                return true;
+            }
             if (args[0] == "distance") {
                 renderer->camera().distance = args[1].toDouble();
                 renderer->markCameraMotion();

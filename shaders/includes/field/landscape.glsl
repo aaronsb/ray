@@ -110,8 +110,8 @@ bool sunBlocked(vec3 p, vec3 sun) {
 // Where the answer for a key is stored, in one of four places. A new key takes
 // the one that nobody asked for in a while, or else the one with the fewest
 // rays. A word holds 20 bits of the key, the time of its last use in steps of
-// 32 frames, how many rays there were and how many met nothing.
-uint sunTime() { return pc.fieldFrame >> 5 & 15u; }
+// 128 frames, how many rays there were and how many met nothing.
+uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
 uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
     tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
@@ -124,7 +124,7 @@ uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
             rays = uvec2(word >> 4 & 15u,word & 15u);
             return slot;
         }
-        uint idle = (age > 1u ? 32u : 16u)-(word >> 4 & 15u);
+        uint idle = (age > 4u ? 32u : 16u)-(word >> 4 & 15u);
         if (idle > most) {
             most = idle;
             best = slot;
@@ -138,6 +138,15 @@ void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
     sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
 }
 
+uint cellKey(vec3 p, vec3 n, uint surface, int level) {
+    ivec3 cell = ivec3(floor(p/exp2(float(level))));
+    uint face = uint(dot(vec3(greaterThan(n,vec3(0.))),vec3(1.,2.,4.)));
+    return pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(surface ^ pcgHash(uint(level+64)*8u+face)))));
+}
+// A piece of space that depends on the distance alone. After a turn a tree may
+// be drawn by other splats, and these start with what their place knew.
+uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))))); }
+
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
@@ -146,22 +155,21 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     if (length(p-pc.camPos) > 250.) return mapped;
     uint tag;
     uvec2 rays;
-    uint slot = sunSlot(splat,sun,tag,rays);
+    uint slot = sunSlot(splat,sun,tag,rays), broadTag;
+    uvec2 broad;
+    uint broadSlot = sunSlot(placeKey(p),sun,broadTag,broad);
     // One ray at once, more over the next frames, and then one now and again,
     // since the piece that is lit depends on the side in view.
     uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
     if (rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
         uint n = atomicAdd(sunAsked,1u);
-        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,noSlot,0u);
+        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,broadSlot,broadTag);
     }
-    return rays.x == 0u ? (mapped >= 0. ? mapped : sunShare(p,sun)) : float(rays.y)/float(rays.x);
+    float guess = mapped >= 0. ? mapped : sunShare(p,sun), lean = max(0.,2.-.5*float(rays.x));
+    guess = mix(guess,float(broad.y)/float(max(1u,broad.x)),float(broad.x)/(float(broad.x)+2.));
+    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }
 
-uint cellKey(vec3 p, vec3 n, uint surface, int level) {
-    ivec3 cell = ivec3(floor(p/exp2(float(level))));
-    uint face = uint(dot(vec3(greaterThan(n,vec3(0.))),vec3(1.,2.,4.)));
-    return pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(surface ^ pcgHash(uint(level+64)*8u+face)))));
-}
 
 // The share of the sun for a surface that a camera ray met. A cell in the
 // world, about as wide as a pixel, collects rays from frame to frame, so an

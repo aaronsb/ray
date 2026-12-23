@@ -274,11 +274,11 @@ bool SceneSession::command(const QJsonArray& args) {
             box->setChecked(args[1].toBool());
         }
         return true;
-    } else if (op == "orbit" || op == "distance") {
+    } else if (op == "orbit" || op == "distance" || op == "turn") {
         if (args.size() != 2 || !args[1].isDouble())
             return false;
         const double value = args[1].toDouble();
-        if (!std::isfinite(value) || (op == "orbit" ? std::abs(value) > 360 : value < .001 || value > 1e6))
+        if (!std::isfinite(value) || (op == "orbit" || op == "turn" ? std::abs(value) > 360 : value < .001 || value > 1e6))
             return false;
     } else if (op == "select") {
         if (args.size() != 2 || args[1].toInt(-2) < -1)
