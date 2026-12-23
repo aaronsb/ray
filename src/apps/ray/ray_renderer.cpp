@@ -2147,7 +2147,10 @@ void RayRenderer::buildAccelerationStructures() {
             if (!mesh.triCount) continue;
             VkAccelerationStructureGeometryKHR geom{};
             geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-            if (id == m_surfaceMesh || m_meshRanges.size() <= 7) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+            const auto first = m_meshTriangles.begin() + mesh.triBase;
+            const bool holes = id != m_surfaceMesh && std::any_of(first, first + mesh.triCount,
+                [&](const auto& t) { return m_materials.hasMask(t.materialId); });
+            if (id == m_surfaceMesh || (m_meshRanges.size() <= 7 && !holes)) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
             auto& data = geom.geometry.triangles;
             data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
             data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;

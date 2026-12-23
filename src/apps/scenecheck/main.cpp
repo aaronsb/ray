@@ -29,7 +29,7 @@ const char* goboPatternName(uint32_t pattern) {
 }
 
 void dumpMaterial(const Material& m, size_t idx, const std::string& name, MaterialFamily family,
-                  const std::vector<std::string>& images) {
+                  const std::vector<MaterialLibrary::Image>& images) {
     uint32_t type = m.type;
     std::cout << "  [" << idx << "] ";
     if (!name.empty()) std::cout << "\"" << name << "\" ";
@@ -48,7 +48,11 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name, Materi
         std::cout << " color2(" << m.r2 << ", " << m.g2 << ", " << m.b2
                   << ") scale=" << m.frequency << " seed=" << m.seed;
     }
-    if (m.baseMap) std::cout << " image=" << images.at(m.baseMap - 1);
+    if (m.baseMap) {
+        const auto& image = images.at(m.baseMap - 1);
+        if (!image.color.empty()) std::cout << " image=" << image.color;
+        if (!image.mask.empty()) std::cout << " mask=" << image.mask;
+    }
     std::cout << "\n";
 }
 

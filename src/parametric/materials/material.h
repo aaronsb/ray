@@ -97,19 +97,29 @@ public:
     }
     uint32_t count() const { return static_cast<uint32_t>(m_materials.size()); }
 
-    // Image files used as Material::baseMap. Materials share repeated paths.
-    uint32_t addImage(const std::string& path) {
-        auto it = std::find(m_images.begin(), m_images.end(), path);
-        if (it == m_images.end()) it = m_images.insert(it, path);
+    // Files used as Material::baseMap. Dark parts of the mask cut holes. Either
+    // name may be empty. Materials share repeated pairs.
+    struct Image {
+        std::string color, mask;
+        bool operator==(const Image& o) const { return color == o.color && mask == o.mask; }
+    };
+    uint32_t addImage(const std::string& color, const std::string& mask = "") {
+        const Image image{color, mask};
+        auto it = std::find(m_images.begin(), m_images.end(), image);
+        if (it == m_images.end()) it = m_images.insert(it, image);
         return uint32_t(it - m_images.begin()) + 1;
     }
-    const std::vector<std::string>& images() const { return m_images; }
+    const std::vector<Image>& images() const { return m_images; }
+    bool hasMask(uint32_t material) const {
+        const uint32_t image = material < count() ? m_materials[material].baseMap : 0;
+        return image && !m_images.at(image - 1).mask.empty();
+    }
 
     void clear();
 
 private:
     std::vector<Material> m_materials;
-    std::vector<std::string> m_images;
+    std::vector<Image> m_images;
     struct Entry {
         std::string name;
         MaterialFamily family = MaterialFamily::Unspecified;
