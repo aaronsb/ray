@@ -28,6 +28,7 @@
 #include "../../parametric/lights/lights.h"
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
+#include "texture_blocks.h"
 
 using parametric::CSGScene;
 using parametric::CSGPrimitive;
@@ -574,6 +575,10 @@ private:
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
     VkBuffer m_imageBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
+    struct Picture { VkImage image; VkImageView view; };
+    std::vector<Picture> m_pictures; // the first is white
+    std::vector<VkDeviceMemory> m_pictureMemory;
+    VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -705,6 +710,9 @@ private:
     void createCSGBuffers();
     void createMaterialBuffer();
     void createImageBuffer();
+    void uploadPictures(const std::vector<texture::Compressed>& pictures);
+    void bindPictures();
+    void destroyPictures();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();

@@ -2,6 +2,7 @@
 // Scene-driven ray tracing with CSG primitives and Bezier patches
 
 #include <QApplication>
+#include <QVulkanFunctions>
 #include <QVulkanInstance>
 #include <QLoggingCategory>
 #include <QCommandLineParser>
@@ -174,6 +175,9 @@ int main(int argc, char* argv[]) {
     VkPhysicalDeviceBufferDeviceAddressFeatures address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    // Neighboring pixels read different pictures. Every device that offers
+    // descriptor indexing, as ray queries require, can do that.
+    VkPhysicalDeviceDescriptorIndexingFeatures pictures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};
     session.createWindow = [&](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
         if (!inst.isValid() && !inst.create()) {
             qWarning("Failed to create Vulkan instance: %d", inst.errorCode());
@@ -207,7 +211,14 @@ int main(int argc, char* argv[]) {
             address.pNext = features.pNext;
             acceleration.pNext = &address;
             queries.pNext = &acceleration;
-            features.pNext = &queries;
+            pictures.runtimeDescriptorArray = VK_TRUE;
+            pictures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            pictures.pNext = &queries;
+            features.pNext = &pictures;
+            VkPhysicalDeviceFeatures offered{};
+            inst.functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &offered);
+            features.features.textureCompressionBC |= offered.textureCompressionBC;
+            features.features.samplerAnisotropy |= offered.samplerAnisotropy;
         });
 
         // Set scene file if specified
