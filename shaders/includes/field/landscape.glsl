@@ -13,6 +13,7 @@ layout(std430, binding=32) readonly buffer Shade {
     vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from shadeMiddle it holds
     vec4 shadeSun;   // the sun of the maps, and where places along its light count from
     vec4 shadeMiddle; // x and z of the camera they were made for
+    vec4 cloudSun;    // the sun that the map of clouds was made for
     uvec2 shade[];
 };
 #include "clouds.glsl"
@@ -130,7 +131,8 @@ uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
     return best;
 }
 void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
-    if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+7u)/15u); // the old ones count for less
+    // The old ones count for less. Rounding by chance lets a share reach 0 and 1.
+    if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);
     sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
 }
 

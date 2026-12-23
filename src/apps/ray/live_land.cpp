@@ -452,6 +452,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
         outside[k] = std::max({n.lo[k] - v, v - n.hi[k], 0.f});
     }
     n.away = outside.length();
+    n.aside = std::hypot(outside[0], outside[2]);
     if (splits(n)) {
         Node* child[4]{};
         bool all = true;
@@ -1118,18 +1119,17 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         // The map holds as far as all trees are on it. Tiles may still be missing.
         float all = sketchReach;
         for (const auto* n : shown[Forest])
-            if (n->tile.level > 1) all = std::min(all, n->away);
-        const float up = eye.y() - height(eye.x(), eye.z());
+            if (n->tile.level > 1) all = std::min(all, n->aside);
         const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
-        const float valid = std::max(2.f, std::sqrt(std::max(0.f, all * all - up * up)) - 100);
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, reach = cloudReach, withClouds = nextClouds, in = next, around, sun] {
+        const float valid = std::max(2.f, all - 100);
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, in = next, around, sun] {
             QElapsedTimer timer;
             timer.start();
             fillHills(ground, in, around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
             const auto hills = timer.elapsed();
             if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart);
             const auto sky = timer.elapsed() - hills;
-            tree.fillShade(all, sketched, sun, valid, around, spareMap);
+            tree.fillShade(all, sketched, sun, valid, around, cloudedBy, spareMap);
             const auto trees = timer.elapsed() - sky - hills;
             std::vector<std::array<float, 4>> canopy;
             const auto place = tree.fillCanopy(all, sketched, canopy);

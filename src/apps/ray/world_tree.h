@@ -38,13 +38,13 @@ struct RayRenderer::WorldTree {
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
     VkDeviceSize hillStart = 0; // in the buffer of the canopy
-    static constexpr VkDeviceSize shadeBytes = 48 + shadeSide * shadeSide * 8ull;
+    static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
     // Besides the plants, Gaussians of trees that are already in their places.
     // valid is how far from its middle the map knows all trees, 0 for all over.
     struct Sketch { const SplatLevels* splats; parametric::Transform at; };
     using Sketched = std::vector<Sketch>;
     std::array<float, 3> fillCanopy(const std::vector<Placed>& standing, const Sketched& sketched, std::vector<std::array<float, 4>>& cells) const;
-    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, void* to) const;
+    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to) const;
     void createCanopy();
     void createShade();
     // Clouds and distant forest, already in place, in groups: place, six

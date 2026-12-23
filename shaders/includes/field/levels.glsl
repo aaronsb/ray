@@ -62,8 +62,8 @@ layout(std430, binding=29) buffer LevelRuns {
 };
 
 // Which splats see the sun. Neither moves, so an answer holds from frame to
-// frame. A slot has 24 bits to tell splats apart, then how many rays were sent
-// and how many of them got through, 4 bits each.
+// frame. A slot has 20 bits to tell splats apart, 4 for the time of its last
+// use, then how many rays were sent and how many of them got through, 4 each.
 //
 // Lanes of a workgroup wait for each other, so a few rays here and there cost
 // as much as one for every splat. Splats therefore only ask, and pass 31

@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QCoreApplication>
 #include <QImage>
+#include <QScreen>
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
@@ -725,10 +726,17 @@ void RayRenderer::startNextFrame() {
         m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
-        // that needs longer than a refresh would then rest until the one after,
-        // and lower its clock as well. One frame more keeps it at work. No
-        // others follow until the screen asks, so a hidden window stays quiet.
-        if (!m_ahead && m_gpuFrameMs > 10 && !m_capturePending) {
+        // that misses a refresh would then rest until the one after, and lower
+        // its clock as well. When a quarter of the frames come late, one frame
+        // more keeps it at work, until frames take less than half a refresh.
+        // No others follow until the screen asks, so a hidden window rests. A
+        // Wayland desktop without fifo-v1 may hold that one frame, and with it
+        // this thread, until the window shows again.
+        const double refresh = 1000 / std::max(30., m_window->screen() ? double(m_window->screen()->refreshRate()) : 60.);
+        m_late = m_late << 1 | uint32_t(interval > 1.3 * refresh);
+        if (qPopulationCount(m_late) >= 8) m_hurry = true;
+        else if (m_gpuFrameMs < .5 * refresh) m_hurry = false;
+        if (!m_ahead && m_hurry && !m_capturePending) {
             m_ahead = true;
             auto* window = m_window;
             QTimer::singleShot(0, window, [window] {

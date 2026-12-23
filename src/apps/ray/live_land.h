@@ -55,7 +55,7 @@ struct RayRenderer::LiveLand {
         QVector3D own;                    // the same center from the origin
         uint32_t first = UINT32_MAX;      // of its Gaussians in the buffer
         uint64_t used = 0, stamp = 0;
-        float away = 0;                   // from the camera
+        float away = 0, aside = 0;        // from the camera, and measured along the ground
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
         float radius() const { return (hi - lo).length() / 2; }
     };

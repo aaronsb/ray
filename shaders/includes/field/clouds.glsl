@@ -16,7 +16,7 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // Cloud between p and the sun, and how dense it is at p.
 float cloudToward(vec3 p, vec3 sun, out float density) {
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
-    sun = shadeSun.xyz; // of the maps, since the sun may have moved on a little
+    sun = cloudSun.xyz; // of the map, since the sun may have moved on a little
     vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5;
     ivec2 c = ivec2(floor(at));

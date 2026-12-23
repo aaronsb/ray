@@ -633,6 +633,8 @@ private:
     qint64 m_budgetMs = 0;
     bool m_capturePending = false;
     bool m_ahead = false; // this frame did not wait for the screen
+    bool m_hurry = false; // frames come late, so start them early
+    uint32_t m_late = 0;  // a bit for each of the last frames
     uint32_t m_captureFrames = 0;
     uint32_t m_frameIndex = 0;
     bool m_needsImageTransition = true;

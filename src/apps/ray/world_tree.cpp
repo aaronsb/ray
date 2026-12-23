@@ -248,11 +248,11 @@ void RayRenderer::WorldTree::createCanopy() {
 // A cell holds how much leaf its ray of light crosses, and the mean and
 // spread of the place along the ray. treeShade in field/landscape.glsl reads
 // it, softly and without a ray.
-void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, void* to) const {
+void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, QVector3D middle, QVector3D cloudSun, void* to) const {
     const QVector3D u = QVector3D::crossProduct(above, sun).normalized(), v = QVector3D::crossProduct(sun, u);
     std::vector<std::future<void>> work;
     constexpr int side = shadeSide;
-    struct { float u, v, cell, on, sun[3], from, middle[4]; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0, {middle.x(), middle.z()}};
+    struct { float u, v, cell, on, sun[3], from, middle[4], clouds[4]; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0, {middle.x(), middle.z()}, {cloudSun.x(), cloudSun.y(), cloudSun.z()}};
     // Places along the light count from here, since they have few bits.
     if (!standing.empty()) head.from = QVector3D::dotProduct({standing[0].at.px, standing[0].at.py, standing[0].at.pz}, sun);
     else if (!sketched.empty()) head.from = QVector3D::dotProduct({sketched[0].at.px, sketched[0].at.py, sketched[0].at.pz}, sun);
@@ -363,7 +363,7 @@ void RayRenderer::WorldTree::createShade() {
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the shade");
     QVector3D sun;
     r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
-    fillShade(standing(), {}, sun, 0, {}, data);
+    fillShade(standing(), {}, sun, 0, {}, sun, data);
     r.m_devFuncs->vkUnmapMemory(r.m_window->device(), shadeMemory);
 }
 
