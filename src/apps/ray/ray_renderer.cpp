@@ -233,6 +233,7 @@ void RayRenderer::releaseSwapChainResources() {
 void RayRenderer::releaseResources() {
     m_splatPass.reset();
     m_livePass.reset();
+    m_memoryPass.reset();
     VkDevice dev = m_window->device();
 
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -476,6 +477,7 @@ bool RayRenderer::queueSplatExport(const QString& path, int views, int frames) {
     m_bakeOrigin = m_camera;
     m_capturePending = true;
     m_captureFrames = frames;
+    rememberLight(false); // the bake measures its own light
     m_window->setProperty("splatExport", true);
     m_window->requestUpdate();
     return true;
@@ -604,6 +606,7 @@ void RayRenderer::startNextFrame() {
         if (m_gpuFrameMs > 0) m_shownGpuMs += (m_gpuFrameMs - m_shownGpuMs) * (m_shownGpuMs > 0 ? .1f : 1.f);
         title += QString(" · %1 ms GPU").arg(m_shownGpuMs, 0, 'f', 1);
         if (const auto lamps = m_lights.emissiveCount()) title += QString(" · %1 lamps").arg(lamps);
+        title += lightMemoryStatus();
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -653,7 +656,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || refine) {
         m_window->requestUpdate();
     } else {
         m_lastFrameTime = 0;
@@ -825,7 +828,9 @@ void RayRenderer::applyTrackCamera(const parametric::SceneData& frame) {
 }
 
 void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
-    m_trackTime += std::min(dt, .1);
+    if (!m_seeking) m_trackTime += std::min(dt, .1);
+    m_tracksPaused = m_seeking;
+    m_seeking = false;
     parametric::SceneData frame;
     try {
         frame = parametric::SceneLoader::sample(*m_scene, m_trackTime);
@@ -919,7 +924,11 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         findEmissiveLights();
         upload(m_emissiveLightBuffer, m_lights.emissiveBuffer());
         // The indirect-light cache is invalid once a surface moves.
-        if (onlyLights && !m_field.room && !m_field.clear) m_field.follow = true;
+        if (onlyLights && !m_field.room && !m_field.clear) {
+            m_field.follow = true;
+            m_field.remembered = m_memoryPass && !lights;
+            m_memoryRest = 0;
+        }
         else m_field.clear = true;
         m_sheetBands = 0;
         m_causticsNeedUpdate = true;
@@ -1083,7 +1092,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 19};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 21};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1162,6 +1171,7 @@ void RayRenderer::createDescriptorSet() {
         write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
         bindLiveSplats();
+        bindLightMemory();
     }
 }
 
@@ -1174,8 +1184,8 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 21> bindings{};
-    for (uint32_t i : {19u, 20u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    std::array<VkDescriptorSetLayoutBinding, 23> bindings{};
+    for (uint32_t i : {19u, 20u, 21u, 22u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -2328,8 +2338,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
     if (m_splatPass && !probes.table.empty()) pc.fieldFlags |= 8192u;
     if (m_field.clear) m_field.lightFrame = 0;
-    else if (m_field.follow) m_field.lightFrame = m_field.frame + 1;
-    if (m_field.follow && !m_field.clear) pc.fieldFlags |= 32768u;
+    else if (m_field.follow && !m_field.remembered) m_field.lightFrame = m_field.frame + 1;
+    if (m_field.follow && !m_field.clear && !m_field.remembered) pc.fieldFlags |= 32768u;
+    if (m_memoryPass) pc.fieldFlags |= 131072u;
     if (liveSplats()) pc.fieldFlags |= 65536u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
@@ -2742,6 +2753,7 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
     }
     m_field.follow = false;
     if (m_field.clear) {
+        forgetLight();
         sync(compute, readWrite, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, VK_WHOLE_SIZE, 0);
         sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -2773,6 +2785,7 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, readWrite);
+    if (m_memoryPass) recordLightMemory(cmdBuf, pc);
 
     if (!m_field.room) {
         if ((pc.fieldFlags & 64u) && pc.fieldFrame) {
@@ -3422,7 +3435,8 @@ bool RayRenderer::fieldKey(int key) {
         if (key == Qt::Key_A + preset.key - 'a') return viewpoint(name);
     if (m_splatPass && splatKey(key)) return true;
     // Physics scenes own their unmodified keys. Do not steal a binding.
-    if (m_physics && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (m_physics && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (key == Qt::Key_F5) return rememberLight(!m_memoryPass);
     if (key == Qt::Key_F6) return showSplats(!m_showSplats);
     if (key == Qt::Key_F9) {
         m_field.bounce = !m_field.bounce;

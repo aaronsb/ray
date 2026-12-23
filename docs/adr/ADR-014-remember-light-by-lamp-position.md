@@ -1,6 +1,6 @@
 # ADR-014: Remember light by lamp position
 
-> Working draft, written before the experiments that decide it. Nothing here is implemented. See [light field](../light-field.md) for what Ray does today.
+> Working draft, written before the experiments that decide it. The first experiment works behind a developer control (F5). See [light field](../light-field.md) for what Ray does today.
 
 Status: Draft
 Date: 2026-12-22
@@ -61,6 +61,24 @@ Sibenik Cathedral, bounce light alone, one lamp. The error is the mean differenc
 | 2 | 8.1% | 22.7% | 17.3% | 36.0% |
 
 Blending two neighbors is far better than taking the nearest. Open space tolerates coarse cells and walls need fine ones, which supports the tree. The test moved the lamp along one line. A lamp between eight corners is untested.
+
+### First experiment, 22 December 2026
+
+Sponza at night, seen from beside a fountain, while up to 16 lamps travel past on one track. The lamps stop at six moments. The picture at that instant is compared with an exact solution of the same moment, which has a state at every lamp. Pictures are averaged over blocks of 20 pixels, on a scale of 0 to 255, and their mean is 27.
+
+| Version | Mean error |
+| --- | ---: |
+| Light memory, lamps moving | 0.41 |
+| Light memory, lamps at rest | 0.26 |
+| Present light field, after 4.5 seconds at rest | 0.76 |
+
+The present light field was not compared with the exact solution while moving. Against its own settled picture it is off by 3.16 then, or 1.25 with ten times more patches per frame. The light memory is off by 0.31 from its own.
+
+Places are 0.5 to 0.3 units apart and lie where lamps have been, not on a grid, so none falls inside a wall. A lamp blends up to four of them, with weights from a least-squares fit. One lap needed about 380 places.
+
+With room for only 90 states in video memory, the rest moved to system memory and back. The error stayed the same (0.29 against 0.26), and 245 MB crossed the bus in 55 seconds.
+
+Not covered: scenes with physics, lamps without a track, places on both sides of a thin wall, moving objects that block bounce light, and reflections, which still start over when a lamp moves. The cost per frame was not separated from other work on the same card.
 
 ## Experiments
 

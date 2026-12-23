@@ -37,7 +37,7 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_INSTANCE_BINDING 4
 #define MESH_CUTOUTS
 // The light field outlives a frame. A moving mesh would leave its shadow there.
-#define SKIP_MOVING (pc.updateGI == 1u)
+#define SKIP_MOVING (pc.updateGI == 1u || pc.updateGI == 21u)
 #include "includes/mesh.glsl"
 
 // Fixed at pipeline creation. Motion changes transforms and bounds but
@@ -295,6 +295,7 @@ vec3 escapedRadiance(vec3 dir, uint surface) {
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
 bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist);
+vec3 lampPlace; // of the lamp that pass 21 remembers
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo);
 #endif
 
@@ -569,7 +570,7 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
 // random box face would point away from the receiver half the time.
 // Passes whose colors reach a picture or a file as they are. The field's own
 // passes use one random sample and average over time.
-bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || pc.updateGI >= 15u; }
+bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || (pc.updateGI >= 15u && pc.updateGI <= 18u); }
 
 // Field updates accumulate across batches. Live shading uses a fixed
 // low-discrepancy pattern to keep a still view stable.
@@ -680,11 +681,13 @@ float sphereIrradiance(vec3 center, float radius, vec3 p, vec3 n, bool mirrored)
 
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
+    // Pass 21 lights the scene with one small white lamp at lampPlace.
+    bool remembering = pc.updateGI == 21u;
     if (pc.numEmissiveLights == 0) return vec3(0.0);
 
     vec3 result = vec3(0.0);
 
-    for (uint i = 0; i < pc.numEmissiveLights; i++) {
+    for (uint i = 0; i < (remembering ? 1u : pc.numEmissiveLights); i++) {
         EmissiveLight eLight = emissiveLights[i];
         if (pc.updateGI!=0u && pc.updateGI!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
@@ -692,15 +695,18 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         CSGTransform tr = csgTransforms[eLight.primitiveIndex];
         Material emitter = materials[csgNodes[eLight.nodeIndex].materialId];
         vec3 emissiveColor = vec3(emitter.r, emitter.g, emitter.b) * emitter.emissive;
-        if (primitive.type == CSG_PRIM_BOX && primitive.param1 <= .02*min(primitive.param0,primitive.param2)
+        if (!remembering && primitive.type == CSG_PRIM_BOX && primitive.param1 <= .02*min(primitive.param0,primitive.param2)
             && tr.rotX == 0. && tr.rotY == 0. && tr.rotZ == 0.) {
             result += emissiveColor * albedo * panelIrradiance(primitive,tr.scale,hitPoint,normal);
             continue;
         }
 
-        if (primitive.type == CSG_PRIM_SPHERE && eLight.primitiveIndex != cam.sourcePrimitive) {
-            vec3 center = vec3(primitive.x,primitive.y,primitive.z);
-            float radius = primitive.param0*tr.scale;
+        if (remembering || (primitive.type == CSG_PRIM_SPHERE && eLight.primitiveIndex != cam.sourcePrimitive)) {
+            // Remembered lamps are not measured again with everything else.
+            if (pc.updateGI == 1u && (pc.fieldFlags & 131072u) != 0u) continue;
+            vec3 center = remembering ? lampPlace : vec3(primitive.x,primitive.y,primitive.z);
+            float radius = remembering ? .02 : primitive.param0*tr.scale;
+            if (remembering) emissiveColor = vec3(1./(radius*radius));
             // Directly, then once by way of each mirror. Skip the search in
             // scenes with many solids.
             int mirrors = pc.numCSGRoots <= 32u ? int(pc.numCSGRoots) : 0;
@@ -1510,6 +1516,8 @@ void sampleLight(uint i) {
 }
 
 void main() {
+    if (pc.updateGI == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 1u || pc.updateGI == 21u) { updateSurface(); return; }
     if (pc.updateGI >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
@@ -1527,7 +1535,6 @@ void main() {
         return;
     }
     if (pc.updateGI == 10u) { publishOptical(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI==1u) { updateSurface(); return; }
     if (pc.updateGI==3u) { carryGloss(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     bool subpixel = pc.updateGI == 9u;
     if (antialiasing() && pc.updateGI == 0u && all(equal(gl_GlobalInvocationID,uvec3(0)))) {

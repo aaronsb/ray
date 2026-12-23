@@ -251,11 +251,13 @@ bool SceneSession::command(const QJsonArray& args) {
         if (args.size() != 1) return false;
     } else if (op == "viewpoint") {
         if (args.size() != 2 || args[1].toString().isEmpty()) return false;
+    } else if (op == "seek-tracks") {
+        if (args.size() != 2 || !(args[1].toDouble(-1) >= 0 && args[1].toDouble() < 1e9)) return false;
     } else if (op == "splat-count") {
         if (args.size() != 2 || args[1].toInt() < 1000 || args[1].toInt() > 4000000) return false;
     } else if (op == "splat-size") {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
-    } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats") {
+    } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory") {
         if (args.size() != 2 || !args[1].isBool()) return false;
     } else if (op == "antialias") {
         if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
@@ -629,6 +631,14 @@ void SceneSession::showInspector(const Scene& scene) {
     antialias->setToolTip(tr("Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still."));
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
+    auto* memory = new QCheckBox(tr("Remember light by lamp place (F5)"));
+    memory->setObjectName("light-memory");
+    memory->setToolTip(tr("Keep the bounce light a lamp causes from each place it has been, and blend it as lamps move. "
+                          "Needs glowing spheres and no physics."));
+    connect(memory, &QCheckBox::clicked, this, [this, memory](bool on) {
+        if (!command({"light-memory", on})) memory->setChecked(!on);
+    });
+    layout->addWidget(memory);
     if (!scene.splats) {
         addLiveSplatControls(layout);
         updateLiveSplats(false, 1000000, 1); // a new scene starts traced
@@ -744,6 +754,10 @@ void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
     row->addWidget(new QLabel(tr("Size")));
     row->addWidget(size);
     layout->addLayout(row);
+}
+
+void SceneSession::updateLightMemory(bool on) {
+    if (auto* box = panel ? panel->findChild<QCheckBox*>("light-memory") : nullptr) box->setChecked(on);
 }
 
 // The controls follow the renderer, whoever sent the command.
