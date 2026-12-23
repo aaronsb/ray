@@ -24,5 +24,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [016 · Good enough now, exact when there is time](ADR-016-good-enough-now-exact-later.md) | Working draft with measurements. Remember answers about light, estimate new ones, and trace the open questions in full packs. |
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
 | [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
+| [020 · Scopes from a box to a planet](ADR-020-scopes-from-a-box-to-a-planet.md) | Working draft, not built. One model for rooms and landscapes, joined by openings, and the layers of a library. |
 
 The repository has no record numbered 007.
