@@ -2574,6 +2574,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending) {
         recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
         m_shadowReset = false;
+        mark(cmdBuf, "shadows");
         pc.fieldFlags |= 262144u;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }

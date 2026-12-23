@@ -42,7 +42,7 @@ struct RayRenderer::LiveLand {
     static constexpr uint32_t groundSlots = 768, treeSlots = 512, smallSlots = 64, treesEach = 640, smallEach = 1280;
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
-    static constexpr float treeReach = 1000, smallReach = 230;
+    static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
 
     // Lays out the slots as meshes and instances. Before the buffers are made.
     LiveLand(RayRenderer& renderer, int64_t seed, const std::vector<uint32_t>& models, uint32_t covers);

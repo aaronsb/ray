@@ -272,7 +272,7 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     const float size = float(t.size());
     if (n.kind == Ground) return n.away < 1.5f * size;
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
-    return n.away < (t.level == 1 ? reach : t.level == 2 ? 1.8f * treeReach : 3.25f * size);
+    return n.away < (t.level == 1 ? reach : t.level == 2 ? sketchReach : 3.25f * size);
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
@@ -363,7 +363,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     size_t idle = 0;
     for (auto* n : treeOwner) idle += !n || n->used + 5 < frame;
     fits &= idle > treeSlots / 16;
-    reach = fits ? std::min(treeReach, reach * 1.02f) : reach * .97f;
+    static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
+    reach = fits ? std::min(most, reach * 1.02f) : reach * .97f;
     rebuild(cmd);
     // Grass and ferns only show close by.
     for (auto* n : shown[Forest]) {
@@ -649,7 +650,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         WorldTree::Sketched sketched;
         for (const auto* n : shown[Forest])
             if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back(&n->splats);
-        const float up = eye.y() - height(eye.x(), eye.z()), all = 1.8f * treeReach;
+        const float up = eye.y() - height(eye.x(), eye.z()), all = sketchReach;
         const float valid = std::max(2.f, std::sqrt(std::max(0.f, all * all - up * up)) - 100);
         maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(), sketched, valid, around = eye] {
             QElapsedTimer timer;
