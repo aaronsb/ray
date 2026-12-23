@@ -24,5 +24,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [016 · Good enough now, exact when there is time](ADR-016-good-enough-now-exact-later.md) | Working draft with measurements. Remember answers about light, estimate new ones, and trace the open questions in full packs. |
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
 | [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
+| [022 · One owner for what is kept where](ADR-022-one-owner-for-what-is-kept-where.md) | Working draft, not built. Budgets and one rank for all data in system memory and on the graphics card, in both directions, after the model of paging. |
 
 The repository has no record numbered 007.
