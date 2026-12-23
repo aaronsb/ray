@@ -22,6 +22,13 @@ struct Focus {
         return std::pow(edge, past * past);
     }
 
+    // Whether a ball of this radius reaches into the cone around the picture.
+    bool covers(const QVector3D& d, float radius) const {
+        const float z = QVector3D::dotProduct(d, forward);
+        const float off = std::hypot(QVector3D::dotProduct(d, right), QVector3D::dotProduct(d, down));
+        return off <= z * corner + radius * std::hypot(1.f, corner);
+    }
+
     // The same view, turned on by as much again as from `before`, times `ahead`,
     // but no more than about 20 degrees. What takes a while can start there.
     Focus leading(const QVector3D& before, float ahead) const {

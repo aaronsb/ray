@@ -15,6 +15,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <algorithm>
+#include <set>
 #include <cstring>
 #include <future>
 #include <cmath>
@@ -281,6 +282,8 @@ void RayRenderer::releaseResources() {
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
 
+    if (m_blockBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_blockBuffer, nullptr); m_blockBuffer = VK_NULL_HANDLE; }
+    if (m_blockMemory) { m_devFuncs->vkFreeMemory(dev, m_blockMemory, nullptr); m_blockMemory = VK_NULL_HANDLE; }
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
     if (m_cameraHistoryBufferMemory) { m_devFuncs->vkFreeMemory(dev, m_cameraHistoryBufferMemory, nullptr); m_cameraHistoryBufferMemory = VK_NULL_HANDLE; }
 
@@ -310,6 +313,8 @@ void RayRenderer::releaseResources() {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
         for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         m_passPipelines.clear();
+        for (auto pipeline : m_shapePipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
+        m_shapePipelines.clear();
         m_computePipeline = VK_NULL_HANDLE;
     }
     if (m_pipelineLayout) {
@@ -1218,7 +1223,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 31};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1307,6 +1312,13 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 33;
         extraWrite.pBufferInfo = &lamps;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        // Room for 16,384 pixels each way.
+        if (!m_blockBuffer)
+            createBuffer(m_land ? VkDeviceSize(4) << 20 : 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_blockBuffer, m_blockMemory);
+        const VkDescriptorBufferInfo blocks{m_blockBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 34;
+        extraWrite.pBufferInfo = &blocks;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1322,9 +1334,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 34> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 35> bindings{};
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1377,6 +1389,11 @@ void RayRenderer::createComputePipeline() {
         VkBool32 manyInstances;
         uint32_t onlyPass;
         VkBool32 bare;
+        VkBool32 shares;
+        VkBool32 matteShapes;
+        uint32_t ownMeshes;
+        VkBool32 hasLand;
+        VkBool32 shapesMove;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1389,7 +1406,12 @@ void RayRenderer::createComputePipeline() {
         !m_materials.images().empty(),
         bool(m_worldTree),
         UINT32_MAX,
-        false
+        false,
+        false,
+        false,
+        m_land ? uint32_t(ownInstances()) : 0,
+        bool(m_land),
+        m_scene && m_scene->animated.count("shape")
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1399,7 +1421,12 @@ void RayRenderer::createComputePipeline() {
         {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)},
         {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)},
         {6, offsetof(DisplaySettings, onlyPass), sizeof(uint32_t)},
-        {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)}
+        {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)},
+        {8, offsetof(DisplaySettings, shares), sizeof(VkBool32)},
+        {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)},
+        {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
+        {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
+        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1413,14 +1440,31 @@ void RayRenderer::createComputePipeline() {
         qFatal("Failed to create compute pipeline");
     }
     const auto& materials = m_materials.materials();
-    if (m_worldTree && !m_csgScene.rootCount() && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
-        std::all_of(materials.begin(), materials.end(), [](const auto& m) { return m.type == uint32_t(parametric::MaterialType::Diffuse); })) {
+    // Only what covers the land has to be matte. Shapes may be of anything, and
+    // so may meshes that an instance gives a material. The one on their
+    // triangles is then never asked for.
+    std::set<uint32_t> ownColors;
+    for (const auto& i : m_meshInstances)
+        if (i.materialId == UINT32_MAX) ownColors.insert(i.meshId);
+    const auto matte = [&](uint32_t id) { return id >= materials.size() || materials[id].type == uint32_t(parametric::MaterialType::Diffuse); };
+    // Everything through the whole shader, to compare the picture with.
+    const bool together = qEnvironmentVariableIntValue("RAY_ONE_SHADER") != 0;
+    if (!together && m_worldTree && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
+        std::all_of(ownColors.begin(), ownColors.end(), [&](uint32_t id) {
+            const auto first = m_meshTriangles.begin() + m_meshRanges[id].triBase;
+            return std::all_of(first, first + m_meshRanges[id].triCount, [&](const auto& t) { return matte(t.materialId); });
+        }) &&
+        (m_land || !m_csgScene.rootCount()) &&
+        (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }))) {
+        const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes);
         std::map<uint32_t, std::future<VkPipeline>> made;
-        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
-            made[pass] = std::async(std::launch::async, [&, pass] {
+        const auto make = [&](uint32_t pass, bool bare, bool matteShapes) {
+            return std::async(std::launch::async, [&, pass, bare, matteShapes] {
                 DisplaySettings own = settings;
                 own.onlyPass = pass;
-                own.bare = true;
+                own.bare = bare;
+                own.shares = shares;
+                own.matteShapes = matteShapes;
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;
@@ -1428,6 +1472,16 @@ void RayRenderer::createComputePipeline() {
                 VkPipeline pipeline{};
                 return m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
             });
+        };
+        // The other passes ask for the shadows of shapes everywhere.
+        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
+            if (!shares || !pass) made[pass] = make(pass, true, false);
+        if (shares) {
+            made[33] = make(33, false, false); // who draws which block
+            std::future<VkPipeline> kinds[]{make(0, false, true), make(0, false, false)};
+            for (auto& pipeline : kinds)
+                if (auto p = pipeline.get()) m_shapePipelines.push_back(p);
+        }
         for (auto& [pass, pipeline] : made)
             if (auto p = pipeline.get()) m_passPipelines[pass] = p;
     }
@@ -1474,7 +1528,15 @@ static_assert(sizeof(CausticsPushConstants) == 128);
 
 bool RayRenderer::photonsPending() const {
     return m_field.room ? m_field.frame < 1024 || m_field.glassFrame < 1024
-                        : m_causticsActive && !m_physics && m_causticPasses < sunPassLimit;
+                        : m_causticsActive && !m_physics && m_causticPasses < sunPassLimit && sunIsUp();
+}
+
+// Below the horizon the sun of a land gives no light, and its rays would come
+// up through the ground.
+bool RayRenderer::sunIsUp() const {
+    float x, y, z;
+    m_lights.sun.getDirection(x, y, z);
+    return !m_land || y > 0;
 }
 
 // Meshes that cannot move reflect diffuse light. A moving one would leave a
@@ -1593,7 +1655,7 @@ void RayRenderer::createCausticsPipeline() {
     // as a compact queue with one possible request per retained vertex.
     const bool guide = m_physics && m_physics->scene().bounds && m_physics->scene().sourceRadius > 0;
     VkDeviceSize meshRecords = 1;
-    for (const auto& rec : m_meshInstances) meshRecords += m_meshRanges[rec.meshId].vertCount;
+    for (size_t i = 0; i < ownInstances(); ++i) meshRecords += m_meshRanges[m_meshInstances[i].meshId].vertCount;
     const VkDeviceSize queueBytes = 16 + (m_sheetBytes / 48) * sizeof(uint32_t);
     createBuffer(guide ? queueBytes : meshRecords * 48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                  VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -1767,6 +1829,9 @@ void RayRenderer::createCausticsPipeline() {
     printf("  Caustics pipeline created%s\n", m_reversePipeline ? " with reverse guidance" : "");
 }
 
+// Without the slots that a land fills with ground, plants and clouds.
+size_t RayRenderer::ownInstances() const { return m_land ? m_land->others : m_meshInstances.size(); }
+
 void RayRenderer::scanCausticSources() {
     m_causticsActive = false;
     m_solarMesh = false;
@@ -1885,6 +1950,9 @@ void RayRenderer::updateCausticGridBounds() {
 // The hash accumulates across frames; a scene or sun change clears it first.
 void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     if (!m_causticsActive) return;
+    if (!sunIsUp()) return;
+    float sunDirX, sunDirY, sunDirZ;
+    m_lights.sun.getDirection(sunDirX, sunDirY, sunDirZ);
 
     const auto* lamp = m_physics ? &m_physics->scene() : nullptr;
     const bool cacheable = lamp && lamp->bounds;
@@ -1941,10 +2009,6 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         m_causticsNeedUpdate = false;
     }
 
-    // Sun direction: getDirection gives the direction TO the sun
-    float sunDirX, sunDirY, sunDirZ;
-    m_lights.sun.getDirection(sunDirX, sunDirY, sunDirZ);
-
     CausticsPushConstants pc{};
     pc.gridWidth = pc.gridHeight = causticPhotonGrid();
     pc.numPrimitives = m_csgScene.primitiveCount();
@@ -1984,7 +2048,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     pc.gridCenterY = m_causticGridCenter[1];
     pc.gridCenterZ = m_causticGridCenter[2];
     pc.gridExtent = m_causticGridExtent;
-    pc.numMeshes = uint32_t(m_meshRanges.size());
+    pc.numMeshes = uint32_t(ownInstances());
 
     m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_causticsPipeline);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -2114,7 +2178,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
 
             const auto& mats = m_materials.materials();
             uint32_t recordBase = 0;
-            for (uint32_t i = 0; i < m_meshInstances.size(); i++) {
+            for (uint32_t i = 0; i < ownInstances(); i++) {
                 const auto& rec = m_meshInstances[i];
                 const auto& range = m_meshRanges[rec.meshId];
                 bool refractive = rec.materialId < mats.size() && mats[rec.materialId].type == 2 && mats[rec.materialId].ior > 1.001f;
@@ -2336,11 +2400,22 @@ void RayRenderer::buildAccelerationStructures() {
         m_devFuncs->vkFreeMemory(dev, memory, nullptr);
     };
 
+    // On a land this tree serves the caustics, and pictures on the scene's own
+    // meshes when light is baked. It leaves out plants and ground, which have a
+    // tree of their own and change while it stays.
+    std::set<uint32_t> own;
+    for (size_t i = 0; m_land && i < ownInstances(); ++i) own.insert(m_meshInstances[i].meshId);
+    std::set<uint32_t> ownMasks;
+    for (uint32_t id : own) ownMasks.insert(id % 7);
+    const bool sharedMasks = ownMasks.size() < own.size();
+
     std::vector<VkAccelerationStructureInstanceKHR> instances;
     auto add = [&](VkAccelerationStructureGeometryKHR geometry, uint32_t count, uint32_t mask, uint32_t id) {
         geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
         auto& as = m_bottomLevels.emplace_back();
         build(geometry, count, as);
+        const bool mesh = geometry.geometryType == VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        if (m_land && mesh && !own.count(id)) return;
         VkAccelerationStructureDeviceAddressInfoKHR info{};
         info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
         info.accelerationStructure = as.handle;
@@ -2348,6 +2423,9 @@ void RayRenderer::buildAccelerationStructures() {
         inst.transform.matrix[0][0] = inst.transform.matrix[1][1] = inst.transform.matrix[2][2] = 1;
         inst.mask = mask;
         inst.instanceCustomIndex = id;
+        // Meshes of a land are opaque. Where two share a mask, mesh.glsl has
+        // to see each candidate to tell them apart.
+        if (m_land && mesh && sharedMasks) inst.flags = VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
         inst.accelerationStructureReference = m_vkGetAccelerationStructureDeviceAddressKHR(dev, &info);
         instances.push_back(inst);
     };
@@ -2537,9 +2615,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.pixelStride = preview ? std::max(1u, uint32_t(std::round(std::sqrt(double(pixels) / batch)))) : 1u;
 
     m_camera.getPosition(pc.camPosX, pc.camPosY, pc.camPosZ);
-    pc.camTargetX = m_camera.targetX;
-    pc.camTargetY = m_camera.targetY;
-    pc.camTargetZ = m_camera.targetZ;
+    const auto aim = m_camera.aim();
+    pc.camTargetX = aim.x();
+    pc.camTargetY = aim.y();
+    pc.camTargetZ = aim.z();
     pc.numCSGPrimitives = m_csgScene.primitiveCount();
     pc.numCSGNodes = m_csgScene.nodeCount();
     pc.numCSGRoots = m_csgScene.rootCount();
@@ -2705,9 +2784,23 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
+    if (!m_shapePipelines.empty()) {
+        RayPushConstants blocks = pc;
+        blocks.updateGI = 33;
+        bindPass(cmdBuf, 33);
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(blocks), &blocks);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.width / (16 * pc.pixelStride) + 16) / 16, (pc.height / (16 * pc.pixelStride) + 16) / 16, 1);
+        VkMemoryBarrier told{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &told, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    }
     mark(cmdBuf, "air");
     bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    for (auto pipeline : m_shapePipelines) {
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    }
     bindPass(cmdBuf, UINT32_MAX);
     mark(cmdBuf, "camera");
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);

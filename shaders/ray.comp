@@ -31,11 +31,21 @@ layout(rgba8, set = 0, binding = 0) uniform image2D outputImage;
 // memory for each ray that even its simplest pass is slow.
 layout(constant_id = 6) const uint onlyPass = 0xffffffffu;
 layout(constant_id = 7) const bool bare = false;
+// A land with a few shapes shares the picture between shaders. The bare one
+// draws the blocks of pixels that cannot meet a shape or its shadow, one for
+// matte things draws those that only meet matte shapes, and the whole one
+// draws the rest.
+layout(constant_id = 8) const bool shares = false;
+layout(constant_id = 9) const bool matteShapes = false;
+const bool matteOnly = bare || matteShapes;
+layout(constant_id = 10) const uint ownMeshes = 0u; // of the scene itself, before those of the land
+layout(constant_id = 11) const bool hasLand = false; // not just many meshes
+layout(constant_id = 12) const bool shapesMove = false;
 #define thisPass (onlyPass != 0xffffffffu ? onlyPass : pc.updateGI)
 #define shapeCount (bare ? 0u : pc.numCSGRoots)
-#define floorOn (bare ? 0u : pc.floorEnabled)
-#define lampCount (bare ? 0u : pc.numEmissiveLights)
-#define lightCount (bare ? 1u : pc.numLights)
+#define floorOn (matteOnly ? 0u : pc.floorEnabled)
+#define lampCount (matteOnly ? 0u : pc.numEmissiveLights)
+#define lightCount (matteOnly ? 1u : pc.numLights)
 
 // Helper to get background color as vec3
 vec3 getBackgroundColor() {
@@ -529,6 +539,85 @@ struct Ray {
     vec3 origin;
     vec3 direction;
 };
+
+Ray getCameraRay(vec2 uv);
+
+#ifndef ROOM_FIELD
+// What each block of 16 x 16 pixels may meet. One pass finds it for all three
+// shaders, so that they cannot disagree about who draws a block.
+layout(std430, binding=34) buffer Blocks { uint blockMeets[]; };
+
+// Whether a ray that widens by `spread` meets a box, 2, or the shadow it
+// casts, 1. The shadow is the box drawn out away from the sun, seen along the
+// light, and it gets a soft edge as wide as the sun is.
+int nearsBox(vec3 low, vec3 high, vec3 ro, vec3 rd, float spread, vec3 sun) {
+    vec3 middle = .5*(low+high), half_ = .5*(high-low), off = ro-middle;
+    float wide = 1.e-3*length(half_)+spread*(length(off)+length(half_));
+    vec3 a = (-half_-wide-off)/rd, b = (half_+wide-off)/rd, first = min(a,b), last = max(a,b);
+    if (max(max(first.x,first.y),max(first.z,0.)) <= min(last.x,min(last.y,last.z))) return 2;
+    vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.))), v = cross(u,sun);
+    // Far along the shadow the ray is wider, and so is the edge of the shadow.
+    float from = 0., to = T_MAX, edge = .002+tan(pc.sunAngularRadius);
+    for (int k=0; k<2; ++k) {
+        vec3 side = k == 0 ? u : v;
+        float reach = dot(abs(side),half_)+wide+edge*(length(off)+length(half_)), at = dot(off,side), turn = dot(rd,side), more = spread+edge;
+        // |at + t*turn| <= reach + t*more
+        for (int s=-1; s<=1; s+=2) {
+            float slope = float(s)*turn-more, room = reach-float(s)*at;
+            if (slope > 0.) to = min(to,room/slope);
+            else if (slope < 0.) from = max(from,room/slope);
+            else if (room < 0.) return 0;
+        }
+    }
+    if (from > to) return 0;
+    float ahead = dot(abs(sun),half_)+wide;
+    return min(dot(off+from*rd,sun),dot(off+to*rd,sun)) <= ahead ? 1 : 0;
+}
+
+int blockSide() { return 16*int(pc.pixelStride); }
+int blocksAcross() { return (int(pc.width)+blockSide()-1)/blockSide(); }
+uint blockOf(ivec2 pixel) {
+    ivec2 block = pixel/blockSide();
+    return uint(block.y*blocksAcross()+block.x);
+}
+
+// 0 for no shapes, 1 for matte ones or a shadow, 2 for glass and metal. Meshes
+// that the scene brings itself count as shapes.
+int nearsShapes(ivec2 block) {
+    int most = 0;
+    vec2 size = vec2(pc.width,pc.height), low = vec2(block*blockSide())/size, high = low+float(blockSide())/size;
+    vec3 d = getCameraRay(vec2(.5*(low.x+high.x),1.-.5*(low.y+high.y))).direction, sun, light;
+    float spread = 0.;
+    for (int i=0; i<4; ++i) {
+        vec2 corner = mix(low,high,vec2(i&1,i>>1));
+        spread = max(spread,distance(d,getCameraRay(vec2(corner.x,1.-corner.y)).direction));
+    }
+    d = mix(d,vec3(1.e-9),lessThan(abs(d),vec3(1.e-9)));
+    getSunLight(sun,light);
+    for (uint i=0u; i<pc.numCSGBVHNodes; ++i) {
+        CSGBVHNode node = csgBVHNodes[i];
+        if (node.first == 0xffffffffu) continue;
+        int near = nearsBox(vec3(node.minX,node.minY,node.minZ),vec3(node.maxX,node.maxY,node.maxZ),pc.camPos,d,1.1*spread,sun);
+        most = max(most,min(near,1));
+        if (near < 2) continue;
+        for (uint k=0u; k<node.skipOrCount; ++k) {
+            uint type = materials[csgNodes[csgRoots[node.first+k]].materialId].type;
+            if (type != MAT_DIFFUSE && type < MAT_CHECKER) return 2;
+        }
+    }
+    for (uint i=0u; i<ownMeshes; ++i) {
+        MeshInstance inst = meshInstances[i];
+        MeshBounds box = meshBounds[inst.meshId];
+        vec4 middle = vec4(.5*(box.low+box.high),1.);
+        vec3 half_ = .5*(box.high-box.low), at = vec3(dot(inst.l2w0,middle),dot(inst.l2w1,middle),dot(inst.l2w2,middle));
+        half_ = vec3(dot(abs(inst.l2w0.xyz),half_),dot(abs(inst.l2w1.xyz),half_),dot(abs(inst.l2w2.xyz),half_));
+        // A mesh with materials of its own is matte, or the picture has no shares.
+        int near = nearsBox(at-half_,at+half_,pc.camPos,d,1.1*spread,sun);
+        most = max(most,inst.materialId == 0xffffffffu || materials[inst.materialId].type == MAT_DIFFUSE ? min(near,1) : near);
+    }
+    return most;
+}
+#endif
 
 Ray getCameraRay(vec2 uv) {
     vec3 forward = normalize(pc.camTarget - pc.camPos);
@@ -1076,7 +1165,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     bool skySeen = false;
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
-    for (int bounce = 0; bounce <= (bare ? 0 : MAX_BOUNCES); bounce++) {
+    for (int bounce = 0; bounce <= (matteOnly ? 0 : MAX_BOUNCES); bounce++) {
         if (bounce == MAX_BOUNCES) {
             if (reflectionWeight == 0.) break;
             if (!terminated) color += throughput * escapedRadiance(ray.direction, receiver);
@@ -1121,9 +1210,27 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             hitRoot = receiver - 2u;
             csgMatId = int(seedMaterial);
         } else {
+            float reach = bounce == 0 && cameraReach > 0. ? cameraReach : T_MAX;
+#if FEATURE_CSG
+            // In a landscape a wall comes first. What lies behind it is
+            // never looked for.
+            if (hasLand && !bare && (bounce != 0 || primaryCSG) && hitCSG(ray.origin,ray.direction,EPSILON,reach,t,normal,csgMatId,hitRoot)) {
+                hitCSGFlag = true;
+                reach = t;
+            }
+#endif
             meshMask = bounce == 0 ? 4u : 3u; // splats may stand in for the rest
-            hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,bounce == 0 && cameraReach > 0. ? cameraReach : T_MAX,pc.numMeshes,
-                                          t,normal,hitMatId,hitInstance,hitFace);
+            float meshT;
+            vec3 meshN;
+            hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,reach,pc.numMeshes,
+                                          meshT,meshN,hitMatId,hitInstance,hitFace);
+            if (hitMesh) {
+                t = meshT;
+                normal = meshN;
+#if FEATURE_CSG
+                hitCSGFlag = false;
+#endif
+            }
 
             meshMask = 3u;
 #if FEATURE_CSG
@@ -1132,7 +1239,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             vec3 csgN;
             int csgMat;
             float tMaxCSG = hitMesh ? t : T_MAX;
-            if ((bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
+            if (!hasLand && (bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
                 t = csgT;
                 normal = csgN;
                 hitCSGFlag = true;
@@ -1224,14 +1331,14 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             if (mat.type >= MAT_CHECKER) matColor = surfaceColor(mat,csgLocalPoint(hitRoot,hitPoint));
 
 #if FEATURE_EMISSION
-            if (mat.type == MAT_EMISSIVE) {
+            if (!matteOnly && mat.type == MAT_EMISSIVE) {
                 // Emissive material - add light contribution and terminate
                 color += throughput * matColor * mat.emissive;
                 terminated = true;
                 continue;
             }
 #endif
-            if (mat.type == MAT_GLASS) {
+            if (!matteOnly && mat.type == MAT_GLASS) {
                 // Dielectric material - refraction with IOR from material
                 float cosTheta = dot(-ray.direction, normal);
                 bool entering = cosTheta > 0.0;
@@ -1267,7 +1374,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     ray.direction = refracted;
                 }
                 if (!sphere && !reflected) throughput *= matColor;
-            } else if (mat.type == MAT_METAL) {
+            } else if (!matteOnly && mat.type == MAT_METAL) {
                 throughput *= matColor;
                 if (bounce == 0) {
                     vec4 estimate = reflectedLight(hitPoint,normal,ray.direction,mat.roughness,
@@ -1305,7 +1412,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
             color+=vec3(.05,.85,1.)*(.04+rim);
         }
-        if (matType >= MAT_CHECKER || (matType == MAT_METAL && mat.metallic > 0.)) {
+        if (matType >= MAT_CHECKER || (!matteOnly && matType == MAT_METAL && mat.metallic > 0.)) {
             MeshInstance obj = meshInstances[hitInstance];
             vec4 wp = vec4(hitPoint,1.);
             vec3 localPoint = vec3(dot(obj.w2l0,wp),dot(obj.w2l1,wp),dot(obj.w2l2,wp));
@@ -1331,7 +1438,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- METAL -----
 #if FEATURE_REFLECTION
-        else if (matType == MAT_METAL) {
+        else if (!matteOnly && matType == MAT_METAL) {
             throughput *= baseColor;
             if (bounce == 0) {
                 vec4 estimate = reflectedLight(hitPoint,normal,ray.direction,mat.roughness,
@@ -1350,7 +1457,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- GLASS -----
 #if FEATURE_REFRACTION
-        else if (matType == MAT_GLASS) {
+        else if (!matteOnly && matType == MAT_GLASS) {
             if (bounce == 0) glass = true;
             float cosTheta = dot(-ray.direction, normal);
             bool entering = cosTheta > 0.0;
@@ -1395,7 +1502,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- EMISSIVE -----
 #if FEATURE_EMISSION
-        else if (matType == MAT_EMISSIVE) {
+        else if (!matteOnly && matType == MAT_EMISSIVE) {
             color += throughput * baseColor * mat.emissive;
             terminated = true;
             continue;
@@ -1415,6 +1522,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         throughLeaf = end.through;
         sunSurface = end.primary && thisPass == 0u ? end.surface : 0u;
 #ifndef ROOM_FIELD
+        // Cells remember a shadow for a while, so where shapes move they ask anew.
+        // That is one ray to the middle of the sun, so these shadows are hard.
+        if (hasLand && shapesMove && !ofLand(end.surface)) sunSurface = 0u;
         lampKey = lampTotal > 0u && manyInstances ? pcgHash(end.surface) | 1u : 0u;
 #endif
         vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
@@ -1813,7 +1923,7 @@ void sampleLight(uint i) {
     }
     if (averaging) return;
     if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
-    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),sampleCausticMap(p,n));
+    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),causticLight(p,n,surface));
     if (levels) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);
@@ -1851,6 +1961,13 @@ void sampleLight(uint i) {
 }
 
 void main() {
+#ifndef ROOM_FIELD
+    if (thisPass == 33u) {
+        ivec2 block = ivec2(gl_GlobalInvocationID.xy);
+        if (block.x < blocksAcross() && block.y*blockSide() < int(pc.height)) blockMeets[block.y*blocksAcross()+block.x] = uint(nearsShapes(block));
+        return;
+    }
+#endif
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 32u) { sizeSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
@@ -1918,6 +2035,9 @@ void main() {
     }
     ivec2 pixel = ivec2(cell * pc.pixelStride);
     if (glossy) pixel = ivec2(0);
+#ifndef ROOM_FIELD
+    if (shares && thisPass == 0u && blockMeets[blockOf(pixel)] != (bare ? 0u : matteShapes ? 1u : 2u)) return;
+#endif
     bool pupil = thisPass == 6u;
     bool activePupil = false;
     int sampleIndex = 0;
