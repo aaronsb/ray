@@ -10,6 +10,7 @@ import time
 SCRIPT = Path(__file__).resolve().parents[1] / "play"
 CMAKE = """#!/bin/sh
 [ "$1" = -S ] || exit 0
+sleep 2 & # stays behind, as a server of a compiler cache does
 mkdir -p "$4" && printf '#!/bin/sh\\necho "$PWD|$*"\\n' >"$4/ray" && chmod +x "$4/ray"
 """
 
@@ -50,6 +51,10 @@ def main():
         commit({"play": SCRIPT.read_text(), ".gitignore": "build/\n*.png\n", "scenes/a/box.scene": "; A box.\n", "scenes/a/boxes.scene": "; Boxes.\n",
                 "scenes/a/same.scene": "; One.\n", "scenes/b/same.scene": "; Two.\n"})
         git(work, "push", "origin", "main")
+        git(work, "switch", "-c", "without", "main")
+        git(work, "rm", "scenes/a/box.scene")
+        git(work, "commit", "-m", "remove")
+        git(work, "push", "origin", "without")
         for branch in "k/z", "k-z", "odd&|name":
             git(work, "switch", "-c", branch, "main")
             commit({"scenes/a/box.scene": f"; Box of {branch}.\n", f"scenes/a/only{branch[1]}.scene": f"; Only on {branch}.\n"})
@@ -60,6 +65,7 @@ def main():
 
         code, text = play()
         assert code == 0 and "A box." in text and "Only on odd&|name." in text and "Box of" not in text, text
+        home, = (root / "cache/ray-play").iterdir()
         code, text = play("nothing")
         assert code == 1 and "No scene is called nothing" in text, text
         code, text = play("same")
@@ -67,16 +73,16 @@ def main():
         code, text = play("b/same")
         assert code == 0 and "/branches/main/ray/scenes/b/same.scene" in text, text
         code, text = play("box", "--", "--frames", "3")  # and not boxes
-        assert code == 0 and "add --on k/z" in text and text.splitlines()[-1].startswith(f"{elsewhere}|--view"), text
+        assert code == 0 and "add --on k/z" in text and "without" not in text and "Another" not in text and text.splitlines()[-1].startswith(f"{elsewhere}|--view"), text
         assert text.endswith("/scenes/a/box.scene --stats live --frames 3\n"), text
         for branch in "k/z", "k-z", "odd&|name":
             code, text = play("box", "--on", branch)
-            place = root / "cache/ray-play/branches" / branch / "ray"
+            place = home / "branches" / branch / "ray"
             assert code == 0 and f"{place}/scenes/a/box.scene" in text, text
             assert (place / "scenes/a/box.scene").read_text() == f"; Box of {branch}.\n"
 
         # What somebody leaves there stays, also when the branch is gone.
-        place = root / "cache/ray-play/branches/k/z/ray"
+        place = home / "branches/k/z/ray"
         (place / "shot.png").write_text("a picture")
         git(work, "push", "origin", "--delete", "k/z")
         assert play("box")[0] == 0 and (place / "shot.png").exists()
@@ -86,8 +92,12 @@ def main():
         git(work, "push", "--force", "origin", "k-z")
         git(work, "switch", "main")
         assert play("box", "--on", "k-z")[0] == 0
-        place = root / "cache/ray-play/branches/k-z/ray"
+        place = home / "branches/k-z/ray"
         assert git(place, "rev-parse", "HEAD") == git(work, "rev-parse", "k-z")
+        # Stopped halfway, it goes on.
+        (home / "branches/k-z/whole").unlink()
+        (place / "scenes/a/box.scene").unlink()
+        assert play("box", "--on", "k-z")[0] == 0 and (place / "scenes/a/box.scene").exists()
         git(place, "commit", "--allow-empty", "-m", "work")
         code, text = play("box", "--on", "k-z")
         assert code == 1 and "Somebody has worked" in text, text
@@ -97,7 +107,7 @@ def main():
         assert code == 0 and "No connection" in text, text
         (root / "away.git").rename(root / "origin.git")
         # Only one works at a time.
-        with open(root / "cache/ray-play/lock") as lock:
+        with open(home / "lock") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             waiting = subprocess.Popen([work / "play", "boxes"], cwd=elsewhere, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             time.sleep(1)

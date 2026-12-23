@@ -27,19 +27,20 @@ while (($#)); do
 done
 
 mine=$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)
-home=${XDG_CACHE_HOME:-$HOME/.cache}/ray-play
+url=$(git -C "$mine" remote get-url origin)
+home=${XDG_CACHE_HOME:-}
+[[ $home == /* ]] || home=$HOME/.cache
+home=$home/ray-play/${url//[^A-Za-z0-9._]/-} # a fork has a place of its own
 mkdir -p "$home"
-exec 9>"$home/lock"
+exec 9>"$home/lock" # closed for whatever may stay behind in the background
 flock -n 9 || { echo "Another ./play is at work, waiting for it." >&2; flock 9; }
 
-url=$(git -C "$mine" remote get-url origin)
 if [ ! -e "$home/clone/.git" ]; then
     echo "Making a clone in $home, once." >&2
-    git clone --quiet --no-checkout --reference-if-able "$mine" --dissociate "$url" "$home/clone"
+    git clone --quiet --no-checkout --reference-if-able "$mine" --dissociate "$url" "$home/clone" 9>&-
 fi
 cd "$home/clone"
-git remote set-url origin "$url"
-git fetch --quiet --prune origin || echo "No connection, so this uses what was fetched last." >&2
+git fetch --quiet --prune origin 9>&- || echo "No connection, so this uses what was fetched last." >&2
 
 on_branch() { # branch: its scenes as lines of "branch<TAB>file"
     local file
@@ -84,23 +85,35 @@ fi
 IFS=$'\t' read -r branch file <<<"$found"
 if [ -z "$on" ]; then
     while read -r other; do
-        [ "$other" = "$branch" ] || git diff --quiet "origin/main...origin/$other" -- "$file" ||
-            echo "$other changes this scene too: add --on $other to see it."
+        [ "$other" != "$branch" ] || continue
+        git cat-file -e "origin/$other:$file" 2>/dev/null || continue
+        changed=0
+        git diff --quiet "origin/main...origin/$other" -- "$file" 2>/dev/null || changed=$?
+        [ "$changed" != 1 ] || echo "$other changes this scene too: add --on $other to see it."
     done < <(unmerged)
 fi
 
 place=$home/branches/$branch tree=$home/branches/$branch/ray
-if [ -e "$tree/.git" ]; then
-    if [ "$(git -C "$tree" rev-parse HEAD)" != "$(cat "$place/at")" ] || [ -n "$(git -C "$tree" status --porcelain --untracked-files=no)" ]; then
+new=$(git rev-parse "origin/$branch^{commit}")
+# "at" lists what this script put there. Without "whole" it was stopped halfway,
+# and what lies there is its own.
+if [ -e "$tree/.git" ] && [ ! -e "$place/whole" ]; then
+    echo "$new" >>"$place/at"
+    git -C "$tree" checkout --quiet --force --detach "$new" 9>&-
+elif [ -e "$tree/.git" ]; then
+    if ! grep -qx "$(git -C "$tree" rev-parse HEAD)" "$place/at" || [ -n "$(git -C "$tree" status --porcelain --untracked-files=no)" ]; then
         echo "Somebody has worked in $tree. Move that work elsewhere first, or remove the folder." >&2
         exit 1
     fi
-    git -C "$tree" checkout --quiet --detach "origin/$branch"
+    rm "$place/whole"
+    echo "$new" >>"$place/at"
+    git -C "$tree" checkout --quiet --detach "$new" 9>&- || { touch "$place/whole"; exit 1; }
 else
     mkdir -p "$place"
-    git worktree add --quiet --force --detach "$tree" "origin/$branch"
+    echo "$new" >"$place/at"
+    git worktree add --quiet --force --detach "$tree" "$new" 9>&-
 fi
-git -C "$tree" rev-parse HEAD >"$place/at"
+touch "$place/whole"
 
 # Where Bullet is no package of the system, an earlier build of this checkout or
 # of the one it belongs to knows where it lies.
@@ -116,7 +129,7 @@ build() {
     cmake --build "$tree/build" --parallel --target "${targets[@]}"
 }
 echo "Building $branch ($(git -C "$tree" log -1 --format='%h, %cr')). The first time takes a minute or more."
-if ! build >"$place/build.log" 2>&1; then
+if ! build >"$place/build.log" 2>&1 9>&-; then
     tail -n 25 "$place/build.log" >&2
     echo "The build failed. All of it is in $place/build.log" >&2
     exit 1
