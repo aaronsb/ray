@@ -110,7 +110,12 @@ The numbers for height, moisture and room are those of today's code.
   (room 6.1)
   (keeps-off (r 1.5) small-plants)
   (sheds needles (area 1.7) (years 3.8) (reach 17))
-  (sheds cones (count 13) (years 15) (reach 8)))
+  (sheds cones (count 13) (years 15) (reach 8))
+  (leaf-style needles) (bark-style furrowed))
+
+(thing reed-patch
+  (needs (above-liquid -0.5 0.5) (flooded 0.8 0.3))
+  (patch (r 6) (shoots reed 60)))
 
 (thing house
   (needs (slope 0 0.1) (near road 3 15))
@@ -123,6 +128,12 @@ The numbers for height, moisture and room are those of today's code.
 - `sheds` says how much a square meter of the thing gives in a year, how many years that lasts, and within which distance nine tenths of it lie.
 - Pieces travel in one of three ways: they fall around the thing, roll down the slope until it is too flat, or are carried along a way.
 - `keeps-off` and `near` name groups, such as plants or roads. A thing says which groups it belongs to.
+- **Three reaches stay apart:** the clearance around the trunk (`keeps-off`), the shade of the crown, and the reach of what is shed. The model gives its crown's radius by height, its base and its leaf area. A low crown shades the grass beyond the trunk and does not shut it out. Light below it is a field, which changes with the leaves of the season.
+- **By a shore,** `above-liquid` is the height over the level of the liquid near by, negative below it, and `flooded` is the share of time that a plant stands in it. Neither is the distance to the shore.
+- **A patch is a thing of its own,** with a radius and a number of shoots for each square meter. Its seed comes from the cell of its middle, so both sides of a tile border find the same shoots.
+- **Every model states the style of its leaves and its bark.** On main the shader guesses the leaf from the proportions of a triangle, which `explore/vegetation` ends for ferns and grass. To the engine a style is a number of a material, as color is.
+
+These points on reaches, shores, patches and styles come from Omar, who works on the vegetation. The figures for reeds are guesses.
 
 For forests such numbers [are published](../generated-world.md#what-a-forest-sheds). Those for houses and streets will be guesses that somebody has to look at. The fir models have sprays of needles that can lie on the ground at no cost. They have no cones, so `plants.py` has to learn to make one.
 
@@ -173,16 +184,17 @@ On the processor first, then in Ray. Limits set beforehand:
 6. Counted again from the finished tile, the index is right within .1.
 7. The same code makes a field of ice blocks by changing the stuff alone, with at most 20,000 shapes in view.
 
-**Two grasses,** as numbers without a picture.
+**Two grasses,** as numbers, but for limit 10.
 
 8. With the values of the two stations, the right grass has at least 90 % of the ground. On a line between them the shares change without a step.
 9. The second grass is added without a change to the code.
+10. Two plants whose blades have the same proportions and different styles look different.
 
 **The lattice,** as a list of pieces without a picture.
 
-10. It answers both questions through the same interface as the land. No word for land, plants, climate or planets stands in that interface, which a test checks.
+11. It answers both questions through the same interface as the land. No word for land, plants, climate or planets stands in that interface, which a test checks.
 
-If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 10 fails, the world has leaked into the engine.
+If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 11 fails, the world has leaked into the engine.
 
 ## Open questions
 
