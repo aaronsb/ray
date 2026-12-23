@@ -2914,6 +2914,20 @@ uint32_t RayRenderer::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags 
     return 0;
 }
 
+// True when the CPU can write to most of video memory. Without resizable BAR
+// only a window of 256 MB is open, too small for a capture.
+bool RayRenderer::directVideoMemory() const {
+    VkPhysicalDeviceMemoryProperties memory;
+    m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceMemoryProperties(m_window->physicalDevice(), &memory);
+    VkDeviceSize largest = 0, open = 0;
+    for (uint32_t i = 0; i < memory.memoryHeapCount; ++i)
+        if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) largest = std::max(largest, memory.memoryHeaps[i].size);
+    for (uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+        if ((memory.memoryTypes[i].propertyFlags & directMemory) == directMemory)
+            open = std::max(open, memory.memoryHeaps[memory.memoryTypes[i].heapIndex].size);
+    return open >= largest / 2 && open;
+}
+
 void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                    VkMemoryPropertyFlags properties,
                                    VkBuffer& buffer, VkDeviceMemory& memory) {

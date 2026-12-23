@@ -133,7 +133,11 @@ struct RayRenderer::SplatPass {
 
     void upload(Buffer &dst, VkDeviceSize size, const std::function<void(char *)> &fill,
                 VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) {
-        r.createBuffer(size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        // Every frame reads these buffers. Over the bus that took a capture of
+        // three million Gaussians from 9 to 40 ms, so write them into video
+        // memory directly where the CPU can reach all of it (resizable BAR).
+        const bool frequent = usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        r.createBuffer(size, usage, frequent && r.directVideoMemory() ? RayRenderer::directMemory : RayRenderer::hostMemory,
                        dst.handle, dst.memory);
         void *mapped;
         check(vk->vkMapMemory(device, dst.memory, 0, size, 0, &mapped));
