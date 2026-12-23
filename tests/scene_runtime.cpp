@@ -865,6 +865,9 @@ int main(int argc, char** argv) {
         };
         CHECK(loads(base + still));
         CHECK(!loads(base));
+        parametric::SceneData breeze;
+        CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
+        CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (color 1))", breeze));
         CHECK(!loads(base + still + " (land (seed 3))"));
         CHECK(!loads("(land (seed 3))" + still));
         CHECK(!loads("(track r (key 0 1) (key 2 3)) " + base + still + " (instance covers (at $r 2 3) file-materials)"));

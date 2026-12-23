@@ -631,8 +631,9 @@ struct RayRenderer::LevelPass {
             if (far && inView(d, radius)) visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
         };
         for (auto &spot : spots) consider(spot);
+        const auto drift = r.cloudDrift();
         const auto farGroup = [&](const Asset &a) {
-            const auto d = a.center - eye;
+            const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             if (inView(d, a.radius))
                 visible.push_back({still, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f});

@@ -77,15 +77,18 @@ layout(std430, binding=31) buffer SunSeen {
     SunRequest sunRequest[];
 };
 
+vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
 struct PlacedLevel { vec3 p, n; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
 bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     LevelSplat a = levelSplat[index];
+    float breath;
     MeshInstance inst = meshInstances[instance];
     mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz)); // rotation times scale
     s.p = turn*vec3(a.at[0],a.at[1],a.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
+    s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
     s.n = normalize(turn*primaryNormal(a.normal));
     s.spread = a.spread;
     s.surface = 0x80000000u | instance;
@@ -119,7 +122,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     // shader widens it by the same .3 square pixels.
     vec3 dx = (right-slope.x*forward)*(focal/z), dy = (down-slope.y*forward)*(focal/z);
     float xx = dot(dx,s.cov*dx)+.3, yy = dot(dy,s.cov*dy)+.3, xy = dot(dx,s.cov*dy);
-    float shown = a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*(focal/z)*(focal/z);
+    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*(focal/z)*(focal/z);
     float cover = shown/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
     s.alpha = mix(min(.99,cover),1.-exp(-cover),s.spread);
     return true;
