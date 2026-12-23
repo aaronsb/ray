@@ -121,7 +121,7 @@ bool sunBlocked(vec3 p, vec3 sun) {
     uint mesh;
     int mat;
     p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
-    return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh) || hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat);
+    return hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat) || hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh);
 }
 
 // Where the answer for a key is stored, in one of four places. A new key takes

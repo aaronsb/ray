@@ -358,7 +358,7 @@ private:
     // Vulkan resources
     VkPipeline m_computePipeline = VK_NULL_HANDLE;
     std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
-    VkPipeline m_shapePipeline = VK_NULL_HANDLE;    // for the part of a landscape that shapes change
+    std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;

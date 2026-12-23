@@ -310,8 +310,8 @@ void RayRenderer::releaseResources() {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
         for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         m_passPipelines.clear();
-        m_devFuncs->vkDestroyPipeline(dev, m_shapePipeline, nullptr);
-        m_shapePipeline = VK_NULL_HANDLE;
+        for (auto pipeline : m_shapePipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
+        m_shapePipelines.clear();
         m_computePipeline = VK_NULL_HANDLE;
     }
     if (m_pipelineLayout) {
@@ -1379,7 +1379,8 @@ void RayRenderer::createComputePipeline() {
         VkBool32 manyInstances;
         uint32_t onlyPass;
         VkBool32 bare;
-        VkBool32 shared;
+        VkBool32 shares;
+        VkBool32 matteShapes;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1393,6 +1394,7 @@ void RayRenderer::createComputePipeline() {
         bool(m_worldTree),
         UINT32_MAX,
         false,
+        false,
         false
     };
     static constexpr VkSpecializationMapEntry entries[] = {
@@ -1404,7 +1406,8 @@ void RayRenderer::createComputePipeline() {
         {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)},
         {6, offsetof(DisplaySettings, onlyPass), sizeof(uint32_t)},
         {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)},
-        {8, offsetof(DisplaySettings, shared), sizeof(VkBool32)}
+        {8, offsetof(DisplaySettings, shares), sizeof(VkBool32)},
+        {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1423,14 +1426,15 @@ void RayRenderer::createComputePipeline() {
     if (m_worldTree && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
         std::all_of(m_meshTriangles.begin(), m_meshTriangles.end(), [&](const auto& t) { return matte(t.materialId); }) &&
         std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); })) {
-        const bool shared = m_csgScene.rootCount();
+        const bool shares = m_csgScene.rootCount();
         std::map<uint32_t, std::future<VkPipeline>> made;
-        const auto make = [&](uint32_t pass, bool bare) {
-            return std::async(std::launch::async, [&, pass, bare] {
+        const auto make = [&](uint32_t pass, bool bare, bool matteShapes) {
+            return std::async(std::launch::async, [&, pass, bare, matteShapes] {
                 DisplaySettings own = settings;
                 own.onlyPass = pass;
                 own.bare = bare;
-                own.shared = shared;
+                own.shares = shares;
+                own.matteShapes = matteShapes;
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;
@@ -1441,8 +1445,12 @@ void RayRenderer::createComputePipeline() {
         };
         // The other passes ask for the shadows of shapes everywhere.
         for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
-            if (!shared || !pass) made[pass] = make(pass, true);
-        if (shared) m_shapePipeline = make(0, false).get();
+            if (!shares || !pass) made[pass] = make(pass, true, false);
+        if (shares) {
+            std::future<VkPipeline> kinds[]{make(0, false, true), make(0, false, false)};
+            for (auto& pipeline : kinds)
+                if (auto p = pipeline.get()) m_shapePipelines.push_back(p);
+        }
         for (auto& [pass, pipeline] : made)
             if (auto p = pipeline.get()) m_passPipelines[pass] = p;
     }
@@ -2723,8 +2731,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "air");
     bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
-    if (m_shapePipeline) {
-        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_shapePipeline);
+    for (auto pipeline : m_shapePipelines) {
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
     }
     bindPass(cmdBuf, UINT32_MAX);

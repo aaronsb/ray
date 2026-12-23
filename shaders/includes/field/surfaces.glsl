@@ -196,6 +196,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             visibility = cellSun(origin,n,dir,sunSurface);
             hills = false;
 #endif
+        } else if (manyInstances && hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat)) {
+            visibility = 0.; // a roof is found sooner than a leaf
         } else if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
             // Rooms are bright all around. In a landscape the sky light does that.
             visibility = manyInstances ? 0. : .3;
@@ -203,8 +205,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             visibility = sphereVisibility(origin,dir);
             if (visibility < 0.) {
                 visibility = 1.;
-                if (hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
-                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS || manyInstances ? 0. : .3;
+                if (!manyInstances && hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
+                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS ? 0. : .3;
             }
         }
 #endif
