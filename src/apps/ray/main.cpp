@@ -131,7 +131,7 @@ int main(int argc, char* argv[]) {
     if (!parser.isSet("view") && !capturing)
         printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("F4 shared shadows, F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
+    printf("F4 shared shadows, F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, F10 eyes adapt, [ ] exposure, Ctrl+Shift+P screenshot, Esc quit\n");
 
     // Figures come from the window that is there now, twice a second at most.
     std::unique_ptr<stats::Terminal> terminal;
@@ -267,6 +267,7 @@ int main(int argc, char* argv[]) {
             if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
             if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
+            if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
             if (args[0] == "export-ply")
@@ -329,6 +330,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::lightMemoryChanged, &session, &SceneSession::updateLightMemory);
         QObject::connect(&window, &RayWindow::shadowCacheChanged, &session, &SceneSession::updateShadowCache);
         QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
+        QObject::connect(&window, &RayWindow::exposureChanged, &session, &SceneSession::updateExposure);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);

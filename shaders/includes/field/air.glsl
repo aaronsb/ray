@@ -107,12 +107,14 @@ vec3 airScale(out vec3 sun) {
     return .85*3.14159265*color/airGround(sun);
 }
 
-// Eyes open up below a closed canopy, where little light arrives. Daylight
-// stays as it is. The last picture tells how bright this one will be.
+// Eyes open up below a closed canopy, where little light arrives, and close in
+// the glare of snow at noon. Ordinary daylight stays as it is. The last picture
+// tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
 void adaptEye() {
-    // From above the air, white clouds fill the view and the eye closes some.
-    float least = airHeight(pc.camPos) > 15000. ? .5 : 1., now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
+    if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
+    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the eye closes earlier
+    float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
     for (int k=0; k<grid.x*grid.y; ++k) {
@@ -120,11 +122,14 @@ void adaptEye() {
         vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2))/now;
         float bright = dot(c,vec3(.25,.65,.10));
         // The dark of space tells nothing about the light.
-        if (bright < .03 && airHeight(pc.camPos) > 15000.) continue;
+        if (bright < .03 && high) continue;
         sum += log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
         ++seen;
     }
-    float want = seen > 0 ? clamp(pow((least < 1. ? .13 : .085)/exp(sum/float(seen)),.75),least,lampLit() ? 4000. : 7.) : 1.;
+    float mean = seen > 0 ? exp(sum/float(seen)) : .1, want = 1.;
+    if (mean < .085) want = min(pow(.085/mean,.75),lampLit() ? 4000. : 7.);
+    else if (mean > (high ? .13 : .35)) want = max(pow((high ? .13 : .35)/mean,.75),.02);
+    want *= eyeSet.x;
     standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // eyes close sooner than they open
 }
 

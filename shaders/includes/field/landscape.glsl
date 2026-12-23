@@ -4,6 +4,7 @@ layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
     vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
+    vec4 eyeSet; // the exposure set by hand, as a factor, and 1 where the eye does not adapt
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;

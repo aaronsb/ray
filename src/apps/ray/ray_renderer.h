@@ -193,6 +193,11 @@ public:
     bool setSplatSize(float size);
     // Triangles up close, Gaussian levels further away
     bool showLevels(bool on);
+    // The eye of a landscape adapts to the light, and a correction in stops comes
+    // on top. One that does not adapt stays at ordinary daylight.
+    bool setExposure(float stops, bool adapts);
+    float exposure() const { return m_exposure; }
+    bool eyeAdapts() const { return m_eyeAdapts; }
     void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
         m_levelNear = near, m_levelPixels = pixels, m_levelMargin = margin, m_levelSharp = sharp, m_focusEdge = edge;
         markCameraMotion(); }
@@ -419,6 +424,8 @@ private:
     // A bake keeps the traced depth of every surface.
     bool liveSplats() const { return m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
     uint32_t liveSplatCount() const;
+    float m_exposure = 0;
+    bool m_eyeAdapts = true, m_exposureChanged = false;
     float m_shownGpuMs = 0; // smoothed for the title
     void adoptSplats();
     void bindLiveSplats();
@@ -741,6 +748,7 @@ signals:
     void lightMemoryChanged(bool on);
     void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
+    void exposureChanged(float stops, bool adapts);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);

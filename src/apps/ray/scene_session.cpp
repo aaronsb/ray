@@ -258,6 +258,8 @@ bool SceneSession::command(const QJsonArray& args) {
     } else if (op == "level-pixels") {
         if (args.size() < 3 || args.size() > 6 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
         if (args.size() == 6 && !(args[5].toDouble() > 0 && args[5].toDouble() <= 1)) return false;
+    } else if (op == "exposure") {
+        if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(std::abs(args[1].toDouble()) <= 10) || (args.size() == 3 && !args[2].isBool())) return false;
     } else if (op == "splat-size") {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
     } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory" || op == "shadow-cache" || op == "splat-levels") {
@@ -657,6 +659,7 @@ void SceneSession::showInspector(const Scene& scene) {
         if (!command({"light-memory", on})) memory->setChecked(!on);
     });
     layout->addWidget(memory);
+    if (scene.lights.haze() > 0) addExposureControls(layout);
     if (!scene.splats) {
         addLiveSplatControls(layout);
         updateLiveSplats(false, 1000000, 1); // a new scene starts traced
@@ -781,6 +784,41 @@ void SceneSession::updateShadowCache(bool on) {
 
 void SceneSession::updateLightMemory(bool on) {
     if (auto* box = panel ? panel->findChild<QCheckBox*>("light-memory") : nullptr) box->setChecked(on);
+}
+
+// How bright a landscape looks: by eyes that adapt, by hand, or both.
+void SceneSession::addExposureControls(QVBoxLayout* layout) {
+    auto* box = new QCheckBox(tr("Eyes adapt to the light (F10)"));
+    box->setObjectName("eye-adapts");
+    box->setToolTip(tr("Open up under trees and at night, and close in the glare of noon. "
+                       "Without it the exposure stays at ordinary daylight."));
+    auto* stops = new QDoubleSpinBox;
+    stops->setObjectName("exposure");
+    stops->setRange(-10, 10);
+    stops->setSingleStep(.5);
+    stops->setDecimals(1);
+    stops->setToolTip(tr("Darker or brighter by hand. Each stop halves or doubles the light. Keys [ and ]."));
+    const auto send = [this, box, stops] {
+        if (!command({"exposure", stops->value(), box->isChecked()})) updateExposure(exposureStops, eyesAdapt);
+    };
+    connect(box, &QCheckBox::clicked, this, send);
+    connect(stops, &QDoubleSpinBox::valueChanged, this, send);
+    layout->addWidget(box);
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("Exposure in stops")));
+    row->addWidget(stops);
+    layout->addLayout(row);
+    updateExposure(exposureStops, eyesAdapt);
+}
+
+void SceneSession::updateExposure(float stops, bool adapts) {
+    exposureStops = stops, eyesAdapt = adapts;
+    if (!panel) return;
+    if (auto* box = panel->findChild<QCheckBox*>("eye-adapts")) box->setChecked(adapts);
+    if (auto* value = panel->findChild<QDoubleSpinBox*>("exposure")) {
+        QSignalBlocker block(value);
+        value->setValue(stops);
+    }
 }
 
 // The controls follow the renderer, whoever sent the command.

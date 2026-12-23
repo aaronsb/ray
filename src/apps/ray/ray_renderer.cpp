@@ -670,6 +670,7 @@ void RayRenderer::startNextFrame() {
         if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
         title += lightMemoryStatus();
         title += levelStatus();
+        if (m_worldTree && (m_exposure || !m_eyeAdapts)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(m_eyeAdapts ? "" : " fixed");
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -2679,6 +2680,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
+        if (m_exposureChanged) {
+            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, 0, 0};
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
+            m_exposureChanged = false;
+        }
         if (m_land && m_land->planet) {
             // Where the scene lies, so that the grain of the ground stays when it moves.
             float words[3][4];
@@ -3726,13 +3732,23 @@ bool RayRenderer::viewpoint(const std::string& name) {
     return true;
 }
 
+bool RayRenderer::setExposure(float stops, bool adapts) {
+    if (!m_worldTree || m_lights.haze() <= 0) return false;
+    m_exposure = std::clamp(stops, -10.f, 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    markCameraMotion();
+    emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);
+    return true;
+}
+
 bool RayRenderer::fieldKey(int key) {
     if (!m_viewpoints.empty() && key == Qt::Key_Home) return viewpoint("home");
     for (const auto& [name, preset] : m_viewpoints)
         if (key == Qt::Key_A + preset.key - 'a') return viewpoint(name);
     if (m_splatPass && splatKey(key)) return true;
     // Physics scenes own their unmodified keys. Do not steal a binding.
-    if (m_physics && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (m_physics && key != Qt::Key_BracketLeft && key != Qt::Key_BracketRight && key != Qt::Key_F10 && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight) return setExposure(m_exposure + (key == Qt::Key_BracketRight ? .5f : -.5f), m_eyeAdapts);
+    if (key == Qt::Key_F10) return setExposure(m_exposure, !m_eyeAdapts);
     if (key == Qt::Key_F4) return cacheShadows(!m_cacheShadows);
     if (key == Qt::Key_F5) return rememberLight(!m_memoryPass);
     if (key == Qt::Key_F6) return showSplats(!m_showSplats);

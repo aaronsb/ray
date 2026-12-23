@@ -147,6 +147,7 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | F4 | Share lamp shadows between pixels, or trace every lamp for every pixel |
 | F5 | Remember bounced light by lamp place, an experiment |
 | F6 | Show meshes as splats, or as traced surfaces |
+| F10, [ and ] | In a landscape: let the eye adapt to the light or keep it at ordinary daylight, darker, and brighter by half a stop |
 | F8 or F9 | Toggle coverage or indirect light |
 
 Click the viewer before using scene keys. Outside physics scenes **G**
@@ -293,6 +294,7 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
 | `["target",0,1,0]` | Change the Vulkan camera target |
 | `["turn",90]` | Turn the camera on the spot, in degrees to the left |
+| `["exposure",-1]`, `["exposure",0,false]` | In a landscape, correct the brightness in stops. The third value says whether the eye adapts |
 | `["distance",6]` | Set the distance from the eye to the target in scene units |
 | `["viewpoint","wide"]` | Jump to a named viewpoint or `home` |
 | `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
