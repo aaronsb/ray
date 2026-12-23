@@ -3,6 +3,7 @@
 //   commands_test docs/scene-controls.md           compares
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
+#include "../src/apps/ray/scene_files.h"
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -302,6 +303,18 @@ int main(int argc, char** argv) {
         h.walking = true;
         CHECK(text(h, 30).rfind("walking  W A S D or arrows walk", 0) == 0 && text(h, 30).find("Esc stop walking") != std::string::npos && text(h, 30).find("Esc quit") == std::string::npos);
         CHECK(keyLine({}).contains("F4 shared shadows, ") && keyLine({}).count('\n') == 2);
+    }
+
+    // A scene by name
+    {
+        const QDir root(QStringLiteral(RAY_SCENE_DIR));
+        const auto pendant = root.absoluteFilePath("physics/pendant.scene");
+        for (const char* name : {"pendant", "pendant.scene", "physics/pendant", "physics/pendant.scene", "Pendant"}) CHECK(findScene(name, root).file == pendant);
+        CHECK(findScene(pendant, root).file == pendant);
+        const auto wrong = findScene("pendnat", root), none = findScene("qqqqqqqqqq", root);
+        CHECK(wrong.file.isEmpty() && wrong.problem.contains("Did you mean pendant") && none.file.isEmpty() && none.problem.contains("cornell"));
+        CHECK(findScene("gumbal", root).problem.contains("gumballs or gumballs-outdoors"));
+        CHECK(findScene("teapot-patches", root).file.isEmpty()); // only data
     }
 
     CHECK(argc > 1);

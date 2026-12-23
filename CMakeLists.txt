@@ -206,6 +206,7 @@ if(BUILD_TESTING)
     add_test(NAME stats COMMAND stats_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
     target_link_libraries(commands_test PRIVATE Qt6::Gui)
+    target_compile_definitions(commands_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
     add_test(NAME commands COMMAND commands_test ${CMAKE_SOURCE_DIR}/docs/scene-controls.md)
     add_executable(command_controls_test tests/command_controls.cpp src/apps/ray/scene_session.cpp
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)

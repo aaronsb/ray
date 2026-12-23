@@ -79,6 +79,7 @@ int main(int argc, char* argv[]) {
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
     parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, otherwise off).", "live|log|off"});
     parser.addOption({"commands", "List all commands and keys, then exit."});
+    parser.addPositionalArgument("scene", "A scene file, or the name of one below the scene folder, for the viewer alone.", "[scene]");
     // The parser knows no values that may be left out.
     const QStringList modes{"live", "log", "off"};
     auto arguments = app.arguments();
@@ -130,7 +131,20 @@ int main(int argc, char* argv[]) {
         }
         path = dir.absoluteFilePath(files.first());
     }
-    const bool direct = parser.isSet("view") || capturing;
+    const auto named = parser.positionalArguments();
+    if (!named.isEmpty()) {
+        if (named.size() > 1 || !path.isEmpty()) {
+            fprintf(stderr, "Name one scene, without --scene or --collection.\n");
+            return 2;
+        }
+        const auto found = findScene(named[0], QDir(QStringLiteral(RAY_SCENE_DIR)));
+        if (found.file.isEmpty()) {
+            fprintf(stderr, "%s\n", qPrintable(found.problem));
+            return 2;
+        }
+        path = found.file;
+    }
+    const bool direct = parser.isSet("view") || capturing || !named.isEmpty();
     // In a terminal the figures are there unless somebody says otherwise.
     const QString statsMode = parser.isSet("stats") ? parser.value("stats") : !capturing && stats::Terminal::possible() ? "live" : "off";
 

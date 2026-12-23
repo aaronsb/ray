@@ -13,6 +13,7 @@ Run these commands from the repository root.
 
 | Option | Effect |
 | --- | --- |
+| `name` | Open a scene in the standalone viewer: a file, or the name of one below `scenes`, such as `ray pendant`. |
 | `-s`, `--scene file` | Open one root scene. Gumballs is the default. |
 | `--collection directory` | Start at the first playable scene. Use without `--scene`. |
 | `--dispenser` | Compatibility option. Gumballs is already the default. An explicit scene or collection still wins. |
@@ -42,7 +43,7 @@ Qt selects the platform at launch. A test process can set
 ## The terminal
 
 ```sh
-./build/ray --view --scene scenes/physics/pendant.scene
+./build/ray pendant
 ./build/ray --scene scenes/physics/pendant.scene --stats log > figures.txt
 ```
 
