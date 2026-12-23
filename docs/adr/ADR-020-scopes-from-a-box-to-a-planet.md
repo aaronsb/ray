@@ -68,6 +68,7 @@ The rules above say what matters. These say when work is done for it. Nothing is
 | In the scope of the camera | Everything | First in every frame |
 
 - **Solid has to be certain.** A wall, a rock or a bulkhead hides what is behind it. Leaves and glass do not. In doubt a thing counts as visible.
+- **Outside the view, the world is the light it sends.** A slope behind the camera needs no trees, only the light that leaves it toward here. That is a few Gaussians with a color and a direction, and it is all the walls of a room ask for.
 - **Hidden is not absent.** A tree beside the window is out of sight and still throws its shadow on the floor. Sight, light and shadow therefore have a rank each, and a thing is dropped when all three are low.
 - **A table holds the ranks for the place of the viewer.** Its key is a cell of space and the path of openings and mirrors. Its entries are what counted from there: a tree that covers part of the window, the sky behind it. Drawing fills it, since the GPU already knows which splats ended up in the picture. Coming back to a place finds the answer ready.
 - **A wrong rank shows as something coarse, never as a hole.** Everything reachable has a coarse form in memory.
@@ -96,6 +97,20 @@ A room of 8 x 8 x 4 m was put above the first valley, with two open windows to t
 - A second test closes the room but for a hole of 1.4 x 1.8 m, with a flat mirror outside at 45 degrees. From inside, the only sight of the valley is by way of the mirror. Trees up to about 700 m are right. The hills behind them are bare, since rays from a mirror meet triangles and no Gaussians, and the clouds are grainy. The room is evenly gray where it should be nearly dark. A frame takes 32 to 35 ms, against 15 to 16 ms for the same view without room and mirror.
 - A long lens shows the limits in meters. The ridge at a focal length of 200 mm in place of 30 has trees of a few smooth blobs. The frame draws 36,000 Gaussians out of 2 million allowed and takes 10 ms, so the time for finer ones is there. A small window and a mirror far away ask the same question as this lens.
 - The scene uses 5.6 GB of video memory, the room alone .4 to .5 GB.
+
+### Tiles by angle, tried on `explore/scopes`
+
+The ridge at 30 mm, then twice at 200 mm with a return to 30 mm in between. The angle counts from 1200 lines at 30 mm, so the ordinary view is unchanged.
+
+| View | GPU before | GPU now | Gaussians drawn before | Now |
+| --- | ---: | ---: | ---: | ---: |
+| 30 mm | 10 ms | 10 ms | 3.2 million | 3.2 million |
+| 200 mm | 3.5 ms | 10 ms | 26,000 | 3.3 million |
+
+- The long lens now shows branches where there were blobs, and costs what the ordinary view costs. The same number of pixels asks for the same number of Gaussians.
+- The first look through the long lens has most of the fine trees after .3 seconds and all tiles within a second. The second look has them all at .3 seconds, since nothing else needed their place.
+- At 30 mm the choice of tiles is the same as before. The buffer keeps the fine ones, 21.5 instead of 17.7 million Gaussians of 24, until something else asks for the room.
+- Shadows on far ground are still as coarse as their map, which the long lens shows.
 
 ## First experiments
 
