@@ -1,119 +1,9 @@
 // Where a formula has a twin in tools/landscape, the twin explains it.
-#include "land.h"
-#include <algorithm>
-#include <cmath>
-#include <numeric>
+#include "rules.h"
 
 namespace parametric {
+using namespace rules;
 namespace {
-
-double clip(double x, double lo, double hi) { return std::min(std::max(x, lo), hi); }
-double step(double a, double b, double x) {
-    const double t = clip((x - a) / (b - a), 0, 1);
-    return t * t * (3 - 2 * t);
-}
-
-uint64_t mixed(uint64_t h) {
-    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9u;
-    h = (h ^ (h >> 27)) * 0x94D049BB133111EBu;
-    return h ^ (h >> 31);
-}
-
-// The hash that Python gives a tuple of whole numbers, so that both programs
-// make the same land from a seed.
-uint64_t tupleHash(std::initializer_list<int64_t> items) {
-    constexpr uint64_t p1 = 11400714785074694791u, p2 = 14029467366897019727u, p5 = 2870177450012600261u;
-    uint64_t sum = p5;
-    for (int64_t item : items) {
-        const uint64_t size = (item < 0 ? -uint64_t(item) : uint64_t(item)) % ((uint64_t(1) << 61) - 1);
-        uint64_t lane = item < 0 ? -size : size;
-        if (lane == ~uint64_t(0)) lane = -uint64_t(2);
-        sum += lane * p2;
-        sum = (sum << 31 | sum >> 33) * p1;
-    }
-    sum += items.size() ^ (p5 ^ 3527539u);
-    return sum == ~uint64_t(0) ? 1546275796 : sum;
-}
-
-// Terrain.band(): detail of one size. All noise comes from here, as a function
-// of seed, wave, layer and place. Whoever wraps the land onto a ball puts noise
-// in three dimensions here and leaves the rest alone.
-//
-// The area only says which places will be asked for. It never changes a value,
-// since every sum takes the same terms in the same order.
-class Band {
-  public:
-    struct Area { double x0, x1, z0, z1; };
-    Band(int64_t seed, double wave, int layer, const Area& a) : scale(2 / wave) {
-        i0 = int64_t(std::floor(a.x0 * scale)) - 1, j0 = int64_t(std::floor(a.z0 * scale)) - 1;
-        const int n = int(int64_t(std::floor(a.x1 * scale)) + 3 - i0);
-        m = int(int64_t(std::floor(a.z1 * scale)) + 3 - j0);
-        const uint64_t key = tupleHash({seed, int64_t(wave), layer}) & 0xFFFFFFFFFFFF;
-        const int rows = n + 6, wide = m + 6;
-        std::vector<double> raw(size_t(rows) * wide), half(size_t(rows) * m);
-        for (int i = 0; i < rows; ++i)
-            for (int j = 0; j < wide; ++j) {
-                const uint64_t h = uint64_t(i0 - 3 + i) * 0x9E3779B97F4A7C15u ^ uint64_t(j0 - 3 + j) * 0xC2B2AE3D27D4EB4Fu ^ key;
-                raw[size_t(i) * wide + j] = double(mixed(h)) * 0x1p-63 - 1;
-            }
-        // What a grid of half as many points shows: halve() and double().
-        for (int i = 0; i < rows; ++i)
-            for (int j = 0; j < m; ++j) half[size_t(i) * m + j] = smooth(&raw[size_t(i) * wide + j + 3], 1, (j0 + j) & 1);
-        values.resize(size_t(n) * m);
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < m; ++j)
-                values[size_t(i) * m + j] = raw[size_t(i + 3) * wide + j + 3] - smooth(&half[size_t(i + 3) * m + j], m, (i0 + i) & 1);
-    }
-    double operator()(double x, double z) const {
-        const Spline s(x * scale, i0), t(z * scale, j0);
-        double out = 0;
-        for (int p = 0; p < 4; ++p) out += s.w[p] * across(s.at + p, t);
-        return 4.5 * out;
-    }
-    // The same for n x n places, x first. Sharing the work of rows and columns
-    // is what makes a tile cheap.
-    std::vector<double> grid(double x, double z, double step, int n) const {
-        std::vector<Spline> s, t;
-        for (int k = 0; k < n; ++k) s.emplace_back((x + k * step) * scale, i0), t.emplace_back((z + k * step) * scale, j0);
-        const int first = s[0].at, count = s[n - 1].at + 4 - first;
-        std::vector<double> rows(size_t(count) * n), out(size_t(n) * n);
-        for (int b = 0; b < n; ++b)
-            for (int i = 0; i < count; ++i) rows[size_t(b) * count + i] = across(first + i, t[b]);
-        for (int b = 0; b < n; ++b)
-            for (int a = 0; a < n; ++a) {
-                double sum = 0;
-                for (int p = 0; p < 4; ++p) sum += s[a].w[p] * rows[size_t(b) * count + s[a].at - first + p];
-                out[size_t(b) * n + a] = 4.5 * sum;
-            }
-        return out;
-    }
-
-  private:
-    double scale;
-    int64_t i0, j0;
-    int m;
-    std::vector<double> values;
-    struct Spline {
-        int at;
-        double w[4];
-        Spline(double u, int64_t first) {
-            const double c = std::floor(u), t = u - c;
-            at = int(int64_t(c) - first) - 1;
-            w[0] = (1 - t) * (1 - t) * (1 - t) / 6;
-            w[1] = (3 * t * t * t - 6 * t * t + 4) / 6;
-            w[2] = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6;
-            w[3] = t * t * t / 6;
-        }
-    };
-    double across(int i, const Spline& t) const {
-        const double* v = &values[size_t(i) * m + t.at];
-        return t.w[0] * v[0] + t.w[1] * v[1] + t.w[2] * v[2] + t.w[3] * v[3];
-    }
-    static double smooth(const double* a, ptrdiff_t s, bool odd) {
-        if (!odd) s = -s; // the weights of even places are mirrored
-        return (3 * a[-2 * s] + 9 * a[-s] + 10 * a[0] + 6 * a[s] + 3 * a[2 * s] + a[3 * s]) / 32;
-    }
-};
 
 // The valley around the origin: how far up its sides a place is, and how much
 // the land outside has taken over, both 0 to 1.
@@ -131,16 +21,6 @@ struct Valley {
 double mountains(double x, double z, double wide, double mid) {
     const double north = -z / 1000;
     return step(24, 52, north + 5 * wide) + .75 * step(9, 24, std::abs(x) / 1000 - .25 * north + 4 * mid);
-}
-
-Land::Cover coverOf(double y, double slope, double wide, double mid, double fine) {
-    const double tone = wide * .5 + mid + fine, line = 1350 + 160 * mid + 90 * fine;
-    if (y > line + 420 + 350 * std::max(0., slope - .5) && slope < 1.5) return Land::Snow;
-    if (slope > 1.05 + .15 * mid || y > line + 260) return tone > 0 ? Land::Rock0 : Land::Rock1;
-    if (y > line && slope < .9) return Land::Meadow1;
-    if (y < 260 && slope < .25 && wide + .7 * mid > .1) return tone > .9 ? Land::Field : mid > 0 ? Land::Meadow0 : Land::Meadow1;
-    if (mid + .8 * fine > 1.9 && y < 900) return Land::Forest3;
-    return tone < -.9 ? Land::Forest2 : tone > .9 ? Land::Forest1 : Land::Forest0;
 }
 
 // cover() for n x n cells of the size c, from heights at their corners that
@@ -161,45 +41,8 @@ std::vector<Land::Cover> covers(int64_t seed, const double* y, int row, double x
         }
     return out;
 }
-bool forested(Land::Cover c) { return c <= Land::Forest3; }
 
-struct Random {
-    uint64_t state;
-    double uniform(double lo = 0, double hi = 1) {
-        return lo + (hi - lo) * (double(mixed(state += 0x9E3779B97F4A7C15u) >> 11) * 0x1p-53);
-    }
-    double normal(double spread) {
-        const double r = std::sqrt(-2 * std::log(1 - uniform()));
-        return spread * r * std::cos(2 * M_PI * uniform());
-    }
-};
-
-// plants.py: how many models, height, crown width and leaf area, and HOMES of
-// generate.py: height, wetness, tolerance and how common the species is.
-struct Species {
-    const char* name;
-    int count;
-    double stems[4], tallest, slender, width[3], cover;
-    int colors[4];
-    double tall, wet, minds, common;
-};
-constexpr int kinds = 9;
-constexpr Species species[kinds] = {
-    {"douglas-fir", 4, {22, 48, 75, 110}, 62, 1.55, {5.7753, 1.0639, -.0109}, 6.5, {0, 2, 2, 2}, .40, .45, .30, 1},
-    {"hemlock", 3, {18, 40, 65}, 50, 1.9, {5.0036, 1.1808, -.0107}, 7, {1, 0, 2}, .45, .65, .22, .8},
-    {"redcedar", 3, {25, 60, 100}, 48, 1.35, {8.1993, 1.1134, -.0165}, 6.5, {1, 0, 0}, .12, .85, .20, .8},
-    {"ponderosa", 3, {25, 55, 90}, 46, 1.45, {2.3089, 1.1388, -.0089}, 3.2, {3, 0, 0}, .35, .10, .20, .9},
-    {"lodgepole", 3, {14, 24, 34}, 28, 4.0, {-1.1994, 1.5154, -.0232}, 3.0, {3, 0, 0}, .70, .25, .20, .8},
-    {"subalpine-fir", 3, {12, 26, 42}, 32, 2.7, {3.9629, .6469, 0}, 6, {0, 2, 2}, .92, .55, .22, 1.2},
-    {"maple", 3, {20, 45, 70}, 27, 3.2, {10.0915, 1.1139, 0}, 4.5, {3, 5, 4}, .05, .70, .18, .7},
-    {"aspen", 3, {10, 20, 32}, 25, 5.0, {2.5515, 1.2029, 0}, 2.8, {5, 4, 4}, .45, .35, .16, .35},
-    {"snag", 2, {}, 0, 0, {}, 0, {}, .6, .4, .5, .05}};
-constexpr int firstOf[kinds] = {0, 4, 7, 10, 13, 16, 19, 22, 25}, treeModels = 27;
-constexpr struct { const char* name; int count, first; } small[] = {{"bush", 3, 27}, {"fern", 2, 30}, {"grass", 3, 32}};
-
-// Patches of generate.place(), 64 to 256 m wide: one for each species, then
-// wetness, how closely trees stand, and their age.
-constexpr int wetness = 20, closeness = 21, age = 22;
+// Patches of the forest, 64 to 256 m wide.
 class Patches {
   public:
     Patches(int64_t seed, const Band::Area& a, double cell) {
@@ -225,55 +68,12 @@ class Patches {
     int each;
 };
 
-// Tries per square meter. Clearings and big trees leave .029 trees of them.
-constexpr double tries = .048, undergrowth = .07;
-static_assert(int(tries * 128 * 128) <= Land::mostTrees, "every try may become a tree");
-double room(int variant) { return 2.2 + 1.3 * variant; }
-double crowded(double patch) { return clip(.8 + .8 * patch, .03, 1); }
-
-// How much each species likes a place, as a running sum.
-std::array<double, kinds> likes(const Patches& patch, double x, double z, double y, double dx, double dz, Random& random) {
-    // The valley tells wetness and height by its shape. Outside, water stays
-    // where the ground is flat, and trees grow from the plain to about 1300 m.
+// The valley tells wetness and height by its shape. Outside, water stays where
+// the ground is flat, and trees grow from the plain to about 1300 m.
+Site siteOf(double x, double z, double y, double dx, double dz) {
     const Valley v(x, z);
-    const double lie = v.side * (1 - v.part) + v.part * std::min(1., .3 + .7 * std::hypot(dx, dz));
-    const double tall = clip((y - 400) / 240, 0, 1) * (1 - v.part) + v.part * clip((y - 60) / 1250, 0, 1);
-    const double wet = clip(.95 - 1.1 * lie + .25 * patch(wetness, x, z, random) + .7 * dz, 0, 1);
-    std::array<double, kinds> out;
-    double sum = 0;
-    for (int k = 0; k < kinds; ++k) {
-        const auto& s = species[k];
-        const double a = tall - s.tall, b = wet - s.wet;
-        out[k] = sum += s.common * std::exp(1.1 * patch(k, x, z, random) - (a * a + b * b) / (2 * s.minds * s.minds));
-    }
-    return out;
-}
-
-// The leaf area of each model over a square meter, if trees() grew a whole
-// forest around this place.
-std::array<double, treeModels> leavesOf(const Patches& patch, double x, double z, double y, double dx, double dz, Random& random) {
-    const double dense = tries * crowded(patch(closeness, x, z, random));
-    const auto like = likes(patch, x, z, y, dx, dz, random);
-    // The share of trees younger than each border between two models.
-    const double old = .5 + .4 * patch(age, x, z, random);
-    const auto below = [&](double border) { return .5 * std::erfc((old - border) / (.16 * std::sqrt(2.))); };
-    const double t4[] = {0, below(.25), below(.5), below(.75), 1}, t3[] = {0, below(1 / 3.), below(2 / 3.), 1};
-    const double t2[] = {0, t4[2], 1};
-    std::array<double, treeModels> out;
-    double tried[4]{};
-    for (int k = 0; k < kinds; ++k) {
-        const double* t = species[k].count == 4 ? t4 : species[k].count == 3 ? t3 : t2;
-        for (int v = 0; v < species[k].count; ++v)
-            tried[v] += out[firstOf[k] + v] = dense * (like[k] - (k ? like[k - 1] : 0)) / like[kinds - 1] * (t[v + 1] - t[v]);
-    }
-    // Of all tries in one cell of the spacing, the first becomes a tree.
-    for (int v = 0; v < 4; ++v)
-        if (const double crowd = tried[v] * room(v) * room(v); crowd > 0) tried[v] = (1 - std::exp(-crowd)) / crowd;
-    for (int m = 0; m < treeModels; ++m) {
-        const auto& model = Land::models()[m];
-        out[m] *= tried[model.variant] * model.leaves * (1 + .24 * .24 / 12); // scales are .88 to 1.12
-    }
-    return out;
+    return {clip((y - 400) / 240, 0, 1) * (1 - v.part) + v.part * clip((y - 60) / 1250, 0, 1),
+            v.side * (1 - v.part) + v.part * std::min(1., .3 + .7 * std::hypot(dx, dz)), dz};
 }
 
 } // namespace
@@ -321,7 +121,7 @@ std::vector<double> Land::heights(double x0, double z0, double step_, int n, dou
     const auto band = [&](double wave, int layer) { return Band(seed, wave, layer, area).grid(x0, z0, step_, n); };
     const auto wide = band(32768, 1), mid = band(16384, 1), lift = band(32768, 2), top = band(16384, 6);
     const auto bendX = band(8192, 4), bendZ = band(8192, 5), curlX = band(2048, 4), curlZ = band(2048, 5);
-    std::vector<double> x(count), z(count), high(count), u(count), w(count), peaks(count), carry(count, 1), hills(count), rough(count);
+    std::vector<double> x(count), z(count), high(count), u(count), w(count), peaks(count);
     Band::Area bent{1e30, -1e30, 1e30, -1e30};
     for (size_t k = 0; k < count; ++k) {
         x[k] = x0 + double(k % n) * step_, z[k] = z0 + double(k / n) * step_;
@@ -331,36 +131,18 @@ std::vector<double> Land::heights(double x0, double z0, double step_, int n, dou
         bent = {std::min(bent.x0, u[k]), std::max(bent.x1, u[k]), std::min(bent.z0, w[k]), std::max(bent.z1, w[k])};
         peaks[k] = 950 + 330 * top[k];
     }
-    for (double wave = 65536; wave >= 4; wave /= 2) {
-        // The weight of a band: none if the mesh cannot show it.
-        const double weight = step(1, 2, wave / (4 * cell));
-        if (wave <= 8192) {
-            const double tall = .115 * std::pow(wave, 1.01);
-            const auto ridges = [&](auto&& ridgeAt) {
-                for (size_t k = 0; k < count; ++k) {
-                    const double ridge = ridgeAt(k);
-                    peaks[k] += tall * carry[k] * (ridge - .30);
-                    carry[k] = clip(carry[k] * (.35 + 1.25 * ridge), 0, 1.2);
-                }
-            };
-            if (weight > 0) {
-                const Band noise(seed, wave, 3, bent);
-                ridges([&](size_t k) {
-                    return .42 + weight * (std::pow(1 - std::min(1., .62 * std::abs(noise(u[k], w[k]))), 1.6) - .42);
-                });
-            } else ridges([](size_t) { return .42; });
-        }
-        if (wave <= 4096 && weight > 0) {
-            const auto noise = band(wave, 0);
-            const double a = .013 * std::pow(wave, .97) * weight, b = wave <= 256 ? .05 * std::pow(wave, .92) * weight : 0;
-            for (size_t k = 0; k < count; ++k) hills[k] += a * noise[k], rough[k] += b * noise[k];
-        }
-    }
+    const auto ridges = [&](double wave, int layer) {
+        const Band noise(seed, wave, layer, bent);
+        std::vector<double> out(count);
+        for (size_t k = 0; k < count; ++k) out[k] = noise(u[k], w[k]);
+        return out;
+    };
+    const Relief r = relief(cell, std::move(peaks), ridges, band);
     std::vector<double> y(count);
     for (size_t k = 0; k < count; ++k) {
         const Valley v(x[k], z[k]);
-        const double world = 40 + 1.2 * hills[k] * (1 - .6 * high[k]) + std::pow(high[k], 1.2) * std::max(peaks[k], 0.);
-        const double valley = 420 + 190 * v.side + .045 * clip(z[k], -4000, 1500) + (.15 + .85 * v.side) * rough[k];
+        const double world = 40 + 1.2 * r.hills[k] * (1 - .6 * high[k]) + std::pow(high[k], 1.2) * std::max(r.peaks[k], 0.);
+        const double valley = 420 + 190 * v.side + .045 * clip(z[k], -4000, 1500) + (.15 + .85 * v.side) * r.rough[k];
         y[k] = valley * (1 - v.part) + world * v.part;
     }
     return y;
@@ -425,12 +207,7 @@ std::vector<Land::Tree> Land::trees(const Tile& tile) const {
                 };
                 const double dx = mix([&](int i, int j) { return (at(i + 1, j) - at(i - 1, j)) / (2 * c); });
                 const double dz = mix([&](int i, int j) { return (at(i, j + 1) - at(i, j - 1)) / (2 * c); });
-                const auto like = likes(patch, x, z, mix(at), dx, dz, random);
-                const double pick = random.uniform() * like[kinds - 1];
-                const int s = std::min(int(std::upper_bound(like.begin(), like.end(), pick) - like.begin()), kinds - 1);
-                // Trees of one age stand together, with some younger ones among them.
-                const double old = clip(.5 + .4 * patch(age, x, z, random) + random.normal(.16), 0, .999);
-                const int variant = int(old * species[s].count);
+                const auto [s, variant] = pickTree([&](int kind, Random& r) { return patch(kind, x, z, r); }, siteOf(x, z, mix(at), dx, dz), random);
                 // Big trees keep others at a distance.
                 bool& full = taken[variant][size_t(int(b / room(variant))) * 60 + size_t(int(a / room(variant)))];
                 if (full) continue;
@@ -440,6 +217,8 @@ std::vector<Land::Tree> Land::trees(const Tile& tile) const {
         }
     return out;
 }
+
+static_assert(int(tries * 128 * 128) <= Land::mostTrees, "every try may become a tree");
 
 std::vector<Land::Plant> Land::plants(const Ground& ground) const {
     const Tile& tile = ground.tile;
@@ -458,10 +237,8 @@ std::vector<Land::Plant> Land::plants(const Ground& ground) const {
         const bool open = cover == Meadow0 || cover == Meadow1 || cover == Field;
         if (!forested(cover) && !open) continue;
         const double shade = .55 * wide(x, z) + .4 * mid(x, z) + random.normal(.4);
-        const auto& kind = small[open || shade < 0 || random.uniform() < .3 ? 2 : random.uniform() < .6 ? 1 : 0];
-        const int variant = int(random.uniform(0, kind.count));
-        const double scale = random.uniform(.7, 1.4);
-        add(uint32_t(kind.first + variant), x, z, scale, random.uniform(0, 360));
+        const auto [model, scale] = pickSprout(shade, open, random);
+        add(model, x, z, scale, random.uniform(0, 360));
     }
     return out;
 }
@@ -473,10 +250,8 @@ std::vector<Land::Gaussian> Land::forest(const Ground& ground) const {
         for (const auto& t : trees(tile)) {
             const auto& m = models()[t.model];
             const double high = m.height * t.scale, crown = m.crown * t.scale, y = ground.at(t.x, t.z);
-            // A narrow top on a wider middle and foot.
             if (high > 0)
-                for (const auto& [up, wide, tall, share] :
-                     {std::array{.84, .30, .085, .16}, {.60, .58, .115, .40}, {.36, .72, .105, .44}}) {
+                for (const auto& [up, wide, tall, share] : treeParts) {
                     const float across = float(wide * wide * crown * crown), along = float(tall * tall * high * high);
                     out.push_back({{float(t.x), float(y + up * high), float(t.z)}, {across, 0, 0, along, 0, across},
                                    float(share * m.leaves * t.scale * t.scale), float(m.color + 1)});
@@ -497,38 +272,21 @@ std::vector<Land::Gaussian> Land::forest(const Ground& ground) const {
             const double y = ground.at(x, z);
             const auto& normal = ground.normal[size_t(j) * (cells + 1) + i];
             const double dx = -normal[0] / normal[1], dz = -normal[2] / normal[1];
-            auto grown = leavesOf(patch, x, z, y, dx, dz, random);
+            const auto leaves = [&](double x, double z) {
+                return leavesOf([&](int kind, Random& r) { return patch(kind, x, z, r); }, siteOf(x, z, y, dx, dz), random);
+            };
+            auto grown = leaves(x, z);
             for (int k = 1; k < samples; ++k) {
                 const double a = west + (i + random.uniform()) * c, b = north + (j + random.uniform()) * c;
-                const auto more = leavesOf(patch, a, b, y, dx, dz, random);
+                const auto more = leaves(a, b);
                 for (int m = 0; m < treeModels; ++m) grown[m] += more[m];
             }
-            double leaves = 0, high = 0, share[6]{};
-            for (int m = 0; m < treeModels; ++m) {
-                const auto& model = models()[m];
-                leaves += grown[m], high += grown[m] * model.height, share[model.color] += grown[m];
-            }
-            // Pick a color by chance, so that many stands look like the trees
-            // on average. Mixed colors keep a wide stand from turning gold as
-            // a whole for the few gold trees in it.
-            const double gold = (share[4] + share[5]) / leaves, pick = random.uniform();
-            const auto either = [&](int from, int to) {
-                double sum = 0;
-                const double left = random.uniform() * std::accumulate(share + from, share + to, 0.);
-                for (int k = from; k < to; ++k)
-                    if ((sum += share[k]) > left) return k;
-                return to - 1;
-            };
-            const int color = gold < .2 ? (pick < gold / .2 ? 6 : either(0, 4))
-                            : gold < .5 ? (pick < (gold - .2) / .3 ? 7 : 6)
-                                        : (pick < (gold - .5) / .5 ? either(4, 6) : 7);
-            // Stands of several trees differ less in height than single trees.
-            high = std::max(6., high / leaves + random.normal(5.5 / std::sqrt(std::max(1., c / 12))));
+            const auto [area, high, color] = standOf(grown, c, random);
             const double wide = .46 * .46 * c * c, tall = .24 * .24 * high * high;
             // A stand leans with its slope, or it would stick out of the hill.
             out.push_back({{float(x), float(y + .52 * high), float(z)},
                            {float(wide), float(wide * dx), 0, float(tall + wide * (dx * dx + dz * dz)), float(wide * dz), float(wide)},
-                           float(leaves / samples * c * c), float(color + 1)});
+                           float(area / samples * c * c), float(color + 1)});
         }
     return out;
 }
