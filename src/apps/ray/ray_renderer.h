@@ -605,6 +605,7 @@ private:
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
     void uploadLights(VkCommandBuffer cmd);
+    static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
     std::array<float, 2> m_wind{};
     double m_windTime = 0, m_windFrom = 0; // clouds stand where they were at m_windFrom
     bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }

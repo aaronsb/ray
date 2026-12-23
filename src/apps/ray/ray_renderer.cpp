@@ -876,8 +876,8 @@ uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
 
 // Order small dynamic buffer updates between compute dispatches. Multiple
 // input events in one frame coalesce into a single upload.
-static void updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
-                          VkBuffer buffer,size_t size,const void* data, VkDeviceSize start = 0) {
+void RayRenderer::updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
+                                VkBuffer buffer,size_t size,const void* data, VkDeviceSize start) {
     VkMemoryBarrier sync{};
     sync.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     sync.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
@@ -1215,7 +1215,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 30};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 31};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1300,6 +1300,10 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 30;
         extraWrite.pBufferInfo = &canopy;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        const VkDescriptorBufferInfo lamps{m_worldTree ? m_worldTree->lamps : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 33;
+        extraWrite.pBufferInfo = &lamps;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1315,9 +1319,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 33> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 34> bindings{};
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -2481,6 +2485,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) pickLevels();
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
+    if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
     mark(cmdBuf, "trees");
     if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
     m_treeDirty = false;
@@ -2627,7 +2632,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
     mark(cmdBuf, "field");
-    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending) {
+    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending && !(m_worldTree && m_worldTree->lampCount)) {
         recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
         m_shadowReset = false;
         mark(cmdBuf, "shadows");

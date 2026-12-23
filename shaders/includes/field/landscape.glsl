@@ -42,7 +42,7 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
 vec3 landscapeLight(vec3 p, vec3 n) {
-    vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.);
+    vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
     if (standColor[4].w > 0.) {
         // Around a planet, up turns and the day ends. The light of the sky
@@ -51,6 +51,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         over = normalize(p+vec3(0.,airRadius,0.));
         day = airDay(mu)/airDay(standColor[4].w);
         sun *= airGain(p,sunward);
+        night = vec3(3.e-6,3.6e-6,5.e-6); // moon and stars
         sunward -= (dot(sunward,over)-mu)*over;
     }
     // A little outside its own twig, a leaf sees what lies in front of it.
@@ -60,7 +61,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     float toward = dot(n,normalize(sunward+(.3-high)*over));
     sky *= 1.+.5*toward*vec3(1.,.9,.7);
     vec3 ground = .30*max(0.,high)*sun*vec3(1.,.85,.5)*(1.-up);
-    return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day);
+    return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
 
 const int shadeSide = 4096;
@@ -96,6 +97,7 @@ vec3 towardSun(vec3 sun) {
     vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.)));
     return normalize(sun+off*(cos(angle)*u+sin(angle)*cross(sun,u)));
 }
+bool lampBlocked(vec3 p, uint i); // lamps.glsl
 bool sunBlocked(vec3 p, vec3 sun) {
     vec3 dir = towardSun(sun), normal;
     float t;
@@ -150,7 +152,7 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
     if (rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
         uint n = atomicAdd(sunAsked,1u);
-        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag);
+        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,noSlot,0u);
     }
     return rays.x == 0u ? (mapped >= 0. ? mapped : sunShare(p,sun)) : float(rays.y)/float(rays.x);
 }
@@ -226,8 +228,12 @@ void sendSun(uint i) {
     vec3 sun, color, p = vec3(a.at[0],a.at[1],a.at[2]);
     getSunLight(sun,color);
     rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
+    bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : lampBlocked(p,a.lamp-1u);
     uint word = sunSeen[a.slot];
-    storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),sunBlocked(p,sun));
+    storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
+    if (a.broadSlot == noSlot) return;
+    word = sunSeen[a.broadSlot];
+    storeSun(a.broadSlot,a.broadTag,word >> 12 == a.broadTag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
 }
 
 float groundNoise(vec2 p) {

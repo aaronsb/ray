@@ -333,6 +333,7 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.
   An emissive analytic shape can also light diffuse surfaces.
+- `(lamp (at x y z) (lumens 4500) (rgb r g b) (r 0.15) (beam 130) (aim x y z))` puts a lamp on a land or a planet. It gives off the light that `lumens` says and fades with the square of the distance. `beam` is the width in degrees at half the brightness and focuses the same light, so a narrow beam reaches further. Without `beam` the lamp shines all around, and without `aim`, a point, a beam shines down. Up to 1,024 lamps are used, together with glowing spheres, point lights and spotlights.
 - The loader accepts `spot` and `gobo` descriptions. The current eye shader
   evaluates point and projector lights but has no spotlight evaluation.
   Use the [physics projector](physics.md#projector-and-prism) for a patterned beam.

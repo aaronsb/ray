@@ -29,6 +29,8 @@ RayRenderer::WorldTree::~WorldTree() {
     vk->vkFreeMemory(dev, shadeMemory, nullptr);
     vk->vkDestroyBuffer(dev, sun, nullptr);
     vk->vkFreeMemory(dev, sunMemory, nullptr);
+    vk->vkDestroyBuffer(dev, lamps, nullptr);
+    vk->vkFreeMemory(dev, lampMemory, nullptr);
 }
 
 std::vector<RayRenderer::WorldTree::Placed> RayRenderer::WorldTree::standing() const {
@@ -171,7 +173,9 @@ void RayRenderer::WorldTree::createCanopy() {
     if (r.m_land && r.m_land->planet) {
         float x, z;
         r.m_lights.sun.getDirection(x, head.color[4][3], z);
-        head.color[4][3] = std::max(head.color[4][3], .02f); // above 0 means a planet, also one that starts at night
+        // Above 0 means a planet. One that starts at night counts its sun as
+        // it is by day, since at dusk the same number would mean less light.
+        if (head.color[4][3] < .02f) head.color[4][3] = .5f;
     }
     std::vector<std::array<float, 4>> cells;
     const auto place = fillCanopy(standing(), {}, cells);
@@ -449,6 +453,7 @@ void RayRenderer::createWorldTree() {
     t.learnPlants();
     t.createCanopy();
     t.createShade();
+    t.createLamps();
     createBuffer(WorldTree::sunBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.sun, t.sunMemory);
     if (m_land) {

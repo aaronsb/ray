@@ -4,7 +4,10 @@ const float patchSize = .24;
 #ifndef ROOM_FIELD
 #include "field/memory.glsl"
 #include "field/levels.glsl"
+// Light that a thin leaf lets through from its other side, set by the caller.
+float throughLeaf = 0.;
 #include "field/landscape.glsl"
+#include "field/lamps.glsl"
 #endif
 
 uint patchIndex(ivec3 cell, uint surface) {
@@ -153,8 +156,6 @@ float sphereVisibility(vec3 p, vec3 dir) {
     return visible;
 }
 
-// Light that a thin leaf lets through from its other side, set by the caller.
-float throughLeaf = 0.;
 // Share of the sun a place gets if that is known, else -1 and a ray finds out.
 float sunKnown = -1.;
 uint sunSurface = 0u; // of a pixel in a landscape, which remembers its sun
@@ -200,6 +201,10 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
 #endif
     }
+#ifndef ROOM_FIELD
+    // The lamps of a landscape have a list of their own.
+    if (manyInstances && canopyPlace.w > 0.) return result+(lampKey != 0u ? albedo*lampLight(p,n) : vec3(0.));
+#endif
 #if FEATURE_AREA_LIGHTS
     result += sampleEmissiveLights(p,n,albedo);
 #endif

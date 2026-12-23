@@ -87,6 +87,18 @@ struct alignas(16) EmissiveLight {
     float _pad;
 };
 
+// A lamp of a landscape gives off a fixed amount of light. A beam squeezes it
+// into a narrower range of directions, so it is brighter there and reaches
+// further.
+struct Lamp {
+    float at[3] = {0, 5, 0};
+    float aim[3] = {0, -1, 0}; // a direction
+    float rgb[3] = {1, .84f, .62f};
+    float lumens = 1000;
+    float beam = 0;            // degrees across, to where it is half as bright, 0 for all around
+    float radius = .1f;
+};
+
 // Light collection for a scene
 class LightList {
 public:
@@ -94,6 +106,7 @@ public:
     std::vector<Light> pointLights;
     std::vector<SpotLight> spotLights;
     std::vector<EmissiveLight> emissiveLights;
+    std::vector<Lamp> lamps;
 
     // Build complete light buffer (sun first, then point lights)
     std::vector<Light> buildBuffer() const {

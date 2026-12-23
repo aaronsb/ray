@@ -66,7 +66,7 @@ float airMu(vec3 p, vec3 sun) { return (airRadius*sun.y+dot(p,sun))/(airRadius+m
 // get more of it, and get it whiter.
 vec3 airGround(vec3 sun) { return max(vec3(1.e-3),airSun(0.,standColor[4].w > 0. ? standColor[4].w : sun.y)); }
 // Light of the sky at the ground, also after sunset. A little stays at night.
-vec3 airDay(float mu) { return airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,0.)*float(airBounce-1))+1.e-5; }
+vec3 airDay(float mu) { return airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,0.)*float(airBounce-1))+1.e-8; }
 vec3 airGain(vec3 p, vec3 sun) { return airSun(airHeight(p),airMu(p,sun))/airGround(sun); }
 
 // Distances of the steps: dense near the camera. From space they start where
@@ -105,6 +105,7 @@ vec3 airScale(out vec3 sun) {
 
 // Eyes open up below a closed canopy, where little light arrives. Daylight
 // stays as it is. The last picture tells how bright this one will be.
+bool lampLit(); // lamps.glsl
 void adaptEye() {
     // From above the air, white clouds fill the view and the eye closes some.
     float least = airHeight(pc.camPos) > 15000. ? .5 : 1., now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
@@ -116,10 +117,10 @@ void adaptEye() {
         float bright = dot(c,vec3(.25,.65,.10));
         // The dark of space tells nothing about the light.
         if (bright < .03 && airHeight(pc.camPos) > 15000.) continue;
-        sum += log(max(1.e-3,bright));
+        sum += log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
         ++seen;
     }
-    float want = seen > 0 ? clamp(pow((least < 1. ? .13 : .085)/exp(sum/float(seen)),.75),least,7.) : 1.;
+    float want = seen > 0 ? clamp(pow((least < 1. ? .13 : .085)/exp(sum/float(seen)),.75),least,lampLit() ? 4000. : 7.) : 1.;
     standColor[0].w = exp(mix(log(now),log(want),.08));
 }
 

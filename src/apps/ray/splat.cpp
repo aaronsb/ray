@@ -587,6 +587,7 @@ struct RayRenderer::LevelPass {
         // Mirrors may look anywhere, so they keep all of them.
         static const bool forced = qEnvironmentVariableIntValue("RAY_TRIM") != 0;
         const bool trim = forced || (r.m_land && !r.m_csgScene.rootCount());
+        const float lit = r.m_worldTree && r.m_worldTree->lampCount ? 300 : 0; // lamps cast shadows from any side
         if (trim) left.resize(r.m_meshInstances.size(), 0);
         QVector3D sun;
         r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
@@ -623,8 +624,8 @@ struct RayRenderer::LevelPass {
                     return QVector3D::dotProduct(d, side) - slope * z > past &&
                            QVector3D::dotProduct(end, side) - slope * QVector3D::dotProduct(end, forward) > past;
                 };
-                const bool gone = (far && d.length() > 280 + (1 + shadow) * radius) || beyond(-forward, 0, 1) || beyond(right, wide, sx) ||
-                                  beyond(-right, wide, sx) || beyond(down, high, sy) || beyond(-down, high, sy);
+                const bool gone = d.length() > lit && ((far && d.length() > 280 + (1 + shadow) * radius) || beyond(-forward, 0, 1) || beyond(right, wide, sx) ||
+                                  beyond(-right, wide, sx) || beyond(down, high, sy) || beyond(-down, high, sy));
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
@@ -1839,11 +1840,19 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
     // Find the groups in view, expand and light them, then sort and draw.
     vk->vkCmdFillBuffer(cmd, p.groups.handle, 0, 32, 0);
-    vk->vkCmdFillBuffer(cmd, m_worldTree->sun, 0, 16, 0);
-    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
+    const auto clearAsked = [&] {
+        barrier(compute, read | write, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vk->vkCmdFillBuffer(cmd, m_worldTree->sun, 0, 16, 0);
+        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
+    };
     pc.sliceIndex = UINT32_MAX;
     v.count = LevelPass::capacity;
-    for (uint32_t pass : {29u, 26u, 27u, 25u, 28u, 32u, 31u}) {
+    // First the rays that pixels asked for in the last frame, about lamps.
+    const auto lampsAsk = m_worldTree->lampCount > 0;
+    if (!lampsAsk) clearAsked();
+    const std::vector<uint32_t> passes = lampsAsk ? std::vector<uint32_t>{32, 31, 0, 29, 26, 27, 25, 28, 32, 31, 0} : std::vector<uint32_t>{29, 26, 27, 25, 28, 32, 31};
+    for (uint32_t pass : passes) {
+        if (!pass) { clearAsked(); continue; }
         pc.updateGI = pass;
         vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         bindPass(cmd, pass);

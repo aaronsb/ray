@@ -14,6 +14,7 @@
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <exception>
 #include <fstream>
@@ -23,6 +24,7 @@
 #include <unordered_set>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace parametric {
@@ -326,6 +328,7 @@ public:
             if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
+            if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (data.land) {
                 if (data.physics.active()) throw std::runtime_error("land does not work with physics");
                 if (data.render.caustics) throw std::runtime_error("land needs (render (caustics off))");
@@ -725,6 +728,8 @@ public:
             processPointLight(expr);
         } else if (cmd == "spot") {
             processSpotLight(expr);
+        } else if (cmd == "lamp") {
+            processLamp(expr);
         } else if (cmd == "floor") {
             processFloor(expr);
         } else if (cmd == "background") {
@@ -933,6 +938,39 @@ public:
         }
 
         data_.lights.spotLights.push_back(spot);
+    }
+
+    // (lamp (at x y z) (lumens l) (rgb r g b) (r radius) (beam degrees) (aim x y z))
+    // aim is a point. Without it a beam shines down.
+    void processLamp(const SExp& expr) {
+        Lamp lamp;
+        std::optional<std::array<float, 3>> aim;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& prop = expr[i];
+            const std::string key = prop.head();
+            const auto number = [&](size_t k) {
+                if (k >= prop.size() || !prop[k].isNumber()) throw std::runtime_error("lamp needs numbers in " + key);
+                return float(prop[k].asNumber());
+            };
+            const auto three = [&] { return std::array<float, 3>{number(1), number(2), number(3)}; };
+            const auto put = [&](float (&to)[3]) { const auto v = three(); std::copy(v.begin(), v.end(), to); };
+            if (key == "at") put(lamp.at);
+            else if (key == "aim") aim = three();
+            else if (key == "rgb") put(lamp.rgb);
+            else if (key == "lumens") lamp.lumens = number(1);
+            else if (key == "beam") lamp.beam = number(1);
+            else if (key == "r") lamp.radius = number(1);
+            else throw std::runtime_error("Unknown lamp property " + key);
+        }
+        if (lamp.lumens < 0 || lamp.radius <= 0 || lamp.beam < 0 || lamp.beam > 180)
+            throw std::runtime_error("lamp needs lumens from 0, a radius above 0 and a beam of 0 to 180 degrees");
+        if (aim) {
+            const float d[3] = {(*aim)[0] - lamp.at[0], (*aim)[1] - lamp.at[1], (*aim)[2] - lamp.at[2]};
+            const float far = std::hypot(d[0], d[1], d[2]);
+            if (far <= 0) throw std::runtime_error("lamp cannot aim at itself");
+            for (int k = 0; k < 3; ++k) lamp.aim[k] = d[k] / far;
+        }
+        data_.lights.lamps.push_back(lamp);
     }
 
     // A source names a unique emitting primitive by its scene material.
