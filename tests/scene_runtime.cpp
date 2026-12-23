@@ -840,6 +840,43 @@ int main(int argc, char** argv) {
     CHECK(once.playing(1) && !once.playing(2));
     CHECK(parametric::SceneLoader::sample(once, 5).csg.primitives()[0].param0 == 3);
 
+    // Instances that stand still are left out of the frames of a track, but
+    // not when one of them moves or draws random numbers.
+    QTemporaryDir garden;
+    const auto leaf = garden.path().toStdString() + "/leaf.obj";
+    std::ofstream(leaf) << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    const std::string plants = "(track r (key 0 1) (key 2 3)) (material red) (shape (sphere (r $r)) red) (obj-mesh q \"" + leaf + "\")";
+    for (const auto& [more, live] : {std::pair{"(instance q (at 1 2 3) red)", 0}, {"(instance q (at (random 0 1) 2 3) red)", 1},
+                                     {"(instance q (at 1 2 3) red) (instance q (at $r 2 3) red)", 2}}) {
+        parametric::SceneData scene;
+        CHECK(parametric::SceneLoader::loadString(plants + more, scene));
+        const auto frame = parametric::SceneLoader::sample(scene, 1);
+        CHECK(int(frame.patchInstances.size()) == live && frame.csg.primitives()[0].param0 == 2);
+    }
+
+    // A land refuses what it cannot be combined with, before anything is made.
+    {
+        std::ofstream(garden.path().toStdString() + "/covers.mtl") << "newmtl soil\nKd .1 .1 .1\n";
+        std::ofstream(garden.path().toStdString() + "/covers.obj") << "mtllib covers.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl soil\nf 1 2 3\n";
+        const std::string base = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (land (seed 3))", still = " (render (caustics off))";
+        auto loads = [](const std::string& text) {
+            parametric::SceneData scene;
+            return parametric::SceneLoader::loadString(text, scene) && scene.land == 3;
+        };
+        CHECK(loads(base + still));
+        parametric::SceneData ball;
+        const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
+        CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
+        CHECK(!parametric::SceneLoader::loadString(around + still + " (land (seed 3))", ball));
+        CHECK(!loads(base));
+        parametric::SceneData breeze;
+        CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
+        CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (color 1))", breeze));
+        CHECK(!loads(base + still + " (land (seed 3))"));
+        CHECK(!loads("(land (seed 3))" + still));
+        CHECK(!loads("(track r (key 0 1) (key 2 3)) " + base + still + " (instance covers (at $r 2 3) file-materials)"));
+    }
+
     parametric::SceneData limited;
     limited.overrides = {{"max-instances", 3}, {"shape", 1}};
     CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", limited));
@@ -1284,6 +1321,8 @@ int main(int argc, char** argv) {
     CHECK(!session.command({"splat-geometry", 1}));
     CHECK(session.command({"show-splats", true}) && last[0] == "show-splats" && last[1].toBool());
     CHECK(!session.command({"show-splats"}) && !session.command({"show-splats", 1}));
+    CHECK(session.command({"exposure", -1.5}) && session.command({"exposure", 2, false}) && last[2] == false);
+    CHECK(!session.command({"exposure"}) && !session.command({"exposure", 11}) && !session.command({"exposure", 0, 1}));
     CHECK(session.command({"splat-count", 3000000}) && last[1] == 3000000);
     CHECK(!session.command({"splat-count", 0}) && !session.command({"splat-count", 5000000}));
     CHECK(session.command({"splat-size", .3}) && last[1] == .3);

@@ -3,6 +3,11 @@
 const float patchSize = .24;
 #ifndef ROOM_FIELD
 #include "field/memory.glsl"
+#include "field/levels.glsl"
+// Light that a thin leaf lets through from its other side, set by the caller.
+float throughLeaf = 0.;
+#include "field/landscape.glsl"
+#include "field/lamps.glsl"
 #endif
 
 uint patchIndex(ivec3 cell, uint surface) {
@@ -25,6 +30,10 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 }
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
+    // Patches of this size cannot fill a landscape. Take plain sky light.
+#ifndef ROOM_FIELD
+    if (manyInstances) return landscapeLight(p,n);
+#endif
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
     // Anchors and Gaussian distances remain in world units.
@@ -65,7 +74,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     bool vacant = prior.surface == 0u;
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
-    bool readOnly = pc.updateGI == 13u || pc.updateGI >= 15u || (pc.updateGI == 9u && (pc.fieldFlags & 16384u) != 0u);
+    bool readOnly = thisPass == 13u || thisPass >= 15u || (thisPass == 9u && (pc.fieldFlags & 16384u) != 0u);
     if (!readOnly) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
         if (valid && (gi.samples[id].status & 3u) != 0u && !outdated(gi.samples[id].status)) {
@@ -130,9 +139,9 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 // estimate of the visible solar disk, including just outside the shadow.
 // Return a negative result when a general visibility query is needed.
 float sphereVisibility(vec3 p, vec3 dir) {
-    if (pc.numCSGRoots > 16u || pc.causticPasses == 0u) return -1.;
+    if (shapeCount > 16u || pc.causticPasses == 0u) return -1.;
     float visible = 1.;
-    for (uint i = 0; i < pc.numCSGRoots; ++i) {
+    for (uint i = 0; i < shapeCount; ++i) {
         CSGNode node = csgNodes[csgRoots[i]];
         if (node.type != CSG_NODE_PRIMITIVE || materials[node.materialId].type != MAT_GLASS) return -1.;
         CSGPrimitive sphere = csgPrimitives[node.left];
@@ -147,31 +156,55 @@ float sphereVisibility(vec3 p, vec3 dir) {
     return visible;
 }
 
+// Share of the sun a place gets if that is known, else -1 and a ray finds out.
+float sunKnown = -1.;
+uint sunSurface = 0u; // of a pixel in a landscape, which remembers its sun
+#ifndef ROOM_FIELD
+float cellSun(vec3 p, vec3 n, vec3 sun, uint surface);
+#endif
+
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
-    bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
+    bool lampsOnly = thisPass == 21u || thisPass == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
-    if (!lampsOnly && getSunLight(dir,light) && dot(n,dir)>0.) {
+    if (!lampsOnly && getSunLight(dir,light) && (litShare(n,dir)>0. || throughLeaf>0.)) {
         float visibility = 1.;
+        bool hills = true; // take their shadows from the map
 #if FEATURE_SHADOWS
-        vec3 origin = p + n*(2.*EPSILON);
+        vec3 origin = p + (throughLeaf > 0. && dot(n,dir) < 0. ? -n : n)*(2.*EPSILON + (manyInstances ? 1.e-6*length(p) : 0.));
         float t;
         vec3 normal;
         uint mesh;
         int mat;
-        if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
-            visibility = .3;
+        if (sunKnown >= 0.) {
+            visibility = sunKnown;
+#ifndef ROOM_FIELD
+        } else if (manyInstances && sunSurface != 0u) {
+            visibility = cellSun(origin,n,dir,sunSurface);
+            hills = false;
+#endif
+        } else if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
+            // Rooms are bright all around. In a landscape the sky light does that.
+            visibility = manyInstances ? 0. : .3;
         } else {
             visibility = sphereVisibility(origin,dir);
             if (visibility < 0.) {
                 visibility = 1.;
                 if (hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
-                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS ? 0. : .3;
+                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS || manyInstances ? 0. : .3;
             }
         }
 #endif
-        result = albedo*light*dot(n,dir)*visibility*.85;
+        // Leaves keep more blue than they pass on, so they glow yellow-green.
+        result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
+#ifndef ROOM_FIELD
+        if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
+#endif
     }
+#ifndef ROOM_FIELD
+    // The lamps of a landscape have a list of their own.
+    if (manyInstances && canopyPlace.w > 0.) return result+(lampKey != 0u ? albedo*lampLight(p,n) : vec3(0.));
+#endif
 #if FEATURE_AREA_LIGHTS
     result += sampleEmissiveLights(p,n,albedo);
 #endif
@@ -192,7 +225,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
     // Live Gaussians cover this pixel. It only asks the field for light here.
-    if (primary && pc.updateGI == 0u && splatted(surface)) return indirect;
+    if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += sampleCausticMap(p,n)*albedo;
@@ -213,7 +246,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
     float nearest = hit ? t : T_MAX;
     float floorT;
     vec3 floorN;
-    bool onFloor = pc.floorEnabled != 0u && hitFloorPlane(origin,d,pc.floorY,EPSILON,nearest,floorT,floorN);
+    bool onFloor = floorOn != 0u && hitFloorPlane(origin,d,pc.floorY,EPSILON,nearest,floorT,floorN);
     if (onFloor) nearest = floorT;
     // Fixed meshes can bounce light too. The renderer passes no meshes here
     // when they might move.
@@ -233,7 +266,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
         albedo = surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z));
     } else {
         if (!hit) {
-            if (pc.updateGI == 1u) light = vec3(pc.skyAmbient);
+            if (thisPass == 1u) light = vec3(pc.skyAmbient);
             return false;
         }
         Material m = materials[mat];
@@ -272,7 +305,7 @@ void remember(uint job, uint state, vec3 light) {
 // All light their points in a single place, because the compiler copies
 // directDiffuse into every call and runs out of IDs with several.
 void updateSurface() {
-    bool remembering = pc.updateGI == 21u, sighting = pc.updateGI == 23u;
+    bool remembering = thisPass == 21u, sighting = thisPass == 23u;
     uint lane = gl_LocalInvocationIndex, tier, id, job = 0u, states = 1u;
     uint lanes = 32u;
     Anchor a;

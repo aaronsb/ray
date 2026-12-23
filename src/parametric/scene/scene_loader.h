@@ -13,12 +13,19 @@
 #include "../lights/lights.h"
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <exception>
 #include <fstream>
 #include <filesystem>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <map>
+#include <mutex>
+#include <optional>
+#include <thread>
 
 namespace parametric {
 
@@ -68,6 +75,10 @@ struct SceneData {
     std::map<std::string, SceneVariable> variables;
     std::map<std::string, double> overrides;
     std::vector<SExp> definitions;
+    // Those to evaluate again for each frame of the tracks, unless an instance
+    // moves. A forest has far too many trees for that. Trees at random places
+    // stay, since each draw changes the numbers after it.
+    std::vector<SExp> live;
     std::map<std::string, SceneTrack> tracks;
     std::optional<SceneCamera> camera;
     struct Viewpoint {
@@ -95,6 +106,11 @@ struct SceneData {
     RenderSettings render;
     PhysicsScene physics;
     std::optional<SplatSet> splats;
+    std::string gaussians; // file with clouds and distant forest, for landscapes
+    std::optional<int64_t> land; // seed of a landscape that grows around the camera
+    bool planet = false;         // and it is a ball as big as the Earth
+    std::array<float, 2> wind{}; // moves clouds, units per second along x and z
+    static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
     BezierInstance toGPUInstance(const PatchInstance& inst) const {
@@ -230,7 +246,7 @@ public:
         loader.sampling_ = true;
         for (const auto& [name, track] : source.tracks)
             loader.bind(name, track, seconds);
-        for (const auto& form : source.definitions) {
+        for (const auto& form : source.animated.count("instance") ? source.definitions : source.live) {
             const auto& op = form.head();
             if (op == "let" || op == "seed" || op == "material" || op == "materials" ||
                 op == "instance" || op == "shape" || op == "collider" || op == "render" || op == "camera" ||
@@ -284,6 +300,7 @@ public:
                        std::string* diagnostic = nullptr) {
         try {
             SceneLoader loader(data, basePath);
+            loader.readMeshes(expressions);
             for (const auto& expr : expressions) {
                 loader.processTopLevel(expr);
             }
@@ -311,9 +328,19 @@ public:
             if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
+            if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
+            if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
+            if (data.land) {
+                if (data.physics.active()) throw std::runtime_error("land does not work with physics");
+                if (data.render.caustics) throw std::runtime_error("land needs (render (caustics off))");
+                if (data.animated.count("instance")) throw std::runtime_error("Tracks cannot move meshes on a land yet");
+                loader.useFileMaterials(SceneData::landCovers);
+                for (const auto& [name, mesh] : data.objMeshes) loader.useFileMaterials(name);
+            }
             for (const auto& instance : data.patchInstances)
                 if (instance.materialName != SceneData::fileMaterials) loader.requireMaterial(instance.materialName);
                 else loader.useFileMaterials(instance.patchGroupName);
+            sideBySide(loader.rough_.size(), [&](size_t i) { loader.rough_[i]->computeCreaseNormals(40); });
             auto builtin = [](const std::string& m) {
                 return m == "glass" || m == "gold" || m == "steel" || m == "copper";
             };
@@ -356,6 +383,8 @@ public:
     SceneLoader(SceneData& data, const std::string& basePath) : data_(data), basePath_(basePath) {}
 
     std::map<std::string, Mesh::Smoothing> smoothing_;
+    std::map<std::string, Mesh> read_; // files read ahead of their forms
+    std::vector<Mesh*> rough_;         // still need the normals of their creases
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
     std::set<std::string> dynamicNames_;
@@ -368,6 +397,11 @@ public:
                 throw std::runtime_error("Duplicate track binding " + id);
             dynamicNames_.insert(id);
         }
+    }
+
+    static bool drawsRandom(const SExp& form) {
+        if (form.isSymbol()) return form.asSymbol() == "random";
+        return form.isList() && std::any_of(form.asList().begin(), form.asList().end(), drawsRandom);
     }
 
     bool animated(const SExp& form) const {
@@ -422,7 +456,10 @@ public:
             processInclude(source);
             return;
         }
-        if (!sampling_) data_.definitions.push_back(source);
+        if (!sampling_) {
+            data_.definitions.push_back(source);
+            if (cmd != "instance" || drawsRandom(source)) data_.live.push_back(source);
+        }
         if (!sampling_ && !dynamicNames_.empty() && animated(source)) {
             if (cmd == "let")
                 dynamicNames_.insert(PhysicsScene::symbol(source[1]));
@@ -539,7 +576,7 @@ public:
             int i = preset ? 2 : 1;
             if (expr[i].head() != "at" || expr[i+1].head() != "target")
                 throw std::runtime_error("Expected (at x y z) (target x y z)");
-            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e6), PhysicsScene::vector3(expr[i+1], 1e6)};
+            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e8), PhysicsScene::vector3(expr[i+1], 1e8)};
             if (std::hypot(camera.eye[0] - camera.target[0], camera.eye[2] - camera.target[2]) < 1e-6)
                 throw std::runtime_error("Camera needs a nonvertical viewing direction");
             if (!preset) {
@@ -662,6 +699,26 @@ public:
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
+        } else if (cmd == "land" || cmd == "planet") {
+            PhysicsScene::arity(expr, 1);
+            PhysicsScene::arity(expr[1], 1);
+            if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
+            data_.planet = cmd == "planet";
+            data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+        } else if (cmd == "wind") {
+            PhysicsScene::arity(expr, 2);
+            double speed = 0, azimuth = 0;
+            for (int i : {1, 2}) {
+                PhysicsScene::arity(expr[i], 1);
+                const auto& key = expr[i].head();
+                if (key == "speed") speed = PhysicsScene::number(expr[i][1], 0, 1000, "wind speed");
+                else if (key == "azimuth") azimuth = PhysicsScene::number(expr[i][1], -360, 360, "wind azimuth") * M_PI / 180;
+                else throw std::runtime_error("Unknown wind property " + key);
+            }
+            data_.wind = {float(speed * std::sin(azimuth)), float(speed * std::cos(azimuth))};
+        } else if (cmd == "gaussians") {
+            if (expr.size() != 2) throw std::runtime_error("gaussians requires a file path");
+            data_.gaussians = basePath_ + expr[1].asSymbol();
         } else if (cmd == "obj-mesh") {
             processObjMesh(expr);
         } else if (cmd == "instance") {
@@ -672,6 +729,8 @@ public:
             processPointLight(expr);
         } else if (cmd == "spot") {
             processSpotLight(expr);
+        } else if (cmd == "lamp") {
+            processLamp(expr);
         } else if (cmd == "floor") {
             processFloor(expr);
         } else if (cmd == "background") {
@@ -761,6 +820,8 @@ public:
                 sun.angularRadius = static_cast<float>(prop[1].asNumber());
             } else if (key == "ambient" && prop.size() >= 2) {
                 sun.ambient = static_cast<float>(prop[1].asNumber());
+            } else if (key == "haze" && prop.size() >= 2) {
+                sun.haze = static_cast<float>(prop[1].asNumber());
             }
         }
     }
@@ -878,6 +939,43 @@ public:
         }
 
         data_.lights.spotLights.push_back(spot);
+    }
+
+    // (lamp (at x y z) (lumens l) (rgb r g b) (r radius) (beam degrees) (aim x y z))
+    // aim is a point. Without it a beam shines down.
+    void processLamp(const SExp& expr) {
+        Lamp lamp;
+        std::optional<std::array<float, 3>> aim;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& prop = expr[i];
+            const std::string key = prop.head();
+            const auto one = [&](double lo, double hi) {
+                PhysicsScene::arity(prop, 1);
+                return float(PhysicsScene::number(prop[1], lo, hi, key));
+            };
+            const auto three = [&](double lo, double hi) {
+                PhysicsScene::arity(prop, 3);
+                std::array<float, 3> v;
+                for (int k = 0; k < 3; ++k) v[k] = float(PhysicsScene::number(prop[k + 1], lo, hi, key));
+                return v;
+            };
+            const auto put = [](const std::array<float, 3>& v, float (&to)[3]) { std::copy(v.begin(), v.end(), to); };
+            if (key == "at") put(three(-1e8, 1e8), lamp.at);
+            else if (key == "aim") aim = three(-1e8, 1e8);
+            else if (key == "rgb") put(three(0, 1e6), lamp.rgb);
+            else if (key == "lumens") lamp.lumens = one(0, 1e12);
+            else if (key == "beam") lamp.beam = one(0, 180);
+            else if (key == "r") lamp.radius = one(0.0001, 1e4);
+            else throw std::runtime_error("Unknown lamp property " + key);
+        }
+        if (lamp.beam > 0 && lamp.beam < 1) throw std::runtime_error("The beam of a lamp is 1 to 180 degrees wide, or 0 for all around");
+        if (aim) {
+            const float d[3] = {(*aim)[0] - lamp.at[0], (*aim)[1] - lamp.at[1], (*aim)[2] - lamp.at[2]};
+            const float far = std::hypot(d[0], d[1], d[2]);
+            if (far <= 0) throw std::runtime_error("lamp cannot aim at itself");
+            for (int k = 0; k < 3; ++k) lamp.aim[k] = d[k] / far;
+        }
+        data_.lights.lamps.push_back(lamp);
     }
 
     // A source names a unique emitting primitive by its scene material.
@@ -1075,12 +1173,42 @@ public:
             out.type = uint32_t(glow > 0 ? MaterialType::Emissive : MaterialType::Diffuse);
             out.r = c.x; out.g = c.y; out.b = c.z;
             out.emissive = glow;
+            out.through = m.through;
             if (glow <= 0 && !(m.image.empty() && m.mask.empty()))
                 out.baseMap = data_.materials.addImage(m.image, m.mask);
             ids.push_back(data_.materials.add(name + "/" + m.name, out, MaterialFamily::Unspecified));
         }
         for (auto& t : mesh.triangles) t.materialId = ids.at(t.materialId);
-        mesh.computeCreaseNormals(40);
+        rough_.push_back(&mesh);
+    }
+
+    // Calls work(0) to work(count - 1) from several threads.
+    template <class Work> static void sideBySide(size_t count, const Work& work) {
+        std::atomic<size_t> next = 0;
+        std::exception_ptr failure;
+        std::mutex lock;
+        auto run = [&] {
+            for (size_t i; (i = next++) < count;) try {
+                work(i);
+            } catch (...) {
+                std::lock_guard hold(lock);
+                failure = std::current_exception();
+            }
+        };
+        std::vector<std::thread> others;
+        for (size_t i = 1; i < std::min<size_t>({count, std::thread::hardware_concurrency(), 16}); ++i) others.emplace_back(run);
+        run();
+        for (auto& t : others) t.join();
+        if (failure) std::rethrow_exception(failure);
+    }
+
+    // Read the files of a scene with many meshes together, ahead of their forms.
+    void readMeshes(const std::vector<SExp>& expressions) {
+        std::vector<std::pair<const std::string, Mesh>*> files;
+        for (const auto& e : expressions)
+            if (e.isList() && e.size() == 3 && e[0].isSymbol() && e[0].asSymbol() == "obj-mesh" && e[2].isSymbol())
+                if (const auto [it, fresh] = read_.try_emplace(basePath_ + e[2].asSymbol()); fresh) files.push_back(&*it);
+        sideBySide(files.size(), [&](size_t i) { files[i]->second = Mesh::loadOBJ(files[i]->first); });
     }
 
     // (instance name (at x y z) (scale s) (rotate rx ry rz) material)
@@ -1094,7 +1222,12 @@ public:
         std::string name = expr[1].asSymbol();
         std::string path = basePath_ + expr[2].asSymbol();
 
-        Mesh mesh = Mesh::loadOBJ(path);
+        Mesh mesh;
+        if (const auto ready = read_.find(path); ready != read_.end()) {
+            mesh = std::move(ready->second);
+            read_.erase(ready);
+        } else
+            mesh = Mesh::loadOBJ(path);
         if (mesh.triangles.empty()) {
             throw std::runtime_error("obj-mesh could not load " + path);
         }

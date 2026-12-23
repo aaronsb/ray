@@ -35,6 +35,7 @@ set(SHADERS
     splat_vertex.vert
     splat_color.frag
     splat_resolve.comp
+    smooth.comp
     room.comp
     caustics.comp
     present_vertex.vert
@@ -63,10 +64,19 @@ add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
 # ============ CORE LIBRARY (header-only) ============
 
+find_package(Threads REQUIRED)
 add_library(ray_scene INTERFACE)
 target_include_directories(ray_scene INTERFACE ${CMAKE_SOURCE_DIR}/src/parametric)
+target_link_libraries(ray_scene INTERFACE Threads::Threads)
 add_library(raycore INTERFACE)
 target_link_libraries(raycore INTERFACE ray_scene)
+
+# Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
+# loop and not in another. That rounds differently, and neighbors must agree on
+# every bit of their edge.
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp)
+target_link_libraries(ray_land PUBLIC ray_scene)
+target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
 target_include_directories(raycore INTERFACE
     ${CMAKE_SOURCE_DIR}/src/core
@@ -121,7 +131,13 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/splat.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
+    src/apps/ray/world_tree.cpp
+    src/apps/ray/live_land.cpp
     src/apps/ray/walk.cpp
+    src/apps/ray/lamps.cpp
+    src/apps/ray/smooth.cpp
+    src/apps/ray/stats.cpp
+    src/apps/ray/frame_stats.cpp
 )
 
 # ============ CLI TOOLS ============
@@ -140,8 +156,27 @@ find_package(Bullet REQUIRED)
 add_library(ray_physics src/apps/ray/physics.cpp src/apps/ray/walker.cpp)
 target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
-target_link_libraries(ray PRIVATE ray_physics)
+target_link_libraries(ray PRIVATE ray_physics ray_land)
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
+
+# The plants of scenes/planet take 90 MB, so a script grows them here.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy" RESULT_VARIABLE NO_NUMPY ERROR_QUIET)
+endif()
+set(PLANTS ${CMAKE_SOURCE_DIR}/scenes/planet/models)
+execute_process(COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_SOURCE_DIR}/scenes/planet/.writable RESULT_VARIABLE NO_ROOM ERROR_QUIET OUTPUT_QUIET)
+file(REMOVE ${CMAKE_SOURCE_DIR}/scenes/planet/.writable)
+if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
+    file(GLOB GROWERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/landscape/*.py)
+    add_custom_command(OUTPUT ${PLANTS}/covers.obj
+        COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
+        DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
+    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj)
+else()
+    message(WARNING "The build leaves out scenes/planet, since their plants cannot be grown. That takes Python 3 with NumPy, and a source folder that can be written to.")
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -151,6 +186,9 @@ if(BUILD_TESTING)
     file(GLOB scenes CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scenes/*.scene"
         "${CMAKE_SOURCE_DIR}/scenes/*/*.scene")
     list(FILTER scenes EXCLUDE REGEX "/scenes/(assets|lib)/")
+    if(NOT TARGET planet_models)
+        list(FILTER scenes EXCLUDE REGEX "/scenes/planet/")
+    endif()
     foreach(scene IN LISTS scenes)
         get_filename_component(name "${scene}" NAME_WE)
         add_test(NAME scene-${name} COMMAND scenecheck "${scene}")
@@ -170,9 +208,30 @@ if(BUILD_TESTING)
     add_executable(walker_test tests/walker.cpp)
     target_link_libraries(walker_test PRIVATE ray_physics)
     add_test(NAME walker COMMAND walker_test)
+    add_executable(land_frame_test tests/land_frame.cpp)
+    target_link_libraries(land_frame_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME land_frame COMMAND land_frame_test)
     add_executable(light_memory_test tests/light_memory.cpp)
     target_link_libraries(light_memory_test PRIVATE ray_scene)
     add_test(NAME light_memory COMMAND light_memory_test)
+    find_package(Threads REQUIRED)
+    add_executable(lamps_test tests/lamps.cpp)
+    target_link_libraries(lamps_test PRIVATE ray_scene)
+    add_test(NAME lamps COMMAND lamps_test)
+    add_executable(focus_test tests/focus.cpp)
+    target_link_libraries(focus_test PRIVATE Qt6::Gui)
+    add_test(NAME focus COMMAND focus_test)
+    add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
+    add_test(NAME stats COMMAND stats_test)
+    add_executable(land_test tests/land.cpp)
+    target_link_libraries(land_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME land COMMAND land_test)
+    add_executable(planet_test tests/planet.cpp)
+    target_link_libraries(planet_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME planet COMMAND planet_test)
+    add_executable(weather_test tests/weather.cpp)
+    target_link_libraries(weather_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME weather COMMAND weather_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

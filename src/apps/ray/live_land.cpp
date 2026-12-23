@@ -1,0 +1,1224 @@
+#include "live_land.h"
+#include <QElapsedTimer>
+#include <QVulkanFunctions>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <future>
+
+namespace {
+// The ground bends down with distance from the middle, as on the Earth.
+double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
+constexpr uint32_t standMaterial = 0xffffff00u, cloudMaterial = 0xfffffff0u; // as in field/clouds.glsl
+constexpr int cloudSide = 2048; // cloudCells of field/clouds.glsl
+constexpr int topStand = 9; // from here on up, the color of the ground stands for forest
+using Land = parametric::Land;
+using Planet = parametric::Planet;
+using Vec = Planet::Vec;
+using namespace land_math;
+uint64_t keyOf(const Planet::Tile& t) { return uint64_t(t.face) << 60 | uint64_t(t.level) << 54 | uint64_t(t.x) << 27 | uint64_t(t.z); }
+Land::Tile flat(const Planet::Tile& t) { return {0, t.level, t.x, t.z}; }
+// Droplets hide the same from all sides, where half of a leaf's area shows.
+SplatLevels::Piece pieceOf(const parametric::Weather::Puff& p) {
+    SplatLevels::Piece out;
+    out.at = QVector3D(p.at[0], p.at[1], p.at[2]);
+    out.area = 2 * p.area;
+    for (int k = 0; k < 6; ++k) out.cov[k] = p.shape[k];
+    for (int k : {0, 3, 5}) out.facing[k] = out.area / 3;
+    return out;
+}
+} // namespace
+
+parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Frame& in) const {
+    const auto at = in.toScene(n.origin);
+    return {at.x(), at.y(), at.z(), 1, in.turn};
+}
+
+parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& p, const Frame& in) const {
+    const auto at = in.toScene({n.origin[0] + p.at.x(), n.origin[1] + p.at.y(), n.origin[2] + p.at.z()});
+    return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
+}
+
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers)
+    : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
+    if (ball) {
+        planet.emplace(seed), weather.emplace(seed);
+        frame = next = start = sky = nextSky = Frame::above(Planet::start);
+        // The wind of the scene at the start turns the whole sky.
+        const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
+        const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
+        if (speed > 0) windAxis = unit(cross(start.axis[1], {toward[0] - start.at[0], toward[1] - start.at[1], toward[2] - start.at[2]}));
+        windTurn = speed / Planet::radius;
+    }
+    const auto& range = r.m_meshRanges[covers];
+    for (uint32_t i = 0; i < range.triCount; ++i) coverMaterial.push_back(r.m_meshTriangles[range.triBase + i].materialId);
+    for (const auto& m : Land::models()) {
+        const std::string name = m.name;
+        isSmall.push_back(name == "bush" || name == "fern" || name == "grass");
+    }
+    // Every slot of ground is a mesh from the start, so that its hierarchy
+    // and its part of the buffers exist. Flat squares fill them until then.
+    firstMesh = uint32_t(r.m_meshRanges.size());
+    std::vector<parametric::GPUTriangle> faces;
+    auto at = [](int i, int j) { return uint32_t(j * side + i); };
+    for (int j = 0; j < Land::cells; ++j)
+        for (int i = 0; i < Land::cells; ++i) {
+            faces.push_back({at(i, j), at(i + 1, j), at(i + 1, j + 1), 0});
+            faces.push_back({at(i, j), at(i + 1, j + 1), at(i, j + 1), 0});
+        }
+    for (int edge = 0; edge < 4; ++edge)
+        for (int i = 0; i < Land::cells; ++i) {
+            auto top = [&](int k) { return edge == 0 ? at(k, 0) : edge == 1 ? at(k, side - 1) : edge == 2 ? at(0, k) : at(side - 1, k); };
+            const uint32_t foot = uint32_t(side * side + edge * side + i);
+            faces.push_back({top(i), top(i + 1), foot, 0});
+            faces.push_back({top(i + 1), foot + 1, foot, 0});
+        }
+    for (uint32_t slot = 0; slot < groundSlots; ++slot) {
+        const auto vertBase = uint32_t(r.m_meshVertices.size()), triBase = uint32_t(r.m_meshTriangles.size());
+        for (uint32_t k = 0; k < vertsEach; ++k) r.m_meshVertices.push_back({float(k % side), 0, float(k / side), 0, 1, 0, 0, 0});
+        for (auto f : faces) r.m_meshTriangles.push_back({f.v0 + vertBase, f.v1 + vertBase, f.v2 + vertBase, coverMaterial[0]});
+        const float far = planet ? 1.3f * float(Planet::radius) : float(Land::side);
+        r.m_meshBounds.push_back({-far, -far, -far, triBase, far, far, far, trisEach});
+        r.m_meshRanges.push_back({vertBase, vertsEach, triBase, trisEach});
+    }
+    auto add = [&](uint32_t mesh) {
+        MeshInstanceRecord rec{};
+        rec.xform.py = -1e6f;
+        rec.materialId = UINT32_MAX;
+        rec.meshId = mesh;
+        r.m_meshInstances.push_back(rec);
+    };
+    firstGround = uint32_t(r.m_meshInstances.size());
+    others = firstGround - 1; // the last one carries the colors of the ground
+    for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
+    firstTree = uint32_t(r.m_meshInstances.size());
+    for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
+    firstSmall = uint32_t(r.m_meshInstances.size());
+    for (uint32_t i = 0; i < smallSlots * smallEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
+    firstAnchor = uint32_t(r.m_meshInstances.size());
+    for (uint32_t i = 0; i < anchors; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
+    firstSky = uint32_t(r.m_meshInstances.size());
+    // Clouds of their own shape have a material here, which tells them from the
+    // fields of cloud in tiles, see sampleLight in ray.comp.
+    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = cloudMaterial;
+    if (weather)
+        for (const auto& m : Weather::models()) {
+            std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
+            QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
+            for (const auto& p : m.puffs) {
+                pieces[0].push_back(pieceOf(p));
+                for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
+            }
+            cloudMiddles.push_back((lo + hi) / 2);
+            SplatLevels built;
+            built.build(pieces, packNormal);
+            for (const auto& level : built.levels)
+                if (level.count <= 200) {
+                    cloudSketches.emplace_back(built.splats.begin() + level.first, built.splats.begin() + level.first + level.count);
+                    break;
+                }
+        }
+    const int count = std::clamp(int(std::thread::hardware_concurrency()) * 3 / 4, 1, 24);
+    for (int i = 0; i < count; ++i) threads.emplace_back([this] { work(); });
+}
+
+RayRenderer::LiveLand::~LiveLand() {
+    {
+        std::lock_guard hold(lock);
+        stop = true;
+    }
+    wake.notify_all();
+    for (auto& t : threads) t.join();
+}
+
+void RayRenderer::LiveLand::releaseBuffers() {
+    for (auto& m : maps) m.wait();
+    maps.clear();
+    for (auto& kind : nodes) {
+        for (auto& [key, n] : kind) {
+            std::unique_lock hold(lock);
+            done.wait(hold, [&] { return n->made.load(std::memory_order_acquire); });
+        }
+        kind.clear();
+    }
+    for (auto* owners : {&groundOwner, &treeOwner, &smallOwner, &anchorOwner, &skyOwner}) std::fill(owners->begin(), owners->end(), nullptr);
+    for (auto& s : shown) s.clear();
+    rebuilt.clear();
+    now = 0, cloudReach = 0;
+    auto* vk = r.m_devFuncs;
+    const auto dev = r.m_window->device();
+    if (vertexMap) vk->vkUnmapMemory(dev, r.m_meshVertexBufferMemory);
+    if (triangleMap) vk->vkUnmapMemory(dev, r.m_meshTriBufferMemory);
+    for (auto [buffer, memory] : {std::pair{&index, &indexMemory}, {&scratch, &scratchMemory}, {&spare, &spareMemory}}) {
+        vk->vkDestroyBuffer(dev, *buffer, nullptr);
+        vk->vkFreeMemory(dev, *memory, nullptr);
+        *buffer = {}, *memory = {};
+    }
+    vertexMap = nullptr, triangleMap = nullptr, indexMap = nullptr, spareMap = nullptr;
+}
+
+void RayRenderer::LiveLand::createBuffers() {
+    auto* vk = r.m_devFuncs;
+    const auto dev = r.m_window->device();
+    auto address = [&](VkBuffer buffer) {
+        VkBufferDeviceAddressInfo info{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        info.buffer = buffer;
+        return r.m_vkGetBufferDeviceAddressKHR(dev, &info);
+    };
+    auto map = [&](VkDeviceMemory memory, auto*& to) {
+        void* p = nullptr;
+        if (vk->vkMapMemory(dev, memory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) qFatal("Cannot map the land");
+        to = static_cast<std::remove_reference_t<decltype(to)>>(p);
+    };
+    map(r.m_meshVertexBufferMemory, vertexMap);
+    map(r.m_meshTriBufferMemory, triangleMap);
+    vertexAddress = address(r.m_meshVertexBuffer);
+    r.createBuffer(VkDeviceSize(groundSlots) * trisEach * 12, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, index, indexMemory);
+    map(indexMemory, indexMap);
+    indexAddress = address(index);
+}
+
+float RayRenderer::LiveLand::height(float x, float z) const {
+    if (!planet) return float(land.height(x, z, 2) - bend(x, z));
+    // The ball at this place, then the hill on it.
+    const double down = bend(x, z);
+    return float(planet->height(frame.toWorld({x, float(-down), z}), 2) - down);
+}
+
+// ---- Threads
+
+void RayRenderer::LiveLand::work() {
+    for (;;) {
+        Node* n = nullptr;
+        {
+            std::unique_lock hold(lock);
+            wake.wait(hold, [this] { return stop || !jobs.empty(); });
+            if (stop) return;
+            // What fills most of the view comes first.
+            const auto best = std::max_element(jobs.begin(), jobs.end(), [](auto* a, auto* b) { return a->urgency.load(std::memory_order_relaxed) < b->urgency.load(std::memory_order_relaxed); });
+            n = *best;
+            *best = jobs.back();
+            jobs.pop_back();
+        }
+        making.fetch_add(1, std::memory_order_relaxed);
+        make(*n);
+        making.fetch_sub(1, std::memory_order_relaxed);
+        {
+            std::lock_guard hold(lock);
+            n->made.store(true, std::memory_order_release);
+        }
+        done.notify_all();
+    }
+}
+
+void RayRenderer::LiveLand::makeSky(Node& n) const {
+    const auto& t = n.tile;
+    n.origin = t.origin();
+    const Vec up = unit(n.origin), x = unit(cross(std::abs(up[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0}, up));
+    n.axis[0] = narrow(x), n.axis[1] = narrow(up), n.axis[2] = narrow(cross(x, up));
+    n.lo = QVector3D(1e30f, 1e30f, 1e30f), n.hi = -n.lo;
+    // A box around the middles of 8 x 8 parts, and what is around those.
+    for (int k = 0; k < 64; ++k) {
+        const Vec p = Tile{t.face, t.level - 3, 8 * t.x + k % 8, 8 * t.z + k / 8}.origin();
+        const auto d = narrow(Vec{p[0] - n.origin[0], p[1] - n.origin[1], p[2] - n.origin[2]});
+        for (int a = 0; a < 3; ++a) {
+            const float along = QVector3D::dotProduct(d, n.axis[a]);
+            n.lo[a] = std::min(n.lo[a], along), n.hi[a] = std::max(n.hi[a], along);
+        }
+    }
+    const float edge = float(t.size() / 13) + 2000;
+    n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, 9000, edge);
+    if (t.level == Weather::cloudLevel) {
+        for (const auto& c : weather->clouds(t)) {
+            const auto axes = Planet::axes(t.face, c);
+            auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
+            n.plants.push_back({c.model, narrow(c.at), turnTo(big(axes[0]), big(axes[1]), big(axes[2])), c.scale});
+        }
+        return;
+    }
+    std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
+    for (const auto& p : weather->deck(t)) pieces[cloudMaterial].push_back(pieceOf(p));
+    pack(n, pieces);
+    n.asset.soft = true;
+}
+
+// Levels over the Gaussians of a tile.
+void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const {
+    if (pieces.empty()) return;
+    QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
+    for (const auto& [material, list] : pieces)
+        for (const auto& p : list)
+            for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
+    n.splats.build(pieces, packNormal);
+    n.asset.levels = n.splats.levels;
+    n.own = (lo + hi) / 2;
+    n.asset.radius = (hi - lo).length() / 2 + float(n.tile.cell());
+}
+
+void RayRenderer::LiveLand::make(Node& n) const {
+    const auto& t = n.tile;
+    if (n.kind == Sky) return makeSky(n);
+    const bool trees = t.level <= 2;
+    // What both worlds give, relative to the middle of the tile.
+    std::vector<QVector3D> point, normal;
+    std::vector<Land::Cover> cover;
+    std::vector<std::array<float, 3>> color; // a cell of the flat land has that of its cover
+    std::optional<Land::Ground> square;
+    std::optional<Planet::Ground> piece;
+    const double west = flat(t).west(), north = flat(t).north(); // of the flat land
+    if (planet) {
+        piece = planet->ground(t, trees);
+        n.origin = piece->origin;
+        for (const auto& p : piece->point) point.push_back(narrow(p));
+        for (const auto& u : piece->normal) normal.push_back(narrow(u));
+        cover = piece->cover, color = piece->color;
+        const Vec up = unit(n.origin), z = unit(cross(wide(point[side - 1] - point[0]), up));
+        n.axis[0] = narrow(cross(up, z)), n.axis[1] = narrow(up), n.axis[2] = narrow(z);
+    } else {
+        square = land.ground(flat(t), trees);
+        n.origin = {west + t.size() / 2, 0, north + t.size() / 2};
+        for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) {
+                const double x = west + i * t.cell(), z = north + j * t.cell();
+                point.push_back({float(x - n.origin[0]), float(square->height[size_t(j) * side + i] - bend(x, z)), float(z - n.origin[2])});
+            }
+        for (const auto& u : square->normal) normal.push_back(narrow(u));
+        cover = square->cover;
+        for (int k = 0; k < 3; ++k) n.axis[k][k] = 1;
+    }
+    n.lo = QVector3D(1e30f, 1e30f, 1e30f), n.hi = -n.lo;
+    for (const auto& p : point)
+        for (int k = 0; k < 3; ++k) {
+            const float along = QVector3D::dotProduct(p, n.axis[k]);
+            n.lo[k] = std::min(n.lo[k], along), n.hi[k] = std::max(n.hi[k], along);
+        }
+    if (n.kind == Ground) {
+        n.vertices.reserve(vertsEach);
+        const auto down = [&](size_t k) { return planet ? -narrow(unit({n.origin[0] + point[k].x(), n.origin[1] + point[k].y(), n.origin[2] + point[k].z()})) : QVector3D(0, -1, 0); };
+        auto add = [&](int i, int j, float deep) {
+            const size_t k = size_t(j) * side + i;
+            const auto& u = normal[k];
+            const auto p = deep > 0 ? point[k] + deep * down(k) : point[k];
+            // The mean color of the cells around, as groundColor reads it.
+            float sum[3]{}, count = 0;
+            for (int b = std::max(0, j - 1); b < std::min(j + 1, Land::cells); ++b)
+                for (int a = std::max(0, i - 1); a < std::min(i + 1, Land::cells); ++a, ++count) {
+                    const size_t cell = size_t(b) * Land::cells + a;
+                    for (int c = 0; c < 3; ++c) sum[c] += color.empty() ? Land::coverColors[cover[cell]][c] : color[cell][c];
+                }
+            uint32_t packed = 0x3f000000u; // never the bits of a number that is none
+            for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
+            float bits;
+            memcpy(&bits, &packed, 4);
+            n.vertices.push_back({p.x(), p.y(), p.z(), u.x(), u.y(), u.z(), bits, float(t.cell())});
+        };
+        for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) add(i, j, 0);
+        // Skirts hide the gaps to a coarser neighbor.
+        const float deep = float(4 * t.cell());
+        for (int edge = 0; edge < 4; ++edge)
+            for (int i = 0; i < side; ++i) edge < 2 ? add(i, edge ? side - 1 : 0, deep) : add(edge == 3 ? side - 1 : 0, i, deep);
+        for (auto c : cover) n.materials.push_back(coverMaterial[c]);
+        // A crest that crosses the cuts would look like a saw.
+        for (int j = 0; j < Land::cells; ++j)
+            for (int i = 0; i < Land::cells; ++i) {
+                const auto* a = &point[size_t(j) * side + i];
+                const auto rise = [&](const QVector3D& p, const QVector3D& q) { return std::abs(QVector3D::dotProduct(p - q, n.axis[1])); };
+                n.turned.push_back(rise(a[1], a[side]) < rise(a[0], a[side + 1]));
+            }
+        return;
+    }
+    n.hi[1] += 50;
+    if (t.level > topStand && planet) return;
+    // Trees up to level 2 are the same on all levels, and stand on this one.
+    if (planet && trees)
+        for (const auto& p : planet->plants(*piece)) {
+            const auto axes = Planet::axes(t.face, p);
+            auto big = [](const Planet::Small& v) { return Vec{v[0], v[1], v[2]}; };
+            n.plants.push_back({p.model, narrow(p.at), turnTo(big(axes[0]), big(axes[1]), big(axes[2])), p.scale});
+        }
+    else if (trees) {
+        std::vector<Tile> small{t};
+        for (int level = t.level; level; --level) {
+            std::vector<Tile> next;
+            for (const auto& s : small)
+                for (int i = 0; i < 4; ++i) next.push_back(s.child(i));
+            small = std::move(next);
+        }
+        for (const auto& s : small)
+            for (const auto& p : land.plants(t.level ? land.ground(flat(s)) : *square)) {
+                if (t.level && isSmall[p.model]) break; // trees come first
+                const double y = (t.level ? square->at(p.x, p.z) - .1 : p.y) - bend(p.x, p.z);
+                n.plants.push_back({p.model, {float(p.x - n.origin[0]), float(y), float(p.z - n.origin[2])},
+                                    parametric::Quat::fromAxisAngle(0, 1, 0, p.turn * float(M_PI / 180)), p.scale});
+            }
+    }
+    if (t.level == 0) {
+        while (n.trees < n.plants.size() && !isSmall[n.plants[n.trees].model]) ++n.trees;
+        n.trees = std::min(n.trees, treesEach);
+        return;
+    }
+    std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
+    auto add = [&](const SplatLevels::Piece& p, uint32_t material) { pieces[material].push_back(p); };
+    // Each tree as a few Gaussians merged from its model.
+    for (const auto& tree : n.plants) {
+        float m[9];
+        tree.turn.toMatrix(m);
+        for (auto& v : m) v *= tree.scale;
+        for (const auto& g : r.m_worldTree->sketches[models[tree.model]][t.level - 1]) {
+            SplatLevels::Piece p;
+            const float *s = g.shape, full[9] = {s[0], s[1], s[2], s[1], s[3], s[4], s[2], s[4], s[5]};
+            for (int i = 0, k = 0; i < 3; ++i) {
+                p.at[i] = tree.at[i] + m[3 * i] * g.at[0] + m[3 * i + 1] * g.at[1] + m[3 * i + 2] * g.at[2];
+                float half[3]{};
+                for (int b = 0; b < 3; ++b)
+                    for (int a = 0; a < 3; ++a) half[b] += m[3 * i + a] * full[3 * a + b];
+                for (int j = i; j < 3; ++j, ++k) p.cov[k] = half[0] * m[3 * j] + half[1] * m[3 * j + 1] + half[2] * m[3 * j + 2];
+            }
+            p.area = double(g.area) * tree.scale * tree.scale;
+            for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
+            add(p, g.material);
+        }
+    }
+    n.plants = {};
+    if (!trees)
+        for (const auto& g : planet ? planet->forest(*piece) : land.forest(*square)) {
+            SplatLevels::Piece p;
+            p.at = planet ? QVector3D(g.at[0], g.at[1], g.at[2])
+                          : QVector3D(float(g.at[0] - n.origin[0]), float(g.at[1] - bend(g.at[0], g.at[2])), float(g.at[2] - n.origin[2]));
+            p.area = 2 * g.area; // half of a piece that faces any way shows
+            for (int k = 0; k < 6; ++k) p.cov[k] = g.shape[k];
+            for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
+            add(p, standMaterial + uint32_t(g.kind) - 1);
+        }
+    pack(n, pieces);
+}
+
+// ---- The quadtrees
+
+RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& tile, const Node* parent) {
+    auto& slot = nodes[kind][keyOf(tile)];
+    if (!slot) {
+        slot = std::make_unique<Node>();
+        slot->kind = kind;
+        slot->tile = tile;
+        if (parent) slot->height = (parent->lo[1] + parent->hi[1]) / 2;
+        slot->stamp = ++stamps;
+        ++pending;
+        rank(*slot);
+        {
+            std::lock_guard hold(lock);
+            jobs.push_back(slot.get());
+        }
+        wake.notify_one();
+    } else if (slot->used != now && !slot->made.load(std::memory_order_acquire))
+        rank(*slot);
+    slot->used = now;
+    return *slot;
+}
+
+void RayRenderer::LiveLand::rank(Node& n) const {
+    const auto& t = n.tile;
+    const auto square = flat(t);
+    const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
+    Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
+    const Vec up = planet ? unit(at) : Vec{0, 1, 0};
+    for (int k = 0; k < 3; ++k) at[k] += n.height * up[k];
+    const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * t.size();
+    // What shows in the middle comes before what is behind the camera.
+    const auto d = (n.kind == Sky ? sky : frame).toScene(at) - eye;
+    const float look = std::max(focus.at(d, float(.7 * t.size())), soon.at(d, float(.7 * t.size())));
+    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look, std::memory_order_relaxed);
+}
+
+// A tile gives way to four when its cells, or the Gaussians on them, would
+// look too wide from here.
+bool RayRenderer::LiveLand::splits(Node& n) const {
+    const auto& t = n.tile;
+    if (!t.level) return false;
+    const float size = float(t.size());
+    if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
+    static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
+    if (n.kind == Ground) return n.away < fine * size;
+    // Whole trees, then about 10 Gaussians for each, then 4, then stands.
+    if (t.level == 1) return n.away < reach;
+    return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n);
+}
+
+// Forest in the middle of the picture shows single trees from further away. A
+// tile that has them keeps them for a while, or a small turn would switch it
+// back and forth.
+float RayRenderer::LiveLand::closer(const Node& n) const {
+    if (focus.edge >= 1) return 1;
+    const auto d = middle(n) - eye;
+    const float share = (std::max(focus.at(d, n.radius()), soon.at(d, n.radius())) - focus.edge) / (1 - focus.edge);
+    return (1 + extra * share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
+}
+
+bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from) const {
+    if (!planet) return false;
+    const Vec to = tile.origin();
+    const double far = std::sqrt(dot(from, from)), away = std::acos(std::clamp(dot(to, from) / (far * std::sqrt(dot(to, to))), -1., 1.));
+    constexpr double low = Planet::radius - 500, high = Planet::radius + 9000;
+    return away - .85 * tile.size() / Planet::radius > std::acos(std::min(1., low / far)) + std::acos(low / high);
+}
+
+void RayRenderer::LiveLand::visit(Node& n) {
+    const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
+    const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
+    QVector3D outside;
+    for (int k = 0; k < 3; ++k) {
+        const float v = QVector3D::dotProduct(d, n.axis[k]);
+        outside[k] = std::max({n.lo[k] - v, v - n.hi[k], 0.f});
+    }
+    n.away = outside.length();
+    n.aside = std::hypot(outside[0], outside[2]);
+    if (splits(n)) {
+        Node* child[4]{};
+        bool all = true;
+        for (int i = 0; i < 4; ++i) {
+            if (hidden(n.tile.child(i), from)) continue;
+            child[i] = &want(n.kind, n.tile.child(i), &n);
+            all &= child[i]->ready;
+        }
+        if (all) {
+            n.split = now;
+            for (auto* c : child)
+                if (c) visit(*c);
+            return;
+        }
+    }
+    shown[n.kind].push_back(&n);
+}
+
+void RayRenderer::LiveLand::recast(const Frame& from, const Frame& to, const Vec& eyeAt) {
+    auto& c = r.m_camera;
+    std::tie(c.azimuth, c.elevation) = to.anglesFrom(from, c.forward(), c.up());
+    const auto at = to.toScene(eyeAt) + c.forward() * c.distance;
+    c.targetX = at.x(), c.targetY = at.y(), c.targetZ = at.z();
+}
+
+void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
+    auto& sun = r.m_lights.sun;
+    QVector3D toward;
+    sun.getDirection(toward[0], toward[1], toward[2]);
+    toward = to.fromScene(from, toward).normalized();
+    sun.elevation = std::asin(toward.y()) * float(180 / M_PI);
+    sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+}
+
+// The scene file knows only the frame of the start.
+void RayRenderer::LiveLand::cameraFromStart() {
+    if (!planet || frame.at == start.at) return;
+    parametric::Vec3 at;
+    r.m_camera.getPosition(at.x, at.y, at.z);
+    recast(start, frame, start.toWorld({at.x, at.y, at.z}));
+}
+void RayRenderer::LiveLand::sunFromStart() {
+    if (planet && frame.at != start.at) turnSun(start, frame);
+}
+
+// Everything goes to its place in the new frame, and the camera and the sun
+// read differently there. Nothing in the picture moves.
+void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
+    const Frame from = frame;
+    frame = to;
+    QElapsedTimer timer;
+    timer.start();
+    eye = to.toScene(eyeWorld);
+    recast(from, to, eyeWorld);
+    if (r.m_walker) r.m_walker->shift({eye.x(), eye.y(), eye.z()});
+    r.lookFrom({eye.x(), eye.y(), eye.z()});
+    for (int k : {0, 3}) {
+        const auto p = to.toScene(from.toWorld({r.m_prevCam[k], r.m_prevCam[k + 1], r.m_prevCam[k + 2]}));
+        for (int j = 0; j < 3; ++j) r.m_prevCam[k + j] = p[j];
+    }
+    turnSun(from, to);
+    mappedSun = to.fromScene(from, mappedSun);
+    cloudSun = to.fromScene(from, cloudSun);
+    r.uploadLights(cmd);
+    // Things of the scene itself stay in the world.
+    const auto at = to.toScene(start.at);
+    const auto turn = turnTo(wide(to.fromScene(start, {1, 0, 0})), wide(to.fromScene(start, {0, 1, 0})), wide(to.fromScene(start, {0, 0, 1})));
+    for (uint32_t i = 0; i < firstGround; ++i) r.m_meshInstances[i].xform = {at.x(), at.y(), at.z(), 1, turn};
+    r.moveInstances(cmd, 0, firstGround);
+    for (auto* n : groundOwner)
+        if (n) r.m_meshInstances[groundBase(*n)].xform = placed(*n, frame);
+    r.moveInstances(cmd, firstGround, groundSlots);
+    moveSky(cmd);
+    for (auto* n : treeOwner) {
+        if (!n || !n->ready) continue;
+        if (n->used + 2 < now) { n->ready = false; continue; } // planted again when it is asked for
+        plant(cmd, treeBase(*n), *n, 0, n->trees);
+        if (n->small >= 0) plant(cmd, smallBase(*n), *n, n->trees, std::min(uint32_t(n->plants.size()) - n->trees, smallEach));
+        n->stamp = ++stamps;
+    }
+    r.m_worldTree->sunStale = true;
+    r.m_frameMoved = true;
+    r.m_treeDirty = true;
+    changed = true;
+    if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land frame moved in %.1f ms to %.0f %.0f %.0f\n", timer.nsecsElapsed() * 1e-6, to.at[0], to.at[1], to.at[2]);
+}
+
+// Clouds go to where the wind has taken them, and with them all else that has
+// an anchor.
+void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
+    for (auto* n : anchorOwner)
+        if (n) {
+            r.m_meshInstances[anchor(*n)].xform = placed(*n, frameOf(*n));
+            n->asset.center = frameOf(*n).toScene(n->origin) + frameOf(*n).turned(wide(n->own));
+        }
+    r.moveInstances(cmd, firstAnchor, anchors);
+    for (auto* n : skyOwner)
+        if (n && n->slot >= 0) placeClouds(cmd, *n);
+    if (!weather) return;
+    r.m_windFrom = skyTime;
+    const auto blow = frame.turned(cross(windAxis, frame.at)); // meters for each radian
+    r.m_wind = {float(blow.x() * windTurn), float(blow.z() * windTurn)};
+}
+
+void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
+    changed = replanted = late = false;
+    eye = at;
+    focus = r.focus();
+    // In a steady turn the trail is .15 seconds behind, and tiles need about
+    // twice that to get ready.
+    trail = sinceFrame.isValid() ? trail + std::min(1.f, sinceFrame.nsecsElapsed() * 1e-9f / .15f) * (focus.forward - trail) : focus.forward;
+    sinceFrame.start();
+    soon = focus.leading(trail, 2);
+    eyeWorld = frame.toWorld(at);
+    eyeSky = sky.toWorld(eye - r.cloudDrift());
+    ++now;
+    const bool first = now == 1;
+    // Rays meet the ground and whole trees, but no Gaussians.
+    std::vector<uint64_t> before[kinds][2], after[2];
+    const auto list = [&](int k, std::vector<uint64_t>* to) {
+        for (auto* n : shown[k]) to[k == Forest && n->tile.level].push_back(n->stamp);
+    };
+    for (int k = 0; k < kinds; ++k) list(k, before[k]);
+    while (!freed.empty() && freed.front().frame + 5 < now) {
+        const auto f = freed.front();
+        freed.pop_front();
+        auto next = gaps.emplace(f.first, f.count).first;
+        if (auto after = std::next(next); after != gaps.end() && next->first + next->second == after->first) next->second += after->second, gaps.erase(after);
+        if (next != gaps.begin())
+            if (auto prior = std::prev(next); prior->first + prior->second == next->first) prior->second += next->second, gaps.erase(next);
+    }
+    {
+        // Tiles that a fast camera has left behind need not be made.
+        std::lock_guard hold(lock);
+        jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [&](Node* n) {
+            if (n->used + 30 >= now) return false;
+            nodes[n->kind].erase(keyOf(n->tile));
+            return true;
+        }), jobs.end());
+    }
+    QElapsedTimer begun;
+    begun.start();
+    bool lacking = false; // a tile found no place
+    static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
+    for (;;) {
+        // Bring what the threads made to the GPU, the nearest first.
+        std::vector<Node*> made;
+        for (auto& kind : nodes)
+            for (auto& [key, n] : kind)
+                if (!n->ready && n->used + 2 >= now && n->made.load(std::memory_order_acquire)) made.push_back(n.get());
+        std::sort(made.begin(), made.end(), [](auto* a, auto* b) { return a->tile.level > b->tile.level; });
+        QElapsedTimer spent;
+        spent.start();
+        bool full = false;
+        for (auto* n : made) {
+            if (!first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000)) break; // more while the first view fills in
+            n->ready = place(cmd, *n);
+            full |= !n->ready;
+        }
+        lacking = full;
+        for (int k = 0; k < (weather ? kinds : Sky); ++k) {
+            shown[k].clear();
+            for (int face = 0; face < (planet ? 6 : 1); ++face) {
+                const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
+                if (hidden(whole, k == Sky ? eyeSky : eyeWorld)) continue;
+                Node& root = want(Kind(k), whole);
+                if (root.ready) visit(root);
+            }
+        }
+        // Everything is there before the first picture.
+        pending = 0;
+        for (auto& kind : nodes)
+            for (auto& [key, n] : kind) pending += !n->ready && n->used == now;
+        static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LAND");
+        if (report) {
+            int room[2]{}, tiles[kinds][Planet::levels]{}, wait[kinds][Planet::levels]{};
+            size_t splats = 0;
+            for (auto* o : groundOwner) room[0] += o != nullptr;
+            for (auto* o : treeOwner) room[1] += o != nullptr;
+            for (auto& kind : nodes)
+                for (auto& [key, n] : kind) wait[n->kind][n->tile.level] += !n->ready, splats += n->first == UINT32_MAX ? 0 : n->splats.splats.size();
+            for (auto& s : shown) for (auto* n : s) ++tiles[n->kind][n->tile.level];
+            printf("land frame %llu full %d reach %.0f extra %.2f slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, room[0], room[1], splats * 1e-6);
+            for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
+        }
+        if (!first || !pending || full) break;
+        // A window shows coarse land early and refines it. A picture for a
+        // file waits for all of it.
+        if (!r.m_capturePending && begun.elapsed() > early && !shown[Ground].empty()) break;
+        std::unique_lock hold(lock);
+        done.wait_for(hold, std::chrono::milliseconds(2));
+    }
+    if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
+    // When there is too much of everything, the focus gives way first, and
+    // then there are fewer whole trees, until it fits. Some always stay. The
+    // way back is slow, or tiles would come and go.
+    const bool stored = makeRoom() && !lacking;
+    extra = stored ? std::min(1.f, extra + .002f) : std::max(0.f, extra - .05f);
+    bool fits = stored || extra > 0;
+    size_t idle = 0;
+    for (auto* n : treeOwner) idle += !n || n->used + 5 < now;
+    fits &= idle > treeSlots / 16;
+    static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
+    reach = fits ? std::min(most, reach * 1.02f) : std::max(200.f, reach * .97f);
+    rebuild(cmd);
+    // Grass and ferns only show close by.
+    for (auto* n : shown[Forest]) {
+        if (n->tile.level) continue;
+        const uint32_t count = std::min(uint32_t(n->plants.size()) - n->trees, smallEach);
+        if (n->small < 0 && n->away < smallReach && count) {
+            n->small = take(smallOwner, &Node::small, *n);
+            if (n->small >= 0) plant(cmd, smallBase(*n), *n, n->trees, count), n->stamp = ++stamps;
+        } else if (n->small >= 0 && n->away > smallReach + 60) {
+            smallOwner[n->small] = nullptr;
+            n->small = -1;
+            n->stamp = ++stamps;
+        }
+    }
+    changed |= first, replanted |= first;
+    // Rays find the shadows up to 280 m away. Whatever turns up closer than
+    // that did not come from walking there.
+    for (int k : {Ground, Forest})
+        for (auto* n : shown[k]) {
+            late |= !first && !n->tile.level && n->away < 250 && n->seen + 1 < now;
+            n->seen = now;
+        }
+    for (int k = 0; k < kinds; ++k) {
+        for (auto& a : after) a.clear();
+        list(k, after);
+        replanted |= after[0] != before[k][0];
+        changed |= replanted || after[1] != before[k][1];
+    }
+    // Forget tiles that nobody asked for in a while.
+    if (now % 64 == 0)
+        for (auto& kind : nodes)
+            for (auto it = kind.begin(); it != kind.end();) {
+                Node& n = *it->second;
+                if (n.used + 1200 < now && n.made.load(std::memory_order_acquire)) drop(n), it = kind.erase(it);
+                else ++it;
+            }
+    refreshMaps(cmd, first);
+    if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first frame %lld ms\n", begun.elapsed());
+}
+
+// ---- The GPU
+
+// A free slot, or the one that was out of use for longest.
+int RayRenderer::LiveLand::take(std::vector<Node*>& owners, int Node::* slot, Node& n) {
+    int best = -1;
+    for (size_t i = 0; i < owners.size(); ++i) {
+        if (!owners[i]) { best = int(i); break; }
+        if (owners[i]->used + 5 < now && (best < 0 || owners[i]->used < owners[best]->used)) best = int(i);
+    }
+    if (best < 0) return -1;
+    if (auto* old = owners[best]) {
+        old->*slot = -1;
+        old->stamp = ++stamps;
+        if (slot == &Node::slot) old->ready = false;
+        if (old->first != UINT32_MAX) freed.push_back({now, old->first, uint32_t(old->splats.splats.size())}), old->first = UINT32_MAX;
+    }
+    owners[best] = &n;
+    return best;
+}
+
+void RayRenderer::LiveLand::drop(Node& n) {
+    if (n.slot >= 0) (n.kind == Ground ? groundOwner : n.kind == Sky && n.tile.level == Weather::cloudLevel ? skyOwner : n.tile.level ? anchorOwner : treeOwner)[n.slot] = nullptr;
+    if (n.small >= 0) smallOwner[n.small] = nullptr;
+    if (n.first != UINT32_MAX) freed.push_back({now, n.first, uint32_t(n.splats.splats.size())});
+}
+
+bool RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
+    if (n.kind == Sky && n.tile.level == Weather::cloudLevel) {
+        if (n.plants.empty()) return true;
+        if (n.slot < 0) n.slot = take(skyOwner, &Node::slot, n);
+        if (n.slot >= 0) placeClouds(cmd, n);
+        return n.slot >= 0;
+    }
+    if (n.kind != Ground && n.tile.level) {
+        if (n.splats.splats.empty()) return true;
+        if (n.slot < 0) n.slot = take(anchorOwner, &Node::slot, n);
+        if (n.slot < 0 || !store(n)) return false;
+        n.asset.center = frameOf(n).toScene(n.origin) + frameOf(n).turned(wide(n.own));
+        r.m_meshInstances[anchor(n)].xform = placed(n, frameOf(n));
+        r.moveInstances(cmd, anchor(n), 1);
+        return true;
+    }
+    if (n.slot < 0) n.slot = n.kind == Ground ? take(groundOwner, &Node::slot, n) : take(treeOwner, &Node::slot, n);
+    if (n.slot < 0) return false;
+    if (n.kind == Forest) {
+        n.stamp = ++stamps; // also a tile that kept its slot may stand elsewhere in the scene now
+        plant(cmd, treeBase(n), n, 0, n.trees);
+        if (n.small >= 0) plant(cmd, smallBase(n), n, n.trees, std::min(uint32_t(n.plants.size()) - n.trees, smallEach));
+        return true;
+    }
+    const auto& range = r.m_meshRanges[firstMesh + n.slot];
+    memcpy(vertexMap + range.vertBase, n.vertices.data(), n.vertices.size() * sizeof(n.vertices[0]));
+    auto* index = indexMap + size_t(n.slot) * trisEach * 3;
+    for (uint32_t i = 0; i < trisEach; ++i) {
+        auto t = r.m_meshTriangles[range.triBase + i];
+        if (i / 2 < n.turned.size() && n.turned[i / 2]) {
+            const uint32_t a = t.v0;
+            if (i & 1) t.v0 = a + 1, t.v1 = a + side + 1, t.v2 = a + side;
+            else t.v2 = a + side;
+        }
+        for (uint32_t v : {t.v0, t.v1, t.v2}) *index++ = v - range.vertBase;
+        // The skirt looks like the cell above it.
+        uint32_t cell = i / 2;
+        if (cell >= n.materials.size()) {
+            const uint32_t k = cell - uint32_t(n.materials.size()), edge = k / Land::cells, along = k % Land::cells, last = Land::cells - 1;
+            cell = edge == 0 ? along : edge == 1 ? last * Land::cells + along : edge == 2 ? along * Land::cells : along * Land::cells + last;
+        }
+        t.materialId = n.materials[cell];
+        triangleMap[range.triBase + i] = t;
+    }
+    auto& rec = r.m_meshInstances[groundBase(n)];
+    rec.xform = placed(n, frame);
+    r.moveInstances(cmd, groundBase(n), 1);
+    rebuilt.push_back(&n);
+    return true;
+}
+
+void RayRenderer::LiveLand::placeClouds(VkCommandBuffer cmd, Node& n) {
+    n.middles.clear();
+    for (size_t i = 0; i < n.plants.size(); ++i) {
+        const auto at = placed(n, n.plants[i], sky);
+        r.m_meshInstances[skyBase(n) + i].xform = at;
+        float m[12];
+        at.worldFromLocal(m);
+        const auto c = cloudMiddles[n.plants[i].model];
+        QVector3D middle;
+        for (int k = 0; k < 3; ++k) middle[k] = m[4 * k] * c.x() + m[4 * k + 1] * c.y() + m[4 * k + 2] * c.z() + m[4 * k + 3];
+        n.middles.push_back(middle);
+    }
+    r.moveInstances(cmd, skyBase(n), uint32_t(n.plants.size()));
+}
+
+void RayRenderer::LiveLand::plant(VkCommandBuffer cmd, uint32_t base, const Node& n, uint32_t from, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& rec = r.m_meshInstances[base + i];
+        const auto& p = n.plants[from + i];
+        rec.meshId = models[p.model];
+        rec.xform = placed(n, p, frame);
+    }
+    if (count) r.moveInstances(cmd, base, count);
+}
+
+void RayRenderer::LiveLand::rebuild(VkCommandBuffer cmd) {
+    if (rebuilt.empty()) return;
+    constexpr uint32_t together = 16;
+    const auto dev = r.m_window->device();
+    VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR; // as buildAccelerationStructures made it
+    auto& data = geometry.geometry.triangles;
+    data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    data.vertexData.deviceAddress = vertexAddress;
+    data.vertexStride = sizeof(parametric::GPUVertex);
+    data.maxVertex = uint32_t(r.m_meshVertices.size() - 1);
+    data.indexType = VK_INDEX_TYPE_UINT32;
+    data.indexData.deviceAddress = indexAddress;
+    VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    info.geometryCount = 1;
+    info.pGeometries = &geometry;
+    constexpr VkDeviceSize alignment = 256;
+    if (!scratch) {
+        VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        const uint32_t count = trisEach;
+        r.m_vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &count, &sizes);
+        scratchEach = (sizes.buildScratchSize + alignment - 1) & ~(alignment - 1);
+        r.createBuffer(scratchEach * together + alignment, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, scratch, scratchMemory);
+        VkBufferDeviceAddressInfo where{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        where.buffer = scratch;
+        scratchAddress = (r.m_vkGetBufferDeviceAddressKHR(dev, &where) + alignment - 1) & ~(alignment - 1);
+    }
+    info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    for (size_t from = 0; from < rebuilt.size(); from += together) {
+        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds;
+        std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+        for (size_t i = from; i < std::min(rebuilt.size(), from + together); ++i) {
+            const uint32_t mesh = firstMesh + rebuilt[i]->slot;
+            info.dstAccelerationStructure = r.m_bottomLevels[r.m_meshLevels[mesh]].handle;
+            info.scratchData.deviceAddress = scratchAddress + (i - from) * scratchEach;
+            builds.push_back(info);
+            ranges.push_back({trisEach, uint32_t(rebuilt[i]->slot) * trisEach * 12, r.m_meshRanges[mesh].vertBase, 0});
+        }
+        std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> pointers;
+        for (const auto& range : ranges) pointers.push_back(&range);
+        VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        b.srcAccessMask = b.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        constexpr auto building = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | building, building, 0, 1, &b, 0, nullptr, 0, nullptr);
+        r.m_vkCmdBuildAccelerationStructuresKHR(cmd, uint32_t(builds.size()), builds.data(), pointers.data());
+    }
+    rebuilt.clear();
+}
+
+void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_t count) {
+    splatMap = to;
+    gaps.clear();
+    freed.clear();
+    if (to) gaps[first] = count;
+    for (auto kind : {Forest, Sky})
+    for (auto& [key, n] : nodes[kind])
+        if (n->tile.level && !(kind == Sky && n->tile.level == Weather::cloudLevel)) {
+            n->first = UINT32_MAX;
+            // One that finds no place comes back when it is asked for.
+            if (n->ready && to) n->ready = store(*n);
+        }
+}
+
+// Keep some of the buffer free ahead of time. Tiles that are out of use for
+// longest go first, and their place is free once no frame in flight reads it.
+// Returns false when all that is left is in use.
+bool RayRenderer::LiveLand::makeRoom() {
+    constexpr size_t enough = 1500000;
+    size_t room = 0;
+    for (const auto& [first, count] : gaps) room += count;
+    for (const auto& f : freed) room += f.count;
+    if (!splatMap || room >= enough) return true;
+    std::vector<Node*> idle;
+    for (auto kind : {Forest, Sky})
+    for (auto& [key, n] : nodes[kind])
+        if (n->first != UINT32_MAX && n->used + 5 < now) idle.push_back(n.get());
+    std::sort(idle.begin(), idle.end(), [](auto* a, auto* b) { return a->used < b->used; });
+    for (auto* n : idle) {
+        if (room >= enough) break;
+        const auto count = uint32_t(n->splats.splats.size());
+        freed.push_back({now, n->first, count});
+        n->first = UINT32_MAX;
+        n->ready = false;
+        room += count;
+    }
+    return room >= enough / 4;
+}
+
+bool RayRenderer::LiveLand::store(Node& n) {
+    const auto count = uint32_t(n.splats.splats.size());
+    if (!splatMap || !count) return true; // traced only, or bare land
+    if (n.first != UINT32_MAX) return true;
+    auto gap = std::find_if(gaps.begin(), gaps.end(), [&](const auto& g) { return g.second >= count; });
+    if (gap == gaps.end()) return false; // makeRoom has some ready in a few frames
+    n.first = gap->first;
+    const uint32_t rest = gap->second - count;
+    gaps.erase(gap);
+    if (rest) gaps[n.first + count] = rest;
+    auto copy = n.splats.splats;
+    for (auto& s : copy) s.below += 128 * n.first;
+    memcpy(splatMap + n.first, copy.data(), count * sizeof(copy[0]));
+    n.asset.levels = n.splats.levels;
+    for (auto& l : n.asset.levels) l.first += n.first;
+    return true;
+}
+
+// ---- Light
+
+std::vector<RayRenderer::WorldTree::Placed> RayRenderer::LiveLand::standing(const Frame& in) const {
+    std::vector<WorldTree::Placed> all;
+    for (const auto* n : shown[Forest])
+        if (!n->tile.level)
+            for (uint32_t i = 0; i < n->trees; ++i) all.push_back({models[n->plants[i].model], placed(*n, n->plants[i], in)});
+    return all;
+}
+
+// The height that the shadow of the hills reaches at each place. Seen from a
+// place, the hills toward the sun shade it up to their own height less what
+// the light falls on the way. One sweep that starts on the side of the sun
+// carries that along, and coarser grids tell what lies beyond the edge.
+// Heights are those of the tiles in view.
+void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const {
+    constexpr int n = WorldTree::hillSide, grids = WorldTree::hillGrids;
+    constexpr double finest = 12;
+    const float sx = sun.x(), sy = sun.y(), sz = sun.z();
+    // A sun straight above casts next to no shadow, to any side.
+    const double flat_ = std::hypot(double(sx), double(sz)), level = std::max(1e-3, flat_), dx = flat_ < 1e-3 ? 1 : sx / level, dz = flat_ < 1e-3 ? 0 : sz / level, fall = sy / level;
+    const double x = std::floor(around.x() / 768) * 768, z = std::floor(around.z() / 768) * 768; // whole cells of the widest grid
+    to[0] = float(x), to[1] = float(z), to[2] = float(finest), to[3] = 1;
+    std::vector<std::vector<float>> height(grids, std::vector<float>(size_t(n) * n, -1e6f)), shadow(grids);
+    std::vector<std::future<void>> work;
+    for (int grid = 0; grid < grids; ++grid)
+        work.push_back(std::async(std::launch::async, [&, grid] {
+            const double cell = finest * (1 << 2 * grid), west = x - n / 2 * cell, north = z - n / 2 * cell;
+            auto& h = height[grid];
+            for (const auto* tile : ground) {
+                const auto at = placed(*tile, in);
+                const double reach = tile->radius() + 2 * cell;
+                if (at.px + reach < west || at.pz + reach < north || at.px - reach > west + n * cell || at.pz - reach > north + n * cell) continue;
+                float m[12];
+                at.worldFromLocal(m);
+                // Small cells are taken together, up to half of one here.
+                int step = 1;
+                while (step < Land::cells && 4 * step * tile->tile.cell() < cell) step *= 2;
+                const int across = Land::cells / step + 1;
+                std::vector<QVector3D> p(size_t(across) * across); // column, row and height
+                for (int j = 0; j < across; ++j)
+                    for (int i = 0; i < across; ++i) {
+                        const auto& v = tile->vertices[size_t(j * step) * side + i * step];
+                        auto row = [&](int k) { return m[k] * v.px + m[k + 1] * v.py + m[k + 2] * v.pz + m[k + 3]; };
+                        p[size_t(j) * across + i] = QVector3D(float((row(0) - west) / cell), float((row(8) - north) / cell), row(4));
+                    }
+                auto draw = [&](const QVector3D& a, const QVector3D& b, const QVector3D& c) {
+                    const int left = std::max(0, int(std::ceil(std::min({a.x(), b.x(), c.x()})))), right = std::min(n - 1, int(std::floor(std::max({a.x(), b.x(), c.x()}))));
+                    const int top = std::max(0, int(std::ceil(std::min({a.y(), b.y(), c.y()})))), bottom = std::min(n - 1, int(std::floor(std::max({a.y(), b.y(), c.y()}))));
+                    if (left > right || top > bottom) return;
+                    const float det = (b.x() - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (b.y() - a.y());
+                    if (det == 0) return;
+                    for (int j = top; j <= bottom; ++j)
+                        for (int i = left; i <= right; ++i) {
+                            const float u = ((i - a.x()) * (c.y() - a.y()) - (c.x() - a.x()) * (j - a.y())) / det;
+                            const float v = ((b.x() - a.x()) * (j - a.y()) - (i - a.x()) * (b.y() - a.y())) / det;
+                            if (u < -1e-4f || v < -1e-4f || u + v > 1.0001f) continue;
+                            h[size_t(j) * n + i] = a.z() + u * (b.z() - a.z()) + v * (c.z() - a.z());
+                        }
+                };
+                for (int j = 0; j + 1 < across; ++j)
+                    for (int i = 0; i + 1 < across; ++i) {
+                        const auto* a = &p[size_t(j) * across + i];
+                        draw(a[0], a[1], a[across + 1]), draw(a[0], a[across + 1], a[across]);
+                    }
+            }
+        }));
+    for (auto& w : work) w.get();
+    for (int grid = grids - 1; grid >= 0; --grid) {
+        const double cell = finest * (1 << 2 * grid), west = x - n / 2 * cell, north = z - n / 2 * cell;
+        auto& s = shadow[grid];
+        s.assign(size_t(n) * n, -1e6f);
+        // What reaches a point from one step toward the sun.
+        auto from = [&](int g, double px, double pz) {
+            const double c = finest * (1 << 2 * g), u = (px - x) / c + n / 2, v = (pz - z) / c + n / 2;
+            const int i = int(std::floor(u)), j = int(std::floor(v));
+            if (i < 0 || j < 0 || i >= n - 1 || j >= n - 1) return -2e6;
+            double out = 0;
+            for (int k = 0; k < 4; ++k) {
+                const size_t at = size_t(j + (k >> 1)) * n + i + (k & 1);
+                out += (k & 1 ? u - i : 1 - u + i) * (k >> 1 ? v - j : 1 - v + j) * std::max(height[g][at], shadow[g][at]);
+            }
+            return out;
+        };
+        // Steps cross one row or one column, whichever the light crosses faster.
+        const bool rows = std::abs(dz) >= std::abs(dx);
+        const double step = cell / std::max(std::abs(dx), std::abs(dz));
+        for (int a = 0; a < n; ++a) {
+            const int line = (rows ? dz : dx) > 0 ? n - 1 - a : a;
+            for (int b = 0; b < n; ++b) {
+                const int i = rows ? b : line, j = rows ? line : b;
+                const double px = west + i * cell, pz = north + j * cell;
+                double top = from(grid, px + dx * step, pz + dz * step);
+                if (top < -1.5e6) top = grid + 1 < grids ? from(grid + 1, px + dx * step * 4, pz + dz * step * 4) - 3 * step * fall : -1e6;
+                s[size_t(j) * n + i] = float(std::max(-1e6, top - step * fall));
+            }
+        }
+        for (size_t k = 0; k < s.size(); ++k) to[4 + 4 * (size_t(grid) * n * n + k)] = s[k];
+    }
+}
+
+// All clouds in view, as few Gaussians each.
+std::vector<RayRenderer::LiveLand::Cast> RayRenderer::LiveLand::casting(const Frame& in) const {
+    std::vector<Cast> out;
+    for (const auto* n : shown[Sky]) {
+        if (n->tile.level > Weather::cloudLevel) {
+            if (!n->splats.levels.empty()) out.push_back({n->splats.splats.data() + n->splats.levels[0].first, n->splats.levels[0].count, placed(*n, in)});
+            continue;
+        }
+        for (const auto& c : n->plants) out.push_back({cloudSketches[c.model].data(), uint32_t(cloudSketches[c.model].size()), placed(*n, c, in)});
+    }
+    return out;
+}
+
+// What lies in the light of the sun, in a map seen from the sun: how much
+// cloud each ray crosses, and the mean and spread of its place along it.
+void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to) {
+    const QVector3D u = QVector3D::crossProduct(WorldTree::above, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+    constexpr int side = cloudSide;
+    // The light that reaches the ground in view comes past these places.
+    const auto middle = around - QVector3D(0, around.y(), 0) + sun * (1500 / std::max(.2f, sun.y()));
+    const struct { float u, v, cell, base; } head{QVector3D::dotProduct(middle, u) - reach, QVector3D::dotProduct(middle, v) - reach, 2 * reach / side, 1500};
+    struct Drop { float a, b, wide, peak, place, far; };
+    const int strips = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 16);
+    std::vector<std::vector<Drop>> drops(strips);
+    std::vector<std::future<void>> work;
+    for (int strip = 0; strip < strips; ++strip)
+        work.push_back(std::async(std::launch::async, [&, strip] {
+            for (size_t c = strip; c < clouds.size(); c += strips) {
+                const auto& cloud = clouds[c];
+                float m[12];
+                cloud.at.worldFromLocal(m);
+                const auto turned = [&](const QVector3D& d) {
+                    return QVector3D(m[0] * d.x() + m[4] * d.y() + m[8] * d.z(), m[1] * d.x() + m[5] * d.y() + m[9] * d.z(), m[2] * d.x() + m[6] * d.y() + m[10] * d.z());
+                };
+                const auto lu = turned(u), lv = turned(v), ls = turned(sun);
+                const QVector3D base(m[3], m[7], m[11]);
+                const float bu = QVector3D::dotProduct(base, u) - head.u, bv = QVector3D::dotProduct(base, v) - head.v, bs = QVector3D::dotProduct(base, sun);
+                if (cloud.at.scale < 1e-6f || bu < -reach || bv < -reach || bu > 3 * reach || bv > 3 * reach) continue;
+                for (uint32_t i = 0; i < cloud.count; ++i) {
+                    const auto& g = cloud.first[i];
+                    const QVector3D at(g.at[0], g.at[1], g.at[2]);
+                    const auto along = [&](const QVector3D& d) {
+                        return d.x() * d.x() * g.shape[0] + d.y() * d.y() * g.shape[3] + d.z() * d.z() * g.shape[5] +
+                               2 * (d.x() * d.y() * g.shape[1] + d.x() * d.z() * g.shape[2] + d.y() * d.z() * g.shape[4]);
+                    };
+                    const float wide = std::max(std::sqrt((along(lu) + along(lv)) / 2), .5f * head.cell);
+                    drops[strip].push_back({(bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f, wide / head.cell,
+                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls)});
+                }
+            }
+        }));
+    for (auto& w : work) w.get();
+    work.clear();
+    memcpy(to, &head, 16);
+    // Beyond the map there is as much light as on it, on average.
+    std::vector<std::array<double, 3>> sums(strips);
+    for (int strip = 0; strip < strips; ++strip)
+        work.push_back(std::async(std::launch::async, [&, strip] {
+            const int first = side * strip / strips, last = side * (strip + 1) / strips;
+            struct Cell { float amount = 0; double place = 0, square = 0; };
+            std::vector<Cell> cells(size_t(last - first) * side);
+            for (const auto& list : drops)
+                for (const auto& d : list) {
+                    const int far = int(2.5f * d.wide) + 1, a = int(std::lround(d.a)), b = int(std::lround(d.b));
+                    if (b + far < first || b - far >= last || a + far < 0 || a - far >= side) continue;
+                    const float sharp = .5f / (d.wide * d.wide);
+                    for (int j = std::max(first, b - far); j <= std::min(last - 1, b + far); ++j)
+                        for (int i = std::max(0, a - far); i <= std::min(side - 1, a + far); ++i) {
+                            const float t = d.peak * std::exp(-sharp * ((i - d.a) * (i - d.a) + (j - d.b) * (j - d.b)));
+                            auto& c = cells[size_t(j - first) * side + i];
+                            c.amount += t, c.place += double(t) * d.place, c.square += double(t) * (double(d.place) * d.place + d.far);
+                        }
+                }
+            auto& sum = sums[strip];
+            std::vector<std::array<float, 4>> row(side);
+            for (int j = first; j < last; ++j) {
+                for (int i = 0; i < side; ++i) {
+                    const auto& c = cells[size_t(j - first) * side + i];
+                    // All depths of a cloud together get 1 - exp(-amount).
+                    sum[0] += c.amount, sum[1] += 1 - std::exp(-c.amount), sum[2] += std::exp(-.7f * c.amount);
+                    const double mean = c.amount > 1e-4f ? c.place / c.amount : 0;
+                    row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
+                }
+                memcpy(to + 16 + size_t(j) * side * 16, row.data(), size_t(side) * 16);
+            }
+        }));
+    for (auto& w : work) w.get();
+    double sum[3]{};
+    for (const auto& part : sums)
+        for (int k = 0; k < 3; ++k) sum[k] += part[k];
+    const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
+    for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
+}
+
+// Threads draw new maps into a second buffer, and the GPU copies them over.
+void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
+    auto& tree = *r.m_worldTree;
+    constexpr VkDeviceSize cells = VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16;
+    constexpr VkDeviceSize cloudStart = WorldTree::shadeBytes + 16 + cells + WorldTree::hillBytes, cloudBytes = 16 + VkDeviceSize(cloudSide) * cloudSide * 16;
+    if (!spare) {
+        r.createBuffer(cloudStart + (weather ? cloudBytes : 0), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, spare, spareMemory);
+        void* p = nullptr;
+        if (r.m_devFuncs->vkMapMemory(r.m_window->device(), spareMemory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) qFatal("Cannot map the maps");
+        spareMap = static_cast<char*>(p);
+    }
+    QVector3D sun;
+    r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
+    const auto off = frame.toScene(mapped) - eye;
+    const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
+                       QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
+    if (maps.empty() && (first || (stale && now > mappedAt + 8))) {
+        // The scene moves together with its maps, unless it has things that
+        // cannot turn with it.
+        next = frame;
+        static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
+        if (planet && !fixed && !others && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        const auto around = next.toScene(eyeWorld);
+        sun = next.fromScene(frame, sun);
+        // Clouds reach further, so their map lasts for longer. From high up it
+        // takes in more of them.
+        const float want = std::max(50000.f, 2 * eye.y());
+        const Vec blown = eyeSky;
+        const double gone = std::sqrt(dot({blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}, {blown[0] - cloudsMapped[0], blown[1] - cloudsMapped[1], blown[2] - cloudsMapped[2]}));
+        nextClouds = weather && (next.at != frame.at || gone > .15 * cloudReach || want > 1.4f * cloudReach || want < .6f * cloudReach || mappedEarly ||
+                                 r.cloudDrift().length() > 1500 || QVector3D::dotProduct(sun, next.fromScene(frame, cloudSun)) < .99998f);
+        if (nextClouds) {
+            nextSkyTime = r.m_windTime;
+            nextSky = next.blown(windAxis, windTurn * nextSkyTime);
+            cloudsMapped = eyeSky, cloudReach = want;
+            cloudSun = frame.fromScene(next, sun);
+        }
+        mapped = eyeWorld;
+        mappedSun = frame.fromScene(next, sun);
+        mappedEarly = pending;
+        // Trees of a tile are in use now, so the tile stays for long enough.
+        WorldTree::Sketched sketched;
+        for (const auto* n : shown[Forest])
+            if (n->tile.level == 1 && n->away < sketchReach + 300 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
+        const std::vector<const Node*> ground(shown[Ground].begin(), shown[Ground].end());
+        // The map holds as far as all trees are on it. Tiles may still be missing.
+        float all = sketchReach;
+        for (const auto* n : shown[Forest])
+            if (n->tile.level > 1) all = std::min(all, n->aside);
+        const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
+        const float valid = std::max(2.f, all - 100);
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, in = next, around, sun] {
+            QElapsedTimer timer;
+            timer.start();
+            fillHills(ground, in, around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
+            const auto hills = timer.elapsed();
+            if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart);
+            const auto sky = timer.elapsed() - hills;
+            tree.fillShade(all, sketched, sun, valid, around, cloudedBy, spareMap);
+            const auto trees = timer.elapsed() - sky - hills;
+            std::vector<std::array<float, 4>> canopy;
+            const auto place = tree.fillCanopy(all, sketched, canopy);
+            memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);
+            memcpy(spareMap + WorldTree::shadeBytes + 12, canopy.data(), cells);
+            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld\n", timer.elapsed(), hills, sky, trees);
+        }));
+    }
+    if (maps.empty()) return;
+    if (!first && maps[0].wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    maps[0].get();
+    maps.clear();
+    if (next.at != frame.at) {
+        if (nextClouds) sky = nextSky, skyTime = nextSkyTime;
+        move(cmd, next);
+    } else if (nextClouds) {
+        sky = nextSky, skyTime = nextSkyTime;
+        moveSky(cmd);
+    }
+    mappedAt = now;
+    changed = replanted = true;
+    constexpr VkDeviceSize head = 8 * 4 + 9 * 16; // before the cells, see createCanopy
+    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+    r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+    const VkBufferCopy shadow{0, 0, WorldTree::shadeBytes}, crown[] = {{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells},
+                                                                             {WorldTree::shadeBytes + 12 + cells, tree.hillStart, WorldTree::hillBytes}};
+    r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.shade, 1, &shadow);
+    r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.canopy, 3, crown);
+    if (nextClouds) {
+        const VkBufferCopy clouds[] = {{cloudStart, 16, 16}, {cloudStart + 16, head + cells, cloudBytes - 16}};
+        r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.canopy, 2, clouds);
+    }
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+}

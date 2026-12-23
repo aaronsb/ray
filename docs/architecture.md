@@ -14,7 +14,11 @@ effects or the [feature matrix](feature-matrix.md) for limitations.
 | Session | [scene_session.cpp](../src/apps/ray/scene_session.cpp) | Preview the root with open buffers, apply control values, route commands and replace the viewer on a successful load |
 | Parsing | [sexp.h](../src/parametric/scene/sexp.h), [scene_loader.h](../src/parametric/scene/scene_loader.h) | Parse S-expressions, resolve includes and names, evaluate expressions and construct `SceneData` |
 | Motion | [scene_track.h](../src/parametric/scene/scene_track.h), [physics.cpp](../src/apps/ray/physics.cpp) | Sample authored channels and advance the Bullet world |
+| Landscape | [land.h](../src/parametric/land/land.h) | Make ground, plants and distant forest of any tile from a seed |
+| Planet | [planet.h](../src/parametric/land/planet.h), [weather.h](../src/parametric/land/weather.h) | The same for a ball as big as the Earth, and its clouds |
+| Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them on threads and bring them to the GPU |
 | Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
+| Figures | [stats.h](../src/apps/ray/stats.h), [frame_stats.cpp](../src/apps/ray/frame_stats.cpp) | Collect counts and times with `--stats`, and show them in the terminal |
 
 The editor embeds a `RayWindow` in a widget container. The direct viewer and
 screenshot path show the same `QVulkanWindow` on its own. Preview reads the

@@ -1,0 +1,482 @@
+// Light and air of a landscape, a scene of many copies. The light patches are
+// too small for it, so a map of the canopy tells how much sky a point sees.
+layout(std430, binding=30) buffer Canopy {
+    vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
+    vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
+    vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
+    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the eye does not adapt, and 1 when the map of clouds holds all there are
+    vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
+};
+const int canopyCells = 512;
+// Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
+// place along the light and its spread, then how much leaf the light crosses.
+layout(std430, binding=32) readonly buffer Shade {
+    vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from shadeMiddle it holds
+    vec4 shadeSun;   // the sun of the maps, and where places along its light count from
+    vec4 shadeMiddle; // x and z of the camera they were made for
+    vec4 cloudSun;    // the sun that the map of clouds was made for
+    uvec2 shade[];
+};
+#include "clouds.glsl"
+#include "air.glsl"
+
+// Leaf area above p.
+float leafAbove(vec3 p) {
+    vec2 at = (p.xz-canopyPlace.xy)/canopyPlace.z-.5;
+    ivec2 c = ivec2(floor(at));
+    vec2 f = at-vec2(c);
+    float above = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(canopyCells)))) continue;
+        vec4 leaf = canopy[q.y*canopyCells+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        if (leaf.x > 0.) above += w.x*w.y*leaf.x/(1.+exp(1.7*(p.y-leaf.y)/leaf.z));
+    }
+    return above;
+}
+// Share of the sky's light that the leaves let through.
+float skyShare(vec3 p) { return exp(-.5*leafAbove(p)); }
+// A good guess at the share of the sun, whose light comes in at a slant.
+float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,sun.y)); }
+
+// Blue from above, the ground's warm reflection from below, and the green
+// light that leaves pass on to each other. ambient scales all of it.
+vec3 landscapeLight(vec3 p, vec3 n) {
+    vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
+    getSunLight(sunward,sun);
+    if (standColor[4].w > 0.) {
+        // Around a planet, up turns and the day ends. The light of the sky
+        // follows the table of light that the air scatters.
+        float mu = airMu(p,sunward);
+        over = normalize(p+vec3(0.,airRadius,0.));
+        day = airDay(mu)/airDay(standColor[4].w);
+        sun *= airGain(p,sunward);
+        night = vec3(3.e-6,3.6e-6,5.e-6); // moon and stars
+        sunward -= (dot(sunward,over)-mu)*over;
+    }
+    // A little outside its own twig, a leaf sees what lies in front of it.
+    float open = skyShare(p+2.*n), up = .5+.5*dot(n,over), high = dot(sunward,over);
+    vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
+    // The sky is brighter toward the sun, which gives form to trunks in shade.
+    float toward = dot(n,normalize(sunward+(.3-high)*over));
+    sky *= 1.+.5*toward*vec3(1.,.9,.7);
+    vec3 ground = .30*max(0.,high)*sun*vec3(1.,.85,.5)*(1.-up);
+    return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
+}
+
+const int shadeSide = 4096;
+
+// Share of the sun between the plants, -1 outside the map.
+float treeShade(vec3 p, vec3 sun) {
+    if (shadePlace.w > 1. && distance(p.xz,shadeMiddle.xy) > shadePlace.w) return -1.;
+    // A sun that moves leaves the map behind, a little until it is made anew.
+    if (dot(sun,shadeSun.xyz) < .9994) return -1.;
+    sun = shadeSun.xyz;
+    vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
+    ivec2 c = ivec2(floor(at));
+    if (shadePlace.w == 0. || any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(shadeSide-1)))) return -1.;
+    vec2 f = at-vec2(c);
+    float place = dot(p,sun)-shadeSun.w, share = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        uvec2 cell = shade[q.y*shadeSide+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        float mean = float(cell.x & 0xffffffu)/1024.-8192., spread = .5*float(cell.x >> 24);
+        // Leaves grow in clumps, which let more light by than an even spread.
+        float amount = .75*float(cell.y)/4096./(1.+exp(clamp(1.7*(place-mean)/spread,-40.,40.)));
+        share += w.x*w.y*exp(-amount);
+    }
+    return share;
+}
+
+// The sun is a disk. Rays to all parts of it give shadows a soft edge that
+// widens with the distance to what casts them.
+vec3 towardSun(vec3 sun) {
+    float angle = 6.2831853*rand(), off = tan(pc.sunAngularRadius)*sqrt(rand());
+    vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.)));
+    return normalize(sun+off*(cos(angle)*u+sin(angle)*cross(sun,u)));
+}
+bool lampBlocked(vec3 p, uint i); // lamps.glsl
+bool sunBlocked(vec3 p, vec3 sun) {
+    vec3 dir = towardSun(sun), normal;
+    float t;
+    uint mesh;
+    int mat;
+    p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
+    return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh) || hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat);
+}
+
+// Where the answer for a key is stored, in one of four places. A new key takes
+// the one that nobody asked for in a while, or else the one with the fewest
+// rays. A word holds 20 bits of the key, the time of its last use in steps of
+// 128 frames, how many rays there were and how many met nothing.
+//
+// moved is the frame in which a lamp last moved plus 1, or 0. Answers from
+// before that count as 4 rays, so new ones soon outweigh them.
+uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
+bool moves(uint moved) { return moved != 0u && pc.fieldFrame+1u-moved < 16u; }
+uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
+    key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
+    tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
+    uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
+    rays = uvec2(0u);
+    for (uint slot=first; slot<first+4u; ++slot) {
+        uint word = sunSeen[slot], age = now-(word >> 8) & 15u;
+        if (word >> 12 == tag && (word & 0xf0u) != 0u) {
+            rays = uvec2(word >> 4 & 15u,word & 15u);
+            // Ground or trees came late, and rays from before went past them,
+            // or a lamp has moved. Such answers count for little, so new ones
+            // soon outweigh them.
+            uint late = pc.fieldFlags >> 24 & 15u;
+            bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
+            // Rounding needs new luck in every frame, which rand() has not, or
+            // the same share would come out forever.
+            if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
+            if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
+            return slot;
+        }
+        uint idle = (age > 4u ? 32u : 16u)-(word >> 4 & 15u);
+        if (idle > most) {
+            most = idle;
+            best = slot;
+        }
+    }
+    return best;
+}
+uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
+void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
+    // The old ones count for less. Rounding by chance lets a share reach 0 and 1.
+    if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);
+    sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
+}
+
+uint cellKey(vec3 p, vec3 n, uint surface, int level) {
+    ivec3 cell = ivec3(floor(p/exp2(float(level))));
+    uint face = uint(dot(vec3(greaterThan(n,vec3(0.))),vec3(1.,2.,4.)));
+    return pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(surface ^ pcgHash(uint(level+64)*8u+face)))));
+}
+// A piece of space that depends on the distance alone. After a turn a tree may
+// be drawn by other splats, and these start with what their place knew.
+uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))))); }
+
+// The share of the sun for a splat: from its rays so far, or a guess. It is
+// -1 for what is far away and outside the map.
+float askSun(uint splat, vec3 p, vec3 sun) {
+    // From afar the map of shadows is as good, and it costs no ray.
+    float mapped = treeShade(p,sun);
+    if (length(p-pc.camPos) > 250.) return mapped;
+    uint tag;
+    uvec2 rays;
+    uint slot = sunSlot(splat,sun,tag,rays), broadTag;
+    uvec2 broad;
+    uint broadSlot = sunSlot(placeKey(p),sun,broadTag,broad);
+    // One ray at once, more over the next frames, and then one now and again,
+    // since the piece that is lit depends on the side in view.
+    uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
+    if (rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
+        uint n = atomicAdd(sunAsked,1u);
+        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,broadSlot,broadTag);
+    }
+    float guess = mapped >= 0. ? mapped : sunShare(p,sun), lean = max(0.,2.-.5*float(rays.x));
+    guess = mix(guess,float(broad.y)/float(max(1u,broad.x)),float(broad.x)/(float(broad.x)+2.));
+    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+}
+
+
+// The share of the sun for a surface that a camera ray met. A cell in the
+// world, about as wide as a pixel, collects rays from frame to frame, so an
+// edge stays where it is while the camera moves. Until it has enough of its
+// own, it leans on a cell four times as wide, which fills much sooner.
+float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
+    // From afar the map of shadows does without a ray. Closer by it stands in
+    // until there are enough of them.
+    float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
+    // The map knows no hills. Another tells where they surely shade or not,
+    // and rays that meet ground alone find the edges. No tree casts a shadow
+    // further away than the map reaches.
+    bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
+    if (!land && far == 1.) return mapped;
+    bool bare = far == 1. || (land && mapped < 0. && away > 1000.);
+    if (bare) {
+        bool sure;
+        float hills = hillShade(p,sure);
+        mapped = mapped < 0. ? 1. : mapped;
+        if (sure) return mapped*hills;
+    }
+    // Told apart by where the instance stands. Its number may go to another.
+    if ((surface & 0x80000000u) != 0u) {
+        MeshInstance inst = meshInstances[surface & 0x7fffffffu];
+        surface = pcgHash(floatBitsToUint(inst.l2w0.w) ^ pcgHash(floatBitsToUint(inst.l2w2.w)));
+    }
+    if (bare) surface = pcgHash(~surface);
+    float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
+    int level = int(ceil(log2(wide)));
+    uint tag, broadTag;
+    uvec2 rays, broad;
+    uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
+    uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
+    uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
+    // Where the wide cell knows enough, the rest can come a little later.
+    if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
+        rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
+        uint all = meshMask;
+        if (bare) meshMask = 8u;
+        bool blocked = sunBlocked(p,sun);
+        meshMask = all;
+        storeSun(slot,tag,rays,blocked);
+        storeSun(broadSlot,broadTag,broad,blocked);
+        rays += uvec2(1u,blocked ? 0u : 1u);
+        broad += uvec2(1u,blocked ? 0u : 1u);
+    }
+    // The wide cell counts as four rays at first and not at all in the end.
+    float lean = max(0.,4.-.4*float(rays.x));
+    float guess = float(broad.y)/float(max(1u,broad.x));
+    if (mapped >= 0. || bare) guess = mix(guess,(bare ? 1. : mapped)*hillShade(p),4./(4.+float(broad.x)));
+    float seen = (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
+}
+
+// Pass 31 sends the rays, pass 32 sizes it.
+//
+// It also goes through a part of the table in every frame, all of it in 128,
+// and drops what nobody used for 14 steps of time. The 4 bits would start
+// over, and an old answer would pass for a new one.
+void sizeSun(uint i) {
+    if (i != 0u) {
+        uint slot = (pc.fieldFrame & 127u)*(sunSlots/128u)+i-1u, word = i <= sunSlots/128u ? sunSeen[slot] : 0u;
+        if (word != 0u && (sunTime()-(word >> 8) & 15u) >= 14u) sunSeen[slot] = 0u;
+        return;
+    }
+    sunGroups = (min(sunAsked,sunBudget)+255u)/256u;
+    sunY = sunZ = 1u;
+}
+void sendSun(uint i) {
+    if (i >= min(sunAsked,sunBudget)) return;
+    SunRequest a = sunRequest[i];
+    vec3 sun, color, p = vec3(a.at[0],a.at[1],a.at[2]);
+    getSunLight(sun,color);
+    rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
+    bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : lampBlocked(p,a.lamp-1u);
+    uint word = sunSeen[a.slot];
+    storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
+    if (a.broadSlot == noSlot) return;
+    word = sunSeen[a.broadSlot];
+    storeSun(a.broadSlot,a.broadTag,word >> 12 == a.broadTag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
+}
+
+float groundNoise(vec2 p) {
+    ivec2 c = ivec2(floor(p));
+    vec2 f = p-vec2(c);
+    f = f*f*(3.-2.*f);
+    vec4 v;
+    for (int k=0; k<4; ++k) v[k] = float(pcgHash(uint(c.x+(k & 1)) ^ pcgHash(uint(c.y+(k >> 1)))) >> 8)/16777216.;
+    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
+}
+// Smooth noise in space, fixed to the world, so it neither smears on a steep
+// slope nor changes when the scene moves. at is below 4096 m or a little
+// outside, and size is a power of 2, so that both sides of that border agree.
+// Gives the slope, per cell, and the value.
+vec4 worldNoise(vec3 at, float size, uint own) {
+    vec3 p = at/size, base = floor(p), f = p-base;
+    uvec3 c = uvec3(ivec3(base)) & uint(4096./size)-1u;
+    uvec3 d = c+1u & uint(4096./size)-1u;
+    vec3 u = f*f*(3.-2.*f), du = 6.*f*(1.-f);
+    float v[8];
+    uvec2 z = uvec2(pcgHash(c.z+own),pcgHash(d.z+own));
+    for (int k=0; k<4; ++k) {
+        uint column = pcgHash(((k & 1) == 0 ? c.y : d.y) ^ z[k >> 1]);
+        v[2*k] = float(pcgHash(c.x ^ column) >> 8)/16777216.;
+        v[2*k+1] = float(pcgHash(d.x ^ column) >> 8)/16777216.;
+    }
+    vec4 along = vec4(v[1]-v[0],v[3]-v[2],v[5]-v[4],v[7]-v[6]), low = vec4(v[0],v[2],v[4],v[6])+u.x*along;
+    vec2 up = low.yw-low.xz, flat_ = low.xz+u.y*up;
+    vec2 side = mix(along.xz,along.yw,u.y);
+    return vec4(du*vec3(mix(side.x,side.y,u.z),mix(up.x,up.y,u.z),flat_.y-flat_.x),mix(flat_.x,flat_.y,u.z));
+}
+
+// Rock breaks into blocks with flat faces: the nearest of a few points spread
+// in space owns a place. Gives the way its face leans, and how far the next
+// block is, in cells.
+vec4 worldBlock(vec3 at, float size, uint own) {
+    vec3 p = at/size, base = floor(p-.5);
+    ivec3 c = ivec3(base);
+    float least = 9., next = 9.;
+    uint best = 0u;
+    for (int k=0; k<8; ++k) {
+        ivec3 o = ivec3(k & 1,k >> 1 & 1,k >> 2);
+        uvec3 q = uvec3(c+o) & uint(4096./size)-1u;
+        uint h = pcgHash(q.x ^ pcgHash(q.y ^ pcgHash(q.z+own)));
+        vec3 d = base+vec3(o)+.1+.8*vec3(h & 1023u,h >> 10 & 1023u,h >> 20 & 1023u)/1023.-p;
+        float far = dot(d,d);
+        if (far < least) next = least, least = far, best = h;
+        else next = min(next,far);
+    }
+    best = pcgHash(best);
+    return vec4(vec3(best & 1023u,best >> 10 & 1023u,best >> 20 & 1023u)/511.5-1.,sqrt(next)-sqrt(least));
+}
+
+// Bare rock lies in layers. Hard ones stand out and keep their edge, soft ones
+// crumble, cracks run through all of them, and each octave is drawn as far as
+// a pixel can show it. rise collects the slope of the relief, in planet axes.
+float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout vec3 rise) {
+    float tone = 0.;
+    vec4 broad = worldNoise(at,64.,91u), mid = worldNoise(at,16.,92u);
+    float bend = 26.*(broad.w-.5)+5.*(mid.w-.5);
+    for (int k=0; k<3; ++k) {
+        float thick = k == 0 ? 17. : k == 1 ? 4.3 : .9, shown = steep*(1.-smoothstep(.12,.5,pixel/thick));
+        if (shown <= 0.) continue;
+        float level = (height+bend)/thick, layer = floor(level), part = level-layer;
+        uint own = pcgHash(uint(int(layer)) ^ uint(k)*0x9e3779b9u);
+        float hard = float(own & 255u)/255., next = float(pcgHash(uint(int(layer)+1) ^ uint(k)*0x9e3779b9u) & 255u)/255.;
+        float edge = smoothstep(.72,1.,part);
+        tone += shown*(k == 0 ? .30 : k == 1 ? .34 : .22)*(mix(hard,next,edge)-.5);
+        // Under a hard layer the soft one has worn back and lies in shade.
+        float over = 4.*edge*(1.-edge)*(next-hard);
+        tone -= shown*.35*max(0.,over);
+        rise -= shown*(k == 0 ? .9 : .75)*over*up;
+    }
+    rise += .5*(1.-smoothstep(1.5,6.,pixel))*(broad.xyz+mid.xyz);
+    float size = 4.;
+    for (int k=0; k<4; ++k, size *= .25) {
+        float shown = 1.-smoothstep(.10,.4,pixel/size);
+        if (shown <= 0.) break;
+        // Blocks are worn round toward their joints, and not every joint is open.
+        vec4 v = worldBlock(at+size*(.35*mid.xyz+broad.xyz),size,95u+uint(k)), rough = worldNoise(at,.5*size,99u+uint(k));
+        float open = 1.-smoothstep(0.,.05+.6*pixel/size,v.w);
+        rise += shown*(.20*smoothstep(0.,.25,v.w)*v.xyz+(k == 0 ? .30 : .24)*rough.xyz);
+        tone += shown*(.10*v.y+.45*(rough.w-.5)-.34*open*smoothstep(-.3,.6,v.x)*(k < 2 ? 1. : .6));
+    }
+    return tone;
+}
+
+// The color of a piece of land. Corners carry the mean color around them and
+// the size of a cell. Noise decides who wins in between, so that borders look
+// grown, and adds patches from the size of a tuft to that of a field, as far
+// as a pixel can show them.
+vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n) {
+    MeshTriangle tri = meshTris[face];
+    MeshInstance inst = meshInstances[instance];
+    vec2 far = cornerWeights(instance,face,p);
+    vec3 w = vec3(1.-far.x-far.y,far), color = vec3(0.);
+    vec4 corner[3] = vec4[](meshVerts[tri.v0].nyzUV,meshVerts[tri.v1].nyzUV,meshVerts[tri.v2].nyzUV);
+    float cell = corner[0].w, all = 0., pixel = away*cam.prevCamPos.w/float(pc.height)/max(.15,abs(dot(n,normalize(p-pc.camPos))));
+    // Tiles lie at whole meters of their world and along its axes.
+    mat3 turn = mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz); // takes a direction of the scene to the world
+    vec3 local = vec3(dot(inst.w2l0,vec4(p,1.)),dot(inst.w2l1,vec4(p,1.)),dot(inst.w2l2,vec4(p,1.)));
+    vec3 at = local+mod(round(vec3(standColor[5].w,standColor[6].w,standColor[7].w)+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)),4096.);
+    float grain = worldNoise(at,ldexp(1.,min(10,int(round(log2(.3*cell))))),0u).w-.5;
+    for (int k=0; k<3; ++k) {
+        vec3 c = unpackUnorm4x8(floatBitsToUint(corner[k].z)).rgb;
+        c *= c;
+        // Bright ground gains where the noise is high, dark where it is low.
+        float share = w[k]*max(.02,1.+3.*grain*(dot(c,vec3(1.))-.35));
+        share *= share;
+        color += share*c;
+        all += share;
+    }
+    color /= max(1.e-6,all);
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
+    float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
+    // Rock has little color of its own, and snow is much brighter.
+    float rock = first ? (1.-smoothstep(.22,.34,(gray-min(color.r,min(color.g,color.b)))/gray))*(1.-smoothstep(.3,.45,gray)) : 0.;
+    float size = .0625, sum = 0., tint = 0.;
+    for (int k=0; k<5; ++k) {
+        float shown = 1.-smoothstep(.15,.6,pixel/size);
+        if (shown > 0.) {
+            float v = shown*(worldNoise(at,size,uint(k)+1u).w-.5);
+            sum += v*(k == 0 ? .8 : k == 1 ? .7 : .5)*(1.-.6*rock);
+            tint += k > 2 || k == 0 ? v*(1.-.55*rock) : 0.;
+        }
+        size *= k == 2 ? 8. : 4.;
+    }
+    vec3 rise = vec3(0.);
+    // Small bumps catch the light of a low sun.
+    if (pixel < .25 && rock < 1.) rise = .10*(1.-smoothstep(.05,.25,pixel))*(1.-rock)*worldNoise(at,1.,7u).xyz;
+    if (rock > 0. && pixel < 8.) {
+        vec3 own = vec3(0.);
+        float height = standColor[4].w > 0. ? airHeight(p) : p.y;
+        sum += rock*rockTone(at,turn*up,height,1.-smoothstep(.75,.93,level),pixel,own);
+        rise += rock*own;
+    }
+    if (rise != vec3(0.)) {
+        rise = rise*turn; // back to the scene
+        n = normalize(n-(rise-dot(rise,n)*n));
+    }
+    // Moss and fallen leaves on the soil of a forest.
+    float soil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
+    if (soil > 0.) {
+        float moss = smoothstep(.52,.75,worldNoise(at,2.,8u).w+.35*(worldNoise(at,.25,9u).w-.5));
+        color = mix(color,vec3(.075,.105,.03),.75*soil*moss);
+        float near = soil*(1.-smoothstep(.02,.06,pixel));
+        for (int k=0; k<2 && near > 0.; ++k) {
+            vec2 q = p.xz/(k == 0 ? .16 : .11)+17.*float(k);
+            uint h = pcgHash(uint(int(floor(q.x))) ^ pcgHash(uint(int(floor(q.y)))+uint(k)));
+            if ((h & 7u) > 3u) continue;
+            float turn = float(h >> 3 & 255u)*.02454369, size_ = .22+.13*float(h >> 11 & 7u)/7.;
+            vec2 d = fract(q)-.5-.25*(vec2(h >> 14 & 15u,h >> 18 & 15u)/15.-.5);
+            d = vec2(cos(turn)*d.x+sin(turn)*d.y,cos(turn)*d.y-sin(turn)*d.x);
+            float inside = 1.-smoothstep(.8,1.,(abs(d.x)+1.7*abs(d.y)+.6*d.x*d.x)/size_);
+            vec3 leaf = mix(mix(vec3(.30,.17,.05),vec3(.42,.27,.05),float(h >> 22 & 15u)/15.),vec3(.13,.08,.04),float(h >> 26 & 15u)/15.);
+            color = mix(color,leaf*(abs(d.y) < .02 ? 1.3 : 1.),near*inside);
+        }
+    }
+    float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even
+    return color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
+}
+
+// Up close a leaf is more than one flat color. Each has its own shade, broad
+// ones a fold and veins, and sprays of a conifer show their needles. Leaves
+// are quads from plants.py: foot, one side, tip and the other side, cut from
+// foot to tip.
+vec3 leafColor(vec3 p, vec3 color, uint instance, uint face, float away, inout vec3 n) {
+    MeshInstance inst = meshInstances[instance];
+    MeshTriangle tri = meshTris[face];
+    bool other = ((face-meshBounds[inst.meshId].firstTriangle) & 1u) != 0u;
+    uint own = pcgHash((face >> 1u) ^ pcgHash(floatBitsToUint(inst.l2w0.w)));
+    float a = float(own & 1023u)/1023., b = float(own >> 10 & 1023u)/1023.;
+    color *= exp(.75*(a-.5))*mix(vec3(1.),vec3(1.35,1.08,.65),b*b*b);
+    vec3 foot = meshVerts[tri.v0].posNx.xyz, tip = meshVerts[other ? tri.v1 : tri.v2].posNx.xyz, edge = meshVerts[other ? tri.v2 : tri.v1].posNx.xyz;
+    float size = length(tip-foot), pixel = away*cam.prevCamPos.w/float(pc.height);
+    float shown = 1.-smoothstep(.03,.12,pixel/size);
+    if (shown <= 0.) return color;
+    vec2 w = cornerWeights(instance,face,p);
+    float along = other ? w.x+.45*w.y : .45*w.x+w.y, across = other ? w.y : w.x; // 0 at the fold, 1 at the edge
+    vec3 out_ = edge-mix(foot,tip,.45);
+    float wide = length(out_);
+    if (size > 3.6*wide) {
+        // Needles lean toward the tip on both sides of a twig.
+        float row = abs(fract(18.*along-3.*across)-.5)*2., gap = smoothstep(.35,.8,row)*smoothstep(.02,.15,across);
+        color *= 1.-.75*shown*gap;
+        color = mix(color,vec3(.12,.08,.05),shown*(1.-smoothstep(.03,.07,across)));
+    } else {
+        float vein = abs(fract(7.*along-2.2*across)-.5)*2.;
+        color *= 1.+shown*(.45*(1.-smoothstep(.02,.07,across))+.22*smoothstep(.86,.97,vein)-.18*across*across);
+        // The two halves fold up along the middle.
+        vec3 side = normalize(vec3(dot(inst.l2w0.xyz,out_),dot(inst.l2w1.xyz,out_),dot(inst.l2w2.xyz,out_)));
+        n = normalize(n-.45*shown*side*sign(dot(n,vec3(0.,1.,0.))+1.e-4));
+    }
+    return color;
+}
+
+// Bark up close: furrows along the trunk, or dark marks across a pale one.
+vec3 barkColor(vec3 p, vec3 color, uint instance, float away, inout vec3 n) {
+    float pixel = away*cam.prevCamPos.w/float(pc.height), shown = 1.-smoothstep(.02,.10,pixel);
+    if (shown <= 0.) return color;
+    MeshInstance inst = meshInstances[instance];
+    vec4 at = vec4(p,1.);
+    vec3 q = vec3(dot(inst.w2l0,at),dot(inst.w2l1,at),dot(inst.w2l2,at));
+    float around = atan(q.z,q.x)*1.9098593; // 12 to a turn
+    if (color.g > .45) {
+        float mark = groundNoise(vec2(2.*around,14.*q.y)), scar = groundNoise(vec2(1.3*around+9.,3.5*q.y));
+        return color*mix(1.,mix(1.,.18,max(smoothstep(.80,.90,mark),smoothstep(.88,.95,scar))),shown);
+    }
+    float bend = groundNoise(vec2(around,2.*q.y)), ridge = abs(groundNoise(vec2(3.*around+1.5*bend,3.2*q.y))-.5)*2.;
+    float fine = groundNoise(vec2(9.*around,14.*q.y));
+    float deep = 1.-smoothstep(.0,.35,ridge);
+    // The walls of a furrow face sideways.
+    vec3 across = normalize(cross(n,vec3(0.,1.,0.))+1.e-4);
+    n = normalize(n+.5*shown*(groundNoise(vec2(3.*around+1.5*bend+.25,3.2*q.y))-groundNoise(vec2(3.*around+1.5*bend-.25,3.2*q.y)))*across);
+    return color*mix(1.,(1.-.62*deep)*(.78+.5*fine),shown);
+}

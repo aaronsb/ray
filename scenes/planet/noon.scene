@@ -1,0 +1,5 @@
+; Snow and clouds where the sun stands high, 6300 km from the start.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at -1436688.7 -3268855.7 -5379993.2) (target -1435216.5 -3265862.6 -5377609.0))

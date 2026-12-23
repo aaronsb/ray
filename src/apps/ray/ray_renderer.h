@@ -1,5 +1,6 @@
 #pragma once
 
+#include "focus.h"
 #include "physics.h"
 #include "pointer_hold.h"
 #include "walker.h"
@@ -40,6 +41,8 @@ using parametric::Light;
 using parametric::LightList;
 using parametric::FloorSettings;
 using parametric::BackgroundSettings;
+
+namespace stats { struct Figures; class Frames; } // see stats.h
 
 // Push constants matching ray.comp
 // Push constants - 128 bytes (aligned to 16)
@@ -188,6 +191,17 @@ public:
     bool showSplats(bool on);
     bool showingSplats() const { return m_showSplats; }
     bool setSplatSize(float size);
+    // Triangles up close, Gaussian levels further away
+    bool showLevels(bool on);
+    // The eye of a landscape adapts to the light, and a correction in stops comes
+    // on top. One that does not adapt stays at ordinary daylight.
+    bool setExposure(float stops, bool adapts);
+    void setInitialExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
+    float exposure() const { return m_exposure; }
+    bool eyeAdapts() const { return m_eyeAdapts; }
+    void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
+        m_levelNear = near, m_levelPixels = pixels, m_levelMargin = margin, m_levelSharp = sharp, m_focusEdge = edge;
+        markCameraMotion(); }
     // Light memory, see light_memory.cpp
     bool canRememberLight() const;
     bool rememberLight(bool on);
@@ -235,6 +249,7 @@ public:
     // In-engine object editing (mesh instances)
     bool moveMesh(int index, float x, float y, float z);
     void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
+    void turn(float degrees); // to the left, on the spot
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;
@@ -275,12 +290,17 @@ public:
         return true;
     }
 
+    // Figures for a terminal, see frame_stats.cpp
+    void countFrames();
+    void readStats(stats::Figures& to); // since the last time
+
     // First-person camera, see walk.cpp
     bool walking() const { return m_walking; }
     bool setWalking(bool on);
     void setWalkInput(const Walker::Input& input);
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
+    bool toggleFlight();
 
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }
@@ -305,6 +325,7 @@ private:
     RayCamera m_walkCamera;           // the last camera that the walker set
     float m_walkHeight = 1.6f;
     size_t m_walkerInstances = 0;
+    bool m_flying = false; // while walking on a land
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
     void moveWalkerScenery();
@@ -336,6 +357,8 @@ private:
 
     // Vulkan resources
     VkPipeline m_computePipeline = VK_NULL_HANDLE;
+    std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
+    void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
@@ -402,6 +425,8 @@ private:
     // A bake keeps the traced depth of every surface.
     bool liveSplats() const { return m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
     uint32_t liveSplatCount() const;
+    float m_exposure = 0;
+    bool m_eyeAdapts = true, m_exposureChanged = false;
     float m_shownGpuMs = 0; // smoothed for the title
     void adoptSplats();
     void bindLiveSplats();
@@ -419,6 +444,14 @@ private:
                       const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
+    struct SmoothPass;
+    std::shared_ptr<SmoothPass> m_smooth;
+    RayCamera m_restView;
+    int m_restFrames = 1; // since the view changed
+    uint32_t m_shift = 0;
+    bool m_landMoved = false; // tiles changed since the last frame
+    void smoothEdges(VkCommandBuffer cmd);
+    RayCamera shiftView();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
     void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
@@ -467,6 +500,8 @@ private:
         bool castsCaustics;
         bool updateProbe = false;
         bool moves = false; // has moved since loading, so its light cannot be kept
+        bool ground = false; // land whose corners carry colors
+        bool plant = false; // one of many copies, with bark and leaves up close
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -491,6 +526,17 @@ private:
     static constexpr int TIMESTAMP_RING = 3;
     VkQueryPool m_timestampPools[TIMESTAMP_RING] = {};
     bool m_timestampWritten[TIMESTAMP_RING] = {};
+    // With RAY_LOG_FRAMES or --stats, the GPU time of each part of a frame.
+    static constexpr uint32_t mostMarks = 24;
+    VkQueryPool m_markPools[TIMESTAMP_RING] = {};
+    std::vector<const char*> m_marks[TIMESTAMP_RING];
+    void mark(VkCommandBuffer cmd, const char* ended);
+    std::shared_ptr<stats::Frames> m_stats; // empty unless somebody wants figures
+    // The rays that a frame asked for, in m_feedback behind the counts of all frames.
+    VkDeviceSize raysAsked(int frame) const { return (4 * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT + 2 * frame) * sizeof(uint32_t); }
+    void noteFrame(double ms);
+    void readMemory(stats::Figures& to) const;
+    void levelStats(stats::Figures& to) const;
     float m_gpuFrameMs = 0.0f;     // Most recent GPU time for photon pass + eye pass
     double m_gpuMsSum = 0.0;
     uint32_t m_gpuMsCount = 0;
@@ -569,7 +615,41 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
     };
     std::vector<AccelerationStructure> m_bottomLevels;
+    std::vector<uint32_t> m_meshLevels; // the one of each mesh
     AccelerationStructure m_topLevel;
+    // Every instance at its place in the world, see world_tree.cpp
+    struct WorldTree;
+    std::shared_ptr<WorldTree> m_worldTree;
+    bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
+    bool m_treeDirty = false;
+    QString m_frameNotes; // for RAY_LOG_FRAMES
+    struct LiveLand; // see live_land.h
+    std::shared_ptr<LiveLand> m_land;
+    bool m_landChanged = false, m_landStarted = false;
+    bool m_frameMoved = false; // the scene has moved along with the camera, not the camera in it
+    void uploadLights(VkCommandBuffer cmd);
+    static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
+    std::array<float, 2> m_wind{};
+    double m_windTime = 0, m_windFrom = 0; // clouds stand where they were at m_windFrom
+    bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
+    QVector3D cloudDrift() const { return {float(m_wind[0] * (m_windTime - m_windFrom)), 0, float(m_wind[1] * (m_windTime - m_windFrom))}; }
+    void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);
+    struct LevelPass;
+    std::shared_ptr<LevelPass> m_levelPass;
+    std::string m_gaussianFile;
+    float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
+    float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
+    Focus focus() const;
+    uint32_t m_lateFrame = 0;
+    void pickLevels();
+    bool levelsSettling() const;
+    void settleLevels(); // go on drawing until a change has blended in
+    bool lampsSettling() const; // or their light is still on its way
+    QString levelStatus() const;
+    void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
+    void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
+    void createWorldTree();
+    void recordWorldTree(VkCommandBuffer cmd);
 
     // Ray tracing extension function pointers
     PFN_vkCreateAccelerationStructureKHR m_vkCreateAccelerationStructureKHR = nullptr;
@@ -582,6 +662,9 @@ private:
     // Frame tracking
     qint64 m_budgetMs = 0;
     bool m_capturePending = false;
+    bool m_ahead = false; // this frame did not wait for the screen
+    bool m_hurry = false; // frames come late, so start them early
+    uint32_t m_late = 0;  // a bit for each of the last frames
     uint32_t m_captureFrames = 0;
     uint32_t m_frameIndex = 0;
     bool m_needsImageTransition = true;
@@ -654,8 +737,10 @@ public:
         m_scene = std::move(scene);
     }
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
+    void countFrames() { m_countFrames = true; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
+    void setExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
     void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
@@ -668,6 +753,7 @@ signals:
     void lightMemoryChanged(bool on);
     void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
+    void exposureChanged(float stops, bool adapts);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
@@ -702,12 +788,16 @@ private:
     PointerHold::Point pointerCenter() const;
     PointerHold m_pointer;
     QSet<int> m_walkKeys;
+    quint64 m_lastSpace = 0;
     bool m_holding = false, m_keyboard = false;
     bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;
+    bool m_countFrames = false;
     bool m_orbitOnStart = false;
+    float m_exposure = 0;
+    bool m_eyeAdapts = true;
     float m_initialDispersion = -1;
     uint32_t m_causticGrid = 0;  // 0 = default
 

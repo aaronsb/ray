@@ -73,7 +73,7 @@ void requestGloss(uint id, Gloss target, uint tier) {
 }
 
 vec4 reflectedLight(vec3 p, vec3 n, vec3 incoming, float roughness, uint surface) {
-    if ((pc.updateGI != 0u && pc.updateGI != 6u && pc.updateGI != 9u) || roughness < .015 || debugField() || showBounce()) return vec4(0.);
+    if ((thisPass != 0u && thisPass != 6u && thisPass != 9u) || roughness < .015 || debugField() || showBounce()) return vec4(0.);
     // The median GGX half-vector slope is roughness squared. Reflection
     // doubles its small-angle spread. A patch several pixels wide would
     // erase detail from a reflection whose core is smaller than one pixel.
@@ -117,7 +117,7 @@ vec4 reflectedLight(vec3 p, vec3 n, vec3 incoming, float roughness, uint surface
                 sum += vec4(g.mean,1.)*w;
             }
             if (!center) break;
-            if (pc.updateGI == 9u) {
+            if (thisPass == 9u) {
                 id = pcgHash(id) & 131071u;
                 continue; // jittered coverage must never retarget the field
             }

@@ -1,0 +1,62 @@
+#version 460
+// The last pass over a landscape. While the camera rests, frames that are a
+// fraction of a pixel apart add up. The first frames, and all of a moving
+// view, get their edges smoothed instead (after Lottes, "FXAA", 2009).
+layout(local_size_x=16, local_size_y=16) in;
+layout(rgba8,binding=0) uniform image2D picture;
+layout(binding=1) uniform sampler2D last;
+layout(rgba16f,binding=2) writeonly uniform image2D next;
+layout(push_constant) uniform Push { ivec2 size; float share; uint pass; };
+
+float bright(vec3 c) { return dot(c,vec3(.299,.587,.114)); }
+vec3 at(vec2 p) { return textureLod(last,p/vec2(size),0.).rgb; }
+float brightAt(vec2 p) { return bright(at(p)); }
+
+vec3 smoothEdge(ivec2 q) {
+    vec2 p = vec2(q)+.5;
+    vec3 middle = at(p);
+    float m = bright(middle), n = brightAt(p+vec2(0.,-1.)), s = brightAt(p+vec2(0.,1.)), e = brightAt(p+vec2(1.,0.)), w = brightAt(p+vec2(-1.,0.));
+    float high = max(m,max(max(n,s),max(e,w))), low = min(m,min(min(n,s),min(e,w))), range = high-low;
+    if (range < max(.04,.12*high)) return middle;
+    float nw = brightAt(p+vec2(-1.,-1.)), ne = brightAt(p+vec2(1.,-1.)), sw = brightAt(p+vec2(-1.,1.)), se = brightAt(p+vec2(1.,1.));
+    float lone = clamp(abs((2.*(n+s+e+w)+nw+ne+sw+se)/12.-m)/range,0.,1.);
+    lone = smoothstep(0.,1.,lone);
+    lone *= .6*lone;
+    bool flat_ = abs(nw+sw-2.*w)+2.*abs(n+s-2.*m)+abs(ne+se-2.*e) >= abs(nw+ne-2.*n)+2.*abs(w+e-2.*m)+abs(sw+se-2.*s);
+    vec2 across = flat_ ? vec2(0.,1.) : vec2(1.,0.), along = across.yx;
+    float a = flat_ ? n : w, b = flat_ ? s : e, slope = max(abs(a-m),abs(b-m));
+    if (abs(a-m) >= abs(b-m)) { across = -across; b = a; }
+    // Follow the edge both ways to its ends.
+    float edge = .5*(m+b), limit = .25*slope;
+    vec2 on = p+.5*across, ends = vec2(0.);
+    float off[2] = float[](0.,0.);
+    const float steps[10] = float[](1.,1.,1.,1.5,2.,2.,2.,4.,6.,8.);
+    for (int side=0; side<2; ++side) {
+        float way = side == 0 ? -1. : 1., far = 0.;
+        for (int k=0; k<10; ++k) {
+            far += steps[k];
+            off[side] = brightAt(on+way*far*along)-edge;
+            if (abs(off[side]) >= limit) break;
+        }
+        ends[side] = far;
+    }
+    bool nearer = ends.x < ends.y;
+    float push = 0.;
+    // Only if the edge ends on the other side of this pixel's brightness.
+    if ((off[nearer ? 0 : 1] < 0.) != (m-edge < 0.)) push = .5-min(ends.x,ends.y)/(ends.x+ends.y);
+    return at(p+max(push,lone)*across);
+}
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(q,size))) return;
+    if (pass == 0u) {
+        vec3 now = imageLoad(picture,q).rgb;
+        imageStore(next,q,vec4(share < 1. ? mix(texelFetch(last,q,0).rgb,now,share) : now,1.));
+        return;
+    }
+    // Here `last` is what the first pass wrote. Enough frames need no help.
+    float help = smoothstep(.08,.3,share);
+    vec3 color = help > 0. ? mix(texelFetch(last,q,0).rgb,smoothEdge(q),help) : texelFetch(last,q,0).rgb;
+    imageStore(picture,q,vec4(color,1.));
+}

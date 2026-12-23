@@ -119,7 +119,8 @@ material library.
 (instance chapel (at 0 0 0) file-materials)
 ```
 
-Ray reads `Kd`, `Ke` and `map_Kd`. The image path is relative to the
+Ray reads `Kd`, `Ke` and `map_Kd`. Its own line `translucent 0.6` lets a
+thin leaf pass on that share of the sunlight it would reflect. The image path is relative to the
 library and may contain spaces or backslashes. Ray ignores options such as
 `-s`. It samples the image at the `vt` coordinates with bilinear filtering
 and repeat wrapping, converts it to linear color and multiplies it by `Kd`.
@@ -292,19 +293,48 @@ above the floor, in scene units. The default is 1.6, which suits a scene in
 meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
 and body width grow with it.
 
+```lisp
+(land (seed 1))
+```
+
+`land` grows ground, plants and distant forest around the camera, wherever it
+goes. It works with caustics off and without physics, and next to meshes that
+stand still. The scene has to bring the models: an `obj-mesh` for each plant and one
+named `covers`, with a triangle in the color of each kind of ground.
+`python3 tools/landscape/generate.py folder --live` writes such a scene as
+`folder/land.scene`. Read [ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md)
+for how it works.
+
+```lisp
+(planet (seed 1))
+```
+
+`planet` does the same on a ball as big as the Earth, with weather of its own.
+The scene starts in a valley at 43.7 degrees north, where y is the height
+over the ball in meters and north is -z. The camera can go anywhere, also far
+out into space. The scene then moves along, unless it has solids or meshes of
+its own. The option `--planet` writes such a scene as `folder/planet.scene`.
+Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
   sets directional light. Azimuth starts at +Z and increases toward +X.
   Angles and the apparent disk radius are in degrees. A direction vector
   can replace the angles.
+  `(haze 0.000025)` is the part of the light that haze takes away per meter
+  at the ground. It works in landscapes, which are scenes of 32 or more
+  meshes without physics or caustics. They have the air of the Earth, where
+  one unit is a meter and y is 0 at the sea.
+- `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
+  shadows along, in units per second and in degrees as for the sun. Clouds
+  then also roll and change, and the view never comes to rest.
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.
   An emissive analytic shape can also light diffuse surfaces.
-- The loader accepts `spot` and `gobo` descriptions. The current eye shader
-  evaluates point and projector lights but has no spotlight evaluation.
-  Use the [physics projector](physics.md#projector-and-prism) for a patterned beam.
+- `(lamp (at x y z) (lumens 4500) (rgb r g b) (r 0.15) (beam 130) (aim x y z))` puts a lamp on a land or a planet. The sun of the scene needs `haze`, and without it the loader refuses the lamp. It gives off the light that `lumens` says and fades with the square of the distance. `beam` is the width in degrees at half the brightness, from 1 to 180, and focuses the same light, so a narrow beam reaches further. Without `beam` or with 0 the lamp shines all around, and without `aim`, a point, a beam shines down. Numbers have no exponent, so a million is `1000000`. Up to 4,096 lamps are used, together with point lights, spotlights and glowing shapes, which light like a sphere with as much surface. Lamps close together merge with distance, and ground below a lamp gives back a part of its light.
+- `(spot (at 0 5 0) (aim 0 0 0) (rgb 1 1 1) (intensity 10) (angle 30 24))` creates a spotlight in landscapes with `haze`. The two angles in degrees, from the middle to the edge and to where it starts to fade, become one soft beam. Other scenes load a `spot` and do not show it, and no scene shows its `gobo`. Use the [physics projector](physics.md#projector-and-prism) for a patterned beam.
 - `(floor (y 0) tiles)` names an infinite receiver. Append `(collision on)`
   inside the form for physics contact.
 

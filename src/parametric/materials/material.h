@@ -50,7 +50,8 @@ struct alignas(16) Material {
     float offsetX=0, offsetY=0, offsetZ=0;
     float dispersion = .012f; // Half the red-to-blue IOR range, used by glass
     uint32_t baseMap = 0;     // Image that multiplies the albedo, counted from 1. 0 for none
-    float padding[2]{};
+    float through = 0;        // light a thin leaf lets through, against what it reflects
+    float padding = 0;
 };
 static_assert(sizeof(Material)==80);
 

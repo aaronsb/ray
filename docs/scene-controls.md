@@ -28,6 +28,7 @@ Run these commands from the repository root.
 | `--orbit` | Start a horizontal orbit at 20°/s around the current target. |
 | `--caustic-grid n` | Override the scene grid. Use 1–512. The default is 384. |
 | `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
+| `--stats`, `--stats live`, `--stats log` | Show [running performance figures](#watch-the-performance) in the terminal, with or without `--view`. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -36,6 +37,23 @@ On a Wayland desktop Qt can use either native Wayland or XWayland.
 For a single native launch try `./build/ray -platform wayland --view`.
 Qt selects the platform at launch. A test process can set
 `QT_QPA_PLATFORM=xcb` independently of the build.
+
+## Watch the performance
+
+```sh
+./build/ray --view --scene scenes/physics/pendant.scene --stats
+./build/ray --scene scenes/physics/pendant.scene --stats log > figures.txt
+```
+
+`--stats` shows figures of the running program in the terminal and renews them twice a second. `live` is the default and draws them again in the same place, as wide as the terminal is at that moment. Other messages appear above the display. `log` adds one line each time, and `live` does the same when the output goes to a file or a pipe.
+
+The display has the frame rate with the median and the slowest frame since the last figures, the mean time on the GPU in all and for each pass, splats, plants and meshes in the ray tree, tiles of a live landscape, lamps, memory, processor load and threads. A processor load of 100 % is one core. A scene without tiles or splats has no line for them. `at rest` means that the picture is finished and no frame was drawn.
+
+`tiles` counts the tiles in use and those still missing, and `workers` the threads that make tiles at that moment. `shadows` has the most rays that one frame asked for since the last figures, for pixels and for splats. Rays that pixels send to the sun on their own are not among them. Rays beyond the number that fits are not sent in that frame, and the figure turns yellow. VRAM is what the driver counts for Ray, and how much it would let Ray have. The line needs `VK_EXT_memory_budget`.
+
+A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
+
+Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, and only with `--stats`.
 
 ## Preview the root scene
 
@@ -129,6 +147,7 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | F4 | Share lamp shadows between pixels, or trace every lamp for every pixel |
 | F5 | Remember bounced light by lamp place, an experiment |
 | F6 | Show meshes as splats, or as traced surfaces |
+| F10, [ and ] | In a landscape: let the eye adapt to the light or keep it at ordinary daylight, darker, and brighter by half a stop |
 | F8 or F9 | Toggle coverage or indirect light |
 
 Click the viewer before using scene keys. Outside physics scenes **G**
@@ -171,6 +190,7 @@ and other tracks keep moving around you.
 | Mouse | Look around |
 | Shift | Run |
 | Space | Jump |
+| Space twice | On a land, start or end flight. Space also rises then, and the speed grows with the height over the ground |
 | Wheel | Change the walking speed |
 | F7 or Esc | Return to the camera path, or to orbiting from where you stand |
 
@@ -273,6 +293,8 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["select",0]` | Select a physics body by index. Use -1 to deselect |
 | `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
 | `["target",0,1,0]` | Change the Vulkan camera target |
+| `["turn",90]` | Turn the camera on the spot, in degrees to the left |
+| `["exposure",-1]`, `["exposure",0,false]` | In a landscape, correct the brightness in stops, from -10 to 10, or up to 4 while the eye adapts. The third value says whether it does |
 | `["distance",6]` | Set the distance from the eye to the target in scene units |
 | `["viewpoint","wide"]` | Jump to a named viewpoint or `home` |
 | `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
@@ -283,6 +305,8 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["splat-size",0.3]` | Shrink the splats, from 0.05 to 1 |
 | `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
 | `["walk",true]` | Start or stop walking |
+| `["fly"]` | Start or end flight while walking on a land |
+| `["stride",1,0,0,true]` | Go on walking or flying: forward, right, up, and whether to run |
 | `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |

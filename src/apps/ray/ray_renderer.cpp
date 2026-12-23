@@ -1,4 +1,7 @@
 #include "ray_renderer.h"
+#include "world_tree.h"
+#include "live_land.h"
+#include "stats.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
 #include <QFile>
@@ -9,9 +12,11 @@
 #include <QKeyEvent>
 #include <QCoreApplication>
 #include <QImage>
+#include <QScreen>
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
+#include <future>
 #include <cmath>
 
 
@@ -66,6 +71,8 @@ void RayRenderer::initResources() {
         m_csgScene = std::move(sceneData.csg);
         m_materials = std::move(sceneData.materials);
         m_lights = std::move(sceneData.lights);
+        m_gaussianFile = sceneData.gaussians;
+        m_wind = sceneData.wind;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         m_render = sceneData.render;
@@ -114,6 +121,23 @@ void RayRenderer::initResources() {
             }
         }
 
+        if (sceneData.land) {
+            const auto& meshes = sceneData.objMeshes;
+            std::string missing;
+            for (const auto& m : parametric::Land::models())
+                if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
+            // An instance that stays at the origin carries all distant forest.
+            const uint32_t covers = appendLocalMesh(meshes.at(parametric::SceneData::landCovers));
+            if (m_meshRanges[covers].triCount < parametric::Land::coverColors.size()) missing = "a triangle for each kind of ground";
+            if (missing.empty()) {
+                m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
+                std::vector<uint32_t> models;
+                for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, models, covers);
+            } else
+                qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
+        }
+
         m_probeRoots = sceneData.probeRoots;
         // Match the patch-first, then lexicographic OBJ order used by tracks.
         std::map<std::string, std::vector<bool>> probeGroups;
@@ -124,6 +148,10 @@ void RayRenderer::initResources() {
         size_t probeIndex = 0;
         for (const auto& group : probeGroups)
             for (bool enabled : group.second) m_meshInstances.at(probeIndex++).updateProbe = enabled;
+        // What stands around many times is a plant, as for the levels of splats.
+        std::map<uint32_t, uint32_t> copies;
+        for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
+        for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
         else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
@@ -189,7 +217,19 @@ void RayRenderer::initResources() {
             m_timestampPools[i] = VK_NULL_HANDLE;
         }
         m_timestampWritten[i] = false;
+        queryInfo.queryCount = mostMarks;
+        if (m_stats || qEnvironmentVariableIsSet("RAY_LOG_FRAMES")) m_devFuncs->vkCreateQueryPool(m_window->device(), &queryInfo, nullptr, &m_markPools[i]);
+        queryInfo.queryCount = 2;
     }
+}
+
+// Note the time at which all work so far has ended.
+void RayRenderer::mark(VkCommandBuffer cmd, const char* ended) {
+    const int slot = int(m_totalFrames % TIMESTAMP_RING);
+    auto& marks = m_marks[slot];
+    if (!m_markPools[slot] || marks.size() == mostMarks) return;
+    m_devFuncs->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_markPools[slot], uint32_t(marks.size()));
+    marks.push_back(ended);
 }
 
 void RayRenderer::initSwapChainResources() {
@@ -203,6 +243,7 @@ void RayRenderer::initSwapChainResources() {
 
 void RayRenderer::releaseSwapChainResources() {
     releaseSplatPassImages();
+    m_smooth.reset();
     VkDevice dev = m_window->device();
 
     if (m_lensBuffer) {
@@ -233,6 +274,9 @@ void RayRenderer::releaseSwapChainResources() {
 void RayRenderer::releaseResources() {
     m_splatPass.reset();
     m_livePass.reset();
+    m_levelPass.reset();
+    if (m_land) m_land->releaseBuffers();
+    m_landStarted = false;
     m_memoryPass.reset();
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
@@ -243,6 +287,9 @@ void RayRenderer::releaseResources() {
     for (int i = 0; i < TIMESTAMP_RING; i++) {
         if (m_timestampPools[i]) {
             m_devFuncs->vkDestroyQueryPool(dev, m_timestampPools[i], nullptr);
+            m_devFuncs->vkDestroyQueryPool(dev, m_markPools[i], nullptr);
+            m_markPools[i] = VK_NULL_HANDLE;
+            m_marks[i].clear();
             m_timestampPools[i] = VK_NULL_HANDLE;
         }
     }
@@ -261,6 +308,8 @@ void RayRenderer::releaseResources() {
     }
     if (m_computePipeline) {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
+        for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
+        m_passPipelines.clear();
         m_computePipeline = VK_NULL_HANDLE;
     }
     if (m_pipelineLayout) {
@@ -401,9 +450,11 @@ void RayRenderer::releaseResources() {
         if (as.memory) m_devFuncs->vkFreeMemory(dev, as.memory, nullptr);
         as = {};
     };
+    m_worldTree.reset();
     releaseStructure(m_topLevel);
     for (auto& as : m_bottomLevels) releaseStructure(as);
     m_bottomLevels.clear();
+    m_meshLevels.clear();
 
     // Caustics pipeline resources
     if (m_reversePipeline) {
@@ -528,8 +579,15 @@ void RayRenderer::startNextFrame() {
     }
 
     adoptSplats();
+    if (m_land) {
+        if (!m_landStarted) m_landStarted = showLevels(true);
+        if (m_landChanged) markCameraMotion();
+        m_landChanged = false;
+    }
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
+    static const bool logFrames = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
+    const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
     if (advance && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
@@ -565,6 +623,7 @@ void RayRenderer::startNextFrame() {
             markCameraMotion();
         }
     }
+    if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const std::array orbit{m_camera.targetX, m_camera.targetY, m_camera.targetZ,
                            m_camera.distance, m_orbitSpeed};
@@ -574,6 +633,7 @@ void RayRenderer::startNextFrame() {
     }
     m_lastFrameTime = now;
     const auto frame = m_window->currentFrame();
+    if (m_stats) noteFrame(interval);
     if (!m_frameIndex || m_field.clear || m_field.relight) {
         m_refineStart = m_frameTimer.elapsed();
         m_quietFrames = 0;
@@ -583,7 +643,7 @@ void RayRenderer::startNextFrame() {
         const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[4 * frame + 1];
         const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[4 * frame + 2];
         m_quietFrames = (m_feedback[4 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
-        const bool busy = m_feedback[4 * frame] || glossy || photonsPending();
+        const bool busy = m_feedback[4 * frame] || glossy || photonsPending() || lampsSettling();
         m_lightQuiet = busy ? 0 : m_lightQuiet + 1;
         m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
@@ -609,6 +669,8 @@ void RayRenderer::startNextFrame() {
         if (const auto lamps = m_lights.emissiveCount()) title += QString(" · %1 lamps").arg(lamps);
         if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
         title += lightMemoryStatus();
+        title += levelStatus();
+        if (m_worldTree && (m_exposure || !m_eyeAdapts)) title += QString(" · exposure %1%2").arg(m_exposure, 0, 'f', 1).arg(m_eyeAdapts ? "" : " fixed");
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -620,12 +682,18 @@ void RayRenderer::startNextFrame() {
             .arg(std::min(1024u,m_field.frame+1)));
     }
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
+    const auto recording = m_frameTimer.nsecsElapsed();
     recordComputeCommands(cmdBuf);
 
     m_frameIndex++;
     m_totalFrames++;
 
+    const auto recorded = m_frameTimer.nsecsElapsed();
     m_window->frameReady();
+    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU.
+    if (logFrames) printf("frame %.2f %.2f %.2f %.2f %.2f %s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
+                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes));
+    m_frameNotes.clear();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) {
         // Read back only after Qt has submitted the final frame of this stop.
@@ -658,8 +726,28 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
         m_window->requestUpdate();
+        // The next update comes when the screen has taken this frame. A GPU
+        // that misses a refresh would then rest until the one after, and lower
+        // its clock as well. When a quarter of the frames come late, one frame
+        // more keeps it at work, until frames take less than half a refresh.
+        // No others follow until the screen asks, so a hidden window rests. A
+        // Wayland desktop without fifo-v1 may hold that one frame, and with it
+        // this thread, until the window shows again.
+        const double refresh = 1000 / std::max(30., m_window->screen() ? double(m_window->screen()->refreshRate()) : 60.);
+        m_late = m_late << 1 | uint32_t(interval > 1.3 * refresh);
+        if (qPopulationCount(m_late) >= 8) m_hurry = true;
+        else if (m_gpuFrameMs < .5 * refresh) m_hurry = false;
+        if (!m_ahead && m_hurry && !m_capturePending) {
+            m_ahead = true;
+            auto* window = m_window;
+            QTimer::singleShot(0, window, [window] {
+                QEvent more(QEvent::UpdateRequest);
+                QCoreApplication::sendEvent(window, &more);
+            });
+        } else
+            m_ahead = false;
     } else {
         m_lastFrameTime = 0;
     }
@@ -761,6 +849,8 @@ void RayRenderer::createSceneBuffers() {
         scanCausticSources();
         loadRayTracingFunctions();
         buildAccelerationStructures();
+        createWorldTree();
+        if (m_land) m_land->createBuffers();
     }
 }
 
@@ -789,8 +879,8 @@ uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
 
 // Order small dynamic buffer updates between compute dispatches. Multiple
 // input events in one frame coalesce into a single upload.
-static void updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
-                          VkBuffer buffer,size_t size,const void* data, VkDeviceSize start = 0) {
+void RayRenderer::updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
+                                VkBuffer buffer,size_t size,const void* data, VkDeviceSize start) {
     VkMemoryBarrier sync{};
     sync.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     sync.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
@@ -816,6 +906,12 @@ void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
     m_camera.distance = std::hypot(x, y, z);
     m_camera.azimuth = std::atan2(x, z);
     m_camera.elevation = std::atan2(y, std::hypot(x, z));
+    if (m_land) m_land->cameraFromStart();
+}
+
+void RayRenderer::uploadLights(VkCommandBuffer cmd) {
+    const auto lights = m_lights.buildBuffer();
+    updateStorage(m_devFuncs, cmd, m_lightBuffer, lights.size() * sizeof(lights[0]), lights.data());
 }
 
 void RayRenderer::applyTrackCamera(const parametric::SceneData& frame) {
@@ -927,6 +1023,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         anything |= m_lights.skyAmbient() != frame.lights.skyAmbient() ||
                     m_lights.sunAngularRadius() != frame.lights.sunAngularRadius();
         m_lights.sun = frame.lights.sun;
+        if (m_land) m_land->sunFromStart();
         std::copy(frame.lights.pointLights.begin(), frame.lights.pointLights.end(), m_lights.pointLights.begin());
         const auto after = m_lights.buildBuffer();
         anything |= memcmp(before.data(), after.data(), after.size() * sizeof(after[0])) != 0;
@@ -984,6 +1081,23 @@ void RayRenderer::markReflectionChange(const parametric::GPUMeshInstance& instan
             grid.words[2 * z + y / 4] |= row << (8 * (y % 4));
 }
 
+// Put instances that no frame in flight shows at another place.
+void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count) {
+    std::vector<parametric::GPUMeshInstance> gpu(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& rec = m_meshInstances[first + i];
+        rec.xform.localFromWorld(gpu[i].localFromWorld);
+        rec.xform.worldFromLocal(gpu[i].worldFromLocal);
+        gpu[i].meshId = rec.meshId;
+        gpu[i].materialId = rec.materialId;
+        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u);
+        gpu[i].changedPose = 0;
+        if (m_worldTree) m_worldTree->write(first + i);
+    }
+    if (m_uploadedInstances.size() >= first + count) std::copy(gpu.begin(), gpu.end(), m_uploadedInstances.begin() + first);
+    updateStorage(m_devFuncs, cmd, m_meshInstanceBuffer, count * sizeof(gpu[0]), gpu.data(), first * sizeof(gpu[0]));
+}
+
 void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
     if (!m_meshDirty || !m_meshInstanceBuffer) return;
     m_meshDirty = false;
@@ -1027,7 +1141,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -1102,9 +1216,9 @@ void RayRenderer::createDescriptorSet() {
     VkDevice dev = m_window->device();
 
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
-    poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
+    poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 22};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 31};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1182,6 +1296,17 @@ void RayRenderer::createDescriptorSet() {
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+        write.dstBinding = 24;
+        if (m_worldTree) as.pAccelerationStructures = &m_worldTree->tree.handle;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+        const VkDescriptorBufferInfo canopy{m_worldTree ? m_worldTree->canopy : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 30;
+        extraWrite.pBufferInfo = &canopy;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        const VkDescriptorBufferInfo lamps{m_worldTree ? m_worldTree->lamps : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 33;
+        extraWrite.pBufferInfo = &lamps;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1197,8 +1322,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 24> bindings{};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    std::array<VkDescriptorSetLayoutBinding, 34> bindings{};
+    bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1248,6 +1374,9 @@ void RayRenderer::createComputePipeline() {
         VkBool32 meshAssets;
         uint32_t probeSide;
         VkBool32 imageTextures;
+        VkBool32 manyInstances;
+        uint32_t onlyPass;
+        VkBool32 bare;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1257,14 +1386,20 @@ void RayRenderer::createComputePipeline() {
         }),
         !m_meshRanges.empty(),
         uint32_t(m_radianceProbe.width()),
-        !m_materials.images().empty()
+        !m_materials.images().empty(),
+        bool(m_worldTree),
+        UINT32_MAX,
+        false
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
         {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
         {2, offsetof(DisplaySettings, meshAssets), sizeof(VkBool32)},
         {3, offsetof(DisplaySettings, probeSide), sizeof(uint32_t)},
-        {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)}
+        {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)},
+        {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)},
+        {6, offsetof(DisplaySettings, onlyPass), sizeof(uint32_t)},
+        {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1277,8 +1412,33 @@ void RayRenderer::createComputePipeline() {
     if (m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_computePipeline) != VK_SUCCESS) {
         qFatal("Failed to create compute pipeline");
     }
+    const auto& materials = m_materials.materials();
+    if (m_worldTree && !m_csgScene.rootCount() && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
+        std::all_of(materials.begin(), materials.end(), [](const auto& m) { return m.type == uint32_t(parametric::MaterialType::Diffuse); })) {
+        std::map<uint32_t, std::future<VkPipeline>> made;
+        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
+            made[pass] = std::async(std::launch::async, [&, pass] {
+                DisplaySettings own = settings;
+                own.onlyPass = pass;
+                own.bare = true;
+                VkSpecializationInfo special = specialization;
+                special.pData = &own;
+                VkComputePipelineCreateInfo info = pipelineInfo;
+                info.stage.pSpecializationInfo = &special;
+                VkPipeline pipeline{};
+                return m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
+            });
+        for (auto& [pass, pipeline] : made)
+            if (auto p = pipeline.get()) m_passPipelines[pass] = p;
+    }
 
     m_devFuncs->vkDestroyShaderModule(dev, shaderModule, nullptr);
+}
+
+// The pipeline made for this pass if there is one, or the one for all.
+void RayRenderer::bindPass(VkCommandBuffer cmd, uint32_t pass) const {
+    const auto own = m_passPipelines.find(pass);
+    m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own == m_passPipelines.end() ? m_computePipeline : own->second);
 }
 
 // Push constants for caustics shader
@@ -2050,6 +2210,71 @@ void RayRenderer::buildAccelerationStructures() {
     properties(m_window->physicalDevice(), &physical);
     const VkDeviceSize alignment = props.minAccelerationStructureScratchOffsetAlignment;
 
+    // Builds wait in a list until the scratch memory for all of them is large,
+    // then the GPU makes them together. The input has to stay until then.
+    struct Waiting {
+        VkAccelerationStructureGeometryKHR geometry;
+        VkAccelerationStructureBuildGeometryInfoKHR info;
+        VkAccelerationStructureBuildRangeInfoKHR range;
+        VkDeviceSize scratch; // where its part begins
+    };
+    std::vector<Waiting> waiting;
+    VkDeviceSize scratchBytes = 0;
+    auto finishBuilds = [&] {
+        if (waiting.empty()) return;
+        VkBuffer scratchBuffer;
+        VkDeviceMemory scratchMemory;
+        createBuffer(scratchBytes + alignment - 1,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            scratchBuffer, scratchMemory);
+        const auto scratchAddress = (address(scratchBuffer) + alignment - 1) & ~(alignment - 1);
+        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+        std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+        for (auto& w : waiting) {
+            w.info.pGeometries = &w.geometry;
+            w.info.scratchData.deviceAddress = scratchAddress + w.scratch;
+            infos.push_back(w.info);
+            ranges.push_back(&w.range);
+        }
+
+        VkCommandBuffer cmdBuf;
+        VkCommandBufferAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocInfo.commandPool = m_window->graphicsCommandPool();
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
+
+        VkCommandBufferBeginInfo beginInfo{};
+        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
+        m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, uint32_t(infos.size()), infos.data(), ranges.data());
+        m_devFuncs->vkEndCommandBuffer(cmdBuf);
+
+        // Submit and wait
+        VkSubmitInfo submitInfo{};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &cmdBuf;
+
+        VkFenceCreateInfo fenceInfo{};
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        VkFence fence;
+        m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
+        if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS ||
+            m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            qFatal("Acceleration structure build failed");
+
+        // Cleanup
+        m_devFuncs->vkDestroyFence(dev, fence, nullptr);
+        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
+        m_devFuncs->vkDestroyBuffer(dev, scratchBuffer, nullptr);
+        m_devFuncs->vkFreeMemory(dev, scratchMemory, nullptr);
+        waiting.clear();
+        scratchBytes = 0;
+    };
     auto build = [&](const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
                      AccelerationStructure& out) {
         const auto type = geometry.geometryType == VK_GEOMETRY_TYPE_INSTANCES_KHR
@@ -2083,66 +2308,11 @@ void RayRenderer::buildAccelerationStructures() {
         if (m_vkCreateAccelerationStructureKHR(dev, &createInfo, nullptr, &out.handle) != VK_SUCCESS)
             qFatal("Failed to create acceleration structure");
 
-        // Create scratch buffer for build
-        VkBuffer scratchBuffer;
-        VkDeviceMemory scratchMemory;
-        createBuffer(sizeInfo.buildScratchSize + alignment - 1,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-            scratchBuffer, scratchMemory);
-
-        const auto scratchAddress = (address(scratchBuffer) + alignment - 1) & ~(alignment - 1);
-
-        // Build structure
         buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         buildInfo.dstAccelerationStructure = out.handle;
-        buildInfo.scratchData.deviceAddress = scratchAddress;
-
-        VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
-        rangeInfo.primitiveCount = primitiveCount;
-        rangeInfo.primitiveOffset = 0;
-        rangeInfo.firstVertex = 0;
-        rangeInfo.transformOffset = 0;
-        const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
-
-        // Execute build on command buffer
-        VkCommandBuffer cmdBuf;
-        VkCommandBufferAllocateInfo allocInfo{};
-        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocInfo.commandPool = m_window->graphicsCommandPool();
-        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocInfo.commandBufferCount = 1;
-        m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
-
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
-
-        m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, 1, &buildInfo, &pRangeInfo);
-
-        m_devFuncs->vkEndCommandBuffer(cmdBuf);
-
-        // Submit and wait
-        VkSubmitInfo submitInfo{};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &cmdBuf;
-
-        VkFenceCreateInfo fenceInfo{};
-        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        VkFence fence;
-        m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
-        if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS ||
-            m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-            qFatal("Acceleration structure build failed");
-
-        // Cleanup
-        m_devFuncs->vkDestroyFence(dev, fence, nullptr);
-        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
-        m_devFuncs->vkDestroyBuffer(dev, scratchBuffer, nullptr);
-        m_devFuncs->vkFreeMemory(dev, scratchMemory, nullptr);
-
+        waiting.push_back({geometry, buildInfo, {primitiveCount, 0, 0, 0}, scratchBytes});
+        scratchBytes = (scratchBytes + sizeInfo.buildScratchSize + alignment - 1) & ~(alignment - 1);
+        if (scratchBytes > VkDeviceSize(128) << 20) finishBuilds();
     };
 
     // A build is fenced before the temporary input buffer is reused.
@@ -2161,6 +2331,7 @@ void RayRenderer::buildAccelerationStructures() {
         return address(input);
     };
     auto releaseInput = [&] {
+        finishBuilds();
         m_devFuncs->vkDestroyBuffer(dev, input, nullptr);
         m_devFuncs->vkFreeMemory(dev, memory, nullptr);
     };
@@ -2210,13 +2381,15 @@ void RayRenderer::buildAccelerationStructures() {
         const auto base = upload(indices);
         for (uint32_t id = 0; id < m_meshRanges.size(); ++id) {
             const auto& mesh = m_meshRanges[id];
+            m_meshLevels.push_back(uint32_t(m_bottomLevels.size()));
             if (!mesh.triCount) continue;
             VkAccelerationStructureGeometryKHR geom{};
             geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
             const auto first = m_meshTriangles.begin() + mesh.triBase;
             const bool holes = id != m_surfaceMesh && std::any_of(first, first + mesh.triCount,
                 [&](const auto& t) { return m_materials.hasMask(t.materialId); });
-            if (id == m_surfaceMesh || (m_meshRanges.size() <= 7 && !holes)) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+            // The tree over many instances tells meshes apart by itself.
+            if (id == m_surfaceMesh || ((m_meshRanges.size() <= 7 || manyInstances()) && !holes)) geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
             auto& data = geom.geometry.triangles;
             data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
             data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
@@ -2277,6 +2450,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             m_gpuFrameMs = float(ts[1] - ts[0]) * period / 1.0e6f;
             m_gpuMsSum += m_gpuFrameMs;
             m_gpuMsCount++;
+            if (m_stats) m_stats->gpu(m_gpuFrameMs);
         }
     }
     if (pool) {
@@ -2285,8 +2459,45 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_timestampWritten[slot] = true;
     }
 
+    QString parts;
+    if (m_markPools[slot]) {
+        auto& marks = m_marks[slot];
+        uint64_t at[mostMarks];
+        const float period = m_window->physicalDeviceProperties()->limits.timestampPeriod;
+        if (marks.size() > 1 && m_devFuncs->vkGetQueryPoolResults(m_window->device(), m_markPools[slot], 0, uint32_t(marks.size()), sizeof(at), at,
+                                                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            for (size_t i = 1; i < marks.size(); ++i) {
+                const double ms = (at[i] - at[i - 1]) * period * 1e-6;
+                if (m_stats) m_stats->pass(marks[i], ms);
+                parts += QString(" gpu-%1 %2").arg(marks[i]).arg(ms, 0, 'f', 2);
+            }
+        marks.clear();
+        m_devFuncs->vkCmdResetQueryPool(cmdBuf, m_markPools[slot], 0, mostMarks);
+        mark(cmdBuf, "start");
+    }
     if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
     const auto previousPose = m_field.pose;
+    QElapsedTimer part;
+    part.start();
+    if (m_land) {
+        uploadMeshInstances(cmdBuf);
+        parametric::Vec3 eye;
+        m_camera.getPosition(eye.x, eye.y, eye.z);
+        m_land->update(cmdBuf, {eye.x, eye.y, eye.z});
+        m_landChanged = m_land->replanted;
+        m_landMoved |= m_land->replanted;
+        m_treeDirty |= m_land->replanted;
+        m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
+        part.restart();
+    }
+    if (m_levelPass) pickLevels();
+    const auto picked = part.nsecsElapsed();
+    if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
+    if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
+    mark(cmdBuf, "trees");
+    if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
+    m_treeDirty = false;
+    m_frameNotes += parts;
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
     if (m_splatPass && !probes.table.empty()) {
@@ -2304,6 +2515,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
 
+    const RayCamera view = shiftView();
     RayPushConstants pc{};
     pc.width = sz.width();
     pc.height = sz.height();
@@ -2311,7 +2523,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // Dense meshes can spend far more on the lens than on lighting.
     // Refresh the entire pose immediately, then distribute exact pixels over
     // an odd number of frames so each pixel visits all four field phases.
-    const bool dense = !liveSplats() && !m_splats && !m_physics && !m_scene && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
+    const bool dense = !liveSplats() && !m_splats && !m_physics && !m_scene && !m_levelPass && std::any_of(m_meshInstances.begin(), m_meshInstances.end(),
         [&](const auto& instance) { return m_meshRanges[instance.meshId].triCount >= 65536; });
     const bool capture = m_capturePending && captureProgress() + 1 >= m_captureFrames;
     const bool preview = dense && !m_frameIndex && !capture;
@@ -2357,6 +2569,14 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (liveSplats()) pc.fieldFlags |= 65536u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
+    if (m_levelPass) pc.fieldFlags |= 524288u;
+    if (m_land) {
+        // Light remembered from before a tile came late is in doubt. Its age
+        // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
+        if (m_land->late) m_lateFrame = pc.fieldFrame;
+        else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
+        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
+    }
     pc.numMeshes = uint32_t(m_meshRanges.size());
     pc.causticPasses = m_field.room ? m_field.glassFrame : m_causticPasses;
 
@@ -2395,7 +2615,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     // Never import camera samples from another view, edit, or pupil.
-    const bool aa = !liveSplats() && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
+    const bool aa = !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
         !m_field.clear && !m_field.relight && !m_field.follow && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
     if (aa && !m_aaFrames) {
         // A sliced first sweep leaves some pixels untouched for several
@@ -2426,9 +2646,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (optics) pc.fieldFlags |= 2048u;
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
-    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending) {
+    mark(cmdBuf, "field");
+    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending && !(m_worldTree && m_worldTree->lampCount)) {
         recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
         m_shadowReset = false;
+        mark(cmdBuf, "shadows");
         pc.fieldFlags |= 262144u;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
@@ -2447,7 +2669,47 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         else pc.fieldFlags |= 128u;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
+    if (m_worldTree) {
+        if (windy()) {
+            // With the colors of distant forest: how far clouds have moved, and the time.
+            float words[3][4];
+            const auto drift = cloudDrift();
+            for (int k = 0; k < 3; ++k) {
+                std::copy_n(m_worldTree->colors[size_t(k) + 1].data(), 3, words[k]);
+                words[k][3] = k == 0 ? drift.x() : k == 1 ? drift.z() : float(std::fmod(m_windTime, 36000.));
+            }
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
+        }
+        if (m_exposureChanged) {
+            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, 0};
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
+            m_exposureChanged = false;
+        }
+        if (m_land && m_land->planet) {
+            // Where the scene lies, so that the grain of the ground stays when it moves.
+            float words[3][4];
+            for (int k = 0; k < 3; ++k) {
+                std::copy_n(m_worldTree->colors[size_t(k) + 5].data(), 3, words[k]);
+                const double at = m_land->frame.at[k];
+                words[k][3] = float(at - 4096 * std::floor(at / 4096));
+            }
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
+        }
+        // Light the air before the pixels that look through it.
+        RayPushConstants air = pc;
+        air.updateGI = 30;
+        bindPass(cmdBuf, 30);
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 1 + 255) / 256, 1, 1);
+        VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    }
+    mark(cmdBuf, "air");
+    bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    bindPass(cmdBuf, UINT32_MAX);
+    mark(cmdBuf, "camera");
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
     if (projectLens || fringe || aa || optics || depthPass) {
         auto post = [&](uint32_t pass, bool indirect = false) {
@@ -2497,8 +2759,14 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         }
     }
 
+    mark(cmdBuf, "edges");
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
+    if (m_worldTree && (m_worldTree->lampCount || !m_levelPass)) sendRays(cmdBuf, pc, false);
+    if (m_levelPass) recordLevels(cmdBuf, pc);
+    m_camera = view;
+    if (m_levelPass) smoothEdges(cmdBuf);
+    mark(cmdBuf, "smooth");
     if (pool) {
         m_devFuncs->vkCmdWriteTimestamp(cmdBuf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
     }
@@ -2731,7 +2999,7 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
-    const auto feedbackBytes = 4 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
+    const auto feedbackBytes = raysAsked(QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT);
     createBuffer(feedbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_feedbackBuffer, m_feedbackMemory);
@@ -3385,10 +3653,12 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
     m_renderer->configureFrames(m_budgetMs, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
+    if (m_countFrames) m_renderer->countFrames();
     m_renderer->setAutoSpin(m_spinOnStart);
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
+    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts);
     return m_renderer;
 }
 
@@ -3488,6 +3758,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 bool RayRenderer::viewpoint(const std::string& name) {
     if (name == "home") {
         m_camera = m_initialCamera;
+        if (m_land) m_land->cameraFromStart();
     } else {
         auto it = m_viewpoints.find(name);
         if (it == m_viewpoints.end()) return false;
@@ -3498,13 +3769,25 @@ bool RayRenderer::viewpoint(const std::string& name) {
     return true;
 }
 
+bool RayRenderer::setExposure(float stops, bool adapts) {
+    if (!m_worldTree || m_lights.haze() <= 0) return false;
+    // An eye that adapts reads its own picture, and a white one tells it little.
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    settleLevels();
+    markCameraMotion();
+    emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);
+    return true;
+}
+
 bool RayRenderer::fieldKey(int key) {
     if (!m_viewpoints.empty() && key == Qt::Key_Home) return viewpoint("home");
     for (const auto& [name, preset] : m_viewpoints)
         if (key == Qt::Key_A + preset.key - 'a') return viewpoint(name);
     if (m_splatPass && splatKey(key)) return true;
     // Physics scenes own their unmodified keys. Do not steal a binding.
-    if (m_physics && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (m_physics && key != Qt::Key_BracketLeft && key != Qt::Key_BracketRight && key != Qt::Key_F10 && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight) return setExposure(m_exposure + (key == Qt::Key_BracketRight ? .5f : -.5f), m_eyeAdapts);
+    if (key == Qt::Key_F10) return setExposure(m_exposure, !m_eyeAdapts);
     if (key == Qt::Key_F4) return cacheShadows(!m_cacheShadows);
     if (key == Qt::Key_F5) return rememberLight(!m_memoryPass);
     if (key == Qt::Key_F6) return showSplats(!m_showSplats);
@@ -3519,6 +3802,7 @@ bool RayRenderer::fieldKey(int key) {
         m_field.clear = true;
     } else if (m_field.room && key == Qt::Key_Home) {
         m_camera = m_initialCamera;
+        if (m_land) m_land->cameraFromStart();
     } else if (m_field.room && key == Qt::Key_R) {
         m_field.polished = !m_field.polished;
     } else if (m_field.room && key == Qt::Key_M) {

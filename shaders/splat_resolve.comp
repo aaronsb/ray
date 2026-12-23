@@ -9,6 +9,7 @@ layout(rgba16f,binding=4) readonly uniform image2D splat;
 layout(rgba16f,binding=5) readonly uniform image2D geometry;
 layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
 layout(rgba16f,binding=14) readonly uniform image2D reflected;
+layout(std430,binding=7) buffer LevelDepth { float levelDepth[]; };
 layout(std430,binding=13) buffer Hits { float header[5]; uint primary[]; };
 layout(binding=8) uniform accelerationStructureEXT tlas;
 #define MESH_VERTEX_BINDING 9
@@ -98,6 +99,21 @@ void main() {
     uint j=4u*(uint(pixel.y)*view.width+uint(pixel.x));
     if(view.pass==4u) {
         primary[j+3u]=floatBitsToUint(60000.);
+        return;
+    }
+    if(view.pass==7u) {
+        vec4 over=imageLoad(splat,pixel);
+        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
+        vec4 seen=imageLoad(geometry,pixel);
+        uint at=uint(pixel.y)*view.width+uint(pixel.x);
+        // How deep this pixel lets one see. What lies behind is not drawn in
+        // the next frame, so it must not have helped to close the pixel, or it
+        // would come and go. Hence the far end of the depths and not their
+        // mean, and some slack for a pixel that was closed before.
+        if(at<uint(levelDepth.length())-480u*270u) {
+            float mean=seen.x/max(seen.a,.001), spread=sqrt(max(0.,seen.y/max(seen.a,.001)-mean*mean));
+            levelDepth[at]=seen.a>(levelDepth[at]>0. ? .94 : .97) ? 2048.*(mean+2.5*spread) : 0.;
+        }
         return;
     }
     if(view.pass==6u) {

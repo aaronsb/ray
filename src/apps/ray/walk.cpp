@@ -1,4 +1,4 @@
-#include "ray_renderer.h"
+#include "live_land.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -17,6 +17,14 @@ parametric::Vec3 eyeOf(const RayCamera& camera) {
     return eye;
 }
 } // namespace
+
+void RayRenderer::turn(float degrees) {
+    parametric::Vec3 eye;
+    m_camera.getPosition(eye.x, eye.y, eye.z);
+    m_camera.azimuth += degrees * 3.14159265f / 180;
+    lookFrom(eye);
+    markCameraMotion();
+}
 
 void RayRenderer::lookFrom(const parametric::Vec3& eye) {
     // Keep the orbit distance, so that orbiting resumes around a point ahead.
@@ -37,6 +45,12 @@ bool RayRenderer::setWalking(bool on) {
         setOrbitSpeed(0);
         if (!m_walker) buildWalker();
         moveWalkerScenery();
+        // High above a land, one goes on flying.
+        if (m_land) {
+            const auto eye = eyeOf(m_camera);
+            m_flying = eye.y - m_land->height(eye.x, eye.z) > 30;
+            m_walker->fly(m_flying);
+        }
         m_walker->start(eyeOf(m_camera));
         m_walkCamera = m_camera;
     } else if (m_scene) {
@@ -73,13 +87,15 @@ void RayRenderer::buildWalker() {
     };
     // Simulated bodies come and go. The walker passes through them.
     if (!m_physics)
-        for (const auto& instance : m_meshInstances) {
+        for (size_t i = 0; i < (m_land ? m_land->others : m_meshInstances.size()); ++i) {
+            const auto& instance = m_meshInstances[i];
             m_walker->addInstance(collider(instance.meshId, instance.materialId == UINT32_MAX), instance.xform);
             ++m_walkerInstances;
         }
     // The collision surface of a captured scene is already in world space.
     if (m_surfaceMesh != UINT32_MAX) m_walker->addInstance(collider(m_surfaceMesh, false), {});
     if (m_floor.enabled) m_walker->setFloor(m_floor.y);
+    if (m_land) m_walker->setFloor(m_land->height(eyeOf(m_camera).x, eyeOf(m_camera).z));
 }
 
 void RayRenderer::moveWalkerScenery() {
@@ -97,6 +113,14 @@ void RayRenderer::advanceWalk(double seconds) {
         now.distance != last.distance || now.azimuth != last.azimuth || now.elevation != last.elevation)
         m_walker->start(eyeOf(m_camera));
     moveWalkerScenery();
+    // Tiles have no colliders. The ground below the walker will do, and one
+    // can walk through trees.
+    if (m_land) {
+        const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z);
+        m_walker->setFloor(ground);
+        // The higher, the faster, or nobody would ever see the planet.
+        m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
+    }
     m_walkBusy = m_walker->step(seconds, m_walkInput, m_camera.azimuth, m_camera.elevation);
     const auto eye = m_walker->eye(), shown = eyeOf(m_camera);
     const float moved = std::max({std::abs(eye.x - shown.x), std::abs(eye.y - shown.y), std::abs(eye.z - shown.z)});
@@ -120,6 +144,13 @@ void RayRenderer::setWalkInput(const Walker::Input& input) {
     if (input.jump && !m_walkInput.jump) m_walker->jump();
     m_walkInput = input;
     m_window->requestUpdate();
+}
+
+bool RayRenderer::toggleFlight() {
+    if (!m_walking || !m_land) return false;
+    m_flying = !m_flying;
+    m_walker->fly(m_flying);
+    return true;
 }
 
 void RayRenderer::changePace(float steps) {
@@ -185,6 +216,12 @@ bool RayWindow::walkKey(QKeyEvent* event, bool down) {
     if (!keys.contains(key)) return false;
     if (down && event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
     if (event->isAutoRepeat()) return true;
+    if (down && key == Qt::Key_Space) {
+        // Twice in a row starts and ends flight.
+        const auto at = event->timestamp();
+        if (at - m_lastSpace < 300) m_renderer->toggleFlight(), m_lastSpace = 0;
+        else m_lastSpace = at;
+    }
     if (down) m_walkKeys.insert(key);
     else m_walkKeys.remove(key);
     auto held = [&](int a, int b) { return float(m_walkKeys.contains(a) || m_walkKeys.contains(b)); };
