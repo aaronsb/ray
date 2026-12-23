@@ -2,6 +2,7 @@
 """Write a forest valley and all land to its horizon as a Ray scene.
 
 usage: generate.py folder [--trees 1000] [--under 1000] [--seed 1]
+       generate.py folder --live | --planet
 
 One unit is a meter. A square kilometer of such forest holds 20,000 to 100,000
 trees. terrain.py makes the ground, plants.py grows the models, and place()
@@ -171,13 +172,27 @@ HEAD = """(physics off)
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 """
 TAIL = """(gaussians "far.bin")
-(wind (speed 9) (azimuth 115))
+""" + (REST := """(wind (speed 9) (azimuth 115))
 (render (caustics off) (focal-length 30))
 (track eye (loop on) (ease spline) {})
 (track look (loop on) (ease spline) {})
 (camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
 (walk (height 1.8))
-"""
+""")
+
+
+# Height of the valley floor where a planet's scene starts, Planet::start.
+START = 397
+
+
+def climb():
+    """Keys of a camera path from the forest through the clouds to 400 km, and
+    back down. Each key is as many times higher as the one before."""
+    ups = [12 * (400000 / 12) ** (k / 9) for k in range(10)]
+    ups = ups[:1] + ups + ups[-1:] + ups[-2:0:-1]
+    eyes = [(-.2 * up, START + up, 40 + .3 * up) for up in ups]
+    looks = [(-.2 * up, START + .9 * up + 8, -160 - .75 * up) for up in ups]
+    return [" ".join("(key %d %.1f %.1f %.1f)" % (3 * k, *p) for k, p in enumerate(path + path[:1])) for path in (eyes, looks)]
 
 
 def live(args, land):
@@ -186,12 +201,17 @@ def live(args, land):
     # A small triangle for each kind of ground, out of sight, brings its color.
     corners = [(k + dx, -5000, dz) for k in range(len(COVERS)) for dx, dz in ((0, 0), (.5, 0), (0, .5))]
     write_obj(args.folder / "covers.obj", "land.mtl", corners, [(name, [(3 * k, 3 * k + 1, 3 * k + 2)]) for k, name in enumerate(COVERS)])
+    meshes = '(obj-mesh covers "covers.obj")\n' + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in models)
+    if args.planet:
+        (args.folder / "planet.scene").write_text(f"""; A planet as big as the Earth, from seed {args.seed}.
+; Written by tools/landscape/generate.py.
+""" + HEAD + meshes + f"(planet (seed {args.seed}))\n" + REST.format(*climb()))
+        return
     puffs = clouds.make(land, args.seed, args.clouds)
     write_gaussians(args.folder / "far.bin", stands.COLORS, puffs)
     (args.folder / "land.scene").write_text(f"""; A landscape that grows around the camera, from seed {args.seed}.
 ; Written by tools/landscape/generate.py.
-""" + HEAD + '(obj-mesh covers "covers.obj")\n' + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in models) +
-        f"(land (seed {args.seed}))\n" + TAIL.format(*tour(land)))
+""" + HEAD + meshes + f"(land (seed {args.seed}))\n" + TAIL.format(*tour(land)))
 
 
 def main():
@@ -202,10 +222,11 @@ def main():
     parser.add_argument("--clouds", type=int, default=170)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--live", action="store_true", help="only models and clouds, and let Ray grow the land around the camera")
+    parser.add_argument("--planet", action="store_true", help="only models, and let Ray grow a whole planet with its weather")
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
     land = terrain.Terrain(args.seed)
-    if args.live:
+    if args.live or args.planet:
         live(args, land)
         return
     vertices, normals, faces = terrain.rings(land)
