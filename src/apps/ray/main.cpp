@@ -216,6 +216,7 @@ int main(int argc, char* argv[]) {
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")
                 return renderer->setSplatOverlay(args[0] == "splat-geometry", args[1].toBool());
+            if (args[0] == "shadow-cache") return renderer->cacheShadows(args[1].toBool());
             if (args[0] == "light-memory") return renderer->rememberLight(args[1].toBool());
             if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());

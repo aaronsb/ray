@@ -234,6 +234,7 @@ void RayRenderer::releaseResources() {
     m_splatPass.reset();
     m_livePass.reset();
     m_memoryPass.reset();
+    m_shadowPass.reset();
     VkDevice dev = m_window->device();
 
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -1092,7 +1093,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 21};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 22};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1172,6 +1173,7 @@ void RayRenderer::createDescriptorSet() {
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
+        bindShadowCache();
     }
 }
 
@@ -1184,8 +1186,8 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 23> bindings{};
-    for (uint32_t i : {19u, 20u, 21u, 22u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    std::array<VkDescriptorSetLayoutBinding, 24> bindings{};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -2332,7 +2334,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.bgB = m_background.b;
     pc.skyAmbient = m_lights.skyAmbient();
     pc.updateGI = 0;
-    if (m_field.clear) m_field.frame = 0;
+    if (m_field.clear) m_field.frame = 0, m_shadowReset = true;
     if (m_field.clear || m_field.relight) m_field.glassFrame = 0;
     pc.fieldFrame = m_field.frame;
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
@@ -2413,6 +2415,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (optics) pc.fieldFlags |= 2048u;
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
+    if (m_shadowPass && !m_field.room && pc.numEmissiveLights && !m_capturePending) {
+        recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
+        m_shadowReset = false;
+        pc.fieldFlags |= 262144u;
+        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    }
     const uint32_t spanX = 16 * pc.pixelStride * pc.sliceCount;
     const uint32_t spanY = 16 * pc.pixelStride;
     uint32_t groupCountX = (pc.width + spanX - 1) / spanX;

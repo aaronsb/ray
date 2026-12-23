@@ -191,6 +191,8 @@ public:
     // Light memory, see light_memory.cpp
     bool canRememberLight() const;
     bool rememberLight(bool on);
+    // Shadow cache, see shadow_cache.cpp
+    bool cacheShadows(bool on);
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
@@ -373,6 +375,11 @@ private:
     void recordLightMemory(VkCommandBuffer cmd, RayPushConstants pc);
     void forgetLight();
     QString lightMemoryStatus() const;
+    struct ShadowPass;
+    std::shared_ptr<ShadowPass> m_shadowPass;
+    void bindShadowCache();
+    bool m_shadowReset = false; // a shape changed
+    void recordShadowCache(VkCommandBuffer cmd, RayPushConstants pc, bool shapesMoved);
     struct SplatPass;
     std::shared_ptr<SplatPass> m_splatPass;
     // Gaussians placed on this scene's meshes, drawn in place of them

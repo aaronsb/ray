@@ -148,9 +148,10 @@ float sphereVisibility(vec3 p, vec3 dir) {
 }
 
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
+    bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
-    if (pc.updateGI != 21u && getSunLight(dir,light) && dot(n,dir)>0.) {
+    if (!lampsOnly && getSunLight(dir,light) && dot(n,dir)>0.) {
         float visibility = 1.;
 #if FEATURE_SHADOWS
         vec3 origin = p + n*(2.*EPSILON);
@@ -175,7 +176,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     result += sampleEmissiveLights(p,n,albedo);
 #endif
 #if FEATURE_POINT_LIGHTS
-    if (pc.updateGI != 21u) result += evaluatePointLights(p,n,albedo);
+    if (!lampsOnly) result += evaluatePointLights(p,n,albedo);
 #endif
     return result;
 }
@@ -267,11 +268,11 @@ void remember(uint job, uint state, vec3 light) {
 
 // Pass 1 measures all light that has no memory, one patch per workgroup.
 // Pass 21 measures remembered lamps. Its states share the bounce rays, which
-// are the same for every lamp. Both light the surfaces they find in a single
-// place, because the compiler copies directDiffuse into every call and runs
-// out of IDs with several.
+// are the same for every lamp. Pass 23 finds the lamps that shadow cells see.
+// All light their points in a single place, because the compiler copies
+// directDiffuse into every call and runs out of IDs with several.
 void updateSurface() {
-    bool remembering = pc.updateGI == 21u;
+    bool remembering = pc.updateGI == 21u, sighting = pc.updateGI == 23u;
     uint lane = gl_LocalInvocationIndex, tier, id, job = 0u, states = 1u;
     uint lanes = 32u;
     Anchor a;
@@ -285,6 +286,15 @@ void updateSurface() {
         id = busy ? memoryJob[job].id : 0u;
         states = busy ? memoryJob[job].count : 0u;
         a = gi.anchors[id];
+    } else if (sighting) {
+        uint slot = gl_WorkGroupID.x*256u+lane;
+        id = slot < shadowCount ? shadowList[slot] : 0u;
+        busy = false;
+        // A cell that has seen enough waits until something moves.
+        if (slot < shadowCount && shadowCell[id].tests*shadowRays < 64u) states = shadowRays;
+        else states = 0u;
+        a = Anchor(vec3(shadowCell[id].at[0],shadowCell[id].at[1],shadowCell[id].at[2]),0u,
+                   normalize(unpackSnorm4x8(shadowCell[id].normal).xyz+vec3(0.,1e-9,0.)),0.);
     } else
 #endif
     {
@@ -307,7 +317,19 @@ void updateSurface() {
         vec3 d = cosineWeightedHemisphere(a.normal,radius2,angle);
         hit = bounceSurface(a.point + a.normal*(2.*EPSILON),d,p,normal,albedo,light);
     }
-    for (uint state=0u; state<(remembering ? 6u : 1u); ++state) {
+#ifndef ROOM_FIELD
+    if (sighting) {
+        rngState = pcgHash(id ^ pcgHash(shadowFrame));
+        // Points beside this one may lie inside a curved wall. The next frame
+        // brings another pixel's point, and the neighbors have theirs.
+        hit = true;
+        p = a.point;
+        normal = a.normal;
+        albedo = vec3(1.);
+        sightLit = sightDark = 0u;
+    }
+#endif
+    for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : 1u); ++state) {
         if (hit && state < states) {
 #ifndef ROOM_FIELD
             if (remembering) lampPlace = memoryPlace[memoryJob[job].slot[state]].xyz;
@@ -319,9 +341,18 @@ void updateSurface() {
         } else if (remembering) light = vec3(0.);
 #ifndef ROOM_FIELD
         if (remembering) remember(job,state,light);
-        else
+        else if (!sighting)
 #endif
             integratePatch(id,light,lanes,reset);
     }
-    if (!remembering && lane==0u) gi.anchors[id] = a;
+#ifndef ROOM_FIELD
+    if (sighting && states != 0u) {
+        shadowCell[id].freshLit = sightLit;
+        shadowCell[id].freshDark = sightDark;
+        shadowCell[id].lit |= sightLit;
+        shadowCell[id].dark |= sightDark;
+        ++shadowCell[id].tests;
+    }
+#endif
+    if (!remembering && !sighting && lane==0u) gi.anchors[id] = a;
 }
