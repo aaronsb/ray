@@ -130,7 +130,9 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
             // soon outweigh them.
             uint late = pc.fieldFlags >> 24 & 15u;
             bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
-            if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+min(rays.x-1u,uint(float(rays.x)*rand())))/rays.x);
+            // Rounding needs new luck in every frame, which rand() has not, or
+            // the same share would come out forever.
+            if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
             if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
         }
