@@ -29,6 +29,8 @@ Radeon RX 7900 XTX, 1833 x 997, a virtual display with 60 frames per second at m
 | --- | ---: | ---: |
 | From 900 m to 400 km in 20 seconds | 18 ms, one in 20 above 32 ms | 9.7 ms |
 | 150 m/s below the clouds | 17 ms, one in 20 above 31 ms | 11 ms |
+| 140 m/s over the valley at the start, on the eroded land that came last | 20 ms, one in 20 above 31 ms | 13 ms |
+| The tour of `planet.scene`, from below the trees to space | 28 ms | 12 ms, one in 20 above 27 ms |
 | Resting at 400 km | 17 ms | 7 ms |
 | Resting at 12,000 km | 17 ms | 6 ms |
 
