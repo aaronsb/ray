@@ -637,6 +637,11 @@ void loadMirror(uint root, vec3 p, out bool usable) {
 struct Glow { vec3 center; float radius; vec3 light; };
 
 bool isGlowingSphere(uint i) {
+    // Point lights follow the emitters in the shadow cache's list.
+    if (i >= pc.numEmissiveLights) {
+        uint type = lights[i-pc.numEmissiveLights+1u].type;
+        return type == LIGHT_POINT || type >= PROJECTOR;
+    }
     uint index = emissiveLights[i].primitiveIndex;
     return csgPrimitives[index].type == CSG_PRIM_SPHERE && index != cam.sourcePrimitive;
 }
@@ -644,6 +649,10 @@ bool isGlowingSphere(uint i) {
 // Pass 21 lights the scene with one small white lamp at lampPlace instead.
 Glow glowOf(uint i) {
     if (pc.updateGI == 21u) return Glow(lampPlace,.02,vec3(2500.));
+    if (i >= pc.numEmissiveLights) {
+        Light l = lights[i-pc.numEmissiveLights+1u];
+        return Glow(l.direction,0.,l.color*l.intensity);
+    }
     uint index = emissiveLights[i].primitiveIndex;
     CSGPrimitive s = csgPrimitives[index];
     Material m = materials[csgNodes[emissiveLights[i].nodeIndex].materialId];
@@ -654,7 +663,7 @@ Glow glowOf(uint i) {
 // rays. Seen in a mirror, the sphere stands behind the glass and only the
 // part inside the frame counts. Returns the light without shadows and leaves
 // the image of the lamp in the argument.
-vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root) {
+vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
     if (root >= 0) {
         // The light and the receiver must face the same side.
         if (dot(s.center-mirror.center,mirror.normal) <= 0.) return vec3(0.);
@@ -667,6 +676,11 @@ vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root) {
     d /= distance;
     float cosine = dot(n,d), size = s.radius/distance;
     if (cosine <= -size) return vec3(0.);
+    if (s.radius == 0.) {
+        if (distance < .01) return vec3(0.);
+        uint type = lights[i-pc.numEmissiveLights+1u].type;
+        return s.light*cosine/max(distance*distance,.01)*(type >= PROJECTOR ? projection(-d,type,cam.projector.xyz) : 1.);
+    }
     if (root >= 0) {
         // Most points see no part of the sphere through the frame.
         float t = dot(mirror.center-p,mirror.normal)/dot(d,mirror.normal);
@@ -708,11 +722,13 @@ bool sphereRay(Glow s, vec3 p, vec3 n, bool mirrored, int i, float turn) {
 
 float brightness(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
 
-// All glowing spheres, each directly and then once by way of each mirror.
+// All glowing spheres, each directly and then once by way of each mirror. The
+// shadow cache also covers point lights, which mirrors do not pass on.
 vec3 sampleSpheres(vec3 p, vec3 n) {
     // Remembered lamps are not measured again with everything else.
     if (pc.updateGI == 1u && (pc.fieldFlags & 131072u) != 0u) return vec3(0.);
-    uint lamps = pc.updateGI == 21u ? 1u : pc.numEmissiveLights;
+    uint lamps = pc.updateGI == 21u ? 1u : sightKnown || pc.updateGI == 23u ? shadowSources() : pc.numEmissiveLights;
+    if (lamps == 0u) return vec3(0.);
     // Find the mirrors once for all lamps. Skip the search in scenes with
     // many solids.
     uint mirrors = 0u;
@@ -733,21 +749,25 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
         for (int root=-1; ; root=findLSB(left), left&=left-1u) {
             bool usable = true;
             if (root >= 0) loadMirror(uint(root),p,usable);
-            for (uint i=0u; usable && i<lamps; ++i) {
+            for (uint i=0u; usable && i<(root < 0 ? lamps : pc.numEmissiveLights); ++i) {
                 if (!isGlowingSphere(i)) continue;
                 uint bit = i < shadowLamps ? 1u << i : 0u;
                 bool sure = ((sightLit ^ sightDark) & bit) != 0u;
                 Glow s = glowOf(i);
-                vec3 light = root < 0 && sure && (sightDark & bit) != 0u ? vec3(0.) : sphereLight(s,p,n,root);
+                vec3 light = root < 0 && sure && (sightDark & bit) != 0u ? vec3(0.) : sphereLight(s,p,n,root,i);
                 float weight = brightness(light);
                 if (weight > 0.) {
                     if (root < 0 && sure) {
                         result += light;
                         known += weight;
-                    } else if (doubts < room) {
+                    } else {
+                        // A full list lets the last entry stand for several.
                         open += weight;
-                        upTo[doubts] = open;
-                        doubt[doubts++] = i | uint(root+1) << 16;
+                        uint at = min(doubts,room-1u);
+                        float others = at == 0u ? 0. : upTo[at-1u];
+                        if (doubts < room || rand()*(open-others) < weight) doubt[at] = i | uint(root+1) << 16;
+                        upTo[at] = open;
+                        doubts = at+1u;
                     }
                 }
             }
@@ -775,7 +795,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
             }
             if (!usable || (pc.updateGI != 21u && !isGlowingSphere(lamp))) continue;
             s = glowOf(lamp);
-            light = sphereLight(s,p,n,root);
+            light = sphereLight(s,p,n,root,lamp);
             if (light == vec3(0.)) continue;
         }
         uint pick = noCell;
@@ -791,8 +811,9 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
                     root = int(doubt[pick] >> 16)-1;
                     if (root >= 0 && root != before) loadMirror(uint(root),p,usable);
                     s = glowOf(lamp);
-                    light = sphereLight(s,p,n,root);
+                    light = sphereLight(s,p,n,root,lamp);
                     light /= brightness(light);
+                    if (doubts == 1u && s.radius == 0.) tested = 1; // no penumbra
                 }
             }
             if (sphereRay(s,p,n,root >= 0,i,turn)) {
@@ -815,7 +836,6 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
 
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
-    if (pc.numEmissiveLights == 0) return vec3(0.0);
     sightKnown = shadowCaching() && (pc.updateGI == 0u || pc.updateGI == 9u);
     if (sightKnown) recallSight(hitPoint,normal);
 

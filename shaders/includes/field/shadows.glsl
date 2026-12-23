@@ -56,10 +56,13 @@ uint findShadowCell(uvec2 key, bool add) {
     return noCell;
 }
 
+// Emitters, then point lights without the sun.
+uint shadowSources() { return pc.numEmissiveLights+pc.numLights-1u; }
+
 // Lamps that have not moved since a frame, so that what was seen then holds.
 uint steadyLamps(uint since) {
     uint mask = 0u;
-    for (uint i=0u; i<min(pc.numEmissiveLights,shadowLamps); ++i) mask |= uint(lampMoved[i] <= since) << i;
+    for (uint i=0u; i<min(shadowSources(),shadowLamps); ++i) mask |= uint(lampMoved[i] <= since) << i;
     return mask;
 }
 

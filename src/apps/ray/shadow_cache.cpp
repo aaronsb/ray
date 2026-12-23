@@ -90,6 +90,9 @@ void RayRenderer::recordShadowCache(VkCommandBuffer cmd, RayPushConstants pc, bo
             const uint32_t id = m_lights.emissiveLights[i].primitiveIndex;
             const auto& sphere = m_csgScene.primitives()[id];
             now = {id, {sphere.x, sphere.y, sphere.z}, sphere.param0 * m_csgScene.transforms()[id].scale};
+        } else if (const size_t k = i - m_lights.emissiveLights.size(); k < m_lights.pointLights.size()) {
+            const auto& light = m_lights.pointLights[k]; // direction holds the position
+            now = {0x80000000u | uint32_t(k), {light.dirX, light.dirY, light.dirZ}, 0};
         }
         if (shapesMoved || !(now == p.lamps[i])) p.head.moved[i] = p.head.frame;
         if (!shapesMoved && now.id == p.lamps[i].id && (now.at - p.lamps[i].at).length() < .5f) p.head.near |= 1u << i;

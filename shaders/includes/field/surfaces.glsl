@@ -176,7 +176,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     result += sampleEmissiveLights(p,n,albedo);
 #endif
 #if FEATURE_POINT_LIGHTS
-    if (!lampsOnly) result += evaluatePointLights(p,n,albedo);
+    if (!lampsOnly && !sightKnown) result += evaluatePointLights(p,n,albedo);
 #endif
     return result;
 }

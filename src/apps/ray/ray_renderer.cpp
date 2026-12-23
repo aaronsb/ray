@@ -2415,7 +2415,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (optics) pc.fieldFlags |= 2048u;
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
-    if (m_shadowPass && !m_field.room && pc.numEmissiveLights && !m_capturePending) {
+    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending) {
         recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
         m_shadowReset = false;
         pc.fieldFlags |= 262144u;
