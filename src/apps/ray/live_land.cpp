@@ -429,7 +429,7 @@ void RayRenderer::LiveLand::rank(Node& n) const {
     // What shows in the middle comes before what is behind the camera.
     const auto d = (n.kind == Sky ? sky : frame).toScene(at) - eye;
     const float look = std::max(focus.at(d, float(.7 * t.size())), soon.at(d, float(.7 * t.size())));
-    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look, std::memory_order_relaxed);
+    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look * magnified(d, float(.7 * t.size())), std::memory_order_relaxed);
 }
 
 // A tile gives way to four when its cells, or the Gaussians on them, would
@@ -440,10 +440,23 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     const float size = float(t.size());
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
-    if (n.kind == Ground) return n.away < fine * size;
+    const float near = magnified(n);
+    if (n.kind == Ground) return n.away < fine * size * near;
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
-    if (t.level == 1) return n.away < reach;
-    return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n);
+    if (t.level == 1) return n.away < reach * near;
+    return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;
+}
+
+// What counts is the angle of a pixel and not the distance. A long lens, or
+// many lines, ask for finer tiles inside the view. Those outside stay as they
+// are. A tile that nobody asks for any more keeps its place until another
+// needs it, so a glance back costs nothing.
+float RayRenderer::LiveLand::magnified(const QVector3D& d, float radius) const {
+    return lens > 1 && (focus.covers(d, radius) || soon.covers(d, radius)) ? 1 + extra * (lens - 1) : 1;
+}
+float RayRenderer::LiveLand::magnified(const Node& n) const {
+    if (lens <= 1) return 1;
+    return magnified(middle(n) - eye, n.radius()) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
 }
 
 // Forest in the middle of the picture shows single trees from further away. A
@@ -587,6 +600,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     trail = sinceFrame.isValid() ? trail + std::min(1.f, sinceFrame.nsecsElapsed() * 1e-9f / .15f) * (focus.forward - trail) : focus.forward;
     sinceFrame.start();
     soon = focus.leading(trail, 2);
+    // The distances here suit 1200 lines through a lens of 30 mm.
+    lens = std::max(1.f, r.m_window->swapChainImageSize().height() / r.m_camera.filmScale / 1500);
     eyeWorld = frame.toWorld(at);
     eyeSky = sky.toWorld(eye - r.cloudDrift());
     ++now;
@@ -683,10 +698,10 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     for (auto* n : shown[Forest]) {
         if (n->tile.level) continue;
         const uint32_t count = std::min(uint32_t(n->plants.size()) - n->trees, smallEach);
-        if (n->small < 0 && n->away < smallReach && count) {
+        if (n->small < 0 && n->away < smallReach * magnified(*n) && count) {
             n->small = take(smallOwner, &Node::small, *n);
             if (n->small >= 0) plant(cmd, smallBase(*n), *n, n->trees, count), n->stamp = ++stamps;
-        } else if (n->small >= 0 && n->away > smallReach + 60) {
+        } else if (n->small >= 0 && n->away > smallReach * magnified(*n) + 60) {
             smallOwner[n->small] = nullptr;
             n->small = -1;
             n->stamp = ++stamps;

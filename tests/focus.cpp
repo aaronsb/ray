@@ -19,6 +19,8 @@ int main() {
     check(near(f.at({5, -100, 0}, 1), .5f), "behind the eye as at the edge");
     check(near(f.at({3, -2, 0}, 10), 1), "all around the eye");
     check(near(f.at({30, 100, 0}, 40), 1), "a wide thing counts by its nearest point");
+    check(f.covers({wide * 100, 100, high * 100}, .1f) && !f.covers({wide * 130, 100, high * 130}, 1), "the cone ends at the corners");
+    check(f.covers({200, 100, 0}, 130) && f.covers({0, -5, 0}, 10) && !f.covers({0, -100, 0}, 10), "a ball reaches into the cone");
     float last = 2;
     for (float x = 0; x < 200; x += 1) {
         const float now = f.at({x, 100, 0}, 0);

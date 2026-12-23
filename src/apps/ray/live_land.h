@@ -124,7 +124,8 @@ struct RayRenderer::LiveLand {
     QVector3D trail;           // the direction of view, following with a delay
     QElapsedTimer sinceFrame;
     float reach = treeReach; // of whole trees, less when there are too many
-    float extra = 1;         // of the forest that the focus adds, less when there is no room
+    float extra = 1;         // of what the focus and the lens add, less when there is no room
+    float lens = 1;          // how much closer the picture brings things than an ordinary one
 
     std::vector<std::thread> threads;
     std::atomic<int> making{0}; // threads that have a tile in work
@@ -139,6 +140,8 @@ struct RayRenderer::LiveLand {
     void rank(Node& n) const;
     bool splits(Node& n) const;
     float closer(const Node& n) const;
+    float magnified(const QVector3D& d, float radius) const;
+    float magnified(const Node& n) const;
     bool hidden(const Tile& tile, const Vec& from) const; // below the horizon
     void makeSky(Node& n) const;
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;
