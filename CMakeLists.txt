@@ -119,6 +119,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/walk.cpp
 )
 
 # ============ CLI TOOLS ============
@@ -134,7 +135,7 @@ if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
 endif()
 find_package(Bullet REQUIRED)
-add_library(ray_physics src/apps/ray/physics.cpp)
+add_library(ray_physics src/apps/ray/physics.cpp src/apps/ray/walker.cpp)
 target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
 target_link_libraries(ray PRIVATE ray_physics)
@@ -164,6 +165,9 @@ if(BUILD_TESTING)
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp)
     target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
     add_test(NAME scene-runtime COMMAND scene_runtime_test)
+    add_executable(walker_test tests/walker.cpp)
+    target_link_libraries(walker_test PRIVATE ray_physics)
+    add_test(NAME walker COMMAND walker_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

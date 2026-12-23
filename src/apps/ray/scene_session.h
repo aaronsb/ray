@@ -48,6 +48,7 @@ class SceneSession : public QMainWindow {
     void updateLiveSplats(bool on);
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
+    void updateWalk(bool on);
     void updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected, bool paused);
 
   private:
@@ -67,6 +68,7 @@ class SceneSession : public QMainWindow {
     void addOrbitControls(QVBoxLayout*);
     void addLiveSplatControls(QVBoxLayout* layout);
     QPushButton* orbitButton = nullptr;
+    QAction* walkAction = nullptr;
     QDoubleSpinBox *orbitSpeed = nullptr, *orbitDistance = nullptr;
     std::array<QDoubleSpinBox*, 3> orbitTarget{};
     QComboBox* targets = nullptr;

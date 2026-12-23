@@ -255,7 +255,7 @@ bool SceneSession::command(const QJsonArray& args) {
         if (args.size() != 2 || args[1].toInt() < 1000 || args[1].toInt() > 4000000) return false;
     } else if (op == "splat-size") {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
-    } else if (op == "splat-geometry" || op == "splat-caustics" || op == "show-splats") {
+    } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats") {
         if (args.size() != 2 || !args[1].isBool()) return false;
     } else if (op == "antialias") {
         if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
@@ -515,6 +515,11 @@ void SceneSession::addOrbitControls(QVBoxLayout* layout) {
     form->addRow(row);
 }
 
+void SceneSession::updateWalk(bool on) {
+    if (auto* box = panel ? panel->findChild<QCheckBox*>("walk") : nullptr) box->setChecked(on);
+    if (walkAction) walkAction->setChecked(on);
+}
+
 void SceneSession::updateOrbit(float x, float y, float z, float distance, float degreesPerSecond) {
     if (!orbitButton) return;
     auto sync = [](QDoubleSpinBox* box, float value) {
@@ -625,6 +630,15 @@ void SceneSession::showInspector(const Scene& scene) {
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
     if (!scene.splats) addLiveSplatControls(layout);
+    auto* walk = new QCheckBox(tr("Walk through the scene (F7)"));
+    walk->setObjectName("walk");
+    walk->setToolTip(tr("W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. "
+                        "Lamps and other tracks keep moving. F7 or Esc returns to the camera path."));
+    connect(walk, &QCheckBox::clicked, this, [this](bool on) {
+        if (!command({"walk", on})) updateWalk(!on);
+    });
+    layout->addWidget(walk);
+    if (walkAction) walkAction->setChecked(false); // a new scene starts on its path
     addOrbitControls(layout);
     auto* tree = new QTreeWidget;
     tree->setHeaderLabels({"Definition", "Arguments"});

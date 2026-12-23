@@ -210,6 +210,8 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (renderer->exporting()) return false;
+            if (args[0] == "walk")
+                return window.setWalking(args[1].toBool());
             if (args[0] == "viewpoint")
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")
@@ -226,6 +228,7 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (args[0] == "orbit") {
+                if (args[1].toDouble()) window.setWalking(false);
                 renderer->setOrbitSpeed(args[1].toDouble());
                 return true;
             }
@@ -271,6 +274,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
+        QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
         if (direct) {
