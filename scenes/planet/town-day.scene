@@ -1,0 +1,7 @@
+; The town of town-built.scene in the afternoon, with all lamps off. The keys are
+; the same.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(sun (azimuth 292) (elevation 34) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(include "town-built.inc")
+(include "town-views.inc")

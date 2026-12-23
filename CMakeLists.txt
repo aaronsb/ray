@@ -173,7 +173,13 @@ if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
         DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
-    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj)
+    # The houses of its town take a few megabytes more.
+    file(GLOB MASONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/town/*.py)
+    add_custom_command(OUTPUT ${PLANTS}/town/town-hall.obj
+        COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/generate.py --models ${PLANTS}/town
+        DEPENDS ${MASONS} COMMENT "Building the houses of scenes/planet" VERBATIM)
+    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj ${PLANTS}/town/town-hall.obj)
 else()
     message(WARNING "The build leaves out scenes/planet, since their plants cannot be grown. That takes Python 3 with NumPy, and a source folder that can be written to.")
 endif()
@@ -232,6 +238,12 @@ if(BUILD_TESTING)
     add_executable(weather_test tests/weather.cpp)
     target_link_libraries(weather_test PRIVATE ray_land Threads::Threads)
     add_test(NAME weather COMMAND weather_test)
+    if(TARGET planet_models)
+        add_executable(town_ground tools/town/ground.cpp)
+        target_link_libraries(town_ground PRIVATE ray_land)
+        add_test(NAME town COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/check.py --ground $<TARGET_FILE:town_ground> --faults)
+    endif()
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
