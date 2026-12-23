@@ -73,6 +73,19 @@ assets, the shader checks each candidate’s instance index before accepting
 it. The photon pass tests primitive bounding boxes and individual analytic
 surfaces. The camera still evaluates the full CSG expression.
 
+## Landscape tiles
+
+A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_land.h). It takes tiles from a seed to the screen in these steps. The [planet page](planet.md) describes the result.
+
+1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest and clouds and splits what would look too coarse from the camera. It puts missing tiles on a list.
+2. **Make.** Threads take the tile that looks largest. `LiveLand::make` asks [planet.cpp](../src/parametric/land/planet.cpp), or [land.cpp](../src/parametric/land/land.cpp) for a flat `land`, for the ground and plants. On a planet, [weather.cpp](../src/parametric/land/weather.cpp) gives the clouds. Then [splat_levels.h](../src/apps/ray/splat_levels.h) merges Gaussians into coarser levels.
+3. **Place.** `LiveLand::place` copies a few finished tiles per frame into fixed slots. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians.
+4. **Draw maps.** `LiveLand::refreshMaps` has a thread draw the shadows of plants, hills and clouds and the leaves over the ground. When the camera has gone far, the origin of the scene moves together with new maps.
+5. **Pick.** `LevelPass::pick` in [splat.cpp](../src/apps/ray/splat.cpp) decides for each plant between triangles and a level of Gaussians, and [world_tree.cpp](../src/apps/ray/world_tree.cpp) builds one ray tree over the instances that rays need. [lamps.cpp](../src/apps/ray/lamps.cpp) writes the tree of lamps.
+6. **Render.** Pass 30 of [ray.comp](../shaders/ray.comp) lights the air, and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, and the splat pass draws over the traced picture. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
+
+A window that has just opened stops waiting after 0.6 seconds and shows the tiles it has. A run with `--screenshot` waits for all of them in its first frame, and not for tiles that a moving camera needs later.
+
 ## One displayed frame
 
 1. `startNextFrame` advances simulation and tracks, handles camera motion
