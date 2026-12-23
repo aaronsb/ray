@@ -298,7 +298,7 @@ and body width grow with it.
 ```
 
 `land` grows ground, plants and distant forest around the camera, wherever it
-goes. It works with caustics off and without physics, and next to meshes that
+goes. It works without physics, and next to meshes that
 stand still. The scene has to bring the models: an `obj-mesh` for each plant and one
 named `covers`, with a triangle in the color of each kind of ground.
 `python3 tools/landscape/generate.py folder --live` writes such a scene as
@@ -325,7 +325,7 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   can replace the angles.
   `(haze 0.000025)` is the part of the light that haze takes away per meter
   at the ground. It works in landscapes, which are scenes of 32 or more
-  meshes without physics or caustics. They have the air of the Earth, where
+  meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where
   one unit is a meter and the air is densest at y = 0.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
   shadows along, in units per second and in degrees as for the sun. Clouds

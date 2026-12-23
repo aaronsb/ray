@@ -164,6 +164,17 @@ struct RayCamera {
         z = targetZ + distance * std::cos(elevation) * std::cos(azimuth);
     }
 
+    // The point that tells the shaders where the camera looks. They subtract
+    // the eye from it. Thousands of kilometers out a float only knows meters,
+    // so a target a few steps ahead would turn the view by degrees, and it
+    // has to lie further away.
+    QVector3D aim() const {
+        QVector3D eye;
+        getPosition(eye[0], eye[1], eye[2]);
+        const float out = eye.length();
+        return out > 1000 * distance ? eye + forward() * out : QVector3D(targetX, targetY, targetZ);
+    }
+
     bool operator==(const RayCamera& other) const {
         return filmScale == other.filmScale && distance == other.distance && azimuth == other.azimuth &&
                elevation == other.elevation && targetX == other.targetX &&
@@ -250,8 +261,10 @@ public:
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
     bool meshBounce() const;
+    size_t ownInstances() const; // how many mesh instances the scene brings itself, which come first
     void meshMoved(size_t index);
     bool photonsPending() const;
+    bool sunIsUp() const;
 
 
     // In-engine object editing (mesh instances)
@@ -372,6 +385,7 @@ private:
     // Vulkan resources
     VkPipeline m_computePipeline = VK_NULL_HANDLE;
     std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
+    std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
@@ -472,6 +486,8 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
+    VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
+    VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
     float m_prevCam[6] = {0, 0, 0, 0, 0, 0};  // Position and target of the previous frame
@@ -646,7 +662,11 @@ private:
     void uploadLights(VkCommandBuffer cmd);
     static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
     std::array<float, 2> m_wind{};
-    double m_windTime = 0, m_windFrom = 0; // clouds stand where they were at m_windFrom
+    static double skyStart() {
+        const double at = qEnvironmentVariable("RAY_SKY_START").toDouble();
+        return std::isfinite(at) ? std::clamp(at, 0., 1e6) : 0;
+    }
+    double m_windTime = skyStart(), m_windFrom = 0; // clouds stand where they were at m_windFrom
     bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
     QVector3D cloudDrift() const { return {float(m_wind[0] * (m_windTime - m_windFrom)), 0, float(m_wind[1] * (m_windTime - m_windFrom))}; }
     void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);
@@ -656,6 +676,7 @@ private:
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
     Focus focus() const;
+    bool shapesReflect() const; // so that things outside the view show in them
     uint32_t m_lateFrame = 0;
     void pickLevels();
     bool levelsSettling() const;

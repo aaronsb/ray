@@ -597,7 +597,7 @@ struct RayRenderer::LevelPass {
         // a shadow by rays into the view. Maps hold the shadows of the rest.
         // Mirrors may look anywhere, so they keep all of them.
         static const bool forced = qEnvironmentVariableIntValue("RAY_TRIM") != 0;
-        const bool trim = forced || (r.m_land && !r.m_csgScene.rootCount());
+        const bool trim = forced || (r.m_land && !r.shapesReflect());
         const float lit = r.m_worldTree && r.m_worldTree->lampCount ? 300 : 0; // lamps cast shadows from any side
         if (trim) left.resize(r.m_meshInstances.size(), 0);
         QVector3D sun;
@@ -1814,6 +1814,20 @@ bool RayRenderer::showLevels(bool on) {
     bindLiveSplats();
     markCameraMotion();
     return true;
+}
+
+bool RayRenderer::shapesReflect() const {
+    const auto& materials = m_materials.materials();
+    const auto& nodes = m_csgScene.nodes();
+    const auto reflects = [&](const auto& n) {
+        const auto type = n.materialId < materials.size() ? materials[n.materialId].type : 0;
+        return type == uint32_t(parametric::MaterialType::Metal) || type == uint32_t(parametric::MaterialType::Glass);
+    };
+    if (std::any_of(nodes.begin(), nodes.end(), reflects)) return true;
+    // Materials from a file are never glass or metal.
+    for (size_t i = 0; i < ownInstances(); ++i)
+        if (m_meshInstances[i].materialId != UINT32_MAX && reflects(m_meshInstances[i])) return true;
+    return false;
 }
 
 Focus RayRenderer::focus() const {

@@ -29,10 +29,18 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
            abs(dot(a.point-p,n)) < .25*patchSize;
 }
 
+// Patches of this size cannot fill a landscape, so land and plants take plain
+// sky light. Shapes keep patches as in a room, because they can have a roof,
+// up to where a patch is 5 pixels wide: 60 m through a lens of 30 mm.
+#define patchesReach (.2*patchSize*float(pc.height)/cam.prevCamPos.w)
+float fieldSure = 0.; // how well the last answer was known, 0 to 1
+
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
-    // Patches of this size cannot fill a landscape. Take plain sky light.
 #ifndef ROOM_FIELD
-    if (manyInstances) return landscapeLight(p,n);
+    if (manyInstances && (!hasLand || bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) {
+        fieldSure = 1.;
+        return landscapeLight(p,n);
+    }
 #endif
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
@@ -74,7 +82,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     bool vacant = prior.surface == 0u;
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
-    bool readOnly = thisPass == 13u || thisPass >= 15u || (thisPass == 9u && (pc.fieldFlags & 16384u) != 0u);
+    bool readOnly = thisPass == 1u || thisPass == 13u || thisPass >= 15u || (thisPass == 9u && (pc.fieldFlags & 16384u) != 0u);
     if (!readOnly) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
         if (valid && (gi.samples[id].status & 3u) != 0u && !outdated(gi.samples[id].status)) {
@@ -130,9 +138,17 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         fine += sampleLight*(w*w*smoothstep(0.,6.,float(gi.samples[k].batches)));
     }
     vec3 priorLight = debugField() ? vec3(.01,.14,.85) : vec3(pc.skyAmbient);
+    fieldSure = smoothstep(0.,2.5,fine.a);
+#ifndef ROOM_FIELD
+    if (manyInstances && !debugField()) priorLight = .2*landscapeLight(p,n);
+#endif
     // A single normalized sample would otherwise cancel its own falloff.
     vec3 base = mix(priorLight, broad.rgb/max(broad.a,1e-6), smoothstep(0.,1.25,broad.a));
-    return mix(base, fine.rgb/max(fine.a,1e-6), smoothstep(0.,2.5,fine.a));
+    vec3 light = mix(base, fine.rgb/max(fine.a,1e-6), smoothstep(0.,2.5,fine.a));
+#ifndef ROOM_FIELD
+    if (manyInstances && !debugField()) light = mix(light,landscapeLight(p,n),smoothstep(.75*patchesReach,patchesReach,distance(p,pc.camPos)));
+#endif
+    return light;
 }
 
 // For small sets of glass spheres the projected limb gives a continuous
@@ -183,6 +199,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             visibility = cellSun(origin,n,dir,sunSurface);
             hills = false;
 #endif
+        } else if (manyInstances && hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat)) {
+            visibility = 0.; // a roof is found sooner than a leaf
         } else if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
             // Rooms are bright all around. In a landscape the sky light does that.
             visibility = manyInstances ? 0. : .3;
@@ -190,8 +208,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             visibility = sphereVisibility(origin,dir);
             if (visibility < 0.) {
                 visibility = 1.;
-                if (hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
-                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS || manyInstances ? 0. : .3;
+                if (!manyInstances && hitCSG(origin,dir,EPSILON,T_MAX,t,normal,mat))
+                    visibility = pc.causticPasses > 0u && materials[mat].type == MAT_GLASS ? 0. : .3;
             }
         }
 #endif
@@ -220,6 +238,25 @@ bool splatted(uint surface) {
            (meshInstances[surface & 0x7fffffffu].flags & 4u) != 0u;
 }
 
+#if FEATURE_CAUSTIC_MAP
+// On a land the photons only meet shapes and the scene's own meshes. The air,
+// clouds, hills and trees take their share of the sun here.
+vec3 causticLight(vec3 p, vec3 n, uint surface) {
+#ifndef ROOM_FIELD
+    if (hasLand && ofLand(surface)) return vec3(0.);
+#endif
+    vec3 found = sampleCausticMap(p,n);
+#ifndef ROOM_FIELD
+    vec3 sun, color;
+    if (hasLand && any(greaterThan(found,vec3(0.))) && getSunLight(sun,color)) {
+        float leaves = treeShade(p,sun);
+        found *= cloudShade(p)*hillShade(p)*airGain(p,sun)*(leaves < 0. ? 1. : leaves);
+    }
+#endif
+    return found;
+}
+#endif
+
 vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
@@ -228,7 +265,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
-    result += sampleCausticMap(p,n)*albedo;
+    result += causticLight(p,n,surface)*albedo;
 #endif
     return result;
 }
@@ -236,8 +273,21 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
 // Follow one diffuse bounce. False if it leaves the scene or meets a surface
 // that does not scatter. Projectors, glass and explicit emitters belong to
 // the live direct and caustic terms.
+uint bounceSurfaceId;  // what the last ray met, 0 for nothing
+bool bouncePasses;     // it goes on from there, by way of a mirror or glass
+vec3 bounceTo, bounceTint;
+#ifndef ROOM_FIELD
+void passOn(Material m, vec3 at, vec3 n, vec3 d, out vec3 p) {
+    bouncePasses = true;
+    p = at+(m.type == MAT_METAL ? 2. : -2.)*EPSILON*n*(dot(d,n) < 0. ? 1. : -1.);
+    bounceTo = m.type == MAT_METAL ? reflect(d,n) : d; // glass bends it, which hardly shows in a mean
+    bounceTint = m.type == MAT_METAL ? vec3(m.r,m.g,m.b) : sqrt(vec3(m.r,m.g,m.b));
+}
+#endif
 bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 albedo, out vec3 light) {
     light = vec3(0.);
+    bounceSurfaceId = 0u;
+    bouncePasses = false;
     float t;
     vec3 n;
     int mat;
@@ -255,7 +305,11 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
     uint meshMat, instance, face;
     if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
+#ifndef ROOM_FIELD
+        if (hasLand && (m.type == MAT_METAL || m.type == MAT_GLASS)) passOn(m,origin+meshT*d,meshN,d,p);
+#endif
         if (m.type != MAT_DIFFUSE) return false;
+        bounceSurfaceId = 0x80000000u | instance;
         p = origin+meshT*d;
         normal = meshN;
         albedo = vec3(m.r,m.g,m.b);
@@ -267,9 +321,21 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
     } else {
         if (!hit) {
             if (thisPass == 1u) light = vec3(pc.skyAmbient);
+#ifndef ROOM_FIELD
+            if (hasLand && thisPass == 1u) light = openSky(origin,d);
+#endif
             return false;
         }
         Material m = materials[mat];
+        bounceSurfaceId = 2u+root;
+#ifndef ROOM_FIELD
+        // A place on the edge of a floor can lie a hair inside the wall. What
+        // leaves the wall on its far side has not seen the light there.
+        if (hasLand && m.type != MAT_GLASS && dot(d,n) > 0.) return false;
+        if (hasLand && (m.type == MAT_METAL || m.type == MAT_GLASS)) {
+            passOn(m,origin+t*d,n,d,p);
+        }
+#endif
         if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return false;
         p = origin+t*d;
         normal = n;
@@ -337,7 +403,7 @@ void updateSurface() {
         reset = old.surface != a.surface || any(notEqual(a.point,old.point)) || any(notEqual(a.normal,old.normal));
         busy = lane < lanes;
     }
-    vec3 p, normal, albedo, light = vec3(0.);
+    vec3 p, normal, albedo, light = vec3(0.), from, to;
     bool hit = false;
     if (busy) {
         uint batch = remembering ? pc.fieldFrame : reset ? 0u : gi.samples[id].batches;
@@ -348,8 +414,20 @@ void updateSurface() {
         float turn = float(pcgHash(id ^ pcgHash(batch))) / 4294967296.;
         float angle = fract(turn + (float(bitfieldReverse(lane) >> (remembering ? 26 : 27)) + rand())/float(lanes));
         vec3 d = cosineWeightedHemisphere(a.normal,radius2,angle);
-        hit = bounceSurface(a.point + a.normal*(2.*EPSILON),d,p,normal,albedo,light);
+        from = a.point + a.normal*(2.*EPSILON);
+        to = d;
     }
+#ifndef ROOM_FIELD
+    // In a landscape a ray goes on by way of mirrors, and from wall to wall
+    // until one already knows its light. The land knows the light it gets.
+    const bool walks = hasLand && thisPass == 1u;
+#else
+    const bool walks = false;
+#endif
+    vec3 through = vec3(1.), sum = vec3(0.);
+    bool going = busy;
+    if (walks) states = 8u;
+    else if (busy) hit = bounceSurface(from,to,p,normal,albedo,light);
 #ifndef ROOM_FIELD
     if (sighting) {
         rngState = pcgHash(id ^ pcgHash(shadowFrame));
@@ -362,7 +440,15 @@ void updateSurface() {
         sightLit = sightDark = 0u;
     }
 #endif
-    for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : 1u); ++state) {
+    for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : walks ? 8u : 1u); ++state) {
+        if (walks) {
+            hit = going && bounceSurface(from,to,p,normal,albedo,light);
+            if (going && !hit) {
+                going = bouncePasses;
+                if (going) through *= bounceTint, from = p, to = bounceTo;
+                else sum += through*light;
+            }
+        }
         if (hit && state < states) {
 #ifndef ROOM_FIELD
             if (remembering) lampPlace = memoryPlace[memoryJob[job].slot[state]].xyz;
@@ -373,6 +459,20 @@ void updateSurface() {
             light *= min(1.,(remembering ? 16. : 4.)/max(.001,dot(light,vec3(.2126,.7152,.0722))));
         } else if (remembering) light = vec3(0.);
 #ifndef ROOM_FIELD
+        if (walks) {
+            if (hit) {
+                sum += through*light;
+                through *= albedo;
+                sum += through*gatherLight(p,normal,bounceSurfaceId,false)*(ofLand(bounceSurfaceId) ? 1. : fieldSure);
+                going = !ofLand(bounceSurfaceId) && fieldSure < 1.;
+                through *= 1.-fieldSure;
+                from = p+normal*(2.*EPSILON);
+                to = cosineWeightedHemisphere(normal,rand(),rand());
+            }
+            // Patches learn from each other, so one bad value would spread to all.
+            if (state == 7u) integratePatch(id,any(isnan(sum)) || any(isinf(sum)) ? vec3(0.) : min(sum,vec3(16.)),lanes,reset);
+            continue;
+        }
         if (remembering) remember(job,state,light);
         else if (!sighting)
 #endif

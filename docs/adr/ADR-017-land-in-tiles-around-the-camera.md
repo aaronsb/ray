@@ -1,6 +1,6 @@
 # ADR-017: Land that grows in tiles around the camera
 
-> Working draft. It runs on `explore/clouds` with one landscape.
+> Working draft. It is on main and has been tried with one landscape.
 
 Status: Draft
 Date: 2026-12-23
@@ -17,7 +17,7 @@ The first landscape was written to files once, with its detail around one spot. 
 1. **The world is a function.** Height, ground cover and plants follow from a seed and a place alone (`src/parametric/land`). Any tile can be made at any time, on any thread, and fits its neighbors without knowing them.
 2. **Detail is a quadtree around the live camera.** A tile splits into four when its cells or Gaussians would look too wide from here. Ground and forest have trees of their own, since they need detail at different distances.
 3. **A tile stays until all four that replace it are ready.** Threads make tiles and a few reach the GPU in each frame, so a fast camera sees coarser land for a moment and never a hole or a stall.
-4. **Trees keep their places through all levels.** Whole models up to 700 m, about ten Gaussians merged from the same model up to 1.8 km, about four up to 3.3 km, then one Gaussian for each stand of trees. In the middle of the picture the last two distances are up to twice as far, see [ADR-015](ADR-015-splat-levels-for-distant-copies.md). When the buffer of tiles is full, that addition goes first, and whole trees only after it.
+4. **Trees keep their places through all levels.** Whole models up to 700 m, about ten Gaussians merged from the same model up to 1.8 km, about four up to 3.3 km, then one Gaussian for each stand of trees. In the middle of the picture the last two distances are up to twice as far, see [ADR-015](ADR-015-splat-levels-for-distant-copies.md). All these distances are for a picture of 1,200 lines through a lens of 30 mm. A longer lens or more lines move them out in proportion, inside the view, since what counts is the angle of a pixel. When the buffer of tiles is full, those additions go first, and whole trees only after them.
 5. **Slots have fixed sizes.** Every slot of ground owns a part of the vertex buffer and a hierarchy for rays, which is built again when a new tile moves in.
 6. **Rays only meet plants they need:** those drawn as triangles, and those near enough to cast a shadow into the view. A scene with solids that could mirror the world keeps all plants within 700 m.
 7. **Maps of shadow and canopy follow the camera.** Threads draw them anew every 250 m into a second buffer, and the GPU copies them over between frames.

@@ -241,6 +241,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/images.py  # requires Pillow
+python3 tests/land.py    # requires Pillow, shapes on a planet
 ```
 
 CTest discovers playable scene files, excludes library data and runs the

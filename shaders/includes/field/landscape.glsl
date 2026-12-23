@@ -65,6 +65,27 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
 
+// What comes from one direction where nothing stands in the way.
+vec3 openSky(vec3 p, vec3 d) {
+    vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
+    getSunLight(sunward,sun);
+    if (standColor[4].w > 0.) {
+        float mu = airMu(p,sunward);
+        over = normalize(p+vec3(0.,airRadius,0.));
+        day = airDay(mu)/airDay(standColor[4].w);
+        night = vec3(3.e-6,3.6e-6,5.e-6);
+        sunward -= (dot(sunward,over)-mu)*over;
+    }
+    vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),.5+.5*dot(d,over));
+    sky *= 1.+.5*dot(d,normalize(sunward+(.3-dot(sunward,over))*over))*vec3(1.,.9,.7);
+    return pc.skyAmbient*day*sky+night;
+}
+
+// Ground and plants, not the shapes and meshes that the scene brings itself.
+bool ofLand(uint surface) {
+    return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes);
+}
+
 const int shadeSide = 4096;
 
 // Share of the sun between the plants, -1 outside the map.
@@ -99,13 +120,27 @@ vec3 towardSun(vec3 sun) {
     return normalize(sun+off*(cos(angle)*u+sin(angle)*cross(sun,u)));
 }
 bool lampBlocked(vec3 p, uint i); // lamps.glsl
-bool sunBlocked(vec3 p, vec3 sun) {
-    vec3 dir = towardSun(sun), normal;
+bool sunBlockedAlong(vec3 p, vec3 dir) {
+    vec3 normal;
     float t;
     uint mesh;
     int mat;
     p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
-    return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh) || hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat);
+    return hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat) || hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh);
+}
+bool sunBlocked(vec3 p, vec3 sun) { return sunBlockedAlong(p,towardSun(sun)); }
+
+// The share of the sun's disk in view, from rays spread evenly over it.
+float sunShareNow(vec3 p, vec3 sun) {
+    const int n = 12;
+    uint own = pcgHash(gl_GlobalInvocationID.x ^ pcgHash(gl_GlobalInvocationID.y ^ pcgHash(pc.fieldFrame)));
+    float turn = 6.2831853*float(own & 65535u)/65536., shift = float(own >> 16)/65536., lit = 0.;
+    vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.))), v = cross(sun,u);
+    for (int i=0; i<n; ++i) {
+        float angle = turn+2.3999632*float(i), off = tan(pc.sunAngularRadius)*sqrt((float(i)+shift)/float(n));
+        if (!sunBlockedAlong(p,normalize(sun+off*(cos(angle)*u+sin(angle)*v)))) ++lit;
+    }
+    return lit/float(n);
 }
 
 // Where the answer for a key is stored, in one of four places. A new key takes
@@ -191,14 +226,16 @@ float askSun(uint splat, vec3 p, vec3 sun) {
 // own, it leans on a cell four times as wide, which fills much sooner.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it stands in
-    // until there are enough of them.
-    float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
+    // until there are enough of them. It knows no roofs, so shapes only go by
+    // their rays.
+    bool shape = hasLand && !ofLand(surface);
+    float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
     // The map knows no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
     if (!land && far == 1.) return mapped;
-    bool bare = far == 1. || (land && mapped < 0. && away > 1000.);
+    bool bare = far == 1. || (land && !shape && mapped < 0. && away > 1000.);
     if (bare) {
         bool sure;
         float hills = hillShade(p,sure);
@@ -230,6 +267,9 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
         rays += uvec2(1u,blocked ? 0u : 1u);
         broad += uvec2(1u,blocked ? 0u : 1u);
     }
+    // On a smooth wall the few rays of a cell would show as grain, and so would
+    // an answer that belongs to another key. Where they are not all alike, look.
+    if (shape && broad.x >= 4u && !(rays.y == rays.x && broad.y == broad.x) && !(rays.y == 0u && broad.y == 0u)) return sunShareNow(p,sun);
     // The wide cell counts as four rays at first and not at all in the end.
     float lean = max(0.,4.-.4*float(rays.x));
     float guess = float(broad.y)/float(max(1u,broad.x));
