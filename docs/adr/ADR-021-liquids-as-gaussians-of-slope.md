@@ -16,7 +16,16 @@ This record is about how a liquid looks and moves on a small scale. Why a coast 
 
 ## Proposed decision
 
-1. **Substance and form are separate.** A substance has an index of refraction, absorption and scattering for each color, density, surface tension and viscosity. A form is a film, a level surface in a hollow, or a level that a whole body shares. Names in code, scenes and docs use the form (lake, ocean, puddle), never the substance.
+1. **A liquid is a material, and its form decides how it is simulated.** Liquids become a material family beside metals, crystals, minerals and the rest. To the index of refraction and the absorption that glass already has, a liquid adds density, surface tension and viscosity. The material is the same in a cup and in an ocean, but the work is not:
+
+| Form | What moves | What is drawn |
+| --- | --- | --- |
+| In a cup or tray | A surface held by walls, which tilts, sloshes and answers to bodies in it | A closed volume like glass, with rays bent on the way in and out |
+| Film | Nothing, or it dries | A change to the solid below it |
+| Puddle, lake | Small waves from the wind on a level surface | A surface with ground below it |
+| Ocean | Waves from the wind over a level that the whole body shares | The same surface in tiles, from the shore to orbit |
+
+   The scene names the form, or a hollow and a level imply it. Names in code, scenes and docs use the form (lake, ocean, puddle) or the name of the material.
 2. **The surroundings come from the scope the liquid is in.** Gravity, wind and the density of the air belong to a room or a body. A scene without any gets plain defaults, so a tray in a box needs no planet.
 3. **Waves have three owners, chosen by the size of a pixel.** Waves much longer than a pixel move the surface. Waves about as long tilt its normal. Shorter ones become a Gaussian of slopes, a mean and a covariance along two axes. What leaves one owner arrives at the next, so the sum of the squares of the slopes stays the same at every distance.
 4. **That Gaussian follows the rule of the splat levels.** ADR-015 merges leaves by mean and covariance. Patches of a liquid merge in the same way, only with slopes in place of positions. A distant lake is then a few numbers for each cell and costs the same in calm and in storm.
@@ -54,16 +63,17 @@ The numbers of a substance decide the character of its waves. Values for Titan a
 
 - The size and air of the Earth are constants in `planet.h`, `land.h`, `live_land.cpp`, `air_tables.h` and `air.glsl`. Another body needs them as data.
 - The land has no hollows. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
+- A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
 - How much slope a wind gives is measured for water on the Earth (Cox and Munk 1954). For other liquids and airs it is a guess.
 
 ## Experiments, in order
 
 1. One lake in a hollow of the first valley: level surface, reflection, absorption, small waves as a Gaussian. Limit: 2 ms of GPU time on the 7900 XTX, no seam between the three owners while the camera rises from 2 m to 2 km, and unchanged pictures without the lake.
-2. The same liquid in a tray in a box, without any land.
+2. The same material in a cup in a Cornell box, without any land. This is the other way of simulating, and it shows whether one material can serve both.
 3. The same lake with the numbers of methane, and air as data.
 4. A film on rock, then puddles.
-5. A ball dropped into the tray, with wave packets.
+5. A ball dropped into the cup, with wave packets.
 
 ## Alternatives
 
