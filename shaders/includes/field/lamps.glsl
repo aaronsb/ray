@@ -14,10 +14,10 @@ struct Lamp {
     vec3 light;  // over the square of the distance, averaged over all directions
     float focus; // of the beam, 0 for all around
     vec3 aim;
-    uint own;    // tells its answers apart, and changes when it moves
+    uint own;    // tells its answers apart
     float reach; // from the middle to the furthest lamp of a group, 0 for a single one
     uint next;
-    uint soft;   // 1 for lit ground, which shows by itself
+    uint kind;   // 1 for lit ground, 2 for a glowing shape, and from 4 up the frame when it moved, plus 1
     float peak;  // of the beam, against the mean over all directions
 };
 layout(std430, binding=33) readonly buffer Lamps {
@@ -25,6 +25,7 @@ layout(std430, binding=33) readonly buffer Lamps {
     Lamp landLamp[];
 };
 bool lampLit() { return lampTotal > 0u; }
+bool soft(Lamp s) { return (s.kind & 1u) != 0u; }
 uint lampKey = 0u;       // of the splat or the surface that asks, 0 for nobody
 bool lampSplat = false;
 float lampFootprint = 1.; // pixels that the asking splat covers, at most 1
@@ -33,7 +34,7 @@ float lampFootprint = 1.; // pixels that the asking splat covers, at most 1
 // moves light and makes none. A little spills to all sides.
 float beamShare(Lamp s, vec3 from) {
     // Lit ground shines with the cosine. In a group focus is the share of that.
-    if (s.soft != 0u) return 1.-s.focus+4.*s.focus*max(0.,dot(s.aim,from));
+    if (soft(s)) return 1.-s.focus+4.*s.focus*max(0.,dot(s.aim,from));
     if (s.focus <= 0.) return 1.;
     float lobe = 2.*s.focus/(1.-exp(-2.*s.focus))*exp(s.focus*(dot(s.aim,from)-1.));
     return .98*lobe+.02;
@@ -41,10 +42,10 @@ float beamShare(Lamp s, vec3 from) {
 
 vec3 towardLamp(Lamp s, vec3 p) {
     // Lit ground lies flat, a little higher so that small bumps do not hide it.
-    if (s.soft != 0u) p = s.at-s.aim;
+    if (soft(s)) p = s.at-s.aim;
     vec3 d = normalize(s.at-p), u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.)));
     float angle = 6.2831853*rand(), off = s.radius*sqrt(rand());
-    return s.at+off*(cos(angle)*u+sin(angle)*cross(d,u))+(s.soft != 0u ? .5+.03*s.radius : 0.)*s.aim;
+    return s.at+off*(cos(angle)*u+sin(angle)*cross(d,u))+(soft(s) ? .5+.03*s.radius : 0.)*s.aim;
 }
 bool lampBlocked(vec3 p, uint i) {
     Lamp s = landLamp[i];
@@ -53,7 +54,7 @@ bool lampBlocked(vec3 p, uint i) {
     to /= far;
     float past = 2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos));
     // A ray ends before the lamp, and on lit ground just above it.
-    float end = (s.soft != 0u ? min(s.radius,1.) : s.radius)+2.*past;
+    float end = (soft(s) ? min(s.radius,1.) : s.radius)+2.*past;
     return far > end && inShadowAreaLight(p+past*to,to,far-end,true);
 }
 
@@ -67,25 +68,25 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
     Lamp s = landLamp[i];
     vec3 which = vec3(uintBitsToFloat(s.own & 0x3fffffffu),1.,0.);
     float pixel = length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height), wide = 1.5*pixel*clamp(sqrt(16./worth),1.,8.);
-    wide = max(max(1.e-3,wide),min(8.,(s.soft != 0u ? 2. : .5)*s.radius/far));
+    wide = max(max(1.e-3,wide),min(8.,(soft(s) ? 2. : .5)*s.radius/far));
     int level = int(ceil(log2(wide)));
-    uint tag, broadTag = 0u, broadSlot = noSlot, slot;
+    uint tag, broadTag = 0u, broadSlot = noSlot, slot, moved = s.kind >> 2;
     uvec2 rays, broad = uvec2(0u);
     bool own = lampSplat && worth > 4.; // a splat close to a lamp has its own
     if (own) {
-        slot = sunSlot(lampKey,which,tag,rays);
-        broadSlot = sunSlot(placeKey(p),which,broadTag,broad);
+        slot = sunSlot(lampKey,which,moved,tag,rays);
+        broadSlot = sunSlot(placeKey(p),which,moved,broadTag,broad);
     }
     else {
         // Splats of a tree share what a piece of it sees, on all its sides.
         uint surface = lampSplat ? 1u : lampKey;
         if (lampSplat) { level = max(level,0); n = vec3(1.); }
-        slot = sunSlot(cellKey(p,n,surface,level),which,tag,rays);
-        if (worth > 1.) broadSlot = sunSlot(cellKey(p,n,surface,level+2),which,broadTag,broad);
+        slot = sunSlot(cellKey(p,n,surface,level),which,moved,tag,rays);
+        if (worth > 1.) broadSlot = sunSlot(cellKey(p,n,surface,level+2),which,moved,broadTag,broad);
     }
     // One ray soon, more over the next frames, and then one now and again. All
     // pixels of a cell together ask for about two in a frame.
-    float often = rays.x == 0u ? 1. : rays.x < 12u ? .25 : 1./64.;
+    float often = rays.x == 0u ? 1. : rays.x < 12u ? (moves(moved) ? .5 : .25) : 1./64.;
     float share = own ? lampFootprint : min(1.,2.*pixel*pixel/exp2(2.*float(level)));
     float dice = float(pcgHash(tag ^ pcgHash(pc.fieldFrame ^ i*0x9e3779b9u ^ pcgHash(floatBitsToUint(p.x) ^ floatBitsToUint(p.z)))))/4294967296.;
     if (dice < often*min(1.,worth)*share) {
@@ -147,15 +148,17 @@ vec3 lampsInView(vec3 color, vec3 from, vec3 dir, inout float depth) {
     float nearest = depth > 0. ? depth : 1.e30;
     for (uint i=0u; i<lampTotal; ) {
         Lamp s = landLamp[i];
-        if (s.soft != 0u) { i = s.next; continue; } // lit ground shows by itself
+        if (soft(s)) { i = s.next; continue; } // lit ground shows by itself
         vec3 d = s.at-from;
         float along = dot(d,dir), off2 = dot(d,d)-along*along, pixel = .75*max(along,0.)*cam.prevCamPos.w/float(pc.height);
         float bound = s.reach > 0. ? s.reach+pixel : max(s.radius,pixel);
         bool past = along+s.reach <= 0. || along-s.reach > nearest || off2 > bound*bound;
-        if (!past && s.reach > pixel) { ++i; continue; }
+        // So does a glowing shape, unless it is narrower than a pixel.
+        bool shape = (s.kind & 2u) != 0u && s.radius > pixel;
+        if (!past && (s.reach > pixel || shape && s.reach > 0.)) { ++i; continue; }
         i = s.next;
         float wide = max(max(s.radius,s.reach),pixel);
-        if (past || along <= 0. || along > nearest || off2 > wide*wide) continue;
+        if (past || shape || along <= 0. || along > nearest || off2 > wide*wide) continue;
         // Its light, spread over the disk that is drawn.
         vec3 seen = s.light*beamShare(s,-dir)/(PI*wide*wide);
         if (wide <= s.radius) { color = seen; nearest = depth = along; }

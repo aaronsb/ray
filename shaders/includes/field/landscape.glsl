@@ -111,8 +111,12 @@ bool sunBlocked(vec3 p, vec3 sun) {
 // the one that nobody asked for in a while, or else the one with the fewest
 // rays. A word holds 20 bits of the key, the time of its last use in steps of
 // 128 frames, how many rays there were and how many met nothing.
+//
+// moved is the frame in which a lamp last moved plus 1, or 0. Answers from
+// before that count as 4 rays, so new ones soon outweigh them.
 uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
-uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
+bool moves(uint moved) { return moved != 0u && pc.fieldFrame+1u-moved < 16u; }
+uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
     tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
     uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
@@ -120,8 +124,10 @@ uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
     for (uint slot=first; slot<first+4u; ++slot) {
         uint word = sunSeen[slot], age = now-(word >> 8) & 15u;
         if (word >> 12 == tag && (word & 0xf0u) != 0u) {
-            if (age != 0u) sunSeen[slot] = (word & ~0xf00u) | now << 8;
             rays = uvec2(word >> 4 & 15u,word & 15u);
+            bool old = moved != 0u && rays.x > 4u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7));
+            if (old) rays = uvec2(4u,(4u*rays.y+min(rays.x-1u,uint(float(rays.x)*rand())))/rays.x);
+            if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
         }
         uint idle = (age > 4u ? 32u : 16u)-(word >> 4 & 15u);
@@ -132,6 +138,7 @@ uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
     }
     return best;
 }
+uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
 void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
     // The old ones count for less. Rounding by chance lets a share reach 0 and 1.
     if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);

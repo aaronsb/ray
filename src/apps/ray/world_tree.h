@@ -57,6 +57,8 @@ struct RayRenderer::WorldTree {
     size_t lampsLit = 0, groundLit = 0;  // in that list
     struct Bounces;
     std::shared_ptr<Bounces> bounces;
+    struct Known;
+    std::shared_ptr<Known> known;
     void createLamps();
     void recordLamps(VkCommandBuffer cmd);
     void clearAsked(VkCommandBuffer cmd); // the queue of rays, see field/levels.glsl
