@@ -53,6 +53,7 @@ struct RayRenderer::LiveLand {
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
         std::vector<parametric::GPUVertex> vertices;
         std::vector<uint32_t> materials;  // of each cell
+        std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
         uint32_t trees = 0;
         int slot = -1, small = -1;        // of ground, trees or an anchor, and of small plants
@@ -66,7 +67,7 @@ struct RayRenderer::LiveLand {
         float radius() const { return (hi - lo).length() / 2; }
     };
 
-    static constexpr uint32_t groundSlots = 768, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096;
+    static constexpr uint32_t groundSlots = 1536, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096;
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
@@ -134,6 +135,7 @@ struct RayRenderer::LiveLand {
     // Ground is built into the hierarchies that the slots had from the start.
     parametric::GPUVertex* vertexMap = nullptr;
     parametric::GPUTriangle* triangleMap = nullptr;
+    uint32_t* indexMap = nullptr;
     VkBuffer index{}, scratch{};
     VkDeviceMemory indexMemory{}, scratchMemory{};
     VkDeviceAddress vertexAddress = 0, indexAddress = 0, scratchAddress = 0;

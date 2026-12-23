@@ -137,7 +137,7 @@ std::vector<double> Land::heights(double x0, double z0, double step_, int n, dou
         for (size_t k = 0; k < count; ++k) out[k] = noise(u[k], w[k]);
         return out;
     };
-    const Relief r = relief(cell, std::move(peaks), ridges, band);
+    const Relief r = relief(cell, 0, std::move(peaks), ridges, band);
     std::vector<double> y(count);
     for (size_t k = 0; k < count; ++k) {
         const Valley v(x[k], z[k]);

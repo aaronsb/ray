@@ -167,7 +167,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
         vk->vkFreeMemory(dev, *memory, nullptr);
         *buffer = {}, *memory = {};
     }
-    vertexMap = nullptr, triangleMap = nullptr, spareMap = nullptr;
+    vertexMap = nullptr, triangleMap = nullptr, indexMap = nullptr, spareMap = nullptr;
 }
 
 void RayRenderer::LiveLand::createBuffers() {
@@ -186,17 +186,9 @@ void RayRenderer::LiveLand::createBuffers() {
     map(r.m_meshVertexBufferMemory, vertexMap);
     map(r.m_meshTriBufferMemory, triangleMap);
     vertexAddress = address(r.m_meshVertexBuffer);
-    // All slots join their points alike.
-    const auto& range = r.m_meshRanges[firstMesh];
-    r.createBuffer(trisEach * 12, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+    r.createBuffer(VkDeviceSize(groundSlots) * trisEach * 12, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, index, indexMemory);
-    uint32_t* to = nullptr;
-    map(indexMemory, to);
-    for (uint32_t i = 0; i < trisEach; ++i) {
-        const auto& t = r.m_meshTriangles[range.triBase + i];
-        for (uint32_t v : {t.v0, t.v1, t.v2}) *to++ = v - range.vertBase;
-    }
-    vk->vkUnmapMemory(dev, indexMemory);
+    map(indexMemory, indexMap);
     indexAddress = address(index);
 }
 
@@ -291,6 +283,13 @@ void RayRenderer::LiveLand::make(Node& n) const {
         for (int edge = 0; edge < 4; ++edge)
             for (int i = 0; i < side; ++i) edge < 2 ? add(i, edge ? side - 1 : 0, deep) : add(edge == 3 ? side - 1 : 0, i, deep);
         for (auto c : cover) n.materials.push_back(coverMaterial[c]);
+        // A crest that crosses the cuts would look like a saw.
+        for (int j = 0; j < Land::cells; ++j)
+            for (int i = 0; i < Land::cells; ++i) {
+                const auto* a = &point[size_t(j) * side + i];
+                const auto rise = [&](const QVector3D& p, const QVector3D& q) { return std::abs(QVector3D::dotProduct(p - q, n.axis[1])); };
+                n.turned.push_back(rise(a[1], a[side]) < rise(a[0], a[side + 1]));
+            }
         return;
     }
     n.hi[1] += 50;
@@ -393,7 +392,8 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     const auto& t = n.tile;
     if (!t.level) return false;
     const float size = float(t.size());
-    if (n.kind == Ground) return n.away < 1.5f * size;
+    static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
+    if (n.kind == Ground) return n.away < fine * size;
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     return n.away < (t.level == 1 ? reach : t.level == 2 ? sketchReach : 3.25f * size);
 }
@@ -638,8 +638,15 @@ bool RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
     }
     const auto& range = r.m_meshRanges[firstMesh + n.slot];
     memcpy(vertexMap + range.vertBase, n.vertices.data(), n.vertices.size() * sizeof(n.vertices[0]));
+    auto* index = indexMap + size_t(n.slot) * trisEach * 3;
     for (uint32_t i = 0; i < trisEach; ++i) {
         auto t = r.m_meshTriangles[range.triBase + i];
+        if (i / 2 < n.turned.size() && n.turned[i / 2]) {
+            const uint32_t a = t.v0;
+            if (i & 1) t.v0 = a + 1, t.v1 = a + side + 1, t.v2 = a + side;
+            else t.v2 = a + side;
+        }
+        for (uint32_t v : {t.v0, t.v1, t.v2}) *index++ = v - range.vertBase;
         // The skirt looks like the cell above it.
         uint32_t cell = i / 2;
         if (cell >= n.materials.size()) {
@@ -707,7 +714,7 @@ void RayRenderer::LiveLand::rebuild(VkCommandBuffer cmd) {
             info.dstAccelerationStructure = r.m_bottomLevels[r.m_meshLevels[mesh]].handle;
             info.scratchData.deviceAddress = scratchAddress + (i - from) * scratchEach;
             builds.push_back(info);
-            ranges.push_back({trisEach, 0, r.m_meshRanges[mesh].vertBase, 0});
+            ranges.push_back({trisEach, uint32_t(rebuilt[i]->slot) * trisEach * 12, r.m_meshRanges[mesh].vertBase, 0});
         }
         std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> pointers;
         for (const auto& range : ranges) pointers.push_back(&range);

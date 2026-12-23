@@ -154,12 +154,14 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it stands in
     // until there are enough of them.
     float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
-    if (far == 1.) return mapped;
+    // The map knows no hills. Rays to the ground alone find them.
+    bool bare = far == 1.;
     // Told apart by where the instance stands. Its number may go to another.
     if ((surface & 0x80000000u) != 0u) {
         MeshInstance inst = meshInstances[surface & 0x7fffffffu];
         surface = pcgHash(floatBitsToUint(inst.l2w0.w) ^ pcgHash(floatBitsToUint(inst.l2w2.w)));
     }
+    if (bare) surface = pcgHash(~surface);
     float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
     int level = int(ceil(log2(wide)));
     uint tag, broadTag;
@@ -169,7 +171,10 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
     if (rays.x < 4u || (chance & (rays.x < 12u ? 1u : 31u)) == 0u) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
+        uint all = meshMask;
+        if (bare) meshMask = 8u;
         bool blocked = sunBlocked(p,sun);
+        meshMask = all;
         storeSun(slot,tag,rays,blocked);
         storeSun(broadSlot,broadTag,broad,blocked);
         rays += uvec2(1u,blocked ? 0u : 1u);
@@ -178,8 +183,9 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // The wide cell counts as four rays at first and not at all in the end.
     float lean = max(0.,4.-.4*float(rays.x));
     float guess = float(broad.y)/float(max(1u,broad.x));
-    if (mapped >= 0.) guess = mix(guess,mapped,4./(4.+float(broad.x)));
-    return mix((float(rays.y)+lean*guess)/(float(rays.x)+lean),mapped,far);
+    if (mapped >= 0. || bare) guess = mix(guess,(bare ? 1. : mapped)*hillShade(p),4./(4.+float(broad.x)));
+    float seen = (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
 
 // Pass 31 sends the rays, pass 32 sizes it.

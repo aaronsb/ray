@@ -257,7 +257,7 @@ Heights heightsOf(Sheet& at, double cell) {
         peaks[k] = 950 + 330 * top[k];
     }
     const auto bent = [&](double wave, int layer) { return at.band(wave, layer, &dx, &dz); };
-    const Relief r = relief(cell, std::move(peaks), bent, [&](double wave, int layer) { return at.band(wave, layer); });
+    const Relief r = relief(cell, 1, std::move(peaks), bent, [&](double wave, int layer) { return at.band(wave, layer); });
     for (size_t k = 0; k < count; ++k) {
         const double y = 80 + 700 * step(-.6, 2.4, upland[k]) + 1.2 * r.hills[k] * (1 - .6 * out.high[k]) +
                          std::pow(out.high[k], 1.2) * (std::max(r.peaks[k], 0.) + 400 + 400 * clip(tall[k], -1, 1.5));

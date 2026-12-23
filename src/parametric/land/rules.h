@@ -316,13 +316,14 @@ inline constexpr double treeParts[3][4] = {{.84, .30, .085, .16}, {.60, .58, .11
 // Terrain.height() without the valley: ridges with gullies on them, and the
 // hills between. Ridges want bent noise and hills straight noise, each as the
 // values of one band at all places. A band has no weight if a mesh of such
-// cells cannot show it.
+// cells cannot show it. A crest sharper than a cell would make a saw of the
+// mesh, so `round` widens it by so many cells.
 struct Relief { std::vector<double> peaks, hills, rough; };
-template <class Bent, class Straight> Relief relief(double cell, std::vector<double> peaks, const Bent& bent, const Straight& straight) {
+template <class Bent, class Straight> Relief relief(double cell, double round, std::vector<double> peaks, const Bent& bent, const Straight& straight) {
     const size_t count = peaks.size();
     std::vector<double> carry(count, 1), hills(count), rough(count);
     for (double wave = 8192; wave >= 4; wave /= 2) {
-        const double weight = step(1, 2, wave / (4 * cell)), tall = .115 * std::pow(wave, 1.01);
+        const double weight = step(1, 2, wave / (4 * cell)), tall = .115 * std::pow(wave, 1.01), blunt = 3.5 * round * cell / wave;
         const auto ridges = [&](auto&& ridgeAt) {
             for (size_t k = 0; k < count; ++k) {
                 const double ridge = ridgeAt(k);
@@ -332,7 +333,7 @@ template <class Bent, class Straight> Relief relief(double cell, std::vector<dou
         };
         if (weight > 0) {
             const std::vector<double> noise = bent(wave, 3);
-            ridges([&](size_t k) { return .42 + weight * (std::pow(1 - std::min(1., .62 * std::abs(noise[k])), 1.6) - .42); });
+            ridges([&](size_t k) { return .42 + weight * (std::pow(1 - std::min(1., .62 * (blunt > 0 ? std::sqrt(noise[k] * noise[k] + blunt * blunt) : std::abs(noise[k]))), 1.6) - .42); });
         } else ridges([](size_t) { return .42; });
         if (wave <= 4096 && weight > 0) {
             const std::vector<double> noise = straight(wave, 0);

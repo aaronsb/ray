@@ -168,6 +168,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     vec3 result = vec3(0.);
     if (!lampsOnly && getSunLight(dir,light) && (litShare(n,dir)>0. || throughLeaf>0.)) {
         float visibility = 1.;
+        bool hills = true; // take their shadows from the map
 #if FEATURE_SHADOWS
         vec3 origin = p + (throughLeaf > 0. && dot(n,dir) < 0. ? -n : n)*(2.*EPSILON + (manyInstances ? 1.e-6*length(p) : 0.));
         float t;
@@ -179,6 +180,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
 #ifndef ROOM_FIELD
         } else if (manyInstances && sunSurface != 0u) {
             visibility = cellSun(origin,n,dir,sunSurface);
+            hills = false;
 #endif
         } else if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
             // Rooms are bright all around. In a landscape the sky light does that.
@@ -195,7 +197,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         // Leaves keep more blue than they pass on, so they glow yellow-green.
         result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
 #ifndef ROOM_FIELD
-        if (manyInstances && visibility > 0.) result *= cloudShade(p)*hillShade(p)*airGain(p,dir);
+        if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
 #endif
     }
 #if FEATURE_AREA_LIGHTS

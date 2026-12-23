@@ -444,7 +444,7 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     const int frame = m_window->currentFrame();
     auto* out = t.mapped + size_t(frame) * t.count;
     uint32_t count = t.count;
-    auto mask = [&](uint32_t i) { return (m_meshInstances[i].moves ? 2u : 1u) | (t.asSplats[i] ? 0u : 4u); };
+    auto mask = [&](uint32_t i) { return (m_meshInstances[i].moves ? 2u : 1u) | (t.asSplats[i] ? 0u : 4u) | (m_meshInstances[i].ground ? 8u : 0u); };
     if (m_land) {
         // Only the ground and plants that this view needs.
         count = 0;
