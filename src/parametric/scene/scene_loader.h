@@ -68,6 +68,10 @@ struct SceneData {
     std::map<std::string, SceneVariable> variables;
     std::map<std::string, double> overrides;
     std::vector<SExp> definitions;
+    // Those to evaluate again for each frame of the tracks, unless an instance
+    // moves. A forest has far too many trees for that. Trees at random places
+    // stay, since each draw changes the numbers after it.
+    std::vector<SExp> live;
     std::map<std::string, SceneTrack> tracks;
     std::optional<SceneCamera> camera;
     struct Viewpoint {
@@ -231,7 +235,7 @@ public:
         loader.sampling_ = true;
         for (const auto& [name, track] : source.tracks)
             loader.bind(name, track, seconds);
-        for (const auto& form : source.definitions) {
+        for (const auto& form : source.animated.count("instance") ? source.definitions : source.live) {
             const auto& op = form.head();
             if (op == "let" || op == "seed" || op == "material" || op == "materials" ||
                 op == "instance" || op == "shape" || op == "collider" || op == "render" || op == "camera" ||
@@ -371,6 +375,11 @@ public:
         }
     }
 
+    static bool drawsRandom(const SExp& form) {
+        if (form.isSymbol()) return form.asSymbol() == "random";
+        return form.isList() && std::any_of(form.asList().begin(), form.asList().end(), drawsRandom);
+    }
+
     bool animated(const SExp& form) const {
         if (form.isSymbol()) {
             const auto& id = form.asSymbol();
@@ -423,7 +432,10 @@ public:
             processInclude(source);
             return;
         }
-        if (!sampling_) data_.definitions.push_back(source);
+        if (!sampling_) {
+            data_.definitions.push_back(source);
+            if (cmd != "instance" || drawsRandom(source)) data_.live.push_back(source);
+        }
         if (!sampling_ && !dynamicNames_.empty() && animated(source)) {
             if (cmd == "let")
                 dynamicNames_.insert(PhysicsScene::symbol(source[1]));

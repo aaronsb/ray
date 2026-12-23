@@ -40,8 +40,8 @@ void openBlocks(uint i) {
     levelDepth[levelPixels()+i] = open;
 }
 
-// The frame each instance was last in view, for the CPU.
-layout(std430, binding=28) writeonly buffer LevelSeen { uint levelSeen[]; };
+// How much the last frames drew, for the CPU.
+layout(std430, binding=28) writeonly buffer LevelSeen { uint splatsSeen, groupsSeen; };
 
 // Sun light on pieces that face any way, seen from one side: the mean over
 // what a viewer sees. Zero spread is an ordinary flat piece.
@@ -125,7 +125,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     return true;
 }
 
-// Pass 26 lists the groups in view and tells the CPU which trees they are of.
+// Pass 26 lists the groups in view.
 void cullLevels(uint i) {
     if (i >= pickedGroups) return;
     uint lo = 0u, hi = pickedCount-1u;
@@ -137,7 +137,6 @@ void cullLevels(uint i) {
     uint group = p.first + i-p.start;
     PlacedLevel unused;
     if (!placeLevel(group,p.instance,p.margin,unused)) return;
-    levelSeen[p.instance] = pickedFrame;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
     uint below = levelSplat[group].below;

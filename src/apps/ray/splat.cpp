@@ -509,7 +509,6 @@ struct RayRenderer::LevelPass {
     std::vector<Asset> far;           // clouds and forest, already in their places
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
-    uint32_t hiddenCount = 0;
     float used = 0;                   // the splat width in pixels that fits
     int settling = 60;                // frames to go on drawing in a still view
     struct Visible {
@@ -533,12 +532,11 @@ struct RayRenderer::LevelPass {
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, picks.handle, picks.memory);
         r.createBuffer(32 + runs * 16ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, groups.handle, groups.memory);
-        // One word per instance, then the number of splats drawn.
-        r.createBuffer(r.m_meshInstances.size() * 4 + 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
+        r.createBuffer(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
         check(view.vk->vkMapMemory(view.device, seen.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&lastSeen)));
-        std::fill_n(lastSeen, r.m_meshInstances.size(), frame);
-        lastSeen[r.m_meshInstances.size()] = 0;
+        lastSeen[0] = lastSeen[1] = 0;
+        for (uint32_t i = 0; i < r.m_meshInstances.size(); ++i)
+            if (const auto found = assets.find(r.m_meshInstances[i].meshId); found != assets.end()) spots.push_back(place(i, found->second));
         view.sizes = groups.handle;
         // The resolve pass leaves the depth of the splats in this buffer.
         view.vk->vkDestroyBuffer(view.device, view.samples.handle, nullptr);
@@ -554,6 +552,26 @@ struct RayRenderer::LevelPass {
         }
     }
 
+    // Where each tree stands. Looking it up again in every frame took longer
+    // than drawing.
+    struct Spot {
+        QVector3D at;
+        float scale, vary;
+        uint32_t instance;
+        const Asset *asset;
+    };
+    std::vector<Spot> spots;
+    Spot place(uint32_t i, const Asset &a) const {
+        float m[12];
+        r.m_meshInstances[i].xform.worldFromLocal(m);
+        const auto &c = a.center;
+        const QVector3D at(m[0] * c.x() + m[1] * c.y() + m[2] * c.z() + m[3], m[4] * c.x() + m[5] * c.y() + m[6] * c.z() + m[7],
+                           m[8] * c.x() + m[9] * c.y() + m[10] * c.z() + m[11]);
+        // Trees change at slightly different distances, so no line shows.
+        const float vary = 1 + .5f * (float((i * 2654435761u) >> 16 & 1023) / 1023 - .5f);
+        return {at, r.m_meshInstances[i].xform.scale, vary, i, &a};
+    }
+
     // Returns true when an instance changed between triangles and splats.
     bool pick(QVector3D eye, QVector3D right, QVector3D down, QVector3D forward, float focal, float width, float height,
               std::vector<char> &asSplats, std::vector<char> &left) {
@@ -567,25 +585,16 @@ struct RayRenderer::LevelPass {
         const float shadow = 3 / std::max(.2f, sun.y()); // times the radius, longer on a slope
         auto *head = reinterpret_cast<uint32_t *>(mapped + r.m_window->currentFrame() * pickBytes);
         auto *out = reinterpret_cast<Picked *>(head + 4);
-        count = drawn = hiddenCount = 0;
+        count = drawn = 0;
         visible.clear();
         ++frame;
-        const uint32_t recent = frame - r.m_window->concurrentFrameCount() - 6;
         const float sx = std::hypot(1.f, .5f * width / focal), sy = std::hypot(1.f, .5f * height / focal);
-        for (uint32_t i = 0; i < r.m_meshInstances.size(); ++i) {
-            const auto &inst = r.m_meshInstances[i];
-            const auto found = assets.find(inst.meshId);
-            if (found == assets.end()) continue;
-            const auto &a = found->second;
-            float m[12];
-            inst.xform.worldFromLocal(m);
-            const auto &c = a.center;
-            const QVector3D at(m[0] * c.x() + m[1] * c.y() + m[2] * c.z() + m[3], m[4] * c.x() + m[5] * c.y() + m[6] * c.z() + m[7],
-                               m[8] * c.x() + m[9] * c.y() + m[10] * c.z() + m[11]);
-            const float scale = inst.xform.scale, radius = a.radius * scale;
-            const auto d = at - eye;
-            // Trees change at slightly different distances, so no line shows.
-            const float vary = 1 + .5f * (float((i * 2654435761u) >> 16 & 1023) / 1023 - .5f);
+        for (auto &spot : spots) {
+            const uint32_t i = spot.instance;
+            if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
+            const auto &a = *spot.asset;
+            const float scale = spot.scale, radius = a.radius * scale, vary = spot.vary;
+            const auto d = spot.at - eye;
             const float pixels = scale * focal / std::max(.01f, d.length() - radius);
             const bool far = a.levels[0].sigma * pixels * vary < r.m_levelNear;
             changed |= bool(asSplats[i]) != far;
@@ -625,9 +634,9 @@ struct RayRenderer::LevelPass {
             return level;
         };
         // The GPU told how many splats an earlier frame drew.
-        splatCount = lastSeen[r.m_meshInstances.size()];
+        splatCount = lastSeen[0];
         if (splatCount) {
-            const float change = std::sqrt(splatCount / (.8f * capacity));
+            const float change = std::sqrt(std::max(splatCount / (.8f * capacity), lastSeen[1] / (.9f * runs)));
             if (change > 1.05f || change < .9f) used *= std::clamp(change, .9f, 1.2f), settling = 8;
         }
         if (settling) --settling;
@@ -637,7 +646,6 @@ struct RayRenderer::LevelPass {
             const size_t level = pickFor(v, used);
             const bool alone = level + 3 >= levels.size();
             const auto &l = levels[alone ? level : level + 3];
-            hiddenCount += int32_t(lastSeen[v.instance] - recent) < 0;
             out[drawn++] = {v.instance, l.first, count, alone, v.margin};
             count += l.count;
         }
@@ -1722,7 +1730,7 @@ void RayRenderer::pickLevels() {
 bool RayRenderer::levelsSettling() const { return m_levelPass && m_levelPass->settling; }
 
 QString RayRenderer::levelStatus() const {
-    return m_levelPass ? QString(" · %1 trees and %4 hidden as %2 splats of %3 px, %5 in the ray tree").arg(m_levelPass->drawn - m_levelPass->hiddenCount).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_levelPass->hiddenCount).arg(m_worldTree->traced) : QString();
+    return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_worldTree->traced) : QString();
 }
 
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {

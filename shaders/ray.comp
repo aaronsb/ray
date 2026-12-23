@@ -1630,7 +1630,8 @@ void sizeLevels(uint i, bool sorting) {
         uint n = min(levelCount,uint(liveCenter.length()));
         if (n+i < uint(liveCenter.length())) liveCenter[n+i] = vec4(0.);
         if (i == 0u) {
-            levelSeen[levelSeen.length()-1] = levelCount; // for the CPU
+            splatsSeen = levelCount; // for the CPU
+            groupsSeen = runCount;
             sortGroups = (n+255u)/256u;
             sortY = sortZ = 1u;
         }

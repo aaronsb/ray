@@ -840,6 +840,20 @@ int main(int argc, char** argv) {
     CHECK(once.playing(1) && !once.playing(2));
     CHECK(parametric::SceneLoader::sample(once, 5).csg.primitives()[0].param0 == 3);
 
+    // Instances that stand still are left out of the frames of a track, but
+    // not when one of them moves or draws random numbers.
+    QTemporaryDir garden;
+    const auto leaf = garden.path().toStdString() + "/leaf.obj";
+    std::ofstream(leaf) << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    const std::string plants = "(track r (key 0 1) (key 2 3)) (material red) (shape (sphere (r $r)) red) (obj-mesh q \"" + leaf + "\")";
+    for (const auto& [more, live] : {std::pair{"(instance q (at 1 2 3) red)", 0}, {"(instance q (at (random 0 1) 2 3) red)", 1},
+                                     {"(instance q (at 1 2 3) red) (instance q (at $r 2 3) red)", 2}}) {
+        parametric::SceneData scene;
+        CHECK(parametric::SceneLoader::loadString(plants + more, scene));
+        const auto frame = parametric::SceneLoader::sample(scene, 1);
+        CHECK(int(frame.patchInstances.size()) == live && frame.csg.primitives()[0].param0 == 2);
+    }
+
     parametric::SceneData limited;
     limited.overrides = {{"max-instances", 3}, {"shape", 1}};
     CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", limited));
