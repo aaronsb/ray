@@ -2569,6 +2569,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
+    if (m_land) {
+        // Light remembered from before a tile came late is in doubt. Its age
+        // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
+        if (m_land->late) m_lateFrame = pc.fieldFrame;
+        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
+    }
     pc.numMeshes = uint32_t(m_meshRanges.size());
     pc.causticPasses = m_field.room ? m_field.glassFrame : m_causticPasses;
 

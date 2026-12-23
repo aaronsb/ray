@@ -573,7 +573,7 @@ void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
 }
 
 void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
-    changed = replanted = false;
+    changed = replanted = late = false;
     eye = at;
     focus = r.focus();
     // In a steady turn the trail is .15 seconds behind, and tiles need about
@@ -681,6 +681,13 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         }
     }
     changed |= first, replanted |= first;
+    // Rays find the shadows up to 280 m away. Whatever turns up closer than
+    // that did not come from walking there.
+    for (int k : {Ground, Forest})
+        for (auto* n : shown[k]) {
+            late |= !first && !n->tile.level && n->away < 250 && n->seen + 1 < now;
+            n->seen = now;
+        }
     for (int k = 0; k < kinds; ++k) {
         for (auto& a : after) a.clear();
         list(k, after);

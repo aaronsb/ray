@@ -120,8 +120,12 @@ uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
     for (uint slot=first; slot<first+4u; ++slot) {
         uint word = sunSeen[slot], age = now-(word >> 8) & 15u;
         if (word >> 12 == tag && (word & 0xf0u) != 0u) {
-            if (age != 0u) sunSeen[slot] = (word & ~0xf00u) | now << 8;
             rays = uvec2(word >> 4 & 15u,word & 15u);
+            // Ground or trees came late, and rays from before went past them.
+            // Such answers count for little, so new ones soon outweigh them.
+            uint late = pc.fieldFlags >> 24 & 15u;
+            if (late != 0u && age+1u >= late && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
+            if (age != 0u) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
         }
         uint idle = (age > 4u ? 32u : 16u)-(word >> 4 & 15u);

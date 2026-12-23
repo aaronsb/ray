@@ -55,6 +55,7 @@ struct RayRenderer::LiveLand {
         QVector3D own;                    // the same center from the origin
         uint32_t first = UINT32_MAX;      // of its Gaussians in the buffer
         uint64_t used = 0, stamp = 0;
+        uint64_t seen = 0;                // the last frame that showed it
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
@@ -106,6 +107,7 @@ struct RayRenderer::LiveLand {
     uint32_t others = 0; // instances of the scene itself, which come first
     bool changed = false; // other tiles than in the last frame
     bool replanted = false; // among them some that rays meet
+    bool late = false; // and some close by that should have been there before
 
   private:
     std::vector<uint32_t> models, coverMaterial;
