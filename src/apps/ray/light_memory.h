@@ -15,7 +15,7 @@
 class LightMemory {
   public:
     using Vec = parametric::Vec3;
-    static constexpr uint32_t poolSlots = 256, maxLamps = 64, none = UINT32_MAX;
+    static constexpr uint32_t poolSlots = 128, maxLamps = 64, none = UINT32_MAX;
     static constexpr size_t stateBytes = LightField::capacity * 8;
 
     struct Source {

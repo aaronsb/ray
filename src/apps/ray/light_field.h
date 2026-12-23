@@ -9,7 +9,7 @@
 struct LightField {
     static constexpr size_t budget = 192;
     static constexpr size_t queue = (8 + 4 * budget) * 4;
-    static constexpr size_t capacity = 65536;
+    static constexpr size_t capacity = 262144;
     static constexpr size_t record = 32;
     static constexpr size_t glossOffset = queue + capacity * (record + 2 * 32);
     static constexpr size_t glossBudget = 2048;

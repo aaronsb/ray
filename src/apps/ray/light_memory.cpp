@@ -6,7 +6,7 @@
 
 namespace {
 constexpr VkDeviceSize stateBytes = LightMemory::stateBytes;
-constexpr uint32_t statesPerBlock = 128; // of system memory, 64 MB
+constexpr uint32_t statesPerBlock = 32; // of system memory, 64 MB
 // Layout of LightWork in field/memory.glsl
 constexpr VkDeviceSize lampsAt = 32, placesAt = lampsAt + LightMemory::maxLamps * sizeof(LightMemory::Mix);
 constexpr VkDeviceSize jobsAt = placesAt + LightMemory::poolSlots * 16, lightAt = jobsAt + 1024 * 32;
@@ -33,7 +33,7 @@ struct RayRenderer::MemoryPass {
 
     explicit MemoryPass(RayRenderer& renderer)
         : r(renderer), memory(qEnvironmentVariableIsSet("RAY_LIGHT_SPACING")
-                                  ? qEnvironmentVariable("RAY_LIGHT_SPACING").toFloat() : .5f, 4096,
+                                  ? qEnvironmentVariable("RAY_LIGHT_SPACING").toFloat() : .5f, 2048,
                               qEnvironmentVariableIsSet("RAY_LIGHT_POOL")
                                   ? qEnvironmentVariable("RAY_LIGHT_POOL").toUInt() : LightMemory::poolSlots) {
         constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |

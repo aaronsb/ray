@@ -879,12 +879,14 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     const bool materials = changed.count("material") || changed.count("materials");
     const bool lights = changed.count("sun") || changed.count("light");
     // Emitters that move or change their glow leave every receiver in place.
-    bool onlyLights = true;
+    // A track that holds still leaves everything in place.
+    bool onlyLights = true, anything = false;
     if (materials) {
         frame.materials.overrideDispersion(m_dispersionOverride);
         const uint32_t emissive = uint32_t(parametric::MaterialType::Emissive);
         for (size_t i = 0; i < frame.materials.count(); ++i) {
             const auto &before = m_materials.materials()[i], &after = frame.materials.materials()[i];
+            anything |= memcmp(&before, &after, sizeof(after)) != 0;
             if ((before.type != emissive || after.type != emissive) && memcmp(&before, &after, sizeof(after)))
                 onlyLights = false;
         }
@@ -895,10 +897,12 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         for (const auto& node : before.nodes())
             if (node.type == uint32_t(parametric::CSGNodeType::Primitive))
                 glows[node.left] = m_materials.materials()[node.materialId].type == uint32_t(parametric::MaterialType::Emissive);
-        for (size_t i = 0; i < glows.size(); ++i)
-            if (!glows[i] && (memcmp(&before.primitives()[i], &frame.csg.primitives()[i], sizeof(before.primitives()[i])) ||
-                              memcmp(&before.transforms()[i], &frame.csg.transforms()[i], sizeof(before.transforms()[i]))))
-                onlyLights = false;
+        for (size_t i = 0; i < glows.size(); ++i) {
+            if (!memcmp(&before.primitives()[i], &frame.csg.primitives()[i], sizeof(before.primitives()[i])) &&
+                !memcmp(&before.transforms()[i], &frame.csg.transforms()[i], sizeof(before.transforms()[i]))) continue;
+            anything = true;
+            if (!glows[i]) onlyLights = false;
+        }
     }
     if (shapes) {
         m_csgScene = std::move(frame.csg);
@@ -917,11 +921,14 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         m_materials.updatePrefix(frame.materials);
     }
     if (lights) {
+        const auto before = m_lights.buildBuffer();
         m_lights.sun = frame.lights.sun;
         std::copy(frame.lights.pointLights.begin(), frame.lights.pointLights.end(), m_lights.pointLights.begin());
-        upload(m_lightBuffer, m_lights.buildBuffer());
+        const auto after = m_lights.buildBuffer();
+        anything |= memcmp(before.data(), after.data(), after.size() * sizeof(after[0])) != 0;
+        upload(m_lightBuffer, after);
     }
-    if (shapes || materials || lights) {
+    if (anything) {
         findEmissiveLights();
         upload(m_emissiveLightBuffer, m_lights.emissiveBuffer());
         // The indirect-light cache is invalid once a surface moves.

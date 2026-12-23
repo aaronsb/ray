@@ -20,7 +20,7 @@ layout(std430, binding=22) buffer LightWork {
     uint urgentBefore, refineBefore; // demand of the last frame
     uint urgent, refine, memoryQueued, memoryPad2;
     MemoryLamp memoryLamp[64];
-    vec4 memoryPlace[256];           // where the state in each slot stands
+    vec4 memoryPlace[128];           // where the state in each slot stands
     MemoryJob memoryJob[memoryJobs];
     vec4 memoryLight[patches];
 };
