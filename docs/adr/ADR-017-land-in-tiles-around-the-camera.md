@@ -1,6 +1,6 @@
 # ADR-017: Land that grows in tiles around the camera
 
-> Working draft. It runs on `explore/clouds` with one landscape.
+> Working draft. It is on main and has been tried with one landscape.
 
 Status: Draft
 Date: 2026-12-23
