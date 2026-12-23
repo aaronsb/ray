@@ -75,7 +75,7 @@ vec3 cloudLight(vec3 p, vec3 dir) {
         g *= .55;
     }
     // After very many bounces a thick cloud throws most of the light back.
-    sum += 1.9*clamp(.5-.7*c,0.,1.)*exp(-.12*above);
+    sum += 1.4*clamp(.5-.7*c,0.,1.)*exp(-.28*above);
     // Blue from the sky above, dimmer near the base, and some light from below.
     float up = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-cloudPlace.w)/900.,0.,1.);
     vec3 day = vec3(1.);

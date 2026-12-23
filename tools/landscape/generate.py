@@ -182,7 +182,7 @@ TAIL = """(gaussians "far.bin")
 
 
 # Height of the valley floor where a planet's scene starts, Planet::start.
-START = 397
+START = 168
 
 
 def climb():
