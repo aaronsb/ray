@@ -101,6 +101,7 @@ struct SceneData {
     std::optional<SplatSet> splats;
     std::string gaussians; // file with clouds and distant forest, for landscapes
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
+    bool planet = false;         // and it is a ball as big as the Earth
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
@@ -685,10 +686,11 @@ public:
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
-        } else if (cmd == "land") {
+        } else if (cmd == "land" || cmd == "planet") {
             PhysicsScene::arity(expr, 1);
             PhysicsScene::arity(expr[1], 1);
-            if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n))");
+            if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
+            data_.planet = cmd == "planet";
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
         } else if (cmd == "wind") {
             PhysicsScene::arity(expr, 2);

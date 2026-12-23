@@ -632,23 +632,23 @@ struct RayRenderer::LevelPass {
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
-        const auto farGroup = [&](const Asset &a) {
+        const auto farGroup = [&](const Asset &a, uint32_t instance) {
             const auto d = (a.soft ? a.center + drift : a.center) - eye;
             // Clouds are soft, so wider splats will do.
             if (inView(d, a.radius))
-                visible.push_back({still, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f});
+                visible.push_back({instance, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f});
         };
         if (r.m_land) {
             auto &near = r.m_worldTree->near;
             std::vector<uint32_t> needed;
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
-                    if (n->first != UINT32_MAX) farGroup(n->asset);
+                    if (n->first != UINT32_MAX) farGroup(n->asset, r.m_land->anchor(*n));
                     continue;
                 }
                 // Whole tiles behind the camera cost nothing.
                 const bool close = n->away < 400;
-                if (trim && !close && !inView(n->middle() - eye, n->radius())) continue;
+                if (trim && !close && !inView(r.m_land->middle(*n) - eye, n->radius())) continue;
                 auto &block = blocks[n->slot];
                 if (block.stamp != n->stamp) {
                     block.stamp = n->stamp;
@@ -668,7 +668,7 @@ struct RayRenderer::LevelPass {
             changed |= needed != near;
             near = std::move(needed);
         }
-        for (const auto &a : far) farGroup(a);
+        for (const auto &a : far) farGroup(a, still);
         // Coarsen every tree alike when the splats do not fit.
         const auto pickFor = [](const Visible &v, float width) {
             size_t level = 0;
@@ -1697,7 +1697,7 @@ bool RayRenderer::showLevels(bool on) {
     QElapsedTimer timer;
     timer.start();
     std::map<uint32_t, uint32_t> copies;
-    for (const auto &inst : m_meshInstances) ++copies[inst.meshId];
+    for (const auto &inst : m_meshInstances) copies[inst.meshId] += !inst.ground;
     std::map<uint32_t, LevelPass::Asset> assets;
     std::vector<SplatLevels::Splat> all;
     std::map<uint32_t, std::future<SplatLevels>> building;

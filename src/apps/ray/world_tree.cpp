@@ -45,7 +45,7 @@ void RayRenderer::WorldTree::learnPlants() {
     plants.resize(crowns.size());
     sketches.resize(crowns.size());
     std::vector<uint32_t> copies(crowns.size());
-    for (const auto& rec : r.m_meshInstances) ++copies[rec.meshId];
+    for (const auto& rec : r.m_meshInstances) copies[rec.meshId] += !rec.ground;
     std::vector<std::future<void>> work;
     for (size_t m = 0; m < crowns.size(); ++m) {
         const auto& range = r.m_meshRanges[m];
@@ -107,12 +107,21 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
         lo[0] = std::min(lo[0], at.x), hi[0] = std::max(hi[0], at.x), lo[1] = std::min(lo[1], at.z), hi[1] = std::max(hi[1], at.z);
         list.push_back(at);
     }
-    for (const auto* group : sketched)
+    for (const auto& [group, place] : sketched) {
+        float m[12];
+        place.worldFromLocal(m);
         for (uint32_t i = 0; i < group->levels[0].count; ++i) {
             const auto& g = group->splats[group->levels[0].first + i];
-            list.push_back({g.at[0], g.at[1], g.at[2], g.area, std::sqrt((g.shape[0] + g.shape[5]) / 2), std::sqrt(g.shape[3])});
-            lo[0] = std::min(lo[0], g.at[0]), hi[0] = std::max(hi[0], g.at[0]), lo[1] = std::min(lo[1], g.at[2]), hi[1] = std::max(hi[1], g.at[2]);
+            float at[3], wide[3];
+            for (int k = 0; k < 3; ++k) {
+                const float *a = m + 4 * k, *s = g.shape;
+                at[k] = a[0] * g.at[0] + a[1] * g.at[1] + a[2] * g.at[2] + a[3];
+                wide[k] = a[0] * a[0] * s[0] + a[1] * a[1] * s[3] + a[2] * a[2] * s[5] + 2 * (a[0] * a[1] * s[1] + a[0] * a[2] * s[2] + a[1] * a[2] * s[4]);
+            }
+            list.push_back({at[0], at[1], at[2], g.area, std::sqrt((wide[0] + wide[2]) / 2), std::sqrt(wide[1])});
+            lo[0] = std::min(lo[0], at[0]), hi[0] = std::max(hi[0], at[0]), lo[1] = std::min(lo[1], at[2]), hi[1] = std::max(hi[1], at[2]);
         }
+    }
     constexpr int n = canopySide;
     struct { float x, z, cell; } head{0, 0, 1};
     cells.assign(n * n, {});
@@ -228,7 +237,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     struct { float u, v, cell, on, sun[3], from; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0};
     // Places along the light count from here, since they have few bits.
     if (!standing.empty()) head.from = QVector3D::dotProduct({standing[0].at.px, standing[0].at.py, standing[0].at.pz}, sun);
-    else if (!sketched.empty()) head.from = QVector3D::dotProduct({sketched[0]->splats[0].at[0], sketched[0]->splats[0].at[1], sketched[0]->splats[0].at[2]}, sun);
+    else if (!sketched.empty()) head.from = QVector3D::dotProduct({sketched[0].at.px, sketched[0].at.py, sketched[0].at.pz}, sun);
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
     for (const auto& rec : standing) {
         if (plants[rec.mesh].empty()) continue;
@@ -237,14 +246,29 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
         for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], a[k]), hi[k] = std::max(hi[k], a[k]);
         head.on = 1;
     }
-    for (const auto* group : sketched)
+    // The directions of the map in the axes of something that is placed, and
+    // where its middle lies on them.
+    struct Seen { QVector3D u, v, s; float bu, bv, bs; };
+    auto seen = [&](const parametric::Transform& at) {
+        float m[12];
+        at.worldFromLocal(m);
+        auto turned = [&](const QVector3D& d) {
+            return QVector3D(m[0] * d.x() + m[4] * d.y() + m[8] * d.z(), m[1] * d.x() + m[5] * d.y() + m[9] * d.z(), m[2] * d.x() + m[6] * d.y() + m[10] * d.z());
+        };
+        const QVector3D base(m[3], m[7], m[11]);
+        return Seen{turned(u), turned(v), turned(sun), QVector3D::dotProduct(base, u), QVector3D::dotProduct(base, v), QVector3D::dotProduct(base, sun)};
+    };
+    std::vector<Seen> groups;
+    for (const auto& [group, place] : sketched) {
+        const auto s = groups.emplace_back(seen(place));
         for (uint32_t i = 0; i < group->levels[0].count; ++i) {
             const auto& g = group->splats[group->levels[0].first + i];
             const QVector3D at(g.at[0], g.at[1], g.at[2]);
-            const float a[] = {QVector3D::dotProduct(at, u), QVector3D::dotProduct(at, v)};
+            const float a[] = {QVector3D::dotProduct(at, s.u) + s.bu, QVector3D::dotProduct(at, s.v) + s.bv};
             for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], a[k]), hi[k] = std::max(hi[k], a[k]);
             head.on = 1;
         }
+    }
     if (head.on && valid) head.on = valid;
     constexpr float tall = 60; // a plant reaches this far from its foot
     if (head.on) {
@@ -282,27 +306,22 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
                         c.amount += t, c.place += double(t) * place, c.square += double(t) * (double(place) * place + far);
                     }
             };
-            for (const auto* group : sketched)
+            for (size_t k = 0; k < sketched.size(); ++k) {
+                const auto* group = sketched[k].splats;
+                const auto& s = groups[k];
                 for (uint32_t i = 0; i < group->levels[0].count; ++i) {
                     const auto& g = group->splats[group->levels[0].first + i];
-                    const float foot = (g.at[0] * v.x() + g.at[1] * v.y() + g.at[2] * v.z() - head.v) / head.cell;
-                    if (foot > first - tall / head.cell && foot < last + tall / head.cell) draw(g, u, v, sun, -head.u, -head.v, 0, 1);
+                    const float foot = (g.at[0] * s.v.x() + g.at[1] * s.v.y() + g.at[2] * s.v.z() + s.bv - head.v) / head.cell;
+                    if (foot > first - tall / head.cell && foot < last + tall / head.cell) draw(g, s.u, s.v, s.s, s.bu - head.u, s.bv - head.v, s.bs, 1);
                 }
+            }
             for (const auto& rec : standing) {
                 const auto& plant = plants[rec.mesh];
                 const float foot = (QVector3D::dotProduct({rec.at.px, rec.at.py, rec.at.pz}, v) - head.v) / head.cell;
                 if (plant.empty() || foot < first - tall / head.cell || foot > last + tall / head.cell) continue;
-                float m[12];
-                rec.at.worldFromLocal(m);
+                const auto at = seen(rec.at);
                 const float scale2 = rec.at.scale * rec.at.scale;
-                // The directions of the map as the plant sees them.
-                auto turned = [&](const QVector3D& d) {
-                    return QVector3D(m[0] * d.x() + m[4] * d.y() + m[8] * d.z(), m[1] * d.x() + m[5] * d.y() + m[9] * d.z(), m[2] * d.x() + m[6] * d.y() + m[10] * d.z());
-                };
-                const auto lu = turned(u), lv = turned(v), ls = turned(sun);
-                const QVector3D base(m[3], m[7], m[11]);
-                const float bu = QVector3D::dotProduct(base, u) - head.u, bv = QVector3D::dotProduct(base, v) - head.v, bs = QVector3D::dotProduct(base, sun);
-                for (const auto& p : plant) draw(p, lu, lv, ls, bu, bv, bs, scale2);
+                for (const auto& p : plant) draw(p, at.u, at.v, at.s, at.bu - head.u, at.bv - head.v, at.bs, scale2);
             }
         }));
     for (auto& w : work) w.get();

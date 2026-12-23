@@ -131,7 +131,7 @@ void RayRenderer::initResources() {
                 m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
                 std::vector<uint32_t> models;
                 for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, models, covers);
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, models, covers);
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
