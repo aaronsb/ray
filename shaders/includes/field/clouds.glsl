@@ -20,7 +20,7 @@ float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
-// line would show from high up.
+// line would show from high up, unless there are no clouds beyond it.
 struct CloudAt { float above, density, spread, known; };
 CloudAt cloudToward(vec3 p, vec3 sun) {
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
@@ -32,7 +32,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     float place = dot(p,sun), all = 0.;
     CloudAt a = CloudAt(0.,0.,0.,0.);
     vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
-    a.known = smoothstep(0.,1.,min(inside.x,inside.y));
+    a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
     if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return a;
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;

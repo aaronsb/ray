@@ -503,6 +503,9 @@ struct RayRenderer::LevelPass {
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
     int settling = 60;                // frames to go on drawing in a still view
+    // Smoothing adds 1/16 of each frame, and after this many 1 % of an old
+    // picture is left.
+    static constexpr int blend = 72;
     struct Visible {
         uint32_t instance;
         const Asset *asset;
@@ -702,12 +705,10 @@ struct RayRenderer::LevelPass {
         // A moving view has to be quick. One that rests can take its time, so it
         // gets finer bit by bit, up to twice the splats.
         const bool moved = eye != lastEye || forward != lastForward;
-        const bool jumped = (eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f;
+        const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
+        r.m_frameMoved = false;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
-        // Smoothing adds 1/16 of each frame, and after this many 1 % of an old
-        // picture is left.
-        constexpr int blend = 72;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the opening of the eye takes a moment too
         // It stops where a frame would take longer than 1/60 s on the GPU, and
         // gives some back above that.
@@ -1841,6 +1842,9 @@ void RayRenderer::pickLevels() {
 }
 
 bool RayRenderer::levelsSettling() const { return m_levelPass && m_levelPass->settling; }
+void RayRenderer::settleLevels() {
+    if (m_levelPass) m_levelPass->settling = std::max(m_levelPass->settling, LevelPass::blend);
+}
 
 QString RayRenderer::levelStatus() const {
     return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(std::max(m_levelPass->used, m_levelPixels), 0, 'f', 2).arg(m_worldTree->traced) : QString();
@@ -1892,7 +1896,10 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &p = *m_levelPass;
     auto &v = p.view.view;
     auto vk = m_devFuncs;
-    if (!p.count) return;
+    if (!p.count) {
+        if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also forgets old answers
+        return;
+    }
     static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
     if (stopAfter == 0) return;
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;

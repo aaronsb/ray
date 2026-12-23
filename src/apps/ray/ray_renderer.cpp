@@ -2681,7 +2681,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, 0, 0};
+            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, 0};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }
@@ -3622,6 +3622,7 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
+    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts);
     return m_renderer;
 }
 
@@ -3734,7 +3735,9 @@ bool RayRenderer::viewpoint(const std::string& name) {
 
 bool RayRenderer::setExposure(float stops, bool adapts) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
-    m_exposure = std::clamp(stops, -10.f, 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    // An eye that adapts reads its own picture, and a white one tells it little.
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    settleLevels();
     markCameraMotion();
     emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);
     return true;

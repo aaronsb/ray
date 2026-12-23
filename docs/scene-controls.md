@@ -294,7 +294,7 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
 | `["target",0,1,0]` | Change the Vulkan camera target |
 | `["turn",90]` | Turn the camera on the spot, in degrees to the left |
-| `["exposure",-1]`, `["exposure",0,false]` | In a landscape, correct the brightness in stops. The third value says whether the eye adapts |
+| `["exposure",-1]`, `["exposure",0,false]` | In a landscape, correct the brightness in stops, from -10 to 10, or up to 4 while the eye adapts. The third value says whether it does |
 | `["distance",6]` | Set the distance from the eye to the target in scene units |
 | `["viewpoint","wide"]` | Jump to a named viewpoint or `home` |
 | `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
