@@ -1839,12 +1839,9 @@ bool RayRenderer::shapesReflect() const {
         return type == uint32_t(parametric::MaterialType::Metal) || type == uint32_t(parametric::MaterialType::Glass);
     };
     if (std::any_of(nodes.begin(), nodes.end(), reflects)) return true;
-    for (size_t i = 0; i < ownInstances(); ++i) {
-        const auto& own = m_meshInstances[i];
-        const auto& mesh = m_meshRanges[own.meshId];
-        const auto first = m_meshTriangles.begin() + mesh.triBase;
-        if (own.materialId == UINT32_MAX ? std::any_of(first, first + mesh.triCount, reflects) : reflects(own)) return true;
-    }
+    // Materials from a file are never glass or metal.
+    for (size_t i = 0; i < ownInstances(); ++i)
+        if (m_meshInstances[i].materialId != UINT32_MAX && reflects(m_meshInstances[i])) return true;
     return false;
 }
 

@@ -1,6 +1,6 @@
 # ADR-016: Good enough now, exact when there is time
 
-> Working draft. The rule already runs in three places on different branches. This record names it, so that new parts of the renderer follow it from the start.
+> Working draft. The rule already runs in several places. This record names it, so that new parts of the renderer follow it from the start.
 
 Status: Draft
 Date: 2026-12-23
@@ -29,9 +29,9 @@ Still pictures and exports may trace everything, as they do now for lamps.
 | --- | --- | --- | --- |
 | Which lamps reach a surface | Per surface cell | None, new cells are traced before drawing | On main |
 | Bounce light of moving lamps | Per lamp place | Blend of older places | On main, off by default |
-| Does a place see the sun, up to 250 m away | Per splat, or per cell as wide as a pixel, with four places for each key, of which the one out of use goes first | The map of plant shadows below | On explore/clouds |
-| The same, further away | The map of plant shadows | | On explore/clouds |
-| Sunlit air between clouds | None, lit once per block of 8 x 8 pixels | | On explore/clouds |
+| Does a place see the sun, up to 250 m away | Per splat, or per cell as wide as a pixel, with four places for each key, of which the one out of use goes first | The map of plant shadows below | On main |
+| The same, further away | The maps of plant shadows and of hills. Rays find the edges of hill shadows on the ground | | On main |
+| Sunlit air between clouds | None, lit once per block of 8 x 8 pixels | | On main |
 | What a widened ray meets, such as in a mirror | | Merged splats or a coarser world | Planned |
 
 ## Evidence
@@ -48,13 +48,13 @@ The opening view of the landscape at 1833 x 997 on a Radeon RX 7900 XTX, with sp
 
 | Asked nearby only, and from a map of shadows further away. Trees turn to splats at twice the leaf size | 30 to 42 ms |
 
-The view barely moved, so few splats were new. A fast camera asks for more, and the budget of 262,144 rays per frame caps that. How close the pictures are has not been measured yet.
+The view barely moved, so few splats were new. A fast camera asks for more, and the budget caps that. It was 262,144 rays per frame then and is 524,288 now. How close the pictures are has not been measured yet.
 
 ## A star as a light of its own
 
 The sun is so far away that its rays run side by side, so one map seen from it serves the whole landscape. Every plant is a few hundred merged Gaussians, and the shadow of a Gaussian is a Gaussian. The map adds them up in cells of 0.8 m: how much leaf each ray of light crosses, and where along the ray. The soft edge of a shadow comes with the shape and needs no ray. Clouds use the same kind of map.
 
-It is made once when the scene loads. A sun that moves or trees that sway need it made anew, in parts. Hills cast no shadow in the map yet, and close to the camera rays still show single twigs.
+Threads draw it again when the camera has traveled or the sun has moved. Trees that sway do not change it. Hills have a map of their own. Close to the camera, rays still show single twigs.
 
 ## Open questions
 

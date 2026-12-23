@@ -1,6 +1,6 @@
 # ADR-018: A planet of the Earth's size, made of tiles
 
-> Working draft. It runs on `explore/planet` with one seed.
+> Working draft. It is on main and has been tried with one seed.
 
 Status: Draft
 Date: 2026-12-23
@@ -17,7 +17,7 @@ The land of ADR-017 is a square of 131 km that bends like the Earth but ends. It
 1. **Six quadtrees cover the ball,** one for each face of a cube, with 17 levels from 128 m to a whole face (`src/parametric/land/planet.h`). Equal steps on a face are equal angles, so tiles of a level differ in width by 40% at most. Neighbors share their points to the last bit, also across faces.
 2. **A tile is made around its own middle.** Its points, plants and Gaussians are floats relative to an origin in doubles, in the axes of the planet. One instance transform puts the tile into the scene. Nothing in a tile knows where the camera is.
 3. **The scene follows the camera.** The origin of the scene lies at height 0 below some place, with y up there. When the camera is 20 km away, or a quarter of its height, the scene moves: all transforms, the camera and the sun are written in the new axes. The maps of light for the new place are drawn first and arrive in the same frame, so the picture stays, except for the shade of single leaves, whose noise counts from the origin of the scene. The grain of the ground and the layers and cracks of rock come from noise in three dimensions along the axes of the planet, which also keeps them from smearing on steep slopes.
-4. **Weather is a third quadtree** (`src/parametric/land/weather.h`). Within 50 km, clouds are instances of 24 models made of Gaussians. Further out, a tile holds a flat Gaussian for each of its 64 x 64 cells. The wind turns the whole sky around the ball.
+4. **Weather is a third quadtree** (`src/parametric/land/weather.h`). Within 50 km, clouds are instances of 24 models made of Gaussians. Further out, a tile holds a flat Gaussian for each of its 64 x 64 cells. The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
 5. **Light follows the place on the ball.** The sine of the sun's height, the color of its light and the light of the sky come from the tables of the air at that place, which gives day, dusk and night without further rules.
 6. **What lies below the horizon is left out,** by the angle between the camera and a tile, with room for mountains of 9 km.
 
@@ -42,8 +42,8 @@ Distances of a planet broke three things that had worked for the flat land: rays
 
 ## Open questions
 
-- A scene with solids, lamps, a floor or meshes of its own keeps its first place, because solids cannot turn with it. Far from the start, up is then no longer up.
+- A scene with solids, meshes, a floor, point lights or spotlights of its own keeps its first place, because they cannot turn with it. Scenes that only use `lamp` do move. Far from the start, up is then no longer up.
 - There are no seas, no rivers and no climates. The same forest grows everywhere.
 - Water, cities or anything placed by hand would need addresses on the ball.
-- Clouds only change their place. They do not form or fade.
+- Clouds do not form or fade as a whole.
 - The map of cloud shadows covers 50 km, or twice the height of the camera. Beyond it, clouds cast no shadow on each other.

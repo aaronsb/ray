@@ -1214,7 +1214,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #if FEATURE_CSG
             // In a landscape a wall comes first. What lies behind it is
             // never looked for.
-            if (manyInstances && !bare && (bounce != 0 || primaryCSG) && hitCSG(ray.origin,ray.direction,EPSILON,reach,t,normal,csgMatId,hitRoot)) {
+            if (hasLand && !bare && (bounce != 0 || primaryCSG) && hitCSG(ray.origin,ray.direction,EPSILON,reach,t,normal,csgMatId,hitRoot)) {
                 hitCSGFlag = true;
                 reach = t;
             }
@@ -1239,7 +1239,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             vec3 csgN;
             int csgMat;
             float tMaxCSG = hitMesh ? t : T_MAX;
-            if (!manyInstances && (bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
+            if (!hasLand && (bounce != 0 || primaryCSG) && hitCSG(ray.origin, ray.direction, EPSILON, tMaxCSG, csgT, csgN, csgMat, hitRoot)) {
                 t = csgT;
                 normal = csgN;
                 hitCSGFlag = true;
@@ -1523,6 +1523,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         sunSurface = end.primary && thisPass == 0u ? end.surface : 0u;
 #ifndef ROOM_FIELD
         // Cells remember a shadow for a while, so where shapes move they ask anew.
+        // That is one ray to the middle of the sun, so these shadows are hard.
         if (hasLand && shapesMove && !ofLand(end.surface)) sunSurface = 0u;
         lampKey = lampTotal > 0u && manyInstances ? pcgHash(end.surface) | 1u : 0u;
 #endif
