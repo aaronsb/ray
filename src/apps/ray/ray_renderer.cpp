@@ -643,7 +643,7 @@ void RayRenderer::startNextFrame() {
         const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[4 * frame + 1];
         const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[4 * frame + 2];
         m_quietFrames = (m_feedback[4 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
-        const bool busy = m_feedback[4 * frame] || glossy || photonsPending();
+        const bool busy = m_feedback[4 * frame] || glossy || photonsPending() || lampsSettling();
         m_lightQuiet = busy ? 0 : m_lightQuiet + 1;
         m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
@@ -725,7 +725,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
         // that misses a refresh would then rest until the one after, and lower
@@ -2755,6 +2755,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "edges");
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
+    if (m_worldTree && m_worldTree->lampCount) sendRays(cmdBuf, pc, false);
     if (m_levelPass) recordLevels(cmdBuf, pc);
     m_camera = view;
     if (m_levelPass) smoothEdges(cmdBuf);

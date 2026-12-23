@@ -8,10 +8,13 @@
 #include <functional>
 #include <queue>
 #include <random>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace lamp_tree {
 constexpr float pi = 3.14159265f;
+constexpr int mostLamps = 4096, mostSoft = 8192; // that a list has room for
 using Vec = std::array<float, 3>;
 inline float dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 inline Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
@@ -28,13 +31,29 @@ struct Lamp {
     Vec aim;
     uint32_t own;
     float reach;
-    uint32_t next, soft;
+    uint32_t next;
+    uint32_t soft : 1, shape : 1, moved : 30; // moved is the frame of the last move plus 1, 0 for never
     float peak;
 };
 static_assert(sizeof(Lamp) == 64);
 
-// So that the beam is half as bright this far from its middle, in radians.
-inline float focusOf(float half) { return half <= 0 || half >= 3.1415f ? 0 : std::log(2.f) / (1 - std::cos(half)); }
+// The numbers that tell lamps apart. They belong to the kind of source and its
+// place in the list of that kind, so they stay when lamps move or go dark.
+inline uint32_t stir(uint32_t x) {
+    x = (x ^ x >> 16) * 0x7feb352du, x = (x ^ x >> 15) * 0x846ca68bu;
+    return x ^ x >> 16;
+}
+enum class Kind : uint32_t { Lamp = 1, Point, Spot, Shape };
+inline uint32_t ownOf(Kind kind, size_t index) { return stir(uint32_t(index) * 8 + uint32_t(kind)); }
+
+// So that the beam is half as bright this far from its middle, in radians. A
+// beam below 1 degree would need more digits than a float has.
+constexpr float narrowest = pi / 360;
+inline float focusOf(float half) {
+    if (half <= 0 || half >= 3.1415f) return 0;
+    const float s = std::sin(std::max(half, narrowest) / 2);
+    return std::log(2.f) / (2 * s * s);
+}
 // The middle of a beam against the mean over all directions, as in beamShare.
 inline float peakOf(float focus) { return focus > 0 ? .98f * 2 * focus / (1 - std::exp(-2 * focus)) + .02f : 1; }
 // A surface that light falls on shines with the cosine of the angle to its
@@ -58,11 +77,14 @@ inline Lamp merged(const Lamp* from, const Lamp* to) {
     Vec mean{};
     float total = 0;
     group.soft = 1;
-    for (auto* l = from; l != to; ++l) group.soft &= l->soft;
+    for (auto* l = from; l != to; ++l) {
+        group.soft &= l->soft, group.shape |= l->shape;
+        group.moved = std::max<uint32_t>(group.moved, l->moved);
+        group.own += stir(l->own); // the same in any order
+    }
     for (auto* l = from; l != to; ++l) {
         const float w = std::max(1e-20f, bright(l->light)), length = l->soft ? softLength * l->focus : lengthOf(l->focus);
         total += w;
-        group.own = (group.own ^ l->own) * 0x01000193u;
         for (int k = 0; k < 3; ++k) group.at[k] += w * l->at[k], group.light[k] += l->light[k], mean[k] += w * length * l->aim[k];
     }
     for (int k = 0; k < 3; ++k) group.at[k] /= total, mean[k] /= total;
@@ -81,16 +103,15 @@ inline Lamp merged(const Lamp* from, const Lamp* to) {
 }
 
 // Puts one half of the lamps before the other, along the widest side of their
-// box, and tells how wide that is.
-inline float halve(Lamp* from, Lamp* to) {
+// box.
+inline void halve(Lamp* from, Lamp* to) {
     Vec lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     for (auto* l = from; l != to; ++l)
         for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], l->at[k]), hi[k] = std::max(hi[k], l->at[k]);
     int side = 0;
     for (int k = 1; k < 3; ++k)
         if (hi[k] - lo[k] > hi[side] - lo[side]) side = k;
-    std::nth_element(from, from + (to - from) / 2, to, [&](const auto& a, const auto& b) { return a.at[side] < b.at[side]; });
-    return hi[side] - lo[side];
+    std::nth_element(from, from + (to - from) / 2, to, [&](const auto& a, const auto& b) { return a.at[side] != b.at[side] ? a.at[side] < b.at[side] : a.own < b.own; });
 }
 
 // Writes the group before its parts, and in each entry where the next one
@@ -107,15 +128,33 @@ inline void grow(Lamp* from, Lamp* to, std::vector<Lamp>& out) {
 }
 
 // One tree for each kind, side by side. A beam would lose its direction beside
-// the ground that it lights.
+// the ground that it lights, and a lamp that moves would change the groups of
+// those that stand still.
+inline int kindOf(const Lamp& l) { return (l.soft ? 2 : l.focus > 1 ? 0 : 1) + (l.moved ? 3 : 0); }
 inline std::vector<Lamp> trees(std::vector<Lamp>& all) {
     std::vector<Lamp> out;
     out.reserve(2 * all.size());
-    const auto beams = std::partition(all.begin(), all.end(), [](const Lamp& l) { return !l.soft && l.focus > 1; });
-    const auto lamps = std::partition(beams, all.end(), [](const Lamp& l) { return !l.soft; });
-    for (const auto& [a, b] : {std::pair{all.begin(), beams}, {beams, lamps}, {lamps, all.end()}})
+    auto a = all.begin();
+    for (int kind = 0; kind < 6; ++kind) {
+        const auto b = std::partition(a, all.end(), [&](const Lamp& l) { return kindOf(l) == kind; });
         if (a != b) grow(&*a, &*a + (b - a), out);
+        a = b;
+    }
     return out;
+}
+
+// Notes which lamps have moved since the list before, and when. One that was
+// not in that list may have gone dark and come back elsewhere.
+inline void noteMoves(std::vector<Lamp>& now, const std::vector<Lamp>& before, uint32_t time) {
+    if (before.empty()) return;
+    std::unordered_map<uint32_t, const Lamp*> old;
+    old.reserve(before.size());
+    for (const auto& l : before) old.emplace(l.own, &l);
+    for (auto& l : now) {
+        const auto it = old.find(l.own);
+        const bool still = it != old.end() && it->second->at == l.at && it->second->radius == l.radius;
+        l.moved = still ? it->second->moved : time;
+    }
 }
 
 // The light at a place without shadows, on a surface that faces up, and how
@@ -180,13 +219,23 @@ inline Vec sample(const Lamp& l, float u, float v) {
     return d;
 }
 
+// Light that came over several surfaces belongs to a place, not to a lamp.
+inline uint32_t ownAt(const Lamp& l, int depth) {
+    const int level = int(std::ceil(std::log2(std::max(1.f, l.radius / 2))));
+    uint32_t own = uint32_t(depth * 64 + level) * 8;
+    for (int k = 0; k < 3; ++k) own += uint32_t(l.aim[k] > 0) << k;
+    for (float a : l.at) own = stir(own) ^ uint32_t(int32_t(std::floor(std::ldexp(a, -level))));
+    return stir(own);
+}
+
 // Follows the light of the lamps from surface to surface. The source with the
 // most light left goes first. Each sends some rays, and where they land, new
 // soft sources shine. One stops when what it would add, at the places that it
 // reaches, is too little for an eye beside the light that they have. Then the
 // rest of its bounces is added at once, since each is the same part of the one
-// before: 1 + q + q^2 + ... = 1 / (1 - q).
-inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float dark, int mostGroups = 160) {
+// before: 1 + q + q^2 + ... = 1 / (1 - q). No more than `room` sources come
+// out, and with many lamps each lights fewer and wider ones.
+inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float dark, int room = mostSoft, int mostGroups = 160) {
     constexpr float eye = .02f;
     constexpr int rays = 16;
     Bounced out;
@@ -201,7 +250,9 @@ inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float da
         if (left > 0) waiting.push({left, std::move(parts), depth});
     };
     float most = 0;
-    for (const auto& l : lamps) most = std::max(most, bright(l.light));
+    int count = 0;
+    for (const auto& l : lamps) most = std::max(most, bright(l.light)), count += bright(l.light) > 0;
+    const int each = std::max(1, (room - 4 * mostGroups) / std::max(1, count)); // for the first bounce of a lamp
 
     // Where the light of a source lands, as up to `pieces` soft sources. Also
     // the part that lands anywhere, and how much of that comes back.
@@ -262,18 +313,29 @@ inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float da
 
     std::vector<Lamp> first;
     for (const auto& l : lamps) {
+        if (bright(l.light) <= 0) continue;
+        dice.seed(l.own); // its rays do not depend on other lamps
         float lands, back;
-        const int pieces = std::clamp(int(rays * bright(l.light) / std::max(1e-20f, most) + .5f), 1, rays);
-        auto lit = land({l}, rays, pieces, lands, back);
+        const int want = std::clamp(int(rays * bright(l.light) / most + .5f), 1, rays);
+        const int around = l.focus > 0 ? std::min(std::max(1, want / 2), each / 2) : 0;
+        auto lit = land({l}, rays, std::min(want, each - around), lands, back);
         if (l.focus > 0) { // what a beam spills to all sides
             Lamp all = l;
             all.focus = 0;
             for (auto& p : lit)
                 for (auto& c : p.light) c *= .98f;
             for (auto& c : all.light) c *= .02f;
-            for (auto& s : land({all}, rays, std::max(1, pieces / 2), lands, back)) lit.push_back(s);
+            const auto spill = land({all}, rays, std::max(1, around), lands, back);
+            if (around || lit.empty()) lit.insert(lit.end(), spill.begin(), spill.end());
+            else { // no room, so it lands with the beam
+                float has = 0, more = 0;
+                for (const auto& p : lit) has += bright(p.light);
+                for (const auto& p : spill) more += bright(p.light);
+                for (auto& p : lit)
+                    for (auto& c : p.light) c *= 1 + more / has;
+            }
         }
-        for (auto& s : lit) s.own = l.own * 0x9e3779b9u + uint32_t(first.size()), first.push_back(s);
+        for (size_t k = 0; k < lit.size(); ++k) lit[k].own = stir(l.own) + uint32_t(k + 1) * 0x9e3779b9u, first.push_back(lit[k]);
     }
     if (first.empty()) return out;
     out.deepest = 1;
@@ -314,9 +376,13 @@ inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float da
         known.resize(256);
     }
     int done = 0;
+    std::unordered_set<uint32_t> taken;
     while (!waiting.empty()) {
         Source s = waiting.top();
         waiting.pop();
+        uint32_t own = 0;
+        for (const auto& p : s.parts) own += stir(p.own);
+        dice.seed(own);
         float lands = 0, back = 0;
         auto next = done < mostGroups ? land(s.parts, 2 * rays, 4, lands, back) : land(s.parts, 4, 1, lands, back);
         ++done;
@@ -334,7 +400,8 @@ inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float da
         }
         for (auto& p : s.parts) p.next = uint32_t(s.depth), out.soft.push_back(p);
         if (next.empty()) continue;
-        for (auto& n : next) n.own = uint32_t(out.soft.size() * 16 + (&n - next.data())) * 0x9e3779b9u + 7;
+        for (auto& n : next)
+            for (n.own = ownAt(n, s.depth); !taken.insert(n.own).second;) n.own = stir(n.own + 1);
         out.deepest = std::max(out.deepest, s.depth + 1);
         put(std::move(next), s.depth + 1);
     }

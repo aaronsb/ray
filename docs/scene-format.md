@@ -333,10 +333,8 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.
   An emissive analytic shape can also light diffuse surfaces.
-- `(lamp (at x y z) (lumens 4500) (rgb r g b) (r 0.15) (beam 130) (aim x y z))` puts a lamp on a land or a planet. It gives off the light that `lumens` says and fades with the square of the distance. `beam` is the width in degrees at half the brightness and focuses the same light, so a narrow beam reaches further. Without `beam` the lamp shines all around, and without `aim`, a point, a beam shines down. Up to 4,096 lamps are used, together with glowing spheres, point lights and spotlights. Lamps close together merge with distance, and ground below a lamp gives back a part of its light.
-- The loader accepts `spot` and `gobo` descriptions. The current eye shader
-  evaluates point and projector lights but has no spotlight evaluation.
-  Use the [physics projector](physics.md#projector-and-prism) for a patterned beam.
+- `(lamp (at x y z) (lumens 4500) (rgb r g b) (r 0.15) (beam 130) (aim x y z))` puts a lamp on a land or a planet. The sun of the scene needs `haze`, and without it the loader refuses the lamp. It gives off the light that `lumens` says and fades with the square of the distance. `beam` is the width in degrees at half the brightness, from 1 to 180, and focuses the same light, so a narrow beam reaches further. Without `beam` or with 0 the lamp shines all around, and without `aim`, a point, a beam shines down. Numbers have no exponent, so a million is `1000000`. Up to 4,096 lamps are used, together with point lights, spotlights and glowing shapes, which light like a sphere with as much surface. Lamps close together merge with distance, and ground below a lamp gives back a part of its light.
+- `(spot (at 0 5 0) (aim 0 0 0) (rgb 1 1 1) (intensity 10) (angle 30 24))` creates a spotlight in landscapes with `haze`. The two angles in degrees, from the middle to the edge and to where it starts to fade, become one soft beam. Other scenes load a `spot` and do not show it, and no scene shows its `gobo`. Use the [physics projector](physics.md#projector-and-prism) for a patterned beam.
 - `(floor (y 0) tiles)` names an infinite receiver. Append `(collision on)`
   inside the form for physics contact.
 

@@ -1847,6 +1847,39 @@ void RayRenderer::levelStats(stats::Figures &to) const {
     if (m_land) to.treePlants = m_worldTree->near.size();
 }
 
+// Sends the rays that pixels or splats asked for in this frame. Pass 32 sizes
+// pass 31, and then the queue is empty again.
+void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats) {
+    auto vk = m_devFuncs;
+    const VkBuffer queue = m_worldTree->sun;
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    constexpr auto read = VK_ACCESS_SHADER_READ_BIT, write = VK_ACCESS_SHADER_WRITE_BIT;
+    auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
+        const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, src, dst};
+        vk->vkCmdPipelineBarrier(cmd, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    auto start = [&](uint32_t pass) {
+        pc.updateGI = pass;
+        vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        bindPass(cmd, pass);
+    };
+    vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
+    barrier(compute, write, compute, read | write);
+    start(32);
+    vk->vkCmdDispatch(cmd, 1, 1, 1);
+    barrier(compute, write, compute | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | transfer, read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+    if (m_stats) {
+        const VkBufferCopy asked{12, raysAsked(m_window->currentFrame()) + (splats ? 4 : 0), 4};
+        vk->vkCmdCopyBuffer(cmd, queue, m_feedbackBuffer, 1, &asked);
+        barrier(transfer, 0, compute, 0);
+    }
+    start(31);
+    vk->vkCmdDispatchIndirect(cmd, queue, 0);
+    m_worldTree->clearAsked(cmd);
+    bindPass(cmd, UINT32_MAX);
+    mark(cmd, "sunrays");
+}
+
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &p = *m_levelPass;
     auto &v = p.view.view;
@@ -1868,41 +1901,23 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
     // Find the groups in view, expand and light them, then sort and draw.
     vk->vkCmdFillBuffer(cmd, p.groups.handle, 0, 32, 0);
-    const auto clearAsked = [&] {
-        barrier(compute, read | write, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        vk->vkCmdFillBuffer(cmd, m_worldTree->sun, 0, 16, 0);
-        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
-    };
+    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, compute, read | write);
     pc.sliceIndex = UINT32_MAX;
     v.count = LevelPass::capacity;
-    // First the rays that pixels asked for in the last frame, about lamps.
-    const auto lampsAsk = m_worldTree->lampCount > 0;
-    if (!lampsAsk) clearAsked();
-    const std::vector<uint32_t> passes = lampsAsk ? std::vector<uint32_t>{32, 31, 0, 29, 26, 27, 25, 28, 32, 31, 0} : std::vector<uint32_t>{29, 26, 27, 25, 28, 32, 31};
-    int sized = 0;
-    for (uint32_t pass : passes) {
-        if (!pass) { clearAsked(); continue; }
+    for (uint32_t pass : {29, 26, 27, 25, 28}) {
         pc.updateGI = pass;
         vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         bindPass(cmd, pass);
         if (pass == 25) vk->vkCmdDispatchIndirect(cmd, p.groups.handle, 0);
-        else if (pass == 31) vk->vkCmdDispatchIndirect(cmd, m_worldTree->sun, 0);
         else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : pass == 29 ? ((pc.width + 7) / 8 * ((pc.height + 7) / 8) + 255) / 256 : 1, 1, 1);
         barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
-        if (pass == 32 && m_stats) {
-            // With lamps, the first of two times is for pixels.
-            const bool pixels = lampsAsk && !sized++;
-            const VkBufferCopy asked{12, raysAsked(m_window->currentFrame()) + (pixels ? 0 : 4), 4};
-            barrier(compute, write, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-            vk->vkCmdCopyBuffer(cmd, m_worldTree->sun, m_feedbackBuffer, 1, &asked);
-            barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, 0, compute, 0);
-        }
         if (pass == 26) mark(cmd, "find");
         if (pass == 25) mark(cmd, "light");
-        if (pass == 31) mark(cmd, "sunrays");
         if (stopAfter == int(pass)) return;
     }
+    sendRays(cmd, pc, true);
+    if (stopAfter == 31) return;
     v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
     v.focal = pc.height / m_camera.filmScale;
     v.right = m_camera.right();

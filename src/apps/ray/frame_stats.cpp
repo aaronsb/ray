@@ -11,7 +11,7 @@ void RayRenderer::countFrames() { m_stats = std::make_shared<stats::Frames>(); }
 // Qt has waited for the last frame that used this place in m_feedback.
 void RayRenderer::noteFrame(double ms) {
     m_stats->frame(ms);
-    if (!m_levelPass || !m_worldTree) return;
+    if (!m_worldTree || !(m_levelPass || m_worldTree->lampCount)) return;
     uint32_t* asked = m_feedback + raysAsked(m_window->currentFrame()) / sizeof(uint32_t);
     m_stats->rays(m_worldTree->lampCount ? std::optional<uint64_t>(asked[0]) : std::nullopt, asked[1]);
     asked[0] = asked[1] = 0;
@@ -36,9 +36,9 @@ void RayRenderer::readStats(stats::Figures& to) {
         to.workers = m_land->workers();
     }
     if (m_worldTree && m_lights.haze() > 0) {
-        const auto [lamps, ground] = m_worldTree->lampsAndGround();
+        const auto lamps = m_worldTree->lampsLit;
         if (lamps) to.lamps = lamps;
-        if (lamps && m_land) to.litGround = ground;
+        if (lamps && m_land) to.litGround = m_worldTree->groundLit;
     } else {
         const auto& points = m_lights.pointLights;
         const auto lamps = m_lights.emissiveCount() + m_lights.spotLightCount() + std::count_if(points.begin(), points.end(), [](const auto& l) { return l.type == 1; });

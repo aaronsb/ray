@@ -464,6 +464,17 @@ void RayRenderer::createWorldTree() {
     printf("  Instance tree over %u meshes\n", t.count);
 }
 
+void RayRenderer::WorldTree::clearAsked(VkCommandBuffer cmd) {
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    constexpr auto shader = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, shader, VK_ACCESS_TRANSFER_WRITE_BIT};
+    r.m_devFuncs->vkCmdPipelineBarrier(cmd, compute | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+    r.m_devFuncs->vkCmdFillBuffer(cmd, sun, 0, 16, 0);
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    b.dstAccessMask = shader;
+    r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT | compute, compute, 0, 1, &b, 0, nullptr, 0, nullptr);
+}
+
 void RayRenderer::WorldTree::write(uint32_t i) {
     const auto& rec = r.m_meshInstances[i];
     auto& inst = instances[i];

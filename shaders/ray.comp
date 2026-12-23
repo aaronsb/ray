@@ -1761,6 +1761,7 @@ void sampleLight(uint i) {
         surface = live[i].surface;
         material = live[i].material;
         if (!placeLive(i,p,n) && !averaging) return;
+        lampKey = lampTotal > 0u && manyInstances ? pcgHash(surface) | 1u : 0u;
     } else {
         surface = lens[base].work;
         material = lens[base+1u].work;

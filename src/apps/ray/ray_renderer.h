@@ -634,8 +634,10 @@ private:
     uint32_t m_lateFrame = 0;
     void pickLevels();
     bool levelsSettling() const;
+    bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
+    void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
     void recordWorldTree(VkCommandBuffer cmd);
 
