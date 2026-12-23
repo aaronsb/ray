@@ -25,7 +25,9 @@ ARM = 15.9                           # and of the end of the transept
 LOW, LOW_RISE = 6.2, 3.6             # where the arches and vaults of the aisles start, and their rise
 HIGH, RISE = 14.5, 7.                # the same for the nave
 TOP, RIDGE = 22.6, 31.6
-STONE, WEB, ROOF = "limestone", "plaster-white", "slate"
+# Walls have joints between their blocks. Sills, columns, ribs, steps and tracery
+# are single stones.
+WALLS, STONE, WEB, ROOF = "limestone-wall", "limestone-stone", "plaster-white", "slate"
 
 
 # ---- Plates in the axes of the church
@@ -182,7 +184,7 @@ def aisle(m, p0, count):
     end = p0 + count * BAY
     mid = (FACE + WALL + AISLE) / 2
     half = AISLE - mid + .1
-    m.add(STONE, arcade(p0, count), outer_wall(p0, count))
+    m.add(WALLS, arcade(p0, count), outer_wall(p0, count))
     for k in range(count):
         c = p0 + (k + .5) * BAY
         m.add(STONE, move(turn(tracery(3., 6.3, 1.3, 2.), 90), AISLE + WALL * .55, 0, Z0 - c), move(turn(tracery(14.9, 18.2, 1.35, 2.1), 90), FACE + WALL * .55, 0, Z0 - c))
@@ -196,10 +198,11 @@ def aisle(m, p0, count):
         if 0 < k < count or (k == count and p0 > CROSS):
             # A pillar beyond the aisle holds the high vault with an arch.
             shape = [(12.2, -5.5), (14.5, -5.5), (14.5, 5.8), (14., 6.7), (14., 11.6), (13.7, 12.2), (13.7, 14.9), (12.2, 14.9)]
-            m.add(STONE, move(extrude(np.array(shape), 1.2, -.6), 0, 0, Z0 - p), at(pinnacle(5., .95), 12.95, p, 14.9))
+            m.add(WALLS, move(extrude(np.array(shape), 1.2, -.6), 0, 0, Z0 - p))
+            m.add(STONE, at(pinnacle(5., .95), 12.95, p, 14.9))
             a = np.linspace(0, np.pi / 2, 9)
             low = np.stack([12.5 - 6.45 * np.sin(a), 18.3 - 5.6 * np.cos(a)], 1)
-            m.add(STONE, move(extrude(np.vstack([[(12.5, 14.6)], low, [(6.05, 19.9)]])[::-1], .5, -.25), 0, 0, Z0 - p))
+            m.add(WALLS, move(extrude(np.vstack([[(12.5, 14.6)], low, [(6.05, 19.9)]])[::-1], .5, -.25), 0, 0, Z0 - p))
     slope = np.array([(6.0, 14.05), (6.0, 14.35), (13., 10.55), (13., 10.25)])[::-1]
     m.add(ROOF, move(extrude(slope, end - p0 + .1, 0), 0, 0, Z0 - end - .05))
     m.add(STONE, block(AISLE + .3, 10.3, p0, 12.75, 10.5, end), block(FACE + WALL - .02, TOP - .45, p0, FACE + WALL + .3, TOP - .05, end))
@@ -212,19 +215,20 @@ def transept_arm(m):
     for p in (CROSS - WALL, CHOIR):
         # Not quite as wide as the aisle, so that its arch stands on something.
         holes = [opening(mid, -.01, LOW, 1.95, 2.9, 7), opening(14.15, 3.6, 15.2, .95, 1.8, 6), opening(8.9, 14.9, 18., 1.15, 1.9, 6)]
-        m.add(STONE, across([rect(x0, -.5, x1, TOP)] + holes, p))
+        m.add(WALLS, across([rect(x0, -.5, x1, TOP)] + holes, p))
         m.add(STONE, at(tracery(14.9, 18., 1.15, 1.9), 8.9, p + WALL / 2), at(tracery(3.6, 15.2, .95, 1.8), 14.15, p + WALL / 2))
         m.add(STONE, at(frame(1.95, LOW, 2.9, .3, .12), mid, p) if p < CHOIR else at(turn(frame(1.95, LOW, 2.9, .3, .12), 180), mid, p + WALL))
     a, b = CROSS - WALL, CHOIR + WALL
     c = (a + b) / 2
     lights = [opening(c + s * 2.6, 3.6, 8.6 + (s == 0) * .9, .95, 1.6, 6) for s in (-1, 0, 1)]
     shape = np.array([(a + .05, -.5), (b - .05, -.5), (b - .05, TOP), (c, RIDGE - .1), (a + .05, TOP)])
-    m.add(STONE, along([shape, circle(c, 16.4, 2.9, 40), circle(c, 26., .8, 16)] + lights, ARM))
+    m.add(WALLS, along([shape, circle(c, 16.4, 2.9, 40), circle(c, 26., .8, 16)] + lights, ARM))
     m.add(STONE, move(turn(rose(2.9), 90), ARM + WALL / 2, 16.4, Z0 - c))
     for s in (-1, 0, 1):
         m.add(STONE, move(turn(tracery(3.6, 8.6 + (s == 0) * .9, .95, 1.6), 90), ARM + WALL / 2, 0, Z0 - c - s * 2.6))
     for p in (a + .55, b - .55):
-        m.add(STONE, block(ARM + .2, -5.5, p - .75, ARM + 2.4, 17., p + .75), block(ARM + .2, 16.9, p - .6, ARM + 1.7, 23., p + .6), at(pinnacle(5.5, 1.3), ARM + .85, p, 23.))
+        m.add(WALLS, block(ARM + .2, -5.5, p - .75, ARM + 2.4, 17., p + .75), block(ARM + .2, 16.9, p - .6, ARM + 1.7, 23., p + .6))
+        m.add(STONE, at(pinnacle(5.5, 1.3), ARM + .85, p, 23.))
     m.add(STONE, block(ARM + WALL - .02, 12.4, a + 1.3, ARM + WALL + .16, 12.75, b - 1.3))
     h = (ARM - FACE - WALL) / 2 + .1
     vault_mid = FACE + WALL + h - .1
@@ -241,14 +245,14 @@ def tower(m):
     way = (FACE + WALL + AISLE) / 2
     belfry = [(s * 1.55, 26.5, 33., .95, 1.7) for s in (-1, 1)]
     front = [opening(mid, -.01, 3.6, 1.2, 1.9, 7), opening(mid, 12.2, 17., 1., 1.8), opening(mid, 8.1, 8.9, .7, .7)] + [opening(mid + x, *r) for x, *r in belfry]
-    m.add(STONE, across([rect(x0, -.5, x1, body)] + front, 0, t))
+    m.add(WALLS, across([rect(x0, -.5, x1, body)] + front, 0, t))
     back = [opening(way, -.01, LOW, 2., 2.9, 7)] + [opening(mid + x, *r) for x, *r in belfry]
-    m.add(STONE, across([rect(x0, -.5, x1, body)] + back, TOWER - t, t))
+    m.add(WALLS, across([rect(x0, -.5, x1, body)] + back, TOWER - t, t))
     a, b, c = t - .05, TOWER - t + .05, TOWER / 2
     inner = [opening(c, -.01, LOW, 2.2, 3.1, 7)] + [opening(c + x, *r) for x, *r in belfry]
-    m.add(STONE, along([rect(a, -.5, b, body)] + inner, x0, t))
+    m.add(WALLS, along([rect(a, -.5, b, body)] + inner, x0, t))
     outer = [opening(c, 3., 6.3, 1.1, 1.8), opening(c, 12.2, 17., 1., 1.8)] + [opening(c + x, *r) for x, *r in belfry]
-    m.add(STONE, along([rect(a, -.5, b, body)] + outer, x1 - t, t))
+    m.add(WALLS, along([rect(a, -.5, b, body)] + outer, x1 - t, t))
     place = lambda s, x=0., y=0.: at(s, mid + x, c, y)
     m.add(STONE, at(tracery(12.2, 17., 1., 1.8), mid, t / 2), move(turn(tracery(3., 6.3, 1.1, 1.8), 90), x1 - t / 2, 0, Z0 - c), move(turn(tracery(12.2, 17., 1., 1.8), 90), x1 - t / 2, 0, Z0 - c))
     room = TOWER / 2 - t + .08
@@ -265,12 +269,12 @@ def tower(m):
     # Buttresses at the outer corners, thinner with each step.
     for px, pz, dx, dz in ((x1 - .8, .02, 0, -1), (x1 - .02, .8, 1, 0), (x1 - .02, TOWER - .8, 1, 0), (x0 + .75, .02, 0, -1)):
         for top, out in ((9.5, 1.3), (20., .85), (31., .45)):
-            m.add(STONE, block(px - (.65 if dz else .1), -5.5 if top < 10 else top - 11, pz - (.65 if dx else out), px + (.65 if dz else out), top, pz + (.65 if dx else .1)))
+            m.add(WALLS, block(px - (.65 if dz else .1), -5.5 if top < 10 else top - 11, pz - (.65 if dx else out), px + (.65 if dz else out), top, pz + (.65 if dx else .1)))
             wedge = np.array([(0, 0), (out, 0), (0, out * 1.3)])
             s = extrude(wedge, 1.3, -.65)
             m.add(STONE, move(s if dx else turn(s, -90), px, top - .01, Z0 - pz))
-    m.add("footing", place(box(-TOWER / 2, body - .06, -TOWER / 2, TOWER / 2, body + .1, TOWER / 2)))
-    m.add(STONE, place(lay(extrude([rect(-5.2, -5.2, 5.2, 5.2), rect(-4.8, -4.8, 4.8, 4.8)], 1.2)), 0, body - .1))
+    m.add("footing-wall", place(box(-TOWER / 2, body - .06, -TOWER / 2, TOWER / 2, body + .1, TOWER / 2)))
+    m.add(WALLS, place(lay(extrude([rect(-5.2, -5.2, 5.2, 5.2), rect(-4.8, -4.8, 4.8, 4.8)], 1.2)), 0, body - .1))
     for sx in (-1, 1):
         for sz in (-1, 1):
             m.add(STONE, at(pinnacle(6.5, 1.3), mid + sx * 4.5, c + sz * 4.5, body + .2))
@@ -286,7 +290,7 @@ def west_front(m):
     t, r = 1.5, 3.7
     shape = np.array([(-FACE, -.5), (FACE, -.5), (FACE, TOP), (0, RIDGE + .6), (-FACE, TOP)])
     shape[2:, 1] += (0, .8, 0)
-    m.add(STONE, across([shape, opening(0, -.01, 5., 2.1, 3.4, 9), circle(0, 16.3, r, 48), circle(0, 26., .9, 16)], 0, t))
+    m.add(WALLS, across([shape, opening(0, -.01, 5., 2.1, 3.4, 9), circle(0, 16.3, r, 48), circle(0, 26., .9, 16)], 0, t))
     m.add(STONE, at(rose(r), 0, t / 2, 16.3))
     m.add(STONE, at(extrude([circle(0, 16.3, r + .5, 48), circle(0, 16.3, r + .01, 48)], .22, -.02), 0, 0))
     for k, out in ((0, .3), (1, .6), (2, .9)):
@@ -303,7 +307,7 @@ def west_front(m):
         for y in (1., 2.6, 4.2):
             m.add("iron", along([rect(t, y, t + 1.7, y + .12)], 2.08 if s > 0 else -2.28, .2))
     for k in range(1, 11):
-        m.add("footing", block(-FACE - TOWER + .35, -6., -.36 * k, FACE + TOWER - .35, -.17 * k, -.36 * (k - 1) + .05))
+        m.add("footing-stone", block(-FACE - TOWER + .35, -6., -.36 * k, FACE + TOWER - .35, -.17 * k, -.36 * (k - 1) + .05))
 
 
 def apse(m):
@@ -319,7 +323,8 @@ def apse(m):
         a = 18 + 36 * k + 90
         wide = half + WALL * np.tan(np.radians(18)) * .98
         put = lambda s, a=a: at(turn(s, a), 0, APSE)
-        m.add(STONE, put(move(extrude([rect(-wide, -.5, wide, TOP), opening(0, 4., 16.6, .95, 1.7, 6)], WALL), 0, 0, near)), put(move(tracery(4., 16.6, .95, 1.7), 0, 0, near + WALL / 2)))
+        m.add(WALLS, put(move(extrude([rect(-wide, -.5, wide, TOP), opening(0, 4., 16.6, .95, 1.7, 6)], WALL), 0, 0, near)))
+        m.add(STONE, put(move(tracery(4., 16.6, .95, 1.7), 0, 0, near + WALL / 2)))
         m.add(STONE, put(box(-wide, 3.6, near + WALL - .02, wide, 3.85, near + WALL + .14)), put(box(-wide - .1, TOP - .45, near + WALL - .02, wide + .1, TOP - .05, near + WALL + .28)))
         # A vault over each side, higher toward the window than at the corners.
         fall = np.interp(far, t[8:], h[8:])
@@ -336,13 +341,14 @@ def apse(m):
         m.add(STONE, at(shaft(.7, HIGH, .17), (r - .03) * c, APSE + (r - .03) * s))
         if 0 < k < 5:
             out = lambda s_, k=k: at(turn(s_, 36 * k + 90), 0, APSE)
-            m.add(STONE, out(box(-.55, -5.5, r + .5, .55, 13., r + 2.6)), out(box(-.45, 12.9, r + .5, .45, 21., r + 1.7)), out(move(pinnacle(4.5, 1.), 0, 21., r + 1.1)))
+            m.add(WALLS, out(box(-.55, -5.5, r + .5, .55, 13., r + 2.6)), out(box(-.45, 12.9, r + .5, .45, 21., r + 1.7)))
+            m.add(STONE, out(move(pinnacle(4.5, 1.), 0, 21., r + 1.1)))
     m.add(STONE, at(move(lathe([(0, -.55), (.3, -.5), (.45, -.3), (.45, .3), (0, .3)], 12), 0, HIGH + RISE), 0, APSE))
     edge = np.vstack([corners * (r + 1.75) / np.cos(np.radians(18)) * .98, [(-(r + 1.75), -.5), (r + 1.75, -.5)]])
     base = lambda y: np.stack([edge[:, 0], np.full(len(edge), y), Z0 - APSE - edge[:, 1]], 1)
     m.add(ROOF, loft([base(TOP - .1), base(TOP + .15), [(0, RIDGE + .2, Z0 - APSE - .3)]]))
     ground = np.vstack([corners * (r + 1.5), [(-(r + 1.5), -.5), (r + 1.5, -.5)]]) + (0, APSE)
-    m.add("footing", flat(ground, -6., 6.))
+    m.add("footing-wall", flat(ground, -6., 6.))
 
 
 def furniture(m):
@@ -352,13 +358,13 @@ def furniture(m):
             m.add("wood", block(a, .42, p, b, .48, p + .42), block(a, .45, p - .06, b, .92, p), block(a, 0, p - .06, a + .07, .95, p + .45), block(b - .07, 0, p - .06, b, .95, p + .45))
     for k in range(3):  # steps to the choir
         out = .35 * (3 - k)
-        m.add("limestone", block(-FACE - .05, -.02, CHOIR + 1.2 - out, FACE + .05, .16 * (k + 1), APSE + (.1 if k < 2 else 0)))
+        m.add(STONE, block(-FACE - .05, -.02, CHOIR + 1.2 - out, FACE + .05, .16 * (k + 1), APSE + (.1 if k < 2 else 0)))
     ring = np.vstack([5.32 * np.stack([np.cos(np.radians(36. * np.arange(6))), np.sin(np.radians(36. * np.arange(6)))], 1)]) + (0, APSE)
-    m.add("limestone", flat(ring, -.02, .5))
+    m.add(WALLS, flat(ring, -.02, .5))
     high = .48
     p = APSE - 1.6
-    m.add("limestone", block(-1.5, high, p, 1.5, high + .95, p + .95))
-    m.add("limestone", block(-1.65, high + .93, p - .1, 1.65, high + 1.05, p + 1.05), block(-2.4, high - .1, p - .9, 2.4, high + .14, p + 1.7))
+    m.add(STONE, block(-1.5, high, p, 1.5, high + .95, p + .95))
+    m.add(STONE, block(-1.65, high + .93, p - .1, 1.65, high + 1.05, p + 1.05), block(-2.4, high - .1, p - .9, 2.4, high + .14, p + 1.7))
     m.add("cloth-red", block(-.45, high + .2, p - .13, .45, high + 1.07, p + .5))
     m.add("gold", block(-.05, high + 1., p + .6, .05, high + 2.7, p + .7), block(-.42, high + 2.05, p + .6, .42, high + 2.15, p + .7))
     for x in (-1.2, 1.2):
@@ -396,10 +402,11 @@ def cathedral():
     tower(right)
     # The wall that ends the aisle of the choir.
     way = (FACE + WALL + AISLE) / 2
-    right.add(STONE, across([np.array([(6., -.5), (12.3, -.5), (12.3, 10.6), (6., 14.1)]), opening(way, 3., 6.3, 1.1, 1.8)], APSE - .05, 1.), at(tracery(3., 6.3, 1.1, 1.8), way, APSE + .45))
+    right.add(WALLS, across([np.array([(6., -.5), (12.3, -.5), (12.3, 10.6), (6., 14.1)]), opening(way, 3., 6.3, 1.1, 1.8)], APSE - .05, 1.))
+    right.add(STONE, at(tracery(3., 6.3, 1.1, 1.8), way, APSE + .45))
     # The high arch from the crossing to the arm, and its pier on both ends.
     arch_ = np.array([(CROSS, HIGH)] + [tuple(a) for a in arch(4.9, RISE - .25, 9) + ((CROSS + CHOIR) / 2, HIGH)] + [(CHOIR, HIGH), (CHOIR, TOP), (CROSS, TOP)])
-    right.add(STONE, along(arch_, FACE))
+    right.add(WALLS, along(arch_, FACE))
     for p in (CROSS, CHOIR):
         right.add(STONE, at(pier(HIGH, 1.25), PIER, p))
     # Solids on the axis were added with the right side. Take them once.
@@ -422,8 +429,8 @@ def cathedral():
     m.add(ROOF, at(spire(RIDGE + 1.6, RIDGE + 15., 1.), 0, c))
     m.add("timber", at(column(circle(0, 0, 1, 8, np.pi / 8), [(RIDGE - 2., 1.), (RIDGE + 1.6, 1.)]), 0, c))
     # What it stands on, and its floor.
-    m.add("footing", block(-14.75, -6., -.15, 14.75, 0, APSE + .9), block(-ARM - WALL - .15, -6., CROSS - WALL - .15, ARM + WALL + .15, -.001, CHOIR + WALL + .15))
-    m.add("limestone", block(-AISLE - .05, -.01, 1.2, AISLE + .05, .015, APSE), block(-ARM - .05, -.01, CROSS - .05, ARM + .05, .014, CHOIR + .05))
+    m.add("footing-wall", block(-14.75, -6., -.15, 14.75, 0, APSE + .9), block(-ARM - WALL - .15, -6., CROSS - WALL - .15, ARM + WALL + .15, -.001, CHOIR + WALL + .15))
+    m.add(WALLS, block(-AISLE - .05, -.01, 1.2, AISLE + .05, .015, APSE), block(-ARM - .05, -.01, CROSS - .05, ARM + .05, .014, CHOIR + .05))
     m.add("flagstones", block(-1.15, 0, 1.3, 1.15, .03, CHOIR + .1), block(-ARM, 0, c - 1.15, ARM, .028, c + 1.15))
     furniture(m)
     m.door = (0, Z0 + 3.5)

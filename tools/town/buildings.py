@@ -11,12 +11,14 @@ from solids import (Model, arch, area, box, circle, column, extrude, lathe, lay,
 
 # The share of light that comes back, in red, green and blue. The names are those
 # of the materials in the OBJ files, and a texture can go by them. Four surfaces
-# keep one name everywhere: limestone, plaster, roof-tile and cobbles. Plaster and
-# roof tiles have colors after a dash, as a file has one color for each name.
-COLORS = {"limestone": (.56, .52, .44), "cobbles": (.30, .29, .27),
+# keep one name everywhere: limestone, plaster, roof-tile and cobbles. After a dash,
+# plaster and roof tiles have their color, as a file has one color for each name.
+# Limestone and footings tell masonry with joints, the wall, from a single stone,
+# such as a sill, a column or a step.
+COLORS = {"limestone-wall": (.56, .52, .44), "limestone-stone": (.56, .52, .44), "cobbles": (.30, .29, .27),
           "plaster-white": (.72, .69, .62), "plaster-ochre": (.66, .50, .28), "plaster-rose": (.62, .40, .32), "plaster-green": (.42, .47, .36),
           "roof-tile-red": (.42, .16, .09), "roof-tile-brown": (.28, .15, .09), "slate": (.13, .15, .18),
-          "footing": (.34, .32, .29), "flagstones": (.30, .29, .27), "concrete": (.46, .46, .44), "terracotta": (.42, .16, .09),
+          "footing-wall": (.34, .32, .29), "footing-stone": (.34, .32, .29), "flagstones": (.30, .29, .27), "concrete": (.46, .46, .44), "terracotta": (.42, .16, .09),
           "wood": (.30, .19, .10), "timber": (.17, .10, .06), "frame": (.09, .06, .045), "iron": (.05, .055, .06), "straw": (.66, .50, .28),
           "paint-green": (.42, .47, .36), "cloth-red": (.50, .09, .07), "cloth-green": (.42, .47, .36), "cloth-white": (.72, .69, .62),
           "gold": (.65, .45, .12), "water": (.06, .13, .15), "white": (.78, .78, .76)}
@@ -60,7 +62,7 @@ def window(m, x, y, w, h, place, shutters=None, bars=(2, 2), cross=.07):
     panes = [rect(xs[i] + cross / 2 + (i == 0) * .03, ys[j] + cross / 2 + (j == 0) * .03, xs[i + 1] - cross / 2 - (i == nx - 1) * .03,
                   ys[j + 1] - cross / 2 - (j == ny - 1) * .03) for i in range(nx) for j in range(ny)]
     m.add("frame", place(move(extrude([rect(xs[0], ys[0], xs[-1], ys[-1])] + panes, .06, -.24), x, y)))
-    m.add("limestone", place(box(x - w / 2 - .1, y - .12, -.2, x + w / 2 + .1, y - .001, .09)))
+    m.add("limestone-stone", place(box(x - w / 2 - .1, y - .12, -.2, x + w / 2 + .1, y - .001, .09)))
     if shutters:
         for s in (-1, 1):
             at = x + s * (w / 2 + w / 4 + .04)
@@ -72,7 +74,7 @@ def door(m, x, y, w, h, place, material="wood"):
     m.add(material, place(box(x - w / 2 - .02, y - .02, -.3, x + w / 2 + .02, y + h + .02, -.22)))
     for s in (-1, 1):  # two raised panels
         m.add(material, place(box(x - w * .36, y + .15 + (s > 0) * h * .48, -.23, x + w * .36, y + (h * .46 if s < 0 else h - .15), -.19)))
-    m.add("limestone", place(box(x - w / 2 - .18, y + h, -.1, x + w / 2 + .18, y + h + .18, .06)))
+    m.add("limestone-stone", place(box(x - w / 2 - .18, y + h, -.1, x + w / 2 + .18, y + h + .18, .06)))
     return rect(x - w / 2, y - .03, x + w / 2, y + h)
 
 
@@ -86,7 +88,7 @@ def stoop(m, x, z, w=1.7, out=1.2, steps=10, side=1):
     s = extrude(np.array(profile)[::-1], out + .05, z - .05)
     if side < 0:
         s = mirror(s)
-    m.add("footing", move(s, x))
+    m.add("footing-stone", move(s, x))
     m.door = (x + side * (w / 2 + steps * run / 2), z + out)
     m.doors.append((x, z + out / 2, 0.))
 
@@ -98,7 +100,7 @@ def steps_down(m, x, z, w=1.5, out=.45, steps=5):
     for k in range(1, steps + 1):
         profile += [(z + out + (k - 1) * run, -.02 - k * rise), (z + out + k * run, -.02 - k * rise)]
     profile += [(z + out + steps * run, -m.depth)]
-    m.add("footing", turn(extrude(np.array(profile)[::-1], w, -x - w / 2), -90))
+    m.add("footing-stone", turn(extrude(np.array(profile)[::-1], w, -x - w / 2), -90))
     m.door = (x, z + out + steps * run)
     m.doors.append((x, z + out / 2, 0.))
 
@@ -132,7 +134,7 @@ def hip_roof(m, w, d, y, pitch, material, over=.5, thick=.2, x=0., z=0.):
 
 
 def chimney(m, x, z, low, top, w=.7, d=.6):
-    m.add("limestone", box(x - w / 2, low, z - d / 2, x + w / 2, top, z + d / 2), box(x - w / 2 - .08, top - .25, z - d / 2 - .08, x + w / 2 + .08, top - .08, z + d / 2 + .08))
+    m.add("limestone-wall", box(x - w / 2, low, z - d / 2, x + w / 2, top, z + d / 2), box(x - w / 2 - .08, top - .25, z - d / 2 - .08, x + w / 2 + .08, top - .08, z + d / 2 + .08))
     m.add("terracotta", *[move(lathe([(0, top - .02), (.12, top - .02), (.09, top + .35), (0, top + .35)], 8), x + s * w * .24, 0, z) for s in (-1, 1)])
 
 
@@ -142,7 +144,7 @@ def shell(m, w, d, heights, walls, plaster, split=None, gable=None):
     gable is the height of the peak of the side walls. Rooms are split at x."""
     top = heights[-1]
     m.parts = [(-w / 2 - .08, -d / 2 - .08, w / 2 + .08, d / 2 + .08, 0.)]
-    m.add("footing", box(-w / 2 - .08, -m.depth, -d / 2 - .08, w / 2 + .08, 0, d / 2 + .08))
+    m.add("footing-wall", box(-w / 2 - .08, -m.depth, -d / 2 - .08, w / 2 + .08, 0, d / 2 + .08))
     for i in range(4):
         wide = w if i % 2 == 0 else d - 2 * WALL + .1
         out = d / 2 if i % 2 == 0 else w / 2
@@ -257,10 +259,10 @@ def villa(plaster="plaster-white", roof="slate"):
               back=[[-4, 0, 4], [-4, 0, 4]], sides=[[-2.4, 2.4], [-2.4, 2.4]], split=1.3, tall=3.1)
     for s in (-1, 1):
         chimney(m, s * 3.4, -.6, 6., m.ridge + .9, .9)
-    m.add("limestone", box(-6.58, 3.05, -5.08, 6.58, 3.2, 5.08))  # a band around the house
+    m.add("limestone-stone", box(-6.58, 3.05, -5.08, 6.58, 3.2, 5.08))  # a band around the house
     for s in (-1, 1):
-        m.add("limestone", move(lathe([(0, -.05), (.2, -.05), (.2, .12), (.14, .2), (.12, 2.35), (.2, 2.45), (.2, 2.55), (0, 2.55)], 6), s * .75, 0, 5.95))
-    m.add("limestone", box(-1.05, 2.53, 4.95, 1.05, 2.75, 6.2))
+        m.add("limestone-stone", move(lathe([(0, -.05), (.2, -.05), (.2, .12), (.14, .2), (.12, 2.35), (.2, 2.45), (.2, 2.55), (0, 2.55)], 6), s * .75, 0, 5.95))
+    m.add("limestone-stone", box(-1.05, 2.53, 4.95, 1.05, 2.75, 6.2))
     return m
 
 
@@ -357,7 +359,7 @@ def barn():
             body.add("timber", place(box(x - .13, 0, -.05, x + .13, top - .1, .07)))
         return [rect(x - .12, 1.6, x + .12, 3.4) for x in np.linspace(-7.3, 7.3, 6) + .001]
 
-    body.add("footing", box(-w / 2 - .1, -4.5, -d / 2 - .1, w / 2 + .1, 0, d / 2 + .1))
+    body.add("footing-wall", box(-w / 2 - .1, -4.5, -d / 2 - .1, w / 2 + .1, 0, d / 2 + .1))
     for i, holes in enumerate((slits, gate, slits, gate)):
         wide = w if i % 2 == 0 else d - .3
         out = d / 2 if i % 2 == 0 else w / 2
@@ -425,22 +427,22 @@ def market():
     w = n * bay
     spring, half = 3.3, 1.9
     top = spring + half + .75
-    m.add("footing", box(-w / 2 - .9, -4., -d / 2 - .9, w / 2 + .9, 0, d / 2 + .9))
+    m.add("footing-wall", box(-w / 2 - .9, -4., -d / 2 - .9, w / 2 + .9, 0, d / 2 + .9))
     for k in range(1, 7):  # steps on the long sides
         for s in (-1, 1):
             z = d / 2 + .85 + k * .32
-            m.add("footing", box(-w / 2 - .9, -4., min(s * z, s * (z - .4)), w / 2 + .9, -.17 * k, max(s * z, s * (z - .4))))
+            m.add("footing-stone", box(-w / 2 - .9, -4., min(s * z, s * (z - .4)), w / 2 + .9, -.17 * k, max(s * z, s * (z - .4))))
     for i in range(n + 1):
         for j in range(3):
-            m.add("limestone", move(pillar(), -w / 2 + i * bay, 0, (j - 1) * bay))
+            m.add("limestone-stone", move(pillar(), -w / 2 + i * bay, 0, (j - 1) * bay))
     for j in range(3):
-        m.add("limestone", move(extrude(long_arches(n, bay, spring, half, top), .56, -.28), 0, 0, (j - 1) * bay))
+        m.add("limestone-wall", move(extrude(long_arches(n, bay, spring, half, top), .56, -.28), 0, 0, (j - 1) * bay))
     for i in range(n + 1):
-        m.add("limestone", move(turn(extrude(long_arches(2, bay, spring, half, top, -.28), .56, -.28), 90), -w / 2 + i * bay))
+        m.add("limestone-wall", move(turn(extrude(long_arches(2, bay, spring, half, top, -.28), .56, -.28), 90), -w / 2 + i * bay))
     for i in range(n):
         for j in range(2):
             m.add("plaster-white", move(vault(bay / 2, bay / 2, spring, half + .12, .12, 5, False), -w / 2 + (i + .5) * bay, 0, (j - .5) * bay))
-    m.add("limestone", box(-w / 2 - .45, top - .02, -d / 2 - .45, w / 2 + .45, top + .25, d / 2 + .45))
+    m.add("limestone-stone", box(-w / 2 - .45, top - .02, -d / 2 - .45, w / 2 + .45, top + .25, d / 2 + .45))
     upper = Building(0.)
     y = top + .25
     a, b = w / 2 + .28, d / 2 + .28
@@ -477,7 +479,7 @@ def town_hall():
     def tall_window(x, y, place):
         hole = opening(x, y, y + 1.7, .65, .65, 4)
         m.add("frame", place(box(x - .035, y - .02, -.24, x + .035, y + 2.36, -.18)), place(box(x - .67, y + 1.05, -.24, x + .67, y + 1.12, -.18)))
-        m.add("limestone", place(box(x - .8, y - .14, -.2, x + .8, y - .001, .12)))
+        m.add("limestone-stone", place(box(x - .8, y - .14, -.2, x + .8, y - .001, .12)))
         return hole
 
     def front(place):
@@ -494,15 +496,15 @@ def town_hall():
     m.parts = []  # the tower belongs to it too
     m.rooms = [(x, y, z) for y in (3.4, 7.6) for x in (-8, 0, 8) for z in (0.,)]
     for y in (heights[0] - .12, heights[1] - .35):  # bands of stone
-        m.add("limestone", extruded_band(w, d, y, .3, .14))
+        m.add("limestone-stone", extruded_band(w, d, y, .3, .14))
     for x in (-w / 2, w / 2):
         for z in (-f, f):
-            m.add("limestone", box(x - .35 if x < 0 else x - .25, 0, z - .35 if z < 0 else z - .25, x + .25 if x < 0 else x + .35, heights[1], z + .25 if z < 0 else z + .35))
+            m.add("limestone-wall", box(x - .35 if x < 0 else x - .25, 0, z - .35 if z < 0 else z - .25, x + .25 if x < 0 else x + .35, heights[1], z + .25 if z < 0 else z + .35))
     ridge = hip_roof(m, w, d, heights[1], 45, "slate", over=.7)
     # The tower stands half in the front, on four piers. One enters below it.
     a, t = 2.9, .7
     z = f + 1.6
-    m.add("footing", box(-a - .1, -5., f - .5, a + .1, -.001, z + a + .1))
+    m.add("footing-wall", box(-a - .1, -5., f - .5, a + .1, -.001, z + a + .1))
     body, crown = 17.5, 23.
     for i in range(4):
         wide = 2 * a if i % 2 == 0 else 2 * a - 2 * t + .1
@@ -517,9 +519,9 @@ def town_hall():
         else:
             holes.append(rect(-1.25, -.01, 1.25, 4.1))
         shape = rect(-wide / 2, -.5, wide / 2, crown)
-        m.add("limestone", place(extrude([shape] + holes, t, -t)))
+        m.add("limestone-wall", place(extrude([shape] + holes, t, -t)))
     for y in (5.2, 10.6, body, crown - .3):
-        m.add("limestone", move(extruded_band(2 * a, 2 * a, y, .35, .22), 0, 0, z))
+        m.add("limestone-stone", move(extruded_band(2 * a, 2 * a, y, .35, .22), 0, 0, z))
     for y in (5.4, body + .2):
         m.add("wood", box(-a + .6, y, z - a + .6, a - .6, y + .25, z + a - .6))
     m.add("gold", move(lathe([(.35, 0), (1.05, .1), (.8, .5), (.55, 1.2), (.25, 1.5), (0, 1.55)], 14), 0, 19.6, z))
@@ -530,7 +532,7 @@ def town_hall():
     # Steps down from the gate.
     out = z + a
     for k in range(1, 11):
-        m.add("footing", box(-a + .3, -5., out + (k - 1) * .32 - .05, a - .3, -.17 * k, out + k * .32))
+        m.add("footing-stone", box(-a + .3, -5., out + (k - 1) * .32 - .05, a - .3, -.17 * k, out + k * .32))
     m.door = (0, out + 3.3)
     m.rooms += [(0, 9.5, z)]
     m.inside = [(0, 4.6, z), (0, 21.9, z)]
@@ -546,11 +548,11 @@ def extruded_band(w, d, y, high, out):
 def fountain():
     m = Building(3.)
     eight = lambda r: circle(0, 0, r, 8, np.pi / 8)
-    m.add("limestone", column(eight(4.6), [(-3., 1), (0, 1)]), column(eight(4.1), [(-.01, 1), (.17, 1)]))
-    m.add("limestone", lay(extrude([eight(3.4), eight(2.95)], .85, .1)))
-    m.add("limestone", lay(extrude([eight(3.55), eight(2.85)], .14, .94)))
+    m.add("limestone-stone", column(eight(4.6), [(-3., 1), (0, 1)]), column(eight(4.1), [(-.01, 1), (.17, 1)]))
+    m.add("limestone-stone", lay(extrude([eight(3.4), eight(2.95)], .85, .1)))
+    m.add("limestone-stone", lay(extrude([eight(3.55), eight(2.85)], .14, .94)))
     m.add("water", column(eight(3.), [(.15, 1), (.78, 1)]))
-    m.add("limestone", lathe([(0, .1), (.6, .1), (.6, .9), (.35, 1.1), (.28, 2.2), (.5, 2.35), (1.5, 2.75), (1.55, 2.9), (1.4, 2.88), (.3, 2.6), (.22, 3.6), (.6, 3.85), (.62, 3.95), (.2, 3.85), (.12, 4.4), (.25, 4.6), (.2, 4.85), (0, 4.95)], 16))
+    m.add("limestone-stone", lathe([(0, .1), (.6, .1), (.6, .9), (.35, 1.1), (.28, 2.2), (.5, 2.35), (1.5, 2.75), (1.55, 2.9), (1.4, 2.88), (.3, 2.6), (.22, 3.6), (.6, 3.85), (.62, 3.95), (.2, 3.85), (.12, 4.4), (.25, 4.6), (.2, 4.85), (0, 4.95)], 16))
     m.door = (0, 4.6)
     return m
 
@@ -558,7 +560,7 @@ def fountain():
 def windmill():
     m = Building(4.)
     twelve = circle(0, 0, 1, 12, np.pi / 12)
-    m.add("footing", column(twelve, [(-4., 4.), (.3, 4.)]))
+    m.add("footing-wall", column(twelve, [(-4., 4.), (.3, 4.)]))
     m.add("plaster-white", column(twelve, [(.25, 3.7), (10.6, 2.45)]))
     m.add("wood", lathe([(2.4, 10.5), (2.75, 10.55), (2.75, 10.8), (2.3, 12.), (1.3, 13.1), (0, 13.5)], 12))
     m.add("timber", move(turn(box(-.2, -.2, -2.8, .2, .2, 3.8), 0), 0, 11.6))
@@ -573,7 +575,7 @@ def windmill():
     for y, z in ((4.2, 3.1), (7.4, 2.75)):
         m.add("frame", box(-.4, y, z - .4, .4, y + 1., z + .16))
     for k in range(1, 9):
-        m.add("footing", box(-1., -4., 3.6 + .3 * (k - 1), 1., .3 - .18 * k, 3.7 + .3 * k))
+        m.add("footing-stone", box(-1., -4., 3.6 + .3 * (k - 1), 1., .3 - .18 * k, 3.7 + .3 * k))
     m.door = (0, 6.1)
     return m
 
@@ -617,7 +619,7 @@ def mast():
     1.4 m before the mast."""
     m = Building(2.5)
     eight = circle(0, 0, 1, 8, np.pi / 8)
-    m.add("footing", column(eight, [(-2.5, 1.1), (.3, 1.1)]))
+    m.add("footing-stone", column(eight, [(-2.5, 1.1), (.3, 1.1)]))
     m.add("iron", column(eight, [(.25, .42), (18, .3), (38.8, .17)]))
     for y in (36.9, 38.9):
         m.add("iron", box(-2.6, y, -.12, 2.6, y + .14, .12))
