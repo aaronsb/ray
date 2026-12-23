@@ -553,6 +553,7 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
         n->stamp = ++stamps;
     }
     r.m_worldTree->sunStale = true;
+    r.m_frameMoved = true;
     r.m_treeDirty = true;
     changed = true;
     if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land frame moved in %.1f ms to %.0f %.0f %.0f\n", timer.nsecsElapsed() * 1e-6, to.at[0], to.at[1], to.at[2]);

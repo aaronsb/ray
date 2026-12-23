@@ -215,6 +215,7 @@ int main(int argc, char* argv[]) {
         window.setScene(session.path, std::move(scene));
 
         window.setRefinementBudget(budgetMs);
+        window.setExposure(session.exposure(), session.adapts());
         window.setDispersion(spread);
         window.setSpinOnStart(parser.isSet(spinOption));
         window.setOrbitOnStart(parser.isSet(orbitOption));

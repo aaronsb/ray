@@ -1769,6 +1769,11 @@ void sampleLight(uint i) {
         n = probeVector(lens[base+1u]);
     }
     if (levels && material == cloudMaterial) {
+        // One Gaussian stands for each cell of a field of clouds, and merged
+        // ones are narrow for their distance. The drawing works out how opaque
+        // each of their pixels is, or the ground would show between them in a
+        // grid. Clouds with a shape of their own stay soft.
+        if (meshInstances[surface & 0x7fffffffu].materialId == 0xffffffffu && eyeSet.z == 0.) placed.alpha = 1.-log(max(3.e-4,1.-placed.alpha));
         liveCenter[slot] = vec4(placed.p,placed.alpha);
         mat3 c = placed.cov;
         live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);

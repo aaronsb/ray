@@ -11,7 +11,9 @@ void main() {
         float front = abs(uintBitsToFloat(primary[4u*(uint(gl_FragCoord.y)*uint(surface.z)+uint(gl_FragCoord.x))]));
         if (front != 0. && surface.x > front) discard;
     }
-    float a = min(.99,color.a*exp(-.5*dot(uv,uv)));
+    // Above 1 it is how much cloud there is in the middle, see sampleLight.
+    float a = exp(-.5*dot(uv,uv));
+    a = min(.99,color.a > 1. ? 1.-exp(-(color.a-1.)*a) : color.a*a);
     if (a<1./255.) discard;
     rgb = vec4(color.rgb,a);
     // The image holds half floats, which end at 65504, so far land counts in

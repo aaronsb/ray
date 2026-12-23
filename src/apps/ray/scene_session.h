@@ -49,6 +49,8 @@ class SceneSession : public QMainWindow {
     void updateShadowCache(bool on);
     void updateLiveSplats(bool on, int count, float size);
     void updateExposure(float stops, bool adapts);
+    float exposure() const { return exposureStops; }
+    bool adapts() const { return eyesAdapt; }
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
     void updateWalk(bool on);

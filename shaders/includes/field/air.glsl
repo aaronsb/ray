@@ -91,7 +91,8 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, bool clouds, inout vec3 le
     float lit = 1.;
     if (clouds && cloudy()) {
         CloudAt cloud = cloudToward(p,sun);
-        lit = mix(cloudMean(1),exp(-cloud.above),cloud.known);
+        // Clouds shade no air above them.
+        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
     }
     if (clouds && h < 6000.) lit *= hillShade(p);
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
@@ -119,7 +120,12 @@ void adaptEye() {
     int seen = 0;
     for (int k=0; k<grid.x*grid.y; ++k) {
         vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
-        vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2))/now;
+        // What displayRGB pressed together comes apart again, or a white picture
+        // would seem darker than it is.
+        vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2));
+        float peak = max(c.r,max(c.g,c.b)), over = min(4.*peak-3.,.97);
+        if (over > 0. && lights[0].intensity > 0.) c *= (.75-.5*over)/(1.-over)/peak;
+        c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
         // The dark of space tells nothing about the light.
         if (bright < .03 && high) continue;
