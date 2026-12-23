@@ -856,8 +856,17 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     const bool shapes = changed.count("shape");
     const bool materials = changed.count("material") || changed.count("materials");
     const bool lights = changed.count("sun") || changed.count("light");
-    // Moving emitters leave every receiver in place.
-    bool onlyLights = !materials;
+    // Emitters that move or change their glow leave every receiver in place.
+    bool onlyLights = true;
+    if (materials) {
+        frame.materials.overrideDispersion(m_dispersionOverride);
+        const uint32_t emissive = uint32_t(parametric::MaterialType::Emissive);
+        for (size_t i = 0; i < frame.materials.count(); ++i) {
+            const auto &before = m_materials.materials()[i], &after = frame.materials.materials()[i];
+            if ((before.type != emissive || after.type != emissive) && memcmp(&before, &after, sizeof(after)))
+                onlyLights = false;
+        }
+    }
     if (shapes) {
         const auto& before = m_csgScene;
         std::vector<char> glows(before.primitiveCount());
@@ -882,7 +891,6 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     }
     if (materials) {
         // The renderer may have appended fallback physics materials.
-        frame.materials.overrideDispersion(m_dispersionOverride);
         upload(m_materialBuffer, frame.materials.materials());
         m_materials.updatePrefix(frame.materials);
     }

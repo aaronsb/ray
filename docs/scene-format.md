@@ -348,6 +348,9 @@ a light and a camera that chases it:
 (light (at $light.x $light.y $light.z) (intensity 5))
 ```
 
+A glowing shape can move and change its color or `emissive` strength without
+losing the bounce light in the scene. Other animated materials rebuild it.
+
 Tracks can drive the camera, shape and instance values, materials, sunlight,
 point lights, background and the three continuous lens properties. A `let`
 can depend on a track. Keep material counts and scene topology fixed.
