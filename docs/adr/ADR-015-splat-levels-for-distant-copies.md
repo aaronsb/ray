@@ -21,7 +21,7 @@ A landscape holds many copies of a few plants. Up close their triangles matter. 
 
 ## Evidence, 22 December 2026
 
-`tools/landscape/generate.py` writes a valley 1,000 units long with 50,000 trees of 25,000 triangles, 1.25 billion in all, from four models. Four models with all levels take 3.6 MB as splats. Window 1833 x 997, Radeon RX 7900 XTX. The reference has 16 rays per pixel.
+The first version of `tools/landscape/generate.py` wrote a valley 1,000 units long with 50,000 trees of 25,000 triangles, 1.25 billion in all, from four models. Four models with all levels take 3.6 MB as splats. Window 1833 x 997, Radeon RX 7900 XTX. The reference has 16 rays per pixel.
 
 | | Tracing, one ray per pixel | Triangles and splats |
 | --- | ---: | ---: |
@@ -40,20 +40,60 @@ Shimmer is the change between two frames beyond what the reference changes. Erro
 - A shadow ray for each of about 1.3 million splats costs 13 ms, the largest single part.
 - The hardware traces all triangles so fast that splats do not win on time yet. They win on steadiness and on error in the distance.
 
+### A forest of real species
+
+The generator now grows eight species of western North America at real sizes, with dead trees, bushes, ferns and grass: 35 models. The trunk's diameter sets the size of a tree. Crown width follows equations fitted to measured trees (Bechtold, 2004), and foliage covers a realistic leaf area per area of ground. Species stand by height, moisture and sun. The table compares one view of 50,000 trees and 50,000 smaller plants, 4.2 billion triangles, at moment 8.
+
+| | Tracing, one ray per pixel | Triangles and splats |
+| --- | ---: | ---: |
+| Mean error per pixel, whole picture | 5.9 | 4.9 to 5.1 |
+| Mean error, upper half, mostly far trees | 4.8 | 3.2 to 3.5 |
+| Mean error of blocks of 16 pixels | 0.48 | 0.78 to 0.94 |
+| GPU time, edge smoothing on, two fresh runs each | 36 ms | 62 to 63 ms |
+| GPU time, edge smoothing off, one session | 35 to 46 ms | 43 to 44 ms |
+
+- 35 models with all levels take 67 MB as splats and half a second to build. Many species are cheap, because memory grows with the number of models and not with the number of plants.
+- Real trees do not make splats win on time. Both ways take almost twice as long as in the first valley.
+- Blocks of 16 pixels show that splats shift the mean color a little more than before.
+- Merging groups by place alone rounds off long shapes. Bark of a Douglas fir starts at 44 by 2 cm and is 55 by 17 cm two levels on, since pieces of neighboring limbs join. Merging along limbs and by direction should keep them thin.
+
+## Toward world scale
+
+Published systems agree on four steps from near to far. Ray has the first two.
+
+| Distance | What draws the plants | Who does it |
+| --- | --- | --- |
+| Near | Triangles | All |
+| Middle | One simplified copy per plant. Here: splat levels | Voxels in Nanite, masked cards in NVIDIA's forest, merged leaves in BroadLeaf |
+| Far | Whole groves as one object | NVIDIA joins the large plants of a cell into one mesh |
+| Horizon | The ground itself, with height and shading of the canopy | NVIDIA stamps small plants into the terrain, Bruneton and Neyret shade distant forest on it |
+
+1. **Merge past the tree.** The same merge by four can go on across neighboring trees, to a grove, a hillside and finally the terrain's own color. The number of splats then follows the picture and not the number of trees.
+2. **Compute what stands where.** Horizon Zero Dawn places all vegetation from about 4 MB of maps per square kilometer, on the GPU, in about 0.25 ms per frame. The same place always gets the same plant. Ray reads 9 MB of text per square kilometer instead.
+3. **Sway with cages.** AMD bends a coarse cage around each plant and moves the ray instead of the triangles, so the ray tracing structure stays as it is. It needs only plain ray tracing.
+4. **Leave out what the hardware lacks.** NVIDIA's forest needs cluster structures, a partitioned top level and opacity micromaps. The driver used here (RADV, Mesa 26.3.1, on an RX 7900 XTX) lists none of them, nor work graphs.
+
 ## Open questions
 
 - Can groups of splats share sunlight between frames, as the shadow cache does for lamps, or read it from a coarse map of the canopy?
 - Fade between levels and between triangles and splats. Trees now switch at slightly different distances, which hides the line but not the switch.
-- Variety without new models: tint, stretch and mirror each copy, or build trees from shared branches.
+- Real needles. A spray of needles is one flat piece, which shows up close. Shared twigs would keep the memory small.
 - Bounce light. Landscapes use plain sky light, because patches of 0.24 units cannot fill them.
 - The ground stays triangles. A distance field or a formula could give it detail at any scale.
 - Grass and litter need placing around the camera instead of a list in the scene.
 
 ## Related work
 
-Checked with a few searches on 22 December 2026. Only abstracts and summaries were read.
+Checked on 22 December 2026. Each entry says what was read.
 
 - **Loubet and Neyret, 2017, [Hybrid Mesh-volume LoDs for All-scale Pre-filtering of Complex 3D Assets](https://diglib.eg.org/handle/10.1111/cgf13138).** Meshes for what is larger than a pixel, a volume of small flakes for what is smaller. The nearest relative.
 - **Bako and others, [Deep Appearance Prefiltering](https://arxiv.org/pdf/2211.05932).** Reports that the hybrid above can blur too much.
 - **Epic Games, [Nanite Foliage](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-foliage).** Triangles up close, voxels of about one pixel far away.
 - **[FilterGS](https://arxiv.org/html/2603.23891v1), 2026.** Finds that walking the detail tree takes most of the time in large splat scenes, and filters in parallel.
+- **Van Antwerpen and others, 2026, [Real-time Path Tracing of Massive Dynamic Foliage](https://doi.org/10.1145/3820021),** with NVIDIA's [forest demo](https://github.com/NVIDIA-RTX/Whitepapers/tree/main/blogs_demos/forest_blog). 60 million plants of 29 models on 25 square kilometers, 6 GB, above 60 frames per second on an RTX 4090 at 2560 x 1440. Read: abstract and most of the demo's article.
+- **Gruen, 2026, Ray Tracing Massive Amounts of Animated Geometry.** 25,000 swaying plants on an RX 9070 XT at more than 60 frames per second. Read: [a news article](https://www.jonpeddie.com/news/amd-nvidia-rework-foliage-rendering/) only.
+- **Kuth and others, 2025, [Real-Time GPU Tree Generation](https://gpuopen.com/download/Real-Time_GPU_Tree_Generation.pdf).** Grows 1,200 trees anew each frame in 3.1 ms on an RX 7900 XTX, by rasterization and with work graphs in Direct3D 12. Read: most of the paper.
+- **Van Muijden, 2017, [GPU-based Procedural Placement in Horizon Zero Dawn](https://www.guerrilla-games.com/media/News/Files/GDC2017_VanMuijden_GPUBasedProceduralPlacementInHorizonZeroDawn.pdf).** Read: the slides.
+- **Bruneton and Neyret, 2012, [Real-time Realistic Rendering and Lighting of Forests](https://diglib.eg.org/handle/10.1111/v31i2pp373-382).** Read: abstract and appendix.
+- **Hu, 2023, [BroadLeaf](https://80.lv/articles/broadleaf-developing-a-real-time-solution-for-rendering-trees/).** Merges leaves by place and orientation. Read: an interview, through a summary.
+- **Bechtold, 2004, [Largest-Crown-Width Prediction Models for 53 Species in the Western United States](https://research.fs.usda.gov/treesearch/7732).** The source of the crown widths. Read: equations and coefficients.
