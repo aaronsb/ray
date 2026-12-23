@@ -34,7 +34,7 @@ struct RayRenderer::ShadowPass {
 
     explicit ShadowPass(RayRenderer& renderer) : r(renderer) {
         r.createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                  VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, buffer, memory);
         if (qEnvironmentVariableIsSet("RAY_SHADOW_PIXELS")) head.pixels = qEnvironmentVariable("RAY_SHADOW_PIXELS").toFloat();
         if (qEnvironmentVariableIsSet("RAY_SHADOW_RAYS")) head.rays = std::clamp(qEnvironmentVariable("RAY_SHADOW_RAYS").toUInt(), 1u, 4u);
@@ -68,6 +68,12 @@ void RayRenderer::bindShadowCache() {
     write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     write.pBufferInfo = &info;
     m_devFuncs->vkUpdateDescriptorSets(m_window->device(), 1, &write, 0, nullptr);
+}
+
+// The cells in use, for the window title and the tests.
+void RayRenderer::copyShadowCount(VkCommandBuffer cmd, VkDeviceSize at) {
+    const VkBufferCopy count{offsetof(Header, count), at, 4};
+    m_devFuncs->vkCmdCopyBuffer(cmd, m_shadowPass->buffer, m_feedbackBuffer, 1, &count);
 }
 
 // Look again at the cells the last frame used, before this frame shades.

@@ -33,13 +33,13 @@ struct RayRenderer::MemoryPass {
 
     explicit MemoryPass(RayRenderer& renderer)
         : r(renderer), memory(qEnvironmentVariableIsSet("RAY_LIGHT_SPACING")
-                                  ? qEnvironmentVariable("RAY_LIGHT_SPACING").toFloat() : .5f, 2048,
+                                  ? qEnvironmentVariable("RAY_LIGHT_SPACING").toFloat() : .5f, 1024,
                               qEnvironmentVariableIsSet("RAY_LIGHT_POOL")
                                   ? qEnvironmentVariable("RAY_LIGHT_POOL").toUInt() : LightMemory::poolSlots) {
         constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        r.createBuffer(LightMemory::poolSlots * stateBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, pool.handle, pool.memory);
-        r.createBuffer(workBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, work.handle, work.memory);
+        r.tryBuffer(LightMemory::poolSlots * stateBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, pool.handle, pool.memory);
+        r.tryBuffer(workBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, work.handle, work.memory);
     }
     ~MemoryPass() {
         auto buffers = blocks;
@@ -49,20 +49,31 @@ struct RayRenderer::MemoryPass {
             r.m_devFuncs->vkFreeMemory(r.m_window->device(), b.memory, nullptr);
         }
     }
-    // The copy of a state in system memory. Blocks appear as they are needed.
-    std::pair<VkBuffer, VkDeviceSize> kept(uint32_t state) {
-        while (blocks.size() <= state / statesPerBlock) {
+    bool usable() const { return pool.handle && work.handle; }
+    // Have system memory ready before the pool overflows. One frame adds at
+    // most four places per lamp. If memory runs out, old places are reused.
+    void reserve(size_t lamps) {
+        const size_t soon = memory.places() + 4 * std::min<size_t>(lamps, LightMemory::maxLamps);
+        if (soon <= memory.poolSize()) return;
+        while (blocks.size() * statesPerBlock < std::min(soon, memory.capacity())) {
             Buffer b;
-            r.createBuffer(statesPerBlock * stateBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, b.handle, b.memory);
+            if (!r.tryBuffer(statesPerBlock * stateBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, b.handle, b.memory)) {
+                memory.limit(uint32_t(std::max(memory.poolSize(), blocks.size() * statesPerBlock)));
+                return;
+            }
             blocks.push_back(b);
         }
+    }
+    // The copy of a state in system memory.
+    std::pair<VkBuffer, VkDeviceSize> kept(uint32_t state) const {
         return {blocks[state / statesPerBlock].handle, state % statesPerBlock * stateBytes};
     }
 };
 
 bool RayRenderer::canRememberLight() const {
     if (m_field.room || m_physics || m_lights.emissiveLights.empty()) return false;
+    if (LightMemory::poolSlots * stateBytes > m_window->physicalDeviceProperties()->limits.maxStorageBufferRange) return false;
     return std::all_of(m_lights.emissiveLights.begin(), m_lights.emissiveLights.end(), [&](const auto& light) {
         return m_csgScene.primitives()[light.primitiveIndex].type == uint32_t(parametric::CSGPrimType::Sphere);
     });
@@ -73,6 +84,11 @@ bool RayRenderer::rememberLight(bool on) {
     if (on != bool(m_memoryPass)) {
         m_devFuncs->vkDeviceWaitIdle(m_window->device());
         m_memoryPass = on ? std::make_shared<MemoryPass>(*this) : nullptr;
+        m_memoryRest = 0;
+        if (on && !m_memoryPass->usable()) {
+            m_memoryPass.reset();
+            return false;
+        }
         bindLightMemory();
         m_field.clear = true; // lamps move between the field and the memory
     }
@@ -121,6 +137,7 @@ void RayRenderer::recordLightMemory(VkCommandBuffer cmd, RayPushConstants pc) {
         const float r = sphere.param0 * m_csgScene.transforms()[light.primitiveIndex].scale, s = glow.emissive * r * r;
         lamps.push_back({light.primitiveIndex, {sphere.x, sphere.y, sphere.z}, {glow.r * s, glow.g * s, glow.b * s}});
     }
+    p.reserve(lamps.size());
     auto frame = p.memory.advance(lamps, m_trackTime - p.time);
     p.time = m_trackTime;
 

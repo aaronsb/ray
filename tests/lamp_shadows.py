@@ -1,5 +1,7 @@
 """GPU regression test for the shadows and mirror light of lamps, with and without the shadow cache."""
 from pathlib import Path
+import os
+import re
 import tempfile
 import time
 
@@ -17,6 +19,19 @@ def shot(viewer, path):
     time.sleep(.1)
     with Image.open(path) as image:
         return image.convert("RGB")
+
+
+def compare(scene, wait=1.5):
+    """The same still view, traced and with the cache, which must really be in use."""
+    views = {}
+    with Viewer(scene) as viewer:
+        for cached in (False, True):
+            viewer.send("shadow-cache", cached)
+            time.sleep(wait)
+            views[cached] = shot(viewer, scene.with_suffix(f".{cached}.png"))
+        cells = [int(n) for n in re.findall(r"(\d+) shadow cells", viewer.output())]
+        assert cells and cells[-1] > 50, f"The cache was not used: {cells[-3:]}"
+    return views[False], views[True]
 
 
 def worst_block(a, b, size=12):
@@ -52,13 +67,14 @@ def test_cache_follows_moving_lamps(folder):
                 if not cached:
                     time.sleep(.3)
                 views[moment, cached] = shot(viewer, folder / f"{moment}-{cached}.png")
+        cells = [int(n) for n in re.findall(r"(\d+) shadow cells", viewer.output())]
+        assert cells and cells[-1] > 50, f"The cache was not used: {cells[-3:]}"
     change = min(difference(views[a, False], views[b, False]) for a, b in zip(moments, moments[1:]))
     errors = [difference(views[m, False], views[m, True]) for m in moments]
     # Averages over blocks forgive the grain of soft shadows, not a shadow in the wrong place.
     blocks = [worst_block(views[m, False], views[m, True]) for m in moments]
     assert change > 4, f"The lamps barely changed the picture ({change:.1f})"
     assert max(errors) < 2.5 and max(blocks) < 30, f"Cached shadows differ by {errors}, worst blocks {blocks}"
-    assert max(errors) > 0, "The cache was never used"
     print(f"Cached shadows follow lamps, {max(errors):.2f} from traced ones, worst block {max(blocks)}. "
           f"The lamps change the picture by {change:.1f}.")
 
@@ -119,8 +135,63 @@ def test_shadow_edge_grows_with_the_lamp(folder):
     print("Shadow edge in pixels:", ", ".join(f"r {k[0]} {'cached' if k[1] else 'traced'} {v}" for k, v in width.items()))
 
 
+def test_soft_edge_among_many_lamps(folder):
+    """One lamp of sixteen is half hidden and gets few rays. They must not harden its shadow."""
+    scene = folder / "many.scene"
+    others = "".join(f"(shape (sphere (at {-2.1 + .3*i:.1f} 1.6 {1.8 if i % 2 else -1.8}) (r 0.05)) weak)\n" for i in range(15))
+    scene.write_text(DARK + f"""(material plain (type diffuse) (rgb 0.8 0.8 0.8)) (floor (y 0) plain)
+(material black (type diffuse) (rgb 0 0 0))
+(material glow (type emissive) (rgb 1 1 1) (emissive 3)) (material weak (type emissive) (rgb 1 1 1) (emissive 45))
+(shape (sphere (at 0 4 0) (r 0.3)) glow) {others}
+(shape (box (at -2 2 0) (half 2 0.01 2)) black)
+(camera (at 0 1.5 0.01) (target 0 0 0))
+""")
+    rows = []
+    for view in compare(scene):
+        w, h = view.size
+        row = view.convert("F").crop((0, h//2 - 60, w, h//2 + 60)).resize((w // 8, 1), Image.BOX)
+        rows.append([row.getpixel((x, 0)) for x in range(w // 8)])
+    height = max(rows[0]) - min(rows[0])
+    error = max(abs(a - b) for a, b in zip(*rows))
+    assert height > 5, f"The shadow does not show ({height:.1f})"
+    assert error < .06 * height, f"The soft edge is off by {error:.2f} of {height:.1f}"
+    print(f"Soft edge of one lamp among sixteen: off by {error:.2f} of {height:.1f}.")
+
+
+def test_glow_blocks_a_point_light(folder):
+    scene = folder / "behind.scene"
+    scene.write_text(DARK + """(material plain (type diffuse) (rgb 0.8 0.8 0.8)) (floor (y 0) plain)
+(material glow (type emissive) (rgb 1 0.2 0.2) (emissive 0.3))
+(shape (sphere (at 0 1 0) (r 0.4)) glow) (light (at 0 3 0) (rgb 1 1 1) (intensity 8))
+(camera (at 0 2.2 3) (target 0 0 0))
+""")
+    traced, cached = compare(scene)
+    error, block = difference(traced, cached), worst_block(traced, cached)
+    assert error < .6 and block < 12, f"A glowing shape lets a point light through: {error:.2f}, worst block {block}"
+    print(f"Point light behind a glowing sphere: {error:.2f} from traced, worst block {block}.")
+
+
+def test_more_lamps_than_cells_track(folder):
+    write_room(folder)
+    scene = folder / "forty.scene"
+    lamps = "".join(f"(light (at {-2.4 + .6*(i % 9):.1f} {.5 + .7*(i // 9):.1f} {-2 + .4*(i % 5):.1f}) (rgb 1 1 1) (intensity 0.12))\n"
+                    for i in range(40))
+    scene.write_text(DARK + lamps + """(obj-mesh room "room.obj") (instance room (at 0 0 0) file-materials)
+(camera (at 0 1.8 2.9) (target 0 1.5 -3))
+""")
+    traced, cached = compare(scene, 4)
+    error, block = difference(traced, cached), worst_block(traced, cached)
+    assert ImageStat.Stat(traced.convert("L")).mean[0] > 10, "The test view is dark"
+    assert error < 2 and block < 20, f"Forty point lights differ by {error:.2f}, worst block {block}"
+    print(f"Forty point lights: {error:.2f} from traced, worst block {block}.")
+
+
 if __name__ == "__main__":
+    os.environ["RAY_LOG_TITLE"] = "1"
     with tempfile.TemporaryDirectory() as folder:
         test_cache_follows_moving_lamps(Path(folder))
         test_mirror_lights_a_shadowed_wall(Path(folder))
         test_shadow_edge_grows_with_the_lamp(Path(folder))
+        test_soft_edge_among_many_lamps(Path(folder))
+        test_glow_blocks_a_point_light(Path(folder))
+        test_more_lamps_than_cells_track(Path(folder))

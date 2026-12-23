@@ -89,13 +89,13 @@ A tour of 88 stops through Sponza with still lamps ends where it began. Pictures
 | 65,536 | 0.53 | 0.22 |
 | 262,144 | 0.20 | 0.12 |
 
-The frame took as long as before, within the noise of the measurement. A state of the light memory grows with the patches, from 0.5 to 2 MB. The pool in video memory therefore holds 128 states instead of 256. States that skip patches out of a lamp's reach matter more now.
+The frame took as long as before, within the noise of the measurement. A state of the light memory grows with the patches, from 0.5 to 2 MB. The pool in video memory therefore holds 128 states instead of 256. System memory holds up to 1,024, or 2 GB, after which a new place takes over the one unused for longest. States that skip patches out of a lamp's reach matter more now.
 
 ### Direct light
 
-Direct light was the larger cost. With 16 lamps at 1833 x 997, Sponza took 101 to 115 ms from beside the fountain and 169 to 226 ms in front of the glass and mirrors. The [shadow cache](../light-field.md#shadows-of-many-lamps) stores whether a small piece of surface sees a lamp, not how much light arrives. With it and the light memory the same views take about 33 ms and 51 to 60 ms. Part of that gain comes from lighting the ends of a path in one place of the shader.
+Direct light was the larger cost. With 16 lamps at 1833 x 997, Sponza took 101 to 115 ms from beside the fountain and 169 to 226 ms in front of the glass and mirrors. The [shadow cache](../light-field.md#shadows-of-many-lamps) stores whether a small piece of surface sees a lamp, not how much light arrives. With it and the light memory the same views take about 36 ms and 45 to 51 ms. Part of that gain comes from lighting the ends of a path in one place of the shader.
 
-Compared with 256 rays per lamp, the mean error per pixel at three moments is 2.6, 0.2 and 1.4 with the cache and 1.6, 0.1 and 0.3 with full tracing.
+Compared with 256 rays per lamp, the mean error per pixel at three moments is 2.8, 0.2 and 1.4 with the cache and 1.6, 0.1 and 0.2 with full tracing. Averaged over blocks of 10 pixels it is 1.5, 0.1 and 0.4 against 1.0, 0.0 and 0.1, so most of the difference is grain.
 
 ## Experiments
 

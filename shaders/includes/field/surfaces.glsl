@@ -290,8 +290,8 @@ void updateSurface() {
         uint slot = gl_WorkGroupID.x*256u+lane;
         id = slot < shadowCount ? shadowList[slot] : 0u;
         busy = false;
-        // A cell that has seen enough waits until something moves.
-        if (slot < shadowCount && shadowCell[id].tests*shadowRays < 64u) states = shadowRays;
+        // A cell that has seen enough looks again only now and then.
+        if (slot < shadowCount && (shadowCell[id].tests*shadowRays < 64u || ((shadowFrame+id) & 15u) == 0u)) states = shadowRays;
         else states = 0u;
         a = Anchor(vec3(shadowCell[id].at[0],shadowCell[id].at[1],shadowCell[id].at[2]),0u,
                    normalize(unpackSnorm4x8(shadowCell[id].normal).xyz+vec3(0.,1e-9,0.)),0.);

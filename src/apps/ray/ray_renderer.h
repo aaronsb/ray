@@ -380,6 +380,7 @@ private:
     std::shared_ptr<ShadowPass> m_shadowPass;
     bool m_cacheShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
     void bindShadowCache();
+    void copyShadowCount(VkCommandBuffer cmd, VkDeviceSize at);
     bool m_shadowReset = false; // a shape changed
     void recordShadowCache(VkCommandBuffer cmd, RayPushConstants pc, bool shapesMoved);
     struct SplatPass;
@@ -616,6 +617,8 @@ private:
     void buildAccelerationStructures();
 
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
+    bool tryBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
+                   VkBuffer& buffer, VkDeviceMemory& memory);
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                       VkMemoryPropertyFlags properties, VkBuffer& buffer,
                       VkDeviceMemory& memory);

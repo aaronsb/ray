@@ -39,12 +39,15 @@ class LightMemory {
         std::vector<uint32_t> clears;    // slots for places never seen before
     };
 
-    // Fewer slots than the pool has room for leave more to system memory.
+    // Fewer slots than the pool has room for leave more to system memory. A
+    // new place takes over the one unused for longest once all are taken.
     LightMemory(float spacing, uint32_t capacity, uint32_t slots = poolSlots)
         : m_spacing(spacing), m_capacity(capacity), m_pool(std::min(slots, poolSlots)) {}
 
     size_t places() const { return m_states.size(); }
     size_t capacity() const { return m_capacity; }
+    size_t poolSize() const { return m_pool.size(); }
+    void limit(uint32_t capacity) { m_capacity = capacity; }
     std::array<float, 4> placeOf(uint32_t slot) const {
         if (slot >= m_pool.size()) return {};
         const uint32_t state = m_pool[slot].state;
@@ -63,9 +66,16 @@ class LightMemory {
         Frame out;
         ++m_frame;
         std::map<uint32_t, Vec> now;
+        // Every lamp comes first. Looks ahead only get the room that is left.
         for (const auto& lamp : lamps) {
             if (out.lamps.size() == maxLamps) break;
             now[lamp.id] = lamp.at;
+            cover(lamp.at);
+            auto mix = blend(lamp.at, out);
+            std::copy_n(lamp.strength, 3, mix.strength);
+            out.lamps.push_back(mix);
+        }
+        for (const auto& lamp : lamps) {
             // Look where the lamp is heading, so that its next places are
             // known by the time it arrives.
             Vec speed(0, 0, 0);
@@ -73,20 +83,14 @@ class LightMemory {
                 speed = (lamp.at - last->second) * float(1 / seconds);
             const float pace = speed.length();
             const int ahead = pace > .01f && pace < 50 * m_spacing ? 3 : 0;
-            for (int step = 0; step <= ahead; ++step) {
+            for (int step = 1; step <= ahead && out.lamps.size() < maxLamps; ++step) {
                 const Vec at = lamp.at + speed * (std::min(.6f, 2 * m_spacing / std::max(pace, .01f)) * step / 3.f);
                 cover(at);
                 auto mix = blend(at, out);
-                if (step) std::fill_n(mix.weight, 4, 0.f); // only fetch and measure
-                else std::copy_n(lamp.strength, 3, mix.strength);
-                if (step == 0 || out.lamps.size() < maxLamps) out.lamps.push_back(mix);
+                std::fill_n(mix.weight, 4, 0.f); // only fetch and measure
+                out.lamps.push_back(mix);
             }
         }
-        // Lamps before the looks ahead, in case the shader's list is full.
-        std::stable_partition(out.lamps.begin(), out.lamps.end(), [](const Mix& m) {
-            return m.weight[0] + m.weight[1] + m.weight[2] + m.weight[3] > 0;
-        });
-        if (out.lamps.size() > maxLamps) out.lamps.resize(maxLamps);
         m_last = std::move(now);
         return out;
     }
@@ -131,6 +135,7 @@ class LightMemory {
         Vec at;
         uint32_t slot = none;
         bool kept = false; // system memory holds a copy
+        uint64_t used = 0;
     };
     struct Slot {
         uint32_t state = none;
@@ -162,9 +167,22 @@ class LightMemory {
     void cover(const Vec& at) {
         float nearest = reach();
         nearby(at, [&](uint32_t, float d) { nearest = std::min(nearest, d); });
-        if (nearest < .6f * m_spacing || m_states.size() == m_capacity) return;
-        m_cells[cellOf(at)].push_back(uint32_t(m_states.size()));
-        m_states.push_back({at});
+        if (nearest < .6f * m_spacing) return;
+        auto index = uint32_t(m_states.size());
+        if (index < m_capacity) {
+            m_states.push_back({at});
+        } else {
+            const auto oldest = std::min_element(m_states.begin(), m_states.end(),
+                                                 [](const State& a, const State& b) { return a.used < b.used; });
+            if (oldest == m_states.end() || oldest->used == m_frame) return;
+            index = uint32_t(oldest - m_states.begin());
+            auto& cell = m_cells[cellOf(oldest->at)];
+            cell.erase(std::find(cell.begin(), cell.end(), index));
+            if (oldest->slot != none) m_pool[oldest->slot] = {};
+            *oldest = {at};
+        }
+        m_states[index].used = m_frame;
+        m_cells[cellOf(at)].push_back(index);
     }
 
     Mix blend(const Vec& at, Frame& out) {
@@ -186,6 +204,7 @@ class LightMemory {
     // Bring a state into the pool, in place of the one unused for longest.
     uint32_t fetch(uint32_t index, Frame& out) {
         auto& state = m_states[index];
+        state.used = m_frame;
         if (state.slot == none) {
             const auto oldest = std::min_element(m_pool.begin(), m_pool.end(),
                                                  [](const Slot& a, const Slot& b) { return a.used < b.used; });

@@ -294,7 +294,7 @@ vec3 escapedRadiance(vec3 dir, uint surface) {
 // Forward declarations - implementations after hitCSG and hitMeshes
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
-bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist);
+bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow);
 vec3 lampPlace; // of the lamp that pass 21 remembers
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo);
 #endif
@@ -544,8 +544,9 @@ bool sightKnown = false; // whether the shadow cache knows this point
 #include "field/shadows.glsl"
 #endif
 
-// Shadow test for area lights - returns true if point is in shadow
-bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
+// Shadow test for lamps. Glowing shapes do not shade each other, but they do
+// stand in the way of a point light.
+bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow) {
     // Test against mesh instances
     float shadowT;
     vec3 shadowN;
@@ -562,7 +563,7 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
     if (hitCSG(origin, dir, EPSILON, maxDist, csgShadowT, csgShadowN, shadowMat)) {
         // Don't count the emissive object itself as blocking (it IS the light)
         Material mat = materials[shadowMat];
-        if (mat.type != MAT_EMISSIVE) {
+        if (!throughGlow || mat.type != MAT_EMISSIVE) {
             return true;
         }
     }
@@ -597,7 +598,7 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
         float distance = length(d);
         d /= distance;
         float cosine = dot(n,d);
-        if (cosine > 0. && !inShadowAreaLight(p+n*(2.*EPSILON),d,distance-4.*EPSILON))
+        if (cosine > 0. && !inShadowAreaLight(p+n*(2.*EPSILON),d,distance-4.*EPSILON,true))
             sum += cosine * abs(d.y) / (distance*distance);
     }
     return sum * 4.*halfSize.x*halfSize.y / (PI*float(samples));
@@ -676,7 +677,7 @@ vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
     d /= distance;
     float cosine = dot(n,d), size = s.radius/distance;
     if (cosine <= -size) return vec3(0.);
-    if (s.radius == 0.) {
+    if (i >= pc.numEmissiveLights) { // a point light
         if (distance < .01) return vec3(0.);
         uint type = lights[i-pc.numEmissiveLights+1u].type;
         return s.light*cosine/max(distance*distance,.01)*(type >= PROJECTOR ? projection(-d,type,cam.projector.xyz) : 1.);
@@ -695,10 +696,13 @@ vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
 
 // Whether ray i of up to 16 from a point reaches a lamp, or its image in the
 // mirror found last. A sunflower pattern over the disk, coarse points first.
-bool sphereRay(Glow s, vec3 p, vec3 n, bool mirrored, int i, float turn) {
+// With shared rays a lamp may get a single one, so the pattern starts at a
+// different ring for each pixel. A point light must see past nothing at all.
+bool sphereRay(Glow s, vec3 p, vec3 n, bool mirrored, int i, float turn, float ring, bool point) {
     vec3 d = normalize(s.center-p);
     vec3 u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.))), v = cross(d,u);
-    float r = s.radius*sqrt((float(bitfieldReverse(uint(i)) >> 28u)+(finalLight() ? .5 : rand()*16.))/16.);
+    float r = s.radius*sqrt(finalLight() ? fract((float(bitfieldReverse(uint(i)) >> 28u)+.5)/16.+ring)
+                                         : (float(bitfieldReverse(uint(i)) >> 28u)+rand()*16.)/16.);
     float a = turn+2.3999632*float(i);
     vec3 from = p+n*(2.*EPSILON), to = s.center+r*(cos(a)*u+sin(a)*v)-from;
     float left = length(to);
@@ -711,7 +715,7 @@ bool sphereRay(Glow s, vec3 p, vec3 n, bool mirrored, int i, float turn) {
             vec3 off = from+reach*to-mirror.center;
             if (reach <= 0. || abs(dot(off,mirror.u)) > mirror.size.x || abs(dot(off,mirror.v)) > mirror.size.y) return false;
         }
-        if (inShadowAreaLight(from,to,reach-4.*EPSILON)) return false;
+        if (inShadowAreaLight(from,to,reach-4.*EPSILON,!point)) return false;
         // Go on from the glass toward the real sphere.
         from += reach*to+mirror.normal*(2.*EPSILON);
         to = reflect(to,mirror.normal);
@@ -727,7 +731,8 @@ float brightness(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
 vec3 sampleSpheres(vec3 p, vec3 n) {
     // Remembered lamps are not measured again with everything else.
     if (pc.updateGI == 1u && (pc.fieldFlags & 131072u) != 0u) return vec3(0.);
-    uint lamps = pc.updateGI == 21u ? 1u : sightKnown || pc.updateGI == 23u ? shadowSources() : pc.numEmissiveLights;
+    uint lamps = pc.updateGI == 21u ? 1u : sightKnown ? shadowSources() :
+                 pc.updateGI == 23u ? min(shadowSources(),shadowLamps) : pc.numEmissiveLights;
     if (lamps == 0u) return vec3(0.);
     // Find the mirrors once for all lamps. Skip the search in scenes with
     // many solids.
@@ -737,7 +742,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
     vec3 result = vec3(0.);
     // Pixels start at different places, so that neighbors do not miss the
     // same lamp.
-    float turn = 6.2831853*rand(), start = sightKnown ? rand() : 0.;
+    float turn = 6.2831853*rand(), start = sightKnown ? rand() : 0., ring = sightKnown ? rand() : 0.;
 
     // With the shadow cache, add up what is known first. The rest shares one
     // set of rays by brightness, so more lamps do not mean more rays.
@@ -814,10 +819,10 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
                     s = glowOf(lamp);
                     light = sphereLight(s,p,n,root,lamp);
                     light /= brightness(light);
-                    if (doubts == 1u && s.radius == 0.) tested = 1; // no penumbra
+                    if (doubts == 1u && lamp >= pc.numEmissiveLights) tested = 1; // no penumbra
                 }
             }
-            if (sphereRay(s,p,n,root >= 0,i,turn)) {
+            if (sphereRay(s,p,n,root >= 0,i,turn,ring,lamp >= pc.numEmissiveLights)) {
                 ++lit;
                 sum += light;
             }
@@ -893,7 +898,7 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 
         // Shadow test
         vec3 shadowOrigin = hitPoint + normal * EPSILON * 2.0;
-        if (inShadowAreaLight(shadowOrigin, lightDir, dist - EPSILON * 4.0)) {
+        if (inShadowAreaLight(shadowOrigin, lightDir, dist - EPSILON * 4.0, true)) {
             continue;
         }
 

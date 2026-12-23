@@ -635,7 +635,7 @@ void SceneSession::showInspector(const Scene& scene) {
     shadows->setObjectName("shadow-cache");
     shadows->setChecked(cachedShadows);
     shadows->setToolTip(tr("Test each lamp from small pieces of surface and trace only near shadow edges. "
-                           "Untick to trace every lamp for every pixel. Captures always do."));
+                           "Untick to trace every lamp for every pixel. Exports always do."));
     connect(shadows, &QCheckBox::clicked, this, [this, shadows](bool on) {
         if (!command({"shadow-cache", on})) shadows->setChecked(!on);
     });

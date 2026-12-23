@@ -580,10 +580,10 @@ void RayRenderer::startNextFrame() {
     }
     if (m_frameIndex >= uint32_t(m_window->concurrentFrameCount())) {
         // Bound idle redraws when a close view exceeds the directional cache.
-        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[3 * frame + 1];
-        const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[3 * frame + 2];
-        m_quietFrames = (m_feedback[3 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
-        const bool busy = m_feedback[3 * frame] || glossy || photonsPending();
+        const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[4 * frame + 1];
+        const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[4 * frame + 2];
+        m_quietFrames = (m_feedback[4 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
+        const bool busy = m_feedback[4 * frame] || glossy || photonsPending();
         m_lightQuiet = busy ? 0 : m_lightQuiet + 1;
         m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
@@ -607,6 +607,7 @@ void RayRenderer::startNextFrame() {
         if (m_gpuFrameMs > 0) m_shownGpuMs += (m_gpuFrameMs - m_shownGpuMs) * (m_shownGpuMs > 0 ? .1f : 1.f);
         title += QString(" · %1 ms GPU").arg(m_shownGpuMs, 0, 'f', 1);
         if (const auto lamps = m_lights.emissiveCount()) title += QString(" · %1 lamps").arg(lamps);
+        if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
         title += lightMemoryStatus();
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
@@ -922,6 +923,9 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     }
     if (lights) {
         const auto before = m_lights.buildBuffer();
+        // The size of the sun and the sky are not in that buffer.
+        anything |= m_lights.skyAmbient() != frame.lights.skyAmbient() ||
+                    m_lights.sunAngularRadius() != frame.lights.sunAngularRadius();
         m_lights.sun = frame.lights.sun;
         std::copy(frame.lights.pointLights.begin(), frame.lights.pointLights.end(), m_lights.pointLights.begin());
         const auto after = m_lights.buildBuffer();
@@ -2407,7 +2411,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_lightQuiet < 4) {
         for (uint32_t at = 24; at <= m_aaFrames; at *= 4) refresh |= at == m_aaFrames;
     } else if (m_aaRounds && (m_aaRounds == 2 || (m_aaFrames > m_aaRefreshed + 8 &&
-                                                  !m_feedback[3 * m_window->currentFrame() + 2]))) {
+                                                  !m_feedback[4 * m_window->currentFrame() + 2]))) {
         --m_aaRounds;
         refresh = true;
     }
@@ -2508,13 +2512,14 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         0, 1, &ready, 0, nullptr, 0, nullptr);
-    const auto offset = m_window->currentFrame() * 3 * sizeof(uint32_t);
+    const auto offset = m_window->currentFrame() * 4 * sizeof(uint32_t);
     VkBufferCopy feedback[] = {{0, offset, 4}, {LightField::glossOffset, offset+4, 4}};
     m_devFuncs->vkCmdCopyBuffer(cmdBuf, m_gaussianBuffer, m_feedbackBuffer, m_field.room ? 1 : 2, feedback);
     if (aa) {
         VkBufferCopy demand{12,offset+8,4};
         m_devFuncs->vkCmdCopyBuffer(cmdBuf,m_lensBuffer,m_feedbackBuffer,1,&demand);
     }
+    if (pc.fieldFlags & 262144u) copyShadowCount(cmdBuf, offset + 12);
     ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     ready.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
@@ -2726,7 +2731,7 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
-    const auto feedbackBytes = 3 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
+    const auto feedbackBytes = 4 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
     createBuffer(feedbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_feedbackBuffer, m_feedbackMemory);
@@ -2945,6 +2950,13 @@ uint32_t RayRenderer::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags 
 void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                    VkMemoryPropertyFlags properties,
                                    VkBuffer& buffer, VkDeviceMemory& memory) {
+    if (!tryBuffer(size, usage, properties, buffer, memory)) qFatal("Failed to allocate a buffer of %llu MB", size >> 20);
+}
+
+// For memory that Ray can do without.
+bool RayRenderer::tryBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                                   VkMemoryPropertyFlags properties,
+                                   VkBuffer& buffer, VkDeviceMemory& memory) {
     VkDevice dev = m_window->device();
 
     VkBufferCreateInfo bufferInfo{};
@@ -2954,7 +2966,8 @@ void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     if (m_devFuncs->vkCreateBuffer(dev, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
-        qFatal("Failed to create buffer");
+        buffer = VK_NULL_HANDLE;
+        return false;
     }
 
     VkMemoryRequirements memRequirements;
@@ -2972,10 +2985,14 @@ void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     }
 
     if (m_devFuncs->vkAllocateMemory(dev, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
-        qFatal("Failed to allocate buffer memory");
+        m_devFuncs->vkDestroyBuffer(dev, buffer, nullptr);
+        buffer = VK_NULL_HANDLE;
+        memory = VK_NULL_HANDLE;
+        return false;
     }
 
     m_devFuncs->vkBindBufferMemory(dev, buffer, memory, 0);
+    return true;
 }
 
 void RayRenderer::createImage(uint32_t width, uint32_t height, VkFormat format,
