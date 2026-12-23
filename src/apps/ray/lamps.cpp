@@ -100,3 +100,8 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
     if (lampCount) std::memcpy(bytes.data() + 16, tree.data(), tree.size() * sizeof(Lamp));
     updateStorage(r.m_devFuncs, cmd, lamps, bytes.size(), bytes.data());
 }
+
+std::array<size_t, 2> RayRenderer::WorldTree::lampsAndGround() const {
+    const size_t all = lampBytes.size() / sizeof(Lamp), ground = bounces ? std::min(all, bounces->soft.size()) : 0;
+    return {all - ground, ground};
+}

@@ -136,6 +136,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
+    src/apps/ray/stats.cpp
+    src/apps/ray/frame_stats.cpp
 )
 
 # ============ CLI TOOLS ============

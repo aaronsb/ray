@@ -6,11 +6,14 @@
 #include <QLoggingCategory>
 #include <QCommandLineParser>
 #include <QFileInfo>
+#include <QPointer>
+#include <QTimer>
 #include <cstdio>
 
 #include "ray_renderer.h"
 #include "scene_session.h"
 #include "scene_files.h"
+#include "stats.h"
 #include <QDir>
 #include <QDateTime>
 
@@ -75,7 +78,17 @@ int main(int argc, char* argv[]) {
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
-    parser.process(app);
+    parser.addOption({"stats", "Show running performance figures in the terminal: live stays in place, log adds a line each time (default live).", "live|log"});
+    // The parser knows no values that may be left out.
+    auto arguments = app.arguments();
+    for (qsizetype i = 1; i < arguments.size(); ++i)
+        if (arguments[i] == "--stats" && (i + 1 == arguments.size() || arguments[i + 1].startsWith('-'))) arguments[i] = "--stats=live";
+    parser.process(arguments);
+    const auto statsMode = parser.value("stats");
+    if (parser.isSet("stats") && statsMode != "live" && statsMode != "log") {
+        fprintf(stderr, "Use --stats live or --stats log.\n");
+        return 2;
+    }
     const bool bake = parser.isSet(splatOut);
     if (bake && (parser.isSet(screenshotOption) || !parser.value(splatOut).endsWith(".ply", Qt::CaseInsensitive))) {
         fprintf(stderr, "Use --splat-out file.ply separately from --screenshot.\n");
@@ -120,6 +133,28 @@ int main(int argc, char* argv[]) {
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
     printf("F4 shared shadows, F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
 
+    // Figures come from the window that is there now, twice a second at most.
+    std::unique_ptr<stats::Terminal> terminal;
+    QPointer<RayWindow> shown;
+    stats::Process process;
+    QElapsedTimer uptime;
+    QTimer sampling;
+    if (parser.isSet("stats")) {
+        terminal = std::make_unique<stats::Terminal>(statsMode == "live");
+        uptime.start();
+        sampling.setSingleShot(true); // a late one does not hurry the next
+        sampling.setInterval(500);
+        sampling.callOnTimeout([&] {
+            stats::Figures figures;
+            figures.seconds = uptime.elapsed() * 1e-3;
+            if (shown && shown->renderer()) shown->renderer()->readStats(figures);
+            process.read(figures);
+            terminal->show(figures);
+            sampling.start();
+        });
+        sampling.start();
+    }
+
     // Vulkan setup
     QVulkanInstance inst;
     inst.setApiVersion(QVersionNumber(1, 2)); // Match shader target
@@ -147,6 +182,10 @@ int main(int argc, char* argv[]) {
         auto owner = std::make_unique<RayWindow>();
         RayWindow& window = *owner;
         window.setVulkanInstance(&inst);
+        if (terminal) {
+            window.countFrames();
+            shown = &window;
+        }
         window.setPreferredColorFormats({VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM});
         // Keep device resources across unexpose. Without this, a frame that stalls
         // past the compositor's frame-callback timeout unexposes the window, Qt

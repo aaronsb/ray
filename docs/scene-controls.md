@@ -28,6 +28,7 @@ Run these commands from the repository root.
 | `--orbit` | Start a horizontal orbit at 20°/s around the current target. |
 | `--caustic-grid n` | Override the scene grid. Use 1–512. The default is 384. |
 | `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
+| `--stats`, `--stats live`, `--stats log` | Show [running performance figures](#watch-the-performance) in the terminal, with or without `--view`. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -36,6 +37,23 @@ On a Wayland desktop Qt can use either native Wayland or XWayland.
 For a single native launch try `./build/ray -platform wayland --view`.
 Qt selects the platform at launch. A test process can set
 `QT_QPA_PLATFORM=xcb` independently of the build.
+
+## Watch the performance
+
+```sh
+./build/ray --view --scene scenes/physics/pendant.scene --stats
+./build/ray --scene scenes/physics/pendant.scene --stats log > figures.txt
+```
+
+`--stats` shows figures of the running program in the terminal and renews them twice a second. `live` is the default and draws them again in the same place, as wide as the terminal is at that moment. Other messages appear above the display. `log` adds one line each time, and `live` does the same when the output goes to a file or a pipe.
+
+The display has the frame rate with the median and the slowest frame since the last figures, the mean time on the GPU in all and for each pass, splats, plants and meshes in the ray tree, tiles of a live landscape, lamps, memory, processor load and threads. A processor load of 100 % is one core. A scene without tiles or splats has no line for them. `at rest` means that the picture is finished and no frame was drawn.
+
+`tiles` counts the tiles in use and those still missing, and `workers` the threads that make tiles at that moment. `shadows` has the most rays that one frame asked for since the last figures, for pixels and for splats. Rays that pixels send to the sun on their own are not among them. Rays beyond the number that fits are not sent in that frame, and the figure turns yellow. VRAM is what the driver counts for Ray, and how much it would let Ray have. The line needs `VK_EXT_memory_budget`.
+
+A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
+
+Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, and only with `--stats`.
 
 ## Preview the root scene
 

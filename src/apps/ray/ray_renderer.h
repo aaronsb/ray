@@ -41,6 +41,8 @@ using parametric::LightList;
 using parametric::FloorSettings;
 using parametric::BackgroundSettings;
 
+namespace stats { struct Figures; class Frames; } // see stats.h
+
 // Push constants matching ray.comp
 // Push constants - 128 bytes (aligned to 16)
 // IMPORTANT: Must match shader layout exactly!
@@ -281,6 +283,10 @@ public:
         return true;
     }
 
+    // Figures for a terminal, see frame_stats.cpp
+    void countFrames();
+    void readStats(stats::Figures& to); // since the last time
+
     // First-person camera, see walk.cpp
     bool walking() const { return m_walking; }
     bool setWalking(bool on);
@@ -511,11 +517,17 @@ private:
     static constexpr int TIMESTAMP_RING = 3;
     VkQueryPool m_timestampPools[TIMESTAMP_RING] = {};
     bool m_timestampWritten[TIMESTAMP_RING] = {};
-    // With RAY_LOG_FRAMES, the GPU time of each part of a frame.
+    // With RAY_LOG_FRAMES or --stats, the GPU time of each part of a frame.
     static constexpr uint32_t mostMarks = 24;
     VkQueryPool m_markPools[TIMESTAMP_RING] = {};
     std::vector<const char*> m_marks[TIMESTAMP_RING];
     void mark(VkCommandBuffer cmd, const char* ended);
+    std::shared_ptr<stats::Frames> m_stats; // empty unless somebody wants figures
+    // The rays that a frame asked for, in m_feedback behind the counts of all frames.
+    VkDeviceSize raysAsked(int frame) const { return (4 * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT + 2 * frame) * sizeof(uint32_t); }
+    void noteFrame(double ms);
+    void readMemory(stats::Figures& to) const;
+    void levelStats(stats::Figures& to) const;
     float m_gpuFrameMs = 0.0f;     // Most recent GPU time for photon pass + eye pass
     double m_gpuMsSum = 0.0;
     uint32_t m_gpuMsCount = 0;
@@ -708,6 +720,7 @@ public:
         m_scene = std::move(scene);
     }
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
+    void countFrames() { m_countFrames = true; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
     void setDispersion(float value) { m_initialDispersion = value; }
@@ -762,6 +775,7 @@ private:
 
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;
+    bool m_countFrames = false;
     bool m_orbitOnStart = false;
     float m_initialDispersion = -1;
     uint32_t m_causticGrid = 0;  // 0 = default

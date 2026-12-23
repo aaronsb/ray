@@ -5,6 +5,7 @@
 #include "splat_levels.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "stats.h"
 #include <future>
 #include <set>
 #include <map>
@@ -494,6 +495,7 @@ struct RayRenderer::LevelPass {
     std::vector<Asset> far;           // clouds and forest, already in their places
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
+    uint32_t plants = 0;              // of those instances, single plants
     float used = 0;                   // the splat width in pixels that fits
     QVector3D lastEye, lastForward;
     float share = 1;                  // of the splats in view that nothing hides
@@ -594,7 +596,7 @@ struct RayRenderer::LevelPass {
         const float shadow = 3 / std::max(.2f, sun.y()); // times the radius, longer on a slope
         auto *head = reinterpret_cast<uint32_t *>(mapped + r.m_window->currentFrame() * pickBytes);
         auto *out = reinterpret_cast<Picked *>(head + 4);
-        count = drawn = 0;
+        count = drawn = plants = 0;
         visible.clear();
         ++frame;
         const float sx = std::hypot(1.f, .5f * width / focal), sy = std::hypot(1.f, .5f * height / focal);
@@ -629,7 +631,7 @@ struct RayRenderer::LevelPass {
                 changed |= bool(left[i]) != gone;
                 left[i] = gone;
             }
-            if (far && inView(d, radius)) visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
+            if (far && inView(d, radius)) ++plants, visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
         };
         for (auto &spot : spots) consider(spot);
         const auto drift = r.cloudDrift();
@@ -1819,6 +1821,15 @@ QString RayRenderer::levelStatus() const {
     return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px, %4 in the ray tree").arg(m_levelPass->drawn).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_worldTree->traced) : QString();
 }
 
+void RayRenderer::levelStats(stats::Figures &to) const {
+    if (!m_levelPass) return;
+    const auto &p = *m_levelPass;
+    to.splats = p.count ? p.splatCount : 0;
+    to.splatPixels = p.used;
+    to.splatPlants = p.plants;
+    if (m_land) to.treePlants = m_worldTree->near.size();
+}
+
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &p = *m_levelPass;
     auto &v = p.view.view;
@@ -1851,6 +1862,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     const auto lampsAsk = m_worldTree->lampCount > 0;
     if (!lampsAsk) clearAsked();
     const std::vector<uint32_t> passes = lampsAsk ? std::vector<uint32_t>{32, 31, 0, 29, 26, 27, 25, 28, 32, 31, 0} : std::vector<uint32_t>{29, 26, 27, 25, 28, 32, 31};
+    int sized = 0;
     for (uint32_t pass : passes) {
         if (!pass) { clearAsked(); continue; }
         pc.updateGI = pass;
@@ -1861,6 +1873,14 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
         else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : pass == 29 ? ((pc.width + 7) / 8 * ((pc.height + 7) / 8) + 255) / 256 : 1, 1, 1);
         barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+        if (pass == 32 && m_stats) {
+            // With lamps, the first of two times is for pixels.
+            const bool pixels = lampsAsk && !sized++;
+            const VkBufferCopy asked{12, raysAsked(m_window->currentFrame()) + (pixels ? 0 : 4), 4};
+            barrier(compute, write, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            vk->vkCmdCopyBuffer(cmd, m_worldTree->sun, m_feedbackBuffer, 1, &asked);
+            barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, 0, compute, 0);
+        }
         if (pass == 26) mark(cmd, "find");
         if (pass == 25) mark(cmd, "light");
         if (pass == 31) mark(cmd, "sunrays");

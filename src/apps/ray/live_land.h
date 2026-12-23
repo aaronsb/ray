@@ -79,6 +79,10 @@ struct RayRenderer::LiveLand {
     void sunFromStart();
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty(); }
+    // For a display, without the lock: tiles that are not there yet, and threads.
+    int waiting() const { return pending; }
+    int working() const { return making.load(std::memory_order_relaxed); }
+    size_t workers() const { return threads.size(); }
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
     // Gaussians of a tile move with an instance that no ray meets.
@@ -114,6 +118,7 @@ struct RayRenderer::LiveLand {
     float reach = treeReach; // of whole trees, less when there are too many
 
     std::vector<std::thread> threads;
+    std::atomic<int> making{0}; // threads that have a tile in work
     std::mutex lock;
     std::condition_variable wake, done;
     std::vector<Node*> jobs;

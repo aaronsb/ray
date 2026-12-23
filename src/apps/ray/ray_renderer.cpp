@@ -1,6 +1,7 @@
 #include "ray_renderer.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "stats.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
 #include <QFile>
@@ -217,7 +218,7 @@ void RayRenderer::initResources() {
         }
         m_timestampWritten[i] = false;
         queryInfo.queryCount = mostMarks;
-        if (qEnvironmentVariableIsSet("RAY_LOG_FRAMES")) m_devFuncs->vkCreateQueryPool(m_window->device(), &queryInfo, nullptr, &m_markPools[i]);
+        if (m_stats || qEnvironmentVariableIsSet("RAY_LOG_FRAMES")) m_devFuncs->vkCreateQueryPool(m_window->device(), &queryInfo, nullptr, &m_markPools[i]);
         queryInfo.queryCount = 2;
     }
 }
@@ -632,6 +633,7 @@ void RayRenderer::startNextFrame() {
     }
     m_lastFrameTime = now;
     const auto frame = m_window->currentFrame();
+    if (m_stats) noteFrame(interval);
     if (!m_frameIndex || m_field.clear || m_field.relight) {
         m_refineStart = m_frameTimer.elapsed();
         m_quietFrames = 0;
@@ -2447,6 +2449,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             m_gpuFrameMs = float(ts[1] - ts[0]) * period / 1.0e6f;
             m_gpuMsSum += m_gpuFrameMs;
             m_gpuMsCount++;
+            if (m_stats) m_stats->gpu(m_gpuFrameMs);
         }
     }
     if (pool) {
@@ -2462,7 +2465,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         const float period = m_window->physicalDeviceProperties()->limits.timestampPeriod;
         if (marks.size() > 1 && m_devFuncs->vkGetQueryPoolResults(m_window->device(), m_markPools[slot], 0, uint32_t(marks.size()), sizeof(at), at,
                                                                  sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-            for (size_t i = 1; i < marks.size(); ++i) parts += QString(" gpu-%1 %2").arg(marks[i]).arg((at[i] - at[i - 1]) * period * 1e-6, 0, 'f', 2);
+            for (size_t i = 1; i < marks.size(); ++i) {
+                const double ms = (at[i] - at[i - 1]) * period * 1e-6;
+                if (m_stats) m_stats->pass(marks[i], ms);
+                parts += QString(" gpu-%1 %2").arg(marks[i]).arg(ms, 0, 'f', 2);
+            }
         marks.clear();
         m_devFuncs->vkCmdResetQueryPool(cmdBuf, m_markPools[slot], 0, mostMarks);
         mark(cmdBuf, "start");
@@ -2978,7 +2985,7 @@ void RayRenderer::findEmissiveLights() {
 }
 
 void RayRenderer::createGaussianBuffer() {
-    const auto feedbackBytes = 4 * sizeof(uint32_t) * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT;
+    const auto feedbackBytes = raysAsked(QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT);
     createBuffer(feedbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                  m_feedbackBuffer, m_feedbackMemory);
@@ -3596,6 +3603,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
     m_renderer->configureFrames(m_budgetMs, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
+    if (m_countFrames) m_renderer->countFrames();
     m_renderer->setAutoSpin(m_spinOnStart);
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);

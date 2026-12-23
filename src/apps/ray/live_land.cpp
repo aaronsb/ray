@@ -199,7 +199,9 @@ void RayRenderer::LiveLand::work() {
             *best = jobs.back();
             jobs.pop_back();
         }
+        making.fetch_add(1, std::memory_order_relaxed);
         make(*n);
+        making.fetch_sub(1, std::memory_order_relaxed);
         {
             std::lock_guard hold(lock);
             n->made.store(true, std::memory_order_release);
