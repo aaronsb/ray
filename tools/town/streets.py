@@ -49,7 +49,7 @@ def pieces(ground, streets, squares):
         for low, high in zip(cuts, cuts[1:]):
             way = np.linspace(low, high, max(2, int((high - low) / CELL) + 2))
             x, z = (way, side) if s.along == "x" else (side, way)
-            add("paving", slab(ground, x, z), x.mean(), z.mean())
+            add("cobbles", slab(ground, x, z), x.mean(), z.mean())
         for l in s.lamps:
             x, y, z = l.at
             off = (z if s.along == "x" else x) - s.middle
@@ -58,5 +58,5 @@ def pieces(ground, streets, squares):
                 add("iron", move(part, x, y, z), x, z)
     for x0, z0, x1, z1 in squares:
         x, z = (np.linspace(a, b, int((b - a) / 3) + 1) for a, b in ((x0, x1), (z0, z1)))
-        add("paving", slab(ground, x, z), x.mean(), z.mean())
+        add("cobbles", slab(ground, x, z), x.mean(), z.mean())
     return [(f"streets-{i}", x, y, z, m) for i, (_, (m, x, y, z)) in enumerate(sorted(made.items()))]

@@ -352,14 +352,14 @@ def furniture(m):
             m.add("wood", block(a, .42, p, b, .48, p + .42), block(a, .45, p - .06, b, .92, p), block(a, 0, p - .06, a + .07, .95, p + .45), block(b - .07, 0, p - .06, b, .95, p + .45))
     for k in range(3):  # steps to the choir
         out = .35 * (3 - k)
-        m.add("stone", block(-FACE - .05, -.02, CHOIR + 1.2 - out, FACE + .05, .16 * (k + 1), APSE + (.1 if k < 2 else 0)))
+        m.add("limestone", block(-FACE - .05, -.02, CHOIR + 1.2 - out, FACE + .05, .16 * (k + 1), APSE + (.1 if k < 2 else 0)))
     ring = np.vstack([5.32 * np.stack([np.cos(np.radians(36. * np.arange(6))), np.sin(np.radians(36. * np.arange(6)))], 1)]) + (0, APSE)
-    m.add("stone", flat(ring, -.02, .5))
+    m.add("limestone", flat(ring, -.02, .5))
     high = .48
     p = APSE - 1.6
-    m.add("plaster-white", block(-1.5, high, p, 1.5, high + .95, p + .95))
-    m.add("stone", block(-1.65, high + .93, p - .1, 1.65, high + 1.05, p + 1.05), block(-2.4, high - .1, p - .9, 2.4, high + .14, p + 1.7))
-    m.add("cloth", block(-.45, high + .2, p - .13, .45, high + 1.07, p + .5))
+    m.add("limestone", block(-1.5, high, p, 1.5, high + .95, p + .95))
+    m.add("limestone", block(-1.65, high + .93, p - .1, 1.65, high + 1.05, p + 1.05), block(-2.4, high - .1, p - .9, 2.4, high + .14, p + 1.7))
+    m.add("cloth-red", block(-.45, high + .2, p - .13, .45, high + 1.07, p + .5))
     m.add("gold", block(-.05, high + 1., p + .6, .05, high + 2.7, p + .7), block(-.42, high + 2.05, p + .6, .42, high + 2.15, p + .7))
     for x in (-1.2, 1.2):
         m.add("gold", at(lathe([(0, 0), (.13, .02), (.05, .1), (.04, .5), (.09, .55), (0, .56)], 10), x, p + .5, high + 1.04))
@@ -373,7 +373,7 @@ def furniture(m):
         m.add("iron", block(-wide + .06, y + .02, p - .04, wide - .06, y + .1, p + .04), block(-.04, y + .02, p - wide + .06, .04, y + .1, p + wide - .06), block(-.025, y + .05, p - .025, .025, HIGH + RISE - .3, p + .025))
         for a in np.arange(8) * np.pi / 4:
             m.add("white", at(lathe([(0, 0), (.04, 0), (.04, .25), (0, .25)], 6), (wide - .06) * np.cos(a), p + (wide - .06) * np.sin(a), y + .12))
-        m.inside.append((0, y - .35, Z0 - p, 12000 if wide > 1.5 else 6500))
+        m.inside.append((0, y - .35, Z0 - p, 18000 if wide > 1.5 else 9750))
     # A lamp on each pier, on the side of the nave.
     for p in [NAVE + k * BAY for k in range(1, BAYS)] + [CHOIR + k * BAY for k in range(1, CHOIR_BAYS)]:
         for s in (-1, 1):
@@ -423,8 +423,8 @@ def cathedral():
     m.add("timber", at(column(circle(0, 0, 1, 8, np.pi / 8), [(RIDGE - 2., 1.), (RIDGE + 1.6, 1.)]), 0, c))
     # What it stands on, and its floor.
     m.add("footing", block(-14.75, -6., -.15, 14.75, 0, APSE + .9), block(-ARM - WALL - .15, -6., CROSS - WALL - .15, ARM + WALL + .15, -.001, CHOIR + WALL + .15))
-    m.add("stone", block(-AISLE - .05, -.01, 1.2, AISLE + .05, .015, APSE), block(-ARM - .05, -.01, CROSS - .05, ARM + .05, .014, CHOIR + .05))
-    m.add("paving", block(-1.15, 0, 1.3, 1.15, .03, CHOIR + .1), block(-ARM, 0, c - 1.15, ARM, .028, c + 1.15))
+    m.add("limestone", block(-AISLE - .05, -.01, 1.2, AISLE + .05, .015, APSE), block(-ARM - .05, -.01, CROSS - .05, ARM + .05, .014, CHOIR + .05))
+    m.add("flagstones", block(-1.15, 0, 1.3, 1.15, .03, CHOIR + .1), block(-ARM, 0, c - 1.15, ARM, .028, c + 1.15))
     furniture(m)
     m.door = (0, Z0 + 3.5)
     return m

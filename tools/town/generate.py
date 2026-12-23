@@ -79,10 +79,12 @@ def write_plan(town, folder):
     box = lambda b: " ".join(f"{k:.2f}" for k in b)
     lines = [note + "what covers the land.", "; Ray does not read this file yet. Plants should stay out of all these boxes, and",
              "; the land may be made level below a house or a floor. A box is its lowest x and", "; z, then its highest.",
-             ";   (paving box)", ";   (field box)", ";   (house box height-of-its-floor)", ";   (floor box height), for halls, posts and all other things"]
+             ";   (paving box)", ";   (field box)", ";   (house box height-of-its-floor)", ";   (yard box), a building with its steps and eaves", ";   (floor box height), for halls, posts and all other things"]
     lines += [f"(paving {box(s.box(streets.HALF))})" for s in town.streets] + [f"(paving {box(b)})" for b in (town.square, town.court)] + [f"(field {box(town.field)})"]
     for p in town.placed:
         m = town.models[p.model]
+        if m.parts:
+            lines.append(f"(yard {box(p.box)})")
         for part in m.parts or [(*m.footprint(), 0.)]:
             a = sorted(plan.turned(k, p.turn) for k in (part[:2], part[2:4]))
             x, z = sorted(k[0] for k in a), sorted(k[1] for k in a)
