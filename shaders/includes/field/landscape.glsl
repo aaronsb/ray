@@ -120,13 +120,27 @@ vec3 towardSun(vec3 sun) {
     return normalize(sun+off*(cos(angle)*u+sin(angle)*cross(sun,u)));
 }
 bool lampBlocked(vec3 p, uint i); // lamps.glsl
-bool sunBlocked(vec3 p, vec3 sun) {
-    vec3 dir = towardSun(sun), normal;
+bool sunBlockedAlong(vec3 p, vec3 dir) {
+    vec3 normal;
     float t;
     uint mesh;
     int mat;
     p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
     return hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat) || hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh);
+}
+bool sunBlocked(vec3 p, vec3 sun) { return sunBlockedAlong(p,towardSun(sun)); }
+
+// The share of the sun's disk in view, from rays spread evenly over it.
+float sunShareNow(vec3 p, vec3 sun) {
+    const int n = 12;
+    uint own = pcgHash(gl_GlobalInvocationID.x ^ pcgHash(gl_GlobalInvocationID.y ^ pcgHash(pc.fieldFrame)));
+    float turn = 6.2831853*float(own & 65535u)/65536., shift = float(own >> 16)/65536., lit = 0.;
+    vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.))), v = cross(sun,u);
+    for (int i=0; i<n; ++i) {
+        float angle = turn+2.3999632*float(i), off = tan(pc.sunAngularRadius)*sqrt((float(i)+shift)/float(n));
+        if (!sunBlockedAlong(p,normalize(sun+off*(cos(angle)*u+sin(angle)*v)))) ++lit;
+    }
+    return lit/float(n);
 }
 
 // Where the answer for a key is stored, in one of four places. A new key takes
@@ -253,6 +267,9 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
         rays += uvec2(1u,blocked ? 0u : 1u);
         broad += uvec2(1u,blocked ? 0u : 1u);
     }
+    // On a smooth wall the few rays of a cell would show as grain, and so would
+    // an answer that belongs to another key. Where they are not all alike, look.
+    if (shape && broad.x >= 4u && !(rays.y == rays.x && broad.y == broad.x) && !(rays.y == 0u && broad.y == 0u)) return sunShareNow(p,sun);
     // The wide cell counts as four rays at first and not at all in the end.
     float lean = max(0.,4.-.4*float(rays.x));
     float guess = float(broad.y)/float(max(1u,broad.x));
