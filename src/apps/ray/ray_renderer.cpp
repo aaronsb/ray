@@ -3735,7 +3735,8 @@ bool RayRenderer::viewpoint(const std::string& name) {
 
 bool RayRenderer::setExposure(float stops, bool adapts) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
-    m_exposure = std::clamp(stops, -10.f, 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    // An eye that adapts reads its own picture, and a white one tells it little.
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();
     emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);

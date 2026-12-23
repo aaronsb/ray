@@ -98,7 +98,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
     firstAnchor = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < anchors; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
     firstSky = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
+    // Clouds of their own shape have a material here, which tells them from the
+    // fields of cloud in tiles, see sampleLight in ray.comp.
+    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = cloudMaterial;
     if (weather)
         for (const auto& m : Weather::models()) {
             std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
