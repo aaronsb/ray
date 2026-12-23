@@ -46,7 +46,7 @@ class Planet {
     // With seed 1, the floor of a wooded valley at 43.7 degrees north, with
     // sides about 150 m high. Fields lie 1 to 3 km to the east, and behind
     // them a range with snow rises to 2900 m, 6 km away and more.
-    static constexpr Vec start{-803315, 4401635, 4535647};
+    static constexpr Vec start{-803315, 4401634, 4535646};
 
     // Points go along x first, and cells are cut as in Land. Points that two
     // tiles of a level share are the same to the last bit with the origins

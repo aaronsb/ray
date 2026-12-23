@@ -656,7 +656,7 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell) {
     const Drainage drainage(at, cell);
     Heights out{std::vector<double>(count), std::vector<double>(count)};
     auto& y = out.y;
-    std::vector<double> mask(count), target(count);
+    std::vector<double> mask(count), target(count), slopes(count, 1); // all but floors of valleys
     Sheet::Field cosine(count), sine(count), bend(0), up(count), along(count);
     const auto& c = cosine.y;
     const auto& s = sine.y;
@@ -712,7 +712,9 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell) {
             // that has no pivots of its own cannot follow it.
             const double length = s[k] * s[k] + c[k] * c[k];
             const double side = o + 1 < Drainage::most ? std::sqrt(s[k] * s[k] + .5 * std::max(0., .8 - length)) : std::abs(s[k]) * step(.05, .6, length);
-            mask[k] = rest * opened(2.2 * side, round) * (1 - step(low + .25, low, crest)) * (1 - .85 * top * step(-.4, .1, crest));
+            const double floor = step(low + .25, low, crest);
+            slopes[k] *= 1 - floor;
+            mask[k] = rest * opened(2.2 * side, round) * (1 - floor) * (1 - .85 * top * step(-.4, .1, crest));
         }
         // The slope that the next octave follows, at first that along the last
         // stripes with pivots of their own. It turns at once on a crest, but
@@ -721,14 +723,14 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell) {
             for (size_t k = 0; k < count; ++k) up.dx[k] = sine.dz[k], up.dz[k] = -sine.dx[k];
         if (weight > 0 && o + 1 >= Drainage::most) Drainage::follow(up, sine);
         // Uneven ground. On crests it is made of pointed summits with round
-        // passes between them.
-        if (const double size = wave / 1.5, seen = shown(size, cell); wave > 200 && seen > 0) {
+        // passes between them, and small shapes fill in for missing gullies.
+        if (const double size = wave / 1.5, seen = shown(size, cell); wave > 20 && seen > 0) {
             const auto noise = at.band(size, 3);
             const double tip = std::max(.05, 12 * cell / size), mean = std::sqrt(.58 + tip * tip);
             for (size_t k = 0; k < count; ++k) {
                 const auto& l = land[k];
-                const double sharp = (wave > 4000 ? .7 : 1.5) * (1 - mask[k]) * step(-.05, .25, target[k]) * (1 - l[Regions::old]) * l[Regions::mount];
-                const double part = (wave > 700 ? std::max(.04, .5 + 1.1 * target[k]) : 0) * (1 - .8 * l[Regions::mesa]);
+                const double sharp = (wave > 4000 ? .7 : wave > 200 ? 1.5 : .3) * (1 - mask[k]) * step(-.05, .25, target[k]) * (1 - l[Regions::old]) * l[Regions::mount];
+                const double part = (wave > 700 ? std::max(.04, .5 + 1.1 * target[k]) : (1 - mask[k]) * (.08 + .92 * slopes[k])) * (1 - .8 * l[Regions::mesa]);
                 y[k] += seen * .22 * wave * l[Regions::relief] * (part * noise[k] + sharp * (mean - std::sqrt(noise[k] * noise[k] + tip * tip)));
             }
         }
