@@ -24,6 +24,7 @@ nav = [
   {"Rendering" = [
     {"Rays and splats" = "rays-and-splats.md"},
     {"Light field" = "light-field.md"},
+    {"Planet" = "planet.md"},
     {"Glass dragon" = "dragon.md"},
     {"Architecture" = "architecture.md"},
     {"Decision records" = "adr/README.md"},
