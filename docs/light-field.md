@@ -131,6 +131,8 @@ across the view. The pixel positions stay fixed.
    auto-spin has moved. A moving one would leave a permanent shadow.
    When tracks move only lights, old measurements stay and newer ones
    replace them step by step, so bounced light trails a moving lamp a little.
+   Each patch keeps the frame it was last measured in. Once the lights rest,
+   every patch measured before that starts over.
    A track that moves any other shape still clears the field each frame.
    The projector has its own transport pass.
 4. **Decide when to stop.** With `N` samples, Ray estimates error as

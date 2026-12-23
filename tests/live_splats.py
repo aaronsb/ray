@@ -1,0 +1,214 @@
+"""GPU regression test for a live scene shown as splats, and for moving meshes."""
+from pathlib import Path
+import json
+import subprocess
+import tempfile
+import time
+
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+import gpu
+
+ROOM = """
+v -3 0 -3\nv 3 0 -3\nv 3 0 3\nv -3 0 3
+v -3 4 -3\nv 3 4 -3\nv 3 4 3\nv -3 4 3
+v -.2 0 -1.5\nv .2 0 -1.5\nv .2 2 -1.5\nv -.2 2 -1.5
+vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1
+usemtl tiles
+f 4/1 3/2 2/3 1/4
+f 1/1 2/2 6/3 5/4
+usemtl plain
+f 4 1 5 8\nf 2 3 7 6\nf 5 6 7 8\nf 9 10 11 12
+"""
+CUBE = """
+v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1
+f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8
+"""
+
+
+def write_room(folder):
+    tiles = Image.new("RGB", (64, 64), (230, 60, 40))
+    draw = ImageDraw.Draw(tiles)
+    for x in range(4):
+        for y in range(4):
+            if (x + y) % 2:
+                draw.rectangle((16*x, 16*y, 16*x + 15, 16*y + 15), fill=(60, 90, 220))
+    tiles.save(folder / "tiles.png")
+    (folder / "room.mtl").write_text("newmtl tiles\nKd 1 1 1\nmap_Kd tiles.png\nnewmtl plain\nKd .7 .7 .7\n")
+    (folder / "room.obj").write_text("mtllib room.mtl\n" + ROOM)
+    (folder / "cube.obj").write_text(CUBE)
+
+
+class Viewer:
+    """Ray in its own window, driven by the commands of the editor."""
+
+    def __init__(self, scene):
+        self.log = open(scene.with_suffix(".log"), "w+")
+        self.run = subprocess.Popen(["./build/ray", "--view", "--debug", "--control-stdin", "--scene", str(scene)],
+                                    env=gpu.environment(QT_SCALE_FACTOR="0.6"), stdin=subprocess.PIPE,
+                                    stdout=self.log, stderr=subprocess.STDOUT, text=True)
+        started = scene.with_suffix(".started.png")
+        self.send("save-image", str(started))
+        self.wait(started.exists)
+
+    def send(self, *command):
+        self.run.stdin.write(json.dumps(command) + "\n")
+        self.run.stdin.flush()
+
+    def output(self):
+        assert self.run.poll() is None, "Ray stopped"
+        return Path(self.log.name).read_text()
+
+    def wait(self, ready, seconds=60):
+        end = time.monotonic() + seconds
+        while not ready():
+            assert time.monotonic() < end, self.output()
+            time.sleep(.05)
+
+    def image(self, path):
+        """Save the view once it has stopped changing."""
+        last = None
+        for _ in range(40):
+            time.sleep(.25)
+            path.unlink(missing_ok=True)
+            self.send("save-image", str(path))
+            self.wait(path.exists)
+            time.sleep(.1)
+            with Image.open(path) as shot:
+                shot = shot.convert("RGB")
+            if last is not None and difference(last, shot) < .05:
+                return shot
+            last = shot
+        return last
+
+    def close(self):
+        self.run.terminate()
+        self.run.wait(20)
+        self.log.seek(0)
+        reports = set(gpu.reports(self.log.read()))
+        self.log.close()
+        assert not reports, reports
+
+
+def difference(a, b):
+    return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+
+
+def test_live_splats(folder):
+    write_room(folder)
+    scene = folder / "live.scene"
+    # The lamp jumps between two places, one on each side of the post.
+    scene.write_text("""(physics off)
+(track lamp (loop on) (key 0 -1.6 2 -1) (key 1.2 -1.6 2 -1) (key 1.3 1.6 2 -1) (key 2.5 1.6 2 -1) (key 2.6 -1.6 2 -1))
+(track glow (loop on) (key 0 40) (key 1.2 40) (key 1.3 90) (key 2.5 90) (key 2.6 40))
+(obj-mesh room "room.obj") (instance room (at 0 0 0) file-materials)
+(sun (intensity 0) (ambient 0)) (background 0 0 0)
+(material lamp (type emissive) (rgb 1 0.8 0.6) (emissive $glow))
+(material clear (type glass) (rgb 1 1 1) (ior 1.5))
+(shape (sphere (at $lamp.x $lamp.y $lamp.z) (r 0.15)) lamp)
+(shape (sphere (at 1.7 0.6 0.4) (r 0.6)) clear)
+(render (caustics off) (focal-length 20))
+(camera (at 0 1.8 2.9) (target 0 1.5 -3))
+""")
+    viewer = Viewer(scene)
+    viewer.send("show-splats", True)
+    viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+    views = {}
+
+    def both(turn):
+        views[turn, "splats"] = viewer.image(folder / f"{turn}-splats.png")
+        viewer.send("show-splats", False)
+        views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png")
+        viewer.send("show-splats", True)
+
+    viewer.send("pause-tracks")
+    both("first")
+    for _ in range(20):  # play on until the lamp has changed sides
+        viewer.send("pause-tracks")
+        time.sleep(.4)
+        viewer.send("pause-tracks")
+        if difference(viewer.image(folder / "probe.png"), views["first", "splats"]) > 8:
+            break
+    both("second")
+    # Few enough to leave gaps once they shrink.
+    viewer.send("splat-count", 20000)
+    viewer.wait(lambda: viewer.output().count("Live splats:") == 2)
+    viewer.send("splat-size", .1)
+    dots = viewer.image(folder / "dots.png")
+    viewer.close()
+
+    for turn in ("first", "second"):
+        error = difference(views[turn, "splats"], views[turn, "traced"])
+        assert .05 < error < 4, f"{turn} view: splats differ from the traced picture by {error:.2f}"
+    moved = difference(views["first", "traced"], views["second", "traced"])
+    followed = difference(views["first", "splats"], views["second", "splats"])
+    assert moved > 8 and abs(moved - followed) < 2, f"The lamp moved the picture {moved:.2f}, the splats {followed:.2f}"
+    light = [sum(ImageStat.Stat(image).mean) for image in (dots, views["second", "splats"])]
+    assert light[0] < .5 * light[1], "Small splats still cover the picture"
+    print(f"Live splats follow the lamp ({moved:.1f} traced, {followed:.1f} splats).")
+
+
+def test_bounce_light_catches_up(folder):
+    """A lamp that moved and stopped must light the room like one that never moved."""
+    write_room(folder)
+    shots, viewers = [], []
+    for name, keys in (("moved", "(key 0 1.6 2 -1) (key 2 1.6 2 -1) (key 2.4 -1.6 2 -1)"),
+                       ("resting", "(key 0 -1.6 2 -1) (key 1 -1.6 2 -1)")):
+        scene = folder / f"{name}.scene"
+        scene.write_text(f"""(physics off)
+(track lamp {keys})
+(obj-mesh room "room.obj") (instance room (at 0 0 0) file-materials)
+(sun (intensity 0) (ambient 0)) (background 0 0 0)
+(material lamp (type emissive) (rgb 1 0.8 0.6) (emissive 60))
+(shape (sphere (at $lamp.x $lamp.y $lamp.z) (r 0.15)) lamp)
+(render (focal-length 20)) (camera (at 0 1.8 2.9) (target 0 1.5 -3))
+""")
+        viewers.append(Viewer(scene))
+    time.sleep(6)
+    for viewer, name in zip(viewers, ("moved", "resting")):
+        shots.append(viewer.image(folder / f"{name}.png"))
+        viewer.close()
+    error = difference(*shots)
+    assert error < .6, f"Old bounce light stayed behind, {error:.2f} from a lamp at rest"
+    print(f"Bounce light catches up with a moved lamp, {error:.2f} apart.")
+
+
+def test_moving_mesh_keeps_bounce_light(folder):
+    write_room(folder)
+    shots, viewers = [], []
+    for name, turn in (("still", "0"), ("spinning", "$turn")):
+        scene = folder / f"{name}.scene"
+        # A panel hides the lamp from the walls below it, so they show bounce light alone.
+        scene.write_text(f"""(physics off)
+(track turn (loop on) (key 0 0) (key 2 360))
+(obj-mesh room "room.obj") (instance room (at 0 0 0) file-materials)
+(obj-mesh cube "cube.obj") (material clay (type diffuse) (rgb 0.6 0.6 0.6))
+(material dark (type diffuse) (rgb 0 0 0))
+(instance cube (at 2.4 0.3 -2.4) (scale 0.2) (rotate 0 {turn} 0) clay)
+(shape (box (at 0 2.6 0) (half 2.2 0.03 2.2)) dark)
+(light (at 0 3.2 0) (rgb 1 1 1) (intensity 12))
+(sun (intensity 0) (ambient 0)) (background 0 0 0) (render (focal-length 20))
+(camera (at 0 1.4 2.9) (target 0 1.2 -3))
+""")
+        viewers.append(Viewer(scene))
+    time.sleep(6)
+    for viewer, name in zip(viewers, ("still", "spinning")):
+        path = folder / f"{name}.png"
+        viewer.send("save-image", str(path))
+        viewer.wait(path.exists)
+        time.sleep(.3)
+        with Image.open(path) as shot:
+            width, height = shot.size
+            shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
+        viewer.close()
+    still, spinning = shots
+    assert still > 8, f"The test view has no bounce light ({still:.1f})"
+    assert spinning > .85 * still, f"A small spinning mesh cut the bounce light from {still:.1f} to {spinning:.1f}"
+    print(f"Bounce light with a still and a spinning mesh: {still:.1f}, {spinning:.1f}.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        test_live_splats(Path(folder))
+        test_bounce_light_catches_up(Path(folder))
+        test_moving_mesh_keeps_bounce_light(Path(folder))

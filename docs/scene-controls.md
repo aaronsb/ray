@@ -126,12 +126,33 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | Wheel | Zoom |
 | Left-drag a physics body | Grab, then release to let it move |
 | F7 | Walk through the scene, or return to its camera path |
+| F6 | Show meshes as splats, or as traced surfaces |
 | F8 or F9 | Toggle coverage or indirect light |
 
 Click the viewer before using scene keys. Outside physics scenes **G**
 also toggles coverage and **C** clears the field. The
 [projection room](light-field.md#the-projection-room) adds **R**, **M**,
 **V** and **Home**. Physics scenes can assign their own keys.
+
+## Show a live scene as splats
+
+Press **F6**, or tick **Show meshes as splats** in Developer controls. Ray
+places Gaussians on every matte mesh, which takes a few seconds, and then
+draws those in place of the traced surfaces. The camera, lamps and tracks
+keep moving. Each frame lights the visible splats with the same lamps,
+shadows and bounce light as the traced picture.
+
+Glass, metal, lamps, the floor and simple shapes stay traced. Reflections
+and refractions show the traced meshes, not the splats.
+
+| Control | Result |
+| --- | --- |
+| Splats | Place 300 thousand, 1 million or 3 million. More keep finer pictures |
+| Size | Shrink the splats until each one stands alone |
+
+The title of a separate viewer window shows GPU time, lamps and splats, so
+you can see what each one costs. The control is not available in capture
+scenes, which already draw their own Gaussians.
 
 ## Walk through a scene
 

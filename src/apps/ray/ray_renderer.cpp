@@ -2326,7 +2326,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.fieldFrame = m_field.frame;
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
     if (m_splatPass && !probes.table.empty()) pc.fieldFlags |= 8192u;
+    if (m_field.clear) m_field.lightAge = 0;
+    else if (m_field.follow) m_field.lightAge = 1;
+    else if (m_field.lightAge) m_field.lightAge = std::min(m_field.lightAge + 1, 32767u);
     if (m_field.follow && !m_field.clear) pc.fieldFlags |= 32768u;
+    pc.fieldFlags |= m_field.lightAge << 17;
     if (liveSplats()) pc.fieldFlags |= 65536u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;

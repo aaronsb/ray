@@ -130,7 +130,9 @@ def capture(directory, scene, frames, *extra):
         assert result and int(result[1]) > 0 and int(result[2]) == 0, run.stdout
         print(result[0])
         start, count = QUEUE, 65536
-    records = list(RECORD.iter_unpack(data[start:start + count * RECORD.size]))
+    # Above its two state bits, the last word holds the frame of the last measurement.
+    records = [(*r[:7], r[7] & 3) for r in RECORD.iter_unpack(data[start:start + count * RECORD.size])]
+    assert start != QUEUE or max(r[7] >> 2 for r in RECORD.iter_unpack(data[start:start + count * RECORD.size])) <= frames
     active = [r for r in records if r[3]]
     assert all(r[3] <= 32 and r[7] <= 2 and all(map(math.isfinite, r)) for r in active)
     if frames > 64:

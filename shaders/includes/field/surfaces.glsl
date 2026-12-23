@@ -65,7 +65,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     bool readOnly = pc.updateGI == 13u || pc.updateGI >= 15u || (pc.updateGI == 9u && (pc.fieldFlags & 16384u) != 0u);
     if (!readOnly) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
-        if (valid && gi.samples[id].status != 0u && !following()) {
+        if (valid && (gi.samples[id].status & 3u) != 0u && !outdated(gi.samples[id].status)) {
             atomicMax(gi.samples[id].epoch,epoch);
         } else if ((valid || vacant || reclaim) && (primary || ((id + epoch) & 1u) == 0u)) {
             // Give each location a primary-only turn. A refraction reaching
@@ -102,7 +102,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         float d2 = dot(d,d);
         vec3 light = gi.samples[k].mean;
         if (debugField()) {
-            uint status = gi.samples[k].status;
+            uint status = gi.samples[k].status & 3u;
             light = status == 1u ? vec3(.02,.7,.18) :
                     status == 2u ? vec3(1.,.03,.33) : vec3(1.,.39,.01);
         }

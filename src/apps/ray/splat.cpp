@@ -879,6 +879,7 @@ void RayRenderer::adoptSplats() {
     m_livePass->resize();
     bindLiveSplats();
     printf("Live splats: %zu Gaussians\n", placed.size());
+    fflush(stdout); // scripts wait for this line
     markCameraMotion();
 }
 
