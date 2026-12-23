@@ -1,6 +1,6 @@
 # ADR-015: Splat levels for distant copies
 
-> Working draft of an experiment. It works behind the command `["splat-levels",true]` on the branch `explore/splat-levels`.
+> Working draft. It is on main. Scenes on a land or a planet use it from the start. In other scenes with many meshes the command `["splat-levels",true]` switches it on.
 
 Status: Draft
 Date: 2026-12-22
