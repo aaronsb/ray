@@ -10,10 +10,10 @@ Reversibility: reversible, the present light field stays as the fallback
 
 ## Context
 
-Ray keeps bounce light in 65,536 patches of 0.24 units, about 6 MB. Each frame measures 192 of them with new rays. Two things follow.
+When this record was started, Ray kept bounce light in 65,536 patches of 0.24 units, about 6 MB. Each frame measures 192 of them with new rays. Two things follow.
 
 - **Moving lamps leave old light behind.** After a turn away and back in Sponza, still lamps leave nothing to recompute. Moving lamps leave bounce light that is out of date and takes one to three seconds to renew.
-- **The store is small.** One side of every surface in Sponza needs about 220,000 patches. An outdoor scene needs far more.
+- **The store is small.** One side of every surface in Sponza needs about 220,000 patches. An outdoor scene needs far more. Ray has had 262,144 patches since 22 December 2026, see below.
 
 A larger store alone fixes only the second. It would remember more light that is already wrong.
 
@@ -78,7 +78,24 @@ Places are 0.5 to 0.3 units apart and lie where lamps have been, not on a grid, 
 
 With room for only 90 states in video memory, the rest moved to system memory and back. The error stayed the same (0.29 against 0.26), and 245 MB crossed the bus in 55 seconds.
 
-Not covered: scenes with physics, lamps without a track, places on both sides of a thin wall, moving objects that block bounce light, and reflections, which still start over when a lamp moves. The cost per frame was not separated from other work on the same card.
+Not covered: scenes with physics, lamps without a track, places on both sides of a thin wall, moving objects that block bounce light, and reflections, which still start over when a lamp moves. The cost per frame was later measured alone on the card, at 800 x 600 in the first seconds of the scene: 10.4 ms without the memory and 11.5 ms with it.
+
+### More patches, 22 December 2026
+
+A tour of 88 stops through Sponza with still lamps ends where it began. Pictures are averaged over blocks of 20 pixels, on a scale of 0 to 255 with a mean of 38, and compared with the settled picture from before the tour.
+
+| Patches | On return | 1.5 s later |
+| ---: | ---: | ---: |
+| 65,536 | 0.53 | 0.22 |
+| 262,144 | 0.20 | 0.12 |
+
+The frame took as long as before, within the noise of the measurement. A state of the light memory grows with the patches, from 0.5 to 2 MB. The pool in video memory therefore holds 128 states instead of 256. States that skip patches out of a lamp's reach matter more now.
+
+### Direct light
+
+Direct light was the larger cost. With 16 lamps at 1833 x 997, Sponza took 101 to 115 ms from beside the fountain and 169 to 226 ms in front of the glass and mirrors. The [shadow cache](../light-field.md#shadows-of-many-lamps) stores whether a small piece of surface sees a lamp, not how much light arrives. With it and the light memory the same views take about 33 ms and 51 to 60 ms. Part of that gain comes from lighting the ends of a path in one place of the shader.
+
+Compared with 256 rays per lamp, the mean error per pixel at three moments is 2.6, 0.2 and 1.4 with the cache and 1.6, 0.1 and 0.3 with full tracing.
 
 ## Experiments
 

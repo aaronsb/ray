@@ -126,6 +126,8 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | Wheel | Zoom |
 | Left-drag a physics body | Grab, then release to let it move |
 | F7 | Walk through the scene, or return to its camera path |
+| F4 | Share lamp shadows between pixels, or trace every lamp for every pixel |
+| F5 | Remember bounced light by lamp place, an experiment |
 | F6 | Show meshes as splats, or as traced surfaces |
 | F8 or F9 | Toggle coverage or indirect light |
 
