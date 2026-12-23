@@ -13,12 +13,17 @@
 #include "../lights/lights.h"
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
+#include <algorithm>
+#include <atomic>
+#include <exception>
 #include <fstream>
 #include <filesystem>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <map>
+#include <mutex>
+#include <thread>
 
 namespace parametric {
 
@@ -293,6 +298,7 @@ public:
                        std::string* diagnostic = nullptr) {
         try {
             SceneLoader loader(data, basePath);
+            loader.readMeshes(expressions);
             for (const auto& expr : expressions) {
                 loader.processTopLevel(expr);
             }
@@ -330,6 +336,7 @@ public:
             for (const auto& instance : data.patchInstances)
                 if (instance.materialName != SceneData::fileMaterials) loader.requireMaterial(instance.materialName);
                 else loader.useFileMaterials(instance.patchGroupName);
+            sideBySide(loader.rough_.size(), [&](size_t i) { loader.rough_[i]->computeCreaseNormals(40); });
             auto builtin = [](const std::string& m) {
                 return m == "glass" || m == "gold" || m == "steel" || m == "copper";
             };
@@ -372,6 +379,8 @@ public:
     SceneLoader(SceneData& data, const std::string& basePath) : data_(data), basePath_(basePath) {}
 
     std::map<std::string, Mesh::Smoothing> smoothing_;
+    std::map<std::string, Mesh> read_; // files read ahead of their forms
+    std::vector<Mesh*> rough_;         // still need the normals of their creases
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
     std::set<std::string> dynamicNames_;
@@ -1127,7 +1136,36 @@ public:
             ids.push_back(data_.materials.add(name + "/" + m.name, out, MaterialFamily::Unspecified));
         }
         for (auto& t : mesh.triangles) t.materialId = ids.at(t.materialId);
-        mesh.computeCreaseNormals(40);
+        rough_.push_back(&mesh);
+    }
+
+    // Calls work(0) to work(count - 1) from several threads.
+    template <class Work> static void sideBySide(size_t count, const Work& work) {
+        std::atomic<size_t> next = 0;
+        std::exception_ptr failure;
+        std::mutex lock;
+        auto run = [&] {
+            for (size_t i; (i = next++) < count;) try {
+                work(i);
+            } catch (...) {
+                std::lock_guard hold(lock);
+                failure = std::current_exception();
+            }
+        };
+        std::vector<std::thread> others;
+        for (size_t i = 1; i < std::min<size_t>({count, std::thread::hardware_concurrency(), 16}); ++i) others.emplace_back(run);
+        run();
+        for (auto& t : others) t.join();
+        if (failure) std::rethrow_exception(failure);
+    }
+
+    // Read the files of a scene with many meshes together, ahead of their forms.
+    void readMeshes(const std::vector<SExp>& expressions) {
+        std::vector<std::pair<const std::string, Mesh>*> files;
+        for (const auto& e : expressions)
+            if (e.isList() && e.size() == 3 && e[0].isSymbol() && e[0].asSymbol() == "obj-mesh" && e[2].isSymbol())
+                if (const auto [it, fresh] = read_.try_emplace(basePath_ + e[2].asSymbol()); fresh) files.push_back(&*it);
+        sideBySide(files.size(), [&](size_t i) { files[i]->second = Mesh::loadOBJ(files[i]->first); });
     }
 
     // (instance name (at x y z) (scale s) (rotate rx ry rz) material)
@@ -1141,7 +1179,12 @@ public:
         std::string name = expr[1].asSymbol();
         std::string path = basePath_ + expr[2].asSymbol();
 
-        Mesh mesh = Mesh::loadOBJ(path);
+        Mesh mesh;
+        if (const auto ready = read_.find(path); ready != read_.end()) {
+            mesh = std::move(ready->second);
+            read_.erase(ready);
+        } else
+            mesh = Mesh::loadOBJ(path);
         if (mesh.triangles.empty()) {
             throw std::runtime_error("obj-mesh could not load " + path);
         }

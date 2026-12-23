@@ -34,7 +34,7 @@ Radeon RX 7900 XTX, 1833 x 997, splats on, a virtual display with 60 frames per 
 | The same, with a slim pipeline for each pass | 18 to 22 ms | 11 to 14 ms |
 | 2 km out of the valley at 100 m/s, in tiles, with those pipelines | 18 ms, one in 20 above 31 ms | 10 ms |
 
-The two landscapes are not the same picture: forest in tiles is as dense everywhere as it was in the valley. A tile takes 1 to 7 ms to make on one thread. The first frame waits 3.4 s for about 1,500 tiles. The Gaussians of all tiles take 15 million places, or 0.8 GB.
+The two landscapes are not the same picture: forest in tiles is as dense everywhere as it was in the valley. A tile takes 1 to 7 ms to make on one thread. All of the about 1,500 tiles of a first view take 3 s, and a window shows what it has after 0.6 s. Threads make the tile that looks largest from the camera first. The Gaussians of all tiles take 15 million places, or 0.8 GB.
 
 One shader holds all passes, and the driver gives each ray the memory that the largest of them needs. A pipeline that serves one pass, in a scene of matte meshes in the sun, leaves out everything else. The pass for the camera's rays fell from 15 to 6.6 ms. Rooms with glass and mirrors gain nothing from it.
 

@@ -39,6 +39,7 @@ struct RayRenderer::LiveLand {
         Kind kind;
         Tile tile;
         std::atomic<bool> made{false};
+        std::atomic<float> urgency{0};    // how large it looks from here, roughly
         bool ready = false;               // on the GPU
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
@@ -115,12 +116,13 @@ struct RayRenderer::LiveLand {
     std::vector<std::thread> threads;
     std::mutex lock;
     std::condition_variable wake, done;
-    std::deque<Node*> jobs;
+    std::vector<Node*> jobs;
     bool stop = false;
     void work();
     void make(Node& n) const;
 
     Node& want(Kind kind, const Tile& tile);
+    void rank(Node& n) const;
     bool splits(Node& n) const;
     bool hidden(const Tile& tile, const Vec& from) const; // below the horizon
     void makeSky(Node& n) const;

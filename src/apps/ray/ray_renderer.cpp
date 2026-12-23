@@ -2182,6 +2182,71 @@ void RayRenderer::buildAccelerationStructures() {
     properties(m_window->physicalDevice(), &physical);
     const VkDeviceSize alignment = props.minAccelerationStructureScratchOffsetAlignment;
 
+    // Builds wait in a list until the scratch memory for all of them is large,
+    // then the GPU makes them together. The input has to stay until then.
+    struct Waiting {
+        VkAccelerationStructureGeometryKHR geometry;
+        VkAccelerationStructureBuildGeometryInfoKHR info;
+        VkAccelerationStructureBuildRangeInfoKHR range;
+        VkDeviceSize scratch; // where its part begins
+    };
+    std::vector<Waiting> waiting;
+    VkDeviceSize scratchBytes = 0;
+    auto finishBuilds = [&] {
+        if (waiting.empty()) return;
+        VkBuffer scratchBuffer;
+        VkDeviceMemory scratchMemory;
+        createBuffer(scratchBytes + alignment - 1,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            scratchBuffer, scratchMemory);
+        const auto scratchAddress = (address(scratchBuffer) + alignment - 1) & ~(alignment - 1);
+        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+        std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+        for (auto& w : waiting) {
+            w.info.pGeometries = &w.geometry;
+            w.info.scratchData.deviceAddress = scratchAddress + w.scratch;
+            infos.push_back(w.info);
+            ranges.push_back(&w.range);
+        }
+
+        VkCommandBuffer cmdBuf;
+        VkCommandBufferAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocInfo.commandPool = m_window->graphicsCommandPool();
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
+
+        VkCommandBufferBeginInfo beginInfo{};
+        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
+        m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, uint32_t(infos.size()), infos.data(), ranges.data());
+        m_devFuncs->vkEndCommandBuffer(cmdBuf);
+
+        // Submit and wait
+        VkSubmitInfo submitInfo{};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &cmdBuf;
+
+        VkFenceCreateInfo fenceInfo{};
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        VkFence fence;
+        m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
+        if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS ||
+            m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            qFatal("Acceleration structure build failed");
+
+        // Cleanup
+        m_devFuncs->vkDestroyFence(dev, fence, nullptr);
+        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
+        m_devFuncs->vkDestroyBuffer(dev, scratchBuffer, nullptr);
+        m_devFuncs->vkFreeMemory(dev, scratchMemory, nullptr);
+        waiting.clear();
+        scratchBytes = 0;
+    };
     auto build = [&](const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
                      AccelerationStructure& out) {
         const auto type = geometry.geometryType == VK_GEOMETRY_TYPE_INSTANCES_KHR
@@ -2215,66 +2280,11 @@ void RayRenderer::buildAccelerationStructures() {
         if (m_vkCreateAccelerationStructureKHR(dev, &createInfo, nullptr, &out.handle) != VK_SUCCESS)
             qFatal("Failed to create acceleration structure");
 
-        // Create scratch buffer for build
-        VkBuffer scratchBuffer;
-        VkDeviceMemory scratchMemory;
-        createBuffer(sizeInfo.buildScratchSize + alignment - 1,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-            scratchBuffer, scratchMemory);
-
-        const auto scratchAddress = (address(scratchBuffer) + alignment - 1) & ~(alignment - 1);
-
-        // Build structure
         buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         buildInfo.dstAccelerationStructure = out.handle;
-        buildInfo.scratchData.deviceAddress = scratchAddress;
-
-        VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
-        rangeInfo.primitiveCount = primitiveCount;
-        rangeInfo.primitiveOffset = 0;
-        rangeInfo.firstVertex = 0;
-        rangeInfo.transformOffset = 0;
-        const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
-
-        // Execute build on command buffer
-        VkCommandBuffer cmdBuf;
-        VkCommandBufferAllocateInfo allocInfo{};
-        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocInfo.commandPool = m_window->graphicsCommandPool();
-        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocInfo.commandBufferCount = 1;
-        m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmdBuf);
-
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        m_devFuncs->vkBeginCommandBuffer(cmdBuf, &beginInfo);
-
-        m_vkCmdBuildAccelerationStructuresKHR(cmdBuf, 1, &buildInfo, &pRangeInfo);
-
-        m_devFuncs->vkEndCommandBuffer(cmdBuf);
-
-        // Submit and wait
-        VkSubmitInfo submitInfo{};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &cmdBuf;
-
-        VkFenceCreateInfo fenceInfo{};
-        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        VkFence fence;
-        m_devFuncs->vkCreateFence(dev, &fenceInfo, nullptr, &fence);
-        if (m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS ||
-            m_devFuncs->vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-            qFatal("Acceleration structure build failed");
-
-        // Cleanup
-        m_devFuncs->vkDestroyFence(dev, fence, nullptr);
-        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmdBuf);
-        m_devFuncs->vkDestroyBuffer(dev, scratchBuffer, nullptr);
-        m_devFuncs->vkFreeMemory(dev, scratchMemory, nullptr);
-
+        waiting.push_back({geometry, buildInfo, {primitiveCount, 0, 0, 0}, scratchBytes});
+        scratchBytes = (scratchBytes + sizeInfo.buildScratchSize + alignment - 1) & ~(alignment - 1);
+        if (scratchBytes > VkDeviceSize(128) << 20) finishBuilds();
     };
 
     // A build is fenced before the temporary input buffer is reused.
@@ -2293,6 +2303,7 @@ void RayRenderer::buildAccelerationStructures() {
         return address(input);
     };
     auto releaseInput = [&] {
+        finishBuilds();
         m_devFuncs->vkDestroyBuffer(dev, input, nullptr);
         m_devFuncs->vkFreeMemory(dev, memory, nullptr);
     };

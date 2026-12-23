@@ -64,17 +64,18 @@ add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
 # ============ CORE LIBRARY (header-only) ============
 
+find_package(Threads REQUIRED)
 add_library(ray_scene INTERFACE)
 target_include_directories(ray_scene INTERFACE ${CMAKE_SOURCE_DIR}/src/parametric)
+target_link_libraries(ray_scene INTERFACE Threads::Threads)
 add_library(raycore INTERFACE)
 target_link_libraries(raycore INTERFACE ray_scene)
 
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-find_package(Threads REQUIRED)
 add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp)
-target_link_libraries(ray_land PUBLIC ray_scene PRIVATE Threads::Threads)
+target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
 target_include_directories(raycore INTERFACE

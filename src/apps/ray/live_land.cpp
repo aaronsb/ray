@@ -193,8 +193,11 @@ void RayRenderer::LiveLand::work() {
             std::unique_lock hold(lock);
             wake.wait(hold, [this] { return stop || !jobs.empty(); });
             if (stop) return;
-            n = jobs.front();
-            jobs.pop_front();
+            // What fills most of the view comes first.
+            const auto best = std::max_element(jobs.begin(), jobs.end(), [](auto* a, auto* b) { return a->urgency.load(std::memory_order_relaxed) < b->urgency.load(std::memory_order_relaxed); });
+            n = *best;
+            *best = jobs.back();
+            jobs.pop_back();
         }
         make(*n);
         {
@@ -398,14 +401,25 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         slot->tile = tile;
         slot->stamp = ++stamps;
         ++pending;
+        rank(*slot);
         {
             std::lock_guard hold(lock);
             jobs.push_back(slot.get());
         }
         wake.notify_one();
-    }
+    } else if (slot->used != now && !slot->made.load(std::memory_order_acquire))
+        rank(*slot);
     slot->used = now;
     return *slot;
+}
+
+void RayRenderer::LiveLand::rank(Node& n) const {
+    const auto& t = n.tile;
+    const auto square = flat(t);
+    const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
+    const Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
+    const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * t.size();
+    n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f), std::memory_order_relaxed);
 }
 
 // A tile gives way to four when its cells, or the Gaussians on them, would
@@ -568,6 +582,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     }
     QElapsedTimer begun;
     begun.start();
+    static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
     for (;;) {
         // Bring what the threads made to the GPU, the nearest first.
         std::vector<Node*> made;
@@ -579,7 +594,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         spent.start();
         bool full = false;
         for (auto* n : made) {
-            if (!first && spent.nsecsElapsed() > 3000000) break;
+            if (!first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000)) break; // more while the first view fills in
             n->ready = place(cmd, *n);
             full |= !n->ready;
         }
@@ -609,6 +624,9 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
         }
         if (!first || !pending || full) break;
+        // A window shows coarse land early and refines it. A picture for a
+        // file waits for all of it.
+        if (!r.m_capturePending && begun.elapsed() > early && !shown[Ground].empty()) break;
         std::unique_lock hold(lock);
         done.wait_for(hold, std::chrono::milliseconds(2));
     }
@@ -1065,7 +1083,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     QVector3D sun;
     r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
     const auto off = frame.toScene(mapped) - eye;
-    const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && !pending) || (weather && !cloudReach) ||
+    const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && (first || (stale && now > mappedAt + 8))) {
         // The scene moves together with its maps, unless it has things that
@@ -1095,7 +1113,11 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         for (const auto* n : shown[Forest])
             if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
         const std::vector<const Node*> ground(shown[Ground].begin(), shown[Ground].end());
-        const float up = eye.y() - height(eye.x(), eye.z()), all = sketchReach;
+        // The map holds as far as all trees are on it. Tiles may still be missing.
+        float all = sketchReach;
+        for (const auto* n : shown[Forest])
+            if (n->tile.level > 1) all = std::min(all, n->away);
+        const float up = eye.y() - height(eye.x(), eye.z());
         const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
         const float valid = std::max(2.f, std::sqrt(std::max(0.f, all * all - up * up)) - 100);
         maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, reach = cloudReach, withClouds = nextClouds, in = next, around, sun] {
