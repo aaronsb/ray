@@ -272,6 +272,14 @@ void SceneSession::buildWorkspace() {
     auto* action = inspectorDock->toggleViewAction();
     action->setShortcut(QKeySequence("Ctrl+D"));
     view->addAction(action);
+    walkAction = view->addAction(tr("Walk through the scene"));
+    walkAction->setObjectName("walkAction");
+    walkAction->setCheckable(true);
+    walkAction->setShortcut(QKeySequence("F7"));
+    walkAction->setAutoRepeat(false);
+    connect(walkAction, &QAction::triggered, this, [this](bool on) {
+        if (!command({"walk", on})) updateWalk(!on);
+    });
     auto* full = view->addAction(tr("Toggle full screen"), this,
                                  [this] { isFullScreen() ? showNormal() : showFullScreen(); });
     full->setShortcuts({QKeySequence("Alt+Return"), QKeySequence("Alt+Enter")});

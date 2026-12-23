@@ -12,6 +12,10 @@ def environment(**extra):
     return {**os.environ, "QT_FORCE_STDERR_LOGGING": "1", **extra}
 
 
+def reports(text):
+    return sorted(set(re.findall(r"VUID-[\w-]+", text)) - KNOWN)
+
+
 def check(run, output):
-    reports = set(re.findall(r"VUID-[\w-]+", run.stdout)) - KNOWN
-    assert run.returncode == 0 and output.exists() and not reports, (sorted(reports), run.stdout)
+    found = reports(run.stdout)
+    assert run.returncode == 0 and output.exists() and not found, (found, run.stdout)

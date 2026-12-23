@@ -281,6 +281,17 @@ refractions still search the scene. See [tracks.scene](../scenes/materials/track
 for a focus pull and [workspace controls](scene-controls.md#developer-controls)
 for adjusting a live lens.
 
+### Walking height
+
+```lisp
+(walk (height 0.64))
+```
+
+`walk` sets the eye height of the [walking camera](scene-controls.md#walk-through-a-scene)
+above the floor, in scene units. The default is 1.6, which suits a scene in
+meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
+and body width grow with it.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
@@ -331,7 +342,26 @@ The editor, viewer and screenshot path share the same renderer.
 Each track has at least two keys. Times start at zero seconds and increase
 strictly. Use one scalar or three components throughout a track. Defaults
 are linear interpolation and holding the final key. `ease smooth` uses a
-cubic smoothstep per segment. Match loop endpoints for continuity.
+cubic smoothstep per segment, so motion stops at each key. `ease spline`
+runs a smooth curve through the keys without stopping, which suits a camera
+or a traveling light. A position can swing slightly past a key. A single
+number, such as a brightness, stays between its keys. Match loop endpoints for
+continuity.
+
+`follow` repeats an earlier track some seconds behind it. One rail can carry
+a light and a camera that chases it:
+
+```lisp
+(track light (loop on) (ease spline)
+  (key 0 0 1 0) (key 3 4 1 0) (key 6 4 1 4) (key 9 0 1 0))
+(track look (follow light 0.4))
+(track eye (follow light 1.5))
+(camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
+(light (at $light.x $light.y $light.z) (intensity 5))
+```
+
+A glowing shape can move and change its color or `emissive` strength without
+losing the bounce light in the scene. Other animated materials rebuild it.
 
 Tracks can drive the camera, shape and instance values, materials, sunlight,
 point lights, background and the three continuous lens properties. A `let`

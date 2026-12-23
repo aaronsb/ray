@@ -8,7 +8,9 @@ struct Gaussian {
     float meanSquare; // E[dot(L,L)]
     uint epoch;
     float error;
-    uint status;      // 0 refining, 1 below error threshold, 2 budget exhausted
+    // 0 refining, 1 below error threshold, 2 budget exhausted. Outside the
+    // projection room the bits above hold the frame of the last measurement.
+    uint status;
 };
 struct Anchor {
     vec3 point;
@@ -72,6 +74,10 @@ layout(std430, set=0, binding=13) buffer GI {
 #endif
 } gi;
 
+// Only lights moved. Keep the old measurements and let new ones replace them.
+bool following() { return (pc.fieldFlags & 32768u) != 0u; }
+// True for a patch last measured before the lights came to rest.
+bool outdated(uint status) { return (status >> 2) < floatBitsToUint(cam.gridOrigin.w); }
 bool debugField() { return (pc.fieldFlags & 1u) != 0u; }
 bool showBounce() { return (pc.fieldFlags & 32u) != 0u; }
 bool showFlux() { return (pc.fieldFlags & 2u) != 0u; }
@@ -97,6 +103,12 @@ bool requestPatch(uint id, uint tier, vec3 p, float span) {
     uint epoch = pc.fieldFrame + 1u;
     if (atomicMax(gi.samples[id].epoch,epoch) >= epoch) return false;
     if (tier == 2u) {
+#ifndef ROOM_FIELD
+        // After the lights change, renew what has waited longest.
+        uint status = gi.samples[id].status;
+        if (outdated(status) && pc.fieldFrame-(status >> 2) >= 32u) tier = 1u;
+        else {
+#endif
         vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz);
         vec2 now = projected(p,pc.camPos,pc.camTarget);
         float pixels = span * float(pc.height) / max(.001,length(p-pc.camPos)*cam.prevCamPos.w);
@@ -111,6 +123,9 @@ bool requestPatch(uint id, uint tier, vec3 p, float span) {
         uint period = score >= 1.4 ? 1u : score >= .65 ? 2u : 4u;
         if (phase % period != 0u) return false;
         if (period == 1u || (phase & 15u)==0u) tier = 1u;
+#ifndef ROOM_FIELD
+        }
+#endif
     }
     uint slot = atomicAdd(gi.counts[tier],1u);
     if (slot < budget) gi.requests[tier][slot] = id;
@@ -148,6 +163,19 @@ void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
             g.batches=0u;
             g.status=0u;
         }
+        // While a lamp moves, a patch blends in the same directions each time.
+        // Its small fixed error disturbs less than noise that changes.
+        if (following()) {
+            g.batches=min(g.batches,3u);
+            g.status=0u;
+        }
+#ifndef ROOM_FIELD
+        else if (outdated(g.status)) {
+            g.batches=0u;
+            g.status=0u;
+        }
+        g.status &= 3u;
+#endif
         g.batches++;
         vec4 m=mix(vec4(g.mean,g.meanSquare),terms[0]/float(lanes),1./float(g.batches));
         g.mean=m.xyz;
@@ -155,6 +183,9 @@ void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
         g.error=sqrt(max(0.,m.w-dot(m.xyz,m.xyz))/(float(g.batches*lanes)-1.));
         if(g.batches>=6u && g.error < .002+.025*length(g.mean)) g.status=1u;
         else if(g.batches>=32u) g.status=2u;
+#ifndef ROOM_FIELD
+        g.status|=pc.fieldFrame<<2;
+#endif
         gi.samples[id]=g;
     }
 }

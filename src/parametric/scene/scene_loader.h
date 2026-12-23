@@ -76,10 +76,11 @@ struct SceneData {
         char key;
     };
     std::map<std::string, Viewpoint> viewpoints;
+    float walkHeight = 1.6f; // eye height of the first-person camera
     std::set<std::string> animated;
     bool playing(double time) const {
         for (const auto& [name, track] : tracks)
-            if (track.loop || time < track.keys.back().time)
+            if (track.loop || time < track.keys.back().time + track.delay)
                 return true;
         return false;
     }
@@ -248,8 +249,14 @@ public:
         try {
             std::set<double> times;
             for (const auto& [name, track] : data.tracks)
-                for (const auto& key : track.keys)
-                    times.insert(key.time);
+                for (size_t k = 0; k < track.keys.size(); ++k) {
+                    const double at = track.keys[k].time + track.delay;
+                    times.insert(at);
+                    // A spline can swing past its keys in between.
+                    if (track.spline && k + 1 < track.keys.size())
+                        for (double part : {.2, .5, .8})
+                            times.insert(at + part * (track.keys[k + 1].time - track.keys[k].time));
+                }
             for (double time : times)
                 sample(data, time);
         } catch (const std::exception& e) {
@@ -375,7 +382,7 @@ public:
     }
 
     SceneMath math_;
-    bool hasFocalLength_ = false;
+    bool hasFocalLength_ = false, hasWalk_ = false;
     std::map<std::string, double> constants_;
 
     uint32_t requireMaterial(const std::string& name) const {
@@ -444,7 +451,7 @@ public:
             auto form = source;
             for (size_t i = 2; i < source.size(); ++i)
                 substitute(form.asList()[i]);
-            auto it = data_.tracks.emplace(name, SceneTrack(form)).first;
+            auto it = data_.tracks.emplace(name, SceneTrack(form, data_.tracks)).first;
             bind(name, it->second, 0);
             return;
         }
@@ -517,6 +524,15 @@ public:
         // Top-level names such as floor are declarations, not math calls.
         for (size_t i = 1; i < expr.size(); ++i)
             substitute(expr.asList()[i]);
+        if (cmd == "walk") {
+            PhysicsScene::arity(expr, 1);
+            PhysicsScene::arity(expr[1], 1);
+            if (expr[1].head() != "height" || hasWalk_)
+                throw std::runtime_error("Expected one (walk (height units))");
+            hasWalk_ = true;
+            data_.walkHeight = float(PhysicsScene::number(expr[1][1], 1e-3, 1e5, "walk height"));
+            return;
+        }
         if (cmd == "camera" || cmd == "viewpoint") {
             bool preset = cmd == "viewpoint";
             PhysicsScene::arity(expr, preset ? 5 : 2);

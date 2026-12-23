@@ -62,10 +62,10 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     bool vacant = prior.surface == 0u;
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
-    bool readOnly = pc.updateGI == 13u || (pc.updateGI == 9u && (pc.fieldFlags & 16384u) != 0u);
+    bool readOnly = pc.updateGI == 13u || pc.updateGI >= 15u || (pc.updateGI == 9u && (pc.fieldFlags & 16384u) != 0u);
     if (!readOnly) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
-        if (valid && gi.samples[id].status != 0u) {
+        if (valid && (gi.samples[id].status & 3u) != 0u && !outdated(gi.samples[id].status)) {
             atomicMax(gi.samples[id].epoch,epoch);
         } else if ((valid || vacant || reclaim) && (primary || ((id + epoch) & 1u) == 0u)) {
             // Give each location a primary-only turn. A refraction reaching
@@ -102,7 +102,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         float d2 = dot(d,d);
         vec3 light = gi.samples[k].mean;
         if (debugField()) {
-            uint status = gi.samples[k].status;
+            uint status = gi.samples[k].status & 3u;
             light = status == 1u ? vec3(.02,.7,.18) :
                     status == 2u ? vec3(1.,.03,.33) : vec3(1.,.39,.01);
         }
@@ -174,10 +174,18 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     return result;
 }
 
+// True for a mesh instance that live Gaussians stand in for.
+bool splatted(uint surface) {
+    return (pc.fieldFlags & 65536u) != 0u && (surface & 0x80000000u) != 0u &&
+           (meshInstances[surface & 0x7fffffffu].flags & 4u) != 0u;
+}
+
 vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
+    // Live Gaussians cover this pixel. It only asks the field for light here.
+    if (primary && pc.updateGI == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += sampleCausticMap(p,n)*albedo;
@@ -203,23 +211,29 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     float meshT;
     vec3 meshN;
     uint meshMat, instance, face;
+    // Find the surface first and light it in one place. The compiler copies
+    // directDiffuse into every call and runs out of IDs with several.
+    vec3 p, normal, albedo;
     if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
         if (m.type != MAT_DIFFUSE) return vec3(0.);
-        vec3 p = origin+meshT*d;
-        vec3 albedo = vec3(m.r,m.g,m.b);
+        p = origin+meshT*d;
+        normal = meshN;
+        albedo = vec3(m.r,m.g,m.b);
         if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
-        return directDiffuse(p,meshN,albedo);
+    } else if (onFloor) {
+        p = origin+floorT*d;
+        normal = floorN;
+        albedo = surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z));
+    } else {
+        if (!hit) return vec3(pc.skyAmbient);
+        Material m = materials[mat];
+        if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return vec3(0.);
+        p = origin+t*d;
+        normal = n;
+        albedo = surfaceColor(m,csgLocalPoint(root,p));
     }
-    if (onFloor) {
-        vec3 p = origin + floorT*d;
-        return directDiffuse(p,floorN,surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z)));
-    }
-    if (!hit) return vec3(pc.skyAmbient);
-    Material m = materials[mat];
-    if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return vec3(0.);
-    vec3 p = origin+t*d;
-    return directDiffuse(p,n,surfaceColor(m,csgLocalPoint(root,p)));
+    return directDiffuse(p,normal,albedo);
 }
 
 void updateSurface() {

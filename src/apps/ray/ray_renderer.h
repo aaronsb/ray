@@ -1,7 +1,10 @@
 #pragma once
 
 #include "physics.h"
+#include "pointer_hold.h"
+#include "walker.h"
 #include <QJsonArray>
+#include <QSet>
 #include <QtMath>
 #include <array>
 #include <QVector3D>
@@ -11,6 +14,8 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include <atomic>
+#include <future>
 #include "../../parametric/bezier/patch_group.h"
 #include "../../parametric/mesh/tessellate.h"
 #include "../../parametric/mesh/mesh.h"
@@ -165,6 +170,7 @@ class RayRenderer : public QVulkanWindowRenderer {
 public:
     explicit RayRenderer(QVulkanWindow* window,
                          const QString& scenePath, std::unique_ptr<parametric::SceneData> scene);
+    ~RayRenderer() override { *m_stopPlacing = true; } // then wait for the worker
 
     void initResources() override;
     void initSwapChainResources() override;
@@ -178,6 +184,11 @@ public:
     bool exporting() const { return !m_exportPath.isEmpty(); }
     void cancelExport();
     bool setSplatOverlay(bool geometry, bool on);
+    bool canShowSplats() const;
+    bool showSplats(bool on);
+    bool showingSplats() const { return m_showSplats; }
+    bool setSplatSize(float size);
+    bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
@@ -211,7 +222,7 @@ public:
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
     bool meshBounce() const;
-    void meshesMoved();
+    void meshMoved(size_t index);
     bool photonsPending() const;
 
 
@@ -244,6 +255,13 @@ public:
         return true;
     }
 
+    // First-person camera, see walk.cpp
+    bool walking() const { return m_walking; }
+    bool setWalking(bool on);
+    void setWalkInput(const Walker::Input& input);
+    void turnHead(float dAzimuth, float dElevation);
+    void changePace(float steps);
+
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }
     bool physicsCommand(const QJsonArray& args);
@@ -260,6 +278,18 @@ private:
     double m_trackTime = 0;
     bool m_tracksPaused = false;
     void applyCamera(const parametric::SceneCamera& camera);
+    void applyTrackCamera(const parametric::SceneData& frame);
+
+    std::unique_ptr<Walker> m_walker; // built on the first use
+    Walker::Input m_walkInput;
+    RayCamera m_walkCamera;           // the last camera that the walker set
+    float m_walkHeight = 1.6f;
+    size_t m_walkerInstances = 0;
+    bool m_walking = false, m_walkBusy = false;
+    void buildWalker();
+    void moveWalkerScenery();
+    void advanceWalk(double seconds);
+    void lookFrom(const parametric::Vec3& eye);
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -312,13 +342,36 @@ private:
     uint32_t m_quietFrames = 0;
     uint32_t m_displaySlices = 1;
     qint64 m_refineStart = 0;
-    static constexpr uint32_t sunPassLimit = 128;
+    // RAY_CAUSTIC_PASSES lets a bake accumulate past the interactive limit.
+    const uint32_t sunPassLimit = std::max(1, qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") ?
+                                              qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
     std::optional<parametric::SplatSet> m_splats;
     struct SplatPass;
     std::shared_ptr<SplatPass> m_splatPass;
+    // Gaussians placed on this scene's meshes, drawn in place of them
+    struct LiveSplat;
+    std::shared_ptr<SplatPass> m_livePass;
+    struct Placement {
+        std::vector<LiveSplat> splats;
+        std::vector<std::pair<uint32_t, uint32_t>> instances; // mesh and material they were placed for
+    };
+    std::vector<std::pair<uint32_t, uint32_t>> m_placed;
+    std::shared_ptr<std::atomic<bool>> m_stopPlacing = std::make_shared<std::atomic<bool>>(false);
+    std::future<Placement> m_placing;
+    bool m_showSplats = false;
+    float m_splatSize = 1;
+    uint32_t m_splatBudget = 1000000, m_placedBudget = 0;
+    void placeSplats();
+    // A bake keeps the traced depth of every surface.
+    bool liveSplats() const { return m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
+    uint32_t liveSplatCount() const;
+    float m_shownGpuMs = 0; // smoothed for the title
+    void adoptSplats();
+    void bindLiveSplats();
+    void recordLiveSplats(VkCommandBuffer cmd, RayPushConstants pc);
     struct SplatWriter;
     std::shared_ptr<SplatWriter> m_writer;
     int m_bakeView=0, m_bakeViews=1;
@@ -328,11 +381,12 @@ private:
     uint64_t m_exportSerial = 0;
     RayPushConstants m_bakePC{};
     bool exportSplats(const QString&, QSize, void* staging, uint32_t skyCount,
-                      const std::function<bool(uint32_t)>& trace);
+                      const std::function<bool(uint32_t, uint32_t)>& settle,
+                      const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
-    void rasterSplats(VkCommandBuffer cmd, VkFramebuffer target);
+    void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
     bool splatKey(int key);
@@ -378,6 +432,7 @@ private:
         uint32_t meshId;
         bool castsCaustics;
         bool updateProbe = false;
+        bool moves = false; // has moved since loading, so its light cannot be kept
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -393,7 +448,6 @@ private:
     void resetPhysicsCamera();
     VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
-    bool m_meshesMove = false;     // Any mesh has moved since loading
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
@@ -548,6 +602,7 @@ public:
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }
+    bool setWalking(bool on);
 
     // Screenshot on start: takes screenshot after N frames then optionally exits
     void setScreenshotOnStart(const QString& filename, uint32_t waitFrames = 30, bool exitAfter = true) {
@@ -573,9 +628,11 @@ signals:
     void exportProgress(int view, int views);
     void exportFinished(const QString& path, bool ok);
     void splatOverlayChanged(bool geometry, bool caustics);
+    void liveSplatsChanged(bool on, int count, float size);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
+    void walkChanged(bool on);
     void closeRequested();
 
 public slots:
@@ -587,6 +644,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
 
 private:
     RayRenderer* m_renderer = nullptr;
@@ -595,6 +653,18 @@ private:
     Drag drag = Drag::None;
     bool pointerRay(QPointF point, bool pick);
     void focusOutEvent(QFocusEvent*) override;
+    void focusInEvent(QFocusEvent*) override;
+
+    bool walking() const;
+    bool walkKey(QKeyEvent* event, bool down);
+    void walkMouse(QMouseEvent* event);
+    void holdPointer(bool on);
+    void centerPointer();
+    PointerHold::Point pointerCenter() const;
+    PointerHold m_pointer;
+    QSet<int> m_walkKeys;
+    bool m_holding = false, m_keyboard = false;
+    bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;

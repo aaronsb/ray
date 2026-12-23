@@ -37,7 +37,8 @@ struct MeshInstance {
     vec4 l2w0, l2w1, l2w2;  // worldFromLocal rows
     uint meshId;
     uint materialId;
-    uint selected, changedPose;
+    uint flags;   // 1 selected, 2 moves, 4 has Gaussians placed on it
+    uint changedPose;
 };
 
 layout(std430, set = 0, binding = MESH_INSTANCE_BINDING) readonly buffer MeshInstanceBuffer {
@@ -115,6 +116,9 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
     for (uint i = 0u; i < numInstances; i++) {
         MeshInstance inst = meshInstances[i];
         if (inst.meshId == 0xffffffffu) break; // End of live physics instances
+#ifdef SKIP_MOVING
+        if (SKIP_MOVING && (inst.flags & 2u) != 0u) continue;
+#endif
 
         vec4 roH = vec4(ro, 1.0);
         vec3 lo = vec3(dot(inst.w2l0, roH), dot(inst.w2l1, roH), dot(inst.w2l2, roH));

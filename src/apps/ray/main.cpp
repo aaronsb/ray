@@ -118,7 +118,7 @@ int main(int argc, char* argv[]) {
     if (!parser.isSet("view") && !capturing)
         printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
+    printf("F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
 
     // Vulkan setup
     QVulkanInstance inst;
@@ -210,10 +210,15 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (renderer->exporting()) return false;
+            if (args[0] == "walk")
+                return window.setWalking(args[1].toBool());
             if (args[0] == "viewpoint")
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")
                 return renderer->setSplatOverlay(args[0] == "splat-geometry", args[1].toBool());
+            if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
+            if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
+            if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
             if (args[0] == "export-ply")
                 return renderer->queueSplatExport(args[1].toString(), args.at(2).toInt(1), args.at(3).toInt(1));
             if (args[0] == "save-image") {
@@ -223,6 +228,7 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (args[0] == "orbit") {
+                if (args[1].toDouble()) window.setWalking(false);
                 renderer->setOrbitSpeed(args[1].toDouble());
                 return true;
             }
@@ -265,8 +271,10 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::exportProgress, &session, &SceneSession::exportProgress);
         QObject::connect(&window, &RayWindow::exportFinished, &session, &SceneSession::exportFinished);
         QObject::connect(&window, &RayWindow::splatOverlayChanged, &session, &SceneSession::updateSplatOverlay);
+        QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
+        QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
         if (direct) {
@@ -277,6 +285,8 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::closeRequested, &session, &QWidget::close);
         auto* container = QWidget::createWindowContainer(owner.release());
         container->setFocusPolicy(Qt::StrongFocus);
+        container->installEventFilter(&window);
+        QObject::connect(&window, &RayWindow::walkChanged, container, [container](bool on) { if (on) container->setFocus(); });
         return SceneSession::Window(container);
     };
     if (!session.open(path))

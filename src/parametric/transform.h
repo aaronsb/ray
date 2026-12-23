@@ -110,7 +110,8 @@ struct alignas(16) GPUMeshInstance {
     float worldFromLocal[12];
     uint32_t meshId;         // Local mesh asset index
     uint32_t materialId;
-    uint32_t selected, changedPose;
+    uint32_t flags;       // 1 selected, 2 moves, 4 has Gaussians placed on it
+    uint32_t changedPose;
 };
 
 } // namespace parametric

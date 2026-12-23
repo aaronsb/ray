@@ -6,7 +6,8 @@ layout(std430, set = 0, binding = 5) readonly buffer CameraHistory {
     uint lensSampling; // 0 full, 1 meshes, 2 meshes and analytic objects
     uint lensSamples;
     uint pose; // last geometry change, independent of camera motion
-    vec4 gridOrigin, gridScale;
+    vec4 gridOrigin; // w holds the bits of one plus the field frame of the last light change
+    vec4 gridScale;
     uint changedCells[16];
     uint probe[]; // Fixed RGBA8 cube, optional owner table and local RGBA16F cubes
 } cam;

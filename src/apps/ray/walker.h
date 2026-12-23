@@ -1,0 +1,44 @@
+#pragma once
+#include "csg/csg.h"
+#include "mesh/mesh.h"
+#include "transform.h"
+#include <functional>
+#include <memory>
+
+// A person walking through the scene. It keeps its own copy of the geometry
+// for collisions and never touches the simulation or the renderer. One number,
+// the eye height, sets the walking speed, jump, step height and body width.
+class Walker {
+  public:
+    struct Input {
+        float forward = 0, right = 0, up = 0; // -1 to 1. Up only counts while floating.
+        bool run = false, jump = false;
+    };
+    explicit Walker(float eyeHeight);
+    ~Walker();
+
+    // World positions of a local mesh follow from its transform, which may
+    // change between steps. The returned ids count up from zero.
+    size_t addMesh(const parametric::GPUVertex* vertices, const parametric::GPUTriangle* triangles, size_t count);
+    size_t addInstance(size_t mesh, const parametric::Transform& transform);
+    void moveInstance(size_t instance, const parametric::Transform& transform);
+    // Shapes with the same tree as the first call only move. `solid` leaves
+    // out roots, such as lamps, that nobody should bump into.
+    void setShapes(const parametric::CSGScene& scene, const std::function<bool(uint32_t root)>& solid);
+    void setFloor(float y);
+
+    // Stand below this eye position, or float there if nothing is below.
+    void start(const parametric::Vec3& eye);
+    // Jump at the next step, even if no input holds the key by then.
+    void jump();
+    // Advance and return whether the walker is still moving or could move on.
+    bool step(double seconds, const Input& input, float azimuth, float elevation);
+    parametric::Vec3 eye() const;
+    bool grounded() const;
+    bool floating() const;
+    float pace = 1; // multiplies the walking speed
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};

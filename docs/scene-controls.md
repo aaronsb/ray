@@ -125,12 +125,72 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | Right-drag or Ctrl+right-drag | Move along the ground or vertically |
 | Wheel | Zoom |
 | Left-drag a physics body | Grab, then release to let it move |
+| F7 | Walk through the scene, or return to its camera path |
+| F6 | Show meshes as splats, or as traced surfaces |
 | F8 or F9 | Toggle coverage or indirect light |
 
 Click the viewer before using scene keys. Outside physics scenes **G**
 also toggles coverage and **C** clears the field. The
 [projection room](light-field.md#the-projection-room) adds **R**, **M**,
 **V** and **Home**. Physics scenes can assign their own keys.
+
+## Show a live scene as splats
+
+Press **F6**, or tick **Show meshes as splats** in Developer controls. Ray
+places Gaussians on every matte mesh, which takes a few seconds, and then
+draws those in place of the traced surfaces. The camera, lamps and tracks
+keep moving. Each frame lights the visible splats with the same lamps,
+shadows and bounce light as the traced picture.
+
+Glass, metal, lamps, the floor and simple shapes stay traced. So do meshes
+that appear after the splats were placed, such as bodies dropped later in a
+physics scene. Reflections and refractions show the traced meshes, not the
+splats. Splats stay sharp when the lens is open. Exports always use the traced
+meshes.
+
+| Control | Result |
+| --- | --- |
+| Splats | Place 300 thousand, 1 million or 3 million. More keep finer pictures |
+| Size | Shrink the splats until each one stands alone |
+
+The title of a separate viewer window shows GPU time, lamps and splats, so
+you can see what each one costs. The control is not available in capture
+scenes, which already draw their own Gaussians.
+
+## Walk through a scene
+
+Press **F7**, or use **View → Walk through the scene** or the checkbox in
+Developer controls. The view drops to the floor below the camera, and lamps
+and other tracks keep moving around you.
+
+| Input | Result |
+| --- | --- |
+| W, A, S, D or the arrow keys | Walk |
+| Mouse | Look around |
+| Shift | Run |
+| Space | Jump |
+| Wheel | Change the walking speed |
+| F7 or Esc | Return to the camera path, or to orbiting from where you stand |
+
+The cursor is hidden and held in the window until you leave or switch to
+another window. If your desktop does not let Ray move the cursor, hold a
+mouse button and drag to look around.
+
+Walls, furniture and the floor are solid, stairs up to a quarter of your eye
+height can be climbed, and slopes up to 50 degrees can be walked. The lens
+stays as it was when you started. Set your size with
+[`walk`](scene-format.md#walking-height). A few things differ from what you
+see:
+
+- Glowing shapes and simulated bodies do not stop you. A mesh with a glowing
+  material does.
+- Triangles with a cutout image, such as leaves, do not stop you as long as
+  the holes show. An `instance` with a material of its own fills the holes,
+  and is solid.
+- A shape made with `subtract` or `intersect` is solid over all of its first
+  part, so you cannot walk through a doorway cut into a box.
+- With nothing below you, for example in a plain Gaussian file, you float. W
+  then follows the view direction and Space rises.
 
 ## Developer controls
 
@@ -216,7 +276,11 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
 | `["save-image","view.png"]`, `["export-ply","view.ply"]` | Save the live view as PNG or bake it as Gaussian PLY |
 | `["export-ply","sweep.ply",24,64]`, `["cancel-export"]` | Sweep with a view count and frames per view, or cancel the current export |
+| `["show-splats",true]` | Show matte meshes as splats, or `false` for traced surfaces |
+| `["splat-count",3000000]` | Place this many splats, from 1,000 to 4 million |
+| `["splat-size",0.3]` | Shrink the splats, from 0.05 to 1 |
 | `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
+| `["walk",true]` | Start or stop walking |
 | `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |

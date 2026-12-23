@@ -105,6 +105,7 @@ sweep…** to capture the far side of the objects and include the sky.
 ./build/scenecheck scenes/physics/pendant.scene --dump
 ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
+python3 tests/live_splats.py
 python3 tests/images.py
 python3 tests/splats.py
 python3 tests/textures.py

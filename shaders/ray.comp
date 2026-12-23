@@ -36,6 +36,8 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_BOUNDS_BINDING 3
 #define MESH_INSTANCE_BINDING 4
 #define MESH_CUTOUTS
+// The light field outlives a frame. A moving mesh would leave its shadow there.
+#define SKIP_MOVING (pc.updateGI == 1u)
 #include "includes/mesh.glsl"
 
 // Fixed at pipeline creation. Motion changes transforms and bounds but
@@ -565,6 +567,10 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
 
 // Integrate the facing broad side of a thin horizontal panel. A single
 // random box face would point away from the receiver half the time.
+// Passes whose colors reach a picture or a file as they are. The field's own
+// passes use one random sample and average over time.
+bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || pc.updateGI >= 15u; }
+
 // Field updates accumulate across batches. Live shading uses a fixed
 // low-discrepancy pattern to keep a still view stable.
 float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
@@ -573,11 +579,13 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     if (abs(dy) <= panel.param1*scale) return 0.;
     vec3 center = vec3(panel.x, panel.y-sign(dy)*panel.param1*scale, panel.z);
     if (dot(n,center-p)+dot(abs(n.xz),halfSize) <= 0.) return 0.;
-    int samples = (pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u) && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
+    int samples = !finalLight() || cam.sourcePrimitive != 0xffffffffu ? 1 : pc.updateGI == 17u ? 4 : 16;
     float sum = 0.;
     for (int i=0; i<samples; ++i) {
-        vec2 uv = samples == 1 ? (pc.updateGI == 0u ? vec2(.5) : vec2(rand(),rand())) :
-            (vec2(i,bitfieldReverse(uint(i)) >> 28u)+.5)/16.;
+        vec2 uv = vec2(.5);
+        if (samples == 4) uv = (vec2(i,bitfieldReverse(uint(i)) >> 30u)+vec2(rand(),rand()))/4.;
+        else if (samples == 16) uv = (vec2(i,bitfieldReverse(uint(i)) >> 28u)+.5)/16.;
+        else if (pc.updateGI != 0u && pc.updateGI != 17u) uv = vec2(rand(),rand());
         vec2 offset = (2.*uv-1.)*halfSize;
         vec3 d = center + vec3(offset.x,0.,offset.y) - p;
         float distance = length(d);
@@ -589,6 +597,87 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     return sum * 4.*halfSize.x*halfSize.y / (PI*float(samples));
 }
 
+// A flat, polished metal box also shows the sphere to its surroundings.
+struct Mirror { vec3 center, normal, u, v, tint; vec2 size; };
+Mirror mirror; // the one flatMirror found last
+
+bool flatMirror(uint root, vec3 p, vec3 light) {
+    CSGNode node = csgNodes[csgRoots[root]];
+    if (node.type != CSG_NODE_PRIMITIVE) return false;
+    Material metal = materials[node.materialId];
+    CSGPrimitive box = csgPrimitives[node.left];
+    if (metal.type != MAT_METAL || metal.roughness > .02 || box.type != CSG_PRIM_BOX) return false;
+    CSGTransform tr = csgTransforms[node.left];
+    vec3 h = tr.scale*vec3(box.param0,box.param1,box.param2);
+    mat3 rot = buildRotationMatrix(tr.rotX,tr.rotY,tr.rotZ);
+    // Order the axes so that the thinnest comes first.
+    vec3 n = rot[0], u = rot[1], v = rot[2];
+    if (h.y < h.x && h.y <= h.z) { h = h.yzx; n = rot[1]; u = rot[2]; v = rot[0]; }
+    else if (h.z < h.x && h.z < h.y) { h = h.zxy; n = rot[2]; u = rot[0]; v = rot[1]; }
+    if (h.x > .2*min(h.y,h.z)) return false;
+    vec3 center = vec3(box.x,box.y,box.z);
+    // The light and the receiver must face the same side.
+    if (dot(light-center,n) < 0.) n = -n;
+    mirror = Mirror(center+h.x*n,n,u,v,vec3(metal.r,metal.g,metal.b),h.yz);
+    return dot(light-mirror.center,n) > 0. && dot(p-mirror.center,n) > 0.;
+}
+
+// The irradiance of a glowing sphere has a closed form, so only its shadow
+// needs samples. Four rays settle lit and dark points, penumbras take more.
+// Seen in a mirror, the sphere stands behind the glass and only the part
+// inside the frame counts.
+float sphereIrradiance(vec3 center, float radius, vec3 p, vec3 n, bool mirrored) {
+    Mirror m = mirror;
+    if (mirrored) center -= 2.*dot(center-m.center,m.normal)*m.normal;
+    vec3 d = center-p;
+    float distance = length(d);
+    if (distance <= radius) return 0.;
+    d /= distance;
+    float cosine = dot(n,d), size = radius/distance;
+    if (cosine <= -size) return 0.;
+    vec3 origin = p+n*(2.*EPSILON);
+    if (mirrored) {
+        // Most points see no part of the sphere through the frame.
+        float t = dot(m.center-p,m.normal)/dot(d,m.normal);
+        vec3 at = p+t*d-m.center;
+        vec2 over = abs(vec2(dot(at,m.u),dot(at,m.v)))-m.size;
+        if (max(over.x,over.y) > 2.*radius*t/distance/max(.2,abs(dot(d,m.normal)))) return 0.;
+    }
+    // Part of the sphere is below the horizon near grazing angles.
+    float facing = cosine >= size ? cosine : (cosine+size)*(cosine+size)/(4.*size);
+    vec3 u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.))), v = cross(d,u);
+    bool live = finalLight();
+    float turn = 6.2831853*rand();
+    int lit = 0, tested = live ? 4 : 1;
+    for (int i=0; i<tested; ++i) {
+        // A sunflower pattern over the disk, coarse points first.
+        float r = radius*sqrt((float(bitfieldReverse(uint(i)) >> 28u)+(live ? .5 : rand()*16.))/16.);
+        float a = turn+2.3999632*float(i);
+        vec3 to = center+r*(cos(a)*u+sin(a)*v)-origin, from = origin;
+        float left = length(to);
+        to /= left;
+        left -= radius;
+        bool blocked = false;
+        for (int leg=mirrored ? 0 : 1; leg<2 && !blocked; ++leg) {
+            float reach = left;
+            if (leg == 0) {
+                reach = dot(m.center-from,m.normal)/dot(to,m.normal);
+                vec3 off = from+reach*to-m.center;
+                blocked = reach <= 0. || abs(dot(off,m.u)) > m.size.x || abs(dot(off,m.v)) > m.size.y;
+            }
+            blocked = blocked || inShadowAreaLight(from,to,reach-4.*EPSILON);
+            // Go on from the glass toward the real sphere.
+            from += reach*to+m.normal*(2.*EPSILON);
+            to = reflect(to,m.normal);
+            left -= reach;
+        }
+        if (!blocked) ++lit;
+        // Neighboring Gaussians overlap and average the penumbra themselves.
+        if (i == 3 && lit != 0 && lit != 4 && pc.updateGI != 17u) tested = 16;
+    }
+    return size*size*facing*float(lit)/float(tested);
+}
+
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
     if (pc.numEmissiveLights == 0) return vec3(0.0);
@@ -597,7 +686,7 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 
     for (uint i = 0; i < pc.numEmissiveLights; i++) {
         EmissiveLight eLight = emissiveLights[i];
-        if (pc.updateGI!=0u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
+        if (pc.updateGI!=0u && pc.updateGI!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
         CSGTransform tr = csgTransforms[eLight.primitiveIndex];
@@ -606,6 +695,20 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         if (primitive.type == CSG_PRIM_BOX && primitive.param1 <= .02*min(primitive.param0,primitive.param2)
             && tr.rotX == 0. && tr.rotY == 0. && tr.rotZ == 0.) {
             result += emissiveColor * albedo * panelIrradiance(primitive,tr.scale,hitPoint,normal);
+            continue;
+        }
+
+        if (primitive.type == CSG_PRIM_SPHERE && eLight.primitiveIndex != cam.sourcePrimitive) {
+            vec3 center = vec3(primitive.x,primitive.y,primitive.z);
+            float radius = primitive.param0*tr.scale;
+            // Directly, then once by way of each mirror. Skip the search in
+            // scenes with many solids.
+            int mirrors = pc.numCSGRoots <= 32u ? int(pc.numCSGRoots) : 0;
+            for (int root=-1; root<mirrors; ++root) {
+                if (root >= 0 && !flatMirror(uint(root),hitPoint,center)) continue;
+                vec3 tint = root < 0 ? vec3(1.) : mirror.tint;
+                result += emissiveColor * albedo * tint * sphereIrradiance(center,radius,hitPoint,normal,root >= 0);
+            }
             continue;
         }
 
@@ -886,7 +989,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         }
 
         if (bounce == 0 && !hitFloorFlag && pc.updateGI == 0u && (pc.fieldFlags & 2048u) != 0u &&
-            (!hitMesh || meshInstances[hitInstance].selected == 0u)) {
+            (!hitMesh || (meshInstances[hitInstance].flags & 1u) == 0u)) {
             vec3 cached;
             if (reconstructOptical(hitPoint,normal,ray.direction,hitMesh ? hitInstance : hitRoot,
                                    hitMesh ? hitMatId : uint(csgMatId),hitMesh,cached)) return cached;
@@ -981,7 +1084,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         uint matType = mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
         if (hasImage(mat)) baseColor *= imageColor(mat.baseMap,hitInstance,hitFace,hitPoint);
-        if (bounce==0 && pc.updateGI!=13u && meshInstances[hitInstance].selected!=0u) {
+        if (bounce==0 && pc.updateGI!=13u && (meshInstances[hitInstance].flags & 1u)!=0u) {
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
             color+=vec3(.05,.85,1.)*(.04+rim);
         }
@@ -1283,7 +1386,132 @@ void sampleAppearance(uint i) {
     lens[base+2u].work = packUnorm4x8(vec4(displayRGB(rgb/float(count)),1.));
 }
 
+// Ask the diffuse field for light at known surface points, whether or not a
+// camera sees them. The next field pass measures the queued patches.
+void requestAppearance(uint i) {
+    if (i >= pc.sliceIndex) return;
+    uint base = 3u*i;
+    Material m = materials[lens[base+1u].work];
+    if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return;
+    gatherLight(probeVector(lens[base]),probeVector(lens[base+1u]),lens[base].work,true);
+}
+
+// Gaussians placed on this scene's meshes. Their colors follow the lights.
+struct LiveSplat {
+    float cov[6];
+    uint face;
+    float confidence;
+    uint rgb[2];      // display color as three half floats
+    uint normal, surface, material;
+    uint image;       // average image color, alpha is the share left by cutouts
+    float at[3];      // position and covariance in the mesh's own space
+    float shape[6];
+    uint spare[9];
+};
+layout(std430,binding=19) buffer LiveCenters { vec4 liveCenter[]; };
+layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
+
+mat3 symmetric(float m[6]) { return mat3(m[0],m[1],m[2],m[1],m[3],m[4],m[2],m[4],m[5]); }
+
+// Follow the mesh. False for a Gaussian that is out of sight, or whose mesh
+// has been replaced since the Gaussians were placed.
+bool placeLive(uint i, out vec3 p, out vec3 n) {
+    LiveSplat s = live[i];
+    MeshInstance inst = meshInstances[s.surface & 0x7fffffffu];
+    if ((inst.flags & 4u) == 0u) {
+        liveCenter[i] = vec4(0.);
+        return false;
+    }
+    mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz));
+    p = turn*vec3(s.at[0],s.at[1],s.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
+    n = normalize(turn*primaryNormal(s.normal));
+    mat3 cov = turn*symmetric(s.shape)*transpose(turn);
+    live[i].cov = float[](cov[0][0],cov[0][1],cov[0][2],cov[1][1],cov[1][2],cov[2][2]);
+    liveCenter[i] = vec4(p,.99*unpackUnorm4x8(s.image).a);
+    vec3 d = p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
+    if (dot(d,n) > 0.) n = -n; // light the side in view
+    vec3 right = normalize(cross(forward,vec3(0.,1.,0.))), down = cross(forward,right);
+    float z = dot(d,forward), size = 3.*sqrt(cov[0][0]+cov[1][1]+cov[2][2]);
+    vec2 q = vec2(dot(d,right),dot(d,down)), screen = vec2(pc.width,pc.height);
+    float focal = screen.y/cam.prevCamPos.w;
+    if (z < size) return z > -size && length(q) < 2.*size;
+    if (any(greaterThan(abs(q),.5*z/focal*screen+size))) return false;
+    // Pass 11 left the depth of every pixel. Skip what lies well behind it.
+    for (int k=0; k<5; ++k) {
+        vec2 off = k == 0 ? vec2(0.) : .5*size*vec2((k & 1)*2-1,(k & 2)-1);
+        ivec2 pixel = clamp(ivec2(.5*screen+(q+off)*focal/z),ivec2(0),ivec2(screen)-1);
+        float front = abs(uintBitsToFloat(lens[lensIndex(pixel)].rg));
+        if (front == 0. || z < front+size+.01) return true;
+    }
+    return false;
+}
+
+// Replace each probe with the linear light arriving at a white surface:
+// direct, one diffuse bounce, then caustics. Pass 16 includes the image on
+// the surface, for judging visible detail. Pass 17 colors live Gaussians and
+// pass 18 first averages the image under each one.
+void sampleLight(uint i) {
+    if (i >= pc.sliceIndex) return;
+    uint base = 3u*i, surface, material;
+    bool living = pc.updateGI >= 17u, averaging = pc.updateGI == 18u;
+    vec3 p, n;
+    if (living) {
+        surface = live[i].surface;
+        material = live[i].material;
+        if (!placeLive(i,p,n) && !averaging) return;
+    } else {
+        surface = lens[base].work;
+        material = lens[base+1u].work;
+        p = probeVector(lens[base]);
+        n = probeVector(lens[base+1u]);
+    }
+    Material m = materials[material];
+    uint instance = surface & 0x7fffffffu;
+    vec3 image = vec3(1.);
+    if ((pc.updateGI == 16u || averaging) && hasImage(m) && (surface & 0x80000000u) != 0u) {
+        int taps = averaging ? 24 : 1, kept = 0;
+        vec3 sum = vec3(0.);
+        mat3 cov = averaging ? symmetric(live[i].cov) : mat3(0.);
+        vec3 u = normalize(abs(n.x) < .9 ? cross(n,vec3(1.,0.,0.)) : cross(n,vec3(0.,1.,0.))), v = cross(n,u);
+        // Points spread like the Gaussian itself, in its plane.
+        float a = max(1.e-12,dot(u,cov*u)), b = dot(u,cov*v)/sqrt(a), c = sqrt(max(0.,dot(v,cov*v)-b*b));
+        for (int k=0; k<taps; ++k) {
+            float r = averaging ? .8*sqrt(-2.*log(1.-(float(k)+.5)/float(taps))) : 0., phase = 2.399963*float(k);
+            vec2 g = r*vec2(cos(phase),sin(phase));
+            vec3 q = p + g.x*sqrt(a)*u + (g.x*b+g.y*c)*v;
+            uint face = meshFaceAt(instance,q,n,material);
+            if (averaging && (face == noFace || cutAway(face,cornerWeights(instance,face,q)))) continue;
+            sum += imageColor(m.baseMap,instance,face,q);
+            ++kept;
+        }
+        image = sum/float(max(1,kept));
+        if (averaging) live[i].image = packUnorm4x8(vec4(sqrt(image),float(kept)/float(taps)));
+    }
+    if (averaging) return;
+    rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
+    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),sampleCausticMap(p,n));
+    if (living) {
+        MeshInstance inst = meshInstances[instance];
+        vec4 wp = vec4(p,1.);
+        vec3 base = m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp)))
+                                          : vec3(m.r,m.g,m.b);
+        vec3 stored = unpackUnorm4x8(live[i].image).rgb;
+        vec3 rgb = displayRGB(base*stored*stored*(layers[0]+layers[1]+layers[2]));
+        live[i].rgb[0] = packHalf2x16(rgb.rg);
+        live[i].rgb[1] = packHalf2x16(vec2(rgb.b,0.));
+        return;
+    }
+    for (uint k=0u; k<3u; ++k) {
+        uvec3 bits = floatBitsToUint(layers[k]*image);
+        lens[base+k].rg = bits.x;
+        lens[base+k].blueRadius = bits.y;
+        lens[base+k].surface = bits.z;
+    }
+}
+
 void main() {
+    if (pc.updateGI >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 
     if (pc.updateGI == 12u) {
@@ -1406,6 +1634,10 @@ void main() {
             t=d; n=normal; surface=1u; material=pc.floorMaterialId;
         }
         float z=t<T_MAX ? t*dot(chief.direction,normalize(pc.camTarget-pc.camPos)) : 0.;
+        // Live Gaussians stand in for matte meshes only. Everything else keeps
+        // its traced pixels, marked by a negative depth.
+        uint type=materials[material].type;
+        if ((pc.fieldFlags & 65536u)!=0u && (!splatted(surface) || (type!=MAT_DIFFUSE && type<MAT_CHECKER))) z=-z;
         lens[lensIndex(pixel)] = LensPixel(floatBitsToUint(z),packPrimaryNormal(n),surface,material);
         return;
     }
