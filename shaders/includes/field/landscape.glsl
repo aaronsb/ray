@@ -8,6 +8,7 @@ layout(std430, binding=30) buffer Canopy {
 };
 const int canopyCells = 512;
 #include "clouds.glsl"
+#include "air.glsl"
 
 // Leaf area above p.
 float leafAbove(vec3 p) {
@@ -39,19 +40,6 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     vec3 ground = .30*max(0.,sunward.y)*sun*vec3(1.,.85,.5)*(1.-up);
     return pc.skyAmbient*(sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04);
-}
-
-// What the air between the camera and a surface does to its color. Air thins
-// out with height, and it scatters blue light away first.
-vec3 throughAir(vec3 color, vec3 dir, float far) {
-    if (canopyPlace.w <= 0.) return color;
-    Light sun = lights[0];
-    const float thin = 1./2500.; // per unit of height above the camera
-    float up = clamp(dir.y*far*thin,-1.5,20.), share = abs(up) < 1.e-3 ? 1. : (1.-exp(-up))/up;
-    vec3 left = exp(-canopyPlace.w*far*share*vec3(.70,.95,1.35));
-    vec3 level = normalize(vec3(dir.x,max(dir.y,.02),dir.z));
-    vec3 air = landscapeAir(level,normalize(sun.direction),sun.color,sun.intensity)*mix(.22,1.,sunlitAir(dir,far));
-    return mix(air,color,left);
 }
 
 // Shadows of all plants, seen from the sun. Two numbers in a cell: the mean

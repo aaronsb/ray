@@ -76,16 +76,6 @@ vec3 skyGradientWithSun(vec3 dir, vec3 sunDir, vec3 sunColor, float sunIntensity
     return skyCol + sunDiscColor + horizonColor;
 }
 
-// The sky of a landscape, without the sun's disk: deep blue overhead, pale at
-// the horizon where one looks through forty times as much air, bright near the
-// sun. Haze fades to the same colors, so that far hills melt into the sky.
-vec3 landscapeAir(vec3 dir, vec3 sunDir, vec3 sunColor, float sunIntensity) {
-    float air = 1./(max(dir.y,0.)+.025), c = dot(dir,sunDir), toward = max(0.,c);
-    vec3 scatter = 1.-exp(-vec3(.060,.140,.340)*air);
-    vec3 glow = sunColor*(.20*pow(toward,6.)+.35*pow(toward,60.));
-    return sunIntensity*smoothstep(-.1,.1,sunDir.y)*(scatter*vec3(.165,.185,.215)*(.8+.3*c*c)+glow*.28);
-}
-
 // Convenience wrapper using global light buffer
 // Requires: lights[] buffer and pc.sunAngularRadius to be defined
 vec3 skyGradient(vec3 dir) {

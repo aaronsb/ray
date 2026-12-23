@@ -249,14 +249,19 @@ vec4 cubeTexel(uint start, ivec2 xy) {
     return vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u]));
 }
 
+#ifndef ROOM_FIELD
+vec3 airSky(vec3 dir);
+vec3 airDisk(vec3 dir);
+#endif
+
 // Primary misses keep the scene background for foreground extraction.
 vec3 escapedRadiance(vec3 dir, uint surface) {
     uint offset = probeFor(surface).x;
     if ((offset == 0u && probeSide == 0u) || surface == 0u) {
-        if (!manyInstances || lights[0].intensity < .001) return skyGradient(dir);
-        Light sun = lights[0];
-        float off = acos(clamp(dot(normalize(dir),normalize(sun.direction)),-1.,1.))/max(1.e-4,pc.sunAngularRadius);
-        return landscapeAir(normalize(dir),normalize(sun.direction),sun.color,sun.intensity)+(off < 1. ? 20.*sun.intensity*sun.color : vec3(0.));
+#ifndef ROOM_FIELD
+        if (manyInstances && lights[0].intensity >= .001) return airSky(normalize(dir))+airDisk(normalize(dir));
+#endif
+        return skyGradient(dir);
     }
     vec3 a = abs(dir);
     uint face;
@@ -1394,8 +1399,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     if (manyInstances && skyWeight != vec3(0.)) {
         // Splats draw the clouds that the camera sees itself.
         vec4 clouds = skySeen && (pc.fieldFlags & 524288u) != 0u ? vec4(0.,0.,0.,1.) : cloudsAlong(skyFrom,skyDir);
-        float lit = skySeen ? mix(.22,1.,sunlitAir(skyDir,airReach)) : 1.;
-        color += skyWeight*(clouds.rgb + (lit*clouds.a-1.)*skyLight);
+        // The camera also sees shafts of light between the clouds.
+        vec3 seen = skySeen ? airSeen(skyDir) : skyLight;
+        color += skyWeight*(clouds.rgb + clouds.a*seen - skyLight);
     }
     if (manyInstances && firstDepth > 0.) color = throughAir(color,ray0,firstDepth);
 

@@ -581,6 +581,7 @@ private:
     std::shared_ptr<WorldTree> m_worldTree;
     bool manyInstances() const { return !m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"; }
     bool m_treeDirty = false;
+    QString m_frameNotes; // for RAY_LOG_FRAMES
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
     std::string m_gaussianFile;

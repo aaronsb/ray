@@ -1,0 +1,176 @@
+// The air of the Earth, up to 100 km. Molecules scatter blue light and thin
+// out over 8 km, haze scatters all light and thins out over 1.2 km, and ozone
+// swallows orange light near 25 km. air_tables.h makes two tables at the
+// start. Before each frame, pass 30 follows the light along one ray for each
+// block of 8 x 8 pixels, and for a map of the sky that mirrors see.
+const float airRadius = 6371000., airTop = 100000.;
+const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(.650e-6,1.881e-6,.085e-6);
+const int airSteps = 16, airWide = 256, airHigh = 64, airBounce = 32;
+const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
+const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells); // blocks, then the tables, then the map
+const uint airTable = airStart+airMost.x*airMost.y*uint(airSteps), skyStart = airTable+uint(airWide*airHigh+airBounce*airBounce);
+uvec2 airGrid() { return min((uvec2(pc.width,pc.height)+7u)/8u+1u,airMost); }
+
+// Height over the sea, exact also where the Earth bends away.
+float airHeight(vec3 p) {
+    float more = dot(p,p)+2.*airRadius*p.y;
+    return more/(sqrt(airRadius*airRadius+more)+airRadius);
+}
+vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),max(0.,1.-abs(h-25000.)/15000.)); }
+
+vec3 airRead(uint start, ivec2 size, vec2 at) {
+    at = clamp(at,vec2(0.),vec2(size)-1.001);
+    ivec2 c = ivec2(at);
+    vec2 f = at-vec2(c);
+    uint i = start+uint(c.y*size.x+c.x);
+    return mix(mix(canopy[i].rgb,canopy[i+1u].rgb,f.x),mix(canopy[i+uint(size.x)].rgb,canopy[i+uint(size.x)+1u].rgb,f.x),f.y);
+}
+// Share of the sun at a height, where mu is the sine of the sun's height.
+vec3 airSun(float h, float mu) {
+    h = clamp(h,0.,airTop);
+    float r = airRadius+h, rho = sqrt(h*(2.*airRadius+h)), far = sqrt(airTop*(2.*airRadius+airTop)), least = airTop-h;
+    float d = -r*mu+sqrt(max(0.,r*mu*r*mu+(airTop-h)*(2.*airRadius+airTop+h)));
+    vec2 at = vec2((d-least)/(rho+far-least),rho/far)*vec2(airWide-1,airHigh-1);
+    return airRead(airTable,ivec2(airWide,airHigh),at)*smoothstep(-.005,.005,mu+rho/r);
+}
+// The scene gives the light of the sun as it reaches the ground. High places
+// get more of it, and get it whiter.
+vec3 airGain(vec3 p, vec3 sun) { return airSun(airHeight(p),sun.y)/max(vec3(1.e-3),airSun(0.,sun.y)); }
+
+// Distances of the steps: dense near the camera. From space they start where
+// the air does.
+vec2 airSpan() {
+    float h = max(1.,airHeight(pc.camPos)), first = max(0.,h-airTop);
+    return vec2(first,sqrt(h*(2.*airRadius+h))+sqrt(airTop*(2.*airRadius+airTop))-first);
+}
+float airDistance(vec2 span, float x) { return span.x+span.y*x*x*x; }
+
+// Light that the air between two distances sends back along a ray. left is
+// what still comes through.
+vec3 airBetween(vec3 dir, float a, float b, vec3 sun, bool clouds, inout vec3 left) {
+    float c = dot(dir,sun), t = .5*(a+b), g = .8;
+    vec3 p = pc.camPos+t*dir;
+    float h = airHeight(p), mu = (airRadius*sun.y+dot(p,sun))/(airRadius+max(h,0.));
+    vec3 layer = airLayers(h);
+    if (layer.x < 1.e-6 && layer.z <= 0.) return vec3(0.);
+    float haze = canopyPlace.w*layer.y;
+    vec3 blue = airBlue*layer.x, lost = blue+haze+airOzone*layer.z+1.e-12;
+    vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
+    float unused, lit = clouds && cloudy() ? exp(-cloudToward(p,sun,unused)) : 1.;
+    vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
+    vec3 through = exp(-lost*(b-a));
+    vec3 light = left*(1.-through)/lost*(once*airSun(h,mu)*lit+(blue+.9*haze)*more*mix(.6,1.,lit));
+    left *= through;
+    return light;
+}
+// What the tables give for a sun of 1, in the units of the scene.
+vec3 airScale(out vec3 sun) {
+    vec3 color;
+    getSunLight(sun,color);
+    return .85*3.14159265*color/max(vec3(1.e-3),airSun(0.,sun.y));
+}
+
+// Pass 30, for one block or one cell of the map.
+void airBlocks(uint i) {
+    uvec2 grid = airGrid();
+    vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
+    vec2 span = airSpan();
+    if (i < grid.x*grid.y) {
+        uvec2 block = uvec2(i%grid.x,i/grid.x);
+        vec2 uv = 8.*vec2(block)/vec2(pc.width,pc.height);
+        vec3 dir = getCameraRay(vec2(uv.x,1.-uv.y)).direction;
+        for (int k=0; k<airSteps; ++k) {
+            for (int j=0; j<4; ++j)
+                light += airBetween(dir,airDistance(span,(float(k)+float(j)*.25)/float(airSteps)),airDistance(span,(float(k)+float(j+1)*.25)/float(airSteps)),sun,true,left);
+            canopy[airStart+(block.y*airMost.x+block.x)*uint(airSteps)+uint(k)] = vec4(scale*light,0.);
+        }
+        return;
+    }
+    i -= grid.x*grid.y;
+    if (i >= skyGrid.x*skyGrid.y) return;
+    // Across: the turn away from the sun. Up: dense at the horizon.
+    vec2 at = vec2(i%skyGrid.x,i/skyGrid.x)/vec2(skyGrid-1u);
+    float turn = 3.14159265*at.x, lift = 2.*at.y-1., up = 1.5707963*lift*abs(lift);
+    vec2 flat_ = normalize(sun.xz+vec2(1.e-6,0.));
+    vec3 dir = vec3(cos(up)*(cos(turn)*flat_.x-sin(turn)*flat_.y),sin(up),cos(up)*(cos(turn)*flat_.y+sin(turn)*flat_.x));
+    for (int k=0; k<40; ++k) light += airBetween(dir,airDistance(span,float(k)/40.),airDistance(span,float(k+1)/40.),sun,false,left);
+    canopy[skyStart+i] = vec4(scale*light,0.);
+}
+
+// The clear sky toward any side, without the sun itself.
+vec3 airSky(vec3 dir) {
+    vec3 sun, color;
+    getSunLight(sun,color);
+    float c = dot(normalize(dir.xz+vec2(1.e-6,0.)),normalize(sun.xz+vec2(1.e-6,0.))), up = asin(clamp(dir.y,-1.,1.))/1.5707963;
+    vec2 at = vec2(acos(clamp(c,-1.,1.))/3.14159265,.5+.5*sign(up)*sqrt(abs(up)));
+    return airRead(skyStart,ivec2(skyGrid),at*vec2(skyGrid-1u));
+}
+// The disk of the sun, dimmed by the air.
+vec3 airDisk(vec3 dir) {
+    vec3 sun, color;
+    getSunLight(sun,color);
+    float off = acos(clamp(dot(dir,sun),-1.,1.))/max(1.e-4,pc.sunAngularRadius);
+    return off < 1. ? 20.*color : vec3(0.);
+}
+
+// Light that the air sends to the camera from up to a distance.
+vec3 airLight(vec3 dir, float far) {
+    float high = airHeight(pc.camPos);
+    if (high > 15000.) {
+        // From high up all air lies far off in a thin layer, which the blocks
+        // miss. Little else is in view there, so each pixel follows its ray.
+        const float layer = 70000.;
+        float level = (airRadius+high)*dir.y, square = level*level, over = high*(2.*airRadius+high);
+        float inside = square-over+layer*(2.*airRadius+layer);
+        if (inside <= 0. || (high > layer && level > 0.)) return vec3(0.);
+        float first = high > layer ? -level-sqrt(inside) : 0., last = min(far,-level+sqrt(inside));
+        bool ground = level < 0. && square > over;
+        if (ground) last = min(last,over/(-level+sqrt(square-over)));
+        vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
+        const int steps = 24;
+        for (int k=0; k<steps; ++k) {
+            float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
+            if (ground) { a *= a; b *= b; } // closer steps near the ground
+            light += airBetween(dir,mix(last,first,a),mix(last,first,b),sun,true,left);
+        }
+        return scale*light;
+    }
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.))), up = cross(right,forward);
+    vec2 film = vec2(dot(dir,right),-dot(dir,up))/max(1.e-3,dot(dir,forward))/cam.prevCamPos.w*float(pc.height)+.5*vec2(pc.width,pc.height);
+    vec2 at = clamp(film/8.,vec2(0.),vec2(airGrid())-1.001), span = airSpan();
+    uvec2 c = uvec2(at);
+    vec2 f = at-vec2(c);
+    float s = float(airSteps)*pow(clamp((far-span.x)/span.y,0.,1.),1./3.)-1.;
+    int k = clamp(int(floor(s)),-1,airSteps-2);
+    vec3 light = vec3(0.);
+    for (int q=0; q<4; ++q) {
+        uvec2 o = uvec2(q & 1,q >> 1);
+        vec2 w = mix(1.-f,f,vec2(o));
+        uint start = airStart+((c.y+o.y)*airMost.x+c.x+o.x)*uint(airSteps);
+        // No light at the camera itself, then more than evenly with distance.
+        vec3 a = k < 0 ? vec3(0.) : canopy[start+uint(k)].rgb, b = canopy[start+uint(k+1)].rgb;
+        float x = s-float(k);
+        light += w.x*w.y*mix(a,b,k < 0 ? x*x*x : x);
+    }
+    return light;
+}
+// What the air between the camera and a surface does to its color.
+vec3 throughAir(vec3 color, vec3 dir, float far) {
+    float a = airHeight(pc.camPos), b = airHeight(pc.camPos+far*dir), rise = b-a;
+    vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(b),0.)/size);
+    vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
+    float ozone = .25*(airLayers(a).z+2.*airLayers(.5*(a+b)).z+airLayers(b).z);
+    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozone))+airLight(dir,far);
+}
+// What the camera sees where no mesh is: the sky, or far land beyond the last
+// piece of ground, in the mean color of forest and fields.
+vec3 airSeen(vec3 dir) {
+    float h = airHeight(pc.camPos), fall = -(airRadius+h)*dir.y, inside = fall*fall-h*(2.*airRadius+h);
+    if (dir.y >= 0. || h <= 0. || inside <= 0.) return airLight(dir,1.e9)+airDisk(dir);
+    float far = h*(2.*airRadius+h)/(fall+sqrt(inside));
+    vec3 sun, color, p = pc.camPos+far*dir;
+    getSunLight(sun,color);
+    float mu = (airRadius*sun.y+dot(p,sun))/airRadius;
+    vec3 land = vec3(.085,.095,.05)*.85*max(0.,mu)*color*airSun(0.,mu)/max(vec3(1.e-3),airSun(0.,sun.y))*cloudShade(p);
+    return throughAir(land,dir,far);
+}

@@ -535,6 +535,8 @@ void RayRenderer::startNextFrame() {
     adoptSplats();
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
+    static const bool logFrames = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
+    const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
     if (advance && m_physics && m_physics->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60)) {
@@ -626,12 +628,18 @@ void RayRenderer::startNextFrame() {
             .arg(std::min(1024u,m_field.frame+1)));
     }
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
+    const auto recording = m_frameTimer.nsecsElapsed();
     recordComputeCommands(cmdBuf);
 
     m_frameIndex++;
     m_totalFrames++;
 
+    const auto recorded = m_frameTimer.nsecsElapsed();
     m_window->frameReady();
+    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU.
+    if (logFrames) printf("frame %.2f %.2f %.2f %.2f %.2f %s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
+                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes));
+    m_frameNotes.clear();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) {
         // Read back only after Qt has submitted the final frame of this stop.
@@ -2306,8 +2314,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 
     if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
     const auto previousPose = m_field.pose;
+    QElapsedTimer part;
+    part.start();
     if (m_levelPass) pickLevels();
+    const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
+    if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
     m_treeDirty = false;
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
@@ -2470,12 +2482,12 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         else pc.fieldFlags |= 128u;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
-    if (m_worldTree && !m_worldTree->far.empty()) {
+    if (m_worldTree) {
         // Light the air before the pixels that look through it.
         RayPushConstants air = pc;
         air.updateGI = 30;
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
-        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 255) / 256, 1, 1);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 255) / 256, 1, 1);
         VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);

@@ -195,7 +195,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         // Leaves keep more blue than they pass on, so they glow yellow-green.
         result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
 #ifndef ROOM_FIELD
-        if (manyInstances && visibility > 0.) result *= cloudShade(p);
+        if (manyInstances && visibility > 0.) result *= cloudShade(p)*airGain(p,dir);
 #endif
     }
 #if FEATURE_AREA_LIGHTS

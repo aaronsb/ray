@@ -16,7 +16,8 @@ struct RayRenderer::WorldTree {
     bool sunStale = true;
     std::vector<VkAccelerationStructureInstanceKHR> instances; // as last written
     std::vector<char> asSplats;          // instances that camera rays pass through
-    uint32_t count = 0;
+    std::vector<char> left;              // instances that no ray needs now, or empty
+    uint32_t count = 0, traced = 0;      // all, and those in the tree now
 
     explicit WorldTree(RayRenderer& renderer) : r(renderer) {}
     ~WorldTree();

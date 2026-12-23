@@ -1,6 +1,7 @@
 // One hardware tree over all mesh instances, for scenes with many copies.
 // hitWorldTree in shaders/includes/mesh.glsl follows it.
 #include "world_tree.h"
+#include "air_tables.h"
 #include <QVulkanFunctions>
 #include <algorithm>
 #include <array>
@@ -145,13 +146,17 @@ void RayRenderer::WorldTree::createCanopy() {
             c[1] /= c[0], c[2] = std::sqrt(std::max(25.f, float(squares[i - first] / c[0] - double(c[1]) * c[1])));
         }
     }
-    const VkDeviceSize bytes = sizeof(head) + cells.size() * sizeof(cells[0]);
-    // After the clouds, the air along each block of pixels: 16 numbers.
-    r.createBuffer(bytes + 480 * 271 * 64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
+    // After the clouds, the light in the air along each block of pixels, the
+    // tables of the air, and a map of the sky, as in field/air.glsl.
+    const AirTables air(r.m_lights.haze());
+    constexpr VkDeviceSize blocks = 480 * 271 * 16 * 16, map = 192 * 108 * 16;
+    const VkDeviceSize clouded = sizeof(head) + (n * n + 2048 * 2048ull) * 16;
+    r.createBuffer(clouded + blocks + air.cells.size() * 16 + map, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
     memcpy(data, &head, sizeof(head));
     memcpy(static_cast<char*>(data) + sizeof(head), cells.data(), cells.size() * sizeof(cells[0]));
+    memcpy(static_cast<char*>(data) + clouded + blocks, air.cells.data(), air.cells.size() * 16);
     r.m_devFuncs->vkUnmapMemory(r.m_window->device(), canopyMemory);
 }
 
@@ -357,13 +362,21 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         }
         inst.mask = (rec.moves ? 2u : 1u) | (t.asSplats[i] ? 0u : 4u);
     }
-    memcpy(t.mapped + size_t(frame) * t.count, t.instances.data(), t.count * sizeof(t.instances[0]));
+    auto* out = t.mapped + size_t(frame) * t.count;
+    uint32_t count = t.count;
+    if (t.left.empty()) memcpy(out, t.instances.data(), t.count * sizeof(t.instances[0]));
+    else {
+        count = 0;
+        for (uint32_t i = 0; i < t.count; ++i)
+            if (!t.left[i]) out[count++] = t.instances[i];
+    }
+    t.traced = count;
     auto geometry = t.geometry(t.inputAddress + frame * VkDeviceSize(t.count) * sizeof(t.instances[0]));
     auto build = t.buildInfo(geometry);
     build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
     build.dstAccelerationStructure = t.tree.handle;
     build.scratchData.deviceAddress = t.scratchAddress;
-    VkAccelerationStructureBuildRangeInfoKHR range{t.count, 0, 0, 0};
+    VkAccelerationStructureBuildRangeInfoKHR range{count, 0, 0, 0};
     const auto* ranges = &range;
     VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     b.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;

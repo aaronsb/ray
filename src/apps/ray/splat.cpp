@@ -556,8 +556,15 @@ struct RayRenderer::LevelPass {
 
     // Returns true when an instance changed between triangles and splats.
     bool pick(QVector3D eye, QVector3D right, QVector3D down, QVector3D forward, float focal, float width, float height,
-              std::vector<char> &asSplats) {
+              std::vector<char> &asSplats, std::vector<char> &left) {
         bool changed = false;
+        // Rays need the trees drawn as triangles and those near enough to cast
+        // a shadow by rays into the view. Maps hold the shadows of the rest.
+        static const bool trim = qEnvironmentVariableIntValue("RAY_TRIM") != 0;
+        if (trim) left.resize(r.m_meshInstances.size(), 0);
+        QVector3D sun;
+        r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
+        const float shadow = 3 / std::max(.2f, sun.y()); // times the radius, longer on a slope
         auto *head = reinterpret_cast<uint32_t *>(mapped + r.m_window->currentFrame() * pickBytes);
         auto *out = reinterpret_cast<Picked *>(head + 4);
         count = drawn = hiddenCount = 0;
@@ -584,6 +591,21 @@ struct RayRenderer::LevelPass {
             changed |= bool(asSplats[i]) != far;
             asSplats[i] = far;
             const float z = QVector3D::dotProduct(d, forward);
+            if (trim) {
+                const auto end = d - shadow * radius * sun;
+                // Out of reach when the tree and the end of its shadow both
+                // lie beyond one side of the view.
+                const auto beyond = [&](const QVector3D &side, float slope, float spread) {
+                    const float past = radius * spread;
+                    return QVector3D::dotProduct(d, side) - slope * z > past &&
+                           QVector3D::dotProduct(end, side) - slope * QVector3D::dotProduct(end, forward) > past;
+                };
+                const float wide = .5f * width / focal, high = .5f * height / focal;
+                const bool out = (far && d.length() > 280 + (1 + shadow) * radius) || beyond(-forward, 0, 1) || beyond(right, wide, sx) ||
+                                 beyond(-right, wide, sx) || beyond(down, high, sy) || beyond(-down, high, sy);
+                changed |= bool(left[i]) != out;
+                left[i] = out;
+            }
             if (!far || z < -radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + radius * sx ||
                 std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + radius * sy) continue;
             visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
@@ -1590,6 +1612,7 @@ bool RayRenderer::showLevels(bool on) {
         m_levelPass->view.releaseImages();
         m_levelPass.reset();
         std::fill(m_worldTree->asSplats.begin(), m_worldTree->asSplats.end(), 0);
+        m_worldTree->left.clear();
         m_meshDirty = true;
         bindLiveSplats();
         markCameraMotion();
@@ -1692,14 +1715,14 @@ void RayRenderer::pickLevels() {
     float x, y, z;
     m_camera.getPosition(x, y, z);
     if (m_levelPass->pick({x, y, z}, m_camera.right(), -m_camera.up(), m_camera.forward(), size.height() / m_camera.filmScale,
-                          size.width(), size.height(), m_worldTree->asSplats))
+                          size.width(), size.height(), m_worldTree->asSplats, m_worldTree->left))
         m_treeDirty = true;
 }
 
 bool RayRenderer::levelsSettling() const { return m_levelPass && m_levelPass->settling; }
 
 QString RayRenderer::levelStatus() const {
-    return m_levelPass ? QString(" · %1 trees and %4 hidden as %2 splats of %3 px").arg(m_levelPass->drawn - m_levelPass->hiddenCount).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_levelPass->hiddenCount) : QString();
+    return m_levelPass ? QString(" · %1 trees and %4 hidden as %2 splats of %3 px, %5 in the ray tree").arg(m_levelPass->drawn - m_levelPass->hiddenCount).arg(m_levelPass->splatCount).arg(m_levelPass->used, 0, 'f', 2).arg(m_levelPass->hiddenCount).arg(m_worldTree->traced) : QString();
 }
 
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
