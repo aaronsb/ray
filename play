@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Fetch, build and open a scene by its name, from main or from a branch that is
+# still in the works. Your own checkout and its build folder stay as they are:
+# every branch gets a folder of its own below ~/.cache/ray-play.
+set -euo pipefail
+
+usage() {
+    cat <<'END'
+./play               list the scenes
+./play NAME          fetch, build and open a scene; a part of the name will do
+./play NAME --on B   the scene as it is on branch B
+./play NAME -- ...   pass the rest on to ray
+END
+}
+
+name='' on='' extra=()
+while (($#)); do
+    case $1 in
+        -h | --help) usage; exit ;;
+        --on) [ $# -ge 2 ] || { usage >&2; exit 2; }; on=$2; shift ;;
+        --) shift; extra=("$@"); break ;;
+        -*) usage >&2; exit 2 ;;
+        *) [ -z "$name" ] || { usage >&2; exit 2; }; name=$1 ;;
+    esac
+    shift
+done
+
+cd "$(dirname "$(readlink -f "$0")")"
+home=${XDG_CACHE_HOME:-$HOME/.cache}/ray-play
+git fetch --quiet --prune origin || echo "No connection, so this uses what was fetched last." >&2
+
+# Lines of "branch<TAB>file": all scenes of main, then those only a branch has.
+scenes() {
+    local branch files file known
+    known=$(git ls-tree -r --name-only origin/main scenes | grep '\.scene$')
+    while read -r file; do printf 'main\t%s\n' "$file"; done <<<"$known"
+    while read -r branch; do
+        files=$(git ls-tree -r --name-only "origin/$branch" scenes | grep '\.scene$') || continue
+        grep -vxFf <(echo "$known") <<<"$files" | sed "s|^|$branch\t|" || true
+    done < <(git for-each-ref --no-merged origin/main --sort=-committerdate --format='%(refname:lstrip=3)' refs/remotes/origin | grep -vx HEAD)
+}
+if [ -n "$on" ]; then
+    git rev-parse --verify --quiet "origin/$on^{commit}" >/dev/null || { echo "There is no branch $on on origin." >&2; exit 1; }
+    all=$(git ls-tree -r --name-only "origin/$on" scenes | grep '\.scene$' | sed "s|^|$on\t|")
+else
+    all=$(scenes)
+fi
+
+show() { # branch, file: the name and the first comment of the scene
+    local about
+    about=$(git show "origin/$1:$2" | sed -n '1s/^; *//p')
+    printf '  %-24s %s\n' "$(basename "$2" .scene)" "$(cut -c1-90 <<<"$about")"
+}
+if [ -z "$name" ]; then
+    last=''
+    while IFS=$'\t' read -r branch file; do
+        [ "$branch" = "$last" ] || printf '\n%s\n' "$branch"
+        last=$branch
+        show "$branch" "$file"
+    done <<<"$all"
+    printf '\n'; usage
+    exit
+fi
+
+# The whole name wins over a part of it.
+found=$(awk -F'\t' -v n="$name" '{ s = $2; sub(/.*\//, "", s); sub(/\.scene$/, "", s) } s == n' <<<"$all")
+[ -n "$found" ] || found=$(awk -F'\t' -v n="$name" '{ s = $2; sub(/.*\//, "", s) } index(s, n)' <<<"$all")
+[ -n "$found" ] || { echo "No scene is called $name. ./play lists them." >&2; exit 1; }
+if [ "$(wc -l <<<"$found")" -gt 1 ]; then
+    echo "$name could be any of these. Give more of the name, or --on and the branch:" >&2
+    while IFS=$'\t' read -r branch file; do echo "  $(basename "$file" .scene) on $branch" >&2; done <<<"$found"
+    exit 1
+fi
+IFS=$'\t' read -r branch file <<<"$found"
+
+# Folders of branches that are gone from origin go too, unless they hold changes.
+for old in "$home"/*/branch; do
+    [ -e "$old" ] || continue
+    git rev-parse --verify --quiet "origin/$(cat "$old")^{commit}" >/dev/null && continue
+    git worktree remove "$(dirname "$old")/ray" 2>/dev/null && rm -f "$old" "$(dirname "$old")/build.log" && rmdir "$(dirname "$old")" || true
+done
+
+tree=$home/${branch//\//-}/ray
+if [ -e "$tree/.git" ]; then
+    git -C "$tree" checkout --quiet --detach "origin/$branch"
+else
+    mkdir -p "$(dirname "$tree")"
+    git worktree prune
+    git worktree add --quiet --detach "$tree" "origin/$branch"
+    echo "$branch" >"$home/${branch//\//-}/branch"
+fi
+
+# Bullet may lie where the build of this checkout found it.
+options=()
+bullet=$(sed -n 's/^BULLET_ROOT:[A-Z]*=//p' build/CMakeCache.txt 2>/dev/null || true)
+[ -z "$bullet" ] || options+=("-DBULLET_ROOT=$bullet")
+log=$home/${branch//\//-}/build.log
+echo "Building $branch ($(git -C "$tree" log -1 --format='%h, %cr')). The first time takes a few minutes."
+build() {
+    cmake -S "$tree" -B "$tree/build" "${options[@]}" || return
+    local targets=(ray) # and the plants of the planet, where there is a Python to grow them
+    [[ $(cmake --build "$tree/build" --target help) != *planet_models* ]] || targets+=(planet_models)
+    cmake --build "$tree/build" --parallel --target "${targets[@]}"
+}
+if ! build >"$log" 2>&1; then
+    tail -n 25 "$log" >&2
+    echo "The build failed. All of it is in $log" >&2
+    exit 1
+fi
+echo "Opening $(basename "$file" .scene). A new version takes up to 40 seconds to show its first picture."
+cd "$tree"
+exec ./build/ray --view --scene "$file" --stats live "${extra[@]}"
