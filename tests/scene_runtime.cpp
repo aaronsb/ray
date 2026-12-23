@@ -346,7 +346,8 @@ int main(int argc, char** argv) {
         std::ofstream(root + "wall.mtl") << "newmtl stone\nKd 0.5 0.6 0.7\nmap_Kd -s 1 1 1 maps\\my stone.png\n"
                                             "newmtl plain\nKd 0.1 0.2 0.3\n"
                                             "newmtl trim\nmap_Kd maps/my stone.png\n"
-                                            "newmtl lamp\nKe 2 2 2\nmap_Kd lamp.png\n";
+                                            "newmtl lamp\nKe 2 2 2\nmap_Kd lamp.png\n"
+                                            "newmtl leaf\nmap_Kd maps/my stone.png\nmap_d -imfchan m maps/leaf shape.png\n";
         std::ofstream(root + "wall.obj") << "mtllib wall.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
                                             "vt 0 0\nvt 3 0\nvt 3 -2\n"
                                             "usemtl stone\nf 1/1 2/2 3/3\nusemtl plain\nf 1 3 4\n"
@@ -358,10 +359,14 @@ int main(int argc, char** argv) {
             (instance wall (at 0 0 0) file-materials)
         )", study, root));
         const auto& images = study.materials.images();
-        CHECK(images.size() == 1 && images[0] == root + "maps/my stone.png");
+        CHECK(images.size() == 2 && images[0].color == root + "maps/my stone.png" && images[0].mask.empty());
         auto map = [&](const char* name) { return study.materials.materials()[study.materials.find(name)].baseMap; };
         CHECK(map("wall/stone") == 1 && map("wall/trim") == 1);
         CHECK(map("wall/plain") == 0 && map("wall/lamp") == 0);
+        CHECK(map("wall/leaf") == 2 && images[1].color == images[0].color &&
+              images[1].mask == root + "maps/leaf shape.png");
+        CHECK(study.materials.hasMask(study.materials.find("wall/leaf")) &&
+              !study.materials.hasMask(study.materials.find("wall/stone")));
         // Names may contain spaces, and indices may count back.
         std::ofstream(root + "two bricks.mtl") << "newmtl brick red\r\nKd 1 0 0\r\nnewmtl brick blue\r\nKd 0 0 1\r\n";
         std::ofstream(root + "bricks.obj") << "mtllib two bricks.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"

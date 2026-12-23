@@ -55,17 +55,26 @@ bool hitAABB(vec3 bmin, vec3 bmax, vec3 ro, vec3 rd, float tMin, float tMax) {
     return tEnter <= tExit;
 }
 
+#ifdef MESH_CUTOUTS
+bool cutAway(uint face, vec2 at); // image_texture.glsl
+#endif
+
 // The direction retains its scale, so t is the same in world and local space.
-bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
+// Masks apply only where the triangles carry their own scene materials.
+bool hitLocalMesh(uint meshId, bool ownMaterials, vec3 ro, vec3 rd, float tMin, float tMax,
                   out float hitT, out vec3 hitN, out uint face) {
     MeshBounds bounds = meshBounds[meshId];
     if (bounds.triangleCount == 0u) return false;
     rayQueryEXT query;
     rayQueryInitializeEXT(query, tlas, gl_RayFlagsNoneEXT, 2u << (meshId % 7u), ro, tMin, rd, tMax);
     while (rayQueryProceedEXT(query)) {
-        // Only non-opaque assets sharing mask bits need candidate filtering.
-        if (rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) == meshId)
-            rayQueryConfirmIntersectionEXT(query);
+        // Candidates come from assets that share mask bits or have holes.
+        if (rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) != meshId) continue;
+#ifdef MESH_CUTOUTS
+        if (ownMaterials && cutAway(bounds.firstTriangle + rayQueryGetIntersectionPrimitiveIndexEXT(query, false),
+                                    rayQueryGetIntersectionBarycentricsEXT(query, false))) continue;
+#endif
+        rayQueryConfirmIntersectionEXT(query);
     }
     if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionTriangleEXT)
         return false;
@@ -80,6 +89,11 @@ bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
     vec3 nc = vec3(c.posNx.w, c.nyzUV.xy);
     hitN = normalize(na * (1. - uv.x - uv.y) + nb * uv.x + nc * uv.y);
     return true;
+}
+
+bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
+                  out float hitT, out vec3 hitN, out uint face) {
+    return hitLocalMesh(meshId,false,ro,rd,tMin,tMax,hitT,hitN,face);
 }
 
 bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
@@ -113,7 +127,7 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
         MeshBounds bounds = meshBounds[inst.meshId];
         if (!hitAABB(bounds.low, bounds.high, lo, ld, tMin, closestT)) continue;
         uint face;
-        if (hitLocalMesh(inst.meshId, lo, ld, tMin, closestT, t, n, face)) {
+        if (hitLocalMesh(inst.meshId, inst.materialId == 0xffffffffu, lo, ld, tMin, closestT, t, n, face)) {
             hitFace = face;
             hit = true;
             closestT = t;

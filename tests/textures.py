@@ -181,6 +181,15 @@ def patch(path, left, top, right, bottom):
         return ImageStat.Stat(image.convert("RGB").crop([round(v) for v in box])).mean
 
 
+def wait(ray, directory, pattern):
+    deadline = time.monotonic() + 60
+    while not (found := list(directory.glob(pattern))):
+        assert ray.poll() is None and time.monotonic() < deadline, "no screenshot"
+        time.sleep(.05)
+    time.sleep(.3)
+    return found[0]
+
+
 def test_moved(directory):
     # Move the lit panel away after its light has settled on the block.
     write_panel(directory, "", linear((230, 30, 30)))
@@ -191,23 +200,14 @@ def test_moved(directory):
 """)
     command = [str(Path("build/ray").resolve()), "--scene", str(source), "--no-exit", "--control-stdin",
                "--frames", "200", "--screenshot", str(first)]
-    deadline = time.monotonic() + 60
-
-    def wait(pattern):
-        while not (found := list(directory.glob(pattern))):
-            assert ray.poll() is None and time.monotonic() < deadline, "no screenshot"
-            time.sleep(.05)
-        time.sleep(.3)
-        return found[0]
-
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
                           env=gpu.environment(RAY_FIELD_BOUNCE="1")) as ray:
         try:
-            before = patch(wait(first.name), -.08, .52, .08, .58)
+            before = patch(wait(ray, directory, first.name), -.08, .52, .08, .58)
             print('["move",0,0,50,0]', file=ray.stdin, flush=True)
             time.sleep(2)
             print('["screenshot"]', file=ray.stdin, flush=True)
-            after = patch(wait("raytrace_*.png"), -.08, .52, .08, .58)
+            after = patch(wait(ray, directory, "raytrace_*.png"), -.08, .52, .08, .58)
         finally:
             ray.terminate()
     print("bounced light before and after the panel moves away", before, after)
@@ -228,9 +228,67 @@ def test_buried(directory):
     assert wall[1] > 20 and wall[0] - wall[1] < 3, "light came through the floor"
 
 
+def test_cutout(directory):
+    # The left half of the panel is cut away. The wall behind it must show
+    # there. The panel's shadow falls below it, and only the right half casts one.
+    write_panel(directory, "map_Kd images/red.png\n\tmap_d images/half.png", (1, 1, 1))
+    obj = (directory / "panel.obj").read_text()
+    for old, new in ((LEFT, 0), (RIGHT, 1)):
+        obj = obj.replace(f"vt {old} ", f"vt {new} ")
+    (directory / "panel.obj").write_text(obj)
+    half = Image.new("L", (64, 64), 0)
+    half.paste(255, (32, 0, 64, 64))
+    alpha = Image.new("RGBA", half.size, (255, 255, 255, 0))
+    alpha.putalpha(half)
+    scene = """(physics off)
+(background 0 0 0)
+(sun (intensity 0) (ambient 0))
+(render (focal-length 24))
+(light (at 0 30 30) (rgb 1 1 1) (intensity 1800))
+(material wall (rgb 0.2 0.8 0.2))
+(material plain (rgb 0.8 0.1 0.1))
+(obj-mesh panel "panel.obj")
+(shape (box (at 0 0 -1) (half 4 4 0.1)) wall)
+(camera (at 0 0 4) (target 0 0 0))
+(instance panel (at 0 0 0) (scale 0.5) file-materials)
+"""
+    small = Image.new("RGBA", (2, 2), (230, 30, 30, 0))  # its own alpha means nothing
+    large = Image.new("RGB", (3, 5), (230, 30, 30))
+    whole = scene.replace("(scale 0.5) file-materials", "(scale 0.5) plain") + \
+        "(instance panel (at 0 0 30) (scale 0.5) file-materials)\n"
+    # Brightness, alpha, brightness in an opaque RGBA file, a mask larger than
+    # its color image, and an instance whose own material has no mask.
+    for name, mask, color, text in (("gray", half, large, scene), ("alpha", alpha, large, scene),
+                                    ("opaque alpha", half.convert("RGBA"), large, scene),
+                                    ("small color", half, small, scene), ("own material", half, large, whole)):
+        mask.save(directory / "images" / "half.png")
+        color.save(directory / "images" / "red.png")
+        run(directory, text, directory / "cutout.png", 120)
+        with Image.open(directory / "cutout.png") as image:
+            frame = image.convert("RGB")
+        w, h = frame.size
+        pixel = lambda x, y: frame.getpixel((round(w/2 + x*h), round(h/2 + y*h)))
+        hole, solid, lit, shadow = pixel(-.12, 0), pixel(.12, 0), pixel(-.12, .3), pixel(.12, .3)
+        print(name, "mask: hole", hole, "panel", solid, "wall below the hole", lit, "and below the panel", shadow)
+        assert solid[0] > 1.5*solid[1], "the mask removed the solid half"
+        if text is whole:
+            assert hole[0] > 1.5*hole[1], "a mask cut a material that has none"
+            continue
+        assert hole[1] > 1.5*hole[0] and hole[1] > 60, "the hole does not show the wall"
+        assert lit[1] > 1.5*shadow[1], "light does not pass through the hole"
+
+
+def bright(path):
+    with Image.open(path) as image:
+        gray = list(image.convert("L").getdata())
+    return sum(v > 20 for v in gray) / len(gray)
+
+
 def test_settled_edges(directory):
     # No light enters this box, but a patch counts as ambient until it is
     # measured. Subpixel samples from that time must not stay on the pattern.
+    # A pending capture keeps Ray drawing, so also look at a view that was
+    # left alone until it went idle.
     write_panel(directory, "map_Kd images/fine.png", (1, 1, 1))
     fine = Image.new("RGB", (64, 64), (60, 60, 60))
     for y in range(64):
@@ -243,11 +301,20 @@ def test_settled_edges(directory):
     run(directory, EVEN + "(material white (rgb 0.9 0.9 0.9))\n" + walls +
         "(camera (at 0 0 2.5) (target 0 0 0))\n(instance panel (at 0 0 -1) (scale 0.5) file-materials)\n",
         directory / "dark.png", 600)
-    with Image.open(directory / "dark.png") as image:
-        gray = list(image.convert("L").getdata())
-    stale = sum(v > 20 for v in gray) / len(gray)
-    print("pixels that keep early light: %.2f%%" % (100 * stale))
-    assert stale < .01, "antialiasing kept light from before the field settled"
+    first = directory / "early.png"
+    command = [str(Path("build/ray").resolve()), "--scene", str(directory / "panel.scene"), "--no-exit",
+               "--control-stdin", "--frames", "2", "--screenshot", str(first)]
+    with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True, env=gpu.environment()) as ray:
+        try:
+            wait(ray, directory, first.name)
+            time.sleep(20)
+            print('["screenshot"]', file=ray.stdin, flush=True)
+            idle = bright(wait(ray, directory, "raytrace_*.png"))
+        finally:
+            ray.terminate()
+    captured = bright(directory / "dark.png")
+    print("pixels that keep early light: %.2f%% in a capture, %.2f%% when idle" % (100 * captured, 100 * idle))
+    assert max(captured, idle) < .01, "antialiasing kept light from before the field settled"
 
 
 def test_baked(directory):
@@ -270,7 +337,8 @@ def test_baked(directory):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp:
-        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
-                     test_settled_edges, test_baked):
+    # Each test waits for its own screenshots, so none may see another's.
+    for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
+                 test_settled_edges, test_cutout, test_baked):
+        with tempfile.TemporaryDirectory() as temp:
             test(Path(temp))

@@ -35,6 +35,7 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_TRI_BINDING 2
 #define MESH_BOUNDS_BINDING 3
 #define MESH_INSTANCE_BINDING 4
+#define MESH_CUTOUTS
 #include "includes/mesh.glsl"
 
 // Fixed at pipeline creation. Motion changes transforms and bounds but

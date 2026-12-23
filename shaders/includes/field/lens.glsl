@@ -193,8 +193,8 @@ void requestAA(ivec2 p) {
     if (owner == 0u) target = contrast > .35 ? 12u : contrast > .12 ? 4u : 0u;
     // Earlier samples hold light that has changed since. Let another round
     // outweigh them, without showing the bare center ray in between.
-    if (refresh && attempts > 0u) {
-        vec2 bw = unpackHalf2x16(history.blueRadius);
+    vec2 bw = unpackHalf2x16(history.blueRadius);
+    if (refresh && bw.y > 0.) {
         lens[historyAt(id)].blueRadius = packHalf2x16(vec2(bw.x,target == 0u ? 0. : .25*bw.y));
         lens[historyAt(id)].surface = history.surface & 65535u;
         attempts = 0u;

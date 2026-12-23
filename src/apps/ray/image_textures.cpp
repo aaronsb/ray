@@ -4,9 +4,28 @@
 #include <QVulkanFunctions>
 #include <cstring>
 
+// How solid a surface is at each texel. A mask counts by its alpha if any of
+// it is transparent, else by its brightness.
+static QImage coverage(const QString& path) {
+    const auto mask = QImage(path).convertToFormat(QImage::Format_RGBA8888);
+    if (mask.isNull()) return {};
+    QImage gray(mask.size(), QImage::Format_Grayscale8), alpha(mask.size(), QImage::Format_Grayscale8);
+    bool transparent = false;
+    for (int y = 0; y < mask.height(); ++y) {
+        const uchar* in = mask.constScanLine(y);
+        for (int x = 0; x < mask.width(); ++x, in += 4) {
+            gray.scanLine(y)[x] = uchar(qGray(in[0], in[1], in[2]));
+            alpha.scanLine(y)[x] = in[3];
+            transparent |= in[3] < 255;
+        }
+    }
+    return transparent ? alpha : gray;
+}
+
 void RayRenderer::createImageBuffer() {
     // A table of first texel, width and height, then the texels of every
-    // image. image_texture.glsl reads the same words.
+    // image. The top bit of the height marks a mask in the alpha channel.
+    // image_texture.glsl reads the same words.
     const auto& paths = m_materials.images();
     // Leave most of the device's memory to the renderer.
     VkPhysicalDeviceMemoryProperties device;
@@ -19,21 +38,40 @@ void RayRenderer::createImageBuffer() {
                                                 largest / 4) / sizeof(uint32_t);
     std::vector<uint32_t> words(std::max<size_t>(3*paths.size(), 1));
     for (size_t i = 0; i < paths.size(); ++i) {
-        const auto path = QString::fromStdString(paths[i]);
-        auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888);
-        // One white texel leaves the material's own color.
-        const bool missing = image.isNull();
-        const size_t reserve = paths.size() - i;
-        if (missing || words.size() + size_t(image.width())*image.height() + reserve > limit) {
-            qWarning(missing ? "Cannot read texture %s, using the material color"
-                             : "No room for texture %s, using the material color", qPrintable(path));
-            image = QImage(1, 1, QImage::Format_RGBA8888);
+        const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
+        // Drop the image's own alpha, or scaling would turn clear texels black.
+        auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
+        QImage mask = coverage(cut);
+        if (!path.isEmpty() && image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(path));
+        if (!cut.isEmpty() && mask.isNull()) qWarning("Cannot read mask %s, leaving the surface whole", qPrintable(cut));
+        if (image.isNull()) { // white leaves the material's own color
+            image = QImage(1, 1, QImage::Format_RGBX8888);
             image.fill(Qt::white);
+        }
+        // Color and mask share texels. Keep the detail of the larger one.
+        const QSize size = mask.isNull() ? image.size() : image.size().expandedTo(mask.size());
+        const size_t reserve = paths.size() - i;
+        if (words.size() + size_t(size.width())*size.height() + reserve > limit) {
+            qWarning("No room for texture %s, using the material color", qPrintable(path.isEmpty() ? cut : path));
+            image = QImage(1, 1, QImage::Format_RGBX8888);
+            image.fill(Qt::white);
+            mask = {};
+        }
+        if (!mask.isNull()) {
+            auto fit = [&](QImage& from) {
+                if (from.size() != size)
+                    from = from.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(from.format());
+            };
+            fit(image);
+            fit(mask);
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width(); ++x)
+                    image.scanLine(y)[4*x + 3] = mask.constScanLine(y)[x];
         }
         const size_t first = words.size(), row = image.width();
         words[3*i] = uint32_t(first);
         words[3*i+1] = uint32_t(image.width());
-        words[3*i+2] = uint32_t(image.height());
+        words[3*i+2] = uint32_t(image.height()) | (mask.isNull() ? 0u : 0x80000000u);
         words.resize(first + row*image.height());
         for (int y = 0; y < image.height(); ++y)
             memcpy(&words[first + y*row], image.constScanLine(y), row*sizeof(uint32_t));

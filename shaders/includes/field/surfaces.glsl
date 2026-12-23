@@ -203,23 +203,29 @@ vec3 incidentLight(vec3 origin, vec3 d) {
     float meshT;
     vec3 meshN;
     uint meshMat, instance, face;
+    // Find the surface first and light it in one place. The compiler copies
+    // directDiffuse into every call and runs out of IDs with several.
+    vec3 p, normal, albedo;
     if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
         if (m.type != MAT_DIFFUSE) return vec3(0.);
-        vec3 p = origin+meshT*d;
-        vec3 albedo = vec3(m.r,m.g,m.b);
+        p = origin+meshT*d;
+        normal = meshN;
+        albedo = vec3(m.r,m.g,m.b);
         if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
-        return directDiffuse(p,meshN,albedo);
+    } else if (onFloor) {
+        p = origin+floorT*d;
+        normal = floorN;
+        albedo = surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z));
+    } else {
+        if (!hit) return vec3(pc.skyAmbient);
+        Material m = materials[mat];
+        if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return vec3(0.);
+        p = origin+t*d;
+        normal = n;
+        albedo = surfaceColor(m,csgLocalPoint(root,p));
     }
-    if (onFloor) {
-        vec3 p = origin + floorT*d;
-        return directDiffuse(p,floorN,surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z)));
-    }
-    if (!hit) return vec3(pc.skyAmbient);
-    Material m = materials[mat];
-    if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return vec3(0.);
-    vec3 p = origin+t*d;
-    return directDiffuse(p,n,surfaceColor(m,csgLocalPoint(root,p)));
+    return directDiffuse(p,normal,albedo);
 }
 
 void updateSurface() {
