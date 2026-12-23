@@ -129,6 +129,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
+    src/apps/ray/live_land.cpp
     src/apps/ray/walk.cpp
 )
 
@@ -148,7 +149,7 @@ find_package(Bullet REQUIRED)
 add_library(ray_physics src/apps/ray/physics.cpp src/apps/ray/walker.cpp)
 target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
-target_link_libraries(ray PRIVATE ray_physics)
+target_link_libraries(ray PRIVATE ray_physics ray_land)
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
 include(CTest)

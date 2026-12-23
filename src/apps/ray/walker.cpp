@@ -81,6 +81,7 @@ struct Walker::Impl {
     ~Impl() {
         for (auto& object : objects) world.removeCollisionObject(object.get());
     }
+    btCollisionObject* floor = nullptr;
     btCollisionObject* add(btCollisionShape* shape, const btTransform& pose) {
         auto object = std::make_unique<btCollisionObject>();
         object->setCollisionShape(shape);
@@ -325,8 +326,11 @@ void Walker::setShapes(const CSGScene& scene, const std::function<bool(uint32_t)
 }
 
 void Walker::setFloor(float y) {
-    impl->shapes.push_back(std::make_unique<btStaticPlaneShape>(btVector3(0, 1, 0), impl->scale * y));
-    impl->add(impl->shapes.back().get(), btTransform::getIdentity());
+    if (!impl->floor) {
+        impl->shapes.push_back(std::make_unique<btStaticPlaneShape>(btVector3(0, 1, 0), btScalar(0)));
+        impl->floor = impl->add(impl->shapes.back().get(), btTransform::getIdentity());
+    }
+    impl->floor->setWorldTransform(btTransform(btQuaternion::getIdentity(), btVector3(0, impl->scale * y, 0)));
 }
 
 void Walker::start(const Vec3& eye) {

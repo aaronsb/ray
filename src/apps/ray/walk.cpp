@@ -1,4 +1,4 @@
-#include "ray_renderer.h"
+#include "live_land.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -72,7 +72,7 @@ void RayRenderer::buildWalker() {
         return found->second;
     };
     // Simulated bodies come and go. The walker passes through them.
-    if (!m_physics)
+    if (!m_physics && !m_land)
         for (const auto& instance : m_meshInstances) {
             m_walker->addInstance(collider(instance.meshId, instance.materialId == UINT32_MAX), instance.xform);
             ++m_walkerInstances;
@@ -80,6 +80,7 @@ void RayRenderer::buildWalker() {
     // The collision surface of a captured scene is already in world space.
     if (m_surfaceMesh != UINT32_MAX) m_walker->addInstance(collider(m_surfaceMesh, false), {});
     if (m_floor.enabled) m_walker->setFloor(m_floor.y);
+    if (m_land) m_walker->setFloor(m_land->height(eyeOf(m_camera).x, eyeOf(m_camera).z));
 }
 
 void RayRenderer::moveWalkerScenery() {
@@ -97,6 +98,9 @@ void RayRenderer::advanceWalk(double seconds) {
         now.distance != last.distance || now.azimuth != last.azimuth || now.elevation != last.elevation)
         m_walker->start(eyeOf(m_camera));
     moveWalkerScenery();
+    // Tiles have no colliders. The ground below the walker will do, and one
+    // can walk through trees.
+    if (m_land) m_walker->setFloor(m_land->height(m_walker->eye().x, m_walker->eye().z));
     m_walkBusy = m_walker->step(seconds, m_walkInput, m_camera.azimuth, m_camera.elevation);
     const auto eye = m_walker->eye(), shown = eyeOf(m_camera);
     const float moved = std::max({std::abs(eye.x - shown.x), std::abs(eye.y - shown.y), std::abs(eye.z - shown.z)});

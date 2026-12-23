@@ -45,13 +45,14 @@ vec3 landscapeLight(vec3 p, vec3 n) {
 // Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
 // place along the light and its spread, then how much leaf the light crosses.
 layout(std430, binding=32) readonly buffer Shade {
-    vec4 shadePlace; // corner, cell size, 0 for none
+    vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from the middle of the canopy it holds
     uvec2 shade[];
 };
 const int shadeSide = 4096;
 
 // Share of the sun between the plants, -1 outside the map.
 float treeShade(vec3 p, vec3 sun) {
+    if (shadePlace.w > 1. && distance(p.xz,canopyPlace.xy+.5*float(canopyCells)*canopyPlace.z) > shadePlace.w) return -1.;
     vec3 u = normalize(cross(vec3(0.,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
     ivec2 c = ivec2(floor(at));
@@ -104,14 +105,15 @@ void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
     sunSeen[slot] = tag << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
 }
 
-// The share of the sun for a splat: from its rays so far, or a guess.
-float askSun(uint splat, uint instance, vec3 p, vec3 sun) {
+// The share of the sun for a splat: from its rays so far, or a guess. It is
+// -1 for what is far away and outside the map.
+float askSun(uint splat, vec3 p, vec3 sun) {
     // From afar the map of shadows is as good, and it costs no ray.
     float mapped = treeShade(p,sun);
-    if (mapped >= 0. && length(p-pc.camPos) > 250.) return mapped;
+    if (length(p-pc.camPos) > 250.) return mapped;
     uint tag;
     uvec2 rays;
-    uint slot = sunSlot(splat ^ pcgHash(instance),sun,tag,rays);
+    uint slot = sunSlot(splat,sun,tag,rays);
     // One ray at once, more over the next frames, and then one now and again,
     // since the piece that is lit depends on the side in view.
     uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
@@ -137,6 +139,11 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // until there are enough of them.
     float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
     if (far == 1.) return mapped;
+    // Told apart by where the instance stands. Its number may go to another.
+    if ((surface & 0x80000000u) != 0u) {
+        MeshInstance inst = meshInstances[surface & 0x7fffffffu];
+        surface = pcgHash(floatBitsToUint(inst.l2w0.w) ^ pcgHash(floatBitsToUint(inst.l2w2.w)));
+    }
     float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
     int level = int(ceil(log2(wide)));
     uint tag, broadTag;

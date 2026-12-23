@@ -1687,13 +1687,17 @@ void sampleLight(uint i) {
     bool levels = pc.updateGI == 25u, living = pc.updateGI >= 17u && !levels, averaging = pc.updateGI == 18u;
     vec3 p, n;
     PlacedLevel placed;
+    bool beyondMaps = false; // too far for a map of shadows
     if (levels) {
         if (i/64u >= runCount) return;
         Run r = run[i/64u];
         if (i%64u >= r.count || !placeLevel(r.first+i%64u,r.instance,r.margin,placed)) return;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
-        i = pcgHash(r.first+i%64u) ^ r.instance; // the same light in every frame
+        // The same light in every frame, also when the tree or its tile comes
+        // back in another slot.
+        uvec3 place = floatBitsToUint(placed.p);
+        i = pcgHash(place.x ^ pcgHash(place.y ^ pcgHash(place.z)));
         p = placed.p;
         n = placed.n;
         surface = placed.surface;
@@ -1715,7 +1719,9 @@ void sampleLight(uint i) {
             any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
             reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
             vec3 piece = placed.p+placed.spread*(reach*rand()*1.5+facingViewer*toward);
-            if (getSunLight(sunward,sunColor)) sunKnown = askSun(i,surface,piece,sunward);
+            if (getSunLight(sunward,sunColor)) sunKnown = askSun(i,piece,sunward);
+            beyondMaps = sunKnown < 0.;
+            if (beyondMaps) sunKnown = 1.;
         }
     } else if (living) {
         surface = live[i].surface;
@@ -1768,7 +1774,7 @@ void sampleLight(uint i) {
         vec4 wp = vec4(p,1.);
         vec3 base = stand ? standColor[material-standMaterial].rgb : m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp))) : vec3(m.r,m.g,m.b);
         // Trees of a stand shade each other, which no ray here can see.
-        if (stand) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
+        if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         liveCenter[slot] = vec4(placed.p,placed.alpha);
         mat3 c = placed.cov;

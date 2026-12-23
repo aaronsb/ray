@@ -1,5 +1,6 @@
 #pragma once
 #include "ray_renderer.h"
+#include "splat_levels.h"
 #include <array>
 
 struct RayRenderer::WorldTree {
@@ -17,12 +18,27 @@ struct RayRenderer::WorldTree {
     std::vector<VkAccelerationStructureInstanceKHR> instances; // as last written
     std::vector<char> asSplats;          // instances that camera rays pass through
     std::vector<char> left;              // instances that no ray needs now, or empty
+    std::vector<uint32_t> near;          // in a land of tiles, the plants that rays need
     uint32_t count = 0, traced = 0;      // all, and those in the tree now
+    void write(uint32_t instance);       // where it stands, for the tree
 
     explicit WorldTree(RayRenderer& renderer) : r(renderer) {}
     ~WorldTree();
+    struct Placed { uint32_t mesh; parametric::Transform at; };
+    std::vector<Placed> standing() const;
+    struct Crown { double area = 0, x[3]{}, xx[3]{}; };
+    std::vector<Crown> crowns;                       // of each mesh
+    std::vector<std::vector<SplatLevels::Splat>> plants;
+    std::vector<std::array<std::vector<SplatLevels::Splat>, 2>> sketches; // about 10 Gaussians, and about 4
+    void learnPlants();
+    static constexpr int canopySide = 512, shadeSide = 4096; // as in field/landscape.glsl
+    static constexpr VkDeviceSize shadeBytes = 16 + shadeSide * shadeSide * 8ull;
+    // Besides the plants, Gaussians of trees that are already in their places.
+    // valid is how far from its middle the map knows all trees, 0 for all over.
+    using Sketched = std::vector<const SplatLevels*>;
+    std::array<float, 3> fillCanopy(const std::vector<Placed>& standing, const Sketched& sketched, std::vector<std::array<float, 4>>& cells) const;
+    void fillShade(const std::vector<Placed>& standing, const Sketched& sketched, float valid, void* to) const;
     void createCanopy();
-    static constexpr int shadeSide = 4096; // as in field/landscape.glsl
     void createShade();
     // Clouds and distant forest, already in place, in groups: place, six
     // numbers of the shape, the area it would hide, and 0 for cloud or 1 up

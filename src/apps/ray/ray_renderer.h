@@ -582,6 +582,10 @@ private:
     bool manyInstances() const { return !m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"; }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
+    struct LiveLand; // see live_land.h
+    std::shared_ptr<LiveLand> m_land;
+    bool m_landChanged = false, m_landStarted = false;
+    void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
     std::string m_gaussianFile;

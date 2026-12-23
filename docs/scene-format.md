@@ -293,15 +293,27 @@ above the floor, in scene units. The default is 1.6, which suits a scene in
 meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
 and body width grow with it.
 
+```lisp
+(land (seed 1))
+```
+
+`land` grows ground, plants and distant forest around the camera, wherever it
+goes. The scene has to bring the models: an `obj-mesh` for each plant and one
+named `covers`, with a triangle in the color of each kind of ground.
+`python3 tools/landscape/generate.py folder --live` writes such a scene as
+`folder/land.scene`. Read [ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md)
+for how it works.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
   sets directional light. Azimuth starts at +Z and increases toward +X.
   Angles and the apparent disk radius are in degrees. A direction vector
   can replace the angles.
-  `(haze 0.0004)` is the part of the view that the air hides per unit of
-  distance. It works in landscapes, which are scenes of 32 or more meshes
-  without physics or caustics.
+  `(haze 0.000025)` is the part of the light that haze takes away per meter
+  at the ground. It works in landscapes, which are scenes of 32 or more
+  meshes without physics or caustics. They have the air of the Earth, where
+  one unit is a meter and y is 0 at the sea.
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.

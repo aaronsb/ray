@@ -100,6 +100,8 @@ struct SceneData {
     PhysicsScene physics;
     std::optional<SplatSet> splats;
     std::string gaussians; // file with clouds and distant forest, for landscapes
+    std::optional<int64_t> land; // seed of a landscape that grows around the camera
+    static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
     BezierInstance toGPUInstance(const PatchInstance& inst) const {
@@ -316,6 +318,10 @@ public:
             if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
+            if (data.land) {
+                loader.useFileMaterials(SceneData::landCovers);
+                for (const auto& [name, mesh] : data.objMeshes) loader.useFileMaterials(name);
+            }
             for (const auto& instance : data.patchInstances)
                 if (instance.materialName != SceneData::fileMaterials) loader.requireMaterial(instance.materialName);
                 else loader.useFileMaterials(instance.patchGroupName);
@@ -675,6 +681,11 @@ public:
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
+        } else if (cmd == "land") {
+            PhysicsScene::arity(expr, 1);
+            PhysicsScene::arity(expr[1], 1);
+            if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n))");
+            data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
         } else if (cmd == "gaussians") {
             if (expr.size() != 2) throw std::runtime_error("gaussians requires a file path");
             data_.gaussians = basePath_ + expr[1].asSymbol();

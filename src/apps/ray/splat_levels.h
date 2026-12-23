@@ -11,6 +11,18 @@
 #include <utility>
 #include <vector>
 
+// Octahedral, as primaryNormal in primary.glsl reads it.
+inline uint32_t packNormal(QVector3D n) {
+    n /= std::max(1e-20f, std::abs(n.x()) + std::abs(n.y()) + std::abs(n.z()));
+    float x = n.x(), y = n.y();
+    if (n.z() < 0) {
+        x = (1 - std::abs(n.y())) * (n.x() >= 0 ? 1 : -1);
+        y = (1 - std::abs(n.x())) * (n.y() >= 0 ? 1 : -1);
+    }
+    auto pack = [](float v) { return uint32_t(uint16_t(int16_t(std::lround(std::clamp(v, -1.f, 1.f) * 32767)))); };
+    return pack(x) | pack(y) << 16;
+}
+
 struct SplatLevels {
     // As in field/levels.glsl
     struct Splat {
@@ -223,4 +235,12 @@ struct SplatLevels {
         s.normal = packNormal(n);
         return s;
     }
+};
+
+// The levels of a mesh, or of a group of Gaussians already in its place.
+struct LevelAsset {
+    std::vector<SplatLevels::Level> levels;
+    QVector3D center;
+    float radius = 0;
+    bool soft = false;
 };

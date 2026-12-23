@@ -1,0 +1,119 @@
+#pragma once
+#include "world_tree.h"
+#include "splat_levels.h"
+#include "../../parametric/land/land.h"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <future>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+// A landscape that grows around the camera. Tiles of ground, whole plants
+// close by and merged Gaussians further away come from a seed. Threads make
+// them, a few reach the GPU in each frame, and a tile stays in place until all
+// four that replace it are there.
+struct RayRenderer::LiveLand {
+    using Land = parametric::Land;
+    using Tile = Land::Tile;
+    enum Kind { Ground, Forest };
+    struct Node {
+        Kind kind;
+        Tile tile;
+        std::atomic<bool> made{false};
+        bool ready = false;               // on the GPU
+        float low = 0, high = 0;          // of the ground, bent
+        std::vector<parametric::GPUVertex> vertices;
+        std::vector<uint32_t> materials;  // of each cell
+        std::vector<Land::Plant> plants;  // trees first, on a tile of level 0
+        uint32_t trees = 0;
+        int slot = -1, small = -1;        // of ground or trees, and of small plants
+        SplatLevels splats;
+        LevelAsset asset;
+        uint32_t first = UINT32_MAX;      // of its Gaussians in the buffer
+        uint64_t used = 0, stamp = 0;
+        float away = 0;                   // from the camera
+        QVector3D middle() const { return {float(tile.west() + tile.size() / 2), (low + high) / 2, float(tile.north() + tile.size() / 2)}; }
+        float radius() const { return QVector3D(float(tile.size()), high - low, float(tile.size())).length() / 2; }
+    };
+
+    static constexpr uint32_t groundSlots = 768, treeSlots = 512, smallSlots = 64, treesEach = 640, smallEach = 1280;
+    static constexpr int side = Land::cells + 1;
+    static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
+    static constexpr float treeReach = 1000, smallReach = 230;
+
+    // Lays out the slots as meshes and instances. Before the buffers are made.
+    LiveLand(RayRenderer& renderer, int64_t seed, const std::vector<uint32_t>& models, uint32_t covers);
+    ~LiveLand();
+    void createBuffers();
+    void releaseBuffers(); // tiles go too, and come back with the next frame
+    // Choose tiles for this view, and bring new ones to the GPU.
+    void update(VkCommandBuffer cmd, QVector3D eye);
+    float height(float x, float z) const;
+    bool busy() const { return pending || !maps.empty(); }
+    uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
+    uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
+    uint32_t groundBase(const Node& n) const { return firstGround + uint32_t(n.slot); }
+    // The part of a buffer that holds the Gaussians of tiles.
+    void lend(SplatLevels::Splat* to, uint32_t first, uint32_t count);
+
+    RayRenderer& r;
+    Land land;
+    std::vector<Node*> shown[2];
+    bool changed = false; // other tiles than in the last frame
+
+  private:
+    std::vector<uint32_t> models, coverMaterial;
+    std::vector<bool> isSmall;
+    uint32_t firstMesh = 0, firstGround = 0, firstTree = 0, firstSmall = 0;
+    std::unordered_map<uint64_t, std::unique_ptr<Node>> nodes[2];
+    std::vector<Node*> groundOwner, treeOwner, smallOwner;
+    uint64_t frame = 0, stamps = 0;
+    int pending = 0;
+    float reach = treeReach; // of whole trees, less when there are too many
+
+    std::vector<std::thread> threads;
+    std::mutex lock;
+    std::condition_variable wake, done;
+    std::deque<Node*> jobs;
+    bool stop = false;
+    void work();
+    void make(Node& n) const;
+
+    Node& want(Kind kind, const Tile& tile);
+    bool splits(Node& n) const;
+    void visit(Node& n);
+    bool place(VkCommandBuffer cmd, Node& n);
+    void plant(VkCommandBuffer cmd, uint32_t base, const Land::Plant* from, uint32_t count);
+    int take(std::vector<Node*>& owners, int Node::* slot, Node& n);
+    void drop(Node& n);
+
+    // Ground is built into the hierarchies that the slots had from the start.
+    parametric::GPUVertex* vertexMap = nullptr;
+    parametric::GPUTriangle* triangleMap = nullptr;
+    VkBuffer index{}, scratch{};
+    VkDeviceMemory indexMemory{}, scratchMemory{};
+    VkDeviceAddress vertexAddress = 0, indexAddress = 0, scratchAddress = 0;
+    VkDeviceSize scratchEach = 0;
+    std::vector<Node*> rebuilt;
+    void rebuild(VkCommandBuffer cmd);
+
+    SplatLevels::Splat* splatMap = nullptr;
+    std::map<uint32_t, uint32_t> gaps; // free parts of the buffer: first and count
+    struct Freed { uint64_t frame; uint32_t first, count; };
+    std::deque<Freed> freed;
+    bool store(Node& n);
+    bool makeRoom();
+
+    // The maps of canopy and shadow follow the camera.
+    std::vector<std::future<void>> maps;
+    QVector3D mapped, eye;
+    uint64_t mappedAt = 0;
+    VkBuffer spare{};
+    VkDeviceMemory spareMemory{};
+    char* spareMap = nullptr;
+    void refreshMaps(VkCommandBuffer cmd, bool first);
+    std::vector<WorldTree::Placed> standing() const;
+};

@@ -143,6 +143,56 @@ def write_plant(job):
     return f"{name}{variant}", 2 * (len(bark) + len(leaves))
 
 
+def write_models(folder, seed):
+    """The material library and a mesh for each model. Returns their triangles."""
+    colors = dict(COVERS)
+    for name, variant in plants.models():
+        bark, green = plants.colors(name, variant)
+        colors |= {f"bark-{name}": bark, f"leaf-{name}{variant}": green}
+    (folder / "land.mtl").write_text("".join(
+        f"newmtl {m}\nKd {r} {g} {b}\n" + "translucent .6\n" * m.startswith("leaf") for m, (r, g, b) in colors.items()))
+    with ProcessPoolExecutor() as pool:
+        return dict(pool.map(write_plant, [(folder, *m, seed) for m in plants.models()]))
+
+
+def tour(land):
+    """Keys of a camera path: high above one end with the horizon in view, down
+    into the valley, and back up. Heights are above the ground."""
+    stops = []
+    for px, pz, up, tx, tz, down in ((-60, 760, 330, 0, -400, 130), (50, 340, 75, 0, -100, 40), (75, 200, 62, -20, -300, 32),
+                                     (160, 100, 80, -60, -300, 60), (-60, 760, 330, 0, -400, 130)):
+        y = float(land.height(px, pz)[0]) + up
+        stops.append((px, y, pz, tx, y - down, tz))
+    return [" ".join(f"(key {8 * k} {s[i]:.2f} {s[i + 1]:.2f} {s[i + 2]:.2f})" for k, s in enumerate(stops)) for i in (0, 3)]
+
+
+HEAD = """(physics off)
+(background 0.45 0.62 0.85)
+(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+"""
+TAIL = """(gaussians "far.bin")
+(render (caustics off) (focal-length 30))
+(track eye (loop on) (ease spline) {})
+(track look (loop on) (ease spline) {})
+(camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
+(walk (height 1.8))
+"""
+
+
+def live(args, land):
+    """A scene whose ground and plants Ray makes around the camera."""
+    models = write_models(args.folder, args.seed)
+    # A small triangle for each kind of ground, out of sight, brings its color.
+    corners = [(k + dx, -5000, dz) for k in range(len(COVERS)) for dx, dz in ((0, 0), (.5, 0), (0, .5))]
+    write_obj(args.folder / "covers.obj", "land.mtl", corners, [(name, [(3 * k, 3 * k + 1, 3 * k + 2)]) for k, name in enumerate(COVERS)])
+    puffs = clouds.make(land, args.seed, args.clouds)
+    write_gaussians(args.folder / "far.bin", stands.COLORS, puffs)
+    (args.folder / "land.scene").write_text(f"""; A landscape that grows around the camera, from seed {args.seed}.
+; Written by tools/landscape/generate.py.
+""" + HEAD + '(obj-mesh covers "covers.obj")\n' + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in models) +
+        f"(land (seed {args.seed}))\n" + TAIL.format(*tour(land)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
@@ -150,9 +200,13 @@ def main():
     parser.add_argument("--under", type=int, default=1000, help="bushes, ferns and grass")
     parser.add_argument("--clouds", type=int, default=170)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--live", action="store_true", help="only models and clouds, and let Ray grow the land around the camera")
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
     land = terrain.Terrain(args.seed)
+    if args.live:
+        live(args, land)
+        return
     vertices, normals, faces = terrain.rings(land)
     middle = vertices[faces].mean(1)
     x, z = middle[:, 0], middle[:, 2]
@@ -162,14 +216,7 @@ def main():
     bare = np.random.default_rng(args.seed).uniform(0, 1, len(x)) > terrain.step(700, 1450, np.hypot(x, z))
     kinds = cover(land, x, middle[:, 1] + land.drop(x, z), z, slope, bare)
     write_ground(args.folder / "ground.obj", vertices, normals, [(name, faces[kinds == k]) for k, name in enumerate(COVERS)])
-    colors = dict(COVERS)
-    for name, variant in plants.models():
-        bark, green = plants.colors(name, variant)
-        colors |= {f"bark-{name}": bark, f"leaf-{name}{variant}": green}
-    (args.folder / "land.mtl").write_text("".join(
-        f"newmtl {m}\nKd {r} {g} {b}\n" + "translucent .6\n" * m.startswith("leaf") for m, (r, g, b) in colors.items()))
-    with ProcessPoolExecutor() as pool:
-        triangles = dict(pool.map(write_plant, [(args.folder, *m, args.seed) for m in plants.models()]))
+    triangles = write_models(args.folder, args.seed)
     forest = [k for k, name in enumerate(COVERS) if name.startswith("forest")]
 
     def forested(x, z):
@@ -185,28 +232,11 @@ def main():
     lines = [f"(instance {name} (at {px:.2f} {h:.2f} {pz:.2f}) (scale {scale:.2f}) (rotate 0 {turn:.0f} 0) file-materials)\n"
              for name, px, h, pz, scale, turn in things]
 
-    # Sweep: high above one end with the horizon in view, down into the
-    # valley, and back up. Heights are above the ground.
-    stops = []
-    for px, pz, up, tx, tz, down in ((-60, 760, 330, 0, -400, 130), (50, 340, 75, 0, -100, 40), (75, 200, 62, -20, -300, 32),
-                                     (160, 100, 80, -60, -300, 60), (-60, 760, 330, 0, -400, 130)):
-        y = float(land.height(px, pz)[0]) + up
-        stops.append((px, y, pz, tx, y - down, tz))
-    keys = [" ".join(f"(key {8 * k} {s[i]:.2f} {s[i + 1]:.2f} {s[i + 2]:.2f})" for k, s in enumerate(stops)) for i in (0, 3)]
     scene = args.folder / f"forest-{args.trees}.scene"
     scene.write_text(f"""; A valley and the land to its horizon, with {args.trees} trees and {args.under} smaller plants of {len(triangles)} models.
 ; Written by tools/landscape/generate.py with seed {args.seed}.
-(physics off)
-(background 0.45 0.62 0.85)
-(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(obj-mesh ground "ground.obj") (instance ground (at 0 0 0) file-materials)
-""" + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in triangles) + "".join(lines) + f"""(gaussians "far.bin")
-(render (caustics off) (focal-length 30))
-(track eye (loop on) (ease spline) {keys[0]})
-(track look (loop on) (ease spline) {keys[1]})
-(camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
-(walk (height 1.8))
-""")
+""" + HEAD + """(obj-mesh ground "ground.obj") (instance ground (at 0 0 0) file-materials)
+""" + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in triangles) + "".join(lines) + TAIL.format(*tour(land)))
     total = sum(triangles[t[0]] for t in things)
     print(f"{scene}: {len(things)} plants of {len(triangles)} models. The models have {sum(triangles.values()) / 1e6:.1f} million "
           f"triangles, the scene {total / 1e9:.1f} billion. {len(puffs)} clouds and the far forest are {sum(map(len, puffs + trees)) / 1e6:.2f} million Gaussians.")

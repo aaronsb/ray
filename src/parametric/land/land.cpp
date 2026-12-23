@@ -381,9 +381,12 @@ Land::Ground Land::ground(const Tile& tile, bool trees) const {
             out.height.push_back(float(a[0]));
             out.normal.push_back({float(-dx / size), float(1 / size), float(-dz / size)});
         }
-    if (trees)
-        for (auto& kind : out.cover)
-            if (forested(kind)) kind = Soil;
+    // The river bed looks alike from near and far.
+    for (int j = 0; j < cells; ++j)
+        for (int i = 0; i < cells; ++i) {
+            auto& kind = out.cover[size_t(j) * cells + i];
+            if (forested(kind) && (trees || Valley(x + (i + .5) * c, z + (j + .5) * c).river())) kind = Soil;
+        }
     return out;
 }
 

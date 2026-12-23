@@ -4,6 +4,7 @@
 #include "splat_place.h"
 #include "splat_levels.h"
 #include "world_tree.h"
+#include "live_land.h"
 #include <future>
 #include <set>
 #include <map>
@@ -44,17 +45,6 @@ constexpr uint32_t histogramBytes = (4 + 65536) * 4;
 constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 // packPrimaryNormal in primary.glsl
-uint32_t packNormal(QVector3D n) {
-    n /= std::max(1e-20f, std::abs(n.x()) + std::abs(n.y()) + std::abs(n.z()));
-    float x = n.x(), y = n.y();
-    if (n.z() < 0) {
-        x = (1 - std::abs(n.y())) * (n.x() >= 0 ? 1 : -1);
-        y = (1 - std::abs(n.x())) * (n.y() >= 0 ? 1 : -1);
-    }
-    auto pack = [](float v) { return uint32_t(uint16_t(int16_t(std::lround(std::clamp(v, -1.f, 1.f) * 32767)))); };
-    return pack(x) | pack(y) << 16;
-}
-
 void check(VkResult result) {
     if (result != VK_SUCCESS)
         qFatal("SplatPass Vulkan resource error %d", result);
@@ -489,17 +479,12 @@ struct RayRenderer::SplatPass {
 // As in field/clouds.glsl
 static constexpr uint32_t cloudMaterial = 0xfffffff0u, standMaterial = 0xffffff00u;
 struct RayRenderer::LevelPass {
-    struct Asset {
-        std::vector<SplatLevels::Level> levels;
-        QVector3D center;
-        float radius = 0;
-        bool soft = false;
-    };
+    using Asset = LevelAsset;
     struct Picked {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000;
+    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000, tileSplats = 17000000;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
@@ -522,8 +507,18 @@ struct RayRenderer::LevelPass {
     LevelPass(RayRenderer &renderer, std::map<uint32_t, Asset> found, const std::vector<SplatLevels::Splat> &all)
         : r(renderer), view(renderer, capacity), assets(std::move(found)) {
         const VkDeviceSize bytes = all.size() * sizeof(all[0]);
-        view.upload(splats, bytes, [&](char *p) { memcpy(p, all.data(), bytes); });
-        pickBytes = 16 + (r.m_meshInstances.size() + r.m_worldTree->far.size()) * sizeof(Picked);
+        if (r.m_land) {
+            // The rest of the buffer is for tiles, which come and go.
+            r.createBuffer(bytes + VkDeviceSize(tileSplats) * sizeof(all[0]), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, splats.handle, splats.memory);
+            void *p = nullptr;
+            check(view.vk->vkMapMemory(view.device, splats.memory, 0, VK_WHOLE_SIZE, 0, &p));
+            memcpy(p, all.data(), bytes);
+            r.m_land->lend(static_cast<SplatLevels::Splat *>(p), uint32_t(all.size()), tileSplats);
+            blocks.resize(LiveLand::treeSlots);
+        } else
+            view.upload(splats, bytes, [&](char *p) { memcpy(p, all.data(), bytes); });
+        pickBytes = 16 + (r.m_meshInstances.size() + r.m_worldTree->far.size() + 4096) * sizeof(Picked);
         const int frames = r.m_window->concurrentFrameCount();
         r.createBuffer(pickBytes * frames, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging.handle, staging.memory);
@@ -535,7 +530,7 @@ struct RayRenderer::LevelPass {
         r.createBuffer(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
         check(view.vk->vkMapMemory(view.device, seen.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&lastSeen)));
         lastSeen[0] = lastSeen[1] = 0;
-        for (uint32_t i = 0; i < r.m_meshInstances.size(); ++i)
+        for (uint32_t i = 0; !r.m_land && i < r.m_meshInstances.size(); ++i)
             if (const auto found = assets.find(r.m_meshInstances[i].meshId); found != assets.end()) spots.push_back(place(i, found->second));
         view.sizes = groups.handle;
         // The resolve pass leaves the depth of the splats in this buffer.
@@ -546,6 +541,7 @@ struct RayRenderer::LevelPass {
     }
     SplatPass::Buffer staging;
     ~LevelPass() {
+        if (r.m_land) r.m_land->lend(nullptr, 0, 0);
         for (auto &b : {splats, picks, staging, seen, groups}) {
             view.vk->vkDestroyBuffer(view.device, b.handle, nullptr);
             view.vk->vkFreeMemory(view.device, b.memory, nullptr);
@@ -561,6 +557,12 @@ struct RayRenderer::LevelPass {
         const Asset *asset;
     };
     std::vector<Spot> spots;
+    // In a land of tiles, those of each slot of trees.
+    struct Block {
+        uint64_t stamp = 0;
+        std::vector<Spot> spots;
+    };
+    std::vector<Block> blocks;
     Spot place(uint32_t i, const Asset &a) const {
         float m[12];
         r.m_meshInstances[i].xform.worldFromLocal(m);
@@ -568,7 +570,7 @@ struct RayRenderer::LevelPass {
         const QVector3D at(m[0] * c.x() + m[1] * c.y() + m[2] * c.z() + m[3], m[4] * c.x() + m[5] * c.y() + m[6] * c.z() + m[7],
                            m[8] * c.x() + m[9] * c.y() + m[10] * c.z() + m[11]);
         // Trees change at slightly different distances, so no line shows.
-        const float vary = 1 + .5f * (float((i * 2654435761u) >> 16 & 1023) / 1023 - .5f);
+        const float vary = 1 + .5f * (float(((uint32_t(int(m[3] * 16)) * 73856093u ^ uint32_t(int(m[11] * 16)) * 19349663u) * 2654435761u) >> 16 & 1023) / 1023 - .5f);
         return {at, r.m_meshInstances[i].xform.scale, vary, i, &a};
     }
 
@@ -578,7 +580,9 @@ struct RayRenderer::LevelPass {
         bool changed = false;
         // Rays need the trees drawn as triangles and those near enough to cast
         // a shadow by rays into the view. Maps hold the shadows of the rest.
-        static const bool trim = qEnvironmentVariableIntValue("RAY_TRIM") != 0;
+        // Mirrors may look anywhere, so they keep all of them.
+        static const bool forced = qEnvironmentVariableIntValue("RAY_TRIM") != 0;
+        const bool trim = forced || (r.m_land && !r.m_csgScene.rootCount());
         if (trim) left.resize(r.m_meshInstances.size(), 0);
         QVector3D sun;
         r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
@@ -589,7 +593,13 @@ struct RayRenderer::LevelPass {
         visible.clear();
         ++frame;
         const float sx = std::hypot(1.f, .5f * width / focal), sy = std::hypot(1.f, .5f * height / focal);
-        for (auto &spot : spots) {
+        const float wide = .5f * width / focal, high = .5f * height / focal;
+        const auto inView = [&](const QVector3D &d, float radius) {
+            const float z = QVector3D::dotProduct(d, forward);
+            return z >= -radius && std::abs(QVector3D::dotProduct(d, right)) <= wide * z + radius * sx &&
+                   std::abs(QVector3D::dotProduct(d, down)) <= high * z + radius * sy;
+        };
+        const auto consider = [&](Spot &spot) {
             const uint32_t i = spot.instance;
             if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
             const auto &a = *spot.asset;
@@ -599,8 +609,8 @@ struct RayRenderer::LevelPass {
             const bool far = a.levels[0].sigma * pixels * vary < r.m_levelNear;
             changed |= bool(asSplats[i]) != far;
             asSplats[i] = far;
-            const float z = QVector3D::dotProduct(d, forward);
             if (trim) {
+                const float z = QVector3D::dotProduct(d, forward);
                 const auto end = d - shadow * radius * sun;
                 // Out of reach when the tree and the end of its shadow both
                 // lie beyond one side of the view.
@@ -609,24 +619,51 @@ struct RayRenderer::LevelPass {
                     return QVector3D::dotProduct(d, side) - slope * z > past &&
                            QVector3D::dotProduct(end, side) - slope * QVector3D::dotProduct(end, forward) > past;
                 };
-                const float wide = .5f * width / focal, high = .5f * height / focal;
-                const bool out = (far && d.length() > 280 + (1 + shadow) * radius) || beyond(-forward, 0, 1) || beyond(right, wide, sx) ||
-                                 beyond(-right, wide, sx) || beyond(down, high, sy) || beyond(-down, high, sy);
-                changed |= bool(left[i]) != out;
-                left[i] = out;
+                const bool gone = (far && d.length() > 280 + (1 + shadow) * radius) || beyond(-forward, 0, 1) || beyond(right, wide, sx) ||
+                                  beyond(-right, wide, sx) || beyond(down, high, sy) || beyond(-down, high, sy);
+                changed |= bool(left[i]) != gone;
+                left[i] = gone;
             }
-            if (!far || z < -radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + radius * sx ||
-                std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + radius * sy) continue;
-            visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
-        }
-        for (const auto &a : far) {
+            if (far && inView(d, radius)) visible.push_back({i, &a, pixels * vary, r.m_levelMargin * radius});
+        };
+        for (auto &spot : spots) consider(spot);
+        const auto farGroup = [&](const Asset &a) {
             const auto d = a.center - eye;
-            const float z = QVector3D::dotProduct(d, forward);
-            if (z < -a.radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + a.radius * sx ||
-                std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + a.radius * sy) continue;
             // Clouds are soft, so wider splats will do.
-            visible.push_back({still, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f});
+            if (inView(d, a.radius))
+                visible.push_back({still, &a, (a.soft ? .4f : 1.f) * focal / std::max(1.f, d.length() - a.radius), a.soft ? a.radius : 40.f});
+        };
+        if (r.m_land) {
+            auto &near = r.m_worldTree->near;
+            std::vector<uint32_t> needed;
+            for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
+                if (n->tile.level) {
+                    if (n->first != UINT32_MAX) farGroup(n->asset);
+                    continue;
+                }
+                // Whole tiles behind the camera cost nothing.
+                const bool close = n->away < 400;
+                if (trim && !close && !inView(n->middle() - eye, n->radius())) continue;
+                auto &block = blocks[n->slot];
+                if (block.stamp != n->stamp) {
+                    block.stamp = n->stamp;
+                    block.spots.clear();
+                    const auto add = [&](uint32_t base, uint32_t count) {
+                        for (uint32_t i = base; i < base + count; ++i)
+                            if (const auto found = assets.find(r.m_meshInstances[i].meshId); found != assets.end()) block.spots.push_back(place(i, found->second));
+                    };
+                    add(r.m_land->treeBase(*n), n->trees);
+                    if (n->small >= 0) add(r.m_land->smallBase(*n), std::min(uint32_t(n->plants.size()) - n->trees, LiveLand::smallEach));
+                }
+                for (auto &spot : block.spots) {
+                    consider(spot);
+                    if (!trim || !left[spot.instance]) needed.push_back(spot.instance);
+                }
+            }
+            changed |= needed != near;
+            near = std::move(needed);
         }
+        for (const auto &a : far) farGroup(a);
         // Coarsen every tree alike when the splats do not fit.
         const auto pickFor = [](const Visible &v, float width) {
             size_t level = 0;

@@ -1,5 +1,6 @@
 #include "ray_renderer.h"
 #include "world_tree.h"
+#include "live_land.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
 #include <QFile>
@@ -114,6 +115,15 @@ void RayRenderer::initResources() {
                 bool c = i < casts.size() ? casts[i] : true;
                 m_meshInstances.push_back({name, toTransform(inst), inst.materialId, meshId, c});
             }
+        }
+
+        if (sceneData.land) {
+            // An instance that stays at the origin carries all distant forest.
+            const uint32_t covers = appendLocalMesh(sceneData.objMeshes.at(parametric::SceneData::landCovers));
+            m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
+            std::vector<uint32_t> models;
+            for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(sceneData.objMeshes.at(m.name + std::to_string(m.variant))));
+            m_land = std::make_shared<LiveLand>(*this, *sceneData.land, models, covers);
         }
 
         m_probeRoots = sceneData.probeRoots;
@@ -236,6 +246,8 @@ void RayRenderer::releaseResources() {
     m_splatPass.reset();
     m_livePass.reset();
     m_levelPass.reset();
+    if (m_land) m_land->releaseBuffers();
+    m_landStarted = false;
     m_memoryPass.reset();
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
@@ -533,6 +545,11 @@ void RayRenderer::startNextFrame() {
     }
 
     adoptSplats();
+    if (m_land) {
+        if (!m_landStarted) m_landStarted = showLevels(true);
+        if (m_landChanged) markCameraMotion();
+        m_landChanged = false;
+    }
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
     static const bool logFrames = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
@@ -672,7 +689,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || (m_land && (m_landChanged || m_land->busy())) || refine) {
         m_window->requestUpdate();
     } else {
         m_lastFrameTime = 0;
@@ -776,6 +793,7 @@ void RayRenderer::createSceneBuffers() {
         loadRayTracingFunctions();
         buildAccelerationStructures();
         createWorldTree();
+        if (m_land) m_land->createBuffers();
     }
 }
 
@@ -997,6 +1015,22 @@ void RayRenderer::markReflectionChange(const parametric::GPUMeshInstance& instan
     for (int z = lo[2]; z <= hi[2]; ++z)
         for (int y = lo[1]; y <= hi[1]; ++y)
             grid.words[2 * z + y / 4] |= row << (8 * (y % 4));
+}
+
+// Put instances that no frame in flight shows at another place.
+void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count) {
+    std::vector<parametric::GPUMeshInstance> gpu(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& rec = m_meshInstances[first + i];
+        rec.xform.localFromWorld(gpu[i].localFromWorld);
+        rec.xform.worldFromLocal(gpu[i].worldFromLocal);
+        gpu[i].meshId = rec.meshId;
+        gpu[i].materialId = rec.materialId;
+        gpu[i].flags = gpu[i].changedPose = 0;
+        if (m_worldTree) m_worldTree->write(first + i);
+    }
+    if (m_uploadedInstances.size() >= first + count) std::copy(gpu.begin(), gpu.end(), m_uploadedInstances.begin() + first);
+    updateStorage(m_devFuncs, cmd, m_meshInstanceBuffer, count * sizeof(gpu[0]), gpu.data(), first * sizeof(gpu[0]));
 }
 
 void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
@@ -2317,6 +2351,16 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     const auto previousPose = m_field.pose;
     QElapsedTimer part;
     part.start();
+    if (m_land) {
+        uploadMeshInstances(cmdBuf);
+        parametric::Vec3 eye;
+        m_camera.getPosition(eye.x, eye.y, eye.z);
+        m_land->update(cmdBuf, {eye.x, eye.y, eye.z});
+        m_landChanged = m_land->changed;
+        m_treeDirty |= m_land->changed;
+        m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
+        part.restart();
+    }
     if (m_levelPass) pickLevels();
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
