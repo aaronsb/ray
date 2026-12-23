@@ -130,7 +130,7 @@ void RayRenderer::smoothEdges(VkCommandBuffer cmd) {
 RayCamera RayRenderer::shiftView() {
     const RayCamera view = m_camera;
     static const bool off = qEnvironmentVariable("RAY_SMOOTH") == "0";
-    const bool rests = view == m_restView && !m_landMoved;
+    const bool rests = view == m_restView && !m_landMoved && m_frameIndex; // which starts anew with every change
     m_restView = view;
     m_restFrames = rests ? std::min(m_restFrames + 1, 16) : 1;
     if (off || !m_levelPass) m_restFrames = 1;

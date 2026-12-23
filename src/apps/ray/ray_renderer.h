@@ -485,6 +485,7 @@ private:
         bool updateProbe = false;
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
+        bool plant = false; // one of many copies, with bark and leaves up close
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -603,7 +604,6 @@ private:
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
-    bool m_landHome = false; // the camera was set in the coordinates of the scene file
     void uploadLights(VkCommandBuffer cmd);
     std::array<float, 2> m_wind{};
     double m_windTime = 0, m_windFrom = 0; // clouds stand where they were at m_windFrom

@@ -171,6 +171,7 @@ void RayRenderer::WorldTree::createCanopy() {
     if (r.m_land && r.m_land->planet) {
         float x, z;
         r.m_lights.sun.getDirection(x, head.color[4][3], z);
+        head.color[4][3] = std::max(head.color[4][3], .02f); // above 0 means a planet, also one that starts at night
     }
     std::vector<std::array<float, 4>> cells;
     const auto place = fillCanopy(standing(), {}, cells);
@@ -184,7 +185,7 @@ void RayRenderer::WorldTree::createCanopy() {
     if (!clouds.empty()) {
         float x, y, z;
         r.m_lights.sun.getDirection(x, y, z);
-        const QVector3D sun(x, y, z), u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+        const QVector3D sun(x, y, z), u = QVector3D::crossProduct(above, sun).normalized(), v = QVector3D::crossProduct(sun, u);
         constexpr int side = 2048;
         float low[2] = {1e30f, 1e30f}, high[2] = {-1e30f, -1e30f};
         head.base = 1e30f;
@@ -248,7 +249,7 @@ void RayRenderer::WorldTree::createCanopy() {
 // spread of the place along the ray. treeShade in field/landscape.glsl reads
 // it, softly and without a ray.
 void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, void* to) const {
-    const QVector3D u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+    const QVector3D u = QVector3D::crossProduct(above, sun).normalized(), v = QVector3D::crossProduct(sun, u);
     std::vector<std::future<void>> work;
     constexpr int side = shadeSide;
     struct { float u, v, cell, on, sun[3], from; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0};

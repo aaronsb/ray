@@ -15,14 +15,9 @@ constexpr int topStand = 9; // from here on up, the color of the ground stands f
 using Land = parametric::Land;
 using Planet = parametric::Planet;
 using Vec = Planet::Vec;
+using namespace land_math;
 uint64_t keyOf(const Planet::Tile& t) { return uint64_t(t.face) << 60 | uint64_t(t.level) << 54 | uint64_t(t.x) << 27 | uint64_t(t.z); }
 Land::Tile flat(const Planet::Tile& t) { return {0, t.level, t.x, t.z}; }
-double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
-Vec unit(const Vec& a) {
-    const double n = std::sqrt(dot(a, a));
-    return {a[0] / n, a[1] / n, a[2] / n};
-}
 // Droplets hide the same from all sides, where half of a leaf's area shows.
 SplatLevels::Piece pieceOf(const parametric::Weather::Puff& p) {
     SplatLevels::Piece out;
@@ -32,72 +27,7 @@ SplatLevels::Piece pieceOf(const parametric::Weather::Puff& p) {
     for (int k : {0, 3, 5}) out.facing[k] = out.area / 3;
     return out;
 }
-template <class V> QVector3D narrow(const V& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
-// The turn that takes x, y and z to three directions.
-parametric::Quat turnTo(const Vec& x, const Vec& y, const Vec& z) {
-    const double trace = x[0] + y[1] + z[2];
-    double q[4]; // x, y, z, w
-    if (trace > 0) {
-        const double s = 2 * std::sqrt(1 + trace);
-        q[0] = (y[2] - z[1]) / s, q[1] = (z[0] - x[2]) / s, q[2] = (x[1] - y[0]) / s, q[3] = s / 4;
-    } else if (x[0] > y[1] && x[0] > z[2]) {
-        const double s = 2 * std::sqrt(1 + x[0] - y[1] - z[2]);
-        q[0] = s / 4, q[1] = (y[0] + x[1]) / s, q[2] = (z[0] + x[2]) / s, q[3] = (y[2] - z[1]) / s;
-    } else if (y[1] > z[2]) {
-        const double s = 2 * std::sqrt(1 + y[1] - x[0] - z[2]);
-        q[0] = (y[0] + x[1]) / s, q[1] = s / 4, q[2] = (z[1] + y[2]) / s, q[3] = (z[0] - x[2]) / s;
-    } else {
-        const double s = 2 * std::sqrt(1 + z[2] - x[0] - y[1]);
-        q[0] = (z[0] + x[2]) / s, q[1] = (z[1] + y[2]) / s, q[2] = s / 4, q[3] = (x[1] - y[0]) / s;
-    }
-    return parametric::Quat{float(q[0]), float(q[1]), float(q[2]), float(q[3])}.normalized();
-}
 } // namespace
-
-// ---- Where the scene lies
-
-RayRenderer::LiveLand::Frame RayRenderer::LiveLand::Frame::above(const Vec& place) {
-    const Vec up = unit(place), east = unit(cross({0, 1, 0}, up));
-    Frame f;
-    for (int k = 0; k < 3; ++k) f.at[k] = up[k] * Planet::radius;
-    f.axis[0] = east, f.axis[1] = up, f.axis[2] = cross(east, up);
-    f.settle();
-    return f;
-}
-
-void RayRenderer::LiveLand::Frame::settle() {
-    turn = turnTo({axis[0][0], axis[1][0], axis[2][0]}, {axis[0][1], axis[1][1], axis[2][1]}, {axis[0][2], axis[1][2], axis[2][2]});
-}
-
-RayRenderer::LiveLand::Frame RayRenderer::LiveLand::Frame::blown(const Vec& a, double angle) const {
-    const double c = std::cos(angle), s = std::sin(angle);
-    const auto back = [&](const Vec& v) {
-        const Vec w = cross(v, a);
-        const double along = dot(a, v) * (1 - c);
-        return Vec{c * v[0] + s * w[0] + along * a[0], c * v[1] + s * w[1] + along * a[1], c * v[2] + s * w[2] + along * a[2]};
-    };
-    Frame f = *this;
-    f.at = back(at);
-    for (auto& v : f.axis) v = back(v);
-    f.settle();
-    return f;
-}
-
-QVector3D RayRenderer::LiveLand::Frame::turned(const Vec& v) const { return {float(dot(axis[0], v)), float(dot(axis[1], v)), float(dot(axis[2], v))}; }
-
-Vec RayRenderer::LiveLand::Frame::toWorld(QVector3D scene) const {
-    Vec out = at;
-    for (int k = 0; k < 3; ++k)
-        for (int j = 0; j < 3; ++j) out[k] += axis[j][k] * scene[j];
-    return out;
-}
-
-QVector3D RayRenderer::LiveLand::Frame::fromScene(const Frame& other, QVector3D d) const {
-    Vec world{};
-    for (int k = 0; k < 3; ++k)
-        for (int j = 0; j < 3; ++j) world[k] += other.axis[j][k] * d[j];
-    return turned(world);
-}
 
 parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Frame& in) const {
     const auto at = in.toScene(n.origin);
@@ -162,9 +92,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
     others = firstGround - 1; // the last one carries the colors of the ground
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
     firstTree = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]);
+    for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
     firstSmall = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; i < smallSlots * smallEach; ++i) add(models[i % models.size()]);
+    for (uint32_t i = 0; i < smallSlots * smallEach; ++i) add(models[i % models.size()]), r.m_meshInstances.back().plant = true;
     firstAnchor = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < anchors; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
     firstSky = uint32_t(r.m_meshInstances.size());
@@ -212,7 +142,7 @@ void RayRenderer::LiveLand::releaseBuffers() {
     for (auto* owners : {&groundOwner, &treeOwner, &smallOwner, &anchorOwner, &skyOwner}) std::fill(owners->begin(), owners->end(), nullptr);
     for (auto& s : shown) s.clear();
     rebuilt.clear();
-    now = 0;
+    now = 0, cloudReach = 0;
     auto* vk = r.m_devFuncs;
     const auto dev = r.m_window->device();
     if (vertexMap) vk->vkUnmapMemory(dev, r.m_meshVertexBufferMemory);
@@ -525,35 +455,50 @@ void RayRenderer::LiveLand::visit(Node& n) {
     shown[n.kind].push_back(&n);
 }
 
-// Everything goes to its place in the new frame, and the camera and the sun
-// read differently there. Nothing in the picture moves.
-void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to, bool camera) {
-    const Frame from = frame;
-    frame = to;
-    QElapsedTimer timer;
-    timer.start();
+void RayRenderer::LiveLand::recast(const Frame& from, const Frame& to, const Vec& eyeAt) {
     auto& c = r.m_camera;
-    if (camera) {
-        eye = to.toScene(eyeWorld);
-        const auto ahead = to.fromScene(from, c.forward()), over = to.fromScene(from, c.up());
-        // Straight down has no azimuth, so what is up in the picture helps.
-        c.elevation = std::clamp(-std::asin(std::clamp(ahead.y(), -1.f, 1.f)), -1.569f, 1.569f);
-        const auto level = ahead * std::cos(c.elevation) + over * std::sin(c.elevation);
-        c.azimuth = std::atan2(-level.x(), -level.z());
-        if (r.m_walker) r.m_walker->shift({eye.x(), eye.y(), eye.z()});
-        r.lookFrom({eye.x(), eye.y(), eye.z()});
-    }
-    for (int k : {0, 3}) {
-        const auto p = to.toScene(from.toWorld({r.m_prevCam[k], r.m_prevCam[k + 1], r.m_prevCam[k + 2]}));
-        for (int j = 0; j < 3; ++j) r.m_prevCam[k + j] = p[j];
-    }
+    std::tie(c.azimuth, c.elevation) = to.anglesFrom(from, c.forward(), c.up());
+    const auto at = to.toScene(eyeAt) + c.forward() * c.distance;
+    c.targetX = at.x(), c.targetY = at.y(), c.targetZ = at.z();
+}
+
+void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
     auto& sun = r.m_lights.sun;
     QVector3D toward;
     sun.getDirection(toward[0], toward[1], toward[2]);
     toward = to.fromScene(from, toward).normalized();
-    mappedSun = to.fromScene(from, mappedSun);
     sun.elevation = std::asin(toward.y()) * float(180 / M_PI);
     sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+}
+
+// The scene file knows only the frame of the start.
+void RayRenderer::LiveLand::cameraFromStart() {
+    if (!planet || frame.at == start.at) return;
+    parametric::Vec3 at;
+    r.m_camera.getPosition(at.x, at.y, at.z);
+    recast(start, frame, start.toWorld({at.x, at.y, at.z}));
+}
+void RayRenderer::LiveLand::sunFromStart() {
+    if (planet && frame.at != start.at) turnSun(start, frame);
+}
+
+// Everything goes to its place in the new frame, and the camera and the sun
+// read differently there. Nothing in the picture moves.
+void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
+    const Frame from = frame;
+    frame = to;
+    QElapsedTimer timer;
+    timer.start();
+    eye = to.toScene(eyeWorld);
+    recast(from, to, eyeWorld);
+    if (r.m_walker) r.m_walker->shift({eye.x(), eye.y(), eye.z()});
+    r.lookFrom({eye.x(), eye.y(), eye.z()});
+    for (int k : {0, 3}) {
+        const auto p = to.toScene(from.toWorld({r.m_prevCam[k], r.m_prevCam[k + 1], r.m_prevCam[k + 2]}));
+        for (int j = 0; j < 3; ++j) r.m_prevCam[k + j] = p[j];
+    }
+    turnSun(from, to);
+    mappedSun = to.fromScene(from, mappedSun);
     r.uploadLights(cmd);
     // Things of the scene itself stay in the world.
     const auto at = to.toScene(start.at);
@@ -563,7 +508,6 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to, bool came
     for (auto* n : groundOwner)
         if (n) r.m_meshInstances[groundBase(*n)].xform = placed(*n, frame);
     r.moveInstances(cmd, firstGround, groundSlots);
-    if (!camera) sky = start.blown(windAxis, windTurn * r.m_windTime), skyTime = r.m_windTime, cloudReach = 0; // and new maps soon
     moveSky(cmd);
     for (auto* n : treeOwner) {
         if (!n || !n->ready) continue;
@@ -595,9 +539,8 @@ void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
     r.m_wind = {float(blow.x() * windTurn), float(blow.z() * windTurn)};
 }
 
-void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool home) {
+void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     changed = false;
-    if (planet && home && now && frame.at != start.at) move(cmd, start, false);
     eye = at;
     eyeWorld = frame.toWorld(at);
     eyeSky = sky.toWorld(eye - r.cloudDrift());
@@ -754,7 +697,9 @@ bool RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
     if (n.slot < 0) n.slot = n.kind == Ground ? take(groundOwner, &Node::slot, n) : take(treeOwner, &Node::slot, n);
     if (n.slot < 0) return false;
     if (n.kind == Forest) {
+        n.stamp = ++stamps; // also a tile that kept its slot may stand elsewhere in the scene now
         plant(cmd, treeBase(n), n, 0, n.trees);
+        if (n.small >= 0) plant(cmd, smallBase(n), n, n.trees, std::min(uint32_t(n.plants.size()) - n.trees, smallEach));
         return true;
     }
     const auto& range = r.m_meshRanges[firstMesh + n.slot];
@@ -939,7 +884,8 @@ void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, co
     constexpr int n = WorldTree::hillSide, grids = WorldTree::hillGrids;
     constexpr double finest = 12;
     const float sx = sun.x(), sy = sun.y(), sz = sun.z();
-    const double level = std::max(1e-3, std::hypot(double(sx), double(sz))), dx = sx / level, dz = sz / level, fall = sy / level;
+    // A sun straight above casts next to no shadow, to any side.
+    const double flat_ = std::hypot(double(sx), double(sz)), level = std::max(1e-3, flat_), dx = flat_ < 1e-3 ? 1 : sx / level, dz = flat_ < 1e-3 ? 0 : sz / level, fall = sy / level;
     const double x = std::floor(around.x() / 768) * 768, z = std::floor(around.z() / 768) * 768; // whole cells of the widest grid
     to[0] = float(x), to[1] = float(z), to[2] = float(finest), to[3] = 1;
     std::vector<std::vector<float>> height(grids, std::vector<float>(size_t(n) * n, -1e6f)), shadow(grids);
@@ -1036,7 +982,7 @@ std::vector<RayRenderer::LiveLand::Cast> RayRenderer::LiveLand::casting(const Fr
 // What lies in the light of the sun, in a map seen from the sun: how much
 // cloud each ray crosses, and the mean and spread of its place along it.
 void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to) {
-    const QVector3D u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+    const QVector3D u = QVector3D::crossProduct(WorldTree::above, sun).normalized(), v = QVector3D::crossProduct(sun, u);
     constexpr int side = cloudSide;
     // The light that reaches the ground in view comes past these places.
     const auto middle = around - QVector3D(0, around.y(), 0) + sun * (1500 / std::max(.2f, sun.y()));
@@ -1119,15 +1065,14 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     QVector3D sun;
     r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
     const auto off = frame.toScene(mapped) - eye;
-    const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && !pending) ||
+    const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && !pending) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && (first || (stale && now > mappedAt + 8))) {
         // The scene moves together with its maps, unless it has things that
         // cannot turn with it.
         next = frame;
-        madeFor = frame.at;
         static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
-        if (planet && !fixed && !others && !r.m_csgScene.rootCount() && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        if (planet && !fixed && !others && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
         const auto around = next.toScene(eyeWorld);
         sun = next.fromScene(frame, sun);
         // Clouds reach further, so their map lasts for longer. From high up it
@@ -1174,9 +1119,8 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     maps[0].get();
     maps.clear();
     if (next.at != frame.at) {
-        if (madeFor != frame.at) return; // the scene went home meanwhile
         if (nextClouds) sky = nextSky, skyTime = nextSkyTime;
-        move(cmd, next, true);
+        move(cmd, next);
     } else if (nextClouds) {
         sky = nextSky, skyTime = nextSkyTime;
         moveSky(cmd);

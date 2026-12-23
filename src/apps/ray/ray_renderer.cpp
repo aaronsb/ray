@@ -146,6 +146,10 @@ void RayRenderer::initResources() {
         size_t probeIndex = 0;
         for (const auto& group : probeGroups)
             for (bool enabled : group.second) m_meshInstances.at(probeIndex++).updateProbe = enabled;
+        // What stands around many times is a plant, as for the levels of splats.
+        std::map<uint32_t, uint32_t> copies;
+        for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
+        for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
         else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
@@ -878,7 +882,7 @@ void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
     m_camera.distance = std::hypot(x, y, z);
     m_camera.azimuth = std::atan2(x, z);
     m_camera.elevation = std::atan2(y, std::hypot(x, z));
-    m_landHome = true;
+    if (m_land) m_land->cameraFromStart();
 }
 
 void RayRenderer::uploadLights(VkCommandBuffer cmd) {
@@ -995,6 +999,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         anything |= m_lights.skyAmbient() != frame.lights.skyAmbient() ||
                     m_lights.sunAngularRadius() != frame.lights.sunAngularRadius();
         m_lights.sun = frame.lights.sun;
+        if (m_land) m_land->sunFromStart();
         std::copy(frame.lights.pointLights.begin(), frame.lights.pointLights.end(), m_lights.pointLights.begin());
         const auto after = m_lights.buildBuffer();
         anything |= memcmp(before.data(), after.data(), after.size() * sizeof(after[0])) != 0;
@@ -1061,7 +1066,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = rec.ground ? 8u : 0u;
+        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u);
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -1112,7 +1117,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -2434,7 +2439,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         uploadMeshInstances(cmdBuf);
         parametric::Vec3 eye;
         m_camera.getPosition(eye.x, eye.y, eye.z);
-        m_land->update(cmdBuf, {eye.x, eye.y, eye.z}, std::exchange(m_landHome, false));
+        m_land->update(cmdBuf, {eye.x, eye.y, eye.z});
         m_landChanged = m_land->changed;
         m_landMoved |= m_land->changed;
         m_treeDirty |= m_land->changed;
@@ -3647,7 +3652,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 bool RayRenderer::viewpoint(const std::string& name) {
     if (name == "home") {
         m_camera = m_initialCamera;
-        m_landHome = true;
+        if (m_land) m_land->cameraFromStart();
     } else {
         auto it = m_viewpoints.find(name);
         if (it == m_viewpoints.end()) return false;
@@ -3679,7 +3684,7 @@ bool RayRenderer::fieldKey(int key) {
         m_field.clear = true;
     } else if (m_field.room && key == Qt::Key_Home) {
         m_camera = m_initialCamera;
-        m_landHome = true;
+        if (m_land) m_land->cameraFromStart();
     } else if (m_field.room && key == Qt::Key_R) {
         m_field.polished = !m_field.polished;
     } else if (m_field.room && key == Qt::Key_M) {

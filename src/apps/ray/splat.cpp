@@ -983,7 +983,7 @@ bool RayRenderer::setSplatOverlay(bool geometry, bool on) {
 bool RayRenderer::splatKey(int key) {
     if (key == Qt::Key_Home) {
         m_camera = m_initialCamera;
-        m_landHome = true;
+        if (m_land) m_land->cameraFromStart();
     }
     else if (m_physics && key == Qt::Key_R)
         m_physics->command("restart", "");

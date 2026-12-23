@@ -1,4 +1,5 @@
 #pragma once
+#include "land_frame.h"
 #include "world_tree.h"
 #include "splat_levels.h"
 #include "../../parametric/land/weather.h"
@@ -27,22 +28,7 @@ struct RayRenderer::LiveLand {
     using Vec = Planet::Vec;
     using Weather = parametric::Weather;
     enum Kind { Ground, Forest, Sky, kinds };
-    // Where the scene lies in the world. On a planet, the scene's origin is at
-    // height 0 below some place, y points up there, and north is -z.
-    struct Frame {
-        Vec at{};
-        Vec axis[3]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; // the scene's x, y and z
-        parametric::Quat turn;
-        void settle(); // works out the turn from the axes
-        // The same scene as seen by the clouds, which the wind has turned
-        // around the ball since the start.
-        Frame blown(const Vec& around, double angle) const;
-        static Frame above(const Vec& place);
-        QVector3D turned(const Vec& v) const;
-        QVector3D toScene(const Vec& world) const { return turned({world[0] - at[0], world[1] - at[1], world[2] - at[2]}); }
-        Vec toWorld(QVector3D scene) const;
-        QVector3D fromScene(const Frame& other, QVector3D direction) const; // how a direction of another frame reads here
-    };
+    using Frame = LandFrame;
     struct Plant {
         uint32_t model;
         QVector3D at;
@@ -85,9 +71,11 @@ struct RayRenderer::LiveLand {
     void releaseBuffers(); // tiles go too, and come back with the next frame
     // Choose tiles for this view, and bring new ones to the GPU.
     // On a planet the scene moves along with the camera, so that numbers stay
-    // small and up is up. With `home` it goes back to where it began, since
-    // the camera comes from the scene.
-    void update(VkCommandBuffer cmd, QVector3D eye, bool home);
+    // small and up is up.
+    void update(VkCommandBuffer cmd, QVector3D eye);
+    // The camera or the sun of the renderer was just set from the scene file.
+    void cameraFromStart();
+    void sunFromStart();
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty(); }
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
@@ -186,10 +174,11 @@ struct RayRenderer::LiveLand {
     VkBuffer spare{};
     VkDeviceMemory spareMemory{};
     char* spareMap = nullptr;
-    Frame next;    // that the maps in work are for
-    Vec madeFor{}; // and where the scene was when they began
+    Frame next; // that the maps in work are for
     void refreshMaps(VkCommandBuffer cmd, bool first);
-    void move(VkCommandBuffer cmd, const Frame& to, bool camera);
+    void move(VkCommandBuffer cmd, const Frame& to);
+    void recast(const Frame& from, const Frame& to, const Vec& eyeAt);
+    void turnSun(const Frame& from, const Frame& to);
     void moveSky(VkCommandBuffer cmd);
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;

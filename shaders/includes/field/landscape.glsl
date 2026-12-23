@@ -7,6 +7,13 @@ layout(std430, binding=30) buffer Canopy {
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
+// Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
+// place along the light and its spread, then how much leaf the light crosses.
+layout(std430, binding=32) readonly buffer Shade {
+    vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from the middle of the canopy it holds
+    vec4 shadeSun;   // the sun of the maps, and where places along its light count from
+    uvec2 shade[];
+};
 #include "clouds.glsl"
 #include "air.glsl"
 
@@ -54,13 +61,6 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day);
 }
 
-// Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
-// place along the light and its spread, then how much leaf the light crosses.
-layout(std430, binding=32) readonly buffer Shade {
-    vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from the middle of the canopy it holds
-    vec4 shadeSun;   // the sun of the map, and where places along its light count from
-    uvec2 shade[];
-};
 const int shadeSide = 4096;
 
 // Share of the sun between the plants, -1 outside the map.
@@ -69,7 +69,7 @@ float treeShade(vec3 p, vec3 sun) {
     // A sun that moves leaves the map behind, a little until it is made anew.
     if (dot(sun,shadeSun.xyz) < .9994) return -1.;
     sun = shadeSun.xyz;
-    vec3 u = normalize(cross(vec3(0.,1.,0.),sun)), v = cross(sun,u);
+    vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
     ivec2 c = ivec2(floor(at));
     if (shadePlace.w == 0. || any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(shadeSide-1)))) return -1.;
@@ -157,7 +157,9 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // The map knows no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
-    bool bare = far == 1. || (mapped < 0. && away > 1000.);
+    bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
+    if (!land && far == 1.) return mapped;
+    bool bare = far == 1. || (land && mapped < 0. && away > 1000.);
     if (bare) {
         bool sure;
         float hills = hillShade(p,sure);
