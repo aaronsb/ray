@@ -1028,6 +1028,7 @@ bool RayRenderer::splatKey(int key) {
 bool RayRenderer::canShowSplats() const {
     if (m_field.room || m_splatPass || !m_lensBuffer) return false;
     const auto matte = [&](uint32_t id) {
+        if (id >= m_materials.materials().size()) return false; // clouds are no surface
         const auto type = parametric::MaterialType(m_materials.materials().at(id).type);
         return type == parametric::MaterialType::Diffuse || type >= parametric::MaterialType::Checker;
     };
@@ -1056,6 +1057,7 @@ void RayRenderer::placeSplats() {
     for (const auto &inst : m_meshInstances) instances.push_back({inst.meshId, inst.materialId});
     for (uint32_t i = 0; i < m_meshInstances.size(); ++i) {
         const auto &inst = m_meshInstances[i];
+        if (inst.materialId != UINT32_MAX && inst.materialId >= m_materials.materials().size()) continue; // clouds are no surface
         auto &asset = assets[inst.meshId];
         asset.copies.push_back({i, inst.materialId});
         float m[12];
