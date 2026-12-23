@@ -115,6 +115,7 @@ struct SceneData {
     struct Lake { double x, z, radius, depth, level; std::string liquid; };
     std::vector<Lake> lakes;
     std::map<std::string, Liquid> liquids; // materials with (type liquid), which are glass otherwise
+    double windBlown = 0;        // seconds before the scene starts
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -732,16 +733,18 @@ public:
             if (data_.lakes.size() == 8) throw std::runtime_error("A planet has room for 8 lakes");
             data_.lakes.push_back(lake);
         } else if (cmd == "wind") {
-            PhysicsScene::arity(expr, 2);
-            double speed = 0, azimuth = 0;
-            for (int i : {1, 2}) {
+            if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
+            double speed = 0, azimuth = 0, blown = 0;
+            for (size_t i = 1; i < expr.size(); ++i) {
                 PhysicsScene::arity(expr[i], 1);
                 const auto& key = expr[i].head();
                 if (key == "speed") speed = PhysicsScene::number(expr[i][1], 0, 1000, "wind speed");
                 else if (key == "azimuth") azimuth = PhysicsScene::number(expr[i][1], -360, 360, "wind azimuth") * M_PI / 180;
+                else if (key == "blown") blown = PhysicsScene::number(expr[i][1], 0, 1e6, "wind blown");
                 else throw std::runtime_error("Unknown wind property " + key);
             }
             data_.wind = {float(speed * std::sin(azimuth)), float(speed * std::cos(azimuth))};
+            data_.windBlown = blown;
         } else if (cmd == "gaussians") {
             if (expr.size() != 2) throw std::runtime_error("gaussians requires a file path");
             data_.gaussians = basePath_ + expr[1].asSymbol();
