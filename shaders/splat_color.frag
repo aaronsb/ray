@@ -20,4 +20,6 @@ void main() {
     // units of 2 km. splat_resolve.comp turns them back.
     float unit = surface.y < -1.5 ? 1./2048. : 1.;
     geometry = surface.x < 0. || surface.y < -2.5 ? vec4(0.) : vec4(unit*surface.x,surface.yz,a);
+    // The square tells how far the depths in a pixel spread.
+    if (surface.y < -1.5 && surface.y >= -2.5) geometry.y = unit*unit*surface.x*surface.x;
 }
