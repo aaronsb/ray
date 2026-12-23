@@ -563,7 +563,7 @@ public:
             int i = preset ? 2 : 1;
             if (expr[i].head() != "at" || expr[i+1].head() != "target")
                 throw std::runtime_error("Expected (at x y z) (target x y z)");
-            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e6), PhysicsScene::vector3(expr[i+1], 1e6)};
+            SceneCamera camera{PhysicsScene::vector3(expr[i], 1e8), PhysicsScene::vector3(expr[i+1], 1e8)};
             if (std::hypot(camera.eye[0] - camera.target[0], camera.eye[2] - camera.target[2]) < 1e-6)
                 throw std::runtime_error("Camera needs a nonvertical viewing direction");
             if (!preset) {

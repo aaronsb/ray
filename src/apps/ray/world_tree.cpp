@@ -156,6 +156,10 @@ void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
     struct { float x, z, cell, haze, u, v, size, base, color[8][4]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}};
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
+    if (r.m_land && r.m_land->planet) {
+        float x, z;
+        r.m_lights.sun.getDirection(x, head.color[4][3], z);
+    }
     std::vector<std::array<float, 4>> cells;
     const auto place = fillCanopy(standing(), {}, cells);
     head.x = place[0], head.z = place[1], head.cell = place[2];

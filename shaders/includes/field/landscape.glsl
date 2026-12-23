@@ -3,7 +3,7 @@
 layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
-    vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, and the time
+    vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, the time, and on a planet the sine of the height the sun had at first
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -33,16 +33,25 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
 vec3 landscapeLight(vec3 p, vec3 n) {
-    vec3 sunward, sun;
+    vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.);
     getSunLight(sunward,sun);
+    if (standColor[4].w > 0.) {
+        // Around a planet, up turns and the day ends. The light of the sky
+        // follows the table of light that the air scatters.
+        float mu = airMu(p,sunward);
+        over = normalize(p+vec3(0.,airRadius,0.));
+        day = airDay(mu)/airDay(standColor[4].w);
+        sun *= airGain(p,sunward);
+        sunward -= (dot(sunward,over)-mu)*over;
+    }
     // A little outside its own twig, a leaf sees what lies in front of it.
-    float open = skyShare(p+2.*n), up = .5+.5*n.y;
+    float open = skyShare(p+2.*n), up = .5+.5*dot(n,over), high = dot(sunward,over);
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     // The sky is brighter toward the sun, which gives form to trunks in shade.
-    float toward = dot(n,normalize(vec3(sunward.x,.3,sunward.z)));
+    float toward = dot(n,normalize(sunward+(.3-high)*over));
     sky *= 1.+.5*toward*vec3(1.,.9,.7);
-    vec3 ground = .30*max(0.,sunward.y)*sun*vec3(1.,.85,.5)*(1.-up);
-    return pc.skyAmbient*(sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04);
+    vec3 ground = .30*max(0.,high)*sun*vec3(1.,.85,.5)*(1.-up);
+    return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day);
 }
 
 // Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
@@ -90,7 +99,7 @@ bool sunBlocked(vec3 p, vec3 sun) {
     float t;
     uint mesh;
     int mat;
-    p += dir*(2.*EPSILON+1.e-6*length(p));
+    p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
     return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh) || hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat);
 }
 
