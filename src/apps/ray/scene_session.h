@@ -36,6 +36,7 @@ class SceneSession : public QMainWindow {
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
+    QString reason; // from dispatch, when it knows better than the table why a command did nothing
     QString path;
     QString untitledSource;
     bool open(QString file);

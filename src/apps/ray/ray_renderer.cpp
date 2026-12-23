@@ -3645,6 +3645,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    if (const auto here = place(); here && !ply) image.setText("Place", QString::fromStdString(here->text()));
     return ply ? exported : image.save(filename);
 }
 
@@ -3783,7 +3784,7 @@ bool RayRenderer::setExposure(float stops, bool adapts) {
 commands::Here RayRenderer::here() const {
     commands::Here h;
     h.exporting = exporting(), h.walking = m_walking, h.viewpoints = !m_viewpoints.empty();
-    h.land = bool(m_land), h.landscape = m_worldTree && m_lights.haze() > 0, h.levels = bool(m_worldTree) && !m_splatPass;
+    h.land = bool(m_land), h.planet = m_land && m_land->planet, h.landscape = m_worldTree && m_lights.haze() > 0, h.levels = bool(m_worldTree) && !m_splatPass;
     h.room = m_field.room, h.physics = bool(m_physics), h.tracks = hasTracks();
     h.lampMemory = m_memoryPass || canRememberLight();
     h.capture = bool(m_splatPass), h.surface = m_splatPass && m_splats->surface, h.addedCaustics = m_causticsActive;

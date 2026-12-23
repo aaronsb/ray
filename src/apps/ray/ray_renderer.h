@@ -3,6 +3,7 @@
 #include "commands.h"
 #include "focus.h"
 #include "physics.h"
+#include "place.h"
 #include "pointer_hold.h"
 #include "walker.h"
 #include <QJsonArray>
@@ -256,6 +257,9 @@ public:
     bool moveMesh(int index, float x, float y, float z);
     void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
     void turn(float degrees); // to the left, on the spot
+    // The address of the camera on a planet, and a jump to another one.
+    std::optional<Place> place() const;
+    bool goTo(const Place& to, std::string* why = nullptr);
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;

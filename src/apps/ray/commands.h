@@ -17,7 +17,7 @@ namespace commands {
 // What the viewer has at the moment, for what works where.
 struct Here {
     bool editor = false, exporting = false, walking = false, viewpoints = false;
-    bool land = false, landscape = false; // ground without end, and light through air
+    bool land = false, planet = false, landscape = false; // ground without end, a ball of it, and light through air
     bool levels = false, room = false, physics = false, tracks = false, lampMemory = false;
     bool capture = false, surface = false, addedCaustics = false; // a Gaussian PLY and what came with it
     std::vector<std::pair<QString, QString>> own; // keys of the scene itself, and what they do
@@ -37,6 +37,7 @@ struct Argument {
     const char* ending = nullptr; // of a file
     const char *label = nullptr, *help = nullptr; // where it has a control of its own
     bool lenient = false; // a script may send anything, and what is no number means the default
+    QString (*wrong)(const QString&) = nullptr; // with a word that has a form of its own, or nothing
 };
 
 // A press runs the command. It can switch an argument over, move it by a step

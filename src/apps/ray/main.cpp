@@ -260,7 +260,7 @@ int main(int argc, char* argv[]) {
 
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         window.command = [&session](const QJsonArray& args) { return session.command(args); };
-        session.dispatch = [&window](const QJsonArray& args) {
+        session.dispatch = [&window, &session](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
@@ -289,6 +289,13 @@ int main(int argc, char* argv[]) {
                 return renderer->fieldCommand(args[0].toString(), args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
             if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
+            if (args[0] == "goto") {
+                std::string why;
+                const auto to = Place::read(args[1].toString().toStdString(), &why);
+                if (to && renderer->goTo(*to, &why)) return true;
+                session.reason = QString::fromStdString(why);
+                return false;
+            }
             if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());

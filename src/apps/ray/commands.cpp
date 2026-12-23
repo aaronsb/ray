@@ -3,6 +3,7 @@
 #include "commands.h"
 #include "closest.h"
 #include "columns.h"
+#include "place.h"
 #include <QJsonDocument>
 #include <QKeyCombination>
 #include <QRegularExpression>
@@ -22,6 +23,7 @@ const Place notRoom{"outside the projection room", [](const Here& h) { return !h
 const Place onFoot{"while walking", [](const Here& h) { return h.walking; }};
 const Place overLand{"while walking on a land", [](const Here& h) { return h.walking && h.land; }};
 const Place notOnFoot{"when not walking", [](const Here& h) { return !h.walking; }};
+const Place planet{"on a planet", [](const Here& h) { return h.planet; }};
 const Place landscape{"in a landscape", [](const Here& h) { return h.landscape; }};
 const Place lampMemory{"with glowing spheres and no physics", [](const Here& h) { return h.lampMemory; }};
 const Place noPhysics{"outside physics scenes", [](const Here& h) { return !h.physics; }};
@@ -42,6 +44,14 @@ Argument number(const char* name, double least = -any, double most = any) { retu
 Argument whole(const char* name, double least, double most) { return {name, Type::Whole, least, most}; }
 Argument word(const char* name, double least = 0) { return {name, Type::Word, least}; }
 Argument file(const char* ending) { return {"FILE", Type::Word, 0, any, false, ending}; }
+Argument address() {
+    Argument a = word("ADDRESS");
+    a.wrong = [](const QString& text) {
+        std::string why;
+        return ::Place::read(text.toStdString(), &why) ? QString() : QString::fromStdString(why);
+    };
+    return a;
+}
 Argument optional(Argument a) { return a.optional = true, a; }
 Argument lenient(Argument a) { return a.lenient = true, a; }
 Argument control(Argument a, const char* label, const char* help) { return a.label = label, a.help = help, a; }
@@ -67,6 +77,10 @@ const std::vector<Command>& table() {
         {"distance", "view", "Distance", "Set the distance from the eye to the target in scene units.", {number("UNITS", .001, 1e6)}, "distance 6"},
         {"target", "view", "Target", "Set the point that the camera looks at and circles.",
          {number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "target 0 1 0"},
+        {"goto", "view", "Go to an address", "Go to a place on the planet and look the same way as there.",
+         {address()}, "goto 1@43.6907387,-10.0435876,500.06,7.59,-5.67", {}, &planet,
+         "An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. "
+         "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1."},
         {"exposure", "view", "Exposure", "Correct the brightness in stops, and say whether the eye adapts to the light.",
          {control(number("STOPS", -10, 10), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
           control(optional(toggle("ADAPTS")), "Eyes adapt to the light",
@@ -242,8 +256,13 @@ QString refusal(const QJsonArray& args) {
     if (!all && given) return name + " takes no values.";
     if (given > all) return name + " takes no more than " + QString::number(all) + (all == 1 ? " value: " : " values: ") + usage(*c);
     if (given < needed || (c->together && given > needed && given < all)) return name + " needs more: " + usage(*c);
-    for (size_t i = 0; i < given; ++i)
-        if (!fits(c->arguments[i], args[int(i) + 1])) return mustBe(c->arguments[i]);
+    for (size_t i = 0; i < given; ++i) {
+        const auto& a = c->arguments[i];
+        const auto v = args[int(i) + 1];
+        if (!fits(a, v)) return mustBe(a);
+        if (a.wrong)
+            if (const auto why = a.wrong(v.toString()); !why.isEmpty()) return why;
+    }
     return {};
 }
 

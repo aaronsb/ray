@@ -27,8 +27,9 @@ int main(int argc, char** argv) {
     QJsonArray last;
     bool willing = true;
     commands::Here here;
+    QString reason;
     session.createWindow = [&](std::unique_ptr<SceneSession::Scene>) {
-        session.dispatch = [&](const QJsonArray& args) { return last = args, willing; };
+        session.dispatch = [&](const QJsonArray& args) { return last = args, session.reason = reason, willing; };
         session.here = [&] { return here; };
         session.ready();
         return std::make_unique<QWidget>();
@@ -74,6 +75,10 @@ int main(int argc, char** argv) {
     CHECK(session.run("").contains("starts with its name"));
     willing = false;
     CHECK(session.run("exposure 1").contains("only in a landscape"));
+    reason = "Too far."; // the viewer knows better
+    CHECK(session.run("goto 1@1,2,3") == "Too far.");
+    reason.clear();
+    CHECK(session.run("goto 1@1,2,3") == "goto works only on a planet.");
     willing = true;
 
     // So does the command line of the editor.

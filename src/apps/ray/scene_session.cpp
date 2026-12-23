@@ -250,7 +250,8 @@ bool SceneSession::command(const QJsonArray& args) {
     }
     if (op == "reload")
         return open(path) || refuse(tr("The scene could not be loaded and stays as it was."));
-    if (!dispatch || !dispatch(args)) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));
+    reason.clear();
+    if (!dispatch || !dispatch(args)) return refuse(!reason.isEmpty() ? reason : commands::noEffect(args, here ? here() : commands::Here{}));
     if (op == "antialias")
         if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
             QSignalBlocker block(box);

@@ -173,6 +173,19 @@ int main(int argc, char** argv) {
         CHECK(!refusal({}).isEmpty() && !refusal({1}).isEmpty() && !refusal({"open"}).isEmpty());
     }
 
+    // Addresses are checked like any other value, and the answer says what is wrong.
+    {
+        const QString valley = "1@43.6907387,-10.0435876,500.06,7.59,-5.67";
+        for (const QString& good : {valley, QString("43.7,-10.04,500"), QString("1@-90,360,1e6"), QString(" +1, 2 ,3;time=5")}) CHECK(refusal({"goto", good}).isEmpty());
+        CHECK(typedAs(("goto " + valley).toUtf8(), {"goto", valley}) && typedAs("goto '43.7, -10.04, 500'", {"goto", "43.7, -10.04, 500"}));
+        CHECK(refusedWith("goto 43.7,-10.04", "needs latitude, longitude and height") && refusedWith("goto 91,0,0", "Latitude goes from -90 to 90"));
+        CHECK(refusedWith("goto 0,0,x", "\"x\" is not a number") && refusedWith("goto 0,0,0,0,91", "Pitch goes from") && refusedWith("goto 1@1,2,3;!time=5", "time"));
+        CHECK(refusedWith("goto", "goto needs more: goto ADDRESS") && refusedWith("goto \"\"", "is not a number") && refusedWith("goto 1 2 3", "no more than 1 value"));
+        CHECK(!refusal({"goto", 5}).isEmpty() && !refusal({"goto", QJsonValue()}).isEmpty() && !refusal({"goto", QJsonArray{43.7, -10, 500}}).isEmpty());
+        Here h;
+        CHECK(noEffect({"goto", valley}, h) == "goto works only on a planet.");
+    }
+
     // The table itself.
     {
         std::set<QString> names;
@@ -193,11 +206,11 @@ int main(int argc, char** argv) {
             }
         }
         // In any scene a key means one thing.
-        for (int bits = 0; bits < 1 << 13; ++bits) {
+        for (int bits = 0; bits < 1 << 14; ++bits) {
             const auto on = [&](int i) { return bool(bits >> i & 1); };
             Here h;
             h.editor = on(0), h.walking = on(1), h.viewpoints = on(2), h.land = on(3), h.landscape = on(4), h.levels = on(5), h.room = on(6), h.physics = on(7), h.tracks = on(8), h.lampMemory = on(9);
-            h.capture = on(10), h.surface = on(11), h.addedCaustics = on(12);
+            h.capture = on(10), h.surface = on(11), h.addedCaustics = on(12), h.planet = on(13);
             if ((h.room && h.capture) || (h.surface && !h.capture)) continue; // there is no such scene
             std::map<QString, int> uses;
             for (const auto& c : table())
