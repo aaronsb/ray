@@ -52,7 +52,9 @@ class SceneSession : public QMainWindow {
     QString run(const QString& line);
     void ready();
     void arrived(); // where goto has sent the camera
-    int patience = 5000; // milliseconds that commands from standard input wait for that
+    int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that
+    bool waiting() const;
+    std::function<void()> resumed; // the wait is over
     void exportProgress(int view, int views);
     void exportFinished(const QString& file, bool ok);
     void updateSplatOverlay(bool geometry, bool caustics);
@@ -151,7 +153,6 @@ class SceneSession : public QMainWindow {
     Window window;
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
-    QTimer* arrival = nullptr; // runs while input waits for the end of a goto
-    bool waiting() const;
+    QTimer* arrival = nullptr; // runs while others wait for the end of a goto
     QByteArray pending;
 };

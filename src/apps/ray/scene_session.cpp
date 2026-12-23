@@ -59,6 +59,7 @@ void SceneSession::ready() {
         panel->setEnabled(true);
     if (pending.contains('\n'))
         QTimer::singleShot(0, this, [this] { drainInput(); });
+    if (resumed) resumed();
 }
 
 bool SceneSession::open(QString file) {
@@ -271,7 +272,7 @@ bool SceneSession::command(const QJsonArray& args) {
     remark.clear();
     if (!dispatch || !dispatch(args)) return refuse(!remark.isEmpty() ? remark : commands::noEffect(args, here ? here() : commands::Here{}));
     if (!remark.isEmpty()) say(remark);
-    if (op == "goto" && input) {
+    if (op == "goto") {
         // The camera moves with the next frame, and would undo what other
         // commands do to it before. A hidden window may never draw that frame.
         if (!arrival) {
@@ -282,7 +283,7 @@ bool SceneSession::command(const QJsonArray& args) {
                 resumeInput();
             });
         }
-        input->setEnabled(false);
+        if (input) input->setEnabled(false);
         arrival->start(patience);
     }
     if (op == "antialias")
@@ -312,8 +313,11 @@ void SceneSession::arrived() {
 
 void SceneSession::resumeInput() {
     if (!accepting) return; // ready() does it later
-    input->setEnabled(true);
-    drainInput();
+    if (input) {
+        input->setEnabled(true);
+        drainInput();
+    }
+    if (resumed) resumed();
 }
 
 void SceneSession::readInput() {

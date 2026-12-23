@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QSocketNotifier>
 #include <QTimer>
+#include <deque>
 #include <functional>
 
 // The terminal of the running program. It renews the figures and keys twice a
@@ -17,11 +18,14 @@ class Console {
     std::function<void(stats::Figures&)> figures; // adds those of the viewer
     std::function<commands::Here()> here;
     std::function<QString(const QString&)> run; // returns why a command did nothing
+    std::function<bool()> waiting;              // for the end of a goto. Typed lines wait as well
+    void work();                                // through the lines typed so far
 
   private:
     void show();
     void typed();
     void listen();
+    std::deque<std::string> lines;
     stats::Terminal terminal;
     stats::Process process;
     QElapsedTimer uptime;

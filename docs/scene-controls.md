@@ -208,7 +208,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `orbit SPEED` | `["orbit",-20]` | Circle the target at so many degrees per second. Negative speed reverses direction. Zero stops the orbit. SPEED is a number from -360 to 360. |
 | `distance UNITS` | `["distance",6]` | Set the distance from the eye to the target in scene units. UNITS is a number from 0.001 to 1000000. |
 | `target X Y Z` | `["target",0,1,0]` | Set the point that the camera looks at and circles. X, Y and Z are numbers from -100000000 to 100000000. |
-| `goto ADDRESS` | `["goto","1@43.6907387,-10.0435876,500.06,7.59,-5.67"]` | Go to a place on the planet and look the same way as there. An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. Works only on a planet. |
+| `goto ADDRESS` | `["goto","1@43.6907387,-10.0435876,500.06,7.59,-5.67"]` | Go to a place on the planet and look the same way as there. An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk. Works only on a planet. |
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
 | `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the eye adapts to the light. While the eye adapts, more than 4 stops count as 4. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
 | `lens FOCAL FOCUS APERTURE` | `["lens",35,6,0.05]` | Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units. An aperture of 0 keeps everything sharp. FOCAL is a number from 5 to 500. FOCUS is a number from 0.001 to 1000000. APERTURE is a number from 0 to 100. |
@@ -230,7 +230,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `level-pixels NEAR PIXELS [MARGIN] [SHARP] [EDGE]` | `["level-pixels",0,1.5]` | Set where splat levels begin and how many pixels wide their splats are. Works only in scenes with many copies of a mesh. NEAR is a number, 0 or more. PIXELS is a number, more than 0. MARGIN and SHARP are numbers, and may be left out. EDGE is a number more than 0, up to 1, and may be left out. |
 | `pause-tracks` | `["pause-tracks"]` | Pause the authored motion, or let it go on. Works only in scenes with tracks. |
 | `restart-tracks` | `["restart-tracks"]` | Play the authored motion from the start. Works only in scenes with tracks. |
-| `seek-tracks SECONDS` | `["seek-tracks",2.5]` | Show one moment of the authored motion and stay there. Works only in scenes with tracks. SECONDS is a number from 0 to 1000000000. |
+| `seek-tracks SECONDS` | `["seek-tracks",2.5]` | Show one moment of the authored motion and stay there. Works only in scenes with tracks. SECONDS is a number from 0 to less than 1000000000. |
 | `pause` | `["pause"]` | Pause the bodies, or let them go on. Works only in physics scenes. |
 | `restart` | `["restart"]` | Play the physics scene from the start. Works only in physics scenes. |
 | `clear` | `["clear"]` | Take away all bodies. Works only in physics scenes. |
@@ -246,7 +246,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `reload` | `["reload"]` | Load the scene again from its files. |
 | `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
 | `screenshot` | `["screenshot"]` | Save the view as PNG in the working directory, named by the time. |
-| `export-ply FILE [VIEWS] [FRAMES]` | `["export-ply","sweep.ply",24,64]` | Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view. FILE is a file that ends in .ply. VIEWS is a whole number from 2 to 64, and may be left out. FRAMES is a whole number from 1 to 4096, and may be left out. |
+| `export-ply FILE [VIEWS FRAMES]` | `["export-ply","sweep.ply",24,64]` | Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view. FILE is a file that ends in .ply. VIEWS is a whole number from 2 to 64. FRAMES is a whole number from 1 to 4096. VIEWS and FRAMES may be left out, but only together. |
 | `cancel-export` | `["cancel-export"]` | Stop the export that is running. |
 
 <!-- End of that part. -->
@@ -393,7 +393,7 @@ The [table of commands](#commands-and-keys) has an example of each. The
 screenshot command writes a timestamped PNG in the working directory. A
 command that is refused says why on stderr.
 
-What follows a `goto` waits until the camera has arrived, which takes one frame. After five seconds without a frame, for example in a hidden window, Ray goes on with the next command and says so.
+What follows a `goto`, here or in several lines pasted at the prompt, waits until the camera has arrived, which takes one frame. After five seconds without a frame, for example in a hidden window, Ray goes on with the next command and says so.
 
 Use `move` for continuous updates. Vulkan indices follow the renderer's mesh
 order. Analytic CSG primitives use variables

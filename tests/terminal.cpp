@@ -54,7 +54,9 @@ int program(bool typing) {
     Console console(true, typing);
     console.figures = [](Figures& to) { to = some(); };
     console.here = [] { return scene(); };
-    console.run = [](const QString& line) -> QString {
+    bool away = false; // after a goto, until the camera is there
+    console.waiting = [&] { return away; };
+    console.run = [&](const QString& line) -> QString {
         if (line == "end") { // once the display is back
             QTimer::singleShot(700, [] { QCoreApplication::exit(7); });
             return {};
@@ -65,6 +67,10 @@ int program(bool typing) {
         if (args[0] == "reset") std::abort();
         if (args[0] == "clear") fprintf(stderr, "somebody has to read this\n");
         printf("ran %s\n", qPrintable(line));
+        if (args[0] == "goto") {
+            away = true;
+            QTimer::singleShot(300, [&] { printf("arrived\n"), away = false, console.work(); });
+        }
         return {};
     };
     printf("Scene loaded\n");
@@ -297,6 +303,8 @@ int main(int argc, char** argv) {
         CHECK(p.sees("splat-count  splat-size  splat-geometry") && p.complete("> splat-"));
         p.type("\x15help walk\n");
         CHECK(p.sees("Example: walk on") && p.complete("> type a command, or help"));
+        p.type("goto 1,2,3\nwalk on\nwalk off\n"); // pasted, so what follows waits
+        CHECK(p.sees("ran goto 1,2,3\narrived\n> walk on\nran walk on\n> walk off\nran walk off") && p.complete("> type a command, or help"));
         p.type("end\n");
         CHECK(p.ended() == 7 && !p.raw() && p.screen.cursor && p.shows(" threads") && !p.shows("> type"));
     }

@@ -33,11 +33,18 @@ void Console::show() {
 void Console::listen() { keyboard.setEnabled(terminal.listening()); }
 
 void Console::typed() {
-    for (const auto& line : terminal.read()) {
+    for (auto& line : terminal.read()) lines.push_back(std::move(line));
+    work();
+    listen();
+}
+
+void Console::work() {
+    while (!lines.empty() && !(waiting && waiting())) {
+        const auto line = std::move(lines.front());
+        lines.pop_front();
         printf("> %s\n", line.c_str());
         const auto answer = commands::answer(QString::fromStdString(line), stats::Terminal::width(),
                                              [this](const QString& command) { return run ? run(command) : QString(); });
         printf("%s", qPrintable(answer));
     }
-    listen();
 }

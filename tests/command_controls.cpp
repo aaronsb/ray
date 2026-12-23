@@ -199,8 +199,14 @@ int main(int argc, char** argv) {
     CHECK(copy && copy->text().contains("F3"));
     copy->click();
     CHECK(QApplication::clipboard()->text() == valley && session.statusBar()->currentMessage().contains(valley));
-    // What was copied is what goto takes.
+    // What was copied is what goto takes. The prompt waits for its end too.
+    int resumed = 0;
+    session.resumed = [&] { ++resumed; };
     CHECK(session.run("goto " + QApplication::clipboard()->text()).isEmpty() && (last == QJsonArray{"goto", valley}));
+    CHECK(session.waiting() && !resumed);
+    session.arrived();
+    CHECK(!session.waiting() && resumed == 1);
+    session.resumed = {};
     // It has air as well, so the exposure is there too.
     CHECK(session.findChild<QDoubleSpinBox*>("exposure") && session.findChild<QCheckBox*>("eye-adapts"));
 

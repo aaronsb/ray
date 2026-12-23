@@ -177,6 +177,8 @@ int main(int argc, char* argv[]) {
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (console) {
         console->run = [&](const QString& line) { return session.run(line); };
+        console->waiting = [&] { return session.waiting(); };
+        session.resumed = [&] { console->work(); };
         console->here = [&] {
             auto here = session.here ? session.here() : commands::Here{};
             here.editor = !direct;
