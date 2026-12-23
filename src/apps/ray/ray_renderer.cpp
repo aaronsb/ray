@@ -1540,7 +1540,15 @@ static_assert(sizeof(CausticsPushConstants) == 128);
 
 bool RayRenderer::photonsPending() const {
     return m_field.room ? m_field.frame < 1024 || m_field.glassFrame < 1024
-                        : m_causticsActive && !m_physics && m_causticPasses < sunPassLimit;
+                        : m_causticsActive && !m_physics && m_causticPasses < sunPassLimit && sunIsUp();
+}
+
+// Below the horizon the sun of a land gives no light, and its rays would come
+// up through the ground.
+bool RayRenderer::sunIsUp() const {
+    float x, y, z;
+    m_lights.sun.getDirection(x, y, z);
+    return !m_land || y > 0;
 }
 
 // Meshes that cannot move reflect diffuse light. A moving one would leave a
@@ -1954,11 +1962,9 @@ void RayRenderer::updateCausticGridBounds() {
 // The hash accumulates across frames; a scene or sun change clears it first.
 void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     if (!m_causticsActive) return;
-    // Below the horizon the sun of a land gives no light, and its rays would
-    // come up through the ground.
+    if (!sunIsUp()) return;
     float sunDirX, sunDirY, sunDirZ;
     m_lights.sun.getDirection(sunDirX, sunDirY, sunDirZ);
-    if (m_land && sunDirY <= 0) return;
 
     const auto* lamp = m_physics ? &m_physics->scene() : nullptr;
     const bool cacheable = lamp && lamp->bounds;
@@ -2406,8 +2412,9 @@ void RayRenderer::buildAccelerationStructures() {
         m_devFuncs->vkFreeMemory(dev, memory, nullptr);
     };
 
-    // On a land this tree serves the caustics alone. It leaves out plants and
-    // ground, which have a tree of their own and change while it stays.
+    // On a land this tree serves the caustics, and pictures on the scene's own
+    // meshes when light is baked. It leaves out plants and ground, which have a
+    // tree of their own and change while it stays.
     std::set<uint32_t> own;
     for (size_t i = 0; m_land && i < ownInstances(); ++i) own.insert(m_meshInstances[i].meshId);
     std::set<uint32_t> ownMasks;
