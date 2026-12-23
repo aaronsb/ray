@@ -23,5 +23,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [015 · Splat levels for distant copies](ADR-015-splat-levels-for-distant-copies.md) | Working draft with measurements. Triangles up close and merged Gaussians far away, for forests of copies. |
 | [016 · Good enough now, exact when there is time](ADR-016-good-enough-now-exact-later.md) | Working draft with measurements. Remember answers about light, estimate new ones, and trace the open questions in full packs. |
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
+| [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
 
 The repository has no record numbered 007.

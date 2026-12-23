@@ -305,6 +305,17 @@ named `covers`, with a triangle in the color of each kind of ground.
 `folder/land.scene`. Read [ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md)
 for how it works.
 
+```lisp
+(planet (seed 1))
+```
+
+`planet` does the same on a ball as big as the Earth, with weather of its own.
+The scene starts in a valley at 43.7 degrees north, where y is the height
+over the ball in meters and north is -z. The camera can go anywhere, also far
+out into space. The scene then moves along, unless it has solids or meshes of
+its own. The option `--planet` writes such a scene as `folder/planet.scene`.
+Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`

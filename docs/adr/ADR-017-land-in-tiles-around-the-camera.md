@@ -48,4 +48,4 @@ The heights agree with the Python version to 6e-12 m, and a test checks that nei
 - Trees beyond 1.8 km cast no shadow. Hills do, through the height that their shadow reaches in four grids around the camera.
 - Walkers stand on the ground but walk through trees.
 - Small plants only show up to 230 m.
-- A planet needs places relative to the camera, since a float at 6,371 km is only good to half a meter. See the notes on faces in `land.h`.
+- A planet needs places relative to the camera. [ADR-018](ADR-018-a-planet-of-tiles.md) describes one.

@@ -15,6 +15,7 @@ effects or the [feature matrix](feature-matrix.md) for limitations.
 | Parsing | [sexp.h](../src/parametric/scene/sexp.h), [scene_loader.h](../src/parametric/scene/scene_loader.h) | Parse S-expressions, resolve includes and names, evaluate expressions and construct `SceneData` |
 | Motion | [scene_track.h](../src/parametric/scene/scene_track.h), [physics.cpp](../src/apps/ray/physics.cpp) | Sample authored channels and advance the Bullet world |
 | Landscape | [land.h](../src/parametric/land/land.h) | Make ground, plants and distant forest of any tile from a seed |
+| Planet | [planet.h](../src/parametric/land/planet.h), [weather.h](../src/parametric/land/weather.h) | The same for a ball as big as the Earth, and its clouds |
 | Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them on threads and bring them to the GPU |
 | Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
 
