@@ -138,13 +138,30 @@ When video memory is full, the kernel moves whole allocations to system memory, 
 
 **Two levels stay apart.** The lists of ADR-016 hold up to 524,288 questions for rays and 192 patches in a frame. The card fills and orders them itself, since the processor would hear of them too late. The scheduler sets how long these lists may be. It ranks thousands of pieces, not millions of questions. Which piece the questions came from is news for it.
 
+### How late may it be
+
+ADR-020 renews a thing when it would be wrong by a pixel. The latest time follows from that: distance times the angle of a pixel, over the speed of the camera across the view. A walker at 1.4 m/s has .6 s for a thing 1 km away and 2.8 s at 5 km. A flight at 150 m/s has 5 ms and 26 ms, so there distance buys next to nothing.
+
+**This is no new measure.** Rank is the error now, and the latest time is how long until the error shows. For a missing piece it adds nothing. For one that is there and ages, such as a map or the light on an opening, it says when to renew it, which the error now does not. It fills the field for the deadline.
+
+| Case | What to do |
+| --- | --- |
+| A ball falls, a shadow moves | Add its own speed. A cloud shadow at 9 m/s, 1 km away, has 90 ms |
+| A lamp is switched on | A step has no speed. Nobody can tell a short delay, unless they pressed the switch |
+| The camera turns | Old pieces stay right. New ones are due when they enter the view |
+| It jumps | All is due now, so the coarse stand-in shows |
+| A lens of 200 mm in place of 30 | 6.7 times less time |
+| A mirror | The whole path counts, and a curved mirror needs its own angle |
+
+**Cause before effect.** A deadline by distance alone breaks this: a far lamp could wait while the wall beside us, which is near, is lit at once. So a request may name the key it follows from, and is never shown before it. By reading the code, none of today's caches leads. Shadows of lamps, bounce light, reflections and the maps of trees and clouds use the state of this frame or an older one. They lag, and bounce light outlasts a lamp by one to three seconds. No test checks the order yet.
+
 ### Its boundary is plain data
 
 The scheduler knows nothing of Qt, Vulkan, threads or clocks. Numbers go in and orders come out, once a frame. `LightMemory` is built like this today and has tests without a card. It does not know what a piece is either. A kind is a number with a budget, and whoever asks for a piece works out its rank, from the focus, the horizon or whatever else counts there. So land, trees and clouds are examples in this record and no part of the boundary. An endless lattice of glass and lamps would use the same tables.
 
 | Goes in | Fields |
 | --- | --- |
-| Requests | Key, kind, rank, bytes, deadline as a number of a frame |
+| Requests | Key, kind, rank, bytes, deadline as a number of a frame, and the key it follows from, if any |
 | News | Keys that were made and what that cost, keys that were seen, keys that changed on the card, the last frame that the card has finished |
 | Budgets | Bytes in each memory, bytes and milliseconds for a frame |
 
