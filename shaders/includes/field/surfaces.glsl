@@ -155,6 +155,12 @@ float sphereVisibility(vec3 p, vec3 dir) {
 
 // Light that a thin leaf lets through from its other side, set by the caller.
 float throughLeaf = 0.;
+// Share of the sun a place gets if that is known, else -1 and a ray finds out.
+float sunKnown = -1.;
+uint sunSurface = 0u; // of a pixel in a landscape, which remembers its sun
+#ifndef ROOM_FIELD
+float cellSun(vec3 p, vec3 n, vec3 sun, uint surface);
+#endif
 
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
@@ -168,7 +174,13 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         vec3 normal;
         uint mesh;
         int mat;
-        if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
+        if (sunKnown >= 0.) {
+            visibility = sunKnown;
+#ifndef ROOM_FIELD
+        } else if (manyInstances && sunSurface != 0u) {
+            visibility = cellSun(origin,n,dir,sunSurface);
+#endif
+        } else if (hitMeshes(Ray(origin,dir),EPSILON,T_MAX,t,normal,mesh)) {
             // Rooms are bright all around. In a landscape the sky light does that.
             visibility = manyInstances ? 0. : .3;
         } else {

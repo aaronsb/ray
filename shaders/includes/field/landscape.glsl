@@ -9,8 +9,8 @@ layout(std430, binding=30) buffer Canopy {
 const int canopyCells = 512;
 #include "clouds.glsl"
 
-// Share of the sky's light that the leaves above p let through.
-float skyShare(vec3 p) {
+// Leaf area above p.
+float leafAbove(vec3 p) {
     vec2 at = (p.xz-canopyPlace.xy)/canopyPlace.z-.5;
     ivec2 c = ivec2(floor(at));
     vec2 f = at-vec2(c);
@@ -22,8 +22,12 @@ float skyShare(vec3 p) {
         vec2 w = mix(1.-f,f,vec2(o));
         if (leaf.x > 0.) above += w.x*w.y*leaf.x/(1.+exp(1.7*(p.y-leaf.y)/leaf.z));
     }
-    return exp(-.5*above);
+    return above;
 }
+// Share of the sky's light that the leaves let through.
+float skyShare(vec3 p) { return exp(-.5*leafAbove(p)); }
+// A good guess at the share of the sun, whose light comes in at a slant.
+float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,sun.y)); }
 
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
@@ -48,4 +52,137 @@ vec3 throughAir(vec3 color, vec3 dir, float far) {
     vec3 level = normalize(vec3(dir.x,max(dir.y,.02),dir.z));
     vec3 air = landscapeAir(level,normalize(sun.direction),sun.color,sun.intensity)*mix(.22,1.,sunlitAir(dir,far));
     return mix(air,color,left);
+}
+
+// Shadows of all plants, seen from the sun. Two numbers in a cell: the mean
+// place along the light and its spread, then how much leaf the light crosses.
+layout(std430, binding=32) readonly buffer Shade {
+    vec4 shadePlace; // corner, cell size, 0 for none
+    uvec2 shade[];
+};
+const int shadeSide = 4096;
+
+// Share of the sun between the plants, -1 outside the map.
+float treeShade(vec3 p, vec3 sun) {
+    vec3 u = normalize(cross(vec3(0.,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
+    ivec2 c = ivec2(floor(at));
+    if (shadePlace.w == 0. || any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(shadeSide-1)))) return -1.;
+    vec2 f = at-vec2(c);
+    float place = dot(p,sun), share = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        uvec2 cell = shade[q.y*shadeSide+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        float mean = float(cell.x & 0xffffffu)/1024.-8192., spread = .5*float(cell.x >> 24);
+        // Leaves grow in clumps, which let more light by than an even spread.
+        float amount = .75*float(cell.y)/4096./(1.+exp(clamp(1.7*(place-mean)/spread,-40.,40.)));
+        share += w.x*w.y*exp(-amount);
+    }
+    return share;
+}
+
+// The sun is a disk. Rays to all parts of it give shadows a soft edge that
+// widens with the distance to what casts them.
+vec3 towardSun(vec3 sun) {
+    float angle = 6.2831853*rand(), off = tan(pc.sunAngularRadius)*sqrt(rand());
+    vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.)));
+    return normalize(sun+off*(cos(angle)*u+sin(angle)*cross(sun,u)));
+}
+bool sunBlocked(vec3 p, vec3 sun) {
+    vec3 dir = towardSun(sun), normal;
+    float t;
+    uint mesh;
+    int mat;
+    p += dir*(2.*EPSILON+1.e-6*length(p));
+    return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh) || hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat);
+}
+
+// Where the answer for a key is stored. Of two slots, take the one that has
+// it, or else the one with fewer rays in it.
+uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) {
+    key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
+    tag = pcgHash(key ^ 0x9e3779b9u) >> 8;
+    uint slot = key & (sunSlots-1u), a = sunSeen[slot], b = sunSeen[slot^1u];
+    if (a >> 8 != tag && (b >> 8 == tag || (b >> 4 & 15u) < (a >> 4 & 15u))) {
+        slot ^= 1u;
+        a = b;
+    }
+    rays = a >> 8 == tag ? uvec2(a >> 4 & 15u,a & 15u) : uvec2(0u);
+    return slot;
+}
+void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
+    if (rays.x == 15u) rays = uvec2(8u,(rays.y+1u)/2u);
+    sunSeen[slot] = tag << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
+}
+
+// The share of the sun for a splat: from its rays so far, or a guess.
+float askSun(uint splat, uint instance, vec3 p, vec3 sun) {
+    // From afar the map of shadows is as good, and it costs no ray.
+    float mapped = treeShade(p,sun);
+    if (mapped >= 0. && length(p-pc.camPos) > 250.) return mapped;
+    uint tag;
+    uvec2 rays;
+    uint slot = sunSlot(splat ^ pcgHash(instance),sun,tag,rays);
+    // One ray at once, more over the next frames, and then one now and again,
+    // since the piece that is lit depends on the side in view.
+    uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
+    if (rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
+        uint n = atomicAdd(sunAsked,1u);
+        if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag);
+    }
+    return rays.x == 0u ? (mapped >= 0. ? mapped : sunShare(p,sun)) : float(rays.y)/float(rays.x);
+}
+
+uint cellKey(vec3 p, vec3 n, uint surface, int level) {
+    ivec3 cell = ivec3(floor(p/exp2(float(level))));
+    uint face = uint(dot(vec3(greaterThan(n,vec3(0.))),vec3(1.,2.,4.)));
+    return pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(surface ^ pcgHash(uint(level+64)*8u+face)))));
+}
+
+// The share of the sun for a surface that a camera ray met. A cell in the
+// world, about as wide as a pixel, collects rays from frame to frame, so an
+// edge stays where it is while the camera moves. Until it has enough of its
+// own, it leans on a cell four times as wide, which fills much sooner.
+float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
+    // From afar the map of shadows does without a ray. Closer by it stands in
+    // until there are enough of them.
+    float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
+    if (far == 1.) return mapped;
+    float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
+    int level = int(ceil(log2(wide)));
+    uint tag, broadTag;
+    uvec2 rays, broad;
+    uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
+    uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
+    uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
+    if (rays.x < 4u || (chance & (rays.x < 12u ? 1u : 31u)) == 0u) {
+        rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
+        bool blocked = sunBlocked(p,sun);
+        storeSun(slot,tag,rays,blocked);
+        storeSun(broadSlot,broadTag,broad,blocked);
+        rays += uvec2(1u,blocked ? 0u : 1u);
+        broad += uvec2(1u,blocked ? 0u : 1u);
+    }
+    // The wide cell counts as four rays at first and not at all in the end.
+    float lean = max(0.,4.-.4*float(rays.x));
+    float guess = float(broad.y)/float(max(1u,broad.x));
+    if (mapped >= 0.) guess = mix(guess,mapped,4./(4.+float(broad.x)));
+    return mix((float(rays.y)+lean*guess)/(float(rays.x)+lean),mapped,far);
+}
+
+// Pass 31 sends the rays, pass 32 sizes it.
+void sizeSun(uint i) {
+    if (i != 0u) return;
+    sunGroups = (min(sunAsked,sunBudget)+255u)/256u;
+    sunY = sunZ = 1u;
+}
+void sendSun(uint i) {
+    if (i >= min(sunAsked,sunBudget)) return;
+    SunRequest a = sunRequest[i];
+    vec3 sun, color, p = vec3(a.at[0],a.at[1],a.at[2]);
+    getSunLight(sun,color);
+    rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
+    uint word = sunSeen[a.slot];
+    storeSun(a.slot,a.tag,word >> 8 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),sunBlocked(p,sun));
 }

@@ -61,6 +61,22 @@ layout(std430, binding=29) buffer LevelRuns {
     Run run[];
 };
 
+// Which splats see the sun. Neither moves, so an answer holds from frame to
+// frame. A slot has 24 bits to tell splats apart, then how many rays were sent
+// and how many of them got through, 4 bits each.
+//
+// Lanes of a workgroup wait for each other, so a few rays here and there cost
+// as much as one for every splat. Splats therefore only ask, and pass 31
+// sends the rays of all of them side by side. Until then they make do with an
+// estimate from the map of the canopy.
+const uint sunSlots = 1u << 23, sunBudget = 1u << 18;
+struct SunRequest { float at[3]; uint slot, tag; };
+layout(std430, binding=31) buffer SunSeen {
+    uint sunGroups, sunY, sunZ, sunAsked;
+    uint sunSeen[sunSlots];
+    SunRequest sunRequest[];
+};
+
 struct PlacedLevel { vec3 p, n; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays

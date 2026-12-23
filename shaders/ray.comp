@@ -1385,6 +1385,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Matte end = ends[i];
         if (end.weight == vec3(0.)) continue;
         throughLeaf = end.through;
+        sunSurface = end.primary && pc.updateGI == 0u ? end.surface : 0u;
         vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
         color += light;
         if (i < part) transmitted += light;
@@ -1700,6 +1701,15 @@ void sampleLight(uint i) {
         vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
         float toward = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
         p += placed.spread*(reach*rand()*1.5 + facingViewer*toward);
+        if (material != cloudMaterial) {
+            vec3 sunward, sunColor;
+            // Each frame offers another piece for a ray to the sun.
+            rngState = pcgHash(rngState ^ pickedFrame);
+            any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
+            reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
+            vec3 piece = placed.p+placed.spread*(reach*rand()*1.5+facingViewer*toward);
+            if (getSunLight(sunward,sunColor)) sunKnown = askSun(i,surface,piece,sunward);
+        }
     } else if (living) {
         surface = live[i].surface;
         material = live[i].material;
@@ -1782,6 +1792,8 @@ void sampleLight(uint i) {
 
 void main() {
     if (pc.updateGI == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (pc.updateGI == 32u) { sizeSun(gl_GlobalInvocationID.x+gl_GlobalInvocationID.y); return; }
     if (pc.updateGI == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (pc.updateGI == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }

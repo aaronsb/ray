@@ -21,5 +21,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [013 · Offline Gaussian render](ADR-013-offline-gaussian-render.md) | Working draft. Placement on meshes is in use for the live splat view, and the offline mode exists as experiments that decide whether it is accepted. |
 | [014 · Remember light by lamp position](ADR-014-remember-light-by-lamp-position.md) | Working draft. The first experiment works behind a developer control. Keeps what a lamp does from a place in system memory, and blends it as lamps move. |
 | [015 · Splat levels for distant copies](ADR-015-splat-levels-for-distant-copies.md) | Working draft with measurements. Triangles up close and merged Gaussians far away, for forests of copies. |
+| [016 · Good enough now, exact when there is time](ADR-016-good-enough-now-exact-later.md) | Working draft with measurements. Remember answers about light, estimate new ones, and trace the open questions in full packs. |
 
 The repository has no record numbered 007.

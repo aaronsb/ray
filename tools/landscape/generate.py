@@ -198,7 +198,7 @@ def main():
 ; Written by tools/landscape/generate.py with seed {args.seed}.
 (physics off)
 (background 0.45 0.62 0.85)
-(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.00005))
+(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.00005))
 (obj-mesh ground "ground.obj") (instance ground (at 0 0 0) file-materials)
 """ + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in triangles) + "".join(lines) + f"""(gaussians "far.bin")
 (render (caustics off) (focal-length 30))

@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <future>
+#include <thread>
+#include "splat_levels.h"
 
 RayRenderer::WorldTree::~WorldTree() {
     auto* vk = r.m_devFuncs;
@@ -20,6 +23,10 @@ RayRenderer::WorldTree::~WorldTree() {
     vk->vkFreeMemory(dev, inputMemory, nullptr);
     vk->vkDestroyBuffer(dev, canopy, nullptr);
     vk->vkFreeMemory(dev, canopyMemory, nullptr);
+    vk->vkDestroyBuffer(dev, shade, nullptr);
+    vk->vkFreeMemory(dev, shadeMemory, nullptr);
+    vk->vkDestroyBuffer(dev, sun, nullptr);
+    vk->vkFreeMemory(dev, sunMemory, nullptr);
 }
 
 // A map of what shades the ground from the sky, seen from above. Each cell
@@ -148,6 +155,119 @@ void RayRenderer::WorldTree::createCanopy() {
     r.m_devFuncs->vkUnmapMemory(r.m_window->device(), canopyMemory);
 }
 
+// The shadows of all plants, in a map seen from the sun. A few hundred merged
+// Gaussians stand for each plant, and the shadow of a Gaussian is a Gaussian.
+// A cell holds how much leaf its ray of light crosses, and the mean and
+// spread of the place along the ray. treeShade in field/landscape.glsl reads
+// it, softly and without a ray.
+void RayRenderer::WorldTree::createShade() {
+    float x, y, z;
+    r.m_lights.sun.getDirection(x, y, z);
+    const QVector3D sun(x, y, z), u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+    std::vector<uint32_t> copies(r.m_meshRanges.size());
+    for (const auto& rec : r.m_meshInstances) ++copies[rec.meshId];
+    std::vector<std::vector<SplatLevels::Splat>> plants(copies.size());
+    std::vector<std::future<void>> work;
+    for (size_t m = 0; m < copies.size(); ++m) {
+        if (copies[m] < 8) continue; // the ground
+        work.push_back(std::async(std::launch::async, [&, m] {
+            const auto& range = r.m_meshRanges[m];
+            std::vector<SplatLevels::Triangle> list;
+            for (uint32_t i = range.triBase; i < range.triBase + range.triCount; ++i) {
+                const auto& t = r.m_meshTriangles[i];
+                auto corner = [&](uint32_t k) { return QVector3D(r.m_meshVertices[k].px, r.m_meshVertices[k].py, r.m_meshVertices[k].pz); };
+                list.push_back({corner(t.v0), corner(t.v1), corner(t.v2), t.materialId});
+            }
+            SplatLevels built;
+            built.build(list, [](const QVector3D&) { return 0u; });
+            for (const auto& level : built.levels)
+                if (level.count <= 300) {
+                    plants[m].assign(built.splats.begin() + level.first, built.splats.begin() + level.first + level.count);
+                    break;
+                }
+        }));
+    }
+    for (auto& w : work) w.get();
+    work.clear();
+    constexpr int side = shadeSide;
+    struct { float u, v, cell, on; } head{0, 0, 1, 0};
+    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    for (const auto& rec : r.m_meshInstances) {
+        if (plants[rec.meshId].empty()) continue;
+        const QVector3D at(rec.xform.px, rec.xform.py, rec.xform.pz);
+        const float a[] = {QVector3D::dotProduct(at, u), QVector3D::dotProduct(at, v)};
+        for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], a[k]), hi[k] = std::max(hi[k], a[k]);
+        head.on = 1;
+    }
+    constexpr float tall = 60; // a plant reaches this far from its foot
+    if (head.on) {
+        head.cell = (std::max(hi[0] - lo[0], hi[1] - lo[1]) + 2 * tall) / side;
+        head.u = lo[0] - tall;
+        head.v = lo[1] - tall;
+    }
+    struct Cell { float amount = 0; double place = 0, square = 0; };
+    std::vector<Cell> cells(size_t(side) * side);
+    const int strips = std::clamp(int(std::thread::hardware_concurrency()), 1, 32);
+    for (int strip = 0; strip < strips && head.on; ++strip)
+        work.push_back(std::async(std::launch::async, [&, strip] {
+            const int first = side * strip / strips, last = side * (strip + 1) / strips;
+            for (const auto& rec : r.m_meshInstances) {
+                const auto& plant = plants[rec.meshId];
+                const float foot = (QVector3D::dotProduct({rec.xform.px, rec.xform.py, rec.xform.pz}, v) - head.v) / head.cell;
+                if (plant.empty() || foot < first - tall / head.cell || foot > last + tall / head.cell) continue;
+                float m[12];
+                rec.xform.worldFromLocal(m);
+                const float scale2 = rec.xform.scale * rec.xform.scale;
+                // The directions of the map as the plant sees them.
+                auto turned = [&](const QVector3D& d) {
+                    return QVector3D(m[0] * d.x() + m[4] * d.y() + m[8] * d.z(), m[1] * d.x() + m[5] * d.y() + m[9] * d.z(), m[2] * d.x() + m[6] * d.y() + m[10] * d.z());
+                };
+                const auto lu = turned(u), lv = turned(v), ls = turned(sun);
+                const QVector3D base(m[3], m[7], m[11]);
+                const float bu = QVector3D::dotProduct(base, u) - head.u, bv = QVector3D::dotProduct(base, v) - head.v, bs = QVector3D::dotProduct(base, sun);
+                for (const auto& p : plant) {
+                    const QVector3D at(p.at[0], p.at[1], p.at[2]);
+                    auto along = [&](const QVector3D& a, const QVector3D& b) {
+                        return a.x() * (p.shape[0] * b.x() + p.shape[1] * b.y() + p.shape[2] * b.z()) + a.y() * (p.shape[1] * b.x() + p.shape[3] * b.y() + p.shape[4] * b.z()) +
+                               a.z() * (p.shape[2] * b.x() + p.shape[4] * b.y() + p.shape[5] * b.z());
+                    };
+                    // Widened a little by the cell and by the disk of the sun.
+                    const float grow = .3f * head.cell * head.cell;
+                    const float uu = along(lu, lu) + grow, vv = along(lv, lv) + grow, uv = along(lu, lv), det = uu * vv - uv * uv;
+                    const float a = (bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, b = (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f;
+                    const float place = bs + QVector3D::dotProduct(at, ls), far = along(ls, ls);
+                    const int ru = int(2.5f * std::sqrt(uu) / head.cell) + 1, rv = int(2.5f * std::sqrt(vv) / head.cell) + 1;
+                    // Leaves that face any way show half of their area.
+                    const float peak = .5f * p.area * scale2 / (6.2831853f * std::sqrt(det));
+                    for (int j = std::max(first, int(std::lround(b)) - rv); j <= std::min(last - 1, int(std::lround(b)) + rv); ++j)
+                        for (int i = std::max(0, int(std::lround(a)) - ru); i <= std::min(side - 1, int(std::lround(a)) + ru); ++i) {
+                            const float du = (i - a) * head.cell, dv = (j - b) * head.cell;
+                            const float e = .5f * (vv * du * du - 2 * uv * du * dv + uu * dv * dv) / det;
+                            if (e > 6) continue;
+                            const float t = peak * std::exp(-e);
+                            auto& c = cells[size_t(j) * side + i];
+                            c.amount += t, c.place += double(t) * place, c.square += double(t) * (double(place) * place + far);
+                        }
+                }
+            }
+        }));
+    for (auto& w : work) w.get();
+    const VkDeviceSize bytes = sizeof(head) + cells.size() * 8;
+    r.createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, shade, shadeMemory);
+    void* data = nullptr;
+    if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the shade");
+    memcpy(data, &head, sizeof(head));
+    auto* out = reinterpret_cast<uint32_t*>(static_cast<char*>(data) + sizeof(head));
+    for (const auto& c : cells) {
+        // The place to 24 bits, over 16 km, then the spread and the amount.
+        const double mean = c.amount > 0 ? c.place / c.amount : 0;
+        const float spread = c.amount > 0 ? float(std::sqrt(std::max(.04, c.square / c.amount - mean * mean))) : 1;
+        *out++ = uint32_t(std::clamp((mean + 8192) * 1024, 0., 16777215.)) | uint32_t(std::clamp(spread * 2, 1.f, 255.f)) << 24;
+        *out++ = uint32_t(std::clamp(c.amount * 4096, 0.f, 4294967040.f));
+    }
+    r.m_devFuncs->vkUnmapMemory(r.m_window->device(), shadeMemory);
+}
+
 void RayRenderer::WorldTree::loadGaussians(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     uint32_t n = 0;
@@ -215,6 +335,9 @@ void RayRenderer::createWorldTree() {
     t.scratchAddress = (address(t.scratch) + alignment - 1) & ~(alignment - 1);
     if (!m_gaussianFile.empty()) t.loadGaussians(m_gaussianFile);
     t.createCanopy();
+    t.createShade();
+    createBuffer(WorldTree::sunBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.sun, t.sunMemory);
     printf("  Instance tree over %u meshes\n", t.count);
 }
 
@@ -248,6 +371,15 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     constexpr auto building = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
     m_devFuncs->vkCmdPipelineBarrier(cmd, compute | building, building, 0, 1, &b, 0, nullptr, 0, nullptr);
+    if (t.sunStale || m_meshDirty) {
+        VkMemoryBarrier forget{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmd, compute, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &forget, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdFillBuffer(cmd, t.sun, 0, VK_WHOLE_SIZE, 0);
+        forget.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        forget.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, compute, 0, 1, &forget, 0, nullptr, 0, nullptr);
+        t.sunStale = false;
+    }
     m_vkCmdBuildAccelerationStructuresKHR(cmd, 1, &build, &ranges);
     b.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     b.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;

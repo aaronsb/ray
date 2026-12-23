@@ -5,11 +5,15 @@
 struct RayRenderer::WorldTree {
     RayRenderer& r;
     AccelerationStructure tree;
-    VkBuffer input{}, scratch{}, canopy{};
-    VkDeviceMemory inputMemory{}, scratchMemory{}, canopyMemory{};
+    VkBuffer input{}, scratch{}, canopy{}, sun{}, shade{};
+    VkDeviceMemory inputMemory{}, scratchMemory{}, canopyMemory{}, sunMemory{}, shadeMemory{};
     VkAccelerationStructureInstanceKHR* mapped = nullptr;
     VkDeviceAddress inputAddress = 0, scratchAddress = 0;
     std::vector<VkDeviceAddress> levels; // of m_bottomLevels
+    // Which places see the sun, as SunSeen in field/levels.glsl. Forgotten
+    // when a mesh moves, since its shadow moves along.
+    static constexpr VkDeviceSize sunBytes = 16 + (1 << 23) * 4ull + (1 << 18) * 20ull;
+    bool sunStale = true;
     std::vector<VkAccelerationStructureInstanceKHR> instances; // as last written
     std::vector<char> asSplats;          // instances that camera rays pass through
     uint32_t count = 0;
@@ -17,6 +21,8 @@ struct RayRenderer::WorldTree {
     explicit WorldTree(RayRenderer& renderer) : r(renderer) {}
     ~WorldTree();
     void createCanopy();
+    static constexpr int shadeSide = 4096; // as in field/landscape.glsl
+    void createShade();
     // Clouds and distant forest, already in place, in groups: place, six
     // numbers of the shape, the area it would hide, and 0 for cloud or 1 up
     // for one of the colors.
