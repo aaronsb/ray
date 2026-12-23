@@ -4,4 +4,5 @@
 (include "world.inc")
 (sun (azimuth 280) (elevation 36) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (include "town-built.inc")
+(include "town-land.inc")
 (include "town-views.inc")

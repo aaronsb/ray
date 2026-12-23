@@ -77,18 +77,17 @@ def write_plan(town, folder):
         lines.append(f"{head} (at {place(eye)}) (target {place(target)})" + (f" (focal-length {lens}) (key {key}))" if key else ")"))
     (folder / "town-views.inc").write_text("\n".join(lines) + "\n")
     box = lambda b: " ".join(f"{k:.2f}" for k in b)
-    lines = [note + "what covers the land.", "; Ray does not read this file yet. Plants should stay out of all these boxes, and",
-             "; the land may be made level below a house or a floor. A box is its lowest x and", "; z, then its highest.",
-             ";   (paving box)", ";   (field box)", ";   (house box height-of-its-floor)", ";   (yard box), a building with its steps and eaves", ";   (floor box height), for halls, posts and all other things"]
-    lines += [f"(paving {box(s.box(streets.HALF))})" for s in town.streets] + [f"(paving {box(b)})" for b in (town.square, town.court)] + [f"(field {box(town.field)})"]
+    lines = [note + "where no plants grow.", "; Paving has a meter more on each side, as tufts of grass are up to a meter wide.",
+             "; The comments give the floors of houses and halls: lowest x and z, highest x and", "; z, and the height. Ray does not read them."]
+    lines += [f"(clear (box {box(s.box(streets.HALF))}) (margin 1))" for s in town.streets] + [f"(clear (box {box(b)}) (margin 1))" for b in (town.square, town.court)]
+    lines.append(f"(clear (box {box(town.field)}))")
     for p in town.placed:
         m = town.models[p.model]
-        if m.parts:
-            lines.append(f"(yard {box(p.box)})")
+        lines.append(f"(clear (box {box(p.box)}))")  # with its steps and eaves
         for part in m.parts or [(*m.footprint(), 0.)]:
             a = sorted(plan.turned(k, p.turn) for k in (part[:2], part[2:4]))
             x, z = sorted(k[0] for k in a), sorted(k[1] for k in a)
-            lines.append(f"({'house' if m.parts else 'floor'} {box((p.x + x[0], p.z + z[0], p.x + x[1], p.z + z[1]))} {p.y + part[4]:.2f})")
+            lines.append(f"; {'house' if m.parts else 'floor'} {box((p.x + x[0], p.z + z[0], p.x + x[1], p.z + z[1]))} {p.y + part[4]:.2f}")
     (folder / "town-land.inc").write_text("\n".join(lines) + "\n")
 
 

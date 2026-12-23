@@ -8,6 +8,7 @@
 #include "scene_math.h"
 #include "scene_track.h"
 #include "../csg/csg.h"
+#include "../land/clearing.h"
 #include "../materials/material.h"
 #include "../bezier/patch_group.h"
 #include "../lights/lights.h"
@@ -109,6 +110,7 @@ struct SceneData {
     std::string gaussians; // file with clouds and distant forest, for landscapes
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
     bool planet = false;         // and it is a ball as big as the Earth
+    std::vector<Clearing::Box> clearing; // where its plants keep off, with the margins
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
@@ -328,6 +330,7 @@ public:
             if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
+            if (!data.land && !data.clearing.empty()) throw std::runtime_error("clear needs a land or a planet");
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             if (data.land) {
@@ -705,6 +708,8 @@ public:
             if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
             data_.planet = cmd == "planet";
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+        } else if (cmd == "clear") {
+            processClear(expr);
         } else if (cmd == "wind") {
             PhysicsScene::arity(expr, 2);
             double speed = 0, azimuth = 0;
@@ -739,6 +744,29 @@ public:
             processRender(expr);
         } else
             throw std::runtime_error("Unknown scene form " + cmd);
+    }
+
+    // (clear (box x0 z0 x1 z1) (margin m)) - no plant has its foot there
+    void processClear(const SExp& expr) {
+        static const std::string form = "Expected (clear (box x0 z0 x1 z1) (margin m)), with the lowest x and z first. The margin may be left out";
+        std::optional<Clearing::Box> box;
+        std::optional<double> margin;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            if (!p.isList() || !p.size() || !p[0].isSymbol()) throw std::runtime_error(form);
+            const auto& key = p.head();
+            if (key == "box" && !box && p.size() == 5) {
+                double v[4];
+                for (int k = 0; k < 4; ++k) v[k] = PhysicsScene::number(p[size_t(k) + 1], -1e7, 1e7, "clear box");
+                box = Clearing::Box{v[0], v[1], v[2], v[3]};
+            } else if (key == "margin" && !margin && p.size() == 2)
+                margin = PhysicsScene::number(p[1], 0, 1e5, "clear margin");
+            else
+                throw std::runtime_error(form + ". Found " + key + " with " + std::to_string(p.size() - 1) + " values" + ((key == "box" && box) || (key == "margin" && margin) ? ", for the second time" : ""));
+        }
+        if (!box || box->x0 >= box->x1 || box->z0 >= box->z1) throw std::runtime_error(form);
+        const double m = margin.value_or(0);
+        data_.clearing.push_back({box->x0 - m, box->z0 - m, box->x1 + m, box->z1 + m});
     }
 
     static bool symbolOn(const SExp& v) {

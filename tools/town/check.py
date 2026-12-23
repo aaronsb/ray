@@ -135,7 +135,7 @@ class Town:
         self.meshes = {f: Mesh(f) for f in sorted(set(files.values()))}
         self.stands = [Stand(files[m[1]].stem, self.meshes[files[m[1]]], [float(k) for k in m[2].split()], float(m[3] or 0))
                        for m in re.finditer(r"\(instance (\S+) \(at ([^)]+)\)(?: \(rotate 0 (\S+) 0\))? file-materials\)", text)]
-        for m in re.finditer(r"^\((house|floor) ([^)]+)\)", (SCENES / "town-land.inc").read_text(), re.M):
+        for m in re.finditer(r"^; (house|floor) ([-0-9. ]+)$", (SCENES / "town-land.inc").read_text(), re.M):
             p = [float(k) for k in m[2].split()]
             home = [s for s in houses(self) if s.box[0] < (p[0] + p[2]) / 2 < s.box[2] and s.box[1] < (p[1] + p[3]) / 2 < s.box[3]]
             assert len(home) == 1, f"{len(home)} buildings around {m[0].strip()}"
