@@ -11,6 +11,7 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include <future>
 #include "../../parametric/bezier/patch_group.h"
 #include "../../parametric/mesh/tessellate.h"
 #include "../../parametric/mesh/mesh.h"
@@ -178,6 +179,11 @@ public:
     bool exporting() const { return !m_exportPath.isEmpty(); }
     void cancelExport();
     bool setSplatOverlay(bool geometry, bool on);
+    bool canShowSplats() const;
+    bool showSplats(bool on);
+    bool showingSplats() const { return m_showSplats; }
+    bool setSplatSize(float size);
+    bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
@@ -211,7 +217,7 @@ public:
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
     bool meshBounce() const;
-    void meshesMoved();
+    void meshMoved(size_t index);
     bool photonsPending() const;
 
 
@@ -321,6 +327,20 @@ private:
     std::optional<parametric::SplatSet> m_splats;
     struct SplatPass;
     std::shared_ptr<SplatPass> m_splatPass;
+    // Gaussians placed on this scene's meshes, drawn in place of them
+    struct LiveSplat;
+    std::shared_ptr<SplatPass> m_livePass;
+    std::future<std::vector<LiveSplat>> m_placing;
+    bool m_showSplats = false;
+    float m_splatSize = 1;
+    uint32_t m_splatBudget = 1000000, m_placedBudget = 0;
+    void placeSplats();
+    bool liveSplats() const { return m_showSplats && m_livePass; }
+    uint32_t liveSplatCount() const;
+    float m_shownGpuMs = 0; // smoothed for the title
+    void adoptSplats();
+    void bindLiveSplats();
+    void recordLiveSplats(VkCommandBuffer cmd, RayPushConstants pc);
     struct SplatWriter;
     std::shared_ptr<SplatWriter> m_writer;
     int m_bakeView=0, m_bakeViews=1;
@@ -335,7 +355,7 @@ private:
     void initSplatPass();
     void releaseSplatPassImages();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
-    void rasterSplats(VkCommandBuffer cmd, VkFramebuffer target);
+    void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
     bool splatKey(int key);
@@ -381,6 +401,7 @@ private:
         uint32_t meshId;
         bool castsCaustics;
         bool updateProbe = false;
+        bool moves = false; // has moved since loading, so its light cannot be kept
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -396,7 +417,6 @@ private:
     void resetPhysicsCamera();
     VkBuffer m_meshInstanceBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_meshInstanceBufferMemory = VK_NULL_HANDLE;
-    bool m_meshesMove = false;     // Any mesh has moved since loading
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
@@ -576,6 +596,7 @@ signals:
     void exportProgress(int view, int views);
     void exportFinished(const QString& path, bool ok);
     void splatOverlayChanged(bool geometry, bool caustics);
+    void liveSplatsChanged(bool on);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);

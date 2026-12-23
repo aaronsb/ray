@@ -9,7 +9,9 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QQuaternion>
+#include <QVector2D>
 #include <QSaveFile>
 #include <QVulkanFunctions>
 #include <cstring>
@@ -38,11 +40,50 @@ constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr uint32_t histogramBytes = (4 + 65536) * 4;
 constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
+// packPrimaryNormal in primary.glsl
+uint32_t packNormal(QVector3D n) {
+    n /= std::max(1e-20f, std::abs(n.x()) + std::abs(n.y()) + std::abs(n.z()));
+    float x = n.x(), y = n.y();
+    if (n.z() < 0) {
+        x = (1 - std::abs(n.y())) * (n.x() >= 0 ? 1 : -1);
+        y = (1 - std::abs(n.x())) * (n.y() >= 0 ? 1 : -1);
+    }
+    auto pack = [](float v) { return uint32_t(uint16_t(int16_t(std::lround(std::clamp(v, -1.f, 1.f) * 32767)))); };
+    return pack(x) | pack(y) << 16;
+}
+
 void check(VkResult result) {
     if (result != VK_SUCCESS)
         qFatal("SplatPass Vulkan resource error %d", result);
 }
 } // namespace
+
+// One Gaussian on a mesh of this scene, as in ray.comp. Position and
+// covariance stay in the mesh's space, so that a moving mesh carries it along.
+struct RayRenderer::LiveSplat {
+    float cov[6]{};
+    uint32_t face = UINT32_MAX; // tells splat_vertex.vert to use one color
+    float confidence = 0;
+    uint32_t rgb[2]{}, normal, surface, material, image = UINT32_MAX;
+    float at[3], shape[6];
+    uint32_t spare[9]{};
+};
+
+// Where a triangle lies in its image, to read the picture on the CPU.
+struct ImageCorners {
+    QVector3D a, b, c;
+    QVector2D uvA, uvB, uvC;
+    QVector3D color(const QImage &image, QVector3D p) const {
+        const auto ab = b - a, ac = c - a, ap = p - a, n = QVector3D::crossProduct(ab, ac);
+        const float area2 = std::max(1e-30f, n.lengthSquared());
+        const float u = QVector3D::dotProduct(QVector3D::crossProduct(ap, ac), n) / area2;
+        const float v = QVector3D::dotProduct(QVector3D::crossProduct(ab, ap), n) / area2;
+        const auto uv = uvA + u * (uvB - uvA) + v * (uvC - uvA);
+        auto texel = [](float t, int size) { return std::clamp(int((t - std::floor(t)) * size), 0, size - 1); };
+        const QRgb rgb = image.pixel(texel(uv.x(), image.width()), texel(1 - uv.y(), image.height()));
+        return QVector3D(qRed(rgb), qGreen(rgb), qBlue(rgb)) / 255;
+    }
+};
 
 struct RayRenderer::SplatPass {
     RayRenderer &r;
@@ -53,6 +94,8 @@ struct RayRenderer::SplatPass {
         VkDeviceMemory memory{};
     };
     Buffer centers, shapes, order, samples;
+    Buffer staging; // holds newly placed Gaussians until the first frame copies them
+    uint32_t age = 0; // frames drawn since
     struct Image {
         VkImage image{};
         VkImageView view{};
@@ -88,6 +131,31 @@ struct RayRenderer::SplatPass {
     RayCamera previous{};
     bool dirty = true, geometry = false;
 
+    void upload(Buffer &dst, VkDeviceSize size, const std::function<void(char *)> &fill,
+                VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) {
+        r.createBuffer(size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                       dst.handle, dst.memory);
+        void *mapped;
+        check(vk->vkMapMemory(device, dst.memory, 0, size, 0, &mapped));
+        fill(static_cast<char *>(mapped));
+        vk->vkUnmapMemory(device, dst.memory);
+    }
+
+    // Gaussians placed on the scene's own meshes. The shader fills in their
+    // centers, world shapes and colors.
+    SplatPass(RayRenderer &renderer, const std::vector<LiveSplat> &placed)
+        : r(renderer), vk(r.m_devFuncs), device(r.m_window->device()) {
+        view.count = uint32_t(placed.size());
+        view.gain = 1; // footprint size
+        const VkDeviceSize bytes = placed.size() * sizeof(LiveSplat);
+        upload(staging, bytes, [&](char *p) { memcpy(p, placed.data(), bytes); }, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        r.createBuffer(bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
+        r.createBuffer(view.count * 16ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, centers.handle, centers.memory);
+        upload(samples, 16, [](char *p) { memset(p, 0, 16); });
+        createPipelines();
+    }
+
     SplatPass(RayRenderer &renderer, const parametric::SplatSet &set, QFile &file)
         : r(renderer), vk(r.m_devFuncs), device(r.m_window->device()) {
         for (auto root : r.m_csgScene.roots()) {
@@ -113,15 +181,6 @@ struct RayRenderer::SplatPass {
         view.x = axis(0);
         view.y = axis(1);
         view.z = axis(2);
-        auto upload = [&](Buffer &dst, VkDeviceSize size, auto fill) {
-            r.createBuffer(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                           dst.handle, dst.memory);
-            void *mapped;
-            check(vk->vkMapMemory(device, dst.memory, 0, size, 0, &mapped));
-            fill(static_cast<char *>(mapped));
-            vk->vkUnmapMemory(device, dst.memory);
-        };
         // Stream the PLY into the two GPU arrays, keeping only one chunk on the CPU.
         struct Shape {
             float cov[6];
@@ -212,6 +271,11 @@ struct RayRenderer::SplatPass {
                 p += 16;
             }
         });
+        createPipelines();
+        printf("Splat set: %u Gaussians, %zu surface triangles\n", view.count, faces);
+    }
+
+    void createPipelines() {
         r.createBuffer(histogramBytes + view.count * 8,
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
@@ -285,7 +349,6 @@ struct RayRenderer::SplatPass {
         };
         compute("splat_sort", sort);
         compute("splat_resolve", resolve);
-        printf("Splat set: %u Gaussians, %zu surface triangles\n", view.count, faces);
     }
 
     void resize() {
@@ -397,7 +460,7 @@ struct RayRenderer::SplatPass {
         vk->vkDestroyRenderPass(device, pass, nullptr);
         vk->vkDestroyPipelineLayout(device, layout, nullptr);
         vk->vkDestroyDescriptorSetLayout(device, bindings, nullptr);
-        for (auto buf : {centers, shapes, order, samples}) {
+        for (auto buf : {centers, shapes, order, samples, staging}) {
             vk->vkDestroyBuffer(device, buf.handle, nullptr);
             vk->vkFreeMemory(device, buf.memory, nullptr);
         }
@@ -405,6 +468,7 @@ struct RayRenderer::SplatPass {
 };
 
 void RayRenderer::initSplatPass() {
+    if (m_livePass) m_livePass->resize();
     if (!m_splatPass) {
         if (!m_splats)
             return;
@@ -424,12 +488,11 @@ void RayRenderer::initSplatPass() {
                                                                m_splatPass->view.gain > 0);
 }
 void RayRenderer::releaseSplatPassImages() {
-    if (m_splatPass)
-        m_splatPass->releaseImages();
+    for (auto &pass : {m_splatPass, m_livePass})
+        if (pass) pass->releaseImages();
 }
 
-void RayRenderer::rasterSplats(VkCommandBuffer cmd, VkFramebuffer target) {
-    auto &p = *m_splatPass;
+void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer target) {
     auto &v = p.view;
     auto vk = m_devFuncs;
     auto push = [&] { vk->vkCmdPushConstants(cmd, p.layout, stages, 0, sizeof(v), &v); };
@@ -509,7 +572,7 @@ void RayRenderer::scheduleProbes(VkCommandBuffer cmd) {
     v.width = v.height = jobs.side;
     v.focal = jobs.side*.5f;
     v.plane = {};
-    rasterSplats(cmd,p.probe);
+    rasterSplats(cmd,p,p.probe);
     v = saved;
 
     VkImageMemoryBarrier ready{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -578,13 +641,13 @@ void RayRenderer::recordSplatPass(VkCommandBuffer cmd, const RayPushConstants &p
             v.right = reflect(v.right);
             v.down = reflect(v.down);
             v.forward = reflect(v.forward);
-            rasterSplats(cmd, p.reflected);
+            rasterSplats(cmd, p, p.reflected);
             v = saved;
             barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         }
         v.plane = {};
-        rasterSplats(cmd, p.framebuffer);
+        rasterSplats(cmd, p, p.framebuffer);
     }
     v.plane = plane;
     barrier(compute, write, compute, read | write);
@@ -656,6 +719,232 @@ bool RayRenderer::splatKey(int key) {
         return false;
     markCameraMotion();
     return true;
+}
+
+// Place Gaussians on every matte mesh. This takes seconds, so the result
+// arrives on a worker thread while the traced picture stays up.
+bool RayRenderer::canShowSplats() const {
+    if (m_field.room || m_splatPass || !m_lensBuffer) return false;
+    const auto matte = [&](uint32_t id) {
+        const auto type = parametric::MaterialType(m_materials.materials().at(id).type);
+        return type == parametric::MaterialType::Diffuse || type >= parametric::MaterialType::Checker;
+    };
+    return std::any_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto &inst) {
+        if (inst.materialId != UINT32_MAX) return matte(inst.materialId);
+        const auto &range = m_meshRanges[inst.meshId];
+        return std::any_of(m_meshTriangles.begin() + range.triBase, m_meshTriangles.begin() + range.triBase + range.triCount,
+                           [&](const auto &t) { return matte(t.materialId); });
+    });
+}
+
+void RayRenderer::placeSplats() {
+    if (m_placing.valid()) return; // adoptSplats checks the count again
+    m_placedBudget = m_splatBudget;
+    // Every copy of a mesh shares one placement. The budget follows area.
+    struct Asset {
+        QMatrix4x4 back;
+        std::vector<SplatPlacement::Facet> facets;
+        std::vector<ImageCorners> images; // by the face of a facet
+        std::vector<std::pair<uint32_t, uint32_t>> copies; // instance, its material
+        double area = 0;
+    };
+    std::map<uint32_t, Asset> assets;
+    double total = 0;
+    for (uint32_t i = 0; i < m_meshInstances.size(); ++i) {
+        const auto &inst = m_meshInstances[i];
+        auto &asset = assets[inst.meshId];
+        asset.copies.push_back({i, inst.materialId});
+        float m[12];
+        inst.xform.worldFromLocal(m);
+        const QMatrix4x4 move(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
+        if (asset.copies.size() == 1) {
+            asset.back = move.inverted();
+            const auto &range = m_meshRanges[inst.meshId];
+            for (uint32_t t = range.triBase; t < range.triBase + range.triCount; ++t) {
+                const auto &tri = m_meshTriangles[t];
+                auto corner = [&](uint32_t v) {
+                    const auto &p = m_meshVertices[v];
+                    return move.map(QVector3D(p.px, p.py, p.pz));
+                };
+                SplatPlacement::Facet f{corner(tri.v0), corner(tri.v1), corner(tri.v2), {}, 0, tri.materialId};
+                f.normal = QVector3D::crossProduct(f.b - f.a, f.c - f.a).normalized();
+                if (f.normal.isNull()) continue;
+                const auto &v = m_meshVertices[tri.v0];
+                if (QVector3D::dotProduct(f.normal, move.mapVector(QVector3D(v.nx, v.ny, v.nz))) < 0) f.normal *= -1;
+                asset.area += .5 * QVector3D::crossProduct(f.b - f.a, f.c - f.a).length();
+                f.face = uint32_t(asset.images.size());
+                const auto &b = m_meshVertices[tri.v1], &c = m_meshVertices[tri.v2];
+                asset.images.push_back({f.a, f.b, f.c, {v.u, v.v}, {b.u, b.v}, {c.u, c.v}});
+                asset.facets.push_back(f);
+            }
+        }
+        total += asset.area;
+    }
+    std::vector<char> matte;
+    std::vector<QString> pictures; // by material
+    for (const auto &m : m_materials.materials()) {
+        const bool textured = m.type == uint32_t(parametric::MaterialType::Diffuse) && m.baseMap;
+        pictures.push_back(textured ? QString::fromStdString(m_materials.images().at(m.baseMap - 1).color) : QString());
+        matte.push_back(m.type == uint32_t(parametric::MaterialType::Diffuse) ||
+                        m.type >= uint32_t(parametric::MaterialType::Checker));
+    }
+    const auto &limits = m_window->physicalDeviceProperties()->limits;
+    const size_t room = std::min<size_t>(limits.maxStorageBufferRange / sizeof(LiveSplat),
+                                         256ull * limits.maxComputeWorkGroupCount[0]);
+    m_placing = std::async(std::launch::async, [assets = std::move(assets), matte = std::move(matte), pictures = std::move(pictures), total, room, budget = m_splatBudget]() mutable {
+        std::vector<LiveSplat> out;
+        // Light changes later, so only the pictures count as detail.
+        std::vector<QImage> images;
+        for (const auto &path : pictures)
+            images.push_back(path.isEmpty() ? QImage() : QImage(path).convertToFormat(QImage::Format_RGB32));
+        for (auto &[mesh, asset] : assets) {
+            const SplatPlacement::Shade detail = [&, corners = &asset.images](const auto &at, auto &color) {
+                color.clear();
+                for (const auto &s : at) {
+                    const auto &image = images.at(s.material);
+                    color.push_back(image.isNull() ? QVector3D(.5f, .5f, .5f) : corners->at(s.face).color(image, s.position));
+                }
+                return true;
+            };
+            const auto own = std::partition(asset.facets.begin(), asset.facets.end(), [&](const auto &f) {
+                return std::any_of(asset.copies.begin(), asset.copies.end(), [&](const auto &copy) {
+                    return matte.at(copy.second == UINT32_MAX ? f.material : copy.second);
+                });
+            });
+            asset.facets.erase(own, asset.facets.end());
+            std::deque<SplatPlacement::Sample> model;
+            if (asset.facets.empty() ||
+                !SplatPlacement::cover(asset.facets, size_t(std::max(1., double(budget) * asset.area / total)), detail, model)) continue;
+            for (const auto &[instance, material] : asset.copies)
+                for (const auto &s : model) {
+                    const uint32_t id = material == UINT32_MAX ? s.material : material;
+                    if (!matte.at(id) || out.size() == room) continue;
+                    LiveSplat live{};
+                    const auto at = asset.back.map(s.position), n = asset.back.mapVector(s.normal).normalized();
+                    const QVector3D axes[] = {asset.back.mapVector(s.tangent * s.sigma),
+                                              asset.back.mapVector(QVector3D::crossProduct(s.normal, s.tangent) * s.across),
+                                              asset.back.mapVector(s.normal * (.1f * std::min(s.sigma, s.across)))};
+                    for (int i = 0, k = 0; i < 3; ++i) {
+                        live.at[i] = at[i];
+                        for (int j = i; j < 3; ++j, ++k)
+                            for (const auto &a : axes) live.shape[k] += a[i] * a[j];
+                    }
+                    live.normal = packNormal(n);
+                    live.surface = 0x80000000u | instance;
+                    live.material = id;
+                    out.push_back(live);
+                }
+        }
+        return out;
+    });
+}
+
+bool RayRenderer::setSplatCount(uint32_t count) {
+    m_splatBudget = count;
+    if (m_showSplats && count != m_placedBudget) placeSplats();
+    markCameraMotion();
+    return true;
+}
+
+bool RayRenderer::showSplats(bool on) {
+    if (on && !canShowSplats()) return false;
+    m_showSplats = on;
+    if (on && !m_livePass) placeSplats();
+    emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(on);
+    markCameraMotion();
+    return true;
+}
+
+uint32_t RayRenderer::liveSplatCount() const { return m_livePass->view.count; }
+
+bool RayRenderer::setSplatSize(float size) {
+    m_splatSize = size;
+    markCameraMotion();
+    return true;
+}
+
+// Take a finished placement before the frame records anything.
+void RayRenderer::adoptSplats() {
+    if (!m_placing.valid() || m_placing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const auto placed = m_placing.get();
+    if (m_placedBudget != m_splatBudget) placeSplats();
+    if (placed.empty()) {
+        qWarning("No Gaussians could be placed on this scene");
+        m_showSplats = false;
+        emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(false);
+        return;
+    }
+    m_devFuncs->vkDeviceWaitIdle(m_window->device());
+    m_livePass = std::make_shared<SplatPass>(*this, placed);
+    m_livePass->resize();
+    bindLiveSplats();
+    printf("Live splats: %zu Gaussians\n", placed.size());
+    markCameraMotion();
+}
+
+// Bindings 19 and 20 of ray.comp. Without live Gaussians nothing reads them.
+void RayRenderer::bindLiveSplats() {
+    if (m_field.room) return;
+    const VkBuffer buffers[] = {m_livePass ? m_livePass->centers.handle : m_gaussianBuffer,
+                                m_livePass ? m_livePass->shapes.handle : m_gaussianBuffer};
+    for (uint32_t i = 0; i < 2; ++i) {
+        const VkDescriptorBufferInfo info{buffers[i], 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = m_descriptorSet;
+        write.dstBinding = 19 + i;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &info;
+        m_devFuncs->vkUpdateDescriptorSets(m_window->device(), 1, &write, 0, nullptr);
+    }
+}
+
+void RayRenderer::recordLiveSplats(VkCommandBuffer cmd, RayPushConstants pc) {
+    auto &p = *m_livePass;
+    auto &v = p.view;
+    auto vk = m_devFuncs;
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    constexpr auto read = VK_ACCESS_SHADER_READ_BIT, write = VK_ACCESS_SHADER_WRITE_BIT;
+    auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
+        VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        b.srcAccessMask = src;
+        b.dstAccessMask = dst;
+        vk->vkCmdPipelineBarrier(cmd, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    auto light = [&](uint32_t pass) {
+        pc.updateGI = pass;
+        pc.sliceIndex = v.count;
+        vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        vk->vkCmdDispatch(cmd, (v.count + 255) / 256, 1, 1);
+        barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, read | write);
+    };
+    barrier(compute, write, compute, read | write);
+    if (!p.age) {
+        const VkBufferCopy all{0, 0, v.count * sizeof(LiveSplat)};
+        vk->vkCmdCopyBuffer(cmd, p.staging.handle, p.shapes.handle, 1, &all);
+        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, compute, read | write);
+        light(18);
+    } else if (p.age == uint32_t(m_window->concurrentFrameCount()) + 1) {
+        vk->vkDestroyBuffer(p.device, p.staging.handle, nullptr);
+        vk->vkFreeMemory(p.device, p.staging.memory, nullptr);
+        p.staging = {};
+    }
+    ++p.age;
+    light(17);
+    v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
+    v.focal = pc.height / m_camera.filmScale;
+    v.right = m_camera.right();
+    v.down = -m_camera.up();
+    v.forward = m_camera.forward();
+    v.gain = m_splatSize;
+    rasterSplats(cmd, p, p.framebuffer);
+    barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write,
+            compute, read | write);
+    vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &p.set, 0, nullptr);
+    vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.resolve);
+    v.pass = 6;
+    vk->vkCmdPushConstants(cmd, p.layout, stages, 0, sizeof(v), &v);
+    vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
 }
 
 // Write the same binary Gaussian PLY layout that the scene reader accepts.

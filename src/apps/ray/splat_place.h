@@ -510,7 +510,7 @@ struct SplatPlacement {
 
     // One triangle of a mesh instance in world space.
     // The rim bits mark edges ab, bc and ca that form an outline.
-    struct Facet { V a, b, c, normal; uint32_t surface, material, rim = 0; };
+    struct Facet { V a, b, c, normal; uint32_t surface, material, rim = 0, face = 0; };
 
     // Edges compare by their rounded end points, in either direction.
     struct EdgeHash {
@@ -618,19 +618,19 @@ struct SplatPlacement {
             const float ab = (f.b - f.a).lengthSquared(), bc = (f.c - f.b).lengthSquared(),
                         ca = (f.a - f.c).lengthSquared();
             const uint32_t r = f.rim;
-            if (bc >= ab && bc >= ca) f = {f.b, f.c, f.a, f.normal, f.surface, f.material, r >> 1 | (r & 1) << 2};
-            else if (ca >= ab) f = {f.c, f.a, f.b, f.normal, f.surface, f.material, r >> 2 | (r & 3) << 1};
+            if (bc >= ab && bc >= ca) f = {f.b, f.c, f.a, f.normal, f.surface, f.material, r >> 1 | (r & 1) << 2, f.face};
+            else if (ca >= ab) f = {f.c, f.a, f.b, f.normal, f.surface, f.material, r >> 2 | (r & 3) << 1, f.face};
             return f;
         };
         auto halve = [&](Facet f) {
             f = longestFirst(f);
             const V m = .5f * (f.a + f.b);
-            return std::pair{Facet{f.a, m, f.c, f.normal, f.surface, f.material, f.rim & 5},
-                             Facet{m, f.b, f.c, f.normal, f.surface, f.material, f.rim & 3}};
+            return std::pair{Facet{f.a, m, f.c, f.normal, f.surface, f.material, f.rim & 5, f.face},
+                             Facet{m, f.b, f.c, f.normal, f.surface, f.material, f.rim & 3, f.face}};
         };
         auto at = [](const Facet& f, float u, float v, float w) {
             const V p = u * f.a + v * f.b + w * f.c;
-            return Sample{p, f.normal, -f.normal, 0, f.surface, f.material, V(), 0};
+            return Sample{p, f.normal, -f.normal, 0, f.surface, f.material, V(), 0, f.face};
         };
         std::vector<Facet> pieces;
         // Triangles too small for a Gaussian of their own join the others in
@@ -638,7 +638,12 @@ struct SplatPlacement {
         const float cube = std::sqrt(cell / 8);
         // The two halves of a quad go the same way.
         std::map<std::array<int, 8>, Cluster> clusters;
-        auto tiny = [&](const Facet& f) { return areaOf(f) < cell / 16; };
+        // So do long narrow strips. One Gaussian along such a strip sorts by
+        // its center and shows in front of whatever covers its ends.
+        auto tiny = [&](const Facet& f) {
+            const float length = std::max({(f.b - f.a).length(), (f.c - f.b).length(), (f.a - f.c).length()});
+            return areaOf(f) < cell / 16 || (length > 12 * cube && areaOf(f) < .25f * cube * length);
+        };
         std::unordered_set<std::array<int, 6>, EdgeHash> split;
         for (const auto& f : facets)
             if (tiny(f)) {
@@ -649,10 +654,23 @@ struct SplatPlacement {
             const float area = areaOf(f);
             const Facet longest = longestFirst(f);
             if (tiny(f) || (area < cell / 8 && split.count(edgeKey(longest.a, longest.b)))) {
-                const V c = (f.a + f.b + f.c) / 3;
-                clusters[{int(std::floor(c.x() / cube)), int(std::floor(c.y() / cube)), int(std::floor(c.z() / cube)),
-                          int(std::lround(f.normal.x())), int(std::lround(f.normal.y())), int(std::lround(f.normal.z())),
-                          int(f.surface), int(f.material)}].add(f, area);
+                // Cut a long sliver to the size of the cube first. Averaged whole,
+                // two of them make a needle that touches neither.
+                std::vector<Facet> stack{f};
+                while (!stack.empty()) {
+                    const Facet g = longestFirst(stack.back());
+                    stack.pop_back();
+                    if ((g.b - g.a).length() > 1.5f * cube) {
+                        const auto [left, right] = halve(g);
+                        stack.push_back(left);
+                        stack.push_back(right);
+                        continue;
+                    }
+                    const V c = (g.a + g.b + g.c) / 3;
+                    clusters[{int(std::floor(c.x() / cube)), int(std::floor(c.y() / cube)), int(std::floor(c.z() / cube)),
+                              int(std::lround(g.normal.x())), int(std::lround(g.normal.y())), int(std::lround(g.normal.z())),
+                              int(g.surface), int(g.material)}].add(g, areaOf(g));
+                }
                 continue;
             }
             std::vector<Facet> stack{f};

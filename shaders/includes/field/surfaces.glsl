@@ -178,6 +178,8 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
+    // Live Gaussians cover this pixel. It only asks the field for light here.
+    if (primary && pc.updateGI == 0u && (pc.fieldFlags & 65536u) != 0u && (surface & 0x80000000u) != 0u) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += sampleCausticMap(p,n)*albedo;

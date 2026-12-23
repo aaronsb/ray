@@ -251,7 +251,11 @@ bool SceneSession::command(const QJsonArray& args) {
         if (args.size() != 1) return false;
     } else if (op == "viewpoint") {
         if (args.size() != 2 || args[1].toString().isEmpty()) return false;
-    } else if (op == "splat-geometry" || op == "splat-caustics") {
+    } else if (op == "splat-count") {
+        if (args.size() != 2 || args[1].toInt() < 1000 || args[1].toInt() > 4000000) return false;
+    } else if (op == "splat-size") {
+        if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
+    } else if (op == "splat-geometry" || op == "splat-caustics" || op == "show-splats") {
         if (args.size() != 2 || !args[1].isBool()) return false;
     } else if (op == "antialias") {
         if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
@@ -620,6 +624,7 @@ void SceneSession::showInspector(const Scene& scene) {
     antialias->setToolTip(tr("Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still."));
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
+    if (!scene.splats) addLiveSplatControls(layout);
     addOrbitControls(layout);
     auto* tree = new QTreeWidget;
     tree->setHeaderLabels({"Definition", "Arguments"});
@@ -688,6 +693,42 @@ void SceneSession::addCaptureControls(QVBoxLayout* layout, const Scene& scene) {
         contactInfo->setWordWrap(true);
         form->addWidget(contactInfo);
     }
+}
+
+// Swap the traced meshes for Gaussians placed on them, in any scene.
+void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
+    auto* box = new QCheckBox(tr("Show meshes as splats (F6)"));
+    box->setObjectName("show-splats");
+    box->setToolTip(tr("Place a million Gaussians on the matte meshes and light them every frame. "
+                       "Glass, metal, lamps and simple shapes stay traced. Placing them takes a few seconds."));
+    connect(box, &QCheckBox::clicked, this, [this, box](bool on) {
+        if (!command({"show-splats", on})) box->setChecked(!on);
+    });
+    layout->addWidget(box);
+    auto* row = new QHBoxLayout;
+    auto* count = new QComboBox;
+    count->setObjectName("splat-count");
+    for (const auto& [label, value] : {std::pair{tr("300k"), 300000}, {tr("1M"), 1000000}, {tr("3M"), 3000000}})
+        count->addItem(label, value);
+    count->setCurrentIndex(1);
+    count->setToolTip(tr("More splats show finer pictures and take longer to place, light and draw."));
+    connect(count, &QComboBox::currentIndexChanged, this,
+            [this, count] { command({"splat-count", count->currentData().toInt()}); });
+    row->addWidget(new QLabel(tr("Splats")));
+    row->addWidget(count);
+    auto* size = new QSlider(Qt::Horizontal);
+    size->setObjectName("splat-size");
+    size->setRange(5, 100);
+    size->setValue(100);
+    size->setToolTip(tr("Shrink the splats to see each one."));
+    connect(size, &QSlider::valueChanged, this, [this](int percent) { command({"splat-size", percent / 100.}); });
+    row->addWidget(new QLabel(tr("Size")));
+    row->addWidget(size);
+    layout->addLayout(row);
+}
+
+void SceneSession::updateLiveSplats(bool on) {
+    if (auto* box = panel ? panel->findChild<QCheckBox*>("show-splats") : nullptr) box->setChecked(on);
 }
 
 void SceneSession::updateSplatOverlay(bool geometry, bool caustics) {

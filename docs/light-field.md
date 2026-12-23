@@ -126,9 +126,9 @@ across the view. The pixel positions stay fixed.
    requests. A general batch traces 32 stratified cosine-weighted directions
    for one diffuse bounce. Analytic surfaces, the floor and fixed meshes
    contribute. A miss contributes ambient light. Every mesh can receive the
-   result. In a scene with physics or a track that moves a mesh, or once a
-   command or auto-spin has moved one, the bounce ray and its shadow test skip
-   meshes. A moving one would leave a permanent shadow.
+   result. In a scene with physics the bounce ray and its shadow test skip
+   all meshes. Elsewhere they skip only a mesh that a track, a command or
+   auto-spin has moved. A moving one would leave a permanent shadow.
    When tracks move only lights, old measurements stay and newer ones
    replace them step by step, so bounced light trails a moving lamp a little.
    A track that moves any other shape still clears the field each frame.

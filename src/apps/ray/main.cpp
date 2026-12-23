@@ -214,6 +214,9 @@ int main(int argc, char* argv[]) {
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")
                 return renderer->setSplatOverlay(args[0] == "splat-geometry", args[1].toBool());
+            if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
+            if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
+            if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
             if (args[0] == "export-ply")
                 return renderer->queueSplatExport(args[1].toString(), args.at(2).toInt(1), args.at(3).toInt(1));
             if (args[0] == "save-image") {
@@ -265,6 +268,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::exportProgress, &session, &SceneSession::exportProgress);
         QObject::connect(&window, &RayWindow::exportFinished, &session, &SceneSession::exportFinished);
         QObject::connect(&window, &RayWindow::splatOverlayChanged, &session, &SceneSession::updateSplatOverlay);
+        QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);

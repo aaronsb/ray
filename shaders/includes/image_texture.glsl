@@ -44,21 +44,27 @@ bool cutAway(uint face, vec2 at) {
 
 const uint noFace = 0xffffffffu;
 
+// Barycentric weights of the second and third corner at a world point.
+vec2 cornerWeights(uint instance, uint face, vec3 p) {
+    MeshInstance inst = meshInstances[instance];
+    vec4 wp = vec4(p,1.);
+    MeshTriangle tri = meshTris[face];
+    vec3 a = meshVerts[tri.v0].posNx.xyz;
+    vec3 ab = meshVerts[tri.v1].posNx.xyz-a, ac = meshVerts[tri.v2].posNx.xyz-a;
+    vec3 ap = vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp)) - a;
+    vec3 n = cross(ab,ac);
+    float area2 = dot(n,n);
+    return area2 > 0. ? vec2(dot(cross(ap,ac),n),dot(cross(ab,ap),n))/area2 : vec2(0.);
+}
+
 // Image color at a world point on a triangle. The coordinates come from
 // the point itself, so camera hits and baked points agree.
 vec3 imageColor(uint image, uint instance, uint face, vec3 p) {
     if (face == noFace) return vec3(1.);
-    MeshInstance inst = meshInstances[instance];
-    vec4 wp = vec4(p,1.);
     MeshTriangle tri = meshTris[face];
-    MeshVertex a = meshVerts[tri.v0], b = meshVerts[tri.v1], c = meshVerts[tri.v2];
-    vec3 ab = b.posNx.xyz-a.posNx.xyz, ac = c.posNx.xyz-a.posNx.xyz;
-    vec3 ap = vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp)) - a.posNx.xyz;
-    vec3 n = cross(ab,ac);
-    float area2 = dot(n,n);
-    vec2 weight = area2 > 0. ? vec2(dot(cross(ap,ac),n),dot(cross(ab,ap),n))/area2 : vec2(0.);
-    return sampleImage(image, a.nyzUV.zw + weight.x*(b.nyzUV.zw-a.nyzUV.zw)
-                                         + weight.y*(c.nyzUV.zw-a.nyzUV.zw)).rgb;
+    vec2 a = meshVerts[tri.v0].nyzUV.zw, weight = cornerWeights(instance,face,p);
+    return sampleImage(image, a + weight.x*(meshVerts[tri.v1].nyzUV.zw-a)
+                                + weight.y*(meshVerts[tri.v2].nyzUV.zw-a)).rgb;
 }
 
 // Triangle under a known surface point. Look along the normal from just

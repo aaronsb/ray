@@ -36,6 +36,9 @@ void main() {
     vec4 a = shape[id].xx;
     vec2 b = shape[id].yy;
     mat3 cov = mat3(a.xyz,vec3(a.y,a.w,b.x),vec3(a.z,b.xy));
+    // A Gaussian placed on this scene carries one color, lit this frame.
+    bool live = shape[id].surfaceId == 0xffffffffu;
+    if (live) cov *= view.gain*view.gain;
     float xx=max(0.,dot(dx,cov*dx))+.3;
     float yy=max(0.,dot(dy,cov*dy))+.3;
     float xy=dot(dx,cov*dy);
@@ -47,6 +50,11 @@ void main() {
     uv = 3.34*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
     gl_Position=vec4(2.*(slope*view.focal+offset)/vec2(view.width,view.height),0,1);
+    if (live) {
+        color=vec4(unpackHalf2x16(shape[id].sh[0]),unpackHalf2x16(shape[id].sh[1]).x,p.w);
+        surface=vec3(min(z,60000.),0.,0.);
+        return;
+    }
     color=vec4(radiance(id,normalize(mat3(view.x,view.y,view.z)*d)),p.w);
     float confidence=shape[id].confidence;
     uint face=shape[id].surfaceId;
