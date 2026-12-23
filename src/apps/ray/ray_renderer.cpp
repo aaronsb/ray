@@ -160,6 +160,7 @@ void RayRenderer::initResources() {
         if (sceneData.camera) applyCamera(*sceneData.camera);
         m_initialCamera = m_camera;
         m_viewpoints = std::move(sceneData.viewpoints);
+        m_walkHeight = sceneData.walkHeight;
         if (sceneData.animated.empty())
             m_scene.reset();
         else {
@@ -559,6 +560,7 @@ void RayRenderer::startNextFrame() {
             markCameraMotion();
         }
     }
+    if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const std::array orbit{m_camera.targetX, m_camera.targetY, m_camera.targetZ,
                            m_camera.distance, m_orbitSpeed};
     if (orbit != m_reportedOrbit) {
@@ -643,7 +645,7 @@ void RayRenderer::startNextFrame() {
         ((photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
-        (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_autoSpin && !m_meshInstances.empty()) ||
+        (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
         m_field.probes.pending || refine) {
         m_window->requestUpdate();
     } else {
@@ -804,6 +806,17 @@ void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
     m_camera.elevation = std::atan2(y, std::hypot(x, z));
 }
 
+void RayRenderer::applyTrackCamera(const parametric::SceneData& frame) {
+    const auto& changed = m_scene->animated;
+    if (changed.count("camera") && !autoOrbit()) applyCamera(*frame.camera);
+    if (changed.count("aperture")) m_render.aperture = frame.render.aperture;
+    if (changed.count("focus-distance")) m_render.focusDistance = frame.render.focusDistance;
+    if (changed.count("focal-length")) {
+        m_render.focalLength = frame.render.focalLength;
+        m_camera.filmScale = 24.f / m_render.focalLength;
+    }
+}
+
 void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     m_trackTime += std::min(dt, .1);
     parametric::SceneData frame;
@@ -823,13 +836,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
         return;
     }
     const auto& changed = m_scene->animated;
-    if (changed.count("camera") && !autoOrbit()) applyCamera(*frame.camera);
-    if (changed.count("aperture")) m_render.aperture = frame.render.aperture;
-    if (changed.count("focus-distance")) m_render.focusDistance = frame.render.focusDistance;
-    if (changed.count("focal-length")) {
-        m_render.focalLength = frame.render.focalLength;
-        m_camera.filmScale = 24.f / m_render.focalLength;
-    }
+    if (!m_walking) applyTrackCamera(frame);
     if (changed.count("background")) m_background = frame.background;
     auto upload = [&](VkBuffer buffer, const auto& values) {
         if (!values.empty())
@@ -3304,6 +3311,11 @@ bool RayWindow::pointerRay(QPointF point, bool pick) {
 void RayWindow::mousePressEvent(QMouseEvent* event) {
     if (!m_renderer || drag != Drag::None)
         return;
+    if (walking()) {
+        if (!m_holding) holdPointer(true);
+        m_lastMousePos = event->position();
+        return;
+    }
     m_lastMousePos = event->position();
     if (event->button() == Qt::MiddleButton) {
         drag = event->modifiers().testFlag(Qt::ShiftModifier) ? Drag::Pan : Drag::Orbit;
@@ -3327,10 +3339,21 @@ void RayWindow::focusOutEvent(QFocusEvent* event) {
     if (m_renderer && m_renderer->physics())
         m_renderer->physics()->release();
     drag = Drag::None;
+    if (walking()) {
+        m_walkKeys.clear();
+        m_renderer->setWalkInput({});
+        holdPointer(false);
+    }
     QVulkanWindow::focusOutEvent(event);
 }
 
+void RayWindow::focusInEvent(QFocusEvent* event) {
+    if (walking()) holdPointer(true);
+    QVulkanWindow::focusInEvent(event);
+}
+
 void RayWindow::mouseMoveEvent(QMouseEvent* event) {
+    if (walking()) return walkMouse(event);
     if (!m_renderer || drag == Drag::None)
         return;
     QPointF delta = event->position() - m_lastMousePos;
@@ -3353,6 +3376,7 @@ void RayWindow::mouseMoveEvent(QMouseEvent* event) {
 void RayWindow::wheelEvent(QWheelEvent* event) {
     if (m_renderer) {
         float delta = event->angleDelta().y() / 120.0f;
+        if (walking()) return m_renderer->changePace(delta);
         m_renderer->camera().zoom(delta);
         m_renderer->markCameraMotion();
     }
@@ -3405,7 +3429,20 @@ bool RayRenderer::fieldKey(int key) {
     return true;
 }
 
+void RayWindow::keyReleaseEvent(QKeyEvent* event) {
+    if (!walking() || !walkKey(event, false)) event->ignore();
+}
+
 void RayWindow::keyPressEvent(QKeyEvent* event) {
+    if (walking() && walkKey(event, true)) return;
+    if (event->key() == Qt::Key_F7 && event->modifiers() == Qt::NoModifier) {
+        if (!event->isAutoRepeat()) setWalking(!walking());
+        return;
+    }
+    if (event->key() == Qt::Key_Escape && walking()) {
+        setWalking(false);
+        return;
+    }
     if (m_renderer && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat() &&
         m_renderer->fieldKey(event->key())) return;
     if (event->key() == Qt::Key_Escape) {

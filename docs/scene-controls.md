@@ -125,12 +125,45 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | Right-drag or Ctrl+right-drag | Move along the ground or vertically |
 | Wheel | Zoom |
 | Left-drag a physics body | Grab, then release to let it move |
+| F7 | Walk through the scene, or return to its camera path |
 | F8 or F9 | Toggle coverage or indirect light |
 
 Click the viewer before using scene keys. Outside physics scenes **G**
 also toggles coverage and **C** clears the field. The
 [projection room](light-field.md#the-projection-room) adds **R**, **M**,
 **V** and **Home**. Physics scenes can assign their own keys.
+
+## Walk through a scene
+
+Press **F7**, or use **View → Walk through the scene** or the checkbox in
+Developer controls. The view drops to the floor below the camera, and lamps
+and other tracks keep moving around you.
+
+| Input | Result |
+| --- | --- |
+| W, A, S, D or the arrow keys | Walk |
+| Mouse | Look around |
+| Shift | Run |
+| Space | Jump |
+| Wheel | Change the walking speed |
+| F7 or Esc | Return to the camera path, or to orbiting from where you stand |
+
+The cursor is hidden and held in the window until you leave or switch to
+another window. If your desktop does not let Ray move the cursor, hold a
+mouse button and drag to look around.
+
+Walls, furniture and the floor are solid, stairs up to a quarter of your eye
+height can be climbed, and slopes up to 50 degrees can be walked. The lens
+stays as it was when you started. Set your size with
+[`walk`](scene-format.md#walking-height). A few things differ from what you
+see:
+
+- Lamps, simulated bodies and surfaces with cutout images, such as leaves, do
+  not stop you.
+- A shape made with `subtract` or `intersect` is solid over all of its first
+  part, so you cannot walk through a doorway cut into a box.
+- With nothing below you, for example in a plain Gaussian file, you float. W
+  then follows the view direction and Space rises.
 
 ## Developer controls
 
@@ -217,6 +250,7 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["save-image","view.png"]`, `["export-ply","view.ply"]` | Save the live view as PNG or bake it as Gaussian PLY |
 | `["export-ply","sweep.ply",24,64]`, `["cancel-export"]` | Sweep with a view count and frames per view, or cancel the current export |
 | `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
+| `["walk",true]` | Start or stop walking |
 | `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |

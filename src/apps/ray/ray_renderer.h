@@ -1,7 +1,9 @@
 #pragma once
 
 #include "physics.h"
+#include "walker.h"
 #include <QJsonArray>
+#include <QSet>
 #include <QtMath>
 #include <array>
 #include <QVector3D>
@@ -244,6 +246,13 @@ public:
         return true;
     }
 
+    // First-person camera, see walk.cpp
+    bool walking() const { return m_walking; }
+    bool setWalking(bool on);
+    void setWalkInput(const Walker::Input& input);
+    void turnHead(float dAzimuth, float dElevation);
+    void changePace(float steps);
+
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }
     bool physicsCommand(const QJsonArray& args);
@@ -260,6 +269,18 @@ private:
     double m_trackTime = 0;
     bool m_tracksPaused = false;
     void applyCamera(const parametric::SceneCamera& camera);
+    void applyTrackCamera(const parametric::SceneData& frame);
+
+    std::unique_ptr<Walker> m_walker; // built on the first use
+    Walker::Input m_walkInput;
+    RayCamera m_walkCamera;           // the last camera that the walker set
+    float m_walkHeight = 1.6f;
+    size_t m_walkerInstances = 0;
+    bool m_walking = false, m_walkBusy = false;
+    void buildWalker();
+    void moveWalkerScenery();
+    void advanceWalk(double seconds);
+    void lookFrom(const parametric::Vec3& eye);
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -551,6 +572,7 @@ public:
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }
+    bool setWalking(bool on);
 
     // Screenshot on start: takes screenshot after N frames then optionally exits
     void setScreenshotOnStart(const QString& filename, uint32_t waitFrames = 30, bool exitAfter = true) {
@@ -579,6 +601,7 @@ signals:
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
+    void walkChanged(bool on);
     void closeRequested();
 
 public slots:
@@ -590,6 +613,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
 
 private:
     RayRenderer* m_renderer = nullptr;
@@ -598,6 +622,17 @@ private:
     Drag drag = Drag::None;
     bool pointerRay(QPointF point, bool pick);
     void focusOutEvent(QFocusEvent*) override;
+    void focusInEvent(QFocusEvent*) override;
+
+    bool walking() const;
+    bool walkKey(QKeyEvent* event, bool down);
+    void walkMouse(QMouseEvent* event);
+    void holdPointer(bool on);
+    void centerPointer(QPointF from);
+    QSet<int> m_walkKeys;
+    QPointF m_warpFrom;
+    int m_failedWarps = 0;
+    bool m_holding = false, m_warping = false, m_canWarp = true;
 
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;

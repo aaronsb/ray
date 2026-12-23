@@ -281,6 +281,17 @@ refractions still search the scene. See [tracks.scene](../scenes/materials/track
 for a focus pull and [workspace controls](scene-controls.md#developer-controls)
 for adjusting a live lens.
 
+### Walking height
+
+```lisp
+(walk (height 0.64))
+```
+
+`walk` sets the eye height of the [walking camera](scene-controls.md#walk-through-a-scene)
+above the floor, in scene units. The default is 1.6, which suits a scene in
+meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
+and body width grow with it.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`

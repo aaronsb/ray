@@ -1247,6 +1247,18 @@ int main(int argc, char** argv) {
     CHECK(last[0] == "antialias" && last[1].isBool() && !last[1].toBool());
     CHECK(!session.command({"antialias", 1}) && !session.command({"antialias"}));
     CHECK(session.command({"antialias", true}) && aa->isChecked());
+    auto* walkBox = session.findChild<QCheckBox*>("walk");
+    auto* walkItem = session.findChild<QAction*>("walkAction");
+    CHECK(walkBox && !walkBox->isChecked() && walkItem && !walkItem->isChecked());
+    walkBox->click();
+    CHECK(last[0] == "walk" && last[1].toBool());
+    session.updateWalk(true); // the viewer confirms, whichever control asked
+    CHECK(walkBox->isChecked() && walkItem->isChecked());
+    walkItem->trigger();
+    CHECK(last[0] == "walk" && !last[1].toBool(true));
+    session.updateWalk(false);
+    CHECK(!walkBox->isChecked() && !walkItem->isChecked());
+    CHECK(!session.command({"walk"}) && !session.command({"walk", 1}));
     CHECK(loads == lensLoads);
     for (const auto& name : {"park-mirror.scene", "park-bench.scene"}) {
         auto rows = matches(project, name);

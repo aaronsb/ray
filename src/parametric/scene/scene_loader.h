@@ -76,6 +76,7 @@ struct SceneData {
         char key;
     };
     std::map<std::string, Viewpoint> viewpoints;
+    float walkHeight = 1.6f; // eye height of the first-person camera
     std::set<std::string> animated;
     bool playing(double time) const {
         for (const auto& [name, track] : tracks)
@@ -375,7 +376,7 @@ public:
     }
 
     SceneMath math_;
-    bool hasFocalLength_ = false;
+    bool hasFocalLength_ = false, hasWalk_ = false;
     std::map<std::string, double> constants_;
 
     uint32_t requireMaterial(const std::string& name) const {
@@ -517,6 +518,15 @@ public:
         // Top-level names such as floor are declarations, not math calls.
         for (size_t i = 1; i < expr.size(); ++i)
             substitute(expr.asList()[i]);
+        if (cmd == "walk") {
+            PhysicsScene::arity(expr, 1);
+            PhysicsScene::arity(expr[1], 1);
+            if (expr[1].head() != "height" || hasWalk_)
+                throw std::runtime_error("Expected one (walk (height units))");
+            hasWalk_ = true;
+            data_.walkHeight = float(PhysicsScene::number(expr[1][1], 1e-3, 1e5, "walk height"));
+            return;
+        }
         if (cmd == "camera" || cmd == "viewpoint") {
             bool preset = cmd == "viewpoint";
             PhysicsScene::arity(expr, preset ? 5 : 2);
