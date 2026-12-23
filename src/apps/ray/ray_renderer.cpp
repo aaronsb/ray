@@ -576,6 +576,9 @@ void RayRenderer::startNextFrame() {
         const bool glossy = !m_field.room && m_frameIndex < 96 && m_feedback[3 * frame + 1];
         const bool aa = m_aaFrames >= uint32_t(m_window->concurrentFrameCount()) && m_feedback[3 * frame + 2];
         m_quietFrames = (m_feedback[3 * frame] || glossy || aa) ? 0 : m_quietFrames + 1;
+        const bool busy = m_feedback[3 * frame] || glossy || photonsPending();
+        m_lightQuiet = busy ? 0 : m_lightQuiet + 1;
+        m_lightBusy = m_lightQuiet < 4 ? m_lightBusy + 1 : 0;
     }
 
     const QSize sz = m_window->swapChainImageSize();
@@ -635,10 +638,9 @@ void RayRenderer::startNextFrame() {
     }
     // Allow four stagger phases and a fifth sweep to reclaim unseen slots.
     // Always complete the first full-resolution sweep, even on a short timer.
-    const bool photons = m_field.room ? (m_field.frame < 1024 || m_field.glassFrame < 1024)
-                                      : (m_causticsActive && !m_physics && m_causticPasses < sunPassLimit);
+    const bool photons = photonsPending();
     const bool refine = (m_displaySlices > 1 && m_frameIndex <= m_displaySlices) ||
-        ((photons || m_quietFrames < 5 * m_displaySlices) &&
+        ((photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_autoSpin && !m_meshInstances.empty()) ||
@@ -1245,6 +1247,11 @@ struct CausticsPushConstants {
     uint32_t guideEnabled;
 };
 static_assert(sizeof(CausticsPushConstants) == 128);
+
+bool RayRenderer::photonsPending() const {
+    return m_field.room ? m_field.frame < 1024 || m_field.glassFrame < 1024
+                        : m_causticsActive && !m_physics && m_causticPasses < sunPassLimit;
+}
 
 // Meshes that cannot move reflect diffuse light. A moving one would leave a
 // permanent shadow in the field, so it only receives light.
@@ -2324,6 +2331,22 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdFillBuffer(cmdBuf,m_lensBuffer,0,VK_WHOLE_SIZE,0);
     }
     m_aaFrames = aa ? m_aaFrames+1 : 0;
+    // Subpixel samples keep the light they were taken in. Replace them at
+    // growing intervals while it settles, then twice more once it is quiet.
+    bool refresh = false;
+    if (!aa) m_lightQuiet = m_lightBusy = 0;
+    if (!aa || m_lightBusy > 8) m_aaRounds = 2;
+    if (m_lightQuiet < 4) {
+        for (uint32_t at = 24; at <= m_aaFrames; at *= 4) refresh |= at == m_aaFrames;
+    } else if (m_aaRounds && (m_aaRounds == 2 || (m_aaFrames > m_aaRefreshed + 8 &&
+                                                  !m_feedback[3 * m_window->currentFrame() + 2]))) {
+        --m_aaRounds;
+        refresh = true;
+    }
+    if (refresh) {
+        m_aaRefreshed = m_aaFrames;
+        m_quietFrames = 0; // the demand of this round is a few frames away
+    }
     // Approximate directional matches are for navigation only. A stationary
     // sweep always replaces those estimates with exact primary paths.
     const bool optics = m_field.optics && !m_field.coverage && !m_field.bounce &&
@@ -2376,8 +2399,14 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             post(6,true);
         } else if (aa || fringe) {
             if (aa) {
+                if (refresh) pc.fieldFlags |= 16384u;
                 post(8); // measure neighboring paths and queue subpixel samples
+                // Later rounds only read light. Glass scatters their rays over
+                // new patches, and measuring those would never end.
+                pc.fieldFlags &= ~16384u;
+                if (m_aaFrames >= 96) pc.fieldFlags |= 16384u;
                 post(9,true);
+                pc.fieldFlags &= ~16384u;
             }
             post(7); // combine transmission, dispersion and front reflection
         }
