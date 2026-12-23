@@ -121,6 +121,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/splat.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
+    src/apps/ray/world_tree.cpp
     src/apps/ray/walk.cpp
 )
 

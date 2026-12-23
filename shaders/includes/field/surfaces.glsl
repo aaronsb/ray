@@ -3,6 +3,7 @@
 const float patchSize = .24;
 #ifndef ROOM_FIELD
 #include "field/memory.glsl"
+#include "field/levels.glsl"
 #endif
 
 uint patchIndex(ivec3 cell, uint surface) {
@@ -25,6 +26,8 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 }
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
+    // Patches of this size cannot fill a landscape. Take plain sky light.
+    if (manyInstances) return vec3(pc.skyAmbient);
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
     // Anchors and Gaussian distances remain in world units.
@@ -151,7 +154,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
-    if (!lampsOnly && getSunLight(dir,light) && dot(n,dir)>0.) {
+    if (!lampsOnly && getSunLight(dir,light) && litShare(n,dir)>0.) {
         float visibility = 1.;
 #if FEATURE_SHADOWS
         vec3 origin = p + n*(2.*EPSILON);
@@ -170,7 +173,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             }
         }
 #endif
-        result = albedo*light*dot(n,dir)*visibility*.85;
+        result = albedo*light*litShare(n,dir)*visibility*.85;
     }
 #if FEATURE_AREA_LIGHTS
     result += sampleEmissiveLights(p,n,albedo);

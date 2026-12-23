@@ -36,6 +36,9 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 #define MESH_BOUNDS_BINDING 3
 #define MESH_INSTANCE_BINDING 4
 #define MESH_CUTOUTS
+#define MESH_WORLD_TREE
+layout(binding = 24) uniform accelerationStructureEXT worldTree;
+layout(constant_id = 5) const bool manyInstances = false;
 // The light field outlives a frame. A moving mesh would leave its shadow there.
 #define SKIP_MOVING (pc.updateGI == 1u || pc.updateGI == 21u)
 #include "includes/mesh.glsl"
@@ -576,7 +579,7 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow) {
 // random box face would point away from the receiver half the time.
 // Passes whose colors reach a picture or a file as they are. The field's own
 // passes use one random sample and average over time.
-bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || (pc.updateGI >= 15u && pc.updateGI <= 18u); }
+bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || (pc.updateGI >= 15u && pc.updateGI <= 18u) || pc.updateGI == 25u; }
 
 // Field updates accumulate across batches. Live shading uses a fixed
 // low-discrepancy pattern to keep a still view stable.
@@ -1088,9 +1091,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             hitRoot = receiver - 2u;
             csgMatId = int(seedMaterial);
         } else {
+            meshMask = bounce == 0 ? 4u : 3u; // splats may stand in for the rest
             hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
                                           t,normal,hitMatId,hitInstance,hitFace);
 
+            meshMask = 3u;
 #if FEATURE_CSG
             // CSG object test (interval-based, exact edges)
             float csgT;
@@ -1621,9 +1626,28 @@ bool placeLive(uint i, out vec3 p, out vec3 n) {
 void sampleLight(uint i) {
     if (i >= pc.sliceIndex) return;
     uint base = 3u*i, surface, material;
-    bool living = pc.updateGI >= 17u, averaging = pc.updateGI == 18u;
+    bool levels = pc.updateGI == 25u, living = pc.updateGI >= 17u && !levels, averaging = pc.updateGI == 18u;
     vec3 p, n;
-    if (living) {
+    PlacedLevel placed;
+    if (levels) {
+        if (!placeLevel(i,placed)) {
+            liveCenter[i] = vec4(0.);
+            return;
+        }
+        p = placed.p;
+        n = placed.n;
+        surface = placed.surface;
+        material = placed.material;
+        facingSpread = placed.spread;
+        facingViewer = normalize(pc.camPos-p);
+        // Light a random piece of the group on the side in view, so that
+        // shadows of the group on itself come out on average.
+        rngState = pcgHash(i ^ pcgHash(surface));
+        vec3 any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
+        vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
+        float toward = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
+        p += placed.spread*(reach*rand()*1.5 + facingViewer*toward);
+    } else if (living) {
         surface = live[i].surface;
         material = live[i].material;
         if (!placeLive(i,p,n) && !averaging) return;
@@ -1656,8 +1680,21 @@ void sampleLight(uint i) {
         if (averaging) live[i].image = packUnorm4x8(vec4(sqrt(image),float(kept)/float(taps)));
     }
     if (averaging) return;
-    rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
+    if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
     vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),sampleCausticMap(p,n));
+    if (levels) {
+        MeshInstance inst = meshInstances[instance];
+        vec4 wp = vec4(p,1.);
+        vec3 base = m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp))) : vec3(m.r,m.g,m.b);
+        vec3 rgb = displayRGB(base*(layers[0]+layers[1]+layers[2]));
+        liveCenter[i] = vec4(placed.p,placed.alpha);
+        mat3 c = placed.cov;
+        live[i].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
+        live[i].face = 0xffffffffu;
+        live[i].rgb[0] = packHalf2x16(rgb.rg);
+        live[i].rgb[1] = packHalf2x16(vec2(rgb.b,0.));
+        return;
+    }
     if (living) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);
@@ -1795,6 +1832,7 @@ void main() {
         vec3 n = vec3(0.), normal;
         uint material=0u, root, instance, surface=0u;
         int csgMaterial;
+        meshMask = 4u;
         if (meshAssets && hitMeshesRay(chief.origin,chief.direction,EPSILON,t,pc.numMeshes,d,normal,material,instance)) {
             t=d; n=normal; surface=0x80000000u | instance;
         }

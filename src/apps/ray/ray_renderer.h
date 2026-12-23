@@ -188,6 +188,9 @@ public:
     bool showSplats(bool on);
     bool showingSplats() const { return m_showSplats; }
     bool setSplatSize(float size);
+    // Triangles up close, Gaussian levels further away
+    bool showLevels(bool on);
+    void setLevelPixels(float near, float pixels) { m_levelNear = near, m_levelPixels = pixels; markCameraMotion(); }
     // Light memory, see light_memory.cpp
     bool canRememberLight() const;
     bool rememberLight(bool on);
@@ -569,7 +572,21 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
     };
     std::vector<AccelerationStructure> m_bottomLevels;
+    std::vector<uint32_t> m_meshLevels; // the one of each mesh
     AccelerationStructure m_topLevel;
+    // Every instance at its place in the world, see world_tree.cpp
+    struct WorldTree;
+    std::shared_ptr<WorldTree> m_worldTree;
+    bool manyInstances() const { return !m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"; }
+    bool m_treeDirty = false;
+    struct LevelPass;
+    std::shared_ptr<LevelPass> m_levelPass;
+    float m_levelNear = 1.5f, m_levelPixels = .75f; // widths on screen: triangles above, coarsest splat
+    void pickLevels();
+    QString levelStatus() const;
+    void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
+    void createWorldTree();
+    void recordWorldTree(VkCommandBuffer cmd);
 
     // Ray tracing extension function pointers
     PFN_vkCreateAccelerationStructureKHR m_vkCreateAccelerationStructureKHR = nullptr;

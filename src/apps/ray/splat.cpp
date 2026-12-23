@@ -2,6 +2,8 @@
 // Ray's meshes, photon grid and Bullet simulation remain live every frame.
 #include "ray_renderer.h"
 #include "splat_place.h"
+#include "splat_levels.h"
+#include "world_tree.h"
 #include <set>
 #include <map>
 #include <QMatrix4x4>
@@ -156,6 +158,17 @@ struct RayRenderer::SplatPass {
         createPipelines();
     }
 
+    // Room for Gaussians that a shader writes every frame.
+    SplatPass(RayRenderer &renderer, uint32_t capacity) : r(renderer), vk(r.m_devFuncs), device(r.m_window->device()) {
+        view.count = capacity;
+        view.gain = 1;
+        constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        r.createBuffer(capacity * 128ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
+        r.createBuffer(capacity * 16ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, centers.handle, centers.memory);
+        upload(samples, 16, [](char *p) { memset(p, 0, 16); });
+        createPipelines();
+    }
+
     SplatPass(RayRenderer &renderer, const parametric::SplatSet &set, QFile &file)
         : r(renderer), vk(r.m_devFuncs), device(r.m_window->device()) {
         for (auto root : r.m_csgScene.roots()) {
@@ -285,7 +298,9 @@ struct RayRenderer::SplatPass {
             auto type = i == 8                          ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
                         : (i >= 3 && i <= 5) || i == 14 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
                                                         : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            b[i] = {i, type, 1, (i <= 2 || i == 7) ? stages : VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
+            b[i] = {i, type, 1, (i <= 2 || i == 7) ? stages
+                                : i == 13 ? VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
+                                          : VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
                     nullptr};
         }
         VkDescriptorSetLayoutCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -467,8 +482,109 @@ struct RayRenderer::SplatPass {
     }
 };
 
+// Triangles up close and Gaussian levels further away, chosen per instance by
+// size on screen. See splat_levels.h and field/levels.glsl.
+struct RayRenderer::LevelPass {
+    struct Asset {
+        std::vector<SplatLevels::Level> levels;
+        QVector3D center;
+        float radius = 0;
+    };
+    struct Picked {
+        uint32_t instance, first, start, pad = 0;
+    };
+    static constexpr uint32_t capacity = 2000000;
+    RayRenderer &r;
+    SplatPass view; // buffers, sorting and drawing
+    SplatPass::Buffer splats, picks;
+    char *mapped = nullptr;
+    std::map<uint32_t, Asset> assets; // by mesh
+    uint32_t count = 0, drawn = 0;    // splats and instances this frame
+    float used = 0;                   // the splat width in pixels that fits
+    struct Visible {
+        uint32_t instance;
+        const Asset *asset;
+        float pixels;
+    };
+    std::vector<Visible> visible;
+    size_t pickBytes = 0;
+
+    LevelPass(RayRenderer &renderer, std::map<uint32_t, Asset> found, const std::vector<SplatLevels::Splat> &all)
+        : r(renderer), view(renderer, capacity), assets(std::move(found)) {
+        const VkDeviceSize bytes = all.size() * sizeof(all[0]);
+        view.upload(splats, bytes, [&](char *p) { memcpy(p, all.data(), bytes); });
+        pickBytes = 16 + r.m_meshInstances.size() * sizeof(Picked);
+        const int frames = r.m_window->concurrentFrameCount();
+        r.createBuffer(pickBytes * frames, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging.handle, staging.memory);
+        check(view.vk->vkMapMemory(view.device, staging.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&mapped)));
+        r.createBuffer(pickBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, picks.handle, picks.memory);
+    }
+    SplatPass::Buffer staging;
+    ~LevelPass() {
+        for (auto &b : {splats, picks, staging}) {
+            view.vk->vkDestroyBuffer(view.device, b.handle, nullptr);
+            view.vk->vkFreeMemory(view.device, b.memory, nullptr);
+        }
+    }
+
+    // Returns true when an instance changed between triangles and splats.
+    bool pick(QVector3D eye, QVector3D right, QVector3D down, QVector3D forward, float focal, float width, float height,
+              std::vector<char> &asSplats) {
+        bool changed = false;
+        auto *head = reinterpret_cast<uint32_t *>(mapped + r.m_window->currentFrame() * pickBytes);
+        auto *out = reinterpret_cast<Picked *>(head + 4);
+        count = drawn = 0;
+        visible.clear();
+        const float sx = std::hypot(1.f, .5f * width / focal), sy = std::hypot(1.f, .5f * height / focal);
+        for (uint32_t i = 0; i < r.m_meshInstances.size(); ++i) {
+            const auto &inst = r.m_meshInstances[i];
+            const auto found = assets.find(inst.meshId);
+            if (found == assets.end()) continue;
+            const auto &a = found->second;
+            float m[12];
+            inst.xform.worldFromLocal(m);
+            const auto &c = a.center;
+            const QVector3D at(m[0] * c.x() + m[1] * c.y() + m[2] * c.z() + m[3], m[4] * c.x() + m[5] * c.y() + m[6] * c.z() + m[7],
+                               m[8] * c.x() + m[9] * c.y() + m[10] * c.z() + m[11]);
+            const float scale = inst.xform.scale, radius = a.radius * scale;
+            const auto d = at - eye;
+            const float pixels = scale * focal / std::max(.01f, d.length() - radius);
+            const bool far = a.levels[0].sigma * pixels < r.m_levelNear && r.m_levelNear > 0;
+            changed |= bool(asSplats[i]) != far;
+            asSplats[i] = far;
+            const float z = QVector3D::dotProduct(d, forward);
+            if (!far || z < -radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + radius * sx ||
+                std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + radius * sy) continue;
+            visible.push_back({i, &a, pixels});
+        }
+        // Coarsen every tree alike until the splats fit.
+        const auto pickFor = [](const Visible &v, float width) {
+            size_t level = 0;
+            while (level + 1 < v.asset->levels.size() && v.asset->levels[level + 1].sigma * v.pixels <= width) ++level;
+            return v.asset->levels[level];
+        };
+        for (used = r.m_levelPixels;; used *= 1.15f) {
+            uint64_t total = 0;
+            for (const auto &v : visible) total += pickFor(v, used).count;
+            if (total <= capacity || used > 1e4f) break;
+        }
+        for (const auto &v : visible) {
+            const auto l = pickFor(v, used);
+            if (count + l.count > capacity) break;
+            out[drawn++] = {v.instance, l.first, count};
+            count += l.count;
+        }
+        head[0] = drawn;
+        head[1] = count;
+        return changed;
+    }
+};
+
 void RayRenderer::initSplatPass() {
     if (m_livePass) m_livePass->resize();
+    if (m_levelPass) m_levelPass->view.resize();
     if (!m_splatPass) {
         if (!m_splats)
             return;
@@ -490,6 +606,7 @@ void RayRenderer::initSplatPass() {
 void RayRenderer::releaseSplatPassImages() {
     for (auto &pass : {m_splatPass, m_livePass})
         if (pass) pass->releaseImages();
+    if (m_levelPass) m_levelPass->view.releaseImages();
 }
 
 void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer target) {
@@ -896,13 +1013,15 @@ void RayRenderer::adoptSplats() {
 // Bindings 19 and 20 of ray.comp. Without live Gaussians nothing reads them.
 void RayRenderer::bindLiveSplats() {
     if (m_field.room) return;
-    const VkBuffer buffers[] = {m_livePass ? m_livePass->centers.handle : m_gaussianBuffer,
-                                m_livePass ? m_livePass->shapes.handle : m_gaussianBuffer};
-    for (uint32_t i = 0; i < 2; ++i) {
+    const SplatPass *pass = m_levelPass ? &m_levelPass->view : m_livePass.get();
+    const VkBuffer buffers[] = {pass ? pass->centers.handle : m_gaussianBuffer, pass ? pass->shapes.handle : m_gaussianBuffer,
+                                m_levelPass ? m_levelPass->splats.handle : m_gaussianBuffer,
+                                m_levelPass ? m_levelPass->picks.handle : m_gaussianBuffer};
+    for (uint32_t i = 0; i < 4; ++i) {
         const VkDescriptorBufferInfo info{buffers[i], 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = m_descriptorSet;
-        write.dstBinding = 19 + i;
+        write.dstBinding = i < 2 ? 19 + i : 23 + i;
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         write.pBufferInfo = &info;
@@ -1409,4 +1528,111 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
         out.write(QByteArray::number(writer.count).rightJustified(10, '0')) != 10)
         return false;
     return out.commit();
+}
+
+bool RayRenderer::showLevels(bool on) {
+    if (on && (!m_worldTree || m_splatPass || !m_lensBuffer)) return false;
+    if (on == bool(m_levelPass)) return true;
+    m_devFuncs->vkDeviceWaitIdle(m_window->device());
+    if (!on) {
+        m_levelPass->view.releaseImages();
+        m_levelPass.reset();
+        std::fill(m_worldTree->asSplats.begin(), m_worldTree->asSplats.end(), 0);
+        m_meshDirty = true;
+        bindLiveSplats();
+        markCameraMotion();
+        return true;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    std::map<uint32_t, uint32_t> copies;
+    for (const auto &inst : m_meshInstances) ++copies[inst.meshId];
+    std::map<uint32_t, LevelPass::Asset> assets;
+    std::vector<SplatLevels::Splat> all;
+    for (const auto &[mesh, n] : copies) {
+        if (n < 8) continue; // the ground stays triangles
+        const auto &range = m_meshRanges[mesh];
+        std::vector<SplatLevels::Triangle> triangles;
+        QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
+        for (uint32_t t = range.triBase; t < range.triBase + range.triCount; ++t) {
+            const auto &tri = m_meshTriangles[t];
+            auto corner = [&](uint32_t v) { return QVector3D(m_meshVertices[v].px, m_meshVertices[v].py, m_meshVertices[v].pz); };
+            triangles.push_back({corner(tri.v0), corner(tri.v1), corner(tri.v2), tri.materialId});
+            for (const auto &p : {triangles.back().a, triangles.back().b, triangles.back().c})
+                for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p[j]), hi[j] = std::max(hi[j], p[j]);
+        }
+        SplatLevels built;
+        built.build(triangles, packNormal);
+        auto &asset = assets[mesh];
+        asset.center = (lo + hi) / 2;
+        asset.radius = (hi - lo).length() / 2;
+        printf("Levels of mesh %u, %u copies:", mesh, n);
+        for (auto &l : built.levels) {
+            printf(" %u (%.3f)", l.count, l.sigma);
+            l.first += uint32_t(all.size());
+            asset.levels.push_back(l);
+        }
+        printf("\n");
+        all.insert(all.end(), built.splats.begin(), built.splats.end());
+    }
+    if (assets.empty()) return false;
+    m_levelPass = std::make_shared<LevelPass>(*this, std::move(assets), all);
+    m_levelPass->view.resize();
+    printf("Splat levels: %zu Gaussians, %.1f MB, %lld ms\n", all.size(), all.size() * sizeof(all[0]) / 1048576., timer.elapsed());
+    fflush(stdout);
+    bindLiveSplats();
+    markCameraMotion();
+    return true;
+}
+
+// Before the instance tree is built, which hides far trees from camera rays.
+void RayRenderer::pickLevels() {
+    const auto size = m_window->swapChainImageSize();
+    float x, y, z;
+    m_camera.getPosition(x, y, z);
+    if (m_levelPass->pick({x, y, z}, m_camera.right(), -m_camera.up(), m_camera.forward(), size.height() / m_camera.filmScale,
+                          size.width(), size.height(), m_worldTree->asSplats))
+        m_treeDirty = true;
+}
+
+QString RayRenderer::levelStatus() const {
+    return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px").arg(m_levelPass->drawn).arg(m_levelPass->count).arg(m_levelPass->used, 0, 'f', 2) : QString();
+}
+
+void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
+    auto &p = *m_levelPass;
+    auto &v = p.view.view;
+    auto vk = m_devFuncs;
+    if (!p.count) return;
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    constexpr auto read = VK_ACCESS_SHADER_READ_BIT, write = VK_ACCESS_SHADER_WRITE_BIT;
+    auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
+        VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        b.srcAccessMask = src;
+        b.dstAccessMask = dst;
+        vk->vkCmdPipelineBarrier(cmd, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    const VkBufferCopy copy{m_window->currentFrame() * p.pickBytes, 0, 16 + p.drawn * sizeof(LevelPass::Picked)};
+    barrier(compute, read | write, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vk->vkCmdCopyBuffer(cmd, p.staging.handle, p.picks.handle, 1, &copy);
+    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write, compute, read | write);
+    pc.updateGI = 25;
+    pc.sliceIndex = v.count = p.count;
+    vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vk->vkCmdDispatch(cmd, (p.count + 255) / 256, 1, 1);
+    barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, read | write);
+    v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
+    v.focal = pc.height / m_camera.filmScale;
+    v.right = m_camera.right();
+    v.down = -m_camera.up();
+    v.forward = m_camera.forward();
+    v.gain = 1;
+    v.meshes = 7; // tells the shaders to compare depths
+    rasterSplats(cmd, p.view, p.view.framebuffer);
+    barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
+    vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
+    vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
+    v.pass = 7;
+    vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
+    vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
 }

@@ -1,0 +1,151 @@
+#pragma once
+// Ever coarser Gaussian sets for one mesh. Level 0 has a Gaussian per flat
+// piece, such as a leaf. Each further level merges groups of four and keeps
+// their total area, place, spread and the directions they face.
+#include <QVector3D>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <vector>
+
+struct SplatLevels {
+    // As in field/levels.glsl
+    struct Splat {
+        float at[3];
+        float area;     // of one side, in the mesh's own units
+        float shape[6]; // covariance xx xy xz yy yz zz
+        uint32_t normal; // packed, the main direction
+        float spread;    // 0 all face one way, 1 any way
+        uint32_t material, pad = 0;
+    };
+    static_assert(sizeof(Splat) == 56);
+    struct Level {
+        uint32_t first, count;
+        float sigma; // typical width, for choosing by size on screen
+    };
+    std::vector<Splat> splats;
+    std::vector<Level> levels;
+
+    struct Piece {
+        QVector3D at;
+        double area = 0;
+        std::array<double, 6> cov{}, facing{}; // facing sums area * n nT
+    };
+    struct Triangle {
+        QVector3D a, b, c;
+        uint32_t material;
+    };
+
+    static Piece piece(const Triangle& t) {
+        Piece p;
+        p.at = (t.a + t.b + t.c) / 3;
+        const auto n = QVector3D::crossProduct(t.b - t.a, t.c - t.a);
+        p.area = .5 * n.length();
+        const auto u = n.normalized();
+        for (int i = 0, k = 0; i < 3; ++i)
+            for (int j = i; j < 3; ++j, ++k) {
+                for (const auto& v : {t.a, t.b, t.c}) p.cov[k] += (v - p.at)[i] * (v - p.at)[j] / 12.;
+                p.facing[k] = p.area * u[i] * u[j];
+            }
+        return p;
+    }
+    static Piece merge(const Piece* p, size_t n) {
+        Piece out;
+        double x[3]{};
+        for (size_t i = 0; i < n; ++i) {
+            out.area += p[i].area;
+            for (int j = 0; j < 3; ++j) x[j] += p[i].area * p[i].at[j];
+            for (int k = 0; k < 6; ++k) out.facing[k] += p[i].facing[k];
+        }
+        out.at = QVector3D(float(x[0] / out.area), float(x[1] / out.area), float(x[2] / out.area));
+        for (size_t i = 0; i < n; ++i) {
+            const auto d = p[i].at - out.at;
+            for (int a = 0, k = 0; a < 3; ++a)
+                for (int b = a; b < 3; ++b, ++k) out.cov[k] += p[i].area / out.area * (p[i].cov[k] + double(d[a]) * d[b]);
+        }
+        return out;
+    }
+
+    // Order the pieces so that each run of 4^k of them lies close together.
+    static void arrange(Piece* p, size_t n) {
+        if (n <= 4) return;
+        size_t block = 4;
+        while (block * 4 < n) block *= 4;
+        QVector3D lo = p[0].at, hi = lo;
+        for (size_t i = 1; i < n; ++i)
+            for (int j = 0; j < 3; ++j) lo[j] = std::min(lo[j], p[i].at[j]), hi[j] = std::max(hi[j], p[i].at[j]);
+        const auto size = hi - lo;
+        const int axis = size.x() > size.y() && size.x() > size.z() ? 0 : size.y() > size.z() ? 1 : 2;
+        const size_t half = std::max<size_t>(1, (n / 2 + block / 2) / block) * block;
+        if (half >= n) return arrange(p, block), arrange(p + block, n - block);
+        std::nth_element(p, p + half, p + n, [&](const Piece& a, const Piece& b) { return a.at[axis] < b.at[axis]; });
+        arrange(p, half);
+        arrange(p + half, n - half);
+    }
+
+    template <class Pack> void build(const std::vector<Triangle>& triangles, Pack&& packNormal) {
+        std::map<uint32_t, std::vector<Piece>> pieces;
+        for (size_t i = 0; i < triangles.size(); ++i) {
+            const auto& t = triangles[i];
+            Piece p = piece(t);
+            // The two halves of a flat quad are one piece.
+            if (i + 1 < triangles.size() && triangles[i + 1].material == t.material) {
+                const auto& u = triangles[i + 1];
+                int shared = 0;
+                for (const auto& v : {t.a, t.b, t.c})
+                    for (const auto& w : {u.a, u.b, u.c}) shared += v == w;
+                if (shared == 2) {
+                    const Piece both[] = {p, piece(u)};
+                    p = merge(both, 2);
+                    ++i;
+                }
+            }
+            if (p.area > 0) pieces[t.material].push_back(p);
+        }
+        for (auto& [material, list] : pieces) arrange(list.data(), list.size());
+        for (bool more = true; more;) {
+            Level level{uint32_t(splats.size()), 0, 0};
+            double sigma = 0, area = 0;
+            for (const auto& [material, list] : pieces)
+                for (const auto& p : list) {
+                    splats.push_back(pack(p, material, packNormal));
+                    sigma += p.area * std::sqrt((p.cov[0] + p.cov[3] + p.cov[5]) / (levels.empty() ? 2 : 3));
+                    area += p.area;
+                }
+            level.count = uint32_t(splats.size()) - level.first;
+            level.sigma = float(sigma / area);
+            levels.push_back(level);
+            more = false;
+            for (auto& [material, list] : pieces) {
+                more |= list.size() > 1;
+                std::vector<Piece> next;
+                for (size_t i = 0; i < list.size(); i += 4) next.push_back(merge(&list[i], std::min<size_t>(4, list.size() - i)));
+                list = std::move(next);
+            }
+        }
+    }
+
+  private:
+    template <class Pack> static Splat pack(const Piece& p, uint32_t material, Pack&& packNormal) {
+        Splat s{};
+        for (int i = 0; i < 3; ++i) s.at[i] = p.at[i];
+        for (int k = 0; k < 6; ++k) s.shape[k] = float(p.cov[k]);
+        s.area = float(p.area);
+        s.material = material;
+        // The main direction is the strongest axis of the facing sums.
+        std::array<double, 6> m;
+        for (int k = 0; k < 6; ++k) m[k] = p.facing[k] / p.area;
+        auto apply = [&](const QVector3D& v) {
+            return QVector3D(float(m[0] * v.x() + m[1] * v.y() + m[2] * v.z()), float(m[1] * v.x() + m[3] * v.y() + m[4] * v.z()),
+                             float(m[2] * v.x() + m[4] * v.y() + m[5] * v.z()));
+        };
+        QVector3D n = m[0] > m[3] && m[0] > m[5] ? QVector3D(1, .1f, .1f) : m[3] > m[5] ? QVector3D(.1f, 1, .1f) : QVector3D(.1f, .1f, 1);
+        for (int i = 0; i < 24; ++i) n = apply(n).normalized();
+        const float strongest = QVector3D::dotProduct(n, apply(n));
+        s.spread = std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
+        s.normal = packNormal(n);
+        return s;
+    }
+};

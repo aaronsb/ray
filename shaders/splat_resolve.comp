@@ -100,6 +100,11 @@ void main() {
         primary[j+3u]=floatBitsToUint(60000.);
         return;
     }
+    if(view.pass==7u) {
+        vec4 over=imageLoad(splat,pixel);
+        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
+        return;
+    }
     if(view.pass==6u) {
         // Live Gaussians replace the matte meshes of a traced picture. A gap
         // between them stays dark, and past an outline the sky shows through.

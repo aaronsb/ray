@@ -1,4 +1,5 @@
 #include "ray_renderer.h"
+#include "world_tree.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
 #include <QFile>
@@ -233,6 +234,7 @@ void RayRenderer::releaseSwapChainResources() {
 void RayRenderer::releaseResources() {
     m_splatPass.reset();
     m_livePass.reset();
+    m_levelPass.reset();
     m_memoryPass.reset();
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
@@ -401,9 +403,11 @@ void RayRenderer::releaseResources() {
         if (as.memory) m_devFuncs->vkFreeMemory(dev, as.memory, nullptr);
         as = {};
     };
+    m_worldTree.reset();
     releaseStructure(m_topLevel);
     for (auto& as : m_bottomLevels) releaseStructure(as);
     m_bottomLevels.clear();
+    m_meshLevels.clear();
 
     // Caustics pipeline resources
     if (m_reversePipeline) {
@@ -609,6 +613,7 @@ void RayRenderer::startNextFrame() {
         if (const auto lamps = m_lights.emissiveCount()) title += QString(" · %1 lamps").arg(lamps);
         if (m_shadowPass && !m_field.room) title += QString(" · %1 shadow cells").arg(m_feedback[4 * m_window->currentFrame() + 3]);
         title += lightMemoryStatus();
+        title += levelStatus();
         if (m_showSplats) title += m_livePass ? QString(" · %1 live splats").arg(liveSplatCount()) : " · placing splats…";
         m_window->setTitle(title);
         if (qEnvironmentVariableIsSet("RAY_LOG_TITLE") && m_totalFrames % 20 == 0) qInfo("%s", qPrintable(title));
@@ -761,6 +766,7 @@ void RayRenderer::createSceneBuffers() {
         scanCausticSources();
         loadRayTracingFunctions();
         buildAccelerationStructures();
+        createWorldTree();
     }
 }
 
@@ -1102,9 +1108,9 @@ void RayRenderer::createDescriptorSet() {
     VkDevice dev = m_window->device();
 
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
-    poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1};
+    poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 22};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1182,6 +1188,9 @@ void RayRenderer::createDescriptorSet() {
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+        write.dstBinding = 24;
+        if (m_worldTree) as.pAccelerationStructures = &m_worldTree->tree.handle;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &write, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1197,8 +1206,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 24> bindings{};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    std::array<VkDescriptorSetLayoutBinding, 27> bindings{};
+    bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1248,6 +1258,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 meshAssets;
         uint32_t probeSide;
         VkBool32 imageTextures;
+        VkBool32 manyInstances;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1257,14 +1268,16 @@ void RayRenderer::createComputePipeline() {
         }),
         !m_meshRanges.empty(),
         uint32_t(m_radianceProbe.width()),
-        !m_materials.images().empty()
+        !m_materials.images().empty(),
+        bool(m_worldTree)
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
         {1, offsetof(DisplaySettings, booleanSolids), sizeof(VkBool32)},
         {2, offsetof(DisplaySettings, meshAssets), sizeof(VkBool32)},
         {3, offsetof(DisplaySettings, probeSide), sizeof(uint32_t)},
-        {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)}
+        {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)},
+        {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -2210,6 +2223,7 @@ void RayRenderer::buildAccelerationStructures() {
         const auto base = upload(indices);
         for (uint32_t id = 0; id < m_meshRanges.size(); ++id) {
             const auto& mesh = m_meshRanges[id];
+            m_meshLevels.push_back(uint32_t(m_bottomLevels.size()));
             if (!mesh.triCount) continue;
             VkAccelerationStructureGeometryKHR geom{};
             geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -2287,6 +2301,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 
     if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
     const auto previousPose = m_field.pose;
+    if (m_levelPass) pickLevels();
+    if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
+    m_treeDirty = false;
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
     if (m_splatPass && !probes.table.empty()) {
@@ -2395,7 +2412,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     // Never import camera samples from another view, edit, or pupil.
-    const bool aa = !liveSplats() && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
+    const bool aa = !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
         !m_field.clear && !m_field.relight && !m_field.follow && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
     if (aa && !m_aaFrames) {
         // A sliced first sweep leaves some pixels untouched for several
@@ -2448,7 +2465,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
-    const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
+    const bool depthPass = m_splatPass || liveSplats() || m_levelPass || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
     if (projectLens || fringe || aa || optics || depthPass) {
         auto post = [&](uint32_t pass, bool indirect = false) {
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -2499,6 +2516,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
+    if (m_levelPass) recordLevels(cmdBuf, pc);
     if (pool) {
         m_devFuncs->vkCmdWriteTimestamp(cmdBuf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
     }

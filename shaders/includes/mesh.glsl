@@ -103,11 +103,57 @@ bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
     return hitLocalMesh(meshId,ro,rd,tMin,tMax,hitT,hitN,unused);
 }
 
+#ifdef MESH_WORLD_TREE
+// Instances the next rays may meet: 1 at rest, 2 moving, 4 drawn as triangles.
+uint meshMask = 3u;
+
+// The same through one hardware tree over all instances. Scenes with many
+// copies need it, since the loop below visits every one.
+bool hitWorldTree(vec3 ro, vec3 rd, float tMin, float tMax,
+                  out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance, out uint hitFace) {
+    uint mask = meshMask;
+#ifdef SKIP_MOVING
+    if (SKIP_MOVING) mask = 1u;
+#endif
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, worldTree, gl_RayFlagsNoneEXT, mask, ro, tMin, rd, tMax);
+    while (rayQueryProceedEXT(query)) {
+        // Only triangles that may have holes arrive here.
+        MeshInstance inst = meshInstances[rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)];
+#ifdef MESH_CUTOUTS
+        if (inst.materialId == 0xffffffffu &&
+            cutAway(meshBounds[inst.meshId].firstTriangle + rayQueryGetIntersectionPrimitiveIndexEXT(query, false),
+                    rayQueryGetIntersectionBarycentricsEXT(query, false))) continue;
+#endif
+        rayQueryConfirmIntersectionEXT(query);
+    }
+    if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return false;
+    hitT = rayQueryGetIntersectionTEXT(query, true);
+    hitInstance = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true);
+    MeshInstance inst = meshInstances[hitInstance];
+    vec2 uv = rayQueryGetIntersectionBarycentricsEXT(query, true);
+    hitFace = meshBounds[inst.meshId].firstTriangle + rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+    MeshTriangle tri = meshTris[hitFace];
+    MeshVertex a = meshVerts[tri.v0], b = meshVerts[tri.v1], c = meshVerts[tri.v2];
+    vec3 n = vec3(a.posNx.w, a.nyzUV.xy)*(1.-uv.x-uv.y) + vec3(b.posNx.w, b.nyzUV.xy)*uv.x + vec3(c.posNx.w, c.nyzUV.xy)*uv.y;
+    hitN = normalize(vec3(dot(inst.l2w0.xyz, n), dot(inst.l2w1.xyz, n), dot(inst.l2w2.xyz, n)));
+    hitMatId = inst.materialId;
+    if (hitMatId == 0xffffffffu) {
+        hitMatId = tri.materialId;
+        if (dot(hitN,rd) > 0.) hitN = -hitN;
+    }
+    return true;
+}
+#endif
+
 // Closest triangle hit over every mesh instance, in world space.
 // numMeshes == 0 means no mesh is loaded.
 bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
                   out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance, out uint hitFace) {
     if (numMeshes == 0u) return false;
+#ifdef MESH_WORLD_TREE
+    if (manyInstances) return hitWorldTree(ro,rd,tMin,tMax,hitT,hitN,hitMatId,hitInstance,hitFace);
+#endif
 
     bool hit = false;
     float closestT = tMax;
