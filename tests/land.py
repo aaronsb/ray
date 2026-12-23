@@ -81,8 +81,9 @@ def test_emerald(directory):
 
 
 def test_night(directory):
-    # Below the horizon the sun lights nothing through the ground.
-    scene = re.sub(r"\(elevation [\d.]+\)", "(elevation -12)", meadow(directory))
+    # Below the horizon the sun lights nothing through the ground. It stands
+    # before the open side, so its rays would come up through the grass.
+    scene = re.sub(r"\(azimuth [\d.]+\) \(elevation [\d.]+\)", "(azimuth 90) (elevation -8)", meadow(directory), count=1)
     on = capture(directory, scene, 120)
     off = capture(directory, scene.replace("(caustics on)", "(caustics off)"), 120)
     found = blocks(on, off)
