@@ -601,8 +601,8 @@ struct RayRenderer::LevelPass {
         for (const auto &v : visible) {
             const auto &levels = v.asset->levels;
             const size_t level = pickFor(v, used);
-            const bool alone = v.hidden || level + 2 >= levels.size();
-            const auto &l = levels[alone ? level : level + 2];
+            const bool alone = v.hidden || level + 3 >= levels.size();
+            const auto &l = levels[alone ? level : level + 3];
             hiddenCount += v.hidden;
             out[drawn++] = {v.instance, l.first, count, alone, v.margin};
             count += l.count;
@@ -1610,7 +1610,7 @@ bool RayRenderer::showLevels(bool on) {
             asset.levels.push_back(l);
         }
         printf("\n");
-        for (auto &s : built.splats) s.below += 32 * uint32_t(all.size());
+        for (auto &s : built.splats) s.below += 128 * uint32_t(all.size());
         all.insert(all.end(), built.splats.begin(), built.splats.end());
     }
     if (assets.empty()) return false;
@@ -1644,6 +1644,8 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &v = p.view.view;
     auto vk = m_devFuncs;
     if (!p.count) return;
+    static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
+    if (stopAfter == 0) return;
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     constexpr auto read = VK_ACCESS_SHADER_READ_BIT, write = VK_ACCESS_SHADER_WRITE_BIT;
     auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
@@ -1668,6 +1670,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
         else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : 1, 1, 1);
         barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+        if (stopAfter == int(pass)) return;
     }
     v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
     v.focal = pc.height / m_camera.filmScale;

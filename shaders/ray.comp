@@ -1022,6 +1022,8 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
     if (!entering && !reflected) angularShift = redDirection-refracted;
 }
 
+float cameraReach = 0.; // where the splats of the last frame close the view, 0 for never
+float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 // A matte surface at the end of a path, still to be lit.
 struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; };
 
@@ -1030,6 +1032,7 @@ struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; };
 vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass, uint receiver,
                      vec3 seedNormal, uint seedMaterial) {
     uint frontReceiver = receiver;
+    firstDepth = 0.;
     glass = false;
     vec3 color = vec3(0.0);
     vec3 throughput = vec3(1.0);
@@ -1092,7 +1095,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             csgMatId = int(seedMaterial);
         } else {
             meshMask = bounce == 0 ? 4u : 3u; // splats may stand in for the rest
-            hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,T_MAX,pc.numMeshes,
+            hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,bounce == 0 && cameraReach > 0. ? cameraReach : T_MAX,pc.numMeshes,
                                           t,normal,hitMatId,hitInstance,hitFace);
 
             meshMask = 3u;
@@ -1137,6 +1140,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             if (!hitMesh && !hitFloorFlag) {
 #endif
                 recordSegment(ray.origin,ray.direction,T_MAX);
+                if (bounce == 0 && cameraReach > 0.) {
+                    // Splats cover this pixel. What shows between them is dim.
+                    firstDepth = cameraReach;
+                    return vec3(.5*pc.skyAmbient)*vec3(.2,.3,.1);
+                }
                 color += throughput * escapedRadiance(ray.direction, receiver);
                 terminated = true;
                 continue;
@@ -1147,7 +1155,10 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         vec3 hitPoint = ray.origin + t * ray.direction;
 
         receiver = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
-        if (bounce == 0) frontReceiver = receiver;
+        if (bounce == 0) {
+            frontReceiver = receiver;
+            firstDepth = t;
+        }
         if (bounce == 0 && projecting() && (firstSurface & keepSharp) == 0u) {
             uint mat = hitMesh ? hitMatId : hitFloorFlag ? pc.floorMaterialId : uint(csgMatId);
             if (projectHit(hitPoint,receiver,materials[mat])) return vec3(0.);
@@ -1596,7 +1607,7 @@ void sizeLevels(uint i, bool sorting) {
         }
     } else if (i == 0u) {
         runCount = min(runCount,uint(run.length()));
-        runGroups = (runCount+15u)/16u;
+        runGroups = (runCount+3u)/4u;
         runY = runZ = 1u;
     }
 }
@@ -1647,12 +1658,12 @@ void sampleLight(uint i) {
     vec3 p, n;
     PlacedLevel placed;
     if (levels) {
-        if (i/16u >= runCount) return;
-        Run r = run[i/16u];
-        if (i%16u >= r.count || !placeLevel(r.first+i%16u,r.instance,r.margin,placed)) return;
+        if (i/64u >= runCount) return;
+        Run r = run[i/64u];
+        if (i%64u >= r.count || !placeLevel(r.first+i%64u,r.instance,r.margin,placed)) return;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
-        i = pcgHash(r.first+i%16u) ^ r.instance; // the same light in every frame
+        i = pcgHash(r.first+i%64u) ^ r.instance; // the same light in every frame
         p = placed.p;
         n = placed.n;
         surface = placed.surface;
@@ -1906,6 +1917,17 @@ void main() {
     }
     float weightSum = 0.;
     int endSample = pupil ? sampleIndex + int(activePupil) : samples;
+    if (pc.updateGI == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= uint(levelDepth.length())) {
+        // Only where the neighbors are closed too, so that an outline that
+        // moved a little does not cut a ray short.
+        for (int k=0; k<5; ++k) {
+            ivec2 q = clamp(pixel+(k == 0 ? ivec2(0) : 4*ivec2((k & 1)*2-1,(k & 2)-1)),ivec2(0),ivec2(pc.width,pc.height)-1);
+            float seen = levelDepth[lensIndex(q)];
+            if (seen == 0.) { cameraReach = 0.; break; }
+            cameraReach = max(cameraReach,seen);
+        }
+        if (cameraReach > 0.) cameraReach = 1.05*cameraReach/dot(chief.direction,forward)+4.;
+    }
     for (int i = sampleIndex; i < endSample; ++i) {
         Ray path = chief;
         if (samples > 1) {
@@ -1930,6 +1952,9 @@ void main() {
         color += weight * radiance;
         weightSum += weight;
     }
+    // Splat levels need to know how far each camera ray came.
+    if (pc.updateGI == 0u && (pc.fieldFlags & 524288u) != 0u)
+        lens[lensIndex(pixel)].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
     if (subpixel) {
         accumulateAA(lensIndex(pixel),color);
         return;

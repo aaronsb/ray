@@ -7,11 +7,11 @@ struct LevelSplat {
     uint normal;
     float spread;    // 0 all pieces face one way, 1 any way
     uint material;
-    uint below;      // first splat two levels finer times 32, plus how many
+    uint below;      // first splat three levels finer times 128, plus how many
 };
 layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]; };
 // One tree and the groups to test for it. A group is a splat of a coarse level
-// that stands for up to 16 finer ones, or for itself if the level is coarse.
+// that stands for up to 64 finer ones, or for itself if the level is coarse.
 struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
@@ -33,7 +33,7 @@ float litShare(vec3 n, vec3 l) {
 
 struct Run { uint instance, first, count; float margin; };
 layout(std430, binding=29) buffer LevelRuns {
-    uint runGroups, runY, runZ, runCount;      // groups in view, 16 per workgroup
+    uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
     uint sortGroups, sortY, sortZ, levelCount; // splats in view
     Run run[];
 };
@@ -100,6 +100,6 @@ void cullLevels(uint i) {
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
     uint below = levelSplat[group].below;
-    run[slot] = p.alone != 0u ? Run(p.instance,group,1u,p.margin) : Run(p.instance,below >> 5,below & 31u,p.margin);
+    run[slot] = p.alone != 0u ? Run(p.instance,group,1u,p.margin) : Run(p.instance,below >> 7,below & 127u,p.margin);
 }
 

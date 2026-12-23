@@ -19,7 +19,7 @@ struct SplatLevels {
         uint32_t normal; // packed, the main direction
         float spread;    // 0 all face one way, 1 any way
         uint32_t material;
-        uint32_t below = 0; // first splat two levels finer times 32, plus how many
+        uint32_t below = 0; // first splat three levels finer times 128, plus how many
     };
     static_assert(sizeof(Splat) == 56);
     struct Level {
@@ -117,15 +117,15 @@ struct SplatLevels {
                     area += p.area;
                 }
             level.count = uint32_t(splats.size()) - level.first;
-            // Runs of 16 keep their order, one material after the other.
-            if (levels.size() >= 2) {
-                const auto &fine = levels[levels.size() - 2];
+            // Runs of 64 keep their order, one material after the other.
+            if (levels.size() >= 3) {
+                const auto &fine = levels[levels.size() - 3];
                 uint32_t next = fine.first, at = level.first;
                 for (const auto& [material, list] : pieces) {
-                    uint32_t left = sizes[levels.size() - 2][material];
+                    uint32_t left = sizes[levels.size() - 3][material];
                     for (size_t i = 0; i < list.size(); ++i, ++at) {
-                        const uint32_t n = std::min(16u, left);
-                        splats[at].below = next * 32 + n;
+                        const uint32_t n = std::min(64u, left);
+                        splats[at].below = next * 128 + n;
                         next += n;
                         left -= n;
                     }
