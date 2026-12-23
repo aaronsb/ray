@@ -32,6 +32,8 @@ Ray projects its existing colors for the camera, a mirror or a local probe.
 The live collectors continue to refine native lighting. A capture keeps its
 original coefficients until you [export a new dataset](splats/round-trip.md).
 
+This page is about rooms and single objects. A landscape is too large for these measurements, so it uses maps of its shadows and [remembers rays to the sun and to lamps](planet.md#light).
+
 ## Try it in the viewer
 
 ```sh
