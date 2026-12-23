@@ -106,7 +106,7 @@ void main() {
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
         vec4 seen=imageLoad(geometry,pixel);
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
-        if(at<uint(levelDepth.length())-480u*270u) levelDepth[at]=seen.a>.97 ? seen.x/seen.a : 0.;
+        if(at<uint(levelDepth.length())-480u*270u) levelDepth[at]=seen.a>.97 ? 2048.*seen.x/seen.a : 0.;
         return;
     }
     if(view.pass==6u) {

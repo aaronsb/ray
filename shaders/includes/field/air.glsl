@@ -114,12 +114,12 @@ void adaptEye() {
         vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
         vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2))/now;
         float bright = dot(c,vec3(.25,.65,.10));
-        // The black of space tells nothing about the light.
-        if (bright < 1.e-3 && airHeight(pc.camPos) > 15000.) continue;
+        // The dark of space tells nothing about the light.
+        if (bright < .03 && airHeight(pc.camPos) > 15000.) continue;
         sum += log(max(1.e-3,bright));
         ++seen;
     }
-    float want = seen > 0 ? clamp(pow((least < 1. ? .2 : .085)/exp(sum/float(seen)),.75),least,7.) : 1.;
+    float want = seen > 0 ? clamp(pow((least < 1. ? .13 : .085)/exp(sum/float(seen)),.75),least,7.) : 1.;
     standColor[0].w = exp(mix(log(now),log(want),.08));
 }
 

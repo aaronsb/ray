@@ -14,5 +14,8 @@ void main() {
     float a = min(.99,color.a*exp(-.5*dot(uv,uv)));
     if (a<1./255.) discard;
     rgb = vec4(color.rgb,a);
-    geometry = surface.x < 0. || surface.y < -2.5 ? vec4(0.) : vec4(surface,a);
+    // The image holds half floats, which end at 65504, so far land counts in
+    // units of 2 km. splat_resolve.comp turns them back.
+    float unit = surface.y < -1.5 ? 1./2048. : 1.;
+    geometry = surface.x < 0. || surface.y < -2.5 ? vec4(0.) : vec4(unit*surface.x,surface.yz,a);
 }

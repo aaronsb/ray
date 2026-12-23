@@ -36,8 +36,8 @@ void main() {
         vec2 xy = vec2(dot(view.right,d),dot(view.down,d))*view.focal;
         if (dot(vec4(p.xyz,1.),view.plane)>=0. && z>.01 && p.w>=1./255. && all(lessThan(abs(xy),.8*z*vec2(view.width,view.height)))) {
             // Logarithmic buckets preserve depth precision close to the camera.
-            // Levels of a landscape go to the horizon.
-            key = uint(clamp(view.meshes == 7u ? 63000.-3600.*log2(z) : 59000.-4096.*log2(z),0.,65535.));
+            // Levels of a landscape go around a planet, 100,000 km at most.
+            key = uint(clamp(view.meshes == 7u ? 58000.-2180.*log2(z) : 59000.-4096.*log2(z),0.,65535.));
             atomicAdd(bins[key],1);
         }
         indices[i] = key;
