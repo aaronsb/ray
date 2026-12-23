@@ -42,6 +42,10 @@ class Planet {
         bool operator==(const Tile& o) const { return face == o.face && level == o.level && x == o.x && z == o.z; }
     };
     static Tile under(const Vec& place, int level);
+    // With seed 1, the floor of a wooded valley at 43.7 degrees north, with
+    // sides about 180 m high like those of the flat land. Fields lie 3 km to
+    // the northwest, and ridges with snow from 5 km to the south on.
+    static constexpr Vec start{-149131, 4403729, -4602133};
 
     // Points go along x first, and cells are cut as in Land. Points that two
     // tiles of a level share are the same to the last bit with the origins

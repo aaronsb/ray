@@ -242,9 +242,12 @@ Heights heightsOf(Sheet& at, double cell) {
     // Uplands the size of countries, and chains of mountains along the lines
     // where one noise crosses zero, broken where another is low.
     const auto upland = sum(31, 1 << 22, 1 << 17, .6), chain = sum(32, 1 << 22, 1 << 16, .55), breaks = sum(33, 1 << 21, 1 << 18, .6);
+    // Some ranges stand higher than others, on the same slopes.
     const auto tall = sum(34, 1 << 20, 1 << 18, .7);
     const auto broad = one(32768, 1), mid = one(16384, 1), lift = sum(2, 1 << 18, 1 << 15, .85), top = one(16384, 6);
-    const auto bendX = one(8192, 4), bendZ = one(8192, 5), curlX = one(2048, 4), curlZ = one(2048, 5);
+    // What bends the ridges stays as long as there are any, or they would move.
+    const auto bend = [&](double wave, int layer) { return shown(8192, cell) > 0 ? at.band(wave, layer) : std::vector<double>(count); };
+    const auto bendX = bend(8192, 4), bendZ = bend(8192, 5), curlX = bend(2048, 4), curlZ = bend(2048, 5);
     std::vector<double> dx(count), dz(count), peaks(count);
     Heights out{std::vector<double>(count), std::vector<double>(count)};
     for (size_t k = 0; k < count; ++k) {
@@ -257,7 +260,7 @@ Heights heightsOf(Sheet& at, double cell) {
     const Relief r = relief(cell, std::move(peaks), bent, [&](double wave, int layer) { return at.band(wave, layer); });
     for (size_t k = 0; k < count; ++k) {
         const double y = 80 + 700 * step(-.6, 2.4, upland[k]) + 1.2 * r.hills[k] * (1 - .6 * out.high[k]) +
-                         std::pow(out.high[k], 1.2) * (1.15 + .3 * clip(tall[k], -1.5, 1.5)) * std::max(r.peaks[k], 0.);
+                         std::pow(out.high[k], 1.2) * (std::max(r.peaks[k], 0.) + 400 + 400 * clip(tall[k], -1, 1.5));
         // There are no seas yet, so hollows flatten out above 0.
         out.y[k] = y > 40 ? y : 40 * std::exp(y / 40 - 1);
     }
@@ -293,10 +296,11 @@ Covers coversOf(Sheet& middle, const Vec* p, const Heights& h, int row) {
         known[b] = step(1, 2, wave / (2 * c)), chance[b] = .95 * std::sqrt(1 - known[b] * known[b]);
         bands[b] = known[b] > 0 ? middle.band(wave, 11 + b) : std::vector<double>(middle.size());
     }
-    // Slopes and heights that the bands still missing would add on average, as
-    // measured over the ball. Up to 8 m they hardly count.
+    // Squares of the slopes that the bands still missing would add on average,
+    // as measured over the ball, to those of the 8 m that trees go by.
     const int samples = c < 16 ? 1 : 8;
-    const double hill = .15 * std::min(1., std::pow(c / 300, .2)), rock = std::min(1., std::pow(c / 900, .45));
+    const auto missing = [&](double all, double power) { return std::max(0., std::min(1., std::pow(c / all, power)) - std::pow(8 / all, power)); };
+    const double hill = .15 * .15 * missing(300, .4), rock = missing(900, .9);
     const size_t count = middle.size();
     Covers out{std::vector<Land::Cover>(count), std::vector<Small>(count)};
     const auto& first = middle.up[0];
@@ -311,7 +315,7 @@ Covers coversOf(Sheet& middle, const Vec* p, const Heights& h, int row) {
             continue;
         }
         const double mount = std::pow((h.high[a] + h.high[b + 1]) / 2, 1.2);
-        const double more = std::sqrt((hill * hill + rock * rock * mount * mount) / 2), rise = std::min(52., .055 * c) + mount * std::min(500., .25 * c);
+        const double more = std::sqrt((hill + rock * mount * mount) / 2), rise = std::min(52., .055 * c) + mount * std::min(500., .25 * c);
         double sum[3]{};
         for (int s = 0; s < samples; ++s) {
             double tone[3];
