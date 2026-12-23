@@ -201,102 +201,62 @@ bool SceneSession::eventFilter(QObject*, QEvent* event) {
     // Workspace actions own their shortcuts. A standalone viewer has no menu bar.
     if (!direct)
         return false;
-    const auto shortcut = QKeySequence(key->keyCombination());
-    if (key->matches(QKeySequence::Open))
+    const auto press = commands::pressed(QKeySequence(key->keyCombination()), {});
+    const QString name = press ? press.command->name : "";
+    if (name == "open")
         QTimer::singleShot(0, this, [this] { browse(0); });
-    else if (shortcut == QKeySequence("Ctrl+P"))
+    else if (name == "quick-open")
         QTimer::singleShot(0, this, [this] { browse(2); });
-    else if (shortcut == QKeySequence("Ctrl+R"))
+    else if (name == "reload")
         QTimer::singleShot(0, this, [this] { open(path); });
-    else if (shortcut == QKeySequence("Ctrl+PgUp") || shortcut == QKeySequence("Ctrl+PgDown")) {
-        int step = key->key() == Qt::Key_PageUp ? -1 : 1;
+    else if (name == "previous" || name == "next") {
+        int step = name == "previous" ? -1 : 1;
         QTimer::singleShot(0, this, [this, step] { browse(step); });
-    } else if (shortcut == QKeySequence("Ctrl+D") && panel)
+    } else if (name == "controls" && panel)
         panel->setVisible(!panel->isVisible());
-    else if (shortcut == QKeySequence("Ctrl+Shift+P"))
+    else if (name == "screenshot")
         command({"screenshot"});
     else
         return false;
     return true;
 }
 
+bool SceneSession::refuse(const QString& why) {
+    refused = why;
+    return false;
+}
+
+QString SceneSession::run(const QString& line) {
+    const auto [args, wrong] = commands::parse(line);
+    if (!wrong.isEmpty()) return wrong;
+    return command(args) ? QString() : refused;
+}
+
 bool SceneSession::command(const QJsonArray& args) {
-    if (!accepting || args.isEmpty() || !args[0].isString())
-        return false;
+    if (!accepting) return refuse(tr("The scene is not ready yet. Try again when it shows."));
+    if (const auto why = commands::refusal(args); !why.isEmpty()) return refuse(why);
     const auto op = args[0].toString();
-    if (op == "set" && args.size() == 3 && args[1].isString() && args[2].isDouble()) {
+    if (op == "set") {
         auto next = values;
         const auto name = args[1].toString().toStdString();
-        if (!next.count(name))
-            return false;
+        if (!next.count(name)) {
+            QStringList names;
+            for (const auto& [n, value] : values) names.append(QString::fromStdString(n));
+            return refuse(names.isEmpty() ? tr("The scene has no variables.")
+                                          : tr("The scene has no variable %1. It has %2.").arg(args[1].toString(), names.join(", ")));
+        }
         next[name] = args[2].toDouble();
-        return preview(next);
+        return preview(next) || refuse(tr("The scene does not work with that value and stays as it was."));
     }
-    if (op == "reload" && args.size() == 1)
-        return open(path);
-    if (op == "call" || op == "spawn" || op == "emit" || op == "repeat") {
-        if (args.size() != 2 || !args[1].isString())
-            return false;
-    } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {
-        if (args.size() != 1)
-            return false;
-    } else if (op == "save-image" || op == "export-ply") {
-        if (args.size() == 4 && op == "export-ply") {
-            if (args[2].toInt() < 2 || args[2].toInt() > 64 ||
-                args[3].toInt() < 1 || args[3].toInt() > 4096) return false;
-        } else if (args.size() != 2) return false;
-        if (!args[1].toString().endsWith(op == "save-image" ? ".png" : ".ply", Qt::CaseInsensitive))
-            return false;
-    } else if (op == "cancel-export") {
-        if (args.size() != 1) return false;
-    } else if (op == "viewpoint") {
-        if (args.size() != 2 || args[1].toString().isEmpty()) return false;
-    } else if (op == "seek-tracks") {
-        if (args.size() != 2 || !(args[1].toDouble(-1) >= 0 && args[1].toDouble() < 1e9)) return false;
-    } else if (op == "splat-count") {
-        if (args.size() != 2 || args[1].toInt() < 1000 || args[1].toInt() > 4000000) return false;
-    } else if (op == "level-pixels") {
-        if (args.size() < 3 || args.size() > 6 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
-        if (args.size() == 6 && !(args[5].toDouble() > 0 && args[5].toDouble() <= 1)) return false;
-    } else if (op == "exposure") {
-        if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(std::abs(args[1].toDouble()) <= 10) || (args.size() == 3 && !args[2].isBool())) return false;
-    } else if (op == "splat-size") {
-        if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
-    } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory" || op == "shadow-cache" || op == "splat-levels") {
-        if (args.size() != 2 || !args[1].isBool()) return false;
-    } else if (op == "fly") {
-        if (args.size() != 1) return false;
-    } else if (op == "stride") {
-        if (args.size() != 5 || !args[4].isBool()) return false;
-        for (int i = 1; i < 4; ++i)
-            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1) return false;
-    } else if (op == "antialias") {
-        if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
+    if (op == "reload")
+        return open(path) || refuse(tr("The scene could not be loaded and stays as it was."));
+    if (!dispatch || !dispatch(args)) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));
+    if (op == "antialias")
         if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
             QSignalBlocker block(box);
             box->setChecked(args[1].toBool());
         }
-        return true;
-    } else if (op == "orbit" || op == "distance" || op == "turn") {
-        if (args.size() != 2 || !args[1].isDouble())
-            return false;
-        const double value = args[1].toDouble();
-        if (!std::isfinite(value) || (op == "orbit" || op == "turn" ? std::abs(value) > 360 : value < .001 || value > 1e6))
-            return false;
-    } else if (op == "select") {
-        if (args.size() != 2 || args[1].toInt(-2) < -1)
-            return false;
-    } else if (op == "move" || op == "impulse" || op == "target") {
-        if (op != "target" && (args.size() != 5 || args[1].toInt(-1) < 0))
-            return false;
-        if (op == "target" && args.size() != 4)
-            return false;
-        for (int i = args.size() - 3; i < args.size(); i++)
-            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1e8) // a planet from far away
-                return false;
-    } else
-        return false;
-    return dispatch && dispatch(args);
+    return true;
 }
 
 void SceneSession::readInput() {
@@ -318,7 +278,7 @@ void SceneSession::drainInput() {
         const auto line = pending.left(end);
         pending.remove(0, end + 1);
         if (!command(QJsonDocument::fromJson(line).array()))
-            qWarning("Rejected scene command");
+            qWarning("Rejected scene command: %s", qPrintable(refused));
     }
     if (pending.size() > 65536) {
         pending.clear();
@@ -490,11 +450,12 @@ void SceneSession::addOrbitControls(QVBoxLayout* layout) {
     };
     orbitButton = new QPushButton(tr("Start orbit"));
     orbitButton->setCheckable(true);
-    orbitSpeed = field(tr("Orbit speed"), -360, 360, 1);
+    const auto& speeds = commands::argument("orbit", 0);
+    orbitSpeed = field(commands::get("orbit").label, speeds.least, speeds.most, 1);
     orbitSpeed->setDecimals(2);
     orbitSpeed->setValue(20);
     orbitSpeed->setSuffix(tr(" °/s"));
-    orbitSpeed->setToolTip(tr("Negative speed reverses direction. Zero stops the orbit."));
+    orbitSpeed->setToolTip(commands::tooltip("orbit"));
     form->addRow(orbitButton, orbitSpeed);
     connect(orbitButton, &QPushButton::toggled, group, [this](bool running) {
         orbitButton->setText(running ? tr("Stop orbit") : tr("Start orbit"));
@@ -508,8 +469,10 @@ void SceneSession::addOrbitControls(QVBoxLayout* layout) {
         if (orbitButton->isChecked())
             command({"orbit", speed});
     });
-    orbitDistance = field(tr("Orbit distance"), .001, 1e6, .1);
-    form->addRow(tr("Distance"), orbitDistance);
+    const auto& distances = commands::argument("distance", 0);
+    orbitDistance = field(tr("Orbit distance"), distances.least, distances.most, .1);
+    orbitDistance->setToolTip(commands::tooltip("distance"));
+    form->addRow(commands::title("distance"), orbitDistance);
     connect(orbitDistance, &QDoubleSpinBox::valueChanged, group, [this](double value) {
         command({"distance", value});
     });
@@ -518,6 +481,7 @@ void SceneSession::addOrbitControls(QVBoxLayout* layout) {
         const auto axis = QString("XYZ").mid(i, 1);
         auto* box = orbitTarget[i] = field(tr("Orbit target %1").arg(axis), -1e6, 1e6, .1);
         box->setPrefix(axis + " ");
+        box->setToolTip(commands::tooltip("target"));
         box->setMinimumWidth(0);
         box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         row->addWidget(box);
@@ -549,6 +513,14 @@ void SceneSession::updateOrbit(float x, float y, float z, float distance, float 
     if (degreesPerSecond) sync(orbitSpeed, degreesPerSecond);
 }
 
+// A switch with the words of its command.
+static QCheckBox* switchFor(const char* name) {
+    auto* box = new QCheckBox(commands::title(name));
+    box->setObjectName(name);
+    box->setToolTip(commands::tooltip(name));
+    return box;
+}
+
 void SceneSession::showInspector(const Scene& scene) {
     const bool visible = panel ? panel->isVisible() : inspect;
     auto* scroll = new QScrollArea(nullptr);
@@ -567,12 +539,12 @@ void SceneSession::showInspector(const Scene& scene) {
     if (scene.physics.active())
         addTargets(layout, scene.physics);
     if (!scene.animated.empty()) {
-        auto* pause = new QPushButton(tr("Pause / resume tracks"));
-        auto* restart = new QPushButton(tr("Restart tracks"));
-        layout->addWidget(pause);
-        layout->addWidget(restart);
-        connect(pause, &QPushButton::clicked, panel.get(), [this] { command({"pause-tracks"}); });
-        connect(restart, &QPushButton::clicked, panel.get(), [this] { command({"restart-tracks"}); });
+        for (const char* name : {"pause-tracks", "restart-tracks"}) {
+            auto* button = new QPushButton(commands::title(name));
+            button->setToolTip(commands::tooltip(name));
+            layout->addWidget(button);
+            connect(button, &QPushButton::clicked, panel.get(), [this, name] { command({name}); });
+        }
     }
     if (!scene.variables.empty()) {
         auto lens = addLensControls(layout, scene, [this](const QJsonArray& args) {
@@ -636,25 +608,17 @@ void SceneSession::showInspector(const Scene& scene) {
         connect(pauseBody, &QPushButton::clicked, this, [this] { command({"pause"}); });
         layout->insertWidget(1, pauseBody);
     }
-    auto* antialias = new QCheckBox(tr("Antialias when settled"));
-    antialias->setObjectName("antialias");
+    auto* antialias = switchFor("antialias");
     antialias->setChecked(true);
-    antialias->setToolTip(tr("Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still."));
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
-    auto* shadows = new QCheckBox(tr("Share shadows between pixels (F4)"));
-    shadows->setObjectName("shadow-cache");
+    auto* shadows = switchFor("shadow-cache");
     shadows->setChecked(cachedShadows);
-    shadows->setToolTip(tr("Test each lamp from small pieces of surface and trace only near shadow edges. "
-                           "Untick to trace every lamp for every pixel. Exports always do."));
     connect(shadows, &QCheckBox::clicked, this, [this, shadows](bool on) {
         if (!command({"shadow-cache", on})) shadows->setChecked(!on);
     });
     layout->addWidget(shadows);
-    auto* memory = new QCheckBox(tr("Remember light by lamp place (F5)"));
-    memory->setObjectName("light-memory");
-    memory->setToolTip(tr("Keep the bounce light a lamp causes from each place it has been, and blend it as lamps move. "
-                          "Needs glowing spheres and no physics."));
+    auto* memory = switchFor("light-memory");
     connect(memory, &QCheckBox::clicked, this, [this, memory](bool on) {
         if (!command({"light-memory", on})) memory->setChecked(!on);
     });
@@ -664,10 +628,7 @@ void SceneSession::showInspector(const Scene& scene) {
         addLiveSplatControls(layout);
         updateLiveSplats(false, 1000000, 1); // a new scene starts traced
     }
-    auto* walk = new QCheckBox(tr("Walk through the scene (F7)"));
-    walk->setObjectName("walk");
-    walk->setToolTip(tr("W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. "
-                        "Lamps and other tracks keep moving. F7 or Esc returns to the camera path."));
+    auto* walk = switchFor("walk");
     connect(walk, &QCheckBox::clicked, this, [this](bool on) {
         if (!command({"walk", on})) updateWalk(!on);
     });
@@ -701,7 +662,7 @@ void SceneSession::addCaptureControls(QVBoxLayout* layout, const Scene& scene) {
             row->addWidget(button);
             connect(button, &QPushButton::clicked, group, [this, name] { command({"viewpoint", name}); });
         };
-        add("home", tr("Home"));
+        add("home", commands::get("viewpoint").keys[0].key);
         for (const auto& [id, view] : scene.viewpoints) {
             if (row->count() == 3) {
                 row = new QHBoxLayout;
@@ -720,22 +681,21 @@ void SceneSession::addCaptureControls(QVBoxLayout* layout, const Scene& scene) {
         form->addWidget(missing);
         return;
     }
-    auto toggle = [&](QString op, QString label) {
-        auto* box = new QCheckBox(label);
-        box->setObjectName(op);
+    auto toggle = [&](const char* op) {
+        auto* box = switchFor(op);
         form->addWidget(box);
         connect(box, &QCheckBox::clicked, group, [this, box, op](bool on) {
             if (!command({op, on})) box->setChecked(!on);
         });
     };
     if (set.surface || scene.physics.active()) {
-        toggle("splat-geometry", tr("Show collision geometry (G)"));
+        toggle("splat-geometry");
         auto* legend = new QLabel(set.surface ? tr("Teal · surface     Gold · active faces")
                                               : tr("Gold · active faces from splats"));
         form->addWidget(legend);
     }
     if (set.surface && scene.physics.active() && scene.physics.caustics)
-        toggle("splat-caustics", tr("Show added caustics (V)"));
+        toggle("splat-caustics");
     if (scene.physics.active()) {
         contactInfo = new QLabel;
         contactInfo->setWordWrap(true);
@@ -745,10 +705,7 @@ void SceneSession::addCaptureControls(QVBoxLayout* layout, const Scene& scene) {
 
 // Swap the traced meshes for Gaussians placed on them, in any scene.
 void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
-    auto* box = new QCheckBox(tr("Show meshes as splats (F6)"));
-    box->setObjectName("show-splats");
-    box->setToolTip(tr("Place a million Gaussians on the matte meshes and light them every frame. "
-                       "Glass, metal, lamps and simple shapes stay traced. Placing them takes a few seconds."));
+    auto* box = switchFor("show-splats");
     connect(box, &QCheckBox::clicked, this, [this, box](bool on) {
         if (!command({"show-splats", on})) box->setChecked(!on);
     });
@@ -759,20 +716,21 @@ void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
     for (const auto& [label, value] : {std::pair{tr("300k"), 300000}, {tr("1M"), 1000000}, {tr("3M"), 3000000}})
         count->addItem(label, value);
     count->setCurrentIndex(1);
-    count->setToolTip(tr("More splats show finer pictures and take longer to place, light and draw."));
+    count->setToolTip(commands::tooltip("splat-count"));
     connect(count, &QComboBox::currentIndexChanged, this,
             [this, count] { if (!command({"splat-count", count->currentData().toInt()})) updateLiveSplats(splatsShown, splatCount, splatSize); });
-    row->addWidget(new QLabel(tr("Splats")));
+    row->addWidget(new QLabel(commands::title("splat-count")));
     row->addWidget(count);
     auto* size = new QSlider(Qt::Horizontal);
     size->setObjectName("splat-size");
-    size->setRange(5, 100);
+    const auto& sizes = commands::argument("splat-size", 0);
+    size->setRange(qRound(sizes.least * 100), qRound(sizes.most * 100));
     size->setValue(100);
-    size->setToolTip(tr("Shrink the splats to see each one."));
+    size->setToolTip(commands::tooltip("splat-size"));
     connect(size, &QSlider::valueChanged, this, [this](int percent) {
         if (!command({"splat-size", percent / 100.})) updateLiveSplats(splatsShown, splatCount, splatSize);
     });
-    row->addWidget(new QLabel(tr("Size")));
+    row->addWidget(new QLabel(commands::title("splat-size")));
     row->addWidget(size);
     layout->addLayout(row);
 }
@@ -788,16 +746,16 @@ void SceneSession::updateLightMemory(bool on) {
 
 // How bright a landscape looks: by eyes that adapt, by hand, or both.
 void SceneSession::addExposureControls(QVBoxLayout* layout) {
-    auto* box = new QCheckBox(tr("Eyes adapt to the light (F10)"));
+    auto* box = new QCheckBox(commands::title("exposure", 1));
     box->setObjectName("eye-adapts");
-    box->setToolTip(tr("Open up under trees and at night, and close in the glare of noon. "
-                       "Without it the exposure stays at ordinary daylight."));
+    box->setToolTip(commands::tooltip("exposure", 1));
     auto* stops = new QDoubleSpinBox;
     stops->setObjectName("exposure");
-    stops->setRange(-10, 10);
+    const auto& most = commands::argument("exposure", 0);
+    stops->setRange(most.least, most.most);
     stops->setSingleStep(.5);
     stops->setDecimals(1);
-    stops->setToolTip(tr("Darker or brighter by hand. Each stop halves or doubles the light. Keys [ and ]."));
+    stops->setToolTip(commands::tooltip("exposure", 0));
     const auto send = [this, box, stops] {
         if (!command({"exposure", stops->value(), box->isChecked()})) updateExposure(exposureStops, eyesAdapt);
     };
@@ -805,7 +763,7 @@ void SceneSession::addExposureControls(QVBoxLayout* layout) {
     connect(stops, &QDoubleSpinBox::valueChanged, this, send);
     layout->addWidget(box);
     auto* row = new QHBoxLayout;
-    row->addWidget(new QLabel(tr("Exposure in stops")));
+    row->addWidget(new QLabel(commands::title("exposure", 0)));
     row->addWidget(stops);
     layout->addLayout(row);
     updateExposure(exposureStops, eyesAdapt);
@@ -864,13 +822,15 @@ void SceneSession::addTargets(QVBoxLayout* layout, const PhysicsScene& physics) 
     form->addWidget(coordinates);
     connect(targets, &QComboBox::currentIndexChanged, group, [this](int i) { command({"select", i - 1}); });
     positionTarget = -1;
-    auto addVector = [&](const QString& label, const QString& op, double bound) {
+    auto addVector = [&](const char* op, double bound) {
+        const auto label = commands::title(op);
+        const bool place = !qstrcmp(op, "move");
         auto* axes = new QHBoxLayout;
         form->addLayout(axes);
         std::array<QDoubleSpinBox*, 3> fields{};
         for (int i = 0; i < 3; ++i) {
             auto* field = fields[i] = new QDoubleSpinBox;
-            if (op == "move")
+            if (place)
                 field->setRange(physics.lower(i), physics.upper(i));
             else
                 field->setRange(-bound, bound);
@@ -879,9 +839,10 @@ void SceneSession::addTargets(QVBoxLayout* layout, const PhysicsScene& physics) 
             field->setAccessibleName(label + " " + QString("XYZ").mid(i, 1));
             axes->addWidget(field);
         }
-        if (op == "move")
+        if (place)
             positionFields = fields;
         auto* button = new QPushButton(label);
+        button->setToolTip(commands::tooltip(op));
         button->setEnabled(false);
         form->addWidget(button);
         connect(button, &QPushButton::clicked, group, [this, op, fields] {
@@ -890,8 +851,8 @@ void SceneSession::addTargets(QVBoxLayout* layout, const PhysicsScene& physics) 
         });
         return button;
     };
-    moveBody = addVector(tr("Set position"), "move", 0);
-    impulse = addVector(tr("Apply impulse"), "impulse", 50);
+    moveBody = addVector("move", 0);
+    impulse = addVector("impulse", 50);
 }
 
 void SceneSession::updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected,

@@ -29,6 +29,7 @@ Run these commands from the repository root.
 | `--caustic-grid n` | Override the scene grid. Use 1–512. The default is 384. |
 | `--dispersion n` | Override [glass dispersion](materials.md) for the entire scene. Use 0–0.1. Zero gives a comparison without spectral splitting. |
 | `--stats`, `--stats live`, `--stats log` | Show [running performance figures](#watch-the-performance) in the terminal, with or without `--view`. |
+| `--commands` | List all [commands and keys](#commands-and-keys) and exit. |
 | `--control-stdin` | Accept newline-delimited JSON commands on Unix. |
 | `-d`, `--debug` | Request Vulkan validation layers. |
 | `-h`, `--help`, `-v`, `--version` | Print command help or the application version. |
@@ -71,6 +72,7 @@ Press **Ctrl+Enter** to focus the command line below the menu bar.
 A drawer filters menu actions and scene controls as you type. Use Up and
 Down to select, Tab to complete, Enter to run, and Esc to cancel. Choosing
 a field opens the dock and focuses that field. Type `@` to search files.
+The line also takes [commands](#commands-and-keys), such as `exposure -1`.
 
 **View → Explorer** contains three independent sections. Click a section
 header to collapse it and give the others more room.
@@ -97,24 +99,7 @@ source, 4,096 forms and 8,192 relationships. A limit appears in the tree.
 buffer without resetting the renderer or simulation. **Run → Preview edits**
 loads a new preview. The standalone viewer retains directory browsing.
 
-| Key | Action |
-| --- | --- |
-| Ctrl+N / Ctrl+O | New scene / open a file |
-| Ctrl+Enter | Focus the command line |
-| Ctrl+B | Preview unsaved source, keeping the previous render on a parse error |
-| Ctrl+S / Ctrl+Shift+S | Save / save as |
-| Ctrl+F | Search the source |
-| Ctrl+E | Show or hide the editor |
-| Alt+Enter | Toggle full screen |
-| Ctrl+P | Quick open a project file |
-| Ctrl+Shift+O | Open folder |
-| Ctrl+Alt+P | Toggle Explorer |
-| Ctrl+G | Go to line |
-| Ctrl+Shift+B | Check scene |
-| Ctrl+R | Reload from disk, including dependencies |
-| Ctrl+PgUp / Ctrl+PgDown | Previous / next scene |
-| Ctrl+D | Show or hide Developer controls |
-| Ctrl+Shift+P | Save a timestamped screenshot of the rendered view |
+All keys are listed under [commands and keys](#commands-and-keys).
 
 The workspace stays open when changing scenes. A successful preview
 replaces the viewer and resets the camera, simulation and lighting
@@ -143,17 +128,118 @@ Ray’s **Ctrl+Shift+P** and `--screenshot` both leave out the editor and docks.
 | Right-drag or Ctrl+right-drag | Move along the ground or vertically |
 | Wheel | Zoom |
 | Left-drag a physics body | Grab, then release to let it move |
-| F7 | Walk through the scene, or return to its camera path |
-| F4 | Share lamp shadows between pixels, or trace every lamp for every pixel |
-| F5 | Remember bounced light by lamp place, an experiment |
-| F6 | Show meshes as splats, or as traced surfaces |
-| F10, [ and ] | In a landscape: let the eye adapt to the light or keep it at ordinary daylight, darker, and brighter by half a stop |
-| F8 or F9 | Toggle coverage or indirect light |
 
-Click the viewer before using scene keys. Outside physics scenes **G**
-also toggles coverage and **C** clears the field. The
-[projection room](light-field.md#the-projection-room) adds **R**, **M**,
-**V** and **Home**. Physics scenes can assign their own keys.
+Click the viewer before using [its keys](#commands-and-keys). The
+[projection room](light-field.md#the-projection-room) and captures add some.
+Viewpoints and physics scenes can assign their own keys.
+
+## Commands and keys
+
+Keys, Developer controls, the command line of the editor and
+[scripts](#driving-a-session-from-a-parent-process) all use the same commands.
+Type them as in the first column. Words in capitals stand for values, and
+those in brackets may be left out. Quotes hold a name with spaces together.
+Names of actions, bodies, emitters and viewpoints must exist in the scene.
+
+<!-- The table in src/apps/ray/commands.cpp writes this part. -->
+
+| Key | What it does | Command | Where |
+| --- | --- | --- | --- |
+| Home | Start view | `viewpoint` | With viewpoints, in a capture or in the projection room |
+| F7 | Walk | `walk` | Outside the projection room |
+| Esc | Stop walking | `walk` | While walking |
+| W A S D or arrows | Walk | `stride` | While walking |
+| Shift | Run | `stride` | While walking |
+| Space | Jump or rise | `stride` | While walking |
+| Space twice | Fly or land | `fly` | While walking on a land |
+| [ | Darker | `exposure` | In a landscape |
+| ] | Brighter | `exposure` | In a landscape |
+| F10 | Eyes adapt | `exposure` | In a landscape |
+| F4 | Shared shadows | `shadow-cache` | Outside the projection room |
+| F5 | Light memory | `light-memory` | With glowing spheres and no physics |
+| F8 | Field coverage | `field-coverage` | Everywhere |
+| G | Show field coverage | `field-coverage` | Outside physics scenes and captures with a surface |
+| F9 | Indirect light | `indirect-light` | Everywhere |
+| C | Clear field | `clear-field` | Outside physics scenes |
+| V | Caustics alone | `room-caustics` | In the projection room |
+| R | Polished metal | `room-polish` | In the projection room |
+| M | Move the glass | `room-shift` | In the projection room |
+| F6 | Meshes as splats | `show-splats` | Outside captures and the projection room |
+| G | Collision geometry | `splat-geometry` | In a capture with a surface or physics |
+| V | Added caustics | `splat-caustics` | In a capture with a surface and caustics |
+| Space | Pause | `pause` | In a capture with physics |
+| R | Restart | `restart` | In a capture with physics |
+| Ctrl+R | Reload | `reload` | Everywhere |
+| Ctrl+Shift+P | Screenshot | `screenshot` | Everywhere |
+| Ctrl+O | Open a scene file |  | Everywhere |
+| Ctrl+P | Choose a scene of the folder, in the editor a file of the project |  | Everywhere |
+| Ctrl+PgUp | Open the previous scene of the folder |  | Everywhere |
+| Ctrl+PgDown | Open the next scene of the folder |  | Everywhere |
+| Ctrl+N | Start an empty scene |  | In the editor |
+| Ctrl+Shift+O | Choose the folder that Explorer shows |  | In the editor |
+| Ctrl+S | Save the source file |  | In the editor |
+| Ctrl+Shift+S | Save the source file under another name |  | In the editor |
+| Ctrl+D | Show or hide Developer controls |  | Everywhere |
+| Ctrl+Enter | Go to the command line below the menu |  | In the editor |
+| Ctrl+B | Preview the source without saving. An error keeps the picture from before |  | In the editor |
+| Ctrl+Shift+B | Check the source without starting the scene again |  | In the editor |
+| Ctrl+F | Search the source |  | In the editor |
+| Ctrl+G | Go to a line of the source |  | In the editor |
+| Ctrl+E | Show or hide the source |  | In the editor |
+| Ctrl+Alt+P | Show or hide Explorer |  | In the editor |
+| Alt+Enter | Fill the screen, or return to a window |  | In the editor |
+| Esc | Close Ray |  | When not walking |
+| Ctrl+Q | Close Ray |  | In the editor |
+
+| Command | From a script | What it does |
+| --- | --- | --- |
+| `viewpoint NAME` | `["viewpoint","home"]` | Jump to a named viewpoint of the scene, or to home, where it started. |
+| `walk on/off` | `["walk",true]` | Walk through the scene, or return to its camera path. W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. Lamps and other tracks keep moving. Works only outside the projection room. |
+| `stride FORWARD RIGHT UP RUN` | `["stride",1,0,0,true]` | Go on walking or flying without a key: forward, right and up as shares of full speed, and whether to run. Works only while walking. FORWARD, RIGHT and UP are numbers from -1 to 1. RUN is on or off. |
+| `fly` | `["fly"]` | Start or end flight. Works only while walking on a land. |
+| `turn DEGREES` | `["turn",90]` | Turn the camera on the spot, in degrees to the left. DEGREES is a number from -360 to 360. |
+| `orbit SPEED` | `["orbit",-20]` | Circle the target at so many degrees per second. Negative speed reverses direction. Zero stops the orbit. SPEED is a number from -360 to 360. |
+| `distance UNITS` | `["distance",6]` | Set the distance from the eye to the target in scene units. UNITS is a number from 0.001 to 1000000. |
+| `target X Y Z` | `["target",0,1,0]` | Set the point that the camera looks at and circles. X, Y and Z are numbers from -100000000 to 100000000. |
+| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the eye adapts to the light. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
+| `antialias on/off` | `["antialias",false]` | Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still. |
+| `shadow-cache on/off` | `["shadow-cache",true]` | Test each lamp from small pieces of surface and trace only near shadow edges. Without it every lamp is traced for every pixel. Exports always do that. Works only outside the projection room. |
+| `light-memory on/off` | `["light-memory",true]` | Keep the bounce light a lamp causes from each place it has been, and blend it as lamps move. Works only with glowing spheres and no physics. |
+| `field-coverage on/off` | `["field-coverage",true]` | Color where indirect light is missing, refining or settled. |
+| `indirect-light on/off` | `["indirect-light",true]` | Show indirect light alone, six times as strong as it is. |
+| `clear-field` | `["clear-field"]` | Forget all measured light and measure again. |
+| `room-caustics on/off` | `["room-caustics",true]` | Show the caustics and nothing else. Works only in the projection room. |
+| `room-polish on/off` | `["room-polish",true]` | Make the metal sphere smooth, or rough again. Works only in the projection room. |
+| `room-shift on/off` | `["room-shift",true]` | Move the glass sphere, or put it back. Works only in the projection room. |
+| `show-splats on/off` | `["show-splats",true]` | Place Gaussians on the matte meshes and light them every frame. Glass, metal, lamps and simple shapes stay traced. Placing them takes a few seconds. Works only outside captures and the projection room. |
+| `splat-count COUNT` | `["splat-count",3000000]` | Place this many splats on the meshes. More splats show finer pictures and take longer to place, light and draw. COUNT is a whole number from 1000 to 4000000. |
+| `splat-size SIZE` | `["splat-size",0.3]` | Shrink the splats to see each one. SIZE is a number from 0.05 to 1. |
+| `splat-geometry on/off` | `["splat-geometry",true]` | Draw the surface of a capture that bodies hit. Works only in a capture with a surface or physics. |
+| `splat-caustics on/off` | `["splat-caustics",true]` | Draw the caustics that glass bodies add to a capture. Works only in a capture with a surface and caustics. |
+| `splat-levels on/off` | `["splat-levels",true]` | Draw distant copies of a mesh as merged splats, and near ones as triangles. Works only in scenes with many copies of a mesh. |
+| `level-pixels NEAR PIXELS [MARGIN] [SHARP] [EDGE]` | `["level-pixels",0,1.5]` | Set where splat levels begin and how many pixels wide their splats are. Works only in scenes with many copies of a mesh. NEAR is a number, 0 or more. PIXELS is a number, more than 0. MARGIN and SHARP are numbers, and may be left out. EDGE is a number more than 0, up to 1, and may be left out. |
+| `pause-tracks` | `["pause-tracks"]` | Pause the authored motion, or let it go on. Works only in scenes with tracks. |
+| `restart-tracks` | `["restart-tracks"]` | Play the authored motion from the start. Works only in scenes with tracks. |
+| `seek-tracks SECONDS` | `["seek-tracks",2.5]` | Show one moment of the authored motion and stay there. Works only in scenes with tracks. SECONDS is a number from 0 to 1000000000. |
+| `pause` | `["pause"]` | Pause the bodies, or let them go on. Works only in physics scenes. |
+| `restart` | `["restart"]` | Play the physics scene from the start. Works only in physics scenes. |
+| `clear` | `["clear"]` | Take away all bodies. Works only in physics scenes. |
+| `reset` | `["reset"]` | Take away all bodies and return the camera. Works only in physics scenes. |
+| `call ACTION` | `["call","batch"]` | Run an action of the scene. Works only in physics scenes. |
+| `emit EMITTER` | `["emit","chute"]` | Let an emitter of the scene drop its bodies once. Works only in physics scenes. |
+| `repeat EMITTER` | `["repeat","chute"]` | Let an emitter drop bodies again and again, or stop it. Works only in physics scenes. |
+| `spawn BODY` | `["spawn","lens"]` | Add one body of the scene. Works only in physics scenes. |
+| `select BODY` | `["select",0]` | Select a body by its number from 0, or none with -1. Works only in physics scenes. BODY is a whole number, -1 or more. |
+| `move INDEX X Y Z` | `["move",0,0,1,0]` | Move a body, or a mesh in a scene without physics, by its number from 0. INDEX is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
+| `impulse BODY X Y Z` | `["impulse",0,0,2,0]` | Push a body by its number from 0. Works only in physics scenes. BODY is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
+| `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
+| `reload` | `["reload"]` | Load the scene again from its files. |
+| `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
+| `screenshot` | `["screenshot"]` | Save the view as PNG in the working directory, named by the time. |
+| `export-ply FILE [VIEWS] [FRAMES]` | `["export-ply","sweep.ply",24,64]` | Bake the view as Gaussian PLY, or a sweep around the target with so many views and frames for each view. FILE is a file that ends in .ply. VIEWS is a whole number from 2 to 64, and may be left out. FRAMES is a whole number from 1 to 4096, and may be left out. |
+| `cancel-export` | `["cancel-export"]` | Stop the export that is running. |
+
+<!-- End of that part. -->
 
 ## Show a live scene as splats
 
@@ -285,36 +371,9 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
         time.sleep(1 / 30)
 ```
 
-| Command | Scope |
-| --- | --- |
-| `["set","radius",1.2]` | Set a numeric variable or zero-based choice index and rebuild the scene |
-| `["reload"]` | Reload disk defaults |
-| `["move",0,0,1,0]` | Move a Vulkan mesh instance or a spawned physics body by zero-based index, then X, Y, Z |
-| `["select",0]` | Select a physics body by index. Use -1 to deselect |
-| `["impulse",0,0,2,0]` | Apply an upward impulse to body 0 |
-| `["target",0,1,0]` | Change the Vulkan camera target |
-| `["turn",90]` | Turn the camera on the spot, in degrees to the left |
-| `["exposure",-1]`, `["exposure",0,false]` | In a landscape, correct the brightness in stops. The third value says whether the eye adapts |
-| `["distance",6]` | Set the distance from the eye to the target in scene units |
-| `["viewpoint","wide"]` | Jump to a named viewpoint or `home` |
-| `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
-| `["save-image","view.png"]`, `["export-ply","view.ply"]` | Save the live view as PNG or bake it as Gaussian PLY |
-| `["export-ply","sweep.ply",24,64]`, `["cancel-export"]` | Sweep with a view count and frames per view, or cancel the current export |
-| `["show-splats",true]` | Show matte meshes as splats, or `false` for traced surfaces |
-| `["splat-count",3000000]` | Place this many splats, from 1,000 to 4 million |
-| `["splat-size",0.3]` | Shrink the splats, from 0.05 to 1 |
-| `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
-| `["walk",true]` | Start or stop walking |
-| `["fly"]` | Start or end flight while walking on a land |
-| `["stride",1,0,0,true]` | Go on walking or flying: forward, right, up, and whether to run |
-| `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
-| `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
-| `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |
-
-Additional commands include `["repeat","chute"]`, `["reset"]`,
-`["pause-tracks"]`, `["restart-tracks"]` and `["screenshot"]`.
-Names must exist in the active scene. The screenshot command writes a
-timestamped PNG in the working directory.
+The [table of commands](#commands-and-keys) has an example of each. The
+screenshot command writes a timestamped PNG in the working directory. A
+command that is refused says why on stderr.
 
 Use `move` for continuous updates. Vulkan indices follow the renderer's mesh
 order. Analytic CSG primitives use variables

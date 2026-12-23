@@ -11,6 +11,7 @@
 #include <cstdio>
 
 #include "ray_renderer.h"
+#include "commands.h"
 #include "scene_session.h"
 #include "scene_files.h"
 #include "stats.h"
@@ -79,11 +80,16 @@ int main(int argc, char* argv[]) {
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
     parser.addOption({"stats", "Show running performance figures in the terminal: live stays in place, log adds a line each time (default live).", "live|log"});
+    parser.addOption({"commands", "List all commands and keys, then exit."});
     // The parser knows no values that may be left out.
     auto arguments = app.arguments();
     for (qsizetype i = 1; i < arguments.size(); ++i)
         if (arguments[i] == "--stats" && (i + 1 == arguments.size() || arguments[i + 1].startsWith('-'))) arguments[i] = "--stats=live";
     parser.process(arguments);
+    if (parser.isSet("commands")) {
+        printf("%s", qPrintable(commands::everything(80)));
+        return 0;
+    }
     const auto statsMode = parser.value("stats");
     if (parser.isSet("stats") && statsMode != "live" && statsMode != "log") {
         fprintf(stderr, "Use --stats live or --stats log.\n");
@@ -128,10 +134,10 @@ int main(int argc, char* argv[]) {
     }
 
     printf("=== Ray's Bouncy Castle ===\n");
-    if (!parser.isSet("view") && !capturing)
-        printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
-    printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("F4 shared shadows, F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, F10 eyes adapt, [ ] exposure, Ctrl+Shift+P screenshot, Esc quit\n");
+    const bool direct = parser.isSet("view") || capturing;
+    commands::Here everywhere;
+    everywhere.editor = !direct, everywhere.landscape = everywhere.lampMemory = true;
+    printf("%s", qPrintable(commands::keyLine(everywhere)));
 
     // Figures come from the window that is there now, twice a second at most.
     std::unique_ptr<stats::Terminal> terminal;
@@ -165,7 +171,6 @@ int main(int argc, char* argv[]) {
         printf("Vulkan validation layers enabled\n");
     }
 
-    const bool direct = parser.isSet("view") || capturing;
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
@@ -240,6 +245,8 @@ int main(int argc, char* argv[]) {
                              &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
+        session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
+        window.command = [&session](const QJsonArray& args) { return session.command(args); };
         session.dispatch = [&window](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
@@ -265,6 +272,8 @@ int main(int argc, char* argv[]) {
             if (args[0] == "shadow-cache") return renderer->cacheShadows(args[1].toBool());
             if (args[0] == "light-memory") return renderer->rememberLight(args[1].toBool());
             if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
+            if (QStringList{"field-coverage", "indirect-light", "clear-field", "room-caustics", "room-polish", "room-shift"}.contains(args[0].toString()))
+                return renderer->fieldCommand(args[0].toString(), args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
             if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
             if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));

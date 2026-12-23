@@ -1,5 +1,6 @@
 #pragma once
 #include "../../parametric/scene/scene_loader.h"
+#include "commands.h"
 #include "physics.h"
 #include <QJsonArray>
 #include <QMainWindow>
@@ -34,6 +35,7 @@ class SceneSession : public QMainWindow {
     ~SceneSession() override;
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
+    std::function<commands::Here()> here; // what the viewer has now
     QString path;
     QString untitledSource;
     bool open(QString file);
@@ -41,6 +43,8 @@ class SceneSession : public QMainWindow {
     bool save(bool saveAs = false);
     void reportFrame(const QString& title);
     bool command(const QJsonArray& args);
+    // A command as typed, such as "exposure -1". Returns why it did nothing.
+    QString run(const QString& line);
     void ready();
     void exportProgress(int view, int views);
     void exportFinished(const QString& file, bool ok);
@@ -96,6 +100,8 @@ class SceneSession : public QMainWindow {
     void updateTitle();
     bool render(const QString& file, const QString& source, const Values& overrides, bool drafts = false);
     bool error(const QString& message);
+    bool refuse(const QString& why);
+    QString refused; // why the last command did nothing
     bool direct;
     SceneEditor* editor = nullptr;
     struct SourceTab {

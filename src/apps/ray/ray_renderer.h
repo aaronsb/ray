@@ -1,5 +1,6 @@
 #pragma once
 
+#include "commands.h"
 #include "focus.h"
 #include "physics.h"
 #include "pointer_hold.h"
@@ -181,7 +182,12 @@ public:
     void releaseResources() override;
     void startNextFrame() override;
 
+    // Keys and commands. A key looks up its command in commands.h, which changes
+    // the setting that holds now.
     bool fieldKey(int key);
+    commands::Here here() const;
+    QJsonArray setting(const QString& command) const;
+    bool fieldCommand(const QString& name, bool on);
     bool viewpoint(const std::string& name);
     bool queueSplatExport(const QString& path, int views, int frames);
     bool exporting() const { return !m_exportPath.isEmpty(); }
@@ -455,7 +461,7 @@ private:
     void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
-    bool splatKey(int key);
+    bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
@@ -719,6 +725,8 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
+    // Runs a command as if it had been typed. Keys use it.
+    std::function<bool(const QJsonArray&)> command;
 
     // Screenshot on start: takes screenshot after N frames then optionally exits
     void setScreenshotOnStart(const QString& filename, uint32_t waitFrames = 30, bool exitAfter = true) {
