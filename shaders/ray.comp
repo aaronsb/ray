@@ -785,7 +785,8 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
         vec3 light = vec3(0.), sum = vec3(0.);
         int tested = finalLight() ? 4 : 1, lit = 0;
         if (sightKnown) {
-            tested = int(ceil(16.*open/(open+known)));
+            // Neighboring Gaussians overlap and average the noise themselves.
+            tested = int(ceil((pc.updateGI == 17u ? 4. : 16.)*open/(open+known)));
         } else {
             lamp = task%lamps;
             if (task != 0u && lamp == 0u) {
@@ -836,7 +837,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
 
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
-    sightKnown = shadowCaching() && (pc.updateGI == 0u || pc.updateGI == 9u);
+    sightKnown = shadowCaching() && (pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 17u);
     if (sightKnown) recallSight(hitPoint,normal);
 
     vec3 result = albedo*sampleSpheres(hitPoint,normal);

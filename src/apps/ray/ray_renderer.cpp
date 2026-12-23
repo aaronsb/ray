@@ -3443,7 +3443,8 @@ bool RayRenderer::fieldKey(int key) {
         if (key == Qt::Key_A + preset.key - 'a') return viewpoint(name);
     if (m_splatPass && splatKey(key)) return true;
     // Physics scenes own their unmodified keys. Do not steal a binding.
-    if (m_physics && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (m_physics && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
+    if (key == Qt::Key_F4) return cacheShadows(!m_cacheShadows);
     if (key == Qt::Key_F5) return rememberLight(!m_memoryPass);
     if (key == Qt::Key_F6) return showSplats(!m_showSplats);
     if (key == Qt::Key_F9) {

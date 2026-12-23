@@ -46,6 +46,7 @@ class SceneSession : public QMainWindow {
     void exportFinished(const QString& file, bool ok);
     void updateSplatOverlay(bool geometry, bool caustics);
     void updateLightMemory(bool on);
+    void updateShadowCache(bool on);
     void updateLiveSplats(bool on, int count, float size);
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
@@ -69,6 +70,7 @@ class SceneSession : public QMainWindow {
     void addOrbitControls(QVBoxLayout*);
     void addLiveSplatControls(QVBoxLayout* layout);
     bool splatsShown = false;
+    bool cachedShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
     int splatCount = 1000000;
     float splatSize = 1;
     QPushButton* orbitButton = nullptr;

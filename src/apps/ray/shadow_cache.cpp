@@ -47,18 +47,19 @@ struct RayRenderer::ShadowPass {
 
 bool RayRenderer::cacheShadows(bool on) {
     if (m_field.room) return !on;
-    if (on != bool(m_shadowPass)) {
-        m_devFuncs->vkDeviceWaitIdle(m_window->device());
-        m_shadowPass = on ? std::make_shared<ShadowPass>(*this) : nullptr;
-        bindShadowCache();
-    }
+    m_cacheShadows = on;
+    m_devFuncs->vkDeviceWaitIdle(m_window->device());
+    bindShadowCache();
+    emit static_cast<RayWindow*>(m_window)->shadowCacheChanged(on);
     markCameraMotion();
     return true;
 }
 
-// Binding 23 of ray.comp. Nothing reads it without the cache.
+// Create or drop the cache as asked, and bind it as number 23 of ray.comp.
+// Nothing reads that binding without the cache.
 void RayRenderer::bindShadowCache() {
     if (m_field.room) return;
+    if (m_cacheShadows != bool(m_shadowPass)) m_shadowPass = m_cacheShadows ? std::make_shared<ShadowPass>(*this) : nullptr;
     const VkDescriptorBufferInfo info{m_shadowPass ? m_shadowPass->buffer : m_gaussianBuffer, 0, VK_WHOLE_SIZE};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet = m_descriptorSet;

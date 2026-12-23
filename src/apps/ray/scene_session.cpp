@@ -631,6 +631,15 @@ void SceneSession::showInspector(const Scene& scene) {
     antialias->setToolTip(tr("Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still."));
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
+    auto* shadows = new QCheckBox(tr("Share shadows between pixels (F4)"));
+    shadows->setObjectName("shadow-cache");
+    shadows->setChecked(cachedShadows);
+    shadows->setToolTip(tr("Test each lamp from small pieces of surface and trace only near shadow edges. "
+                           "Untick to trace every lamp for every pixel. Captures always do."));
+    connect(shadows, &QCheckBox::clicked, this, [this, shadows](bool on) {
+        if (!command({"shadow-cache", on})) shadows->setChecked(!on);
+    });
+    layout->addWidget(shadows);
     auto* memory = new QCheckBox(tr("Remember light by lamp place (F5)"));
     memory->setObjectName("light-memory");
     memory->setToolTip(tr("Keep the bounce light a lamp causes from each place it has been, and blend it as lamps move. "
@@ -754,6 +763,11 @@ void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
     row->addWidget(new QLabel(tr("Size")));
     row->addWidget(size);
     layout->addLayout(row);
+}
+
+void SceneSession::updateShadowCache(bool on) {
+    cachedShadows = on;
+    if (auto* box = panel ? panel->findChild<QCheckBox*>("shadow-cache") : nullptr) box->setChecked(on);
 }
 
 void SceneSession::updateLightMemory(bool on) {

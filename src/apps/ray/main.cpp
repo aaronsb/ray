@@ -118,7 +118,7 @@ int main(int argc, char* argv[]) {
     if (!parser.isSet("view") && !capturing)
         printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
+    printf("F4 shared shadows, F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
 
     // Vulkan setup
     QVulkanInstance inst;
@@ -275,6 +275,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::exportFinished, &session, &SceneSession::exportFinished);
         QObject::connect(&window, &RayWindow::splatOverlayChanged, &session, &SceneSession::updateSplatOverlay);
         QObject::connect(&window, &RayWindow::lightMemoryChanged, &session, &SceneSession::updateLightMemory);
+        QObject::connect(&window, &RayWindow::shadowCacheChanged, &session, &SceneSession::updateShadowCache);
         QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);

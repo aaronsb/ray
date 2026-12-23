@@ -193,6 +193,7 @@ public:
     bool rememberLight(bool on);
     // Shadow cache, see shadow_cache.cpp
     bool cacheShadows(bool on);
+    bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
     float fps() const { return m_fps; }
@@ -377,6 +378,7 @@ private:
     QString lightMemoryStatus() const;
     struct ShadowPass;
     std::shared_ptr<ShadowPass> m_shadowPass;
+    bool m_cacheShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
     void bindShadowCache();
     bool m_shadowReset = false; // a shape changed
     void recordShadowCache(VkCommandBuffer cmd, RayPushConstants pc, bool shapesMoved);
@@ -660,6 +662,7 @@ signals:
     void exportFinished(const QString& path, bool ok);
     void splatOverlayChanged(bool geometry, bool caustics);
     void lightMemoryChanged(bool on);
+    void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
