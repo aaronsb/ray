@@ -671,18 +671,20 @@ void SceneSession::setupCommands() {
                         [this, path] { open(path); });
             }
         } else {
-            // A typed command comes first, with what is wrong with it.
+            // A typed command comes first. One that lacks something comes last
+            // with what is wrong, so that Enter takes a menu entry that fits.
+            QListWidgetItem* unfinished = nullptr;
             const auto* typed = words.isEmpty() ? nullptr : commands::find(words[0]);
             if (typed && typed->example) {
                 const auto wrong = commands::parse(query).error;
                 auto* row = new QListWidgetItem(commands::usage(*typed) + "     ·     " + (wrong.isEmpty() ? commands::tooltip(typed->name) : wrong));
                 row->setData(Qt::UserRole, words.size() > 1 || typed->arguments.empty() ? query : query + " ");
                 row->setData(Qt::UserRole + 1, int(line->actions.size()));
-                if (!wrong.isEmpty()) row->setData(Qt::UserRole + 2, row->data(Qt::UserRole));
+                if (!wrong.isEmpty()) row->setData(Qt::UserRole + 2, row->data(Qt::UserRole)), unfinished = row;
                 line->actions.push_back([this, query] {
                     if (const auto why = run(query); !why.isEmpty()) statusBar()->showMessage(why, 8000);
                 });
-                list->addItem(row);
+                if (!unfinished) list->addItem(row);
             }
             for (auto* group : menuBar()->actions()) {
                 if (!group->menu() || !group->isEnabled())
@@ -724,6 +726,7 @@ void SceneSession::setupCommands() {
                 auto* row = list->item(list->count() - 1);
                 if (row && row->data(Qt::UserRole).toString() == name && !c.arguments.empty()) row->setData(Qt::UserRole + 2, name + " ");
             }
+            if (unfinished) list->addItem(unfinished);
         }
         list->setCurrentRow(0);
         list->setFixedHeight(std::min(7, list->count()) * list->sizeHintForRow(0) + 4);

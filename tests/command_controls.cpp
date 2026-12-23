@@ -129,6 +129,35 @@ int main(int argc, char** argv) {
     press(Qt::Key_Return);
     CHECK(session.statusBar()->currentMessage().contains("only while walking on a land"));
 
+    // A word that begins a command can also mean a menu entry or a control.
+    // Enter takes that, and what the command lacks stands below.
+    willing = true;
+    CHECK(session.open("scenes/physics/pendant.scene"));
+    const auto lookUp = [&](const char* text) {
+        session.findChild<QAction*>("commandPalette")->trigger();
+        app.processEvents();
+        line->setText(text);
+        last = {};
+        return list->count();
+    };
+    const auto row = [&](const char* start) {
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->text().startsWith(start)) return i;
+        return -1;
+    };
+    CHECK(lookUp("walk") > 1 && row("Walk through the scene") == 0 && list->item(list->count() - 1)->text().contains("walk needs more"));
+    press(Qt::Key_Return);
+    CHECK(last[0] == "walk" && last[1].isBool());
+    CHECK(lookUp("reset l") > 1 && row("Reset lens") == 0 && list->item(list->count() - 1)->text().contains("reset takes no values"));
+    // A command that is complete still comes first.
+    CHECK(lookUp("walk on") && list->item(0)->text().startsWith("walk on/off"));
+    press(Qt::Key_Return);
+    CHECK((last == QJsonArray{"walk", true}));
+    CHECK(session.open("scenes/materials/tracks.scene"));
+    CHECK(lookUp("pause tr") > 1 && row("Pause / resume tracks") == 0 && list->item(list->count() - 1)->text().contains("pause takes no values"));
+    press(Qt::Key_Return);
+    CHECK(last == QJsonArray{"pause-tracks"});
+
     // Only a scene on a planet shows where the camera is and copies its address.
     willing = true;
     CHECK(!session.findChild<QLabel*>("spot") && !session.findChild<QDoubleSpinBox*>("exposure"));
