@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -174,8 +175,22 @@ int main(int argc, char** argv) {
     CHECK(session.open(folder.filePath("ball.scene")));
     auto* spot = session.findChild<QLabel*>("spot");
     CHECK(spot);
+    // Nobody sees the panel yet, so the label waits, and catches up when it shows.
     session.updateSpot({43.6907387, -10.0435876, 500.06, 336.21});
+    CHECK(spot->text().isEmpty());
+    auto* dock = session.findChild<QDockWidget*>("developerDock");
+    dock->show();
+    app.processEvents();
     for (const char* part : {"Latitude 43.69074", "Longitude -10.04359", "Height 500.1 m", "336.2 m above ground"}) CHECK(spot->text().contains(part));
+    // A moving camera sends one for every frame. Most are left out, the last is not.
+    for (int i = 1; i <= 50; ++i) session.updateSpot({double(i), 0, 0, 0});
+    CHECK(!spot->text().contains("Latitude 50.00000"));
+    for (int i = 0; i < 200 && !spot->text().contains("Latitude 50.00000"); ++i) app.processEvents(QEventLoop::AllEvents, 10), QThread::msleep(10);
+    CHECK(spot->text().contains("Latitude 50.00000"));
+    for (int i = 0; i < 20; ++i) app.processEvents(QEventLoop::AllEvents, 10), QThread::msleep(10);
+    session.updateSpot({51, 0, 0, 0}); // after a rest at once
+    CHECK(spot->text().contains("Latitude 51.00000"));
+    dock->hide();
     const QString valley = "1@43.6907387,-10.0435876,500.06,7.59,-5.67";
     session.address = [&] { return valley; };
     QPushButton* copy = nullptr;

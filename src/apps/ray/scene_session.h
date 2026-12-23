@@ -82,6 +82,9 @@ class SceneSession : public QMainWindow {
     class QProgressDialog* exportDialog = nullptr;
     QLabel* contactInfo = nullptr;
     QLabel* spotInfo = nullptr;
+    QTimer* spotRest = nullptr; // runs for a while after the label has changed
+    std::optional<Spot> newSpot; // that the label does not show yet
+    void showSpot();
     void addTargets(QVBoxLayout*, const parametric::PhysicsScene&);
     void addOrbitControls(QVBoxLayout*);
     void addLiveSplatControls(QVBoxLayout* layout);

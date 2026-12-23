@@ -24,6 +24,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QTreeWidget>
+#include <utility>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #endif
@@ -588,7 +589,7 @@ void SceneSession::showInspector(const Scene& scene) {
     scroll->setWidget(content);
     scroll->setWidgetResizable(true);
     auto* layout = new QVBoxLayout(content);
-    contactInfo = nullptr, spotInfo = nullptr;
+    contactInfo = nullptr, spotInfo = nullptr, newSpot.reset();
     if (scene.planet) addPlace(layout);
     if (scene.splats || !scene.viewpoints.empty()) addCaptureControls(layout, scene);
     targets = nullptr;
@@ -800,12 +801,24 @@ void SceneSession::updateLightMemory(bool on) {
     if (auto* box = panel ? panel->findChild<QCheckBox*>("light-memory") : nullptr) box->setChecked(on);
 }
 
+namespace {
+struct SpotLabel : QLabel {
+    std::function<void()> shown;
+    void showEvent(QShowEvent* event) override {
+        QLabel::showEvent(event);
+        shown();
+    }
+};
+} // namespace
+
 // Where the camera is on a planet.
 void SceneSession::addPlace(QVBoxLayout* layout) {
     auto* group = new QGroupBox(tr("Place on the planet"));
     layout->addWidget(group);
     auto* form = new QVBoxLayout(group);
-    spotInfo = new QLabel;
+    auto* label = new SpotLabel;
+    label->shown = [this] { showSpot(); };
+    spotInfo = label;
     spotInfo->setObjectName("spot");
     spotInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
     form->addWidget(spotInfo);
@@ -815,8 +828,23 @@ void SceneSession::addPlace(QVBoxLayout* layout) {
     form->addWidget(copy);
 }
 
+// Every frame of a moving camera has another place. The label shows ten of them
+// a second at most, the last one always, and none while nobody sees it.
 void SceneSession::updateSpot(const Spot& spot) {
-    if (!spotInfo) return;
+    newSpot = spot;
+    showSpot();
+}
+
+void SceneSession::showSpot() {
+    if (!spotRest) {
+        spotRest = new QTimer(this);
+        spotRest->setSingleShot(true);
+        spotRest->setInterval(100);
+        spotRest->callOnTimeout([this] { showSpot(); });
+    }
+    if (!spotInfo || !newSpot || !spotInfo->isVisible() || spotRest->isActive()) return;
+    const Spot spot = *std::exchange(newSpot, {});
+    spotRest->start();
     const auto degrees = [](double v) { return QString::number(v, 'f', 5) + QString::fromUtf8("°"); };
     spotInfo->setText(tr("Latitude %1    Longitude %2\nHeight %3    %4")
                           .arg(degrees(spot.latitude), degrees(spot.longitude), QString::fromStdString(Spot::length(spot.height)), QString::fromStdString(spot.overGround())));
