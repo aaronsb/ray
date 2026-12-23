@@ -242,6 +242,7 @@ public:
     void setInitialDispersion(float value) { m_dispersionOverride = value; }
     bool hasDispersiveGlass() const;
     bool meshBounce() const;
+    size_t ownInstances() const; // how many mesh instances the scene brings itself, which come first
     void meshMoved(size_t index);
     bool photonsPending() const;
 
@@ -631,7 +632,7 @@ private:
     void uploadLights(VkCommandBuffer cmd);
     static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
     std::array<float, 2> m_wind{};
-    double m_windTime = 0, m_windFrom = 0; // clouds stand where they were at m_windFrom
+    double m_windTime = qEnvironmentVariable("RAY_SKY_START").toDouble(), m_windFrom = 0; // clouds stand where they were at m_windFrom
     bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
     QVector3D cloudDrift() const { return {float(m_wind[0] * (m_windTime - m_windFrom)), 0, float(m_wind[1] * (m_windTime - m_windFrom))}; }
     void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);

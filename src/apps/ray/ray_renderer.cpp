@@ -1616,7 +1616,7 @@ void RayRenderer::createCausticsPipeline() {
     // as a compact queue with one possible request per retained vertex.
     const bool guide = m_physics && m_physics->scene().bounds && m_physics->scene().sourceRadius > 0;
     VkDeviceSize meshRecords = 1;
-    for (const auto& rec : m_meshInstances) meshRecords += m_meshRanges[rec.meshId].vertCount;
+    for (size_t i = 0; i < ownInstances(); ++i) meshRecords += m_meshRanges[m_meshInstances[i].meshId].vertCount;
     const VkDeviceSize queueBytes = 16 + (m_sheetBytes / 48) * sizeof(uint32_t);
     createBuffer(guide ? queueBytes : meshRecords * 48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                  VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -1789,6 +1789,9 @@ void RayRenderer::createCausticsPipeline() {
     m_devFuncs->vkDestroyShaderModule(dev, shaderModule, nullptr);
     printf("  Caustics pipeline created%s\n", m_reversePipeline ? " with reverse guidance" : "");
 }
+
+// Without the slots that a land fills with ground, plants and clouds.
+size_t RayRenderer::ownInstances() const { return m_land ? m_land->others : m_meshInstances.size(); }
 
 void RayRenderer::scanCausticSources() {
     m_causticsActive = false;
@@ -2007,7 +2010,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     pc.gridCenterY = m_causticGridCenter[1];
     pc.gridCenterZ = m_causticGridCenter[2];
     pc.gridExtent = m_causticGridExtent;
-    pc.numMeshes = uint32_t(m_meshRanges.size());
+    pc.numMeshes = uint32_t(ownInstances());
 
     m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_causticsPipeline);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -2137,7 +2140,7 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
 
             const auto& mats = m_materials.materials();
             uint32_t recordBase = 0;
-            for (uint32_t i = 0; i < m_meshInstances.size(); i++) {
+            for (uint32_t i = 0; i < ownInstances(); i++) {
                 const auto& rec = m_meshInstances[i];
                 const auto& range = m_meshRanges[rec.meshId];
                 bool refractive = rec.materialId < mats.size() && mats[rec.materialId].type == 2 && mats[rec.materialId].ior > 1.001f;

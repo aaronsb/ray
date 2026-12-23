@@ -159,6 +159,9 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
     float closestT = tMax;
 
     uint numInstances = uint(meshInstances.length());
+#ifdef MESH_INSTANCES
+    numInstances = min(numInstances, MESH_INSTANCES); // the plants of a land come after these
+#endif
     for (uint i = 0u; i < numInstances; i++) {
         MeshInstance inst = meshInstances[i];
         if (inst.meshId == 0xffffffffu) break; // End of live physics instances

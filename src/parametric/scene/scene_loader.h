@@ -332,10 +332,10 @@ public:
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             if (data.land) {
                 if (data.physics.active()) throw std::runtime_error("land does not work with physics");
-                if (data.render.caustics) throw std::runtime_error("land needs (render (caustics off))");
                 if (data.animated.count("instance")) throw std::runtime_error("Tracks cannot move meshes on a land yet");
                 loader.useFileMaterials(SceneData::landCovers);
-                for (const auto& [name, mesh] : data.objMeshes) loader.useFileMaterials(name);
+                for (const auto& [name, mesh] : data.objMeshes)
+                    if (!mesh.fileMaterials.empty()) loader.useFileMaterials(name);
             }
             for (const auto& instance : data.patchInstances)
                 if (instance.materialName != SceneData::fileMaterials) loader.requireMaterial(instance.materialName);

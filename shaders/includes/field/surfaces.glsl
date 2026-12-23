@@ -439,7 +439,8 @@ void updateSurface() {
                 from = p+normal*(2.*EPSILON);
                 to = cosineWeightedHemisphere(normal,rand(),rand());
             }
-            if (state == 7u) integratePatch(id,sum,lanes,reset);
+            // Patches learn from each other, so one bad value would spread to all.
+            if (state == 7u) integratePatch(id,any(isnan(sum)) || any(isinf(sum)) ? vec3(0.) : min(sum,vec3(16.)),lanes,reset);
             continue;
         }
         if (remembering) remember(job,state,light);
