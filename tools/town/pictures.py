@@ -12,8 +12,9 @@ from pathlib import Path
 import numpy as np
 
 
-def picture(v, f, color, eye, target, size=(900, 700), wide=None, fov=45., near=.05, cut_at=None):
-    """Triangles with a depth buffer. wide is the width of the view in meters
+def picture(v, f, color, eye, target, size=(900, 700), wide=None, fov=45., near=.05, cut_at=None, uv=None):
+    """Triangles with a depth buffer. uv, one place for each corner, draws joints
+    of blocks 60 cm wide and 30 cm high. wide is the width of the view in meters
     without perspective. cut_at leaves out all that is nearer than this along
     the view, and then the inside of walls shows red."""
     eye, target = np.asarray(eye, float), np.asarray(target, float)
@@ -37,6 +38,8 @@ def picture(v, f, color, eye, target, size=(900, 700), wide=None, fov=45., near=
                 extra_v += [ring[0], ring[k], ring[k + 1]]
                 extra_f.append((n, n + 1, n + 2)), extra_c.append(color[t])
                 n += 3
+        if uv is not None:  # cut triangles go without joints
+            uv = np.concatenate([uv[~behind.any(1)], np.full((len(extra_f), 3, 2), np.nan)])
         if extra_f:
             f, color = np.vstack([f[~behind.any(1)], extra_f]), np.vstack([color[~behind.any(1)], extra_c])
             v = np.vstack([v, extra_v])
@@ -80,13 +83,25 @@ def picture(v, f, color, eye, target, size=(900, 700), wide=None, fov=45., near=
         old = depth[y0:y1 + 1, x0:x1 + 1]
         seen = (u >= 0) & (s >= 0) & (t2 >= 0) & (d < old) & (d > low)
         old[seen] = d[seen]
-        out[y0:y1 + 1, x0:x1 + 1][seen] = (.75, .12, .08) if facing[t] < 0 else color[t] * light[t]
+        paint = np.array((.75, .12, .08) if facing[t] < 0 else color[t] * light[t])
+        if uv is not None and not np.isnan(uv[t]).any():
+            share = [u, s, t2] if wide else [u / sz[a] * d, s / sz[b] * d, t2 / sz[c] * d]
+            across, up = (sum(w * uv[t, k, i] for k, w in enumerate(share)) for i in range(2))
+            row = np.floor(up / .3)
+            joint = (up / .3 - row < .07) | (((across / .6 + row % 2 / 2) % 1) < .035)
+            paint = np.where(joint[..., None], .35, 1.)[seen] * paint
+        out[y0:y1 + 1, x0:x1 + 1][seen] = paint
     return np.clip(out, 0, 1) ** (1 / 2.2)
 
 
 def save(image, path):
     from PIL import Image
     Image.fromarray((image * 255).astype(np.uint8)).save(path)
+
+
+def joints(model):
+    """Places on the texture for the surfaces that have joints."""
+    return np.concatenate([uv if m.startswith(("limestone-wall", "footing-wall", "roof-tile", "slate", "cobbles")) else np.full(uv.shape, np.nan) for m, _, _, uv in model.solids])
 
 
 def of(model, colors):
@@ -102,7 +117,8 @@ def views(model, colors, size=640):
     mid, big = (lo + hi) / 2, float((hi - lo).max()) * 1.08
     far = 4 * big
     s = (size, size)
-    return np.hstack([picture(v, f, c, mid + (0, 0, far), mid, s, big), picture(v, f, c, mid + np.array([.8, .55, 1.]) * big * 1.1, mid, s, fov=50.),
+    uv = joints(model)
+    return np.hstack([picture(v, f, c, mid + (0, 0, far), mid, s, big, uv=uv), picture(v, f, c, mid + np.array([.8, .55, 1.]) * big * 1.1, mid, s, fov=50., uv=uv),
                       picture(v, f, c, mid + (far, 0, 0), mid, s, big, cut_at=far - .3)])
 
 

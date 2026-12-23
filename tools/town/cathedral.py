@@ -8,7 +8,7 @@ models. Most is built for the right side and mirrored.
 import numpy as np
 
 from buildings import Building, extruded_band
-from solids import arch, box, circle, column, extrude, lathe, lay, loft, mirror, move, opening, rect, sheet, sweep, turn
+from solids import arch, box, circle, column, extrude, lathe, lay, loft, mirror, move, opening, rect, sheet, sweep, turn, unrolled, woven
 
 BAY = 6.6
 TOWER = 9.6             # side of a tower
@@ -89,7 +89,7 @@ def web(half_x, half_z, spring, rise, thick=.22, steps=8):
     """A cross vault around the origin."""
     t, h = curve(half_x, rise, steps)
     low = spring + rise * np.maximum(h[None, :], h[:, None])
-    return sheet(t * half_x, t * half_z, low, low + thick)
+    return unrolled(sheet(t * half_x, t * half_z, low, low + thick), len(t), len(t))
 
 
 def ribs(half_x, half_z, spring, rise, size=.13, steps=8):
@@ -242,6 +242,7 @@ def tower(m):
     """The right one. Its lowest room is the way from a side door to the aisle."""
     x0, x1, t = FACE - .05, FACE - .05 + TOWER, 1.3
     mid, body = (x0 + x1) / 2, 39.
+    m.corner = x0, Z0
     way = (FACE + WALL + AISLE) / 2
     belfry = [(s * 1.55, 26.5, 33., .95, 1.7) for s in (-1, 1)]
     front = [opening(mid, -.01, 3.6, 1.2, 1.9, 7), opening(mid, 12.2, 17., 1., 1.8), opening(mid, 8.1, 8.9, .7, .7)] + [opening(mid + x, *r) for x, *r in belfry]
@@ -329,11 +330,11 @@ def apse(m):
         # A vault over each side, higher toward the window than at the corners.
         fall = np.interp(far, t[8:], h[8:])
         low = HIGH + RISE * np.maximum(h[None, :], fall[:, None])
-        v, f = sheet(t, far + 1., low, low + .22)
+        v, f, _ = sheet(t, far + 1., low, low + .22)
         u, w = v[:, 0], v[:, 2] - 1.
         flat_ = ((1 - u) / 2)[:, None] * corners[k] + ((1 + u) / 2)[:, None] * corners[k + 1]
         v = np.stack([flat_[:, 0] * w * (r + .12), v[:, 1], -flat_[:, 1] * w * (r + .12)], 1)
-        m.add(WEB, at((v, f), 0, APSE))
+        m.add(WEB, at((v, f, woven(v, f, len(t), len(far))), 0, APSE))
     for k in range(6):
         c, s = corners[k]
         path = np.stack([far * (r + .1) * c, HIGH + RISE * np.interp(far, t[8:], h[8:]), -far * (r + .1) * s], 1)
@@ -410,11 +411,11 @@ def cathedral():
     for p in (CROSS, CHOIR):
         right.add(STONE, at(pier(HIGH, 1.25), PIER, p))
     # Solids on the axis were added with the right side. Take them once.
-    for name, v, f in right.solids:
+    for name, v, f, uv in right.solids:
         middle = abs(v[:, 0].min() + v[:, 0].max()) < 1e-6
-        m.add(name, (v, f))
+        m.solids.append((name, v, f, uv))
         if not middle:
-            m.add(name, mirror((v, f)))
+            m.solids.append((name, *mirror((v, f, uv))))
     c, porch = (CROSS + CHOIR) / 2, (NAVE - 1.4) / 2
     m.add(WEB, at(web(FACE + .1, 5.55, HIGH, RISE), 0, c), at(web(FACE + .1, porch, HIGH, RISE), 0, NAVE - porch))
     m.add(STONE, *[at(r, 0, c) for r in ribs(FACE + .1, 5.55, HIGH, RISE, .16)], *[at(r, 0, NAVE - porch) for r in ribs(FACE + .1, porch, HIGH, RISE)])

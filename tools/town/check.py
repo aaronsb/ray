@@ -6,6 +6,8 @@ usage: check.py [--ground tool] [--faults]
 - Every mesh is closed: each edge belongs to two triangles, which run along it
   in opposite directions. Every solid faces outward, and so do its normals, and
   no surface folds back on itself.
+- Textures of masonry, plaster, roofs and paving are in meters, their courses
+  are level from the floor up and meet at corners, and streets run on.
 - No building stands on a street, over a lamp, on a tree or in another building.
 - Paving lies on the ground, and each street lamp hangs at a post.
 - Every foundation reaches the lowest ground below it, and no ground comes
@@ -32,15 +34,66 @@ SCENES = generate.SCENES
 
 class Mesh:
     def __init__(self, path):
-        rows = {"v": [], "vn": [], "f": []}
+        rows, name, names = {"v": [], "vt": [], "vn": [], "f": []}, "", []
         for line in open(path):
             key, _, rest = line.partition(" ")
             if key in rows:
                 rows[key].append(rest)
+                if key == "f":
+                    names.append(name)
+            elif key == "usemtl":
+                name = rest.strip()
+        self.material = np.array(names)
         self.v = np.array([r.split() for r in rows["v"]], float)
         n = np.array([r.split() for r in rows["vn"]], float)
-        f = np.array([re.split(r"//| ", r.strip()) for r in rows["f"]], int) - 1
-        self.f, self.n = f[:, ::2], n[f[:, 1::2]]
+        t = np.array([r.split() for r in rows["vt"]], float)
+        f = np.array([re.split(r"/| ", r.strip()) for r in rows["f"]], int) - 1
+        self.f, self.uv, self.n = f[:, ::3], t[f[:, 1::3]], n[f[:, 2::3]]
+
+
+JOINTS = "limestone-wall", "footing-wall", "plaster", "roof-tile", "slate", "cobbles"
+
+
+def textured(name, mesh, at=(0, 0, 0), floors=(0.,)):
+    """Textures with joints are in meters and level. at is the place of the mesh,
+    and floors are the heights of the houses in a row."""
+    found = []
+    p, uv = mesh.v[mesh.f], mesh.uv
+    joints = np.array([m.startswith(JOINTS) for m in mesh.material])
+    a, b, c, d = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    face = np.cross(a, b)
+    size = np.linalg.norm(face, axis=1)
+    # Rounding turns slivers. Plaster has no joints, so only flat walls count.
+    longest = np.sqrt(np.max([(e * e).sum(1) for e in (a, b, b - a)], axis=0))
+    n = face / np.maximum(1e-12, size)[:, None]
+    smooth = np.array([m.startswith("plaster") for m in mesh.material]) & (np.abs(n).max(1) < .999)
+    fair = joints & ~smooth & (size > .15 * longest)
+    # What the texture does to the triangle: its two stretches, squared.
+    g = np.stack([np.stack([(a * a).sum(1), (a * b).sum(1)], 1), np.stack([(a * b).sum(1), (b * b).sum(1)], 1)], 1)
+    h = np.stack([np.stack([(c * c).sum(1), (c * d).sum(1)], 1), np.stack([(c * d).sum(1), (d * d).sum(1)], 1)], 1)
+    m = np.linalg.solve(g[fair], h[fair])
+    stretch = np.sqrt(np.maximum(0, np.sort(np.linalg.eigvals(m).real, axis=1)))
+    # A wall that leans, a curve and a vault may stretch it a little.
+    even = np.where(np.abs(n[fair]).max(1) > .999, .02, .35)
+    bad = (np.abs(stretch - 1) > even[:, None]).any(1)
+    if bad.any():
+        found.append(f"{name}: a texture is not in meters on {bad.sum()} triangles")
+    upright = joints & (np.abs(n[:, 1]) < 1e-3) & (size > 1e-3) & ~np.array([m.startswith(("roof-tile", "slate")) for m in mesh.material])
+    ahead = (p[..., 1] - uv[..., 1])[upright]
+    if (np.min([np.abs(ahead - y) for y in floors], axis=0) > .003).any():
+        found.append(f"{name}: courses are not level, or do not start at the floor")
+    # Around a foundation, joints meet at three of the four corners.
+    base = np.nonzero(upright & (mesh.material == "footing-wall"))[0]
+    ends = {(mesh.f[i, k], mesh.f[i, (k + 1) % 3]): (i, uv[i, k, 0], uv[i, (k + 1) % 3, 0]) for i in base for k in range(3)}
+    meet = [abs(u0 - ends[q, p_][2]) < .003 and abs(u1 - ends[q, p_][1]) < .003 for (p_, q), (i, u0, u1) in ends.items()
+            if p_ < q and (q, p_) in ends and abs(n[i] @ n[ends[q, p_][0]]) < .1]
+    if meet.count(False) * 3 > meet.count(True):
+        found.append(f"{name}: joints do not meet at {meet.count(False)} of {len(meet)} corners")
+    flat = mesh.material == "cobbles"
+    flat &= n[:, 1] > .8
+    if (np.abs(uv[..., 0] - p[..., 0] - at[0])[flat] > .003).any() or (np.abs(uv[..., 1] + p[..., 2] + at[2])[flat] > .003).any():
+        found.append(f"{name}: the texture of a street does not run on into the next piece")
+    return found
 
 
 def closed(name, mesh):
@@ -177,7 +230,12 @@ def beside(s, p):
 
 
 def check_meshes(town):
-    return [f for path, mesh in town.meshes.items() for f in closed(path.stem, mesh)]
+    first = {s.name: s for s in reversed(town.stands)}
+    out = []
+    for path, mesh in town.meshes.items():
+        s = first[path.stem]
+        out += closed(s.name, mesh) + textured(s.name, mesh, s.at, [0., *(p[4] for p in s.parts)])
+    return out
 
 
 def check_copies(town):
@@ -275,8 +333,10 @@ def plant_faults(town):
     path, mesh = next((p, m) for p, m in town.meshes.items() if p.stem == "cottage-a")
     town.meshes = {path: mesh}  # the others passed already
     f, n = mesh.f, mesh.n
-    mesh.f, mesh.n = f[1:], n[1:]
+    keep = mesh.uv, mesh.material
+    mesh.f, mesh.n, mesh.uv, mesh.material = f[1:], n[1:], keep[0][1:], keep[1][1:]
     expect("a triangle left out", "one triangle only")
+    mesh.uv, mesh.material = keep
     mesh.f, mesh.n = f.copy(), n
     mesh.f[7] = mesh.f[7][::-1]
     expect("a triangle turned over", "twice in one direction")
@@ -286,6 +346,16 @@ def plant_faults(town):
     mesh.n[5] *= -1
     expect("a normal turned over", "point away")
     mesh.f, mesh.n, v = f, n, mesh.v
+    uv = mesh.uv
+    wall = int(np.nonzero(mesh.material == "plaster-white")[0][0])
+    mesh.uv = uv.copy()
+    mesh.uv[wall] *= 1.1
+    expect("a texture a tenth too large", "not in meters")
+    mesh.uv = uv + np.where(mesh.material == "footing-wall", .1 * (mesh.n[:, 0, 0] > .9), 0)[:, None, None] * (1, 0)
+    expect("one wall 10 cm to the side", "joints do not meet")
+    mesh.uv = uv + (0, .05)
+    expect("courses 5 cm too high", "not level")
+    mesh.uv = uv
     # Pull a corner across the edge to the next triangle, if both are level.
     face = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     a, b, c = next(t for t, n1 in zip(f, face) for u, n2 in zip(f, face) if t[1] in u and t[2] in u and t[0] not in u and n1 @ n2 > .999 * np.linalg.norm(n1) * np.linalg.norm(n2) > 0)
@@ -293,6 +363,11 @@ def plant_faults(town):
     mesh.v[a] = 1.2 * (v[b] + v[c]) / 2 - .2 * v[a]
     expect("a corner pulled across its triangle", "folds back")
     mesh.v = v
+    path, mesh = next((p, m) for p, m in town_meshes.items() if p.stem == "streets-3")
+    town.meshes = {path: mesh}
+    uv, mesh.uv = mesh.uv, mesh.uv + (.05, 0)
+    expect("a street 5 cm beside the last", "run on")
+    mesh.uv = uv
     town.meshes = town_meshes
 
     part = check_places

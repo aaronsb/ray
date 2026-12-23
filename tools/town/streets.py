@@ -15,7 +15,7 @@ PIECE = 230.    # side of the squares that share a mesh
 def slab(ground, x, z):
     gx, gz = np.meshgrid(x, z)
     top = ground.at(gx, gz) + LIFT
-    return sheet(x, z, top - .5, top)
+    return sheet(x, z, top - .5, top)[:2]  # its texture lies flat
 
 
 def post(away):
@@ -35,7 +35,9 @@ def pieces(ground, streets, squares):
         key = int(x // PIECE), int(z // PIECE)
         if key not in made:
             px, pz = (key[0] + .5) * PIECE, (key[1] + .5) * PIECE
-            made[key] = (Building(), px, round(float(ground.at(np.clip(px, 700, 1700), np.clip(pz, -1320, -340)))), pz)
+            m = Building()
+            m.origin = px, pz  # paving of all pieces runs on, as its texture counts in the scene
+            made[key] = (m, px, round(float(ground.at(np.clip(px, 700, 1700), np.clip(pz, -1320, -340)))), pz)
         return made[key]
 
     def add(material, solid, x, z):

@@ -7,7 +7,7 @@ room shines out of them.
 """
 import numpy as np
 
-from solids import (Model, arch, area, box, circle, column, extrude, lathe, lay, loft, mirror, move, opening, rect, sheet, sweep, turn)
+from solids import (Model, arch, area, box, circle, column, extrude, lathe, lay, loft, mirror, move, opening, rect, sheet, sweep, turn, unrolled)
 
 # The share of light that comes back, in red, green and blue. The names are those
 # of the materials in the OBJ files, and a texture can go by them. Four surfaces
@@ -145,6 +145,7 @@ def shell(m, w, d, heights, walls, plaster, split=None, gable=None):
     top = heights[-1]
     m.parts = [(-w / 2 - .08, -d / 2 - .08, w / 2 + .08, d / 2 + .08, 0.)]
     m.add("footing-wall", box(-w / 2 - .08, -m.depth, -d / 2 - .08, w / 2 + .08, 0, d / 2 + .08))
+    m.corner = -w / 2, d / 2
     for i in range(4):
         wide = w if i % 2 == 0 else d - 2 * WALL + .1
         out = d / 2 if i % 2 == 0 else w / 2
@@ -406,7 +407,7 @@ def vault(half_x, half_z, spring, rise, thick, steps=6, pointed=True, back=None)
     high = np.maximum(y[None, :], y[:, None])
     gone = spring + high
     top = np.maximum(gone + thick, back if back is not None else -1e9)
-    return sheet(x * half_x, x * half_z, gone, top)
+    return unrolled(sheet(x * half_x, x * half_z, gone, top), len(x), len(x))
 
 
 def long_arches(n, bay, spring, half, top, over=.28):
@@ -457,7 +458,7 @@ def market():
     upper.depth = .05
     shell(upper, 2 * a, 2 * b, [3.1], [long, short, long, short], "plaster-ochre", 0., peak)
     ridge = gable_roof(upper, 2 * a, 2 * b, 3.1, 40, "roof-tile-red", over=.7, ends=.5)
-    m.join(upper, lambda s: move(s, 0, y))
+    m.join(upper, lambda s: move(s, 0, y), y)
     m.rooms = [(x, y + h, z) for x, h, z in upper.rooms]
     # A small tower on the ridge for the bell of the market.
     m.add("wood", box(-.8, y + ridge - 1.2, -.8, .8, y + ridge + .9, .8))
@@ -504,7 +505,9 @@ def town_hall():
     # The tower stands half in the front, on four piers. One enters below it.
     a, t = 2.9, .7
     z = f + 1.6
+    m.corner = None
     m.add("footing-wall", box(-a - .1, -5., f - .5, a + .1, -.001, z + a + .1))
+    m.corner = -a, z + a
     body, crown = 17.5, 23.
     for i in range(4):
         wide = 2 * a if i % 2 == 0 else 2 * a - 2 * t + .1

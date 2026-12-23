@@ -3,7 +3,12 @@
 A model is a list of solids, each with a material. Every solid is closed by
 itself: each edge belongs to two triangles that run along it in opposite
 directions, seen from outside. Solids of one model may overlap.
+
+Every corner of a triangle also has a place on a texture, in meters. See
+texture().
 """
+from typing import NamedTuple
+
 import numpy as np
 
 CREASE = 35  # degrees up to which neighboring faces share a smooth normal
@@ -109,6 +114,31 @@ def cut(loops):
 
 # ---- Solids: corners and triangles
 
+class Solid(NamedTuple):
+    v: np.ndarray
+    f: np.ndarray
+    # Where a shape knows better than texture(), for each corner of each
+    # triangle: u and v in meters, or only how much v is ahead of the height.
+    hint: np.ndarray = None
+
+
+def climb(loop):
+    """How long the way from the foot to each corner of a loop is, beyond its
+    height. It is 0 up a wall and grows over an arch, alike from both feet."""
+    y, step = loop[:, 1], np.linalg.norm(np.roll(loop, -1, 0) - loop, axis=1)
+    n = len(loop)
+    upright = np.abs(np.roll(loop[:, 0], -1) - loop[:, 0]) < 1e-9
+    on_wall = upright & (np.roll(y, -1) < y) | np.roll(upright, 1) & (np.roll(y, 1) < y)  # its top end
+    way = np.where(on_wall | (y <= np.roll(y, 1) + 1e-9) & (y <= np.roll(y, -1) + 1e-9), y, np.inf)
+    for i in [*range(n), *range(n)]:  # only ever upward
+        if y[i - 1] <= y[i]:
+            way[i] = min(way[i], way[i - 1] + step[i - 1])
+    for i in [*range(n), *range(n)][::-1]:
+        if y[(i + 1) % n] <= y[i]:
+            way[i] = min(way[i], way[(i + 1) % n] + step[i])
+    return way - y
+
+
 def extrude(loops, depth, base=0.):
     """A plate from flat shapes in x and y, from z = base to base + depth."""
     loops = [np.asarray(l, float) for l in (loops if isinstance(loops, list) else [loops])]
@@ -117,15 +147,22 @@ def extrude(loops, depth, base=0.):
     v = np.vstack([np.c_[flat, np.full(n, base)], np.c_[flat, np.full(n, base + depth)]])
     top = cut(loops)
     f = [top + n, top[:, ::-1]]
+    hint = [np.full((2 * len(top), 3, 2), np.nan)]
     at = 0
     for k, l in enumerate(loops):
         i = at + np.arange(len(l))
         j = np.roll(i, -1)
+        ahead, straight = climb(l), (np.abs(np.roll(l, -1, 0) - l) < 1e-9).any(1)
+        a, b = ahead, np.roll(ahead, -1)
         if (area(l) > 0) != (k == 0):
-            i, j = j, i
+            i, j, a, b = j, i, b, a
         f += [np.stack([i, j, j + n], 1), np.stack([i, j + n, i + n], 1)]
+        for corners in ((a, b, b), (a, b, a)):
+            h = np.full((len(l), 3, 2), np.nan)
+            h[~straight, :, 1] = np.stack(corners, 1)[~straight]
+            hint.append(h)
         at += len(l)
-    return v, np.vstack(f)
+    return Solid(v, np.vstack(f), np.vstack(hint))
 
 
 def box(x0, y0, z0, x1, y1, z1):
@@ -140,14 +177,24 @@ def loft(rings):
     for r in rings:
         start.append(sum(map(len, v)))
         v.append(np.atleast_2d(np.asarray(r, float)))
-    f = []
+    f, hint = [], []
+    # The texture goes once around the widest ring, and up from ring to ring.
+    walks = [np.r_[0, np.cumsum(np.linalg.norm(np.roll(r, -1, 0) - r, axis=1))] for r in v if len(r) > 1]
+    around = max(walks, key=lambda w: w[-1])
+    height = 0.
     for a, b, p, q in zip(start, start[1:], v, v[1:]):
+        rise = height + float(np.mean(np.linalg.norm(p - q, axis=1)))
+        left, right = around[:-1], around[1:]
+        corner = lambda u, y: np.stack([u, np.full(len(u), y)], 1)
         n = max(len(p), len(q))
         i, j = np.arange(n), (np.arange(n) + 1) % n
         if len(q) > 1:
             f.append(np.stack([a + (j if len(p) > 1 else 0 * j), b + j, b + i], 1))
+            hint.append(np.stack([corner(right if len(p) > 1 else (left + right) / 2, height), corner(right, rise), corner(left, rise)], 1))
         if len(p) > 1:
             f.append(np.stack([a + i, a + j, b + (i if len(q) > 1 else 0 * i)], 1))
+            hint.append(np.stack([corner(left, height), corner(right, height), corner(left if len(q) > 1 else (left + right) / 2, rise)], 1))
+        height = rise
     for a, p, turn in ((start[0], v[0], True), (start[-1], v[-1], False)):
         if len(p) == 4:
             f.append(a + np.array([(0, 2, 1), (0, 3, 2)] if turn else [(0, 1, 2), (0, 2, 3)]))
@@ -156,7 +203,9 @@ def loft(rings):
             fan = np.stack([sum(map(len, v)) + 0 * i, a + i, a + (i + 1) % len(p)], 1)
             f.append(fan[:, ::-1] if turn else fan)
             v.append(p.mean(0, keepdims=True))
-    return np.vstack(v), np.vstack(f)
+    f = np.vstack(f)
+    hint.append(np.full((len(f) - sum(map(len, hint)), 3, 2), np.nan))
+    return Solid(np.vstack(v), f, np.vstack(hint))
 
 
 def lathe(profile, steps=16):
@@ -190,6 +239,32 @@ def sweep(path, across, shape):
     return loft([p + shape[:, :1] * across + shape[:, 1:] * l * w for p, l, w in zip(path, left, wide)])
 
 
+def woven(v, f, nx, nz):
+    """Places on a texture for a sheet: lengths along its lower side."""
+    grid = v[:nx * nz].reshape(nz, nx, 3)
+    ways = [np.cumsum(np.concatenate([np.zeros_like(g[:1]), g]), 0) for g in (np.linalg.norm(np.diff(grid, axis=1), axis=2).T, np.linalg.norm(np.diff(grid, axis=0), axis=2))]
+    uv = np.stack([(ways[0] - ways[0][nx // 2]).T.ravel(), (ways[1] - ways[1][nz // 2]).ravel()], 1)
+    hint = np.full((len(f), 3, 2), np.nan)
+    cells = 4 * (nx - 1) * (nz - 1)
+    hint[:cells] = uv[f[:cells] % (nx * nz)]
+    return hint
+
+
+def unrolled(solid, nx, nz):
+    """The same for a cross vault. Each of its parts bends one way only, so it
+    lies flat without a stretch. They part along the ribs."""
+    v, f = solid[:2]
+    grid = v[:nx * nz].reshape(nz, nx, 3)
+    ways = [np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))] for line in (grid[-1], grid[:, 0])]
+    cells = 4 * (nx - 1) * (nz - 1)
+    at = f[:cells] % (nx * nz)
+    p = v[f[:cells]]
+    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    hint = np.full((len(f), 3, 2), np.nan)
+    hint[:cells] = np.where((np.abs(n[:, 0]) > np.abs(n[:, 2]))[:, None, None], np.stack([ways[0][at % nx], p[..., 2]], 2), np.stack([p[..., 0], ways[1][at // nx]], 2))
+    return Solid(v, f, hint)
+
+
 def sheet(x, z, low, high):
     """A curved plate between two heights over a grid. low and high hold a row
     for each z. Cells are cut toward the middle, for vaults."""
@@ -209,62 +284,116 @@ def sheet(x, z, low, high):
     rim = [(i, i + 1) for i in range(nx - 1)] + [((j + 1) * nx - 1, (j + 2) * nx - 1) for j in range(nz - 1)]
     rim += [(n - 1 - i, n - 2 - i) for i in range(nx - 1)] + [((j + 1) * nx, j * nx) for j in range(nz - 1)][::-1]
     i, j = np.array(rim).T
-    return v, np.vstack([under, under[:, ::-1] + n, np.stack([i, j + n, j], 1), np.stack([i, i + n, j + n], 1)])
+    f = np.vstack([under, under[:, ::-1] + n, np.stack([i, j + n, j], 1), np.stack([i, i + n, j + n], 1)])
+    return Solid(v, f, woven(v, f, nx, nz))
 
 
 # ---- Moving solids
 
 def move(solid, x=0., y=0., z=0.):
-    return solid[0] + (x, y, z), solid[1]
+    return Solid(solid[0] + (x, y, z), *solid[1:])
 
 
 def turn(solid, degrees):
     """Around y, as (rotate 0 degrees 0) of a scene does."""
     c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
     x, y, z = solid[0].T
-    return np.stack([c * x + s * z, y, c * z - s * x], 1), solid[1]
+    return Solid(np.stack([c * x + s * z, y, c * z - s * x], 1), *solid[1:])
 
 
 def mirror(solid):
     """Swaps left and right."""
-    return solid[0] * (-1, 1, 1), solid[1][:, ::-1]
+    return Solid(solid[0] * (-1, 1, 1), solid[1][:, ::-1], *(None if h is None else h[:, ::-1] for h in solid[2:]))
 
 
 def lay(solid):
     """Lays a plate flat: its y then points to -z, and its depth goes up."""
     x, y, z = solid[0].T
-    return np.stack([x, z, -y], 1), solid[1]
+    return Solid(np.stack([x, z, -y], 1), solid[1])
 
 
 # ---- Models
+
+def texture(material, solid, corner=None, origin=(0., 0.)):
+    """u and v in meters for each corner of each triangle.
+
+    On a wall, v is the height above the floor of the building, so all courses
+    are level and meet at its corners. u runs to the right, seen from outside,
+    and on around the corners. It is 0 at the corner given as x and z, which is
+    the front left one, and the ends of the texture meet at the back right.
+    Without a corner, or if a solid is small, it has its own. Over an arch, v
+    follows the curve. On a roof, v goes up the slope from the eaves. What lies
+    flat has u to the east and v to the north, and origin is added there."""
+    v, f, hint = solid if len(solid) > 2 else (*solid, None)
+    p = v[f]
+    face = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    n = face / np.maximum(1e-30, np.linalg.norm(face, axis=1))[:, None]
+    lo, hi = v.min(0), v.max(0)
+    if corner is None or max(hi[0] - lo[0], hi[2] - lo[2]) < 3.2:
+        corner = lo[0], hi[2]
+    q = p - (corner[0], 0., corner[1])
+    out = np.stack([p[..., 0] + origin[0], -p[..., 2] - origin[1]], 2)
+    level = np.hypot(n[:, 0], n[:, 2])
+    side = np.stack([n[:, 2], 0 * level, -n[:, 0]], 1) / np.maximum(1e-9, level)[:, None]
+    along = np.einsum("ijk,ik->ij", q, side)
+    wall = level > .7
+    # Front and right count from one corner, back and left from the other way.
+    turn_ = np.einsum("ijk,ik->ij", q, n) * np.where(np.abs(n[:, 0]) > np.abs(n[:, 2]), 1, -1)[:, None]
+    out[wall] = np.stack([along + turn_, p[..., 1]], 2)[wall]
+    if material.startswith(("roof-tile", "slate")):
+        slope = np.cross(n, side)
+        slope *= np.where(slope[:, 1:2] < 0, -1, 1)
+        up = np.einsum("ijk,ik->ij", p, slope)
+        lean = (level > .2) & (np.abs(n[:, 1]) > .05)
+        _, plane = np.unique(np.round(n, 2) + 0., axis=0, return_inverse=True)
+        eaves = np.full(plane.max() + 1, np.inf)
+        np.minimum.at(eaves, plane.ravel(), up.min(1))
+        out[lean] = np.stack([along, up - eaves[plane.ravel()][:, None]], 2)[lean]
+    elif hint is not None:
+        whole, only = ~np.isnan(hint[..., 0]).any(1), np.isnan(hint[..., 0]).any(1) & ~np.isnan(hint[..., 1]).any(1)
+        out[whole] = hint[whole]
+        if material.startswith(("limestone-wall", "footing-wall")):  # courses of a round wall are level too
+            whole &= level > .95
+            out[whole, :, 1] = p[whole, :, 1]
+        only &= (hint[..., 1] > 1e-6).any(1)
+        out[only] = np.stack([along, p[..., 1] + hint[..., 1]], 2)[only]
+    return out
+
 
 class Model:
     """Solids with materials. y = 0 is the floor, and the front looks to +z."""
 
     def __init__(self):
-        self.solids = []
+        self.solids = []         # material, corners, triangles, places on the texture
+        self.corner = None       # x and z of the front left corner, where textures of walls begin
+        self.origin = 0., 0.     # added to textures of what lies flat
 
     def add(self, material, *solids):
-        self.solids += [(material, np.asarray(v, float), np.asarray(f, int)) for v, f in solids]
+        for s in solids:
+            v, f = np.asarray(s[0], float), np.asarray(s[1], int)
+            self.solids.append((material, v, f, texture(material, (v, f, *s[2:]), self.corner, self.origin)))
         return self
 
-    def join(self, other, place=lambda s: s):
-        for m, v, f in other.solids:
-            self.add(m, place((v, f)))
+    def join(self, other, place=lambda s: s, above=0.):
+        """Takes over the solids of another model with their textures, which
+        begin at its own floor, or at one that lies further down."""
+        for m, v, f, uv in other.solids:
+            v, g, uv = place(Solid(v, f, uv + (0, above)))
+            self.solids.append((m, v, g, uv))
         return self
 
     def count(self):
-        return sum(len(f) for _, _, f in self.solids)
+        return sum(len(f) for _, _, f, _ in self.solids)
 
     def bounds(self):
-        v = np.vstack([v for _, v, _ in self.solids])
+        v = np.vstack([v for _, v, _, _ in self.solids])
         return v.min(0), v.max(0)
 
     def merged(self):
         """All corners, triangles and the material of each triangle."""
-        names = sorted({m for m, _, _ in self.solids})
+        names = sorted({m for m, *_ in self.solids})
         v, f, kind, at = [], [], [], 0
-        for m, p, t in self.solids:
+        for m, p, t, _ in self.solids:
             v.append(p), f.append(t + at), kind.append(np.full(len(t), names.index(m)))
             at += len(p)
         return np.vstack(v), np.vstack(f), np.concatenate(kind), names
@@ -297,14 +426,17 @@ def write(model, path, colors):
     n = np.round(normals(v, f), 3) + 0.
     n, which = np.unique(n.reshape(-1, 3), axis=0, return_inverse=True)
     which = which.reshape(-1, 3)
+    uv, place = np.unique(np.round(np.vstack([t for *_, t in model.solids]).reshape(-1, 2), 3) + 0., axis=0, return_inverse=True)
+    place = place.reshape(-1, 3)
     with open(path.with_suffix(".mtl"), "w") as out:
         for name in names:
             out.write("newmtl %s\nKd %g %g %g\n" % (name, *colors[name]))
     with open(path, "w") as out:
         out.write(f"mtllib {path.stem}.mtl\n")
         out.writelines("v %g %g %g\n" % tuple(p) for p in np.round(v, 4) + 0.)
+        out.writelines("vt %.8g %.8g\n" % tuple(p) for p in uv)
         out.writelines("vn %g %g %g\n" % tuple(p) for p in n)
         for k, name in enumerate(names):
             out.write(f"usemtl {name}\n")
             pick = kind == k
-            out.writelines("f %d//%d %d//%d %d//%d\n" % tuple(r) for r in (np.stack([f[pick], which[pick]], 2) + 1).reshape(-1, 6))
+            out.writelines("f %d/%d/%d %d/%d/%d %d/%d/%d\n" % tuple(r) for r in (np.stack([f[pick], place[pick], which[pick]], 2) + 1).reshape(-1, 9))
