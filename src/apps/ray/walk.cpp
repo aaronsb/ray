@@ -1,9 +1,11 @@
 #include "ray_renderer.h"
 #include <QCursor>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <algorithm>
 #include <iterator>
+#include <map>
 
 // The first-person camera. The walker collides with the scene; this file
 // feeds it keys and time, and turns its position into Ray's orbit camera.
@@ -27,7 +29,8 @@ void RayRenderer::lookFrom(const parametric::Vec3& eye) {
 
 bool RayRenderer::setWalking(bool on) {
     if (on == m_walking) return true;
-    if (on && (exporting() || m_capturePending || m_bakeView || m_field.room)) return false;
+    // An export holds the camera. Leaving would move it as much as entering.
+    if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
     m_walkInput = {};
     if (on) {
@@ -52,23 +55,30 @@ bool RayRenderer::setWalking(bool on) {
 void RayRenderer::buildWalker() {
     m_walker = std::make_unique<Walker>(m_walkHeight);
     m_walkerInstances = 0;
-    std::vector<size_t> meshes;
-    for (const auto& r : m_meshRanges) {
-        // Walk through leaves and anything else with holes cut by an image.
-        std::vector<parametric::GPUTriangle> solid;
-        const auto first = m_meshTriangles.begin() + r.triBase;
-        std::copy_if(first, first + r.triCount, std::back_inserter(solid),
-                     [&](const auto& t) { return meshes.size() == m_surfaceMesh || !m_materials.hasMask(t.materialId); });
-        meshes.push_back(m_walker->addMesh(m_meshVertices.data(), solid.data(), solid.size()));
-    }
+    std::map<std::pair<uint32_t, bool>, size_t> meshes;
+    auto collider = [&](uint32_t id, bool ownMaterials) {
+        const auto& r = m_meshRanges[id];
+        const auto first = m_meshTriangles.begin() + r.triBase, last = first + r.triCount;
+        // Walk through leaves and other triangles with holes cut by an image.
+        // As in the picture, one material for the whole instance fills the holes.
+        auto cut = [&](const auto& t) { return m_materials.hasMask(t.materialId); };
+        const bool holes = ownMaterials && std::any_of(first, last, cut);
+        const auto [found, added] = meshes.try_emplace({id, holes});
+        if (added) {
+            std::vector<parametric::GPUTriangle> solid;
+            std::copy_if(first, last, std::back_inserter(solid), [&](const auto& t) { return !holes || !cut(t); });
+            found->second = m_walker->addMesh(m_meshVertices.data(), solid.data(), solid.size());
+        }
+        return found->second;
+    };
     // Simulated bodies come and go. The walker passes through them.
     if (!m_physics)
         for (const auto& instance : m_meshInstances) {
-            m_walker->addInstance(meshes[instance.meshId], instance.xform);
+            m_walker->addInstance(collider(instance.meshId, instance.materialId == UINT32_MAX), instance.xform);
             ++m_walkerInstances;
         }
     // The collision surface of a captured scene is already in world space.
-    if (m_surfaceMesh != UINT32_MAX) m_walker->addInstance(meshes[m_surfaceMesh], {});
+    if (m_surfaceMesh != UINT32_MAX) m_walker->addInstance(collider(m_surfaceMesh, false), {});
     if (m_floor.enabled) m_walker->setFloor(m_floor.y);
 }
 
@@ -99,13 +109,15 @@ void RayRenderer::advanceWalk(double seconds) {
 }
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
-    if (exporting() || m_bakeView) return;
+    if (exporting() || m_capturePending || m_bakeView) return;
     m_camera.rotate(dAzimuth, dElevation);
     lookFrom(m_walker->eye());
     markCameraMotion();
 }
 
 void RayRenderer::setWalkInput(const Walker::Input& input) {
+    // A tap can end before the next frame.
+    if (input.jump && !m_walkInput.jump) m_walker->jump();
     m_walkInput = input;
     m_window->requestUpdate();
 }
@@ -121,48 +133,49 @@ bool RayWindow::setWalking(bool on) {
     m_walkKeys.clear();
     if (m_renderer->physics()) m_renderer->physics()->release();
     drag = Drag::None;
-    holdPointer(on && isActive());
+    // An embedded viewer may still be waiting for the keyboard. focusInEvent
+    // holds the pointer then.
+    holdPointer(on && m_keyboard);
     return true;
 }
 
-// Hide the cursor and keep it in the middle, so that turning never ends at the
-// edge of the window. Where the desktop refuses to move it, dragging turns.
-void RayWindow::holdPointer(bool on) {
-    m_holding = on;
-    if (on && m_canWarp) {
-        setCursor(Qt::BlankCursor);
-        centerPointer(mapFromGlobal(QCursor::pos()));
-    } else
-        unsetCursor();
+// Wayland gives an embedded window the keyboard only on a click. Until then its
+// container has it, and passes on what arrives.
+bool RayWindow::eventFilter(QObject*, QEvent* event) {
+    const bool direct = QGuiApplication::focusWindow() == this;
+    switch (event->type()) {
+    case QEvent::FocusIn: if (!direct) focusInEvent(static_cast<QFocusEvent*>(event)); return false;
+    case QEvent::FocusOut: if (!direct) focusOutEvent(static_cast<QFocusEvent*>(event)); return false;
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease: QCoreApplication::sendEvent(this, event); return event->isAccepted();
+    default: return false;
+    }
 }
 
-void RayWindow::centerPointer(QPointF from) {
-    m_warpFrom = m_lastMousePos = from;
-    m_warping = true;
-    QCursor::setPos(mapToGlobal(QPoint(width() / 2, height() / 2)));
+// Hide the cursor and keep it in the middle. Where the desktop refuses to move
+// it, dragging turns.
+void RayWindow::holdPointer(bool on) {
+    m_holding = on;
+    if (!on) return unsetCursor();
+    setCursor(Qt::BlankCursor);
+    const auto at = mapFromGlobal(QCursor::pos());
+    if (m_pointer.enter({float(at.x()), float(at.y())}, pointerCenter())) centerPointer();
 }
+
+PointerHold::Point RayWindow::pointerCenter() const { return {float(width() / 2), float(height() / 2)}; }
+
+void RayWindow::centerPointer() { QCursor::setPos(mapToGlobal(QPoint(width() / 2, height() / 2))); }
 
 void RayWindow::walkMouse(QMouseEvent* event) {
     if (!m_holding) return;
-    const QPointF at = event->position(), center(width() / 2, height() / 2);
-    auto far = [](QPointF a, QPointF b) { return QPointF(a - b).manhattanLength(); };
-    if (m_warping && far(m_warpFrom, center) > 40) {
-        // The first event after a move shows whether the cursor followed.
-        if (far(at, center) < far(at, m_warpFrom))
-            m_lastMousePos = center;
-        else if (++m_failedWarps > 3) {
-            m_canWarp = false;
-            unsetCursor();
-        }
+    const auto at = event->position();
+    const auto moved = m_pointer.move({float(at.x()), float(at.y())}, pointerCenter());
+    if (!m_pointer.usable()) {
+        unsetCursor();
+        if (event->buttons() == Qt::NoButton) return;
     }
-    const bool settled = m_warping && m_lastMousePos == center;
-    m_warping = false;
-    if (settled) m_failedWarps = 0;
-    const QPointF delta = at - m_lastMousePos;
-    m_lastMousePos = at;
-    if (!m_canWarp && event->buttons() == Qt::NoButton) return;
-    if (!delta.isNull()) m_renderer->turnHead(-delta.x() * .0025f, delta.y() * .0025f);
-    if (m_canWarp && far(at, center) > std::min(width(), height()) / 4) centerPointer(at);
+    if (moved.x || moved.y) m_renderer->turnHead(-moved.x * .0025f, moved.y * .0025f);
+    if (m_pointer.stray(pointerCenter(), std::min(width(), height()) / 4)) centerPointer();
 }
 
 bool RayWindow::walkKey(QKeyEvent* event, bool down) {

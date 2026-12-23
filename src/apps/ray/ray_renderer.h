@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics.h"
+#include "pointer_hold.h"
 #include "walker.h"
 #include <QJsonArray>
 #include <QSet>
@@ -649,11 +650,12 @@ private:
     bool walkKey(QKeyEvent* event, bool down);
     void walkMouse(QMouseEvent* event);
     void holdPointer(bool on);
-    void centerPointer(QPointF from);
+    void centerPointer();
+    PointerHold::Point pointerCenter() const;
+    PointerHold m_pointer;
     QSet<int> m_walkKeys;
-    QPointF m_warpFrom;
-    int m_failedWarps = 0;
-    bool m_holding = false, m_warping = false, m_canWarp = true;
+    bool m_holding = false, m_keyboard = false;
+    bool eventFilter(QObject* container, QEvent* event) override;
 
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;

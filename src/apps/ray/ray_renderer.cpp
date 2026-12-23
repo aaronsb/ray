@@ -3355,6 +3355,7 @@ void RayWindow::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void RayWindow::focusOutEvent(QFocusEvent* event) {
+    m_keyboard = false;
     if (m_renderer && m_renderer->physics())
         m_renderer->physics()->release();
     drag = Drag::None;
@@ -3367,6 +3368,7 @@ void RayWindow::focusOutEvent(QFocusEvent* event) {
 }
 
 void RayWindow::focusInEvent(QFocusEvent* event) {
+    m_keyboard = true;
     if (walking()) holdPointer(true);
     QVulkanWindow::focusInEvent(event);
 }

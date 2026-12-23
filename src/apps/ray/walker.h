@@ -29,6 +29,8 @@ class Walker {
 
     // Stand below this eye position, or float there if nothing is below.
     void start(const parametric::Vec3& eye);
+    // Jump at the next step, even if no input holds the key by then.
+    void jump();
     // Advance and return whether the walker is still moving or could move on.
     bool step(double seconds, const Input& input, float azimuth, float elevation);
     parametric::Vec3 eye() const;
