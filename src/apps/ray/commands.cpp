@@ -80,7 +80,7 @@ const std::vector<Command>& table() {
         {"goto", "view", "Go to an address", "Go to a place on the planet and look the same way as there.",
          {address()}, "goto 1@43.6907387,-10.0435876,500.06,7.59,-5.67", {}, &planet,
          "An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. "
-         "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1."},
+         "HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk."},
         {"copy-address", "view", "Copy the address", "Put the address of the camera on the clipboard, for goto, and write it into the terminal.",
          {}, "copy-address", {{"F3", "copy address"}}, &planet},
         {"exposure", "view", "Exposure", "Correct the brightness in stops, and say whether the eye adapts to the light.",
@@ -194,7 +194,9 @@ QString range(const Argument& a) {
     const QString kind = a.type == Type::Whole ? "a whole number" : "a number";
     const bool low = std::isfinite(a.least), high = std::isfinite(a.most) && a.most < maxInt;
     const auto least = a.least == positive ? QString("more than 0") : plain(a.least);
-    if (low && high) return kind + (a.least == positive ? " " + least + ", up to " : " from " + least + " to ") + plain(a.most);
+    const auto most = plain(a.most);
+    const bool below = high && most.toDouble() > a.most; // the number itself does not belong to it
+    if (low && high) return kind + (a.least == positive ? " " + least + ", up to " : " from " + least + (below ? " to less than " : " to ")) + most;
     return !low ? kind : kind + (a.least == positive ? ", " + least : ", " + least + " or more");
 }
 bool isWhole(const QJsonValue& v) { return v.toInt(0) == v.toInt(1); }
@@ -391,8 +393,13 @@ QString tooltip(const char* name, int index) {
 
 QString usage(const Command& c) {
     QString line = c.name;
-    for (const auto& a : c.arguments) line += a.optional ? QString(" [%1]").arg(a.name) : QString(" ") + a.name;
-    return line;
+    bool open = false; // brackets around several
+    for (const auto& a : c.arguments) {
+        if (!a.optional) line += QString(" ") + a.name;
+        else if (!c.together) line += QString(" [%1]").arg(a.name);
+        else line += QString(open ? " " : " [") + a.name, open = true;
+    }
+    return open ? line + "]" : line;
 }
 
 namespace {
@@ -417,7 +424,13 @@ QString values(const Command& c) {
         }
         const auto last = alike.takeLast();
         const auto what = alike.isEmpty() ? last + " is " + range(a) : alike.join(", ") + " and " + last + " are " + range(a).replace(QRegularExpression("^a (.*)number"), "\\1numbers");
-        list.append(what + (a.optional ? ", and may be left out." : "."));
+        list.append(what + (a.optional && !c.together ? ", and may be left out." : "."));
+    }
+    if (c.together) {
+        QStringList names;
+        for (const auto& a : c.arguments)
+            if (a.optional) names.append(a.name);
+        list.append(names.join(" and ") + " may be left out, but only together.");
     }
     return list.join(' ');
 }

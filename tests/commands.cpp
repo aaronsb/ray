@@ -289,6 +289,12 @@ int main(int argc, char** argv) {
         CHECK(answer("help exposure", 80, run).contains("STOPS is a number from -10 to 10.") && answer("help exposre", 80, run).contains("Did you mean exposure?"));
         CHECK(answer("help exposure", 80, run).contains("Key F10: eyes adapt.\n") && asked.empty());
         CHECK(answer(" fly ", 80, run).isEmpty() && asked.back() == "fly" && answer("bad", 80, run) == "No.\n");
+        // What the help says about values is what the checks do.
+        const auto exports = help("help export-ply", 300);
+        CHECK(exports.contains("export-ply FILE [VIEWS FRAMES]\n") && exports.contains("VIEWS and FRAMES may be left out, but only together.") && !exports.contains(", and may be left out"));
+        CHECK(!refusal({"export-ply", "a.ply", 24}).isEmpty() && refusal({"export-ply", "a.ply", 24, 64}).isEmpty() && refusal({"export-ply", "a.ply"}).isEmpty());
+        CHECK(help("help seek-tracks", 300).contains("SECONDS is a number from 0 to less than 1000000000.") && !refusal({"seek-tracks", 1e9}).isEmpty());
+        CHECK(help("help level-pixels", 300).contains("[MARGIN] [SHARP] [EDGE]") && help("help turn", 300).contains("from -360 to 360."));
         const auto all = everything(80);
         for (const auto& c : table()) {
             CHECK(all.contains(c.example ? usage(c) : QString(c.label)));
