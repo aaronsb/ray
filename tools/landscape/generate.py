@@ -2,7 +2,7 @@
 """Write a forest valley and all land to its horizon as a Ray scene.
 
 usage: generate.py folder [--trees 1000] [--under 1000] [--seed 1]
-       generate.py folder --live | --planet
+       generate.py folder --live | --planet | --models
 
 One unit is a meter. A square kilometer of such forest holds 20,000 to 100,000
 trees. terrain.py makes the ground, plants.py grows the models, and place()
@@ -202,6 +202,8 @@ def live(args, land):
     corners = [(k + dx, -5000, dz) for k in range(len(COVERS)) for dx, dz in ((0, 0), (.5, 0), (0, .5))]
     write_obj(args.folder / "covers.obj", "land.mtl", corners, [(name, [(3 * k, 3 * k + 1, 3 * k + 2)]) for k, name in enumerate(COVERS)])
     meshes = '(obj-mesh covers "covers.obj")\n' + "".join(f'(obj-mesh {m} "{m}.obj")\n' for m in models)
+    if args.models:
+        return
     if args.planet:
         (args.folder / "planet.scene").write_text(f"""; A planet as big as the Earth, from seed {args.seed}.
 ; Written by tools/landscape/generate.py.
@@ -223,10 +225,11 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--live", action="store_true", help="only models and clouds, and let Ray grow the land around the camera")
     parser.add_argument("--planet", action="store_true", help="only models, and let Ray grow a whole planet with its weather")
+    parser.add_argument("--models", action="store_true", help="only the models, as the build does for scenes/planet")
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
     land = terrain.Terrain(args.seed)
-    if args.live or args.planet:
+    if args.live or args.planet or args.models:
         live(args, land)
         return
     vertices, normals, faces = terrain.rings(land)
