@@ -99,6 +99,20 @@ int main(int argc, char** argv) {
     hierarchy.build({});
     CHECK(hierarchy.empty() && hierarchy.rootIndices.empty());
 
+    // Far out in space the shaders still see where the camera looks. They get
+    // the eye and the aim as floats and take one from the other.
+    for (float out : {0.f, 900.f, 7e3f, 4e5f, 2.2e7f, 4e8f})
+        for (int k = 0; k < 48; ++k) {
+            RayCamera far;
+            far.distance = 6.4f;
+            far.azimuth = .7f * k, far.elevation = 1.4f * std::sin(2.1f * k);
+            far.targetX = out * std::cos(1.3f * k), far.targetY = out * std::sin(.9f * k), far.targetZ = out * std::sin(1.3f * k);
+            QVector3D eye;
+            far.getPosition(eye[0], eye[1], eye[2]);
+            CHECK(((far.aim() - eye).normalized() - far.forward()).length() < 2e-4f);
+            CHECK(out > 900 || far.aim() == QVector3D(far.targetX, far.targetY, far.targetZ));
+        }
+
     RayCamera camera;
     camera.azimuth = 0;
     camera.pan(3, -4);

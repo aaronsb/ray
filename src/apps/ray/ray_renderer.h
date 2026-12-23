@@ -161,6 +161,17 @@ struct RayCamera {
         z = targetZ + distance * std::cos(elevation) * std::cos(azimuth);
     }
 
+    // The point that tells the shaders where the camera looks. They subtract
+    // the eye from it. Thousands of kilometers out a float only knows meters,
+    // so a target a few steps ahead would turn the view by degrees, and it
+    // has to lie further away.
+    QVector3D aim() const {
+        QVector3D eye;
+        getPosition(eye[0], eye[1], eye[2]);
+        const float out = eye.length();
+        return out > 1000 * distance ? eye + forward() * out : QVector3D(targetX, targetY, targetZ);
+    }
+
     bool operator==(const RayCamera& other) const {
         return filmScale == other.filmScale && distance == other.distance && azimuth == other.azimuth &&
                elevation == other.elevation && targetX == other.targetX &&

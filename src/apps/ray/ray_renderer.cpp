@@ -2608,9 +2608,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.pixelStride = preview ? std::max(1u, uint32_t(std::round(std::sqrt(double(pixels) / batch)))) : 1u;
 
     m_camera.getPosition(pc.camPosX, pc.camPosY, pc.camPosZ);
-    pc.camTargetX = m_camera.targetX;
-    pc.camTargetY = m_camera.targetY;
-    pc.camTargetZ = m_camera.targetZ;
+    const auto aim = m_camera.aim();
+    pc.camTargetX = aim.x();
+    pc.camTargetY = aim.y();
+    pc.camTargetZ = aim.z();
     pc.numCSGPrimitives = m_csgScene.primitiveCount();
     pc.numCSGNodes = m_csgScene.nodeCount();
     pc.numCSGRoots = m_csgScene.rootCount();
