@@ -8,19 +8,21 @@ The planet is an experiment with [limits](#limits). The [decision records](#deci
 
 ## Run it
 
+[Build Ray](../README.md#quick-start) first, with Python 3 and NumPy installed, and run this from the repository root.
+
 ```sh
 ./build/ray --view --scene scenes/planet/planet.scene --stats live
 ```
 
-The [README](../README.md#fly-around-a-planet) lists the eleven scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from the forest floor to a height of 400 km and back in a minute.
+The [README](../README.md#fly-around-a-planet) lists the eleven scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
 
-A window shows coarse land first and refines it. A picture for a file waits until every tile is there.
+A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
 For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the plants, the wind and the line `(planet (seed 1))`. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
 
 ## What you see
 
-The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin, and snow lies some 600 m above that. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the land reaches a height of about 4,000 m.
+The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin, and snow lies some 600 m above that. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the highest summits reach about 4,400 m, and hardly any land lies above 4,000 m.
 
 [![Clouds around white mountains with patches of rock, and the shadows of clouds on the snow](media/planet-noon.png)](media/planet-noon.png)
 
@@ -67,7 +69,7 @@ The air reaches up to 100 km. Molecules scatter blue light, haze near the ground
 The [light field](light-field.md) of a room stores light in patches of 0.24 units, far too small for a landscape. Here Ray uses maps, and it remembers rays.
 
 - **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray remembers the answers from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
-- **Sun further away.** Beyond about 280 m, a map seen from the sun tells how much leaf the light crosses. Two more maps hold the shadows of hills and of clouds. Threads draw them again as the camera travels.
+- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Beyond that, the shade inside a forest is a guess. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
 - **Sky.** A map of the leaves over the ground tells how much of the sky a place sees. Light that trees and slopes pass on to each other is estimated and not traced.
 - **Leaves.** They pass on a part of the sunlight that falls on their far side.
 
@@ -103,7 +105,7 @@ Press **F7** to walk. If the camera is more than 30 m above the ground, you star
 
 ## How the build grows the plants
 
-The models take 90 MB, so they are not in the repository. The build runs [generate.py](../tools/landscape/generate.py) once and again when a script in its folder changes. It writes them to `scenes/planet/models`, which Git ignores. [plants.py](../tools/landscape/plants.py) starts from the diameter of a trunk. That sets the height and the width of the crown, after equations fitted to measured trees, and branches then grow inside it.
+The models take 90 MB, so they are not in the repository. The build runs [generate.py](../tools/landscape/generate.py) once and again when a script in its folder changes. It writes them to `scenes/planet/models`, which Git ignores. [plants.py](../tools/landscape/plants.py) starts from the diameter of a trunk. That sets the width of the crown, after equations fitted to measured trees, and the height, after a curve that levels off at the size of the species. Branches then grow inside the crown.
 
 This takes Python 3 with NumPy and a source folder that can be written to. CMake checks for them when it configures. If something is missing, it prints a warning and builds everything else. The planet scenes then stop with `obj-mesh could not load`, and the tests leave them out. After you install NumPy, run `cmake -S . -B build` again and then build.
 
@@ -115,10 +117,10 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 - **No physics.** The loader refuses a planet together with physics or caustics.
 - **You walk through trees.** Only the ground stops you, and solids or meshes that the scene brings itself.
 - **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
-- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Trees do so at slightly different distances, which hides the line and not the switch.
+- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.
 - **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.
 - **Whole clouds do not form or vanish.** They only drift with the wind.
-- **The haze does not catch the light of lamps.** A beam shows where it lands and not on its way. Light that the ground sends back does not see the trees.
+- **The haze does not catch the light of lamps.** A beam shows where it lands and not on its way. Ground in the shadow of a tree still sends light back, because the thread that follows this light does not see the trees. On its last way to what you see, trees do block it.
 - **An empty night sky.** There is a little light from moon and stars, and neither is in the picture.
 - **Much memory on the graphics card.** The buffer for the Gaussians of tiles alone takes 1.3 GB.
 
