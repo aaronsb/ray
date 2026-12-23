@@ -13,27 +13,40 @@ float airMu(vec3 p, vec3 sun);
 float airHeight(vec3 p);
 bool cloudy() { return cloudPlace.w > -1.e8; }
 
-// Cloud between p and the sun, and how dense it is at p.
-float cloudToward(vec3 p, vec3 sun, out float density) {
+// What the map says on average, for places beyond it. Its fourth numbers are
+// free: the first cell holds the cloud that a droplet has before it, the
+// second the share of the sun that reaches the land.
+float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
+
+// Cloud between a place and the sun, how dense it is there, and how thick all
+// of it is along the light. known fades to 0 toward the edge of the map, or a
+// line would show from high up.
+struct CloudAt { float above, density, spread, known; };
+CloudAt cloudToward(vec3 p, vec3 sun) {
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     sun = cloudSun.xyz; // of the map, since the sun may have moved on a little
     vec3 u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5;
     ivec2 c = ivec2(floor(at));
     vec2 f = at-vec2(c);
-    float place = dot(p,sun), above = 0.;
-    density = 0.;
-    if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return 0.;
+    float place = dot(p,sun), all = 0.;
+    CloudAt a = CloudAt(0.,0.,0.,0.);
+    vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
+    a.known = smoothstep(0.,1.,min(inside.x,inside.y));
+    if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return a;
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec3 cell = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x].xyz;
         if (cell.x <= 0.) continue;
         vec2 w = mix(1.-f,f,vec2(o));
         float t = (place-cell.y)/cell.z;
-        above += w.x*w.y*cell.x/(1.+exp(min(40.,1.7*t)));
-        density += w.x*w.y*cell.x*exp(-.5*t*t)/(2.5066*cell.z);
+        a.above += w.x*w.y*cell.x/(1.+exp(min(40.,1.7*t)));
+        a.density += w.x*w.y*cell.x*exp(-.5*t*t)/(2.5066*cell.z);
+        a.spread += w.x*w.y*cell.x*cell.z;
+        all += w.x*w.y*cell.x;
     }
-    return above;
+    if (all > 0.) a.spread /= all;
+    return a;
 }
 
 // How a puff has moved with the wind. It also rolls around its place on the
@@ -54,8 +67,8 @@ float cloudShade(vec3 p) {
     if (!cloudy()) return 1.;
     vec3 sun, color;
     getSunLight(sun,color);
-    float unused;
-    return exp(-.7*cloudToward(p,sun,unused));
+    CloudAt cloud = cloudToward(p,sun);
+    return mix(cloudMean(1),exp(-.7*cloud.above),cloud.known);
 }
 
 // Light that a puff sends to the camera. Droplets throw most light forward,
@@ -63,11 +76,17 @@ float cloudShade(vec3 p) {
 // times goes any way and gets deeper into the cloud. Each round of the loop
 // stands for more bounces (after Wrenninge and others, "Oz", 2013).
 vec3 lampGlow(vec3 p); // lamps.glsl
-vec3 cloudLight(vec3 p, vec3 dir) {
+// thick is how far a puff reaches along the light. From afar one puff stands
+// for a whole cloud. Its middle lies deep inside, but from the side of the sun
+// one sees no deeper than light gets.
+vec3 cloudLight(vec3 p, vec3 dir, float thick) {
     vec3 sun, color;
     getSunLight(sun,color);
     color *= airGain(p,sun);
-    float density, above = cloudToward(p,sun,density), c = dot(dir,sun), sum = 0., a = 1., b = 1., g = .82;
+    CloudAt cloud = cloudToward(p,sun);
+    float above = mix(cloudMean(0),cloud.above,cloud.known), c = dot(dir,sun), sum = 0., a = 1., b = 1., g = .82;
+    float whole = mix(1.,min(1.,thick*thick/max(1.,cloud.spread*cloud.spread)),cloud.known);
+    if (thick > 0.) above = mix(above,min(above,1.),whole*smoothstep(0.,.4,-c));
     for (int i=0; i<5; ++i) {
         float lobe = (1.-g*g)/pow(1.+g*g-2.*g*c,1.5);
         sum += a*exp(-b*above)*min(6.,mix(lobe,(1.-.09)/pow(1.09+.6*c,1.5),.3));
@@ -97,11 +116,10 @@ vec4 cloudsAlong(vec3 from, vec3 dir) {
     float size = (far-near)/float(steps), left = 1.;
     for (int i=0; i<steps && left>.02; ++i) {
         vec3 p = from+(near+size*(float(i)+rand()))*dir;
-        float density;
-        cloudToward(p,sun,density);
+        float density = cloudToward(p,sun).density;
         if (density < 1.e-5) continue;
         float through = exp(-density*size);
-        light += left*(1.-through)*cloudLight(p,dir);
+        light += left*(1.-through)*cloudLight(p,dir,0.);
         left *= through;
     }
     return vec4(light,left);

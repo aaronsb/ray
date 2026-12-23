@@ -1775,7 +1775,10 @@ void sampleLight(uint i) {
         live[slot].face = 0xffffffffu;
         // The side in view is lit, not the middle.
         vec3 seen = placed.p+1.2*sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)))*facingViewer;
-        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer),-facingViewer,length(placed.p-pc.camPos)));
+        vec3 sunward, any;
+        getSunLight(sunward,any);
+        float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
+        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
         live[slot].rgb[0] = packHalf2x16(rgb.rg);
         live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,1.)); // soft, so it hides nothing for later frames
         return;

@@ -1083,6 +1083,8 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     for (auto& w : work) w.get();
     work.clear();
     memcpy(to, &head, 16);
+    // Beyond the map there is as much light as on it, on average.
+    std::vector<std::array<double, 3>> sums(strips);
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
@@ -1100,10 +1102,13 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                             c.amount += t, c.place += double(t) * d.place, c.square += double(t) * (double(d.place) * d.place + d.far);
                         }
                 }
+            auto& sum = sums[strip];
             std::vector<std::array<float, 4>> row(side);
             for (int j = first; j < last; ++j) {
                 for (int i = 0; i < side; ++i) {
                     const auto& c = cells[size_t(j - first) * side + i];
+                    // All depths of a cloud together get 1 - exp(-amount).
+                    sum[0] += c.amount, sum[1] += 1 - std::exp(-c.amount), sum[2] += std::exp(-.7f * c.amount);
                     const double mean = c.amount > 1e-4f ? c.place / c.amount : 0;
                     row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
                 }
@@ -1111,6 +1116,11 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
             }
         }));
     for (auto& w : work) w.get();
+    double sum[3]{};
+    for (const auto& part : sums)
+        for (int k = 0; k < 3; ++k) sum[k] += part[k];
+    const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
+    for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
 }
 
 // Threads draw new maps into a second buffer, and the GPU copies them over.
