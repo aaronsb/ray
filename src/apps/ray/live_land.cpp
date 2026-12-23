@@ -623,6 +623,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool home)
             return true;
         }), jobs.end());
     }
+    QElapsedTimer begun;
+    begun.start();
     for (;;) {
         // Bring what the threads made to the GPU, the nearest first.
         std::vector<Node*> made;
@@ -667,6 +669,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool home)
         std::unique_lock hold(lock);
         done.wait_for(hold, std::chrono::milliseconds(2));
     }
+    if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
     // Fewer whole trees when there is too much of everything, until it fits.
     bool fits = makeRoom();
     size_t idle = 0;
@@ -703,6 +706,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool home)
                 else ++it;
             }
     refreshMaps(cmd, first);
+    if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first frame %lld ms\n", begun.elapsed());
 }
 
 // ---- The GPU
@@ -1157,11 +1161,12 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             if (withClouds) fillClouds(clouds, around, sun, reach, spareMap + cloudStart);
             const auto sky = timer.elapsed() - hills;
             tree.fillShade(all, sketched, sun, valid, spareMap);
+            const auto trees = timer.elapsed() - sky - hills;
             std::vector<std::array<float, 4>> canopy;
             const auto place = tree.fillCanopy(all, sketched, canopy);
             memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);
             memcpy(spareMap + WorldTree::shadeBytes + 12, canopy.data(), cells);
-            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld\n", timer.elapsed(), hills, sky);
+            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld, clouds %lld, trees %lld\n", timer.elapsed(), hills, sky, trees);
         }));
     }
     if (maps.empty()) return;

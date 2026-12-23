@@ -130,7 +130,14 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
         head.x = lo[0] - 2 * head.cell;
         head.z = lo[1] - 2 * head.cell;
     }
-    for (const auto& c : list) {
+    const size_t parts = std::clamp<size_t>(list.size() / 20000, 1, 16);
+    std::vector<std::vector<std::array<float, 4>>> sheets(parts);
+    std::vector<std::future<void>> work;
+    for (size_t part = 0; part < parts; ++part) work.push_back(std::async(std::launch::async, [&, part] {
+    auto& cells = sheets[part];
+    cells.assign(n * n, {});
+    for (size_t k = list.size() * part / parts; k < list.size() * (part + 1) / parts; ++k) {
+        const auto& c = list[k];
         // At least a cell wide, so that every copy leaves its whole area.
         const float s = std::max(c.wide, .5f * head.cell), u = (c.x - head.x) / head.cell - .5f, w = (c.z - head.z) / head.cell - .5f;
         const int reach = std::min(8, int(2 * s / head.cell) + 1);
@@ -147,6 +154,11 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
                     cell[0] += a, cell[1] += a * c.y, cell[2] += a * (c.y * c.y + c.tall * c.tall);
                 }
     }
+    }));
+    for (auto& w : work) w.get();
+    for (const auto& sheet : sheets)
+        for (size_t k = 0; k < cells.size(); ++k)
+            for (int j = 0; j < 3; ++j) cells[k][j] += sheet[k][j];
     for (auto& c : cells)
         if (c[0] > 0) c[1] /= c[0], c[2] = std::sqrt(std::max(.01f, c[2] / c[0] - c[1] * c[1]));
     return {head.x, head.z, head.cell};
@@ -253,7 +265,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     }
     // The directions of the map in the axes of something that is placed, and
     // where its middle lies on them.
-    struct Seen { QVector3D u, v, s; float bu, bv, bs; };
+    struct Seen { QVector3D u, v, s; float bu, bv, bs, low = 1e30f, high = -1e30f; };
     auto seen = [&](const parametric::Transform& at) {
         float m[12];
         at.worldFromLocal(m);
@@ -265,12 +277,13 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     };
     std::vector<Seen> groups;
     for (const auto& [group, place] : sketched) {
-        const auto s = groups.emplace_back(seen(place));
+        auto& s = groups.emplace_back(seen(place));
         for (uint32_t i = 0; i < group->levels[0].count; ++i) {
             const auto& g = group->splats[group->levels[0].first + i];
             const QVector3D at(g.at[0], g.at[1], g.at[2]);
             const float a[] = {QVector3D::dotProduct(at, s.u) + s.bu, QVector3D::dotProduct(at, s.v) + s.bv};
             for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], a[k]), hi[k] = std::max(hi[k], a[k]);
+            s.low = std::min(s.low, a[1]), s.high = std::max(s.high, a[1]);
             head.on = 1;
         }
     }
@@ -314,6 +327,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
             for (size_t k = 0; k < sketched.size(); ++k) {
                 const auto* group = sketched[k].splats;
                 const auto& s = groups[k];
+                if ((s.high - head.v + tall) / head.cell < first || (s.low - head.v - tall) / head.cell > last) continue;
                 for (uint32_t i = 0; i < group->levels[0].count; ++i) {
                     const auto& g = group->splats[group->levels[0].first + i];
                     const float foot = (g.at[0] * s.v.x() + g.at[1] * s.v.y() + g.at[2] * s.v.z() + s.bv - head.v) / head.cell;
