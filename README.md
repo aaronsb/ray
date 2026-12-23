@@ -80,7 +80,7 @@ and the [amber studio scene](docs/examples/amber-dragon.scene).
 ./play planet
 ```
 
-[play](play) fetches the newest version, builds it and opens the scene. `./play` alone lists all scenes, including those on branches that are still in the works, and a part of a name will do. Every branch gets a folder of its own below `~/.cache/ray-play`, so your checkout and its build stay as they are. To open a scene with your own build, run `./build/ray --view --scene scenes/planet/planet.scene --stats live`.
+[play](play) fetches the newest version, builds it and opens the scene. `./play` alone lists all scenes, including those that only a branch in the works has. A part of a name will do, and `--on BRANCH` opens a scene as it is on that branch. The clone and the builds lie below `~/.cache/ray-play`, so your checkout stays as it is, and pictures you save land in the folder you started from. To open a scene with your own build, run `./build/ray --view --scene scenes/planet/planet.scene --stats live`.
 
 | Scene | What it shows |
 | --- | --- |
