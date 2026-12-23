@@ -26,6 +26,20 @@ Today one flag, `manyInstances`, decides for the whole scene. It is on for every
 8. **What can be reached soon stays loaded, though coarse.** Leaving through the door must not show an empty valley. The detail kept depends on the time it takes to get there and not on whether it is in view.
 9. **The code gets three layers.** *World* knows scopes, places and generators and nothing of graphics. *Residency* decides what is loaded, by point 3 and one budget for all of it. *Renderer* draws and lights what is there. The editor and the viewer use the library as any other program would.
 
+## How many bounces
+
+Light that has come through an opening is a source inside the room from then on. The Gaussians on the opening light the walls, the walls light each other, and no ray has to go back to the valley.
+
+The number of bounces worth following can be worked out beforehand. At each bounce the walls keep the share `k = r (1 - A / S)`, with `r` the mean reflectance of the walls, `A` the area of the openings and `S` that of all walls. The rest goes into the stone or out again. After `n` bounces `k^n` of the light is left, and its sum over all bounces is `1 / (1 - k)`. So the light field can stop where the rest is too small to see, and add that rest as an even glow.
+
+| Walls | `k` in the closed test room | Bounces until 10 % is left | Until 1 % is left |
+| --- | ---: | ---: | ---: |
+| Dark rock, .15 | .15 | 1 to 2 | 2 to 3 |
+| The stone of the test, .57 | .56 | 4 | 8 |
+| White, .90 | .89 | 20 | 39 |
+
+The same sum says how bright the room has to be. The land outside sends back about a fifth of the light that falls on it. If all of the hole shows land, the walls of the test room get on average .5 % of the light outside, which is 7 to 8 stops darker. This assumes that light spreads evenly in the room, so it holds for the mean and not for the wall beside the hole.
+
 ## Scope, rank and schedule
 
 The rules above say what matters. These say when work is done for it. Nothing is drawn only because it exists.
@@ -64,7 +78,7 @@ A room of 8 x 8 x 4 m was put above the first valley, with two open windows to t
 - The cost is the wrong way round. Facing the corner, nothing of the valley is seen, and the frame still costs more than the open valley.
 - Most of that is one switch. A land without shapes, lamps or glass gets a small shader of its own, in which all other code is left out. One shape anywhere gives every pixel the large one. The valley with a single stone of 1 m behind the camera takes 24 to 28 ms and without it 13 to 15 ms, and the camera pass alone goes from 7 to about 20 ms.
 - The crowded ray tree is a second fault. Any shape counts as a mirror that may look anywhere, so all plants are kept. Trimming them from 80,800 to 3,200 saved 2 or 3 ms at most, which is within the spread of these readings.
-- A second test closes the room but for a hole of 1.5 x 1.8 m, with a flat mirror outside at 45 degrees. From inside, the only sight of the valley is by way of the mirror. Trees up to about 700 m are right. The hills behind them are bare, since rays from a mirror meet triangles and no Gaussians, and the clouds are grainy. The room is evenly gray where it should be nearly dark. A frame takes 32 to 35 ms, against 15 to 16 ms for the same view without room and mirror.
+- A second test closes the room but for a hole of 1.4 x 1.8 m, with a flat mirror outside at 45 degrees. From inside, the only sight of the valley is by way of the mirror. Trees up to about 700 m are right. The hills behind them are bare, since rays from a mirror meet triangles and no Gaussians, and the clouds are grainy. The room is evenly gray where it should be nearly dark. A frame takes 32 to 35 ms, against 15 to 16 ms for the same view without room and mirror.
 - The scene uses 5.6 GB of video memory, the room alone .4 to .5 GB.
 
 ## First experiments
@@ -76,7 +90,7 @@ The tower room is the test. Limits set beforehand:
 3. **Behind a wall.** Facing the corner takes at most 2 ms more than the room without the planet.
 4. **The walk out.** A camera goes from the back wall through a door into the open. No step in brightness between two frames beyond that of the same walk with everything loaded, and no missing trees outside the door.
 5. **The box alone.** A Cornell box allocates no buffer and runs no pass that belongs to land, weather or air.
-6. **Through the mirror.** In the closed room with the mirror outside, the hills in the mirror carry their forest, and the picture in its frame matches that of the mirrored camera without a room. The walls are dark but for the light that comes in by the mirror. The frame costs at most 3 ms more than facing a wall, since only a small part of the picture shows the valley.
+6. **Through the mirror.** In the closed room with the mirror outside, the hills in the mirror carry their forest, and the picture in its frame matches that of the mirrored camera without a room. The walls are dark but for the light that comes in by the hole, and their mean brightness is within a fifth of the sum above, worked out with the light that a picture taken at the hole measures. The frame costs at most 3 ms more than facing a wall, since only a small part of the picture shows the valley.
 7. **The window from outside.** At night, a room with a lamp is seen from 500 m with only its Gaussians loaded.
 
 Experiments 1 to 3 come before the code is split, since they show where to cut. The library follows in steps that only move code, with the same shaders to the byte and all suites passing.
