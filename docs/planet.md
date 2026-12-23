@@ -114,7 +114,8 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 - **One kind of planet.** The size and the air of the Earth are fixed in the code. A scene chooses the seed, the sun, the haze and the wind.
 - **No ocean, lake, river or puddle.** The lowest land lies a few meters above the zero level.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
-- **No physics.** The loader refuses a planet together with physics or caustics.
+- **No physics.** The loader refuses a planet together with physics.
+- **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.
 - **You walk through trees.** Only the ground stops you, and solids or meshes that the scene brings itself.
 - **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
 - **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.

@@ -698,7 +698,7 @@ reaching a receiver even when all three corners miss, with dispersion on and off
 `RAY_VERIFY_SHEETS=1` retraces proposed reuse for comparison, including
 the reverse guide offsets, votes and dependency masks. `RAY_FIELD_DUMP` names a binary snapshot
 written alongside a screenshot. `RAY_FIELD_BOUNCE=1` selects the indirect
-view at startup and `RAY_FIELD_COVERAGE=1` the coverage colors. Normal playback skips the reference traces and full dump.
+view at startup and `RAY_FIELD_COVERAGE=1` the coverage colors. `RAY_ONE_SHADER=1` draws a landscape through a single shader, to compare the picture with. `RAY_SKY_START` names how many seconds the wind has already blown when a scene starts, which gives other clouds. Normal playback skips the reference traces and full dump.
 
 With Pillow installed, run `python3 tests/images.py` to compare contrast on
 both checkerboards against a pinhole view and check the red silhouette
