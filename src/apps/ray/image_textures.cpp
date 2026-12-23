@@ -1,7 +1,9 @@
-// Pack the scene's base-color images into one storage buffer.
+// The scene's pictures: read, given mip levels, compressed and sent.
 #include "ray_renderer.h"
 #include <QImage>
 #include <QVulkanFunctions>
+#include <array>
+#include <cmath>
 #include <cstring>
 
 // How solid a surface is at each texel. A mask counts by its alpha if any of
@@ -22,103 +24,254 @@ static QImage coverage(const QString& path) {
     return transparent ? alpha : gray;
 }
 
+// Colors in linear light. OBJ images follow a plain power of 2.2.
+static texture::Plane linearColors(const QImage& image) {
+    static const auto curve = [] {
+        std::array<float, 256> c;
+        for (int i = 0; i < 256; ++i) c[i] = std::pow(i / 255.f, 2.2f);
+        return c;
+    }();
+    texture::Plane plane(image.width(), image.height(), 3);
+    for (int y = 0; y < plane.height; ++y) {
+        const uchar* in = image.constScanLine(y);
+        for (int x = 0; x < plane.width; ++x)
+            for (int k = 0; k < 3; ++k) plane.at(x, y)[k] = curve[in[4*x + k]];
+    }
+    return plane;
+}
+
+static texture::Plane shares(const QImage& gray) {
+    texture::Plane plane(gray.width(), gray.height(), 1);
+    for (int y = 0; y < plane.height; ++y)
+        for (int x = 0; x < plane.width; ++x) *plane.at(x, y) = gray.constScanLine(y)[x] / 255.f;
+    return plane;
+}
+
 void RayRenderer::createImageBuffer() {
-    // A table of first texel, width and height, then the texels of every
-    // image. The top bit of the height marks a mask in the alpha channel.
-    // image_texture.glsl reads the same words.
+    // The buffer tells which pictures a material uses. The pictures themselves
+    // are sampled images, a third of the size they had as plain texels.
     const auto& paths = m_materials.images();
+    auto* functions = m_window->vulkanInstance()->functions();
     // Leave most of the device's memory to the renderer.
     VkPhysicalDeviceMemoryProperties device;
-    m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceMemoryProperties(m_window->physicalDevice(), &device);
+    functions->vkGetPhysicalDeviceMemoryProperties(m_window->physicalDevice(), &device);
     VkDeviceSize largest = 0;
     for (uint32_t i = 0; i < device.memoryHeapCount; ++i)
         if (device.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
             largest = std::max(largest, device.memoryHeaps[i].size);
-    const size_t limit = std::min<VkDeviceSize>(m_window->physicalDeviceProperties()->limits.maxStorageBufferRange,
-                                                largest / 4) / sizeof(uint32_t);
-    std::vector<uint32_t> words(std::max<size_t>(3*paths.size(), 1));
-    for (size_t i = 0; i < paths.size(); ++i) {
+    VkPhysicalDeviceFeatures features;
+    functions->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
+    if (!features.textureCompressionBC && !paths.empty()) qWarning("This device reads no compressed pictures, using the material colors");
+    const size_t limit = features.textureCompressionBC ? largest / 4 : 0;
+
+    std::vector<texture::Compressed> pictures{texture::compress({[] {
+        texture::Plane white(1, 1, 3);
+        std::fill(white.data.begin(), white.data.end(), 1.f);
+        return white;
+    }()}, texture::Kind::Color)};
+    size_t bytes = 0;
+    // Returns 0, the white one, if there is no room.
+    const auto keep = [&](texture::Compressed picture, const QString& name) {
+        if (bytes + picture.bytes() > limit) {
+            if (limit) qWarning("No room for texture %s, using the material color", qPrintable(name));
+            return 0u;
+        }
+        bytes += picture.bytes();
+        pictures.push_back(std::move(picture));
+        return uint32_t(pictures.size() - 1);
+    };
+
+    struct PictureUse { uint32_t color, mask; };
+    std::vector<PictureUse> uses(std::max<size_t>(paths.size(), 1));
+    for (size_t i = 0; i < paths.size() && limit; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         // Drop the image's own alpha, or scaling would turn clear texels black.
-        auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
-        QImage mask = coverage(cut);
+        const auto image = QImage(path).convertToFormat(QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBX8888);
+        const QImage mask = coverage(cut);
         if (!path.isEmpty() && image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(path));
         if (!cut.isEmpty() && mask.isNull()) qWarning("Cannot read mask %s, leaving the surface whole", qPrintable(cut));
-        if (image.isNull()) { // white leaves the material's own color
-            image = QImage(1, 1, QImage::Format_RGBX8888);
-            image.fill(Qt::white);
-        }
-        // Color and mask share texels. Keep the detail of the larger one.
-        const QSize size = mask.isNull() ? image.size() : image.size().expandedTo(mask.size());
-        const size_t reserve = paths.size() - i;
-        if (words.size() + size_t(size.width())*size.height() + reserve > limit) {
-            qWarning("No room for texture %s, using the material color", qPrintable(path.isEmpty() ? cut : path));
-            image = QImage(1, 1, QImage::Format_RGBX8888);
-            image.fill(Qt::white);
-            mask = {};
-        }
-        if (!mask.isNull()) {
-            auto fit = [&](QImage& from) {
-                if (from.size() != size)
-                    from = from.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(from.format());
-            };
-            fit(image);
-            fit(mask);
-            for (int y = 0; y < size.height(); ++y)
-                for (int x = 0; x < size.width(); ++x)
-                    image.scanLine(y)[4*x + 3] = mask.constScanLine(y)[x];
-        }
-        const size_t first = words.size(), row = image.width();
-        words[3*i] = uint32_t(first);
-        words[3*i+1] = uint32_t(image.width());
-        words[3*i+2] = uint32_t(image.height()) | (mask.isNull() ? 0u : 0x80000000u);
-        words.resize(first + row*image.height());
-        for (int y = 0; y < image.height(); ++y)
-            memcpy(&words[first + y*row], image.constScanLine(y), row*sizeof(uint32_t));
+        if (!mask.isNull())
+            uses[i].mask = keep(texture::compress({shares(mask)}, texture::Kind::Value), cut);
+        if (image.isNull()) continue;
+        // What is cut away does not color the mip levels.
+        texture::Plane weight;
+        if (!mask.isNull())
+            weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
+        uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
+    uploadPictures(pictures);
 
-    // Shading reads texels at random, so keep them in device memory.
-    VkDevice dev = m_window->device();
-    const VkDeviceSize bytes = words.size()*sizeof(uint32_t);
-    createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_imageBuffer, m_imageBufferMemory);
-    if (paths.empty()) return;
-    printf("  Textures:   %zu images (%.1f MB)\n", paths.size(), bytes/1048576.);
-
-    VkBuffer staging;
-    VkDeviceMemory memory;
-    createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging, memory);
+    const VkDeviceSize table = uses.size()*sizeof(uses[0]);
+    createBuffer(table, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, m_imageBuffer, m_imageBufferMemory);
     void* data;
-    if (m_devFuncs->vkMapMemory(dev, memory, 0, bytes, 0, &data) != VK_SUCCESS) qFatal("Cannot map textures");
-    memcpy(data, words.data(), bytes);
-    m_devFuncs->vkUnmapMemory(dev, memory);
+    if (m_devFuncs->vkMapMemory(m_window->device(), m_imageBufferMemory, 0, table, 0, &data) != VK_SUCCESS) qFatal("Cannot map textures");
+    memcpy(data, uses.data(), table);
+    m_devFuncs->vkUnmapMemory(m_window->device(), m_imageBufferMemory);
+    if (pictures.size() > 1) printf("  Textures:   %zu pictures (%.1f MB)\n", pictures.size() - 1, bytes/1048576.);
+}
 
-    VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    allocInfo.commandPool = m_window->graphicsCommandPool();
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = 1;
-    VkCommandBuffer cmd;
-    VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmd) != VK_SUCCESS ||
-        m_devFuncs->vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
-        qFatal("Cannot upload textures");
-    const VkBufferCopy copy{0, 0, bytes};
-    m_devFuncs->vkCmdCopyBuffer(cmd, staging, m_imageBuffer, 1, &copy);
-    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                     0, 1, &barrier, 0, nullptr, 0, nullptr);
-    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &cmd;
-    if (m_devFuncs->vkEndCommandBuffer(cmd) != VK_SUCCESS ||
-        m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS ||
-        m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()) != VK_SUCCESS)
-        qFatal("Cannot upload textures");
-    m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmd);
-    m_devFuncs->vkDestroyBuffer(dev, staging, nullptr);
-    m_devFuncs->vkFreeMemory(dev, memory, nullptr);
+static VkFormat formatOf(texture::Kind kind) {
+    switch (kind) {
+        case texture::Kind::Color: return VK_FORMAT_BC7_SRGB_BLOCK;
+        case texture::Kind::Value: return VK_FORMAT_BC4_UNORM_BLOCK;
+    }
+    return VK_FORMAT_UNDEFINED;
+}
+
+void RayRenderer::uploadPictures(const std::vector<texture::Compressed>& pictures) {
+    VkDevice dev = m_window->device();
+    const auto check = [](VkResult result) { if (result != VK_SUCCESS) qFatal("Cannot upload textures: %d", int(result)); };
+    // Many pictures share a piece of memory, since a device allows few pieces.
+    constexpr VkDeviceSize piece = 256 << 20;
+    std::vector<VkMemoryRequirements> needs;
+    for (const auto& p : pictures) {
+        VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        info.imageType = VK_IMAGE_TYPE_2D;
+        info.format = formatOf(p.kind);
+        info.extent = {uint32_t(p.width), uint32_t(p.height), 1};
+        info.mipLevels = uint32_t(p.level.size());
+        info.arrayLayers = 1;
+        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VkImage image;
+        check(m_devFuncs->vkCreateImage(dev, &info, nullptr, &image));
+        m_pictures.push_back({image, VK_NULL_HANDLE});
+        m_devFuncs->vkGetImageMemoryRequirements(dev, image, &needs.emplace_back());
+    }
+    for (size_t first = 0; first < pictures.size();) {
+        VkDeviceSize size = 0, sent = 0;
+        uint32_t types = UINT32_MAX;
+        size_t end = first;
+        std::vector<VkDeviceSize> place;
+        for (; end < pictures.size(); ++end) {
+            const auto& need = needs[end];
+            const VkDeviceSize at = (size + need.alignment - 1) / need.alignment * need.alignment;
+            if (end > first && (at + need.size > piece || !(types & need.memoryTypeBits))) break;
+            place.push_back(at);
+            size = at + need.size;
+            types &= need.memoryTypeBits;
+            sent += (pictures[end].bytes() + 15) & ~VkDeviceSize(15);
+        }
+        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        alloc.allocationSize = size;
+        alloc.memoryTypeIndex = findMemoryType(types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        check(m_devFuncs->vkAllocateMemory(dev, &alloc, nullptr, &m_pictureMemory.emplace_back()));
+
+        VkBuffer staging;
+        VkDeviceMemory memory;
+        createBuffer(sent, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging, memory);
+        void* data;
+        check(m_devFuncs->vkMapMemory(dev, memory, 0, sent, 0, &data));
+        VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocInfo.commandPool = m_window->graphicsCommandPool();
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        VkCommandBuffer cmd;
+        VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(m_devFuncs->vkAllocateCommandBuffers(dev, &allocInfo, &cmd));
+        check(m_devFuncs->vkBeginCommandBuffer(cmd, &beginInfo));
+        const auto turn = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags before, VkAccessFlags after, VkPipelineStageFlags last, VkPipelineStageFlags next) {
+            std::vector<VkImageMemoryBarrier> barriers;
+            for (size_t i = first; i < end; ++i) {
+                VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                b.srcAccessMask = before;
+                b.dstAccessMask = after;
+                b.oldLayout = from;
+                b.newLayout = to;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = m_pictures[i].image;
+                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+                barriers.push_back(b);
+            }
+            m_devFuncs->vkCmdPipelineBarrier(cmd, last, next, 0, 0, nullptr, 0, nullptr, uint32_t(barriers.size()), barriers.data());
+        };
+        for (size_t i = first; i < end; ++i) check(m_devFuncs->vkBindImageMemory(dev, m_pictures[i].image, m_pictureMemory.back(), place[i - first]));
+        turn(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkDeviceSize at = 0;
+        for (size_t i = first; i < end; ++i) {
+            std::vector<VkBufferImageCopy> copies;
+            for (uint32_t l = 0; l < pictures[i].level.size(); ++l) {
+                const auto& level = pictures[i].level[l];
+                memcpy(static_cast<char*>(data) + at, level.data(), level.size());
+                VkBufferImageCopy copy{};
+                copy.bufferOffset = at;
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+                copy.imageExtent = {uint32_t(std::max(1, pictures[i].width >> l)), uint32_t(std::max(1, pictures[i].height >> l)), 1};
+                copies.push_back(copy);
+                at += level.size();
+            }
+            at = (at + 15) & ~VkDeviceSize(15); // the next one may have larger blocks
+            m_devFuncs->vkCmdCopyBufferToImage(cmd, staging, m_pictures[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(copies.size()), copies.data());
+        }
+        turn(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        m_devFuncs->vkUnmapMemory(dev, memory);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        check(m_devFuncs->vkEndCommandBuffer(cmd));
+        check(m_devFuncs->vkQueueSubmit(m_window->graphicsQueue(), 1, &submit, VK_NULL_HANDLE));
+        check(m_devFuncs->vkQueueWaitIdle(m_window->graphicsQueue()));
+        m_devFuncs->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmd);
+        m_devFuncs->vkDestroyBuffer(dev, staging, nullptr);
+        m_devFuncs->vkFreeMemory(dev, memory, nullptr);
+        first = end;
+    }
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        info.image = m_pictures[i].image;
+        info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        info.format = formatOf(pictures[i].kind);
+        info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+        check(m_devFuncs->vkCreateImageView(dev, &info, nullptr, &m_pictures[i].view));
+    }
+    VkPhysicalDeviceFeatures features;
+    m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
+    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    // A wall at a flat angle is seen in long thin pieces.
+    sampler.anisotropyEnable = features.samplerAnisotropy;
+    sampler.maxAnisotropy = std::min(8.f, m_window->physicalDeviceProperties()->limits.maxSamplerAnisotropy);
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    check(m_devFuncs->vkCreateSampler(dev, &sampler, nullptr, &m_pictureSampler));
+}
+
+void RayRenderer::bindPictures() {
+    std::vector<VkDescriptorImageInfo> views;
+    for (const auto& p : m_pictures) views.push_back({VK_NULL_HANDLE, p.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    const VkDescriptorImageInfo sampler{m_pictureSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    VkWriteDescriptorSet writes[2]{};
+    for (auto& w : writes) {
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = m_descriptorSet;
+    }
+    writes[0].dstBinding = 36;
+    writes[0].descriptorCount = uint32_t(views.size());
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    writes[0].pImageInfo = views.data();
+    writes[1].dstBinding = 37;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    writes[1].pImageInfo = &sampler;
+    m_devFuncs->vkUpdateDescriptorSets(m_window->device(), 2, writes, 0, nullptr);
+}
+
+void RayRenderer::destroyPictures() {
+    VkDevice dev = m_window->device();
+    for (const auto& p : m_pictures) {
+        m_devFuncs->vkDestroyImageView(dev, p.view, nullptr);
+        m_devFuncs->vkDestroyImage(dev, p.image, nullptr);
+    }
+    for (auto memory : m_pictureMemory) m_devFuncs->vkFreeMemory(dev, memory, nullptr);
+    if (m_pictureSampler) m_devFuncs->vkDestroySampler(dev, m_pictureSampler, nullptr);
+    m_pictures.clear();
+    m_pictureMemory.clear();
+    m_pictureSampler = VK_NULL_HANDLE;
 }

@@ -313,7 +313,8 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
         p = origin+meshT*d;
         normal = meshN;
         albedo = vec3(m.r,m.g,m.b);
-        if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
+        // One of 32 rays over the hemisphere stands for a wide piece.
+        if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p,meshN,d,.2*meshT);
     } else if (onFloor) {
         p = origin+floorT*d;
         normal = floorN;
