@@ -286,7 +286,7 @@ public:
     void setWalkInput(const Walker::Input& input);
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
-    void toggleFlight();
+    bool toggleFlight();
 
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }

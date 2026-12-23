@@ -171,6 +171,7 @@ and other tracks keep moving around you.
 | Mouse | Look around |
 | Shift | Run |
 | Space | Jump |
+| Space twice | On a land, start or end flight. Space also rises then, and the speed grows with the height over the ground |
 | Wheel | Change the walking speed |
 | F7 or Esc | Return to the camera path, or to orbiting from where you stand |
 
@@ -283,6 +284,8 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["splat-size",0.3]` | Shrink the splats, from 0.05 to 1 |
 | `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
 | `["walk",true]` | Start or stop walking |
+| `["fly"]` | Start or end flight while walking on a land |
+| `["stride",1,0,0,true]` | Go on walking or flying: forward, right, up, and whether to run |
 | `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
 | `["call","batch"]`, `["emit","chute"]`, `["spawn","lens"]` | Invoke a named physics action, emitter or body |
 | `["pause"]`, `["clear"]`, `["restart"]` | Toggle pause, clear, or replay the physics scene |

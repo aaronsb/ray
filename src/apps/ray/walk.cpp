@@ -111,7 +111,7 @@ void RayRenderer::advanceWalk(double seconds) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z);
         m_walker->setFloor(ground);
         // The higher, the faster, or nobody would ever see the planet.
-        m_walker->haste = std::max(1.f, (m_walker->eye().y - ground) / 10);
+        m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
     }
     m_walkBusy = m_walker->step(seconds, m_walkInput, m_camera.azimuth, m_camera.elevation);
     const auto eye = m_walker->eye(), shown = eyeOf(m_camera);
@@ -138,10 +138,11 @@ void RayRenderer::setWalkInput(const Walker::Input& input) {
     m_window->requestUpdate();
 }
 
-void RayRenderer::toggleFlight() {
-    if (!m_walking || !m_land) return;
+bool RayRenderer::toggleFlight() {
+    if (!m_walking || !m_land) return false;
     m_flying = !m_flying;
     m_walker->fly(m_flying);
+    return true;
 }
 
 void RayRenderer::changePace(float steps) {

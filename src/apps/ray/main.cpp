@@ -212,6 +212,13 @@ int main(int argc, char* argv[]) {
             if (renderer->exporting()) return false;
             if (args[0] == "walk")
                 return window.setWalking(args[1].toBool());
+            if (args[0] == "stride") { // forward, right and up as from held keys, and whether to run
+                Walker::Input in;
+                in.forward = args[1].toDouble(), in.right = args[2].toDouble(), in.up = args[3].toDouble(), in.run = args[4].toBool();
+                renderer->setWalkInput(in);
+                return renderer->walking();
+            }
+            if (args[0] == "fly") return renderer->toggleFlight();
             if (args[0] == "viewpoint")
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")

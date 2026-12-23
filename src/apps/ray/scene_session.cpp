@@ -261,6 +261,12 @@ bool SceneSession::command(const QJsonArray& args) {
         if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
     } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory" || op == "shadow-cache" || op == "splat-levels") {
         if (args.size() != 2 || !args[1].isBool()) return false;
+    } else if (op == "fly") {
+        if (args.size() != 1) return false;
+    } else if (op == "stride") {
+        if (args.size() != 5 || !args[4].isBool()) return false;
+        for (int i = 1; i < 4; ++i)
+            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1) return false;
     } else if (op == "antialias") {
         if (args.size() != 2 || !args[1].isBool() || !dispatch || !dispatch(args)) return false;
         if (auto* box = panel->findChild<QCheckBox*>("antialias")) {
@@ -283,7 +289,7 @@ bool SceneSession::command(const QJsonArray& args) {
         if (op == "target" && args.size() != 4)
             return false;
         for (int i = args.size() - 3; i < args.size(); i++)
-            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1e6)
+            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1e8) // a planet from far away
                 return false;
     } else
         return false;

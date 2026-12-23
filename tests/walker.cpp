@@ -172,6 +172,31 @@ int ledge(float h) {
     return 0;
 }
 
+// Flight over a floor, faster with haste, that ends on the feet.
+int flight(float h) {
+    const float u = h / 1.6f;
+    Walker w(h);
+    w.setFloor(0);
+    w.fly(true);
+    w.start({0, 40 * u, 0});
+    hold(w, 1, {});
+    CHECK(w.floating() && near(w.eye().y, 40 * u, .02f * u));
+    hold(w, 1, {1});
+    const float slow = -w.eye().z;
+    w.haste = 5;
+    hold(w, 1, {1});
+    CHECK(slow > u && near(-w.eye().z - slow, 5 * slow, .1f * slow));
+    // Another name for the same place, and it goes on from there.
+    w.shift({1000 * u, 60 * u, 7 * u});
+    CHECK(near(w.eye().x, 1000 * u, .01f * u) && near(w.eye().y, 60 * u, .01f * u) && near(w.eye().z, 7 * u, .01f * u));
+    hold(w, 1, {});
+    CHECK(near(w.eye().y, 60 * u, .02f * u));
+    w.fly(false);
+    hold(w, 8, {});
+    CHECK(w.grounded() && !w.floating() && near(w.eye().y, h, .05f * u));
+    return 0;
+}
+
 // A track that changes the size of a shape. Its collision follows, and the
 // old sizes are given back.
 int resize() {
@@ -250,6 +275,6 @@ int form() {
 
 int main() {
     for (float h : {1.6f, .64f, 16.f})
-        if (walk(h) || ledge(h)) return 1;
+        if (walk(h) || ledge(h) || flight(h)) return 1;
     return resize() || pointer() || form();
 }
