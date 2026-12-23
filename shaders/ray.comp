@@ -1295,6 +1295,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #ifndef ROOM_FIELD
         if (manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u)
             baseColor = groundColor(hitPoint,hitInstance,hitFace,t,normal);
+        else if (manyInstances && hitMesh && bounce == 0 && canopyPlace.w > 0.)
+            baseColor = mat.through > 0. ? leafColor(hitPoint,baseColor,hitInstance,hitFace,t,normal) : barkColor(hitPoint,baseColor,hitInstance,t,normal);
 #endif
         if (bounce==0 && thisPass!=13u && (meshInstances[hitInstance].flags & 1u)!=0u) {
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);

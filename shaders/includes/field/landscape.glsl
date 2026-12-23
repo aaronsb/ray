@@ -218,13 +218,13 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, inout vec3 n) {
         all += share;
     }
     color /= max(1.e-6,all);
-    float size = .3, sum = 0., tint = 0.;
-    for (int k=0; k<4; ++k) {
+    float size = .058, sum = 0., tint = 0.;
+    for (int k=0; k<5; ++k) {
         float shown = 1.-smoothstep(.15,.6,pixel/size);
         if (shown > 0.) {
             float v = shown*(groundNoise(p.xz/size+37.*float(k))-.5);
-            sum += v*(k == 0 ? .7 : .5);
-            tint += k > 1 ? v : 0.;
+            sum += v*(k == 0 ? .8 : k == 1 ? .7 : .5);
+            tint += k > 2 || k == 0 ? v : 0.;
         }
         size *= 5.2;
     }
@@ -235,6 +235,79 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, inout vec3 n) {
         vec2 rise = vec2(groundNoise((p.xz+vec2(step_,0.))/.8),groundNoise((p.xz+vec2(0.,step_))/.8))-here;
         n = normalize(n-.10*(1.-smoothstep(.05,.25,pixel))*vec3(rise.x,0.,rise.y)/step_);
     }
+    // Moss and fallen leaves on the soil of a forest.
+    float soil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
+    if (soil > 0.) {
+        float moss = smoothstep(.52,.75,groundNoise(p.xz/2.3)+.35*(groundNoise(p.xz/.21)-.5));
+        color = mix(color,vec3(.075,.105,.03),.75*soil*moss);
+        float near = soil*(1.-smoothstep(.02,.06,pixel));
+        for (int k=0; k<2 && near > 0.; ++k) {
+            vec2 q = p.xz/(k == 0 ? .16 : .11)+17.*float(k);
+            uint h = pcgHash(uint(int(floor(q.x))) ^ pcgHash(uint(int(floor(q.y)))+uint(k)));
+            if ((h & 7u) > 3u) continue;
+            float turn = float(h >> 3 & 255u)*.02454369, size_ = .22+.13*float(h >> 11 & 7u)/7.;
+            vec2 d = fract(q)-.5-.25*(vec2(h >> 14 & 15u,h >> 18 & 15u)/15.-.5);
+            d = vec2(cos(turn)*d.x+sin(turn)*d.y,cos(turn)*d.y-sin(turn)*d.x);
+            float inside = 1.-smoothstep(.8,1.,(abs(d.x)+1.7*abs(d.y)+.6*d.x*d.x)/size_);
+            vec3 leaf = mix(mix(vec3(.30,.17,.05),vec3(.42,.27,.05),float(h >> 22 & 15u)/15.),vec3(.13,.08,.04),float(h >> 26 & 15u)/15.);
+            color = mix(color,leaf*(abs(d.y) < .02 ? 1.3 : 1.),near*inside);
+        }
+    }
     float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even
     return color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
+}
+
+// Up close a leaf is more than one flat color. Each has its own shade, broad
+// ones a fold and veins, and sprays of a conifer show their needles. Leaves
+// are quads from plants.py: foot, one side, tip and the other side, cut from
+// foot to tip.
+vec3 leafColor(vec3 p, vec3 color, uint instance, uint face, float away, inout vec3 n) {
+    MeshInstance inst = meshInstances[instance];
+    MeshTriangle tri = meshTris[face];
+    bool other = ((face-meshBounds[inst.meshId].firstTriangle) & 1u) != 0u;
+    uint own = pcgHash((face >> 1u) ^ pcgHash(floatBitsToUint(inst.l2w0.w)));
+    float a = float(own & 1023u)/1023., b = float(own >> 10 & 1023u)/1023.;
+    color *= exp(.75*(a-.5))*mix(vec3(1.),vec3(1.35,1.08,.65),b*b*b);
+    vec3 foot = meshVerts[tri.v0].posNx.xyz, tip = meshVerts[other ? tri.v1 : tri.v2].posNx.xyz, edge = meshVerts[other ? tri.v2 : tri.v1].posNx.xyz;
+    float size = length(tip-foot), pixel = away*cam.prevCamPos.w/float(pc.height);
+    float shown = 1.-smoothstep(.03,.12,pixel/size);
+    if (shown <= 0.) return color;
+    vec2 w = cornerWeights(instance,face,p);
+    float along = other ? w.x+.45*w.y : .45*w.x+w.y, across = other ? w.y : w.x; // 0 at the fold, 1 at the edge
+    vec3 out_ = edge-mix(foot,tip,.45);
+    float wide = length(out_);
+    if (size > 3.6*wide) {
+        // Needles lean toward the tip on both sides of a twig.
+        float row = abs(fract(18.*along-3.*across)-.5)*2., gap = smoothstep(.35,.8,row)*smoothstep(.02,.15,across);
+        color *= 1.-.75*shown*gap;
+        color = mix(color,vec3(.12,.08,.05),shown*(1.-smoothstep(.03,.07,across)));
+    } else {
+        float vein = abs(fract(7.*along-2.2*across)-.5)*2.;
+        color *= 1.+shown*(.45*(1.-smoothstep(.02,.07,across))+.22*smoothstep(.86,.97,vein)-.18*across*across);
+        // The two halves fold up along the middle.
+        vec3 side = normalize(vec3(dot(inst.l2w0.xyz,out_),dot(inst.l2w1.xyz,out_),dot(inst.l2w2.xyz,out_)));
+        n = normalize(n-.45*shown*side*sign(dot(n,vec3(0.,1.,0.))+1.e-4));
+    }
+    return color;
+}
+
+// Bark up close: furrows along the trunk, or dark marks across a pale one.
+vec3 barkColor(vec3 p, vec3 color, uint instance, float away, inout vec3 n) {
+    float pixel = away*cam.prevCamPos.w/float(pc.height), shown = 1.-smoothstep(.02,.10,pixel);
+    if (shown <= 0.) return color;
+    MeshInstance inst = meshInstances[instance];
+    vec4 at = vec4(p,1.);
+    vec3 q = vec3(dot(inst.w2l0,at),dot(inst.w2l1,at),dot(inst.w2l2,at));
+    float around = atan(q.z,q.x)*1.9098593; // 12 to a turn
+    if (color.g > .45) {
+        float mark = groundNoise(vec2(2.*around,14.*q.y)), scar = groundNoise(vec2(1.3*around+9.,3.5*q.y));
+        return color*mix(1.,mix(1.,.18,max(smoothstep(.80,.90,mark),smoothstep(.88,.95,scar))),shown);
+    }
+    float bend = groundNoise(vec2(around,2.*q.y)), ridge = abs(groundNoise(vec2(3.*around+1.5*bend,3.2*q.y))-.5)*2.;
+    float fine = groundNoise(vec2(9.*around,14.*q.y));
+    float deep = 1.-smoothstep(.0,.35,ridge);
+    // The walls of a furrow face sideways.
+    vec3 across = normalize(cross(n,vec3(0.,1.,0.))+1.e-4);
+    n = normalize(n+.5*shown*(groundNoise(vec2(3.*around+1.5*bend+.25,3.2*q.y))-groundNoise(vec2(3.*around+1.5*bend-.25,3.2*q.y)))*across);
+    return color*mix(1.,(1.-.62*deep)*(.78+.5*fine),shown);
 }
