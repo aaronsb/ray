@@ -1,5 +1,6 @@
 # Does one Gaussian of slopes stand in for the waves inside a pixel?
 # Truth: 1,600 facets per pixel of a random sea (spectrum of Elfouhaily et al. 1997, total slope of Cox and Munk 1954).
+# The formulas of the waves follow windRipples.js of Aaron Bockelie's project "beach", a coast in three.js.
 # Models: (a) the mean slope alone, (b) the mean slope and the covariance of what the pixel cannot resolve.
 import numpy as np, sys
 G=9.81; KM,CM=370.,.23; rng=np.random.default_rng(3)

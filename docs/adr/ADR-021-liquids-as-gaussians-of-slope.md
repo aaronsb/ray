@@ -37,7 +37,7 @@ This record is about how a liquid looks and moves on a small scale. Why a coast 
 
 ## Evidence, 23 December 2026
 
-`tools/liquid/slope.py` compares, for 160 pixels each, the light of 1,600 small facets with that of one Gaussian. The camera is 1.7 m above a sea like the Earth's, under a sky that brightens toward the horizon with a low sun. The column "mean slope" shows what happens when waves smaller than a pixel are simply dropped.
+`tools/liquid/slope.py` compares, for 160 pixels each, the light of 1,600 small facets with that of one Gaussian. The formulas of its waves come from "beach", a coast in three.js by Aaron Bockelie, which is not published. The camera is 1.7 m above a sea like the Earth's, under a sky that brightens toward the horizon with a low sun. The column "mean slope" shows what happens when waves smaller than a pixel are simply dropped.
 
 | Wind | Distance | Error of the mean light, mean slope only | With the Gaussian | Spread between pixels, with the Gaussian |
 | ---: | ---: | ---: | ---: | ---: |
