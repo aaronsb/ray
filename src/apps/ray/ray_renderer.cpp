@@ -2739,6 +2739,7 @@ void RayRenderer::createGaussianBuffer() {
     if (m_devFuncs->vkMapMemory(m_window->device(), m_feedbackMemory, 0, feedbackBytes, 0, &mapped) != VK_SUCCESS)
         qFatal("Cannot map field request counters");
     m_feedback = static_cast<uint32_t*>(mapped);
+    memset(m_feedback, 0, feedbackBytes);
 
     using parametric::MaterialType;
     const auto& materials = m_materials.materials();

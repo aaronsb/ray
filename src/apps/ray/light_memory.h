@@ -67,13 +67,23 @@ class LightMemory {
         ++m_frame;
         std::map<uint32_t, Vec> now;
         // Every lamp comes first. Looks ahead only get the room that is left.
+        std::vector<Choice> choices;
         for (const auto& lamp : lamps) {
-            if (out.lamps.size() == maxLamps) break;
+            if (choices.size() == maxLamps) break;
             now[lamp.id] = lamp.at;
             cover(lamp.at);
-            auto mix = blend(lamp.at, out);
-            std::copy_n(lamp.strength, 3, mix.strength);
-            out.lamps.push_back(mix);
+            choices.push_back(choose(lamp.at));
+            for (uint32_t i = 0; i < choices.back().count; ++i) m_states[choices.back().state[i]].used = m_frame;
+        }
+        out.lamps.resize(choices.size());
+        // The pool may be too small for all places of many lamps. Each lamp
+        // gets its nearest place before any gets a second one.
+        for (uint32_t i = 0; i < 4; ++i)
+            for (size_t l = 0; l < choices.size(); ++l) take(choices[l], i, out.lamps[l], out);
+        for (size_t l = 0; l < choices.size(); ++l) {
+            auto& mix = out.lamps[l];
+            std::copy_n(lamps[l].strength, 3, mix.strength);
+            if (mix.slot[0] != none && mix.weight[0] + mix.weight[1] + mix.weight[2] + mix.weight[3] <= 0) mix.weight[0] = 1;
         }
         for (const auto& lamp : lamps) {
             // Look where the lamp is heading, so that its next places are
@@ -86,7 +96,9 @@ class LightMemory {
             for (int step = 1; step <= ahead && out.lamps.size() < maxLamps; ++step) {
                 const Vec at = lamp.at + speed * (std::min(.6f, 2 * m_spacing / std::max(pace, .01f)) * step / 3.f);
                 cover(at);
-                auto mix = blend(at, out);
+                const auto choice = choose(at);
+                Mix mix;
+                for (uint32_t i = 0; i < 4; ++i) take(choice, i, mix, out);
                 std::fill_n(mix.weight, 4, 0.f); // only fetch and measure
                 out.lamps.push_back(mix);
             }
@@ -185,20 +197,30 @@ class LightMemory {
         m_cells[cellOf(at)].push_back(index);
     }
 
-    Mix blend(const Vec& at, Frame& out) {
+    // The nearest places to a lamp, up to four, and their weights.
+    struct Choice {
+        uint32_t count = 0;
+        std::array<uint32_t, 4> state{};
+        std::array<float, 4> weight{};
+    };
+    Choice choose(const Vec& at) const {
         std::vector<std::pair<float, uint32_t>> found;
         nearby(at, [&](uint32_t i, float d) { if (d < reach()) found.push_back({d, i}); });
-        const size_t count = std::min<size_t>(4, found.size());
-        std::partial_sort(found.begin(), found.begin() + count, found.end());
+        Choice choice;
+        choice.count = uint32_t(std::min<size_t>(4, found.size()));
+        std::partial_sort(found.begin(), found.begin() + choice.count, found.end());
         std::array<Vec, 4> places;
-        for (size_t i = 0; i < count; ++i) places[i] = m_states[found[i].second].at;
-        const auto weight = weigh(at, places, int(count), reach());
-        Mix mix;
-        for (size_t i = 0; i < count; ++i) {
-            mix.slot[i] = fetch(found[i].second, out);
-            mix.weight[i] = mix.slot[i] == none ? 0 : weight[i];
+        for (uint32_t i = 0; i < choice.count; ++i) {
+            choice.state[i] = found[i].second;
+            places[i] = m_states[found[i].second].at;
         }
-        return mix;
+        choice.weight = weigh(at, places, int(choice.count), reach());
+        return choice;
+    }
+    void take(const Choice& choice, uint32_t i, Mix& mix, Frame& out) {
+        if (i >= choice.count) return;
+        mix.slot[i] = fetch(choice.state[i], out);
+        mix.weight[i] = mix.slot[i] == none ? 0 : choice.weight[i];
     }
 
     // Bring a state into the pool, in place of the one unused for longest.

@@ -28,7 +28,7 @@ struct RayRenderer::MemoryPass {
     Buffer pool, work;
     std::vector<Buffer> blocks;
     double time = 0;
-    bool fresh = true;
+    bool fresh = true, full = false;
     uint64_t moved = 0; // bytes between system and video memory
 
     explicit MemoryPass(RayRenderer& renderer)
@@ -54,11 +54,12 @@ struct RayRenderer::MemoryPass {
     // most four places per lamp. If memory runs out, old places are reused.
     void reserve(size_t lamps) {
         const size_t soon = memory.places() + 4 * std::min<size_t>(lamps, LightMemory::maxLamps);
-        if (soon <= memory.poolSize()) return;
+        if (full || soon <= memory.poolSize()) return;
         while (blocks.size() * statesPerBlock < std::min(soon, memory.capacity())) {
             Buffer b;
             if (!r.tryBuffer(statesPerBlock * stateBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, b.handle, b.memory)) {
+                full = true;
                 memory.limit(uint32_t(std::max(memory.poolSize(), blocks.size() * statesPerBlock)));
                 return;
             }

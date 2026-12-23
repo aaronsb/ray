@@ -21,6 +21,17 @@ def shot(viewer, path):
         return image.convert("RGB")
 
 
+def check_mode(viewer, cached):
+    """The last title shows how many shadow cells are in use, and nothing without the cache."""
+    seen = len(viewer.output())
+    viewer.send("orbit", .001)  # draw on until the next title
+    viewer.wait(lambda: " ms GPU" in viewer.output()[seen:], 20)
+    viewer.send("orbit", 0)
+    title = [line for line in viewer.output()[seen:].splitlines() if " ms GPU" in line][-1]
+    cells = re.search(r"(\d+) shadow cells", title)
+    assert bool(cells) == cached and (not cached or int(cells[1]) > 50), f"Cache asked for: {cached}. Title: {title}"
+
+
 def compare(scene, wait=1.5):
     """The same still view, traced and with the cache, which must really be in use."""
     views = {}
@@ -29,8 +40,7 @@ def compare(scene, wait=1.5):
             viewer.send("shadow-cache", cached)
             time.sleep(wait)
             views[cached] = shot(viewer, scene.with_suffix(f".{cached}.png"))
-        cells = [int(n) for n in re.findall(r"(\d+) shadow cells", viewer.output())]
-        assert cells and cells[-1] > 50, f"The cache was not used: {cells[-3:]}"
+            check_mode(viewer, cached)
     return views[False], views[True]
 
 
@@ -67,8 +77,7 @@ def test_cache_follows_moving_lamps(folder):
                 if not cached:
                     time.sleep(.3)
                 views[moment, cached] = shot(viewer, folder / f"{moment}-{cached}.png")
-        cells = [int(n) for n in re.findall(r"(\d+) shadow cells", viewer.output())]
-        assert cells and cells[-1] > 50, f"The cache was not used: {cells[-3:]}"
+            check_mode(viewer, cached)
     change = min(difference(views[a, False], views[b, False]) for a, b in zip(moments, moments[1:]))
     errors = [difference(views[m, False], views[m, True]) for m in moments]
     # Averages over blocks forgive the grain of soft shadows, not a shadow in the wrong place.
