@@ -126,6 +126,7 @@ struct LightField {
 
     bool room = false, optics = false;
     bool clear = true, relight = false;
+    bool follow = false; // lights moved this frame and nothing else
     bool coverage = false, bounce = false, flux = false, shifted = false, polished = false;
     uint32_t frame = 0, glassFrame = 0, pose = 0;
 

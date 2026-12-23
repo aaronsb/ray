@@ -588,6 +588,86 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     return sum * 4.*halfSize.x*halfSize.y / (PI*float(samples));
 }
 
+// A flat, polished metal box also shows the sphere to its surroundings.
+struct Mirror { vec3 center, normal, u, v, tint; vec2 size; };
+Mirror mirror; // the one flatMirror found last
+
+bool flatMirror(uint root, vec3 p, vec3 light) {
+    CSGNode node = csgNodes[csgRoots[root]];
+    if (node.type != CSG_NODE_PRIMITIVE) return false;
+    Material metal = materials[node.materialId];
+    CSGPrimitive box = csgPrimitives[node.left];
+    if (metal.type != MAT_METAL || metal.roughness > .02 || box.type != CSG_PRIM_BOX) return false;
+    CSGTransform tr = csgTransforms[node.left];
+    vec3 h = tr.scale*vec3(box.param0,box.param1,box.param2);
+    mat3 rot = buildRotationMatrix(tr.rotX,tr.rotY,tr.rotZ);
+    // Order the axes so that the thinnest comes first.
+    vec3 n = rot[0], u = rot[1], v = rot[2];
+    if (h.y < h.x && h.y <= h.z) { h = h.yzx; n = rot[1]; u = rot[2]; v = rot[0]; }
+    else if (h.z < h.x && h.z < h.y) { h = h.zxy; n = rot[2]; u = rot[0]; v = rot[1]; }
+    if (h.x > .2*min(h.y,h.z)) return false;
+    vec3 center = vec3(box.x,box.y,box.z);
+    // The light and the receiver must face the same side.
+    if (dot(light-center,n) < 0.) n = -n;
+    mirror = Mirror(center+h.x*n,n,u,v,vec3(metal.r,metal.g,metal.b),h.yz);
+    return dot(light-mirror.center,n) > 0. && dot(p-mirror.center,n) > 0.;
+}
+
+// The irradiance of a glowing sphere has a closed form, so only its shadow
+// needs samples. Four rays settle lit and dark points, penumbras take more.
+// Seen in a mirror, the sphere stands behind the glass and only the part
+// inside the frame counts.
+float sphereIrradiance(vec3 center, float radius, vec3 p, vec3 n, bool mirrored) {
+    Mirror m = mirror;
+    if (mirrored) center -= 2.*dot(center-m.center,m.normal)*m.normal;
+    vec3 d = center-p;
+    float distance = length(d);
+    if (distance <= radius) return 0.;
+    d /= distance;
+    float cosine = dot(n,d), size = radius/distance;
+    if (cosine <= -size) return 0.;
+    vec3 origin = p+n*(2.*EPSILON);
+    if (mirrored) {
+        // Most points see no part of the sphere through the frame.
+        float t = dot(m.center-p,m.normal)/dot(d,m.normal);
+        vec3 at = p+t*d-m.center;
+        vec2 over = abs(vec2(dot(at,m.u),dot(at,m.v)))-m.size;
+        if (max(over.x,over.y) > 2.*radius*t/distance/max(.2,abs(dot(d,m.normal)))) return 0.;
+    }
+    // Part of the sphere is below the horizon near grazing angles.
+    float facing = cosine >= size ? cosine : (cosine+size)*(cosine+size)/(4.*size);
+    vec3 u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.))), v = cross(d,u);
+    bool live = pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u;
+    float turn = 6.2831853*rand();
+    int lit = 0, tested = live ? 4 : 1;
+    for (int i=0; i<tested; ++i) {
+        // A sunflower pattern over the disk, coarse points first.
+        float r = radius*sqrt((float(bitfieldReverse(uint(i)) >> 28u)+(live ? .5 : rand()*16.))/16.);
+        float a = turn+2.3999632*float(i);
+        vec3 to = center+r*(cos(a)*u+sin(a)*v)-origin, from = origin;
+        float left = length(to);
+        to /= left;
+        left -= radius;
+        bool blocked = false;
+        for (int leg=mirrored ? 0 : 1; leg<2 && !blocked; ++leg) {
+            float reach = left;
+            if (leg == 0) {
+                reach = dot(m.center-from,m.normal)/dot(to,m.normal);
+                vec3 off = from+reach*to-m.center;
+                blocked = reach <= 0. || abs(dot(off,m.u)) > m.size.x || abs(dot(off,m.v)) > m.size.y;
+            }
+            blocked = blocked || inShadowAreaLight(from,to,reach-4.*EPSILON);
+            // Go on from the glass toward the real sphere.
+            from += reach*to+m.normal*(2.*EPSILON);
+            to = reflect(to,m.normal);
+            left -= reach;
+        }
+        if (!blocked) ++lit;
+        if (i == 3 && lit != 0 && lit != 4) tested = 16;
+    }
+    return size*size*facing*float(lit)/float(tested);
+}
+
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
     if (pc.numEmissiveLights == 0) return vec3(0.0);
@@ -605,6 +685,20 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         if (primitive.type == CSG_PRIM_BOX && primitive.param1 <= .02*min(primitive.param0,primitive.param2)
             && tr.rotX == 0. && tr.rotY == 0. && tr.rotZ == 0.) {
             result += emissiveColor * albedo * panelIrradiance(primitive,tr.scale,hitPoint,normal);
+            continue;
+        }
+
+        if (primitive.type == CSG_PRIM_SPHERE && eLight.primitiveIndex != cam.sourcePrimitive) {
+            vec3 center = vec3(primitive.x,primitive.y,primitive.z);
+            float radius = primitive.param0*tr.scale;
+            // Directly, then once by way of each mirror. Skip the search in
+            // scenes with many solids.
+            int mirrors = pc.numCSGRoots <= 32u ? int(pc.numCSGRoots) : 0;
+            for (int root=-1; root<mirrors; ++root) {
+                if (root >= 0 && !flatMirror(uint(root),hitPoint,center)) continue;
+                vec3 tint = root < 0 ? vec3(1.) : mirror.tint;
+                result += emissiveColor * albedo * tint * sphereIrradiance(center,radius,hitPoint,normal,root >= 0);
+            }
             continue;
         }
 

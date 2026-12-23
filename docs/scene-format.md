@@ -327,7 +327,22 @@ The editor, viewer and screenshot path share the same renderer.
 Each track has at least two keys. Times start at zero seconds and increase
 strictly. Use one scalar or three components throughout a track. Defaults
 are linear interpolation and holding the final key. `ease smooth` uses a
-cubic smoothstep per segment. Match loop endpoints for continuity.
+cubic smoothstep per segment, so motion stops at each key. `ease spline`
+runs a smooth curve through the keys without stopping, which suits a camera
+or a traveling light. It can swing slightly past a key. Match loop endpoints
+for continuity.
+
+`follow` repeats an earlier track some seconds behind it. One rail can carry
+a light and a camera that chases it:
+
+```lisp
+(track light (loop on) (ease spline)
+  (key 0 0 1 0) (key 3 4 1 0) (key 6 4 1 4) (key 9 0 1 0))
+(track look (follow light 0.4))
+(track eye (follow light 1.5))
+(camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
+(light (at $light.x $light.y $light.z) (intensity 5))
+```
 
 Tracks can drive the camera, shape and instance values, materials, sunlight,
 point lights, background and the three continuous lens properties. A `let`

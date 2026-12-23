@@ -856,6 +856,19 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     const bool shapes = changed.count("shape");
     const bool materials = changed.count("material") || changed.count("materials");
     const bool lights = changed.count("sun") || changed.count("light");
+    // Moving emitters leave every receiver in place.
+    bool onlyLights = !materials;
+    if (shapes) {
+        const auto& before = m_csgScene;
+        std::vector<char> glows(before.primitiveCount());
+        for (const auto& node : before.nodes())
+            if (node.type == uint32_t(parametric::CSGNodeType::Primitive))
+                glows[node.left] = m_materials.materials()[node.materialId].type == uint32_t(parametric::MaterialType::Emissive);
+        for (size_t i = 0; i < glows.size(); ++i)
+            if (!glows[i] && (memcmp(&before.primitives()[i], &frame.csg.primitives()[i], sizeof(before.primitives()[i])) ||
+                              memcmp(&before.transforms()[i], &frame.csg.transforms()[i], sizeof(before.transforms()[i]))))
+                onlyLights = false;
+    }
     if (shapes) {
         m_csgScene = std::move(frame.csg);
         m_csgBVH.build(m_csgScene);
@@ -881,8 +894,9 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     if (shapes || materials || lights) {
         findEmissiveLights();
         upload(m_emissiveLightBuffer, m_lights.emissiveBuffer());
-        // The initial indirect-light cache is invalid once the scene moves.
-        m_field.clear = true;
+        // The indirect-light cache is invalid once a surface moves.
+        if (onlyLights && !m_field.room && !m_field.clear) m_field.follow = true;
+        else m_field.clear = true;
         m_sheetBands = 0;
         m_causticsNeedUpdate = true;
         if (m_causticsActive) updateCausticGridBounds();
@@ -1256,7 +1270,7 @@ bool RayRenderer::photonsPending() const {
 // Meshes that cannot move reflect diffuse light. A moving one would leave a
 // permanent shadow in the field, so it only receives light.
 bool RayRenderer::meshBounce() const {
-    return !m_physics && !m_scene && !m_meshesMove;
+    return !m_physics && !(m_scene && m_scene->animated.count("instance")) && !m_meshesMove;
 }
 
 // Commands may move a mesh every frame. Drop the light it has reflected so far
@@ -2281,6 +2295,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.fieldFrame = m_field.frame;
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
     if (m_splatPass && !probes.table.empty()) pc.fieldFlags |= 8192u;
+    if (m_field.follow && !m_field.clear) pc.fieldFlags |= 32768u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     pc.numMeshes = uint32_t(m_meshRanges.size());
@@ -2321,7 +2336,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 
     // Never import camera samples from another view, edit, or pupil.
     const bool aa = m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
-        !m_field.clear && !m_field.relight && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
+        !m_field.clear && !m_field.relight && !m_field.follow && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
     if (aa && !m_aaFrames) {
         // A sliced first sweep leaves some pixels untouched for several
         // frames. An empty owner there prevents reading the previous view.
@@ -2678,6 +2693,13 @@ void RayRenderer::recordField(VkCommandBuffer cmdBuf, RayPushConstants& pc) {
         barrier.dstAccessMask = dst;
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, from, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
     };
+    if (m_field.follow && !m_field.clear) {
+        // Reflections and exact glass paths have no such memory. Start them over.
+        sync(compute, readWrite, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+        m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, LightField::glossOffset, VK_WHOLE_SIZE, 0);
+        sync(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute | transfer, readWrite | VK_ACCESS_TRANSFER_WRITE_BIT);
+    }
+    m_field.follow = false;
     if (m_field.clear) {
         sync(compute, readWrite, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
         m_devFuncs->vkCmdFillBuffer(cmdBuf, m_gaussianBuffer, 0, VK_WHOLE_SIZE, 0);

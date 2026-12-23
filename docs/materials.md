@@ -95,6 +95,12 @@ The general renderer integrates the facing side of thin horizontal box
 emitters. It uses 16 fixed samples for direct shading, a single center
 sample for live projector scenes and a changing sample for diffuse
 collector updates. The projection room integrates its own chart.
+
+A glowing sphere is integrated exactly, and only its shadow is sampled: four
+rays per point, sixteen in a penumbra. Its light also reflects once off flat
+mirrors, which are metal boxes with a roughness up to 0.02 and one side much
+thinner than the others. Ray skips these reflections in scenes with more
+than 32 solids. Glass blocks this light and casts a plain shadow.
 The **panel-power** control also sets the pendant and Gem Drop catchlight
 independently of their projectors.
 

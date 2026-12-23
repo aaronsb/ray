@@ -320,6 +320,19 @@ int main(int argc, char** argv) {
             CHECK(std::abs(polished.vertices[i].normal.length() - 1.f) < 1e-5f);
         }
     }
+    // A spline passes through its keys without stopping, and a loop has no kink.
+    {
+        const parametric::SceneTrack track(parametric::parseSExp(
+            "(track p (loop on) (ease spline) (key 0 0) (key 1 1) (key 3 -1) (key 4 0))")[0]);
+        auto at = [&](double t) { return track.sample(t)[0]; };
+        auto speed = [&](double t) { return (at(t + 1e-5) - at(t)) / 1e-5; };
+        for (auto [t, v] : {std::pair{0., 0.}, {1., 1.}, {3., -1.}}) CHECK(std::abs(at(t) - v) < 1e-9);
+        CHECK(std::abs(at(4 - 1e-9)) < 1e-6);
+        for (double t : {1., 3.}) CHECK(std::abs(speed(t) - speed(t - 1e-5)) < 1e-3);
+        CHECK(std::abs(speed(0) - speed(4 - 2e-5)) < 1e-3 && speed(0) > .5);
+        const parametric::SceneTrack behind(parametric::parseSExp("(track q (follow p 1.5))")[0], {{"p", track}});
+        for (double t : {0., 1., 2.5, 9.}) CHECK(std::abs(behind.sample(t)[0] - at(t + 2.5)) < 1e-9);
+    }
     // Material libraries name images with options, spaces and either slash.
     {
         using parametric::Mesh;

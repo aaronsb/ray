@@ -72,6 +72,8 @@ layout(std430, set=0, binding=13) buffer GI {
 #endif
 } gi;
 
+// Only lights moved. Keep the old measurements and let new ones replace them.
+bool following() { return (pc.fieldFlags & 32768u) != 0u; }
 bool debugField() { return (pc.fieldFlags & 1u) != 0u; }
 bool showBounce() { return (pc.fieldFlags & 32u) != 0u; }
 bool showFlux() { return (pc.fieldFlags & 2u) != 0u; }
@@ -146,6 +148,10 @@ void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
             g.mean=vec3(0.);
             g.meanSquare=0.;
             g.batches=0u;
+            g.status=0u;
+        }
+        if (following()) {
+            g.batches=min(g.batches,3u);
             g.status=0u;
         }
         g.batches++;

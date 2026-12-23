@@ -79,7 +79,7 @@ struct SceneData {
     std::set<std::string> animated;
     bool playing(double time) const {
         for (const auto& [name, track] : tracks)
-            if (track.loop || time < track.keys.back().time)
+            if (track.loop || time < track.keys.back().time + track.delay)
                 return true;
         return false;
     }
@@ -444,7 +444,7 @@ public:
             auto form = source;
             for (size_t i = 2; i < source.size(); ++i)
                 substitute(form.asList()[i]);
-            auto it = data_.tracks.emplace(name, SceneTrack(form)).first;
+            auto it = data_.tracks.emplace(name, SceneTrack(form, data_.tracks)).first;
             bind(name, it->second, 0);
             return;
         }
