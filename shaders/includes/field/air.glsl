@@ -4,7 +4,7 @@
 // start. Before each frame, pass 30 follows the light along one ray for each
 // block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 const float airRadius = 6371000., airTop = 100000.;
-const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(.650e-6,1.881e-6,.085e-6);
+const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airSteps = 16, airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
 const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells); // blocks, then the tables, then the map
@@ -106,7 +106,8 @@ vec3 airScale(out vec3 sun) {
 // Eyes open up below a closed canopy, where little light arrives. Daylight
 // stays as it is. The last picture tells how bright this one will be.
 void adaptEye() {
-    float now = max(1.,standColor[0].w), sum = 0.;
+    // From above the air, white clouds fill the view and the eye closes some.
+    float least = airHeight(pc.camPos) > 15000. ? .5 : 1., now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
     for (int k=0; k<grid.x*grid.y; ++k) {
@@ -118,7 +119,7 @@ void adaptEye() {
         sum += log(max(1.e-3,bright));
         ++seen;
     }
-    float want = seen > 0 ? clamp(pow(.085/exp(sum/float(seen)),.75),1.,7.) : 1.;
+    float want = seen > 0 ? clamp(pow((least < 1. ? .2 : .085)/exp(sum/float(seen)),.75),least,7.) : 1.;
     standColor[0].w = exp(mix(log(now),log(want),.08));
 }
 

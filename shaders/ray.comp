@@ -1565,7 +1565,7 @@ void publishGloss(uint job, bool activeJob, vec3 value) {
 
 vec3 displayRGB(vec3 color) {
 #ifndef ROOM_FIELD
-    if (manyInstances && canopyPlace.w > 0.) color *= max(1.,standColor[0].w);
+    if (manyInstances && canopyPlace.w > 0.) color *= standColor[0].w > 0. ? standColor[0].w : 1.;
 #endif
     // Compress bright daylight caustics without clipping the channels independently.
     float peak = max(color.r, max(color.g, color.b));
@@ -1761,7 +1761,9 @@ void sampleLight(uint i) {
         mat3 c = placed.cov;
         live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
         live[slot].face = 0xffffffffu;
-        vec3 rgb = displayRGB(throughAir(cloudLight(placed.p,-facingViewer),-facingViewer,length(placed.p-pc.camPos)));
+        // The side in view is lit, not the middle.
+        vec3 seen = placed.p+1.2*sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)))*facingViewer;
+        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer),-facingViewer,length(placed.p-pc.camPos)));
         live[slot].rgb[0] = packHalf2x16(rgb.rg);
         live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,1.)); // soft, so it hides nothing for later frames
         return;

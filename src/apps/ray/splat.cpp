@@ -484,7 +484,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000, tileSplats = 17000000;
+    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000, tileSplats = 20000000;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
@@ -668,7 +668,22 @@ struct RayRenderer::LevelPass {
             changed |= needed != near;
             near = std::move(needed);
         }
-        for (const auto &a : far) farGroup(a, still);
+        if (!r.m_land || !r.m_land->weather)
+            for (const auto &a : far) farGroup(a, still);
+        else // each stands for many clouds
+            for (const auto *n : r.m_land->shown[LiveLand::Sky]) {
+                if (n->tile.level > parametric::Weather::cloudLevel) {
+                    if (n->first != UINT32_MAX) farGroup(n->asset, r.m_land->anchor(*n));
+                    continue;
+                }
+                if (n->plants.empty() || !inView(r.m_land->middle(*n) + drift - eye, n->radius())) continue;
+                for (size_t i = 0; i < n->plants.size(); ++i) {
+                    const auto &a = far[n->plants[i].model];
+                    const float scale = n->plants[i].scale, radius = a.radius * scale;
+                    const auto d = n->middles[i] + drift - eye;
+                    if (inView(d, radius)) visible.push_back({r.m_land->skyBase(*n) + uint32_t(i), &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius});
+                }
+            }
         // Coarsen every tree alike when the splats do not fit.
         const auto pickFor = [](const Visible &v, float width) {
             size_t level = 0;

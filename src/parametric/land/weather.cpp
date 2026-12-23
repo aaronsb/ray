@@ -446,7 +446,7 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
     const F loose = clip(.55f + .4f * t3 + .3f * rain - .8f * front, .05, 1); // how much it breaks into cells
     const F soft = (.9f - .52f * loose) * strong + .4f * fair;
     hidden += soft * soft;
-    level = level * strong - .8f * fair;
+    level = level * strong - 1.1f * fair;
     // Storms of the tropics: a shield of cloud with an eye, and arms that wind
     // in towards it.
     for (const auto& v : vortices) {

@@ -606,9 +606,9 @@ private:
     bool m_landHome = false; // the camera was set in the coordinates of the scene file
     void uploadLights(VkCommandBuffer cmd);
     std::array<float, 2> m_wind{};
-    double m_windTime = 0;
+    double m_windTime = 0, m_windFrom = 0; // clouds stand where they were at m_windFrom
     bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
-    QVector3D cloudDrift() const { return {float(m_wind[0] * m_windTime), 0, float(m_wind[1] * m_windTime)}; }
+    QVector3D cloudDrift() const { return {float(m_wind[0] * (m_windTime - m_windFrom)), 0, float(m_wind[1] * (m_windTime - m_windFrom))}; }
     void moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t count);
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;

@@ -1,7 +1,7 @@
 #pragma once
 #include "world_tree.h"
 #include "splat_levels.h"
-#include "../../parametric/land/planet.h"
+#include "../../parametric/land/weather.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -25,13 +25,18 @@ struct RayRenderer::LiveLand {
     using Planet = parametric::Planet;
     using Tile = Planet::Tile; // a flat land has face 0 alone
     using Vec = Planet::Vec;
-    enum Kind { Ground, Forest };
+    using Weather = parametric::Weather;
+    enum Kind { Ground, Forest, Sky, kinds };
     // Where the scene lies in the world. On a planet, the scene's origin is at
     // height 0 below some place, y points up there, and north is -z.
     struct Frame {
         Vec at{};
         Vec axis[3]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; // the scene's x, y and z
         parametric::Quat turn;
+        void settle(); // works out the turn from the axes
+        // The same scene as seen by the clouds, which the wind has turned
+        // around the ball since the start.
+        Frame blown(const Vec& around, double angle) const;
         static Frame above(const Vec& place);
         QVector3D turned(const Vec& v) const;
         QVector3D toScene(const Vec& world) const { return turned({world[0] - at[0], world[1] - at[1], world[2] - at[2]}); }
@@ -56,6 +61,7 @@ struct RayRenderer::LiveLand {
         std::vector<char> turned;         // cells cut along the other diagonal, which is flatter
         std::vector<Plant> plants;        // trees first, on a tile of level 0
         uint32_t trees = 0;
+        std::vector<QVector3D> middles;   // of single clouds, in the scene
         int slot = -1, small = -1;        // of ground, trees or an anchor, and of small plants
         SplatLevels splats;
         LevelAsset asset;                 // its center is in the scene
@@ -67,7 +73,7 @@ struct RayRenderer::LiveLand {
         float radius() const { return (hi - lo).length() / 2; }
     };
 
-    static constexpr uint32_t groundSlots = 1536, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096;
+    static constexpr uint32_t groundSlots = 1536, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
@@ -88,7 +94,9 @@ struct RayRenderer::LiveLand {
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
     // Gaussians of a tile move with an instance that no ray meets.
     uint32_t anchor(const Node& n) const { return firstAnchor + uint32_t(n.slot); }
-    QVector3D middle(const Node& n) const { return frame.toScene(n.origin) + frame.turned(wide(n.middle())); }
+    QVector3D middle(const Node& n) const { return frameOf(n).toScene(n.origin) + frameOf(n).turned(wide(n.middle())); }
+    uint32_t skyBase(const Node& n) const { return firstSky + uint32_t(n.slot) * skyEach; }
+    const Frame& frameOf(const Node& n) const { return n.kind == Sky ? sky : frame; }
     uint32_t groundBase(const Node& n) const { return firstGround + uint32_t(n.slot); }
     // The part of a buffer that holds the Gaussians of tiles.
     void lend(SplatLevels::Splat* to, uint32_t first, uint32_t count);
@@ -96,8 +104,11 @@ struct RayRenderer::LiveLand {
     RayRenderer& r;
     Land land;
     std::optional<Planet> planet; // instead of the flat land
+    std::optional<Weather> weather;
     Frame frame, start;
-    std::vector<Node*> shown[2];
+    Frame sky;           // of the clouds, as they were at skyTime
+    double skyTime = 0;  // since then the shader moves them
+    std::vector<Node*> shown[kinds];
     uint32_t others = 0; // instances of the scene itself, which come first
     bool changed = false; // other tiles than in the last frame
 
@@ -105,10 +116,10 @@ struct RayRenderer::LiveLand {
     std::vector<uint32_t> models, coverMaterial;
     std::vector<bool> isSmall;
     static Vec wide(QVector3D v) { return {v.x(), v.y(), v.z()}; }
-    uint32_t firstAnchor = 0;
+    uint32_t firstAnchor = 0, firstSky = 0;
     uint32_t firstMesh = 0, firstGround = 0, firstTree = 0, firstSmall = 0;
-    std::unordered_map<uint64_t, std::unique_ptr<Node>> nodes[2];
-    std::vector<Node*> groundOwner, treeOwner, smallOwner, anchorOwner;
+    std::unordered_map<uint64_t, std::unique_ptr<Node>> nodes[kinds];
+    std::vector<Node*> groundOwner, treeOwner, smallOwner, anchorOwner, skyOwner;
     uint64_t now = 0, stamps = 0; // frames so far
     int pending = 0;
     float reach = treeReach; // of whole trees, less when there are too many
@@ -123,7 +134,10 @@ struct RayRenderer::LiveLand {
 
     Node& want(Kind kind, const Tile& tile);
     bool splits(Node& n) const;
-    bool hidden(const Tile& tile) const; // below the horizon
+    bool hidden(const Tile& tile, const Vec& from) const; // below the horizon
+    void makeSky(Node& n) const;
+    void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;
+    void placeClouds(VkCommandBuffer cmd, Node& n);
     void visit(Node& n);
     bool place(VkCommandBuffer cmd, Node& n);
     void plant(VkCommandBuffer cmd, uint32_t base, const Node& n, uint32_t from, uint32_t count);
@@ -153,7 +167,19 @@ struct RayRenderer::LiveLand {
     // The maps of canopy and shadow follow the camera.
     std::vector<std::future<void>> maps;
     QVector3D eye;
-    Vec mapped{}, eyeWorld{};
+    Vec mapped{}, eyeWorld{}, eyeSky{};
+    Vec windAxis{};
+    double windTurn = 0;       // radians per second
+    Frame nextSky;
+    double nextSkyTime = 0;
+    bool nextClouds = false;   // the maps in work have new clouds
+    Vec cloudsMapped{};
+    float cloudReach = 0;
+    std::vector<std::vector<SplatLevels::Splat>> cloudSketches; // a few hundred for each model
+    std::vector<QVector3D> cloudMiddles;
+    struct Cast { const SplatLevels::Splat* first; uint32_t count; parametric::Transform at; };
+    std::vector<Cast> casting(const Frame& in) const;
+    static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     uint64_t mappedAt = 0;
     bool mappedEarly = false; // tiles were still missing
     QVector3D mappedSun;
@@ -164,6 +190,7 @@ struct RayRenderer::LiveLand {
     Vec madeFor{}; // and where the scene was when they began
     void refreshMaps(VkCommandBuffer cmd, bool first);
     void move(VkCommandBuffer cmd, const Frame& to, bool camera);
+    void moveSky(VkCommandBuffer cmd);
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;
 };

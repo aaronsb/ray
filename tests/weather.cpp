@@ -353,7 +353,7 @@ int main() {
             if (dot(near[k], unit(Planet::start)) > std::cos(60000 / Planet::radius)) sum += c[k], ++all;
         const double fair = seen(weather, Sky(Planet::start, 50000, 400), 6).cover();
         printf("Around the start %.3f is covered, and %.3f by the clouds there\n", sum / all, fair);
-        check(sum / all > .25 && sum / all < .35 && fair > .22 && fair < .38, "the weather is fair at the start");
+        check(sum / all > .1 && sum / all < .24 && fair > .08 && fair < .26, "the weather is fair at the start");
     }
 
     // Not checked, since other programs may keep the processor busy.

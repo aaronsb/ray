@@ -166,8 +166,9 @@ void RayRenderer::WorldTree::createCanopy() {
     // What lies in the light of the sun, in a map seen from the sun: how much
     // cloud each ray crosses, and the mean and spread of its place along it.
     std::vector<const std::vector<Puff>*> clouds;
+    const bool planet = r.m_land && r.m_land->weather; // its clouds come with the maps of the land
     for (const auto& group : far)
-        if (group[0].kind == 0) clouds.push_back(&group);
+        if (group[0].kind == 0 && !planet) clouds.push_back(&group);
     if (!clouds.empty()) {
         float x, y, z;
         r.m_lights.sun.getDirection(x, y, z);
@@ -416,7 +417,18 @@ void RayRenderer::createWorldTree() {
     createBuffer(sizes.buildScratchSize + alignment, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.scratch, t.scratchMemory);
     t.scratchAddress = (address(t.scratch) + alignment - 1) & ~(alignment - 1);
-    if (!m_gaussianFile.empty()) t.loadGaussians(m_gaussianFile);
+    if (m_land && m_land->weather)
+        for (const auto& m : parametric::Weather::models()) {
+            auto& group = t.far.emplace_back();
+            for (const auto& p : m.puffs) {
+                WorldTree::Puff puff{};
+                std::copy_n(p.at, 3, puff.at);
+                std::copy_n(p.shape, 6, puff.cov);
+                puff.area = p.area;
+                group.push_back(puff);
+            }
+        }
+    else if (!m_gaussianFile.empty()) t.loadGaussians(m_gaussianFile);
     if (m_land)
         for (size_t i = 0; i < t.colors.size(); ++i) t.colors[i] = parametric::Land::forestColors[i];
     t.learnPlants();

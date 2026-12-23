@@ -8,6 +8,9 @@ const int cloudCells = 2048;
 const float cloudTop = 2600.; // over the base
 
 vec3 airGain(vec3 p, vec3 sun);
+vec3 airDay(float mu);
+float airMu(vec3 p, vec3 sun);
+float airHeight(vec3 p);
 bool cloudy() { return cloudPlace.w > -1.e8; }
 
 // Cloud between p and the sun, and how dense it is at p.
@@ -70,9 +73,13 @@ vec3 cloudLight(vec3 p, vec3 dir) {
         b *= .32;
         g *= .55;
     }
+    // After very many bounces a thick cloud throws most of the light back.
+    sum += 1.9*clamp(.5-.7*c,0.,1.)*exp(-.12*above);
     // Blue from the sky above, dimmer near the base, and some light from below.
-    float up = clamp((p.y-cloudPlace.w)/900.,0.,1.);
-    return .135*color*sum + pc.skyAmbient*vec3(.62,.80,1.08)*mix(.42,1.05,up) + .035*color*vec3(1.,.9,.65)*(1.-up);
+    float up = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-cloudPlace.w)/900.,0.,1.);
+    vec3 day = vec3(1.);
+    if (standColor[4].w > 0.) day = airDay(airMu(p,sun))/airDay(standColor[4].w);
+    return .135*color*sum + day*pc.skyAmbient*vec3(.62,.80,1.08)*mix(.42,1.05,up) + .035*color*vec3(1.,.9,.65)*(1.-up);
 }
 
 // The clouds along a ray that left the scene: their light, and the share of

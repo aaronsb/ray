@@ -6,7 +6,9 @@
 
 // The air of the Earth in two tables that field/air.glsl reads. It follows
 // Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering
-// Technique" (2020), with the constants of his published code. Meters.
+// Technique" (2020), with the constants of his published code. Ozone is taken
+// over the broad colors of a screen, or horizons seen from high up turn
+// violet. Meters.
 struct AirTables {
     using Vec = std::array<double, 3>;
     static constexpr int wide = 256, high = 64, bounce = 32; // as in air.glsl
@@ -86,7 +88,7 @@ struct AirTables {
     Vec extinction(double h) const {
         const double ozone = std::max(0., 1 - std::abs(h - 25000) / 15000), kept = .1 * haze * std::exp(-std::max(0., h) / 1200);
         auto out = scattering(h);
-        return {out[0] + kept + .650e-6 * ozone + 1e-15, out[1] + kept + 1.881e-6 * ozone + 1e-15, out[2] + kept + .085e-6 * ozone + 1e-15};
+        return {out[0] + kept + 1.9e-6 * ozone + 1e-15, out[1] + kept + 1.6e-6 * ozone + 1e-15, out[2] + kept + .17e-6 * ozone + 1e-15};
     }
     // Share of the sun that arrives at a height, or nothing behind the Earth.
     Vec sunlight(double mu, double h) const {
