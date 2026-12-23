@@ -312,8 +312,8 @@ for how it works.
 `planet` does the same on a ball as big as the Earth, with weather of its own.
 The scene starts in a valley at 43.7 degrees north, where y is the height
 over the ball in meters and north is -z. The camera can go anywhere, also far
-out into space. The scene then moves along, unless it has solids or meshes of
-its own. The option `--planet` writes such a scene as `folder/planet.scene`.
+out into space. The scene then moves along, unless it has solids, meshes, a
+floor, point lights or spotlights of its own. The option `--planet` writes such a scene as `folder/planet.scene`.
 Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 ## Lights and receivers
@@ -325,7 +325,7 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   `(haze 0.000025)` is the part of the light that haze takes away per meter
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics. They have the air of the Earth, where
-  one unit is a meter and y is 0 at the sea.
+  one unit is a meter and the air is densest at y = 0.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
   shadows along, in units per second and in degrees as for the sun. Clouds
   then also roll and change, and the view never comes to rest.
