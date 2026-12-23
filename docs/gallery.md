@@ -209,10 +209,29 @@ pendant scene, choose **cut → teapot** to hang it by the lid. In the
 [dispenser](../scenes/physics/gumballs.scene), choose **shape → teapot**
 to see how the convex collision hull behaves when several land together.
 
+## From the forest floor to orbit
+
+[![Treetops in front, open land with the shadows of clouds, and a range with bare rock](media/planet-ridge.png)](media/planet-ridge.png)
+
+All of these views show one [planet](planet.md) that Ray makes around the camera. In [the ridge](../scenes/planet/ridge.scene), follow the trees from the front to the range. Close by they are models of single trees, then a few Gaussians each, and far away one Gaussian stands for several trees. Look for the soft shadows that the clouds draw on the slopes.
+
+| [Under the trees](../scenes/planet/forest.scene) | [A mirror and a glass ball](../scenes/planet/spheres.scene) |
+| --- | --- |
+| [![Trunks with furrowed bark, bushes and grass in spots of sunlight](media/planet-forest.png)](media/planet-forest.png) | [![A glass ball that shows the forest upside down, a mirror ball and a glowing ball among trunks](media/planet-spheres.png)](media/planet-spheres.png) |
+| [Snow under a high sun](../scenes/planet/noon.scene) | [180 km up](../scenes/planet/orbit.scene) |
+| [![Clouds around white mountains with patches of rock](media/planet-noon.png)](media/planet-noon.png) | [![The edge of the planet with a thin blue line of air](media/planet-orbit.png)](media/planet-orbit.png) |
+
+Press **F7** to walk through the forest or to fly over the snow. From orbit, the clouds toward the horizon merge into an even gray cover, which is one of the [limits](planet.md#limits).
+
+[![Pools of light from hundreds of street lamps around a floodlit field, with lit trees at the edge](media/planet-town.png)](media/planet-town.png)
+
+[The town](../scenes/planet/town.scene) is made of 1,856 lamps and no houses. Look at the edge of the forest, where the lamps light the trees from the side. Press **F10** to hold the eye at ordinary daylight, and nearly all of it goes dark.
+
 ## Capture notes
 
-The gallery stills are 1920 × 1440 except for the pendant and the two
-matched dispersion measurements. On the capture system the Qt viewer
+The gallery stills are 1920 × 1440 except for the pendant, the planet and the two
+matched dispersion measurements. Those of the planet are 1833 × 997, about
+13 seconds after the start. On the capture system the Qt viewer
 opened at 800 × 600 logical pixels. A scale factor of 2.4 produced these
 PNGs. Window scaling can vary by desktop.
 
