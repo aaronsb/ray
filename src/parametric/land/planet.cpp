@@ -940,6 +940,12 @@ Planet::Vec Planet::Tile::origin() const {
     return {std::nearbyint(p[0]), std::nearbyint(p[1]), std::nearbyint(p[2])};
 }
 
+std::array<double, 2> Planet::within(const Vec& place, const Tile& tile) {
+    const Face& a = faces[tile.face];
+    const auto along = [&](double across) { return perAngle * std::atan(across / std::abs(place[a.n])); };
+    return {along(a.sx * place[a.x]) - tile.west(), along(a.sz * place[a.z]) - tile.north()};
+}
+
 Planet::Tile Planet::under(const Vec& place, int level) {
     int best = 0;
     for (int f = 1; f < 6; ++f)

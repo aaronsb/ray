@@ -43,6 +43,9 @@ class Planet {
         bool operator==(const Tile& o) const { return face == o.face && level == o.level && x == o.x && z == o.z; }
     };
     static Tile under(const Vec& place, int level);
+    // Nominal meters from the corner of a tile to what lies above or below a
+    // place, along x and z.
+    static std::array<double, 2> within(const Vec& place, const Tile& tile);
     // With seed 1, the floor of a wooded valley at 43.7 degrees north, with
     // sides about 150 m high. Fields lie 1 to 3 km to the east, and behind
     // them a range with snow rises to 2900 m, 6 km away and more.

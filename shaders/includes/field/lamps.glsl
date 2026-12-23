@@ -32,15 +32,19 @@ float lampFootprint = 1.; // pixels that the asking splat covers, at most 1
 // A beam is a Gaussian on the sphere of directions. Its mean is 1, so focus
 // moves light and makes none. A little spills to all sides.
 float beamShare(Lamp s, vec3 from) {
+    // Lit ground shines with the cosine. In a group focus is the share of that.
+    if (s.soft != 0u) return 1.-s.focus+4.*s.focus*max(0.,dot(s.aim,from));
     if (s.focus <= 0.) return 1.;
     float lobe = 2.*s.focus/(1.-exp(-2.*s.focus))*exp(s.focus*(dot(s.aim,from)-1.));
     return .98*lobe+.02;
 }
 
 vec3 towardLamp(Lamp s, vec3 p) {
+    // Lit ground lies flat, a little higher so that small bumps do not hide it.
+    if (s.soft != 0u) p = s.at-s.aim;
     vec3 d = normalize(s.at-p), u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.)));
     float angle = 6.2831853*rand(), off = s.radius*sqrt(rand());
-    return s.at+off*(cos(angle)*u+sin(angle)*cross(d,u));
+    return s.at+off*(cos(angle)*u+sin(angle)*cross(d,u))+(s.soft != 0u ? .5+.03*s.radius : 0.)*s.aim;
 }
 bool lampBlocked(vec3 p, uint i) {
     Lamp s = landLamp[i];
@@ -48,7 +52,9 @@ bool lampBlocked(vec3 p, uint i) {
     float far = length(to);
     to /= far;
     float past = 2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos));
-    return far > s.radius+2.*past && inShadowAreaLight(p+past*to,to,far-s.radius-2.*past,true);
+    // A ray ends before the lamp, and on lit ground just above it.
+    float end = (s.soft != 0u ? min(s.radius,1.) : s.radius)+2.*past;
+    return far > end && inShadowAreaLight(p+past*to,to,far-end,true);
 }
 
 // The part of the lamp that a place sees, from its rays so far. worth is the
@@ -104,8 +110,9 @@ vec3 lampLight(vec3 p, vec3 n) {
         float middle = length(d);
         if (s.reach > 0.) {
             // How wrong one lamp in the middle can be, in steps that show.
-            float near = max(middle-s.reach,.3*s.reach), wide = s.reach/near;
-            if (dot(s.light,eye)*s.peak/(near*near)*min(1.,wide*wide) > stepHere) { ++i; continue; }
+            // Among its lamps, one may be right here.
+            float near = max(middle-s.reach,2.), wide = s.reach/max(middle,s.reach);
+            if (dot(s.light,eye)*s.peak/(near*near)*wide*wide > stepHere) { ++i; continue; }
         }
         uint k = i;
         i = s.next;
@@ -127,14 +134,15 @@ vec3 lampsInView(vec3 color, vec3 from, vec3 dir, inout float depth) {
     float nearest = depth > 0. ? depth : 1.e30;
     for (uint i=0u; i<lampTotal; ) {
         Lamp s = landLamp[i];
+        if (s.soft != 0u) { i = s.next; continue; } // lit ground shows by itself
         vec3 d = s.at-from;
         float along = dot(d,dir), off2 = dot(d,d)-along*along, pixel = .75*max(along,0.)*cam.prevCamPos.w/float(pc.height);
-        float bound = s.reach+max(s.radius,pixel);
+        float bound = s.reach > 0. ? s.reach+pixel : max(s.radius,pixel);
         bool past = along+s.reach <= 0. || along-s.reach > nearest || off2 > bound*bound;
         if (!past && s.reach > pixel) { ++i; continue; }
         i = s.next;
         float wide = max(max(s.radius,s.reach),pixel);
-        if (past || s.soft != 0u || along <= 0. || along > nearest || off2 > wide*wide) continue;
+        if (past || along <= 0. || along > nearest || off2 > wide*wide) continue;
         // Its light, spread over the disk that is drawn.
         vec3 seen = s.light*beamShare(s,-dir)/(PI*wide*wide);
         if (wide <= s.radius) { color = seen; nearest = depth = along; }
@@ -151,8 +159,8 @@ vec3 lampGlow(vec3 p) {
     for (uint i=0u; i<lampTotal; ) {
         Lamp s = landLamp[i];
         vec3 d = s.at-p;
-        float middle = length(d), near = max(middle-s.reach,.3*s.reach+1.), wide = s.reach/near;
-        if (s.reach > 0. && dot(s.light,eye)*s.peak/(near*near)*min(1.,wide*wide) > stepHere) { ++i; continue; }
+        float middle = length(d), near = max(middle-s.reach,20.), wide = s.reach/max(middle,s.reach);
+        if (s.reach > 0. && dot(s.light,eye)*s.peak/(near*near)*wide*wide > stepHere) { ++i; continue; }
         i = s.next;
         sum += s.light*beamShare(s,-d/max(1.e-3,middle))/max(1.,middle*middle);
     }
