@@ -1,6 +1,7 @@
 // Light must neither appear nor get lost on its way over surfaces and through
 // the tree of lamps.
 #include "../src/apps/ray/lamp_tree.h"
+#include "../src/parametric/scene/scene_loader.h"
 #include <cstdio>
 using namespace lamp_tree;
 
@@ -28,9 +29,46 @@ Cast ball(float back) {
         return Hit{true, at, unit({-at[0], -at[1], -at[2]}), {back, back, back}, t};
     };
 }
+
+int parser() {
+    using namespace parametric;
+    // What the loader makes of a form, and what it says.
+    const auto read = [](const std::string& text, SceneData& data) {
+        std::string why;
+        data.land = 1;
+        SExpParser p(text);
+        try { SceneLoader::verify(p.parseAll(), data, "", &why); } catch (const std::exception& e) { why = e.what(); }
+        return why;
+    };
+    const std::string sun = "(render (caustics off)) (sun (haze 0.000025)) ";
+    {
+        SceneData data;
+        const auto why = read(sun + "(lamp (at 1 2 3) (lumens 4500) (rgb 1 0.5 0) (r 0.2) (beam 60) (aim 1 2 8))", data);
+        CHECK(why.find("lamp") == std::string::npos && data.lights.lamps.size() == 1);
+        const auto& l = data.lights.lamps[0];
+        CHECK(l.at[0] == 1 && l.at[2] == 3 && l.lumens == 4500 && l.rgb[1] == .5f && l.radius == .2f && l.beam == 60 && l.aim[1] == 0 && l.aim[2] == 1);
+    }
+    for (const char* text : {"(lamp)", "(lamp (lumens 0))", "(lamp (lumens 1000000))", "(lamp (beam 0))", "(lamp (beam 1))", "(lamp (beam 180))"}) {
+        SceneData data;
+        read(sun + text, data);
+        CHECK(data.lights.lamps.size() == 1);
+    }
+    for (const char* text : {"(lamp (lumens 1e6))", "(lamp (lumens 4500 2))", "(lamp (lumens))", "(lamp (lumens -1))", "(lamp (lumens many))", "(lamp (at 1 2))", "(lamp (at 1 2 3 4))",
+                             "(lamp (aim 1 2))", "(lamp (rgb 1 1))", "(lamp (rgb 1 1 1 1))", "(lamp (rgb -1 0.5 0))", "(lamp (r 0))", "(lamp (r -1))", "(lamp (r 0.1) (r))",
+                             "(lamp (beam 0.02))", "(lamp (beam -5))", "(lamp (beam 181))", "(lamp (beam 30 2))", "(lamp lumens)", "(lamp (glow 1))", "(lamp (at 0 5 0) (aim 0 5 0))"}) {
+        SceneData data;
+        const auto why = read(sun + text, data);
+        if (!data.lights.lamps.empty() || why.empty()) return fprintf(stderr, "Not refused: %s\n", text), 1;
+    }
+    // Without haze a lamp would not shine, so the loader says what to add.
+    SceneData data;
+    CHECK(read("(render (caustics off)) (lamp)", data).find("(sun (haze 0.000025))") != std::string::npos);
+    return 0;
+}
 } // namespace
 
 int main() {
+    if (parser()) return 1;
     // A beam moves light and makes none.
     for (float half : {0.f, .1f, .35f, 1.f}) {
         const auto l = lamp({}, 1, half);

@@ -329,6 +329,7 @@ public:
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
+            if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
             if (data.land) {
                 if (data.physics.active()) throw std::runtime_error("land does not work with physics");
                 if (data.render.caustics) throw std::runtime_error("land needs (render (caustics off))");
@@ -948,22 +949,26 @@ public:
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& prop = expr[i];
             const std::string key = prop.head();
-            const auto number = [&](size_t k) {
-                if (k >= prop.size() || !prop[k].isNumber()) throw std::runtime_error("lamp needs numbers in " + key);
-                return float(prop[k].asNumber());
+            const auto one = [&](double lo, double hi) {
+                PhysicsScene::arity(prop, 1);
+                return float(PhysicsScene::number(prop[1], lo, hi, key));
             };
-            const auto three = [&] { return std::array<float, 3>{number(1), number(2), number(3)}; };
-            const auto put = [&](float (&to)[3]) { const auto v = three(); std::copy(v.begin(), v.end(), to); };
-            if (key == "at") put(lamp.at);
-            else if (key == "aim") aim = three();
-            else if (key == "rgb") put(lamp.rgb);
-            else if (key == "lumens") lamp.lumens = number(1);
-            else if (key == "beam") lamp.beam = number(1);
-            else if (key == "r") lamp.radius = number(1);
+            const auto three = [&](double lo, double hi) {
+                PhysicsScene::arity(prop, 3);
+                std::array<float, 3> v;
+                for (int k = 0; k < 3; ++k) v[k] = float(PhysicsScene::number(prop[k + 1], lo, hi, key));
+                return v;
+            };
+            const auto put = [](const std::array<float, 3>& v, float (&to)[3]) { std::copy(v.begin(), v.end(), to); };
+            if (key == "at") put(three(-1e8, 1e8), lamp.at);
+            else if (key == "aim") aim = three(-1e8, 1e8);
+            else if (key == "rgb") put(three(0, 1e6), lamp.rgb);
+            else if (key == "lumens") lamp.lumens = one(0, 1e12);
+            else if (key == "beam") lamp.beam = one(0, 180);
+            else if (key == "r") lamp.radius = one(0.0001, 1e4);
             else throw std::runtime_error("Unknown lamp property " + key);
         }
-        if (lamp.lumens < 0 || lamp.radius <= 0 || lamp.beam < 0 || lamp.beam > 180)
-            throw std::runtime_error("lamp needs lumens from 0, a radius above 0 and a beam of 0 to 180 degrees");
+        if (lamp.beam > 0 && lamp.beam < 1) throw std::runtime_error("The beam of a lamp is 1 to 180 degrees wide, or 0 for all around");
         if (aim) {
             const float d[3] = {(*aim)[0] - lamp.at[0], (*aim)[1] - lamp.at[1], (*aim)[2] - lamp.at[2]};
             const float far = std::hypot(d[0], d[1], d[2]);
