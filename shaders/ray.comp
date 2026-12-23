@@ -38,6 +38,7 @@ layout(constant_id = 7) const bool bare = false;
 layout(constant_id = 8) const bool shares = false;
 layout(constant_id = 9) const bool matteShapes = false;
 const bool matteOnly = bare || matteShapes;
+layout(constant_id = 10) const uint ownMeshes = 0u; // of the scene itself, before those of the land
 #define thisPass (onlyPass != 0xffffffffu ? onlyPass : pc.updateGI)
 #define shapeCount (bare ? 0u : pc.numCSGRoots)
 #define floorOn (matteOnly ? 0u : pc.floorEnabled)
@@ -540,13 +541,14 @@ struct Ray {
 Ray getCameraRay(vec2 uv);
 
 #ifndef ROOM_FIELD
-// Whether a ray that widens by `spread` meets a box or the shadow it casts.
-// The shadow is the box drawn out away from the sun, seen along the light.
-bool nearsBox(vec3 low, vec3 high, vec3 ro, vec3 rd, float spread, vec3 sun) {
+// Whether a ray that widens by `spread` meets a box, 2, or the shadow it
+// casts, 1. The shadow is the box drawn out away from the sun, seen along the
+// light.
+int nearsBox(vec3 low, vec3 high, vec3 ro, vec3 rd, float spread, vec3 sun) {
     vec3 middle = .5*(low+high), half_ = .5*(high-low), off = ro-middle;
     float wide = 1.e-3*length(half_)+spread*(length(off)+length(half_));
     vec3 a = (-half_-wide-off)/rd, b = (half_+wide-off)/rd, first = min(a,b), last = max(a,b);
-    if (max(max(first.x,first.y),max(first.z,0.)) <= min(last.x,min(last.y,last.z))) return true;
+    if (max(max(first.x,first.y),max(first.z,0.)) <= min(last.x,min(last.y,last.z))) return 2;
     vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.))), v = cross(u,sun);
     // Far along the shadow the ray is wider, and so is the edge of the shadow.
     float from = 0., to = T_MAX;
@@ -558,18 +560,18 @@ bool nearsBox(vec3 low, vec3 high, vec3 ro, vec3 rd, float spread, vec3 sun) {
             float slope = float(s)*turn-more, room = reach-float(s)*at;
             if (slope > 0.) to = min(to,room/slope);
             else if (slope < 0.) from = max(from,room/slope);
-            else if (room < 0.) return false;
+            else if (room < 0.) return 0;
         }
     }
-    if (from > to) return false;
+    if (from > to) return 0;
     float ahead = dot(abs(sun),half_)+wide;
-    return min(dot(off+from*rd,sun),dot(off+to*rd,sun)) <= ahead;
+    return min(dot(off+from*rd,sun),dot(off+to*rd,sun)) <= ahead ? 1 : 0;
 }
 
 // What the 16 x 16 pixels around this one may meet: 0 for no shapes, 1 for
-// matte ones, 2 for others.
+// matte ones or a shadow, 2 for glass and metal. Meshes that the scene brings
+// itself count as shapes.
 int nearsShapes(ivec2 pixel) {
-    if (pc.numCSGRoots == 0u) return 0;
     int most = 0;
     int side = 16*int(pc.pixelStride);
     vec2 size = vec2(pc.width,pc.height), low = vec2(pixel/side*side)/size, high = low+float(side)/size;
@@ -579,12 +581,23 @@ int nearsShapes(ivec2 pixel) {
     getSunLight(sun,light);
     for (uint i=0u; i<pc.numCSGBVHNodes; ++i) {
         CSGBVHNode node = csgBVHNodes[i];
-        if (node.first == 0xffffffffu || !nearsBox(vec3(node.minX,node.minY,node.minZ),vec3(node.maxX,node.maxY,node.maxZ),pc.camPos,d,1.1*spread,sun)) continue;
-        most = max(most,1);
+        if (node.first == 0xffffffffu) continue;
+        int near = nearsBox(vec3(node.minX,node.minY,node.minZ),vec3(node.maxX,node.maxY,node.maxZ),pc.camPos,d,1.1*spread,sun);
+        most = max(most,min(near,1));
+        if (near < 2) continue;
         for (uint k=0u; k<node.skipOrCount; ++k) {
             uint type = materials[csgNodes[csgRoots[node.first+k]].materialId].type;
             if (type != MAT_DIFFUSE && type < MAT_CHECKER) return 2;
         }
+    }
+    for (uint i=0u; i<ownMeshes; ++i) {
+        MeshInstance inst = meshInstances[i];
+        if (inst.materialId == 0xffffffffu) continue; // the kinds of ground, which nobody sees
+        MeshBounds box = meshBounds[inst.meshId];
+        vec4 middle = vec4(.5*(box.low+box.high),1.);
+        vec3 half_ = .5*(box.high-box.low), at = vec3(dot(inst.l2w0,middle),dot(inst.l2w1,middle),dot(inst.l2w2,middle));
+        half_ = vec3(dot(abs(inst.l2w0.xyz),half_),dot(abs(inst.l2w1.xyz),half_),dot(abs(inst.l2w2.xyz),half_));
+        most = max(most,nearsBox(at-half_,at+half_,pc.camPos,d,1.1*spread,sun));
     }
     return most;
 }

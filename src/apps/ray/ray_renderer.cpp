@@ -1381,6 +1381,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 bare;
         VkBool32 shares;
         VkBool32 matteShapes;
+        uint32_t ownMeshes;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1395,7 +1396,8 @@ void RayRenderer::createComputePipeline() {
         UINT32_MAX,
         false,
         false,
-        false
+        false,
+        0
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1407,7 +1409,8 @@ void RayRenderer::createComputePipeline() {
         {6, offsetof(DisplaySettings, onlyPass), sizeof(uint32_t)},
         {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)},
         {8, offsetof(DisplaySettings, shares), sizeof(VkBool32)},
-        {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)}
+        {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)},
+        {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1425,8 +1428,11 @@ void RayRenderer::createComputePipeline() {
     const auto matte = [&](uint32_t id) { return id >= materials.size() || materials[id].type == uint32_t(parametric::MaterialType::Diffuse); };
     if (m_worldTree && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
         std::all_of(m_meshTriangles.begin(), m_meshTriangles.end(), [&](const auto& t) { return matte(t.materialId); }) &&
-        std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); })) {
-        const bool shares = m_csgScene.rootCount();
+        (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }))) {
+        // The first instances of a land are the scene's own, and "covers" is
+        // always among them.
+        const uint32_t ownMeshes = m_land ? uint32_t(ownInstances()) : 0;
+        const bool shares = m_csgScene.rootCount() || ownMeshes > 1;
         std::map<uint32_t, std::future<VkPipeline>> made;
         const auto make = [&](uint32_t pass, bool bare, bool matteShapes) {
             return std::async(std::launch::async, [&, pass, bare, matteShapes] {
@@ -1435,6 +1441,7 @@ void RayRenderer::createComputePipeline() {
                 own.bare = bare;
                 own.shares = shares;
                 own.matteShapes = matteShapes;
+                own.ownMeshes = ownMeshes;
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;
