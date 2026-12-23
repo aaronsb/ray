@@ -12,7 +12,7 @@ Reversibility: reversible while the seeds of today keep their picture. Costly on
 
 The ground of the planet is one of eleven covers for each cell: soil, four forests, two meadows, a field, two rocks and snow. A rule picks it from height, slope and noise. Then trees come, and the ground knows nothing of them.
 
-Real ground is mostly what lies on it. Under a fir lie needles, twigs and cones. Below a cliff lies broken rock. In front of a house there is mud, and in a medieval town there is trash. An asteroid is a heap of stones of all sizes. So the things in a world decide what its surfaces look like, and each thing should bring along what it carries in the real world. What grows at all depends on the climate.
+Real ground is mostly what lies on it. Under a fir lie needles, twigs and cones. Below a cliff lies broken rock. In front of a house there is mud, and in a medieval town there is trash. So the things in a world decide what its surfaces look like, and each should bring along what it carries in the real world. What grows at all depends on the climate.
 
 Three words are used below. A **layer** is one step in making the world, such as the height or the trees. A **field** is a number for each cell of a tile, such as how moist the ground is. A **thing** is what gets placed: a tree, a house, a road, a lake.
 
@@ -25,6 +25,8 @@ Three words are used below. A **layer** is one step in making the world, such as
 - **Far ground is grainy.** From cells of 16 m on, the color of a cell is the mean of eight random tries. Against 2,048 tries it is off by 4 to 15 of 255.
 
 ## Proposed decision
+
+Everything in this record belongs to a **world package** on top of the engine. Ray is the engine, and a planet is one thing that it can draw. None of it appears in [what the engine sees](#what-the-engine-sees).
 
 1. **A world is a fixed list of layers.** Each is a function of place and seed. It may read the layers before it, also beyond the edge of its tile, and never its own neighbor or a later layer.
 2. **A layer says how far it looks.** That distance is its reach, and the cells it reads are no finer than an eighth of it. So it needs about eight cells beyond each edge, whether it looks 10 m or 500 m far.
@@ -52,6 +54,14 @@ Three words are used below. A **layer** is one step in making the world, such as
 
 The fixed order costs something: trees cannot make soil that other trees then like. A simulation over many years can do that ([Cordonnier and others 2017](https://cs.purdue.edu/homes/bbenes/papers/Cordonnier17ToG.pdf)), but then no tile can be made alone.
 
+### What the engine sees
+
+The engine asks any generator the same question: what lies in this box, down to this size? A box has a frame, a place in doubles and three edges. The answer is plain data, a list of pieces. Each has a key, a box, its form (triangles, Gaussians, copies of a shared model, texture pages), materials as numbers, its size in bytes, a guess at what it costs to make, the key of what stands in for it, and the keys of its finer parts. It asks one more thing, the light around the box: its sources with place or direction, color and size, the light from beyond the pieces, and what fills the space between, such as air. The generator also names the keys that have changed.
+
+**The test is a second generator,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. Up is a wish of the world, for walking and for land. And light from beyond has to be an answer, since endless lamps would be endlessly bright if nothing between them took light away.
+
+Today the engine fails this test. `LiveLand` is a part of the renderer, `m_land` appears in 30 lines of `ray_renderer.cpp` and 19 of `splat.cpp`, and seven shader files know land or its air.
+
 ### Across the border of a tile
 
 Trees of the neighbor drop needles on this tile. There are three cases, by the size of a cell.
@@ -62,7 +72,7 @@ Trees of the neighbor drop needles on this tile. There are three cases, by the s
 
 In 289 tiles around the start, 4.6 % of the cells lie within 12 m of a neighbor's crown and of none of their own. In dense forest it will be more. Making the plants of all eight neighbors each time would take 20 ms beside the 13 ms of a tile. If trees get cells of 32 m with a seed each, a margin of 32 m adds 125 % of the area and not 800 %.
 
-[LayerProcGen](https://runevision.github.io/LayerProcGen/md_ContextualGeneration.html) by Rune Skovbo Johansen rests on the same two ideas. Seeing one world from a leaf to orbit is the part that is ours to prove.
+[LayerProcGen](https://runevision.github.io/LayerProcGen/md_ContextualGeneration.html) by Rune Skovbo Johansen rests on the same two ideas, without a view from orbit.
 
 ### The mean color from far away
 
@@ -94,7 +104,7 @@ Ray has none of them yet. The clouds know a wet belt, dry belts and fronts, whic
 
 The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/about/site-description.html), class Dfa, and of the [plains of northern Colorado](https://www.ars.usda.gov/ARSUserFiles/np211/Cheyenne%20CPER%20LTAR%20Proposal.pdf), class BSk. The spreads are guesses. The first place also shows the limit of climate: its rain would be enough for woodland, and drought, fire and grazing keep it grass. So how often a place burns has to be a field too, or forest wins wherever tallgrass could grow. How grass is drawn is not part of this record.
 
-**A check without pictures.** On the land of the Earth, [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) find 30.2 % arid, 24.6 % cold, 19.0 % tropical, 13.4 % temperate and 12.8 % polar climates. The check has two parts. Measured warmth and rain of the Earth test the names. Our formulas on the real heights and coasts of the Earth test the field. Our own planet needs no such shares, since it has no sea.
+**A check without pictures.** On the land of the Earth, [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) find 30.2 % arid, 24.6 % cold, 19.0 % tropical, 13.4 % temperate and 12.8 % polar climates. Measured warmth and rain of the Earth test the names, and our formulas on its real heights and coasts test the field. Our own planet has no sea and need not match.
 
 **Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 has the values of other bodies.
 
@@ -177,7 +187,11 @@ On the processor first, then in Ray. Limits set beforehand:
 8. With the values of the two stations, the right grass has at least 90 % of the ground. On a line between them the shares change without a step.
 9. The second grass is added without a change to the code.
 
-If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait.
+**The lattice,** as a list of pieces without a picture.
+
+10. It answers both questions through the same interface as the land. No word for land, plants, climate or planets stands in that interface, which a test checks.
+
+If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 10 fails, the world has leaked into the engine.
 
 ## Open questions
 
@@ -185,7 +199,6 @@ If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong a
 - **How many materials does one place need?** Four fit in 8 bytes. A town street with paving, mud, straw, trash and puddles has five.
 - **Neighbors with other materials.** Two corners of a cell may name different sets of four, so the shader has to blend by name.
 - **Where does fire come from?** From dry seasons, wind and what burns, or as a number set by hand at first.
-- **Season and snow** change the mix without changing the things. They could be one more layer after it.
 - **What is a rule and what is a number?** Specs can grow into a language of their own. The limit proposed here is numbers, groups and three ways to travel.
 
 ## Alternatives

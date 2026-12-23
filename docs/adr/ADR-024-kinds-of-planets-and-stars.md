@@ -18,6 +18,8 @@ They sort by what a telescope or a catalog knows. A renderer needs other things:
 
 ## Proposed decision
 
+Planets and stars belong to the [world package](ADR-023-layers-of-a-generated-world.md#what-the-engine-sees) and not to the engine. The package turns a star into a light with direction, color and size, and air into something that fills space.
+
 1. **Values first.** A scene or a seed gives the values of a body. No code asks for its kind.
 2. **A value is on the list only if it changes the picture.** The core, a magnetic field and the shape of the orbit are left out.
 3. **A name is worked out from the values** and used for display and search alone.
@@ -60,9 +62,9 @@ Stuff and age are fields over the body, and the name takes the largest share.
 | Titan | Cold deep-air world of worn ice with lakes of methane |
 | Pluto | Frigid airless world of ice, fresh and old |
 
-They tell the bodies apart but for the pairs of giants. Some strain the scheme:
+They tell the bodies apart but for the pairs of giants. Some strain it:
 
-- **Pluto** has plains of frozen nitrogen without a crater beside old land full of them. One word for its age is wrong.
+- **Pluto** has plains without a crater beside old land full of them.
 - **Io** is cold, with lava on it. Heat from inside is a value of its own, which only shows where it breaks out.
 - **The Moon** has a mean of 253 K, and its ground goes from 95 to 390 K in a day. Without air the swing matters more than the mean.
 - **Ceres** and Pluto are dwarf planets to the IAU. Our words say nothing about that and avoid *dwarf*.
@@ -71,7 +73,7 @@ They tell the bodies apart but for the pairs of giants. Some strain the scheme:
 
 | Today | Breaks for |
 | --- | --- |
-| The radius of the Earth stands in `planet.h`, `air_tables.h`, `air.glsl` and `live_land.cpp` | All other bodies |
+| The radius of the Earth stands in `planet.h`, `air_tables.h`, `air.glsl` and `live_land.cpp`, the last three on the side of the engine | All other bodies |
 | The air has the mix of the Earth, thins out over 8 km and ends at 100 km | Mars, Titan, Venus. Without air the tables divide by next to nothing |
 | Each place has ground | Giants |
 | Land is hidden below the horizon with room for mountains of 9 km | Small bodies, and Mars |
@@ -85,8 +87,8 @@ A locked world with a global ocean, which nobody has seen, needs most of these a
 The classes of Morgan and Keenan are used everywhere: letters O B A F G K M, with L, T and Y added for cooler objects, a digit, and a class of luminosity such as V ([review by Maíz Apellániz and others 2024](https://arxiv.org/abs/2410.07301)). White dwarfs have letters of their own. Three points are often told loosely, and matter here:
 
 - **The letters stand for lines in the spectrum,** which follow the temperature. Color names are habits. By their spectra there are no yellow stars, and red dwarfs look orange ([Harre and Heller 2021](https://arxiv.org/abs/2101.06254)).
-- **Brown dwarfs are not on the main sequence,** since their cores [do not burn hydrogen](https://science.nasa.gov/mission/webb/science-overview/science-explainers/what-makes-brown-dwarfs-unique) as those of stars do.
-- **Most white dwarfs are what is left** when a star like the Sun [blows off its outer layers](https://imagine.gsfc.nasa.gov/science/objects/dwarfs2.html), without an explosion.
+- **Brown dwarfs are not on the main sequence,** since their cores [do not burn hydrogen](https://science.nasa.gov/mission/webb/science-overview/science-explainers/what-makes-brown-dwarfs-unique).
+- **Most white dwarfs are what is left** when a star like the Sun [blows off its outer layers](https://imagine.gsfc.nasa.gov/science/objects/dwarfs2.html) without an explosion.
 
 ### What Ray needs from a star
 
@@ -108,7 +110,7 @@ Their light adds. Each has a direction, a color and a size, so a thing throws tw
 
 ### What looks white
 
-An eye takes the light around it as white. A common model, [CIECAM02](https://colour.readthedocs.io/en/v0.3.14/_modules/colour/appearance/ciecam02.html), puts that at 94 % for a surface of 100 candela on a square meter and at 100 % for 1,000, and daylight is brighter. Snow in the light of an M5 star, which is about that of a halogen lamp, would therefore look white after a while and not orange. Ray already adapts to brightness (`adaptEye`). The white should follow in the same way, toward the sum of all light, with a switch for a camera that keeps the white of the Sun. From space the camera is the better choice.
+An eye takes the light around it as white. A common model, [CIECAM02](https://colour.readthedocs.io/en/v0.3.14/_modules/colour/appearance/ciecam02.html), puts that at 94 % for a surface of 100 candela on a square meter and at 100 % for 1,000, and daylight is brighter. Snow in the light of an M5 star, which is about that of a halogen lamp, would therefore look white after a while and not orange. Ray already adapts to brightness (`adaptEye`). The white should follow in the same way, toward the sum of all light, with a switch for a camera that keeps the white of the Sun, as from space.
 
 ## First trial
 
@@ -121,8 +123,7 @@ Limits set beforehand:
 ## Open questions
 
 - Dust and haze color the sky of Mars and Titan more than their gas does. Which values describe them?
-- How does the age of a surface become craters, in a layer that makes any tile alone?
-- Do giants need tiles at all, or are they weather without ground?
+- How does the age of a surface become craters?
 - Is the white of the eye wanted by default, when it hides that a star is orange?
 
 ## Alternatives
