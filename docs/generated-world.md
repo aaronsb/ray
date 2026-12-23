@@ -1,6 +1,6 @@
 # Figures for generated worlds
 
-Tables behind [ADR-023](adr/ADR-023-layers-of-a-generated-world.md), which is a draft. Nothing here is built. All pages were read on 23 December 2026 unless a line says otherwise.
+Tables behind [ADR-023](adr/ADR-023-layers-of-a-generated-world.md) on layers and [ADR-024](adr/ADR-024-kinds-of-planets-and-stars.md) on planets and stars. Both are drafts. Nothing here is built. All pages were read on 23 December 2026 unless a line says otherwise.
 
 ## Names
 
@@ -15,8 +15,8 @@ Established names are used as labels wherever they exist. Ray works with the val
 | Features on other bodies | Descriptor terms of the IAU | [Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/DescriptorTerms) | Names of places: mons, vallis, chaos, linea |
 | Clouds | Ten genera of the WMO | [International Cloud Atlas](https://cloudatlas.wmo.int/en/cloud-classification-summary.html) | Names of the cloud models |
 | Plants | Two Latin names | [International Code of Nomenclature](https://www.iapt-taxon.org/nomen/main.php), not read in full | Names of kinds, beside the common name |
-| Stars | Morgan-Keenan | See ADR-024 | A label on a star |
-| Kinds of planets | None that is official | See ADR-024 | |
+| Stars | Morgan-Keenan | [Review by Maíz Apellániz and others 2024](https://arxiv.org/abs/2410.07301) | A label on a star |
+| Kinds of planets | None that is official | [Systems below](#systems-for-kinds-of-planets) | Names from values, see ADR-024 |
 
 For soils, the taxonomy of the US Department of Agriculture with its 12 orders is as well established. WRB is proposed because it is international and one open document. The two do not translate one to one. Asteroid classes are made from spectra and not from what an asteroid consists of, so they give a color and not a stuff. No system was looked for in kinds of rock, forest litter or streets.
 
@@ -97,6 +97,64 @@ Asteroids from [Pajola and others 2024](https://pmc.ncbi.nlm.nih.gov/articles/PM
 - Rocks at landing sites on Mars follow an exponential of their size, for a share of the ground that is given beforehand ([Golombek and others 2003](https://ntrs.nasa.gov/citations/20030111177), read as an abstract).
 - A power has no end, so the largest piece has to be set.
 - Coarser pieces often lie further down a slope. A study of [four cones of broken rock](https://nhess.copernicus.org/articles/21/1159/2021/) (Wegner and others 2021) did not find this on all of them, and found that the kind of rock decides the size. So sorting is a number that may be zero.
+
+## Planets and moons
+
+Radius, gravity, warmth, day and tilt from [NASA's planetary fact sheets](https://nssdc.gsfc.nasa.gov/planetary/planetfact.html), for moons and Ceres from its [sheet of small worlds](https://nssdc.gsfc.nasa.gov/planetary/factsheet/galileanfact_table.html). The day is that of the sun for planets and the Moon, and one turn for the others.
+
+| Body | Radius, km | Gravity, m/s² | Mean warmth, K | Air above a square meter, kg | Day, hours | Tilt, degrees | Surface, and its age |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Mercury | 2,440 | 3.70 | 440 | 0 | 4,223 | 0 | Rock, old |
+| Venus | 6,052 | 8.87 | 737 | 1,040,000 | 2,802 | 177 | Rock, perhaps 150 million years on average |
+| Earth | 6,371 | 9.82 | 288 | 10,300 | 24 | 23.4 | Rock, water |
+| Moon | 1,737 | 1.62 | 253, from 95 to 390 | 0 | 709 | 6.7 | Rock, old |
+| Mars | 3,390 | 3.73 | 214 | 170 | 24.7 | 25.2 | Rock, old and worn |
+| Ceres | 475 | .26 | 168 | 0 | 9.1 | 4 | Rock and ice, many small craters and no very large one |
+| Jupiter | 69,911 | | 165 at 1 bar | No ground | 9.9 | 3.1 | |
+| Saturn | 58,232 | | 134 at 1 bar | No ground | 10.7 | 26.7 | |
+| Uranus | 25,362 | | 76 at 1 bar | No ground | 17.2 | 97.8 | |
+| Neptune | 24,622 | | 72 at 1 bar | No ground | 16.1 | 28.3 | |
+| Io | 1,822 | 1.80 | 118 | 0 | 42.5 | | Rock, renewed all the time by lava |
+| Europa | 1,561 | 1.31 | 103 | 0 | 85.2 | | Ice, 40 to 90 million years |
+| Titan | 2,575 | 1.35 | 93 | 120,000 | 383 | | Ice, few craters. Lakes of methane and ethane |
+| Pluto | 1,188 | .62 | 48 | 2 | 153 | 120 | Ice, plains of nitrogen without a crater beside old land |
+
+- Air is the pressure at the ground divided by the gravity. For Titan NASA's page gives a pressure about 60 percent greater than that of the Earth.
+- The Moon's solar day is 29.5 days, from memory.
+- Remarks on surfaces come from NASA's pages on [Venus](https://science.nasa.gov/venus/venus-facts/), [Ceres](https://science.nasa.gov/dwarf-planets/ceres/facts/), [Io](https://science.nasa.gov/jupiter/jupiter-moons/io/facts/), [Europa](https://science.nasa.gov/jupiter/jupiter-moons/europa/europa-facts/), [Titan](https://science.nasa.gov/saturn/moons/titan/facts/) and [Pluto](https://science.nasa.gov/dwarf-planets/pluto/facts/). The word *old* for Mercury, the Moon and Mars is common knowledge and was not looked up.
+- Melting points: methane 90.7 K and nitrogen 63.1 K at their triple points, from the [NIST Chemistry WebBook](https://webbook.nist.gov/cgi/cbook.cgi?ID=C74828&Mask=4).
+
+### Systems for kinds of planets
+
+| System | Sorts by | Covers moons |
+| --- | --- | --- |
+| [Russell 2013](https://arxiv.org/abs/1308.0616) | Mass, and codes for rock, ice and gas | Yes |
+| [Plávalová 2012](https://arxiv.org/abs/1106.0635) | Mass, distance, temperature, shape of the orbit. Earth is `1E0W0t` | No |
+| [Chen and Kipping 2017](https://arxiv.org/abs/1603.08614) | Mass, with limits found in data. Ground ends at about 2 Earth masses | As small worlds |
+| [Kopparapu and others 2018](https://arxiv.org/abs/1802.09602) | Size, and what condenses in the air | No |
+| [Sudarsky and others 2000](https://arxiv.org/abs/astro-ph/9910504) | Giants alone, in classes I to V by their clouds | No |
+| [SpaceEngine](https://spaceengine.org/), a program | Temperature, volatiles, mass and bulk | Yes |
+
+SpaceEngine's scheme is known here from a summary and was not read at its source.
+
+## Stars
+
+Temperature, radius and the share of visible light from the table of [Mamajek](https://www.pas.rochester.edu/~emamajek/EEM_dwarf_UBVIJHK_colors_Teff.txt), version of 2022, after Pecaut and Mamajek 2013. The visible light is that of the band V for equal energy, with the Sun as 1. For a black body it is worked out from the sensitivity of the eye. The angle is for a planet that gets as much energy as the Earth.
+
+| Class | Temperature, K | Radius, Suns | Visible light | The same for a black body | Radius in the sky, degrees |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A0 V | 9,700 | 2.19 | .89 | .83 | .09 |
+| F5 V | 6,550 | 1.47 | 1.06 | 1.04 | .21 |
+| G2 V | 5,770 | 1.01 | 1 | 1 | .27 |
+| K5 V | 4,440 | .70 | .61 | .74 | .45 |
+| M0 V | 3,850 | .59 | .38 | .54 | .60 |
+| M3 V | 3,430 | .36 | .18 | .38 | .75 |
+| M5 V | 3,060 | .20 | .06 | .25 | .95 |
+| M8 V | 2,570 | .11 | .006 | .10 | 1.34 |
+
+Colors of a black body, linear, with the strongest part as 1: 2,700 K has 1, .42, .10. 3,060 K has 1, .50, .17. 5,770 K has 1, .88, .82. 9,700 K has .63, .71, 1. They were worked out with fitted curves for the CIE observer of 1931.
+
+[Harre and Heller 2021](https://arxiv.org/abs/2101.06254) give colors from computed spectra for 2,300 to 12,000 K. Their color codes write the linear values as if they were meant for a screen. For 2,700 K they print `#ff7e24`, and converted for a screen the same color is 255, 187, 106. Without that step stars look too deep in color.
 
 ## Bytes
 

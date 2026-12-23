@@ -25,5 +25,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
 | [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
 | [023 · Layers of a generated world](ADR-023-layers-of-a-generated-world.md) | Working draft, not built. Height, climate, water, ways, trees and litter as layers that read each other, and things that say what they need, keep off and shed. Its [tables](../generated-world.md) are on a page of their own. |
+| [024 · Kinds of planets and stars](ADR-024-kinds-of-planets-and-stars.md) | Working draft, all of it later work. A body is a few values that the picture depends on, and its name is worked out from them. A star is a temperature, a radius and a distance. |
 
 The repository has no record numbered 007.
