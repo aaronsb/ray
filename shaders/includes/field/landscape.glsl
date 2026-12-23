@@ -474,6 +474,22 @@ vec3 leafColor(vec3 p, vec3 color, uint instance, uint face, float away, inout v
     MeshInstance inst = meshInstances[instance];
     MeshTriangle tri = meshTris[face];
     bool other = ((face-meshBounds[inst.meshId].firstTriangle) & 1u) != 0u;
+    uint blade = (inst.flags >> 5u) & 3u;
+    if (blade == 2u) {
+        // Grass has three consecutive strips per blade. Across the strip,
+        // corners 0 and 3 are on the left, 1 and 2 on the right.
+        uint localFace = face - meshBounds[inst.meshId].firstTriangle;
+        uint segment = (localFace / 2u) % 3u;
+        vec2 bary = cornerWeights(instance,face,p);
+        float side = other ? bary.x : bary.x + bary.y;
+        float along = (float(segment) + (other ? bary.x + bary.y : bary.y)) / 3.;
+        float dry = float(pcgHash(localFace / 6u) & 255u) / 255.;
+        float tip = smoothstep(.52,1.,along)*dry;
+        float rib = 1.-smoothstep(.02,.11,abs(side-.5));
+        float detail = 1.-smoothstep(.0005,.003,away*cam.prevCamPos.w/float(pc.height));
+        return color * mix(vec3(.75,.82,.62), vec3(1.22,1.12,1.04),along)
+                     * mix(vec3(1.),vec3(1.3,1.,.69),tip) * (1.+.18*rib*detail);
+    }
     uint own = pcgHash((face >> 1u) ^ pcgHash(floatBitsToUint(inst.l2w0.w)));
     float a = float(own & 1023u)/1023., b = float(own >> 10 & 1023u)/1023.;
     color *= exp(.75*(a-.5))*mix(vec3(1.),vec3(1.35,1.08,.65),b*b*b);
@@ -485,6 +501,12 @@ vec3 leafColor(vec3 p, vec3 color, uint instance, uint face, float away, inout v
     float along = other ? w.x+.45*w.y : .45*w.x+w.y, across = other ? w.y : w.x; // 0 at the fold, 1 at the edge
     vec3 out_ = edge-mix(foot,tip,.45);
     float wide = length(out_);
+    if (blade == 1u) {
+        // A fern leaflet is narrow too. Give it a midrib and fine side veins.
+        float rib = 1.-smoothstep(.025,.11,across);
+        float veins = 1.-smoothstep(.02,.15,abs(fract(10.*along-1.25*across)-.5));
+        return color * (1.+shown*(.23*rib+.09*veins-.10*across));
+    }
     if (size > 3.6*wide) {
         // Needles lean toward the tip on both sides of a twig.
         float row = abs(fract(18.*along-3.*across)-.5)*2., gap = smoothstep(.35,.8,row)*smoothstep(.02,.15,across);

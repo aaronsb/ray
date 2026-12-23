@@ -54,7 +54,10 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
     for (uint32_t i = 0; i < range.triCount; ++i) coverMaterial.push_back(r.m_meshTriangles[range.triBase + i].materialId);
     for (const auto& m : Land::models()) {
         const std::string name = m.name;
-        isSmall.push_back(name == "bush" || name == "fern" || name == "grass");
+        using Blade = MeshInstanceRecord::Blade;
+        const auto blade = name == "fern" ? Blade::Fern : name == "grass" ? Blade::Grass : Blade::Other;
+        blades.push_back(blade);
+        isSmall.push_back(name == "bush" || blade != Blade::Other);
     }
     // Every slot of ground is a mesh from the start, so that its hierarchy
     // and its part of the buffers exist. Flat squares fill them until then.
@@ -830,6 +833,7 @@ void RayRenderer::LiveLand::plant(VkCommandBuffer cmd, uint32_t base, const Node
         auto& rec = r.m_meshInstances[base + i];
         const auto& p = n.plants[from + i];
         rec.meshId = models[p.model];
+        rec.blade = blades[p.model]; // a streamed slot can change species
         rec.xform = placed(n, p, frame);
     }
     if (count) r.moveInstances(cmd, base, count);

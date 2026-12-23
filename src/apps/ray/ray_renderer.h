@@ -518,6 +518,11 @@ private:
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
+        enum class Blade : uint8_t { Other, Fern, Grass };
+        Blade blade = Blade::Other;
+        uint32_t surfaceFlags() const {
+            return (ground ? 8u : 0u) | (plant ? 16u : 0u) | (uint32_t(blade) << 5);
+        }
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;

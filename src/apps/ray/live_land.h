@@ -113,6 +113,7 @@ struct RayRenderer::LiveLand {
   private:
     std::vector<uint32_t> models, coverMaterial;
     std::vector<bool> isSmall;
+    std::vector<MeshInstanceRecord::Blade> blades;
     static Vec wide(QVector3D v) { return {v.x(), v.y(), v.z()}; }
     uint32_t firstAnchor = 0, firstSky = 0;
     uint32_t firstMesh = 0, firstGround = 0, firstTree = 0, firstSmall = 0;

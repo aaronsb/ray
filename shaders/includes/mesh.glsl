@@ -37,7 +37,8 @@ struct MeshInstance {
     vec4 l2w0, l2w1, l2w2;  // worldFromLocal rows
     uint meshId;
     uint materialId;
-    uint flags;   // 1 selected, 2 moves, 4 has Gaussians placed on it, 8 land with colors at its corners
+    uint flags;   // 1 selected, 2 moves, 4 placed Gaussians, 8 ground, 16 plant
+                  // bits 5 and 6 encode MeshInstanceRecord::Blade (1 fern, 2 grass)
     uint changedPose;
 };
 

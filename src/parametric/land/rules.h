@@ -210,6 +210,8 @@ struct Species {
     double stems[4], tallest, slender, width[3], cover;
     int colors[4];
     double tall, wet, minds, common;
+    // Strength of the lowland broadleaf preference, in log probability.
+    double lowland = 0;
 };
 constexpr int kinds = 9;
 inline constexpr Species species[kinds] = {
@@ -219,8 +221,8 @@ inline constexpr Species species[kinds] = {
     {"ponderosa", 3, {25, 55, 90}, 46, 1.45, {2.3089, 1.1388, -.0089}, 3.2, {3, 0, 0}, .35, .10, .20, .9},
     {"lodgepole", 3, {14, 24, 34}, 28, 4.0, {-1.1994, 1.5154, -.0232}, 3.0, {3, 0, 0}, .70, .25, .20, .8},
     {"subalpine-fir", 3, {12, 26, 42}, 32, 2.7, {3.9629, .6469, 0}, 6, {0, 2, 2}, .92, .55, .22, 1.2},
-    {"maple", 3, {20, 45, 70}, 27, 3.2, {10.0915, 1.1139, 0}, 4.5, {3, 5, 4}, .05, .70, .18, .7},
-    {"aspen", 3, {10, 20, 32}, 25, 5.0, {2.5515, 1.2029, 0}, 2.8, {5, 4, 4}, .45, .35, .16, .35},
+    {"maple", 3, {20, 45, 70}, 27, 3.2, {10.0915, 1.1139, 0}, 4.5, {3, 5, 4}, .05, .70, .18, .7, 1.85},
+    {"aspen", 3, {10, 20, 32}, 25, 5.0, {2.5515, 1.2029, 0}, 2.8, {5, 4, 4}, .45, .35, .16, .35, 1.25},
     {"snag", 2, {}, 0, 0, {}, 0, {}, .6, .4, .5, .05}};
 inline constexpr int firstOf[kinds] = {0, 4, 7, 10, 13, 16, 19, 22, 25}, treeModels = 27;
 inline constexpr struct { const char* name; int count, first; } small[] = {{"bush", 3, 27}, {"fern", 2, 30}, {"grass", 3, 32}};
@@ -237,7 +239,7 @@ inline double crowded(double patch) { return clip(.8 + .8 * patch, .03, 1); }
 // What a place offers to trees: how high it lies between the lowest and the
 // highest forest, how fast water leaves it, both 0 to 1, and how steeply it
 // falls away from the equator, where the sun reaches it less.
-struct Site { double tall, lie, shade; };
+struct Site { double tall, lie, shade, lowland = 0; };
 
 // How much each species likes a place, as a running sum.
 template <class Patch> std::array<double, kinds> likes(const Patch& patch, const Site& site, Random& random) {
@@ -247,7 +249,7 @@ template <class Patch> std::array<double, kinds> likes(const Patch& patch, const
     for (int k = 0; k < kinds; ++k) {
         const auto& s = species[k];
         const double a = site.tall - s.tall, b = wet - s.wet;
-        out[k] = sum += s.common * std::exp(1.1 * patch(k, random) - (a * a + b * b) / (2 * s.minds * s.minds));
+        out[k] = sum += s.common * std::exp(1.1 * patch(k, random) + s.lowland * site.lowland - (a * a + b * b) / (2 * s.minds * s.minds));
     }
     return out;
 }
@@ -265,8 +267,12 @@ template <class Patch> Pick pickTree(const Patch& patch, const Site& site, Rando
 
 // A small plant for a place with this much shade.
 struct Sprout { uint32_t model; double scale; };
-inline Sprout pickSprout(double shade, bool open, Random& random) {
-    const auto& kind = small[open || shade < 0 || random.uniform() < .3 ? 2 : random.uniform() < .6 ? 1 : 0];
+inline Sprout pickSprout(double shade, bool open, Random& random, double wet = 0, bool wetEdge = false) {
+    // Keep the number of random draws unchanged so the patch changes the
+    // plants at these positions without moving the rest of the tile.
+    const bool grassy = open || shade < 0 || random.uniform() < .3;
+    const bool fern = !grassy && random.uniform() < clip(.6 + .45 * wet, .1, .95);
+    const auto& kind = small[wetEdge || fern ? 1 : grassy ? 2 : 0];
     const int variant = int(random.uniform(0, kind.count));
     return {uint32_t(kind.first + variant), random.uniform(.7, 1.4)};
 }

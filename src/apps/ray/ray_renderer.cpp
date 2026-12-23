@@ -1096,7 +1096,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u);
+        gpu[i].flags = rec.surfaceFlags();
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -1147,7 +1147,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | rec.surfaceFlags() |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 

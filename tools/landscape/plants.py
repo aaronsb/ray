@@ -335,14 +335,29 @@ def fern(rng):
     for i in range(18):
         around = i * GOLDEN + rng.normal(0, .2)
         out, across = np.array([np.cos(around), 0, np.sin(around)]), np.array([-np.sin(around), 0, np.cos(around)])
-        n, length, rise = 22, rng.uniform(.7, 1.2), rng.uniform(.7, 1.25)
-        t = np.linspace(0, 1, n)
+        # Keep 44 quads per frond. Fifteen join the root to the tip, 28
+        # carry paired leaflets, and the last one caps the tip.
+        n, length, rise = 15, rng.uniform(.7, 1.2), rng.uniform(.7, 1.25)
+        t = np.linspace(0, 1, n + 1)
         angle = rise - 1.7 * t
-        p = np.cumsum(np.cos(angle)[:, None] * out + np.sin(angle)[:, None] * UP, 0) * length / n
-        d = unit(np.gradient(p, axis=0))
+        d = np.cos(angle)[:, None] * out + np.sin(angle)[:, None] * UP
+        p = np.vstack([np.zeros(3), np.cumsum((d[1:] + d[:-1]) * (.5 * length / n), axis=0)])
+        half = (.0045 - .003 * t)[:, None] * across
+        ribbon = np.stack([p - half, p + half], axis=1).reshape(-1, 3)
+        mesh.add(mesh.leaves, ribbon, 2 * np.arange(n)[:, None] + [0, 1, 3, 2])
+
+        # The leaflets share the stem's centerline. Roll the two ranks
+        # toward one another and turn the last few toward the tip.
+        u, tangent = t[1:-1], d[1:-1]
+        normal = unit(np.cross(across, tangent))
+        width = length / n * (.64 + .19 * np.sin(np.pi * u))
         for way in (-1, 1):
-            wide = .13 * np.sin(np.pi * (.1 + .88 * t)) ** .7
-            leaves(mesh, p, unit(across * way + d * .3), unit(np.cross(across, d)) * np.array([1, 1, 1]), wide, np.full(n, .03))
+            lean = .24 + .58 * u ** 3 + rng.normal(0, .065, len(u))
+            lift = .14 + .12 * np.sin(5 * u + i) + rng.normal(0, .07, len(u))
+            axis = unit(way * across + tangent * lean[:, None] + normal * lift[:, None])
+            span = .143 * np.sin(np.pi * u) ** .62 * rng.uniform(.88, 1.08, len(u))
+            leaves(mesh, p[1:-1], axis, normal, span, width)
+        leaves(mesh, p[-1:], d[-1:], normal[-1:], np.array([.087]), np.array([.035]))
     return mesh
 
 

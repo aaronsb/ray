@@ -753,7 +753,11 @@ Site siteOf(const Vec& up, double y, const Vec& slope) {
     // At the equator the sun is overhead, and no side is in shade.
     const Vec north = Vec{0, 1, 0} - up * up[1];
     const double shade = -dot(slope, north) / std::max(1e-9, std::sqrt(dot(north, north))) * clip(3 * up[1], -1, 1);
-    return {clip((y - 60) / 1250, 0, 1), std::min(1., .3 + .7 * std::sqrt(dot(slope, slope))), shade};
+    // The same continuous field drives individual trees and the stands beyond
+    // them. Use the planet direction to avoid a change at a cube face or tile.
+    const double tall = clip((y - 60) / 1250, 0, 1);
+    const double lowland = (1 - step(.25, .92, std::abs(up[1]))) * (1 - step(.22, .80, tall));
+    return {tall, std::min(1., .3 + .7 * std::sqrt(dot(slope, slope))), shade, lowland};
 }
 
 // Trees up to a line, then meadows, then snow. Rock shows where it is too steep
@@ -1106,8 +1110,13 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
         const bool open = cover == Land::Meadow0 || cover == Land::Meadow1 || cover == Land::Field;
         if (!forested(cover) && !open) continue;
         const Spot spot(direction(tile.face, west + a, north + b));
-        const double shade = patches.at(spot)(closeness, random) + random.normal(.4);
-        const auto [model, scale] = pickSprout(shade, open, random);
+        // Keep fields grassy. Wet hollows on meadow edges can carry a patch
+        // of ferns. Under trees let moisture favor ferns over woody shrubs.
+        const auto patch = patches.at(spot);
+        const double shade = patch(closeness, random) + random.normal(.4);
+        const double wet = patch(wetness, random);
+        const bool wetEdge = open && cover != Land::Field && wet > .65 && shade > .2;
+        const auto [model, scale] = pickSprout(shade, open, random, wet, wetEdge);
         add(model, west + a, north + b, scale, random.uniform(0, 360));
     }
     return out;
