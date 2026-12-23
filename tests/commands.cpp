@@ -319,6 +319,9 @@ int main(int argc, char** argv) {
         };
         CHECK(text(h, 30).find("Space call batch") != std::string::npos && text(h, 30).find("clear field") == std::string::npos);
         CHECK(text(h, 30).find("Esc quit") != std::string::npos && text(h, 3).find("Esc quit") == std::string::npos && !text(h, 3).empty());
+        h.own.push_back({"H", QString::fromUtf8("h\u00f6he \u5c71\n!"));
+        CHECK(text(h, 30).find("H h?he ??!") != std::string::npos);
+        for (const char c : text(h, 30)) CHECK(c == '\n' || (c >= ' ' && c <= '~'));
         h.walking = true;
         CHECK(text(h, 30).rfind("walking  W A S D or arrows walk", 0) == 0 && text(h, 30).find("Esc stop walking") != std::string::npos && text(h, 30).find("Esc quit") == std::string::npos);
         CHECK(keyLine({}).contains("F4 shared shadows, ") && keyLine({}).count('\n') == 2);

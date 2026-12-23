@@ -514,7 +514,12 @@ QString keyLine(const Here& here) {
 std::vector<std::string> keyBlock(const Here& here, int width, int height, bool color) {
     std::vector<std::string> order{"walking", "scene", "view", "light", "splats", "tracks", "physics", "files", "window"};
     auto list = hints(here);
-    const auto ascii = [](const QString& s) { return s.left(30).toLatin1().toStdString(); };
+    // The display counts bytes, so each letter has to be one.
+    const auto ascii = [](const QString& s) {
+        std::string out;
+        for (const QChar c : s.left(30)) out += c < u' ' || c > u'~' ? '?' : char(c.unicode());
+        return out;
+    };
     for (const auto& [key, what] : here.own) list.push_back({"scene", ascii(key), ascii(what)});
     std::vector<std::string> lines;
     for (const auto& group : order) {

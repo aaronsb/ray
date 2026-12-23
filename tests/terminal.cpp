@@ -63,6 +63,7 @@ int program(bool typing) {
         if (!error.isEmpty()) return error;
         if (args[0] == "fly") std::exit(3);
         if (args[0] == "reset") std::abort();
+        if (args[0] == "clear") fprintf(stderr, "somebody has to read this\n");
         printf("ran %s\n", qPrintable(line));
         return {};
     };
@@ -223,6 +224,11 @@ int main(int argc, char** argv) {
         CHECK(p.text() == "baxä");
         type(p, "\x05\x15" "expo\t");
         CHECK(p.text() == "expo" && p.offers == (std::vector<std::string>{"exposure", "export-ply"}));
+        // Esc alone does nothing, and the key after it counts.
+        CHECK(type(p, "\x1b" "s").empty() && p.text() == "expos");
+        CHECK(type(p, "\x1b\x1b[D\x1b\x7f").empty() && p.text() == "exps");
+        CHECK(type(p, "\x05\x15" "fly\x1b\n") == "fly|" && p.text().empty());
+        type(p, "expo");
         type(p, "s\t-1");
         CHECK(p.text() == "exposure -1" && p.offers.empty());
         for (int width = 1; width < 60; ++width)
@@ -309,6 +315,20 @@ int main(int argc, char** argv) {
             const int how = p.ended();
             if (how != code || p.raw() || !p.screen.cursor) return fprintf(stderr, "After signal %d or \"%s\": ended with %d, raw %d, cursor %d\n", sent, typed, how, p.raw(), p.screen.cursor), 1;
         }
+    }
+
+    // Messages may go to a program that has ended, as in `ray 2> >(head -1)`.
+    {
+        Person p(80, 30, [] {
+            signal(SIGPIPE, SIG_DFL);
+            int ends[2];
+            if (pipe(ends) || dup2(ends[1], STDERR_FILENO) < 0) return 1;
+            close(ends[0]), close(ends[1]);
+            return program(true);
+        });
+        CHECK(p.complete("> type a command, or help") && p.raw());
+        p.type("clear\n");
+        CHECK(p.ended() == 100 + SIGPIPE && !p.raw() && p.screen.cursor);
     }
 
     // Ctrl+Z gives the terminal to the shell, and fg takes it back.

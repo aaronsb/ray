@@ -54,13 +54,16 @@ std::vector<std::string> Prompt::type(const std::string& bytes) {
     offers.clear();
     for (const char c : bytes) {
         if (!escape.empty()) {
-            escape += c;
-            if (escape.size() == 2 && (c == '[' || c == 'O')) continue;
-            // Numbers and marks come first, then one letter ends it.
-            if (escape.size() > 2 && c >= 0x20 && c < 0x40 && escape.size() < 32) continue;
-            if (escape.size() > 2) key(c, escape.substr(2, escape.find_first_of(";~", 2) - 2));
-            escape.clear();
-            continue;
+            const bool begun = escape.size() > 1;
+            if (begun || c == '[' || c == 'O') {
+                escape += c;
+                // Numbers and marks come first, then one letter ends it.
+                if (!begun || (c >= 0x20 && c < 0x40 && escape.size() < 32)) continue;
+                key(c, escape.substr(2, escape.find_first_of(";~", 2) - 2));
+                escape.clear();
+                continue;
+            }
+            escape.clear(); // that was the Esc key alone, and this is the next key
         }
         switch (c) {
         case 0x1b: escape = c; break;
@@ -164,7 +167,7 @@ void leave() {
     put(STDOUT_FILENO, "\x1b[?25h", 6);
 }
 
-constexpr int endings[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGABRT, SIGSEGV, SIGBUS, SIGFPE, SIGILL};
+constexpr int endings[] = {SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGQUIT, SIGABRT, SIGSEGV, SIGBUS, SIGFPE, SIGILL};
 void ended(int signal) {
     leave();
     raise(signal); // which is back to what it does by default
