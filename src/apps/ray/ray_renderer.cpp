@@ -1189,17 +1189,16 @@ void RayRenderer::createMeshBuffers() {
     size_t triSize = std::max(m_meshTriangles.size() * sizeof(parametric::GPUTriangle), size_t(16));
     size_t nodeSize = std::max(m_meshBounds.size() * sizeof(MeshBounds), size_t(32));
 
-    createBuffer(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                 VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_meshVertexBuffer, m_meshVertexBufferMemory);
-    createBuffer(triSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_meshTriBuffer, m_meshTriBufferMemory);
-    createBuffer(nodeSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                 m_meshBoundsBuffer, m_meshBoundsBufferMemory);
+    // Each ray that hits a mesh reads these, so they belong into video memory.
+    // Tiles of land go on being written from here, over the resizable BAR.
+    const auto place = [&](VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) {
+        if (qEnvironmentVariableIntValue("RAY_MESHES_IN_RAM") || !createDirectBuffer(size, usage, buffer, memory))
+            createBuffer(size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer, memory);
+    };
+    place(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+          m_meshVertexBuffer, m_meshVertexBufferMemory);
+    place(triSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_meshTriBuffer, m_meshTriBufferMemory);
+    place(nodeSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_meshBoundsBuffer, m_meshBoundsBufferMemory);
 
     // Upload the latest transforms before the light and eye dispatches.
     size_t instSize = (m_physics ? PhysicsWorld::capacity + 1 : std::max(m_meshInstances.size(), size_t(1))) * sizeof(parametric::GPUMeshInstance);
@@ -3369,6 +3368,9 @@ bool RayRenderer::createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage
         VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         allocation.allocationSize = needs.size;
         allocation.memoryTypeIndex = i;
+        VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+        flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) allocation.pNext = &flags;
         if (m_devFuncs->vkAllocateMemory(m_window->device(), &allocation, nullptr, &memory) != VK_SUCCESS) continue;
         if (m_devFuncs->vkBindBufferMemory(m_window->device(), buffer, memory, 0) == VK_SUCCESS) return true;
         m_devFuncs->vkFreeMemory(m_window->device(), memory, nullptr);
