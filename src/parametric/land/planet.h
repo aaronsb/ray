@@ -4,8 +4,9 @@
 namespace parametric {
 
 // Any tile of a ball as big as the Earth, as a function of seed and place
-// alone. It follows the rules of Land for ground, plants and stands, but large
-// bands of noise decide where mountains rise, not a valley at the origin.
+// alone. It follows the rules of Land for plants and stands, but large bands of
+// noise decide where mountains rise, and their valleys branch as if rain had
+// made them.
 // All members are const and share nothing, so any thread may ask.
 //
 // Planet coordinates are meters from the center of the ball. y is the axis,
@@ -43,9 +44,9 @@ class Planet {
     };
     static Tile under(const Vec& place, int level);
     // With seed 1, the floor of a wooded valley at 43.7 degrees north, with
-    // sides about 180 m high like those of the flat land. Fields lie 3 km to
-    // the northwest, and ridges with snow from 5 km to the south on.
-    static constexpr Vec start{-149131, 4403729, -4602133};
+    // sides about 150 m high. Fields lie 1 to 3 km to the east, and behind
+    // them a range with snow rises to 2900 m, 6 km away and more.
+    static constexpr Vec start{-803315, 4401635, 4535647};
 
     // Points go along x first, and cells are cut as in Land. Points that two
     // tiles of a level share are the same to the last bit with the origins

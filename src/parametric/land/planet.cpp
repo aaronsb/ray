@@ -1,5 +1,6 @@
 #include "planet.h"
 #include "rules.h"
+#include <optional>
 
 namespace parametric {
 using namespace rules;
@@ -58,6 +59,9 @@ struct Spot {
     int count = 0;
     std::array<int, 3> face;
     std::array<double, 3> x, z, a, b; // noise coordinates, and distances from the borders
+    // The axes of a chart at the place, from those of the first one. All
+    // charts keep angles, so this is a turn.
+    std::array<double, 3> cosine{1, 1, 1}, sine{};
     explicit Spot(const Vec& up) : up(up) {
         for (int f = 0; f < 6; ++f) {
             const Face& g = faces[f];
@@ -66,6 +70,17 @@ struct Spot {
             face[count] = f, a[count] = p, b[count] = q;
             x[count] = chart * g.sx * up[g.x] / (1 + n), z[count++] = chart * g.sz * up[g.z] / (1 + n);
         }
+        for (int i = 1; i < count; ++i) {
+            const Vec own = east(i);
+            cosine[i] = dot(own, east(0)), sine[i] = dot(own, cross(east(0), up));
+        }
+    }
+    // Where x grows on a chart.
+    Vec east(int i) const {
+        const Face& g = faces[face[i]];
+        Vec x{}, n = up;
+        x[g.x] = g.sx, n[g.n] += g.sn;
+        return x - n * (g.sx * up[g.x] / (1 + g.sn * up[g.n]));
     }
     std::array<double, 3> weights(double wave) const {
         std::array<double, 3> w{1};
@@ -76,6 +91,15 @@ struct Spot {
         return w;
     }
 };
+
+// The direction of a place on the chart of a face.
+Vec fromChart(int face, double x, double z) {
+    const Face& g = faces[face];
+    const double a = x / chart, b = z / chart, r = 1 / (1 + a * a + b * b);
+    Vec up;
+    up[g.n] = g.sn * (2 * r - 1), up[g.x] = g.sx * 2 * r * a, up[g.z] = g.sz * 2 * r * b;
+    return up;
+}
 
 // Noise in three dimensions, for the widest bands.
 class Deep {
@@ -103,11 +127,106 @@ class Deep {
         return 5.2 * (c.w[0] * rows[0] + c.w[1] * rows[1] + c.w[2] * rows[2] + c.w[3] * rows[3]);
     }
 
+    // How it changes along the axes of the planet, per meter.
+    Vec slope(const Vec& up) const {
+        const Band::Spline s[3]{{up[0] * scale, first[0]}, {up[1] * scale, first[1]}, {up[2] * scale, first[2]}};
+        double turn[3][4];
+        for (int a = 0; a < 3; ++a) {
+            const double t = up[a] * scale - std::floor(up[a] * scale);
+            turn[a][0] = -.5 * (1 - t) * (1 - t), turn[a][1] = 1.5 * t * t - 2 * t, turn[a][2] = .5 + t - 1.5 * t * t, turn[a][3] = .5 * t * t;
+        }
+        Vec out{};
+        for (int p = 0; p < 4; ++p)
+            for (int q = 0; q < 4; ++q) {
+                const double* v = &values[(size_t(s[0].at + p) * size[1] + s[1].at + q) * size[2] + s[2].at];
+                double sum = 0, rise = 0;
+                for (int r = 0; r < 4; ++r) sum += s[2].w[r] * v[r], rise += turn[2][r] * v[r];
+                out[0] += turn[0][p] * s[1].w[q] * sum, out[1] += s[0].w[p] * turn[1][q] * sum, out[2] += s[0].w[p] * s[1].w[q] * rise;
+            }
+        return out * (5.2 * scale / Planet::radius);
+    }
+
   private:
     double scale;
     std::array<int64_t, 3> first;
     std::array<int, 3> size;
     std::vector<double> values;
+};
+
+// Waves with crests that run along a direction, which turns from place to
+// place. Each cell has a pivot somewhere in it, and the waves of the pivots
+// around a place are added up. Where they disagree, crests split and join, as
+// ridges and valleys do. What comes out is a sum of (cos, sin) of phases.
+class Stripes {
+  public:
+    static constexpr double cells = .7; // the width of one, in wavelengths
+    struct Sum { double c = 0, s = 0, cx = 0, cz = 0, sx = 0, sz = 0; };
+    int first = 0; // of the pivots, on their sheet
+    std::vector<std::array<double, 2>> pivots;
+    Stripes(int64_t seed, double wave, int layer, const Band::Area& a) : size(cells * wave) {
+        i0 = int64_t(std::floor(a.x0 / size)) - 1, j0 = int64_t(std::floor(a.z0 / size)) - 1;
+        m = int(int64_t(std::floor(a.x1 / size)) + 3 - i0);
+        const int n = int(int64_t(std::floor(a.z1 / size)) + 3 - j0);
+        const uint64_t key = tupleHash({seed, int64_t(wave), layer, 5});
+        px.resize(size_t(n) * m), pz.resize(px.size());
+        for (size_t k = 0; k < px.size(); ++k) {
+            const uint64_t h = mixed(uint64_t(i0 + int64_t(k % m)) * 0x9E3779B97F4A7C15u ^ uint64_t(j0 + int64_t(k / m)) * 0xC2B2AE3D27D4EB4Fu ^ key);
+            px[k] = float(uint32_t(h)) * .9f * 0x1p-32f - .45f, pz[k] = float(uint32_t(h >> 32)) * .9f * 0x1p-32f - .45f;
+        }
+    }
+    // For waves so long that the way down turns about within one, each pivot
+    // has a direction of its own.
+    void findPivots() {
+        for (size_t k = 0; k < px.size(); ++k) pivots.push_back({(double(i0 + int64_t(k % m)) + px[k]) * size, (double(j0 + int64_t(k / m)) + pz[k]) * size});
+        kx.resize(px.size()), kz.resize(px.size());
+    }
+    void aim(size_t pivot, double dx, double dz) { kx[pivot] = float(-dz * turn), kz[pivot] = float(dx * turn); }
+    // Adds what the pivots around (x, z) say, for crests along the unit vector
+    // (dx, dz) at this place, or else as they are aimed. Then it comes with
+    // the way across the crests: what cos and sin of each are multiplied with.
+    template <bool aimed> void add(double x, double z, double dx, double dz, double weight, Sum& out) const {
+        const double u = x / size, w = z / size, cu = std::floor(u), cw = std::floor(w);
+        const float fu = float(u - cu), fw = float(w - cw), ox = float(-dz * turn), oz = float(dx * turn);
+        const size_t at = size_t(int64_t(cw) - j0 - 1) * m + size_t(int64_t(cu) - i0 - 1);
+        const Four shift{1, 0, -1, -2};
+        Four sum{}, sumC{}, sumS{}, cx{}, cz{}, sx{}, sz{}, tx = ox - Four{}, tz = oz - Four{};
+        for (int j = 0; j < 4; ++j) {
+            const size_t k = at + size_t(j) * m;
+            const Four a = fu + shift - four(&px[k]), b = fw + float(1 - j) - four(&pz[k]);
+            if (aimed) tx = four(&kx[k]), tz = four(&kz[k]);
+            // A smooth bell that ends at 1.5 cells, as far as all pivots are
+            // seen from.
+            Four near = 1 - (a * a + b * b) * (1 / 2.25f);
+            near = near > 0 ? near : Four{};
+            near *= near, near *= near;
+            // An eighth of the phase, and the angle doubled three times.
+            const Four p = a * tx + b * tz, q = p * p;
+            Four c = 1 - q * (.5f - q * (1 / 24.f - q * (1 / 720.f - q * (1 / 40320.f)))), s = p * (1 - q * (1 / 6.f - q * (1 / 120.f - q * (1 / 5040.f))));
+            for (int i = 0; i < 3; ++i) {
+                const Four d = 2 * s * c;
+                c = 1 - 2 * s * s, s = d;
+            }
+            c *= near, s *= near, sum += near, sumC += c, sumS += s;
+            if (aimed) cx += c * tx, cz += c * tz, sx += s * tx, sz += s * tz;
+        }
+        const double scaled = weight / all(sum), side = scaled / turn;
+        out.c += scaled * all(sumC), out.s += scaled * all(sumS);
+        if (aimed) out.cx += side * all(cx), out.cz += side * all(cz), out.sx += side * all(sx), out.sz += side * all(sz);
+    }
+
+  private:
+    typedef float Four __attribute__((vector_size(16)));
+    static Four four(const float* from) {
+        Four out;
+        std::memcpy(&out, from, sizeof out);
+        return out;
+    }
+    static double all(const Four& a) { return double(a[0] + a[1] + a[2] + a[3]); }
+    static constexpr double turn = 2 * M_PI * cells / 8;
+    double size;
+    int64_t i0, j0;
+    int m;
+    std::vector<float> px, pz, kx, kz;
 };
 
 int layerOf(int layer, int face) { return layer + 100 * (face + 1); }
@@ -135,6 +254,7 @@ class Sheet {
     int n = 1;
     double cell = 0;
     std::vector<Vec> up;
+    explicit Sheet(int64_t seed) : seed(seed) {}
     Sheet(int64_t seed, const Vec& place) : seed(seed) { add(Spot(unit(place))); }
     // From cell i0, j0 of a level on, counted from the corner of the face.
     // Places that tiles share follow from whole numbers in the axes of the
@@ -156,8 +276,8 @@ class Sheet {
             }
     }
     size_t size() const { return up.size(); }
-    // One band at every place, moved by dx and dz if they are given.
-    std::vector<double> band(double wave, int layer, const std::vector<double>* dx = nullptr, const std::vector<double>* dz = nullptr) {
+    // One band at every place.
+    std::vector<double> band(double wave, int layer) {
         std::vector<double> out(size());
         if (wave >= deepest) {
             const Deep noise(seed, wave, layer, up);
@@ -165,35 +285,156 @@ class Sheet {
             return out;
         }
         const auto& weights = weightsOf(wave);
-        std::vector<double> x, z;
         for (int f = 0; f < 6; ++f) {
             const View& v = views[f];
             const auto& weight = weights[f];
-            const size_t count = weight.size();
-            if (!count) continue;
-            x.assign(v.x.begin(), v.x.end()), z.assign(v.z.begin(), v.z.end());
-            if (dx)
-                for (size_t k = 0; k < count; ++k) x[k] += (*dx)[v.spot[k]], z[k] += (*dz)[v.spot[k]];
-            const auto [x0, x1] = rangeOf(x, weight);
-            const auto [z0, z1] = rangeOf(z, weight);
-            Band(seed, wave, layerOf(layer, f), {x0, x1, z0, z1}).add(x.data(), z.data(), weight.data(), v.spot.data(), count, out.data());
+            if (weight.empty()) continue;
+            const auto [x0, x1] = rangeOf(v.x, weight);
+            const auto [z0, z1] = rangeOf(v.z, weight);
+            Band(seed, wave, layerOf(layer, f), {x0, x1, z0, z1}).add(v.x.data(), v.z.data(), weight.data(), v.spot.data(), weight.size(), out.data());
         }
         return out;
     }
 
-  private:
-    // The spots that a face sees.
-    struct View { std::vector<int> spot; std::vector<double> x, z, a, b; };
-    std::array<View, 6> views;
-    using Weights = std::array<std::vector<double>, 6>;
-    std::vector<std::pair<double, Weights>> known; // by wave, since many layers share one
+    // The same with its slopes, along the axes of the first chart of each
+    // place, all times `scale` and added to what is there.
+    struct Field {
+        std::vector<double> y, dx, dz;
+        explicit Field(size_t n) : y(n), dx(n), dz(n) {}
+    };
+    void addSlopes(double wave, int layer, double scale, Field& out) {
+        if (wave >= deepest) {
+            const Deep noise(seed, wave, layer, up);
+            for (size_t k = 0; k < size(); ++k) {
+                const Vec g = noise.slope(up[k]), z = cross(east[k], up[k]);
+                out.y[k] += scale * noise(up[k]), out.dx[k] += scale * dot(g, east[k]), out.dz[k] += scale * dot(g, z);
+            }
+            return;
+        }
+        const auto& weights = weightsOf(wave);
+        std::vector<double> y(size()), dx(size()), dz(size());
+        for (int f = 0; f < 6; ++f) {
+            const View& v = views[f];
+            if (weights[f].empty()) continue;
+            const size_t count = v.spot.size();
+            const auto [x0, x1] = rangeOf(v.x, weights[f]);
+            const auto [z0, z1] = rangeOf(v.z, weights[f]);
+            std::fill(y.begin(), y.end(), 0), std::fill(dx.begin(), dx.end(), 0), std::fill(dz.begin(), dz.end(), 0);
+            Band(seed, wave, layerOf(layer, f), {x0, x1, z0, z1}).addSlopes(v.x.data(), v.z.data(), weights[f].data(), v.spot.data(), count, y.data(), dx.data(), dz.data());
+            for (size_t i = 0; i < count; ++i) {
+                const int k = v.spot[i];
+                out.y[k] += scale * y[k], out.dx[k] += scale * (dx[k] * v.cosine[i] - dz[k] * v.sine[i]), out.dz[k] += scale * (dx[k] * v.sine[i] + dz[k] * v.cosine[i]);
+            }
+        }
+    }
+    // What an area on each face must hold to be asked for all places, moved by
+    // up to `spare`.
+    void widen(double wave, double spare, std::array<Band::Area, 6>& area) const {
+        for (int f = 0; f < 6; ++f) {
+            const View& v = views[f];
+            auto& a = area[f];
+            for (size_t i = 0; i < v.x.size(); ++i)
+                if (weightOf(wave, v.a[i], v.b[i]) > 0)
+                    a = {std::min(a.x0, v.x[i] - spare), std::max(a.x1, v.x[i] + spare), std::min(a.z0, v.z[i] - spare), std::max(a.z1, v.z[i] + spare)};
+        }
+    }
+    // Stripes of one wavelength for the places of some sheets, on the faces that
+    // see any of them.
+    using Set = std::array<std::optional<Stripes>, 6>;
+    static Set stripesFor(double wave, int layer, double spare, std::initializer_list<const Sheet*> sheets) {
+        std::array<Band::Area, 6> area;
+        area.fill({1e30, -1e30, 1e30, -1e30});
+        Set out;
+        for (const Sheet* s : sheets) {
+            s->widen(wave, spare, area);
+            for (int f = 0; f < 6; ++f)
+                if (area[f].x0 <= area[f].x1) out[f].emplace(s->seed, wave, layerOf(layer, f), area[f]);
+        }
+        return out;
+    }
+    // Puts the pivots of a set on this sheet.
+    void addPivots(Set& set) {
+        for (int f = 0; f < 6; ++f)
+            if (set[f]) {
+                set[f]->findPivots(), set[f]->first = int(size());
+                for (const auto& [x, z] : set[f]->pivots) add(Spot(fromChart(f, x, z)));
+            }
+    }
+    // Lets crests run along vectors at the pivots.
+    void aim(Set& set, const std::vector<double>& dx, const std::vector<double>& dz) const {
+        for (int f = 0; f < 6; ++f) {
+            const View& v = views[f];
+            for (size_t k = 0; set[f] && k < set[f]->pivots.size(); ++k) {
+                const int at = set[f]->first + int(k);
+                const size_t i = size_t(std::lower_bound(v.spot.begin(), v.spot.end(), at) - v.spot.begin()); // they are in order
+                const double c = v.cosine[i], s = v.sine[i], x = dx[at] * c + dz[at] * s, z = dz[at] * c - dx[at] * s, r = 1 / std::sqrt(x * x + z * z + 1e-30);
+                set[f]->aim(k, x * r, z * r);
+            }
+        }
+    }
+    // (cos, sin) of the phase at each place, and as slopes of the sine the way
+    // across the crests to where it grows. If the stripes are aimed, places
+    // are moved by the slopes of `along`. If not, crests run along them. Only
+    // for the first places, as many as the results hold.
+    template <bool aimed> void stripes(double wave, const Set& set, const Field& along, Field& cosine, Field& sine) {
+        std::vector<Stripes::Sum> sum(cosine.y.size());
+        const auto& weights = weightsOf(wave);
+        for (int f = 0; f < 6; ++f) {
+            const View& v = views[f];
+            const auto& weight = weights[f];
+            for (size_t i = 0; i < weight.size() && size_t(v.spot[i]) < sum.size(); ++i) {
+                if (weight[i] <= 0) continue;
+                const int k = v.spot[i];
+                const double c = v.cosine[i], s = v.sine[i], w = weight[i] * weight[i], x = along.dx[k] * c + along.dz[k] * s, z = along.dz[k] * c - along.dx[k] * s;
+                Stripes::Sum& o = sum[k];
+                if (!aimed) {
+                    set[f]->template add<false>(v.x[i], v.z[i], x, z, w, o);
+                    continue;
+                }
+                Stripes::Sum here;
+                set[f]->template add<true>(v.x[i] + x, v.z[i] + z, 0, 0, w, here);
+                o.c += here.c, o.s += here.s, o.cx += here.cx * c - here.cz * s, o.cz += here.cx * s + here.cz * c;
+                o.sx += here.sx * c - here.sz * s, o.sz += here.sx * s + here.sz * c;
+            }
+        }
+        for (size_t k = 0; k < sum.size(); ++k) {
+            const Stripes::Sum& o = sum[k];
+            const double all = o.c * o.c + o.s * o.s;
+            // Where pivots disagree the sum is short. Most of that is made up
+            // for.
+            const double r = 1.08 / std::sqrt(all + .16);
+            cosine.y[k] = o.c * r, sine.y[k] = o.s * r;
+            if (aimed) sine.dx[k] = (o.c * o.cx + o.s * o.sx) / (all + .02), sine.dz[k] = (o.c * o.cz + o.s * o.sz) / (all + .02);
+            else sine.dx[k] = -along.dz[k], sine.dz[k] = along.dx[k];
+        }
+    }
     void add(const Spot& s) {
         for (int i = 0; i < s.count; ++i) {
             View& v = views[s.face[i]];
             v.spot.push_back(int(up.size())), v.x.push_back(s.x[i]), v.z.push_back(s.z[i]), v.a.push_back(s.a[i]), v.b.push_back(s.b[i]);
+            v.cosine.push_back(s.cosine[i]), v.sine.push_back(s.sine[i]);
         }
-        up.push_back(s.up);
+        up.push_back(s.up), east.push_back(s.east(0));
     }
+    // Calls back for each place and each face that has a say there, with where
+    // the place is on its chart, and with its share. The shares sum to 1.
+    template <class Each> void onFaces(double wave, const Each& each) {
+        const auto& weights = weightsOf(wave);
+        for (int f = 0; f < 6; ++f)
+            for (size_t i = 0; i < weights[f].size(); ++i)
+                if (weights[f][i] > 0) each(f, size_t(views[f].spot[i]), views[f].x[i], views[f].z[i], weights[f][i] * weights[f][i]);
+    }
+
+  private:
+    std::vector<Vec> east; // the x of the first chart
+    // The spots that a face sees.
+    struct View {
+        std::vector<int> spot;
+        std::vector<double> x, z, a, b, cosine, sine;
+    };
+    std::array<View, 6> views;
+    using Weights = std::array<std::vector<double>, 6>;
+    std::vector<std::pair<double, Weights>> known; // by wave, since many layers share one
     // Empty for a face that has nothing to say.
     const Weights& weightsOf(double wave) {
         for (const auto& [w, list] : known)
@@ -233,37 +474,271 @@ std::vector<double> bandsOf(Sheet& at, double cell, int layer, double from, doub
     return out;
 }
 
-// Height of the ground, and how much of a mountain each place is, 0 to 1.
-struct Heights { std::vector<double> y, high; };
-Heights heightsOf(Sheet& at, double cell) {
+// ---- Heights
+
+double mix(double a, double b, double t) { return a + (b - a) * t; }
+
+// What changes over tens of kilometers or more: where mountains are and of
+// what kind. That takes many bands, so they are only asked for on a wide grid
+// that is the same for all tiles, and splines go between its nodes. Tiles with
+// cells as wide as that do without.
+class Regions {
+  public:
+    enum { mount, old, mesa, base, relief, open, fields = 8 };
+    using Values = std::array<double, fields>;
+    Regions(Sheet& at, double cell) : cell(cell), direct(cell > 1024) {
+        if (direct) return;
+        std::array<Band::Area, 6> area;
+        area.fill({1e30, -1e30, 1e30, -1e30});
+        at.widen(blended, step, area);
+        for (int f = 0; f < 6; ++f) {
+            Grid& g = grids[f];
+            if (area[f].x0 > area[f].x1) continue;
+            const auto node = [](double x) { return int64_t(std::floor(x / step)); };
+            g.i0 = node(area[f].x0) - 1, g.j0 = node(area[f].z0) - 1, g.m = int(node(area[f].x1) + 3 - g.i0);
+            Sheet nodes(at.seed);
+            for (int64_t j = g.j0; j < node(area[f].z1) + 3; ++j)
+                for (int i = 0; i < g.m; ++i) nodes.add(Spot(fromChart(f, double(g.i0 + i) * step, double(j) * step)));
+            g.values = make(nodes, 0);
+        }
+    }
+    std::vector<Values> at(Sheet& places) const {
+        if (direct) return make(places, cell);
+        std::vector<Values> out(places.size(), Values{});
+        places.onFaces(blended, [&](int f, size_t k, double x, double z, double weight) {
+            const Grid& g = grids[f];
+            const Band::Spline s(x / step, g.i0), t(z / step, g.j0);
+            Four low{}, high{};
+            for (int q = 0; q < 4; ++q)
+                for (int p = 0; p < 4; ++p) {
+                    Four a, b;
+                    const double w = weight * t.w[q] * s.w[p], *v = g.values[size_t(t.at + q) * g.m + s.at + p].data();
+                    std::memcpy(&a, v, sizeof a), std::memcpy(&b, v + 4, sizeof b);
+                    low += w * a, high += w * b;
+                }
+            for (int i = 0; i < 4; ++i) out[k][i] += low[i], out[k][i + 4] += high[i];
+        });
+        return out;
+    }
+
+  private:
+    typedef double Four __attribute__((vector_size(32)));
+    static constexpr double step = 4096, blended = 16384;
+    double cell;
+    bool direct;
+    struct Grid { int64_t i0, j0; int m; std::vector<Values> values; };
+    std::array<Grid, 6> grids;
+    static std::vector<Values> make(Sheet& at, double cell) {
+        const auto sum = [&](int layer, double from, double to, double less) { return bandsOf(at, cell, layer, from, to, less); };
+        // Uplands the size of countries, and chains of mountains along the
+        // lines where one noise crosses zero, broken where another is low.
+        const auto upland = sum(31, 1 << 22, 1 << 17, .6), chain = sum(32, 1 << 22, 1 << 16, .55), breaks = sum(33, 1 << 21, 1 << 18, .6);
+        // Some mountains are higher than others, and some are old and worn.
+        // Some land outside of them is a plateau with canyons.
+        const auto tall = sum(34, 1 << 20, 1 << 18, .7), worn = sum(36, 1 << 20, 1 << 18, .6), table = sum(37, 1 << 20, 1 << 19, .6);
+        const auto lift = sum(2, 1 << 18, 1 << 15, .85), fields = sum(14, 1 << 20, 1 << 15, .8);
+        std::vector<Values> out(at.size(), Values{});
+        for (size_t k = 0; k < out.size(); ++k) {
+            Values& o = out[k];
+            const double near = 1 - std::sqrt(chain[k] * chain[k] + .01) / .6, core = rules::step(.15, .95, near + .17 * lift[k]);
+            o[mount] = rules::step(-.35, .6, near + .13 * lift[k]) * rules::step(-1.2, .5, breaks[k]);
+            o[old] = rules::step(.1, 1, worn[k]), o[mesa] = rules::step(.7, 1.5, table[k]) * rules::step(.45, .15, o[mount]);
+            const double high = 550 + 1050 * core + 450 * clip(tall[k], -.7, 1.3) + 200 * lift[k] - 550 * o[old];
+            o[base] = 150 + 700 * rules::step(-.6, 2.4, upland[k]) * (1 - .5 * o[mount]) + o[mount] * high + 300 * o[mesa];
+            o[relief] = mix(.004 + .014 * rules::step(-1, 1.5, lift[k]), mix(.092, .05, o[old]), o[mount]) + .06 * o[mesa];
+            o[open] = fields[k];
+        }
+        return out;
+    }
+};
+
+// Rain shapes land that has a slope: gullies run down it side by side, and
+// smaller ones run down their sides. No water flows here. Each octave is a set
+// of stripes along the slope of the ground so far, which the octaves before it
+// have turned, so its valleys join theirs like branches of a tree. Clay John,
+// Felix Westin and Rune Skovbo Johansen found this out. On crests and valley
+// floors an octave fades to a share of its height or depth, which makes the
+// first sharp and the second flat. The faded part gets half as wide with each
+// octave.
+
+// Every octave has half the wavelength of the one before. Its height is this
+// times the wavelength, times what a place has of relief.
+constexpr double firstWave = 12288, octaves[] = {.8, .95, 1.1, 1.15, 1.1, 1, .85, .7, .55, .45, .4, .35};
+constexpr double range = 40000; // from one range of mountains to the next
+constexpr double depth = .62;   // of the stripes of an octave, against its crests
+
+// Soil and age smooth the small shapes, and bare rock is rough.
+constexpr double small = 800;
+double softness(double y, double old) { return .5 + .8 * (1 - old) * step(500, 1900, y); }
+
+// Height of the ground, and at what share of their wavelength octaves stand.
+struct Heights { std::vector<double> y, relief; };
+
+// 0 at 0 with no slope there, then rising like x beyond `round`, and at last
+// bending to 1 at 1.
+double opened(double x, double round) {
+    const double t = std::min(1., x < round ? .5 * x * x / round : x - .5 * round);
+    return t * (2 - t);
+}
+// The greater of two, without a fold.
+double over(double a, double b, double round) { return .5 * (a + b + std::sqrt((a - b) * (a - b) + round * round)); }
+
+// Ranges, and the widest valleys between their side ridges. Each octave of
+// these turns within about one of its waves, so every pivot looks up the slope
+// at its own place. There are few of them around a tile.
+class Drainage {
+  public:
+    static constexpr double farthest = 4000; // that ridges are bent
+    static constexpr int most = 3;
+    Sheet::Set ranges;
+    std::array<Sheet::Set, most> valleys;
+    Drainage(const Sheet& at, double cell) {
+        if (shown(range, cell) <= 0) return;
+        Sheet narrow(at.seed), wide(at.seed);
+        // The pivots of an octave want to know all wider ones, so the finest
+        // come first.
+        size_t finer[most]; // how many pivots have a use for an octave
+        for (int o = most; o-- > 0;)
+            if (const double wave = firstWave / (1 << o); shown(wave, cell) > 0) {
+                finer[o] = narrow.size(), valleys[o] = Sheet::stripesFor(wave, 41, farthest, {&at, &narrow});
+                narrow.addPivots(valleys[o]);
+            }
+        ranges = Sheet::stripesFor(range, 40, farthest, {&at, &narrow}), wide.addPivots(ranges);
+        // Ranges run along the chain, more or less.
+        Sheet::Field chain(wide.size());
+        double a = 1;
+        for (double wave = 1 << 22; wave >= 1 << 16; wave /= 2, a *= .55) wide.addSlopes(wave, 32, a, chain);
+        wide.addSlopes(1 << 18, 35, .08, chain), wide.addSlopes(1 << 17, 35, .06, chain);
+        for (double& d : chain.dx) d = -d;
+        wide.aim(ranges, chain.dz, chain.dx);
+        if (!narrow.size()) return;
+        Sheet::Field up(narrow.size()), cosine(narrow.size()), sine(narrow.size());
+        const auto bend = bent(narrow);
+        narrow.addSlopes(32768, 1, 245, up), narrow.addSlopes(16384, 1, 123, up);
+        narrow.stripes<true>(range, ranges, bend, cosine, sine);
+        for (size_t k = 0; k < narrow.size(); ++k) {
+            const double turn = -640 * 2 * M_PI / range * sine.y[k];
+            up.dx[k] += turn * sine.dx[k], up.dz[k] += turn * sine.dz[k];
+            const double r = 1 / (std::sqrt(up.dx[k] * up.dx[k] + up.dz[k] * up.dz[k]) + 1e-6);
+            up.dx[k] *= r, up.dz[k] *= r;
+        }
+        for (int o = 0; o < most && shown(firstWave / (1 << o), cell) > 0; ++o) {
+            const double wave = firstWave / (1 << o);
+            narrow.aim(valleys[o], up.dx, up.dz);
+            cosine = sine = Sheet::Field(finer[o]);
+            narrow.stripes<true>(wave, valleys[o], bend, cosine, sine);
+            follow(up, sine), narrow.addSlopes(wave / 1.5, 3, .04 * wave, up);
+        }
+    }
+    // Turns the way up by the sides of the valleys of an octave. They all
+    // count as equally steep.
+    static void follow(Sheet::Field& up, const Sheet::Field& sine) {
+        for (size_t k = 0; k < sine.y.size(); ++k) {
+            const double turn = sine.y[k] > 0 ? -1.1 : 1.1;
+            up.dx[k] += turn * sine.dx[k], up.dz[k] += turn * sine.dz[k];
+        }
+    }
+    // How far the lines of ridges are moved, as the slopes of a field.
+    static Sheet::Field bent(Sheet& at) {
+        Sheet::Field out(at.size());
+        at.addSlopes(20000, 4, 6.4e6, out), at.addSlopes(8192, 4, 1.1e6, out);
+        for (size_t k = 0; k < out.y.size(); ++k) {
+            const double r = 1 / std::sqrt(1 + (out.dx[k] * out.dx[k] + out.dz[k] * out.dz[k]) / (farthest * farthest));
+            out.dx[k] *= r, out.dz[k] *= r;
+        }
+        return out;
+    }
+};
+
+Heights heightsOf(Sheet& at, const Regions& regions, double cell) {
     const size_t count = at.size();
-    const auto sum = [&](int layer, double from, double to, double less) { return bandsOf(at, cell, layer, from, to, less); };
-    const auto one = [&](double wave, int layer) { return sum(layer, wave, wave, 1); };
-    // Uplands the size of countries, and chains of mountains along the lines
-    // where one noise crosses zero, broken where another is low.
-    const auto upland = sum(31, 1 << 22, 1 << 17, .6), chain = sum(32, 1 << 22, 1 << 16, .55), breaks = sum(33, 1 << 21, 1 << 18, .6);
-    // Some ranges stand higher than others, on the same slopes.
-    const auto tall = sum(34, 1 << 20, 1 << 18, .7);
-    const auto broad = one(32768, 1), mid = one(16384, 1), lift = sum(2, 1 << 18, 1 << 15, .85), top = one(16384, 6);
-    // What bends the ridges stays as long as there are any, or they would move.
-    const auto bend = [&](double wave, int layer) { return shown(8192, cell) > 0 ? at.band(wave, layer) : std::vector<double>(count); };
-    const auto bendX = bend(8192, 4), bendZ = bend(8192, 5), curlX = bend(2048, 4), curlZ = bend(2048, 5);
-    std::vector<double> dx(count), dz(count), peaks(count);
+    const auto land = regions.at(at);
+    const Drainage drainage(at, cell);
     Heights out{std::vector<double>(count), std::vector<double>(count)};
-    for (size_t k = 0; k < count; ++k) {
-        const double near = 1 - std::abs(chain[k]) / .6 + .13 * broad[k] + .06 * mid[k];
-        out.high[k] = clip(step(.05, .85, near) * step(-1.2, .5, breaks[k]) + .13 * lift[k], 0, 1);
-        dx[k] = 1500 * bendX[k] + 420 * curlX[k], dz[k] = 1500 * bendZ[k] + 420 * curlZ[k];
-        peaks[k] = 950 + 330 * top[k];
+    auto& y = out.y;
+    std::vector<double> mask(count), target(count);
+    Sheet::Field cosine(count), sine(count), bend(0), up(count), along(count);
+    const auto& c = cosine.y;
+    const auto& s = sine.y;
+    // The large shape: ranges, and noise that makes them higher and lower.
+    for (double wave : {32768., 16384.})
+        if (const double a = .0075 * wave * shown(wave, cell); a > 0) {
+            const auto noise = at.band(wave, 1);
+            for (size_t k = 0; k < count; ++k) y[k] += a * noise[k];
+        }
+    if (const double seen = shown(range, cell); seen > 0) {
+        bend = Drainage::bent(at);
+        at.stripes<true>(range, drainage.ranges, bend, cosine, sine);
+        for (size_t k = 0; k < count; ++k) y[k] += 640 * seen * c[k];
     }
-    const auto bent = [&](double wave, int layer) { return at.band(wave, layer, &dx, &dz); };
-    const Relief r = relief(cell, 1, std::move(peaks), bent, [&](double wave, int layer) { return at.band(wave, layer); });
+    // How much an octave has to say, or else what it fades to: 1 on crests
+    // and -1 on floors.
     for (size_t k = 0; k < count; ++k) {
-        const double y = 80 + 700 * step(-.6, 2.4, upland[k]) + 1.2 * r.hills[k] * (1 - .6 * out.high[k]) +
-                         std::pow(out.high[k], 1.2) * (std::max(r.peaks[k], 0.) + 400 + 400 * clip(tall[k], -1, 1.5));
-        // There are no seas yet, so hollows flatten out above 0.
-        out.y[k] = y > 40 ? y : 40 * std::exp(y / 40 - 1);
+        const auto& l = land[k];
+        target[k] = y[k] / std::sqrt(y[k] * y[k] + 5e5) * (1 - l[Regions::mesa]), mask[k] = mix(.4, 1, opened(2.6 * std::abs(s[k]), .3));
+        y[k] = l[Regions::base] + y[k] * (.12 + .88 * l[Regions::mount]);
+        out.relief[k] = l[Regions::relief];
     }
+    double wave = firstWave;
+    for (size_t o = 0; o < std::size(octaves); ++o, wave /= 2) {
+        const double weight = shown(wave, cell);
+        if (weight > 0 && o < Drainage::most) at.stripes<true>(wave, drainage.valleys[o], bend, cosine, sine);
+        else if (weight > 0) {
+            for (size_t k = 0; k < count; ++k) {
+                const double g = std::sqrt(up.dx[k] * up.dx[k] + up.dz[k] * up.dz[k]), r = 1 / (g + 1e-6);
+                along.dx[k] = up.dx[k] * r, along.dz[k] = up.dz[k] * r;
+                mask[k] *= step(.5, 1.2, g); // nothing runs down where it is flat
+            }
+            at.stripes<false>(wave, Sheet::stripesFor(wave, 41, 0, {&at}), along, cosine, sine);
+        }
+        // No crest is sharper than a cell. Wide valleys have a floor.
+        const double blunt = 2 * M_PI * 2 * cell / wave, round = clip(40 * cell / wave, .05, 1), low = wave > 10000 ? -.93 : wave > 5000 ? -.97 : -1.2;
+        for (size_t k = 0; k < count; ++k) {
+            const auto& l = land[k];
+            const double a = octaves[o] * wave * l[Regions::relief] * (wave < small ? softness(y[k], l[Regions::old]) : 1);
+            const double fade = .5 * target[k], rest = mask[k] * (2 - mask[k]);
+            if (weight <= 0) {
+                target[k] = fade * (1 - mask[k]), y[k] += a * target[k], mask[k] = rest * .6;
+                continue;
+            }
+            const double dull = std::max(blunt, .03 + .8 * l[Regions::old]), top = wave > 2000 ? l[Regions::mesa] : 0;
+            const double crest = 1 - 2 * (std::sqrt(2 * std::max(0., 1 - c[k]) + dull * dull) - dull) / (std::sqrt(4 + dull * dull) - dull);
+            // Its mean is 0, so nothing rises or sinks where it is not seen. On
+            // a plateau, only the valleys are left of it.
+            double p = over(crest, low, .15);
+            p += .273 / (1 + dull * (1.35 + .7 * dull)) - top * (over(p, -.1, .3) - .22);
+            target[k] = fade + (weight * depth * p - fade) * mask[k], y[k] += a * target[k];
+            // Where crests split, a wave has no phase and no side, and an octave
+            // that has no pivots of its own cannot follow it.
+            const double length = s[k] * s[k] + c[k] * c[k];
+            const double side = o + 1 < Drainage::most ? std::sqrt(s[k] * s[k] + .5 * std::max(0., .8 - length)) : std::abs(s[k]) * step(.05, .6, length);
+            mask[k] = rest * opened(2.2 * side, round) * (1 - step(low + .25, low, crest)) * (1 - .85 * top * step(-.4, .1, crest));
+        }
+        // The slope that the next octave follows, at first that along the last
+        // stripes with pivots of their own. It turns at once on a crest, but
+        // the next octave is not seen there.
+        if (o + 1 == Drainage::most)
+            for (size_t k = 0; k < count; ++k) up.dx[k] = sine.dz[k], up.dz[k] = -sine.dx[k];
+        if (weight > 0 && o + 1 >= Drainage::most) Drainage::follow(up, sine);
+        // Uneven ground. On crests it is made of pointed summits with round
+        // passes between them.
+        if (const double size = wave / 1.5, seen = shown(size, cell); wave > 200 && seen > 0) {
+            const auto noise = at.band(size, 3);
+            const double tip = std::max(.05, 12 * cell / size), mean = std::sqrt(.58 + tip * tip);
+            for (size_t k = 0; k < count; ++k) {
+                const auto& l = land[k];
+                const double sharp = (wave > 4000 ? .7 : 1.5) * (1 - mask[k]) * step(-.05, .25, target[k]) * (1 - l[Regions::old]) * l[Regions::mount];
+                const double part = (wave > 700 ? std::max(.04, .5 + 1.1 * target[k]) : 0) * (1 - .8 * l[Regions::mesa]);
+                y[k] += seen * .22 * wave * l[Regions::relief] * (part * noise[k] + sharp * (mean - std::sqrt(noise[k] * noise[k] + tip * tip)));
+            }
+        }
+    }
+    // Layers of rock make steps of the sides of canyons.
+    if (const double seen = shown(150, cell); seen > 0)
+        for (size_t k = 0; k < count; ++k) y[k] += seen * land[k][Regions::mesa] * (8 * std::sin(y[k] * (2 * M_PI / 83)) + 4 * std::sin(y[k] * (2 * M_PI / 47)));
+    // There are no seas yet, so hollows flatten out above 0. Few summits reach
+    // far above the others.
+    for (double& h : y) h = over(h, 14, 60) - .6 * over(h - 3400, 0, 500);
     return out;
 }
 
@@ -279,15 +754,28 @@ Site siteOf(const Vec& up, double y, const Vec& slope) {
     return {clip((y - 60) / 1250, 0, 1), std::min(1., .3 + .7 * std::sqrt(dot(slope, slope))), shade};
 }
 
+// Trees up to a line, then meadows, then snow. Rock shows where it is too steep
+// for them, scree lies below that, and fields are on low and even ground.
+Land::Cover coverAt(double y, double slope, double wide, double mid, double fine, double fields) {
+    const double tone = wide * .5 + mid + fine, line = 1350 + 110 * mid + 60 * fine, above = y - line, bare = step(-300, 700, above);
+    if (slope > .85 - .17 * bare + .08 * fine) return tone > 0 ? Land::Rock1 : Land::Rock0;
+    if (above > 600 + 500 * std::max(0., slope - .5)) return Land::Snow;
+    if (above > 0) return slope > .72 - .12 * bare + .06 * mid ? Land::Rock0 : Land::Meadow1;
+    if (y < fields && slope < .2 && wide + .7 * mid > 0) return tone > .9 ? Land::Field : mid > 0 ? Land::Meadow0 : Land::Meadow1;
+    if (mid + .8 * fine > 1.9 && y < 900) return Land::Forest3;
+    return tone < -.9 ? Land::Forest2 : tone > .9 ? Land::Forest1 : Land::Forest0;
+}
+
 // Covers of n x n cells, from points and heights at their corners that are
 // `row` apart. A wide cell has many: one of them by chance, so that all cells
 // together have the right shares, and the mean of their colors.
 struct Covers { std::vector<Land::Cover> kind; std::vector<Small> color; };
-Covers coversOf(Sheet& middle, const Vec* p, const Heights& h, int row) {
+Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heights& h, int row) {
     const double c = middle.cell;
     // Some regions are open, and some are all forest. No map shows a line at
     // one height where fields end.
-    const auto region = bandsOf(middle, c, 14, 1 << 20, 1 << 13, .8);
+    const auto wide = regions.at(middle);
+    const auto near = bandsOf(middle, c, 14, 1 << 14, 1 << 13, .8);
     // How much of a band the middle of a cell can tell. Chance has the rest.
     double known[3], chance[3];
     std::vector<double> bands[3];
@@ -296,11 +784,21 @@ Covers coversOf(Sheet& middle, const Vec* p, const Heights& h, int row) {
         known[b] = step(1, 2, wave / (2 * c)), chance[b] = .95 * std::sqrt(1 - known[b] * known[b]);
         bands[b] = known[b] > 0 ? middle.band(wave, 11 + b) : std::vector<double>(middle.size());
     }
-    // Squares of the slopes that the bands still missing would add on average,
-    // as measured over the ball, to those of the 8 m that trees go by.
+    // Squares of the slopes and heights that ranges and octaves still missing
+    // would add, against those of the 8 m that trees go by, for a relief of 1.
+    // The factors are measured. Small octaves count apart, for their softness.
     const int samples = c < 16 ? 1 : 8;
-    const auto missing = [&](double all, double power) { return std::max(0., std::min(1., std::pow(c / all, power)) - std::pow(8 / all, power)); };
-    const double hill = .15 * .15 * missing(300, .4), rock = missing(900, .9);
+    double steeper[2]{}, higher = 0, wave = firstWave;
+    for (const auto& [size, all] : {std::pair{range, 4800.}, {32768., 3300.}, {16384., 1600.}}) {
+        const double seen = shown(size, c);
+        higher += (1 - seen * seen) * all * all;
+    }
+    for (const double strength : octaves) {
+        const double a = shown(wave, 8), b = shown(wave, c), more = (a * a - b * b) * strength * strength;
+        steeper[wave < small] += 4 * more, higher += .1 * wave * wave * more, wave /= 2;
+    }
+    higher = std::sqrt(std::max(0., higher));
+    const auto tiny = samples == 1 ? middle.band(64, 15) : std::vector<double>();
     const size_t count = middle.size();
     Covers out{std::vector<Land::Cover>(count), std::vector<Small>(count)};
     const auto& first = middle.up[0];
@@ -309,18 +807,26 @@ Covers coversOf(Sheet& middle, const Vec* p, const Heights& h, int row) {
     for (size_t k = 0; k < count; ++k) {
         const size_t a = k / middle.n * row + k % middle.n + row + 1, b = a + row;
         const Vec slope = slopeOf(cross(p[b] + p[b + 1] - p[a] - p[a + 1], p[a + 1] + p[b + 1] - p[a] - p[b]), middle.up[k]);
-        const double y = (h.y[a] + h.y[a + 1] + h.y[b] + h.y[b + 1]) / 4, steep = std::sqrt(dot(slope, slope)), fields = 330 + 110 * region[k];
+        const double region = wide[k][Regions::open] + .26 * near[k];
+        const double y = (h.y[a] + h.y[a + 1] + h.y[b] + h.y[b + 1]) / 4, steep = std::sqrt(dot(slope, slope)), fields = 400 + 130 * region;
         if (samples == 1) {
-            out.color[k] = Land::coverColors[out.kind[k] = coverOf(y, steep, bands[0][k] + .5 * region[k], bands[1][k], bands[2][k], fields)];
+            // Borders are frayed, not drawn with a pen.
+            const Vec& q = middle.up[k];
+            Random own{mixed(uint64_t(int64_t(q[0] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[1] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[2] * 0x1p40)) ^ 11)))};
+            const double fray = 2.45 * (own.uniform() + own.uniform() - 1), spot = own.uniform(-.12, .12);
+            out.kind[k] = coverAt(y + 6 * fray, steep + .015 * fray, bands[0][k] + .5 * region, bands[1][k], bands[2][k] + spot + .5 * tiny[k], fields);
+            out.color[k] = Land::coverColors[out.kind[k]];
             continue;
         }
-        const double mount = std::pow((h.high[a] + h.high[b + 1]) / 2, 1.2);
-        const double more = std::sqrt((hill + rock * mount * mount) / 2), rise = std::min(52., .055 * c) + mount * std::min(500., .25 * c);
+        const double relief = (h.relief[a] + h.relief[b + 1]) / 2, soft = softness(y, wide[k][Regions::old]);
+        const double more = std::sqrt(std::max(0., steeper[0] + soft * soft * steeper[1])) * relief, rise = 12 + higher * relief;
         double sum[3]{};
         for (int s = 0; s < samples; ++s) {
             double tone[3];
             for (int b = 0; b < 3; ++b) tone[b] = known[b] * bands[b][k] + (known[b] < 1 ? normal(chance[b]) : 0);
-            const auto kind = coverOf(y + normal(rise), std::hypot(steep + normal(more), normal(more)), tone[0] + .5 * region[k], tone[1], tone[2], fields);
+            // Some places are even and some rough.
+            const double rough = random.uniform(0, 1.7) * more, a = steep + normal(rough), b = normal(rough);
+            const auto kind = coverAt(y + normal(rise), std::sqrt(a * a + b * b), tone[0] + .5 * region, tone[1], tone[2], fields);
             if (!s) out.kind[k] = kind;
             for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[kind][i];
         }
@@ -473,14 +979,15 @@ double Planet::Ground::heightAt(double x, double z) const {
 
 double Planet::height(const Vec& place, double cell) const {
     Sheet at(seed, place);
-    return heightsOf(at, cell).y[0];
+    return heightsOf(at, Regions(at, cell), cell).y[0];
 }
 
 Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
     // One more point on each side gives normals that all neighbors agree on.
     constexpr int n = row, wider = n + 2;
     Sheet at(seed, tile, tile.x * cells - 1, tile.z * cells - 1, wider, false);
-    const auto h = heightsOf(at, tile.cell());
+    const Regions regions(at, tile.cell());
+    const auto h = heightsOf(at, regions, tile.cell());
     std::vector<Vec> p(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     Ground out{tile, tile.origin(), 1e30f, -1e30f, {}, {}, {}, {}, {}};
@@ -498,7 +1005,7 @@ Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
             out.low = std::min(out.low, out.height.back()), out.high = std::max(out.high, out.height.back());
         }
     Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
-    auto covers = coversOf(middle, p.data(), h, wider);
+    auto covers = coversOf(middle, regions, p.data(), h, wider);
     out.cover = std::move(covers.kind), out.color = std::move(covers.color);
     if (trees)
         for (size_t k = 0; k < out.cover.size(); ++k)
@@ -525,7 +1032,8 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     const int span = 1 << tile.level, n = 16 * span, wider = n + 3;
     const Tile coarse{tile.face, 2, 0, 0};
     Sheet at(seed, coarse, tile.x * n - 1, tile.z * n - 1, wider, false);
-    const auto h = heightsOf(at, c);
+    const Regions regions(at, c);
+    const auto h = heightsOf(at, regions, c);
     std::vector<Vec> p(at.size()), slope(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     for (int j = 1; j <= n + 1; ++j)
@@ -534,7 +1042,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
             slope[k] = slopeOf(cross(p[k + wider] - p[k - wider], p[k + 1] - p[k - 1]), at.up[k]);
         }
     Sheet middle(seed, coarse, tile.x * n, tile.z * n, n, true);
-    const auto kind = coversOf(middle, p.data(), h, wider).kind;
+    const auto kind = coversOf(middle, regions, p.data(), h, wider).kind;
     std::vector<Tree> out;
     if (std::none_of(kind.begin(), kind.end(), forested)) return out;
     const Patches patches(seed, tile, 0);

@@ -96,6 +96,23 @@ class Band {
             }
         }
     }
+    // The same with the slopes along x and z, per meter.
+    void addSlopes(const double* x, const double* z, const double* weight, const int* to, size_t count, double* out, double* dx, double* dz) const {
+        for (size_t k = 0; k < count; ++k) {
+            if (weight[k] <= 0) continue;
+            const Spline s(x[k] * scale, i0), t(z[k] * scale, j0);
+            const double a = x[k] * scale - std::floor(x[k] * scale), b = z[k] * scale - std::floor(z[k] * scale);
+            const double ds[4]{-.5 * (1 - a) * (1 - a), 1.5 * a * a - 2 * a, .5 + a - 1.5 * a * a, .5 * a * a};
+            const Four dt{-.5 * (1 - b) * (1 - b), 1.5 * b * b - 2 * b, .5 + b - 1.5 * b * b, .5 * b * b}, tw = four(t.w);
+            const double* v = &values[size_t(s.at) * m + t.at];
+            const Four r0 = four(v), r1 = four(v + m), r2 = four(v + 2 * m), r3 = four(v + 3 * m);
+            const Four rows = s.w[0] * r0 + s.w[1] * r1 + s.w[2] * r2 + s.w[3] * r3, turn = ds[0] * r0 + ds[1] * r1 + ds[2] * r2 + ds[3] * r3;
+            const Four y = tw * rows, yx = tw * turn, yz = dt * rows;
+            const double w = weight[k] * 4.5;
+            out[to[k]] += w * (y[0] + y[1] + y[2] + y[3]);
+            dx[to[k]] += w * scale * (yx[0] + yx[1] + yx[2] + yx[3]), dz[to[k]] += w * scale * (yz[0] + yz[1] + yz[2] + yz[3]);
+        }
+    }
     // The same for n x n places, x first. Sharing the work of rows and columns
     // is what makes a tile cheap.
     std::vector<double> grid(double x, double z, double step, int n) const {
