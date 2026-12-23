@@ -1834,10 +1834,18 @@ bool RayRenderer::showLevels(bool on) {
 bool RayRenderer::shapesReflect() const {
     const auto& materials = m_materials.materials();
     const auto& nodes = m_csgScene.nodes();
-    return std::any_of(nodes.begin(), nodes.end(), [&](const auto& n) {
+    const auto reflects = [&](const auto& n) {
         const auto type = n.materialId < materials.size() ? materials[n.materialId].type : 0;
         return type == uint32_t(parametric::MaterialType::Metal) || type == uint32_t(parametric::MaterialType::Glass);
-    });
+    };
+    if (std::any_of(nodes.begin(), nodes.end(), reflects)) return true;
+    for (size_t i = 0; i < ownInstances(); ++i) {
+        const auto& own = m_meshInstances[i];
+        const auto& mesh = m_meshRanges[own.meshId];
+        const auto first = m_meshTriangles.begin() + mesh.triBase;
+        if (own.materialId == UINT32_MAX ? std::any_of(first, first + mesh.triCount, reflects) : reflects(own)) return true;
+    }
+    return false;
 }
 
 Focus RayRenderer::focus() const {

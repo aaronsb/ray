@@ -592,12 +592,13 @@ int nearsShapes(ivec2 pixel) {
     }
     for (uint i=0u; i<ownMeshes; ++i) {
         MeshInstance inst = meshInstances[i];
-        if (inst.materialId == 0xffffffffu) continue; // the kinds of ground, which nobody sees
         MeshBounds box = meshBounds[inst.meshId];
         vec4 middle = vec4(.5*(box.low+box.high),1.);
         vec3 half_ = .5*(box.high-box.low), at = vec3(dot(inst.l2w0,middle),dot(inst.l2w1,middle),dot(inst.l2w2,middle));
         half_ = vec3(dot(abs(inst.l2w0.xyz),half_),dot(abs(inst.l2w1.xyz),half_),dot(abs(inst.l2w2.xyz),half_));
-        most = max(most,nearsBox(at-half_,at+half_,pc.camPos,d,1.1*spread,sun));
+        // A mesh with materials of its own is matte, or the picture has no shares.
+        int near = nearsBox(at-half_,at+half_,pc.camPos,d,1.1*spread,sun);
+        most = max(most,inst.materialId == 0xffffffffu || materials[inst.materialId].type == MAT_DIFFUSE ? min(near,1) : near);
     }
     return most;
 }
@@ -1905,7 +1906,7 @@ void sampleLight(uint i) {
     }
     if (averaging) return;
     if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
-    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),sampleCausticMap(p,n));
+    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),causticLight(p,n));
     if (levels) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);

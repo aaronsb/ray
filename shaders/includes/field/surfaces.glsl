@@ -35,9 +35,16 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 const float patchesReach = 60.;
 float fieldSure = 0.; // how well the last answer was known, 0 to 1
 
+#ifndef ROOM_FIELD
+// Ground and plants, not the meshes that the scene brings itself.
+bool ofLand(uint surface) {
+    return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes);
+}
+#endif
+
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #ifndef ROOM_FIELD
-    if (manyInstances && (bare || surface < 2u || surface >= 0x80000000u || distance(p,pc.camPos) > patchesReach)) return landscapeLight(p,n);
+    if (manyInstances && (bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) return landscapeLight(p,n);
 #endif
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
@@ -235,6 +242,22 @@ bool splatted(uint surface) {
            (meshInstances[surface & 0x7fffffffu].flags & 4u) != 0u;
 }
 
+#if FEATURE_CAUSTIC_MAP
+// The photons only meet shapes and the scene's own meshes. In a landscape the
+// air, clouds, hills and trees take their share of the sun here.
+vec3 causticLight(vec3 p, vec3 n) {
+    vec3 found = sampleCausticMap(p,n);
+#ifndef ROOM_FIELD
+    vec3 sun, color;
+    if (manyInstances && any(greaterThan(found,vec3(0.))) && getSunLight(sun,color)) {
+        float leaves = treeShade(p,sun);
+        found *= cloudShade(p)*hillShade(p)*airGain(p,sun)*(leaves < 0. ? 1. : leaves);
+    }
+#endif
+    return found;
+}
+#endif
+
 vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     vec3 indirect = gatherLight(p,n,surface,primary);
     if (debugField()) return indirect;
@@ -243,7 +266,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
-    result += sampleCausticMap(p,n)*albedo;
+    result += causticLight(p,n)*albedo;
 #endif
     return result;
 }
@@ -254,6 +277,14 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
 uint bounceSurfaceId;  // what the last ray met, 0 for nothing
 bool bouncePasses;     // it goes on from there, by way of a mirror or glass
 vec3 bounceTo, bounceTint;
+#ifndef ROOM_FIELD
+void passOn(Material m, vec3 at, vec3 n, vec3 d, out vec3 p) {
+    bouncePasses = true;
+    p = at+(m.type == MAT_METAL ? 2. : -2.)*EPSILON*n*(dot(d,n) < 0. ? 1. : -1.);
+    bounceTo = m.type == MAT_METAL ? reflect(d,n) : d; // glass bends it, which hardly shows in a mean
+    bounceTint = m.type == MAT_METAL ? vec3(m.r,m.g,m.b) : sqrt(vec3(m.r,m.g,m.b));
+}
+#endif
 bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 albedo, out vec3 light) {
     light = vec3(0.);
     bounceSurfaceId = 0u;
@@ -275,6 +306,9 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
     uint meshMat, instance, face;
     if (pc.numMeshes != 0u && hitMeshes(Ray(origin,d),EPSILON,nearest,meshT,meshN,meshMat,instance,face)) {
         Material m = materials[meshMat];
+#ifndef ROOM_FIELD
+        if (manyInstances && (m.type == MAT_METAL || m.type == MAT_GLASS)) passOn(m,origin+meshT*d,meshN,d,p);
+#endif
         if (m.type != MAT_DIFFUSE) return false;
         bounceSurfaceId = 0x80000000u | instance;
         p = origin+meshT*d;
@@ -300,10 +334,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
         // leaves the wall on its far side has not seen the light there.
         if (manyInstances && m.type != MAT_GLASS && dot(d,n) > 0.) return false;
         if (manyInstances && (m.type == MAT_METAL || m.type == MAT_GLASS)) {
-            bouncePasses = true;
-            p = origin+t*d+(m.type == MAT_METAL ? 2. : -2.)*EPSILON*n*(dot(d,n) < 0. ? 1. : -1.);
-            bounceTo = m.type == MAT_METAL ? reflect(d,n) : d; // glass bends it, which hardly shows in a mean
-            bounceTint = m.type == MAT_METAL ? vec3(m.r,m.g,m.b) : sqrt(vec3(m.r,m.g,m.b));
+            passOn(m,origin+t*d,n,d,p);
         }
 #endif
         if (m.type != MAT_DIFFUSE && m.type < MAT_CHECKER) return false;
@@ -433,8 +464,8 @@ void updateSurface() {
             if (hit) {
                 sum += through*light;
                 through *= albedo;
-                sum += through*gatherLight(p,normal,bounceSurfaceId,false)*(bounceSurfaceId >= 0x80000000u ? 1. : fieldSure);
-                going = bounceSurfaceId < 0x80000000u && fieldSure < 1.;
+                sum += through*gatherLight(p,normal,bounceSurfaceId,false)*(ofLand(bounceSurfaceId) ? 1. : fieldSure);
+                going = !ofLand(bounceSurfaceId) && fieldSure < 1.;
                 through *= 1.-fieldSure;
                 from = p+normal*(2.*EPSILON);
                 to = cosineWeightedHemisphere(normal,rand(),rand());

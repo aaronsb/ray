@@ -15,6 +15,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <algorithm>
+#include <set>
 #include <cstring>
 #include <future>
 #include <cmath>
@@ -1397,7 +1398,7 @@ void RayRenderer::createComputePipeline() {
         false,
         false,
         false,
-        0
+        m_land ? uint32_t(ownInstances()) : 0
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1429,10 +1430,7 @@ void RayRenderer::createComputePipeline() {
     if (m_worldTree && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
         std::all_of(m_meshTriangles.begin(), m_meshTriangles.end(), [&](const auto& t) { return matte(t.materialId); }) &&
         (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }))) {
-        // The first instances of a land are the scene's own, and "covers" is
-        // always among them.
-        const uint32_t ownMeshes = m_land ? uint32_t(ownInstances()) : 0;
-        const bool shares = m_csgScene.rootCount() || ownMeshes > 1;
+        const bool shares = m_csgScene.rootCount() || settings.ownMeshes;
         std::map<uint32_t, std::future<VkPipeline>> made;
         const auto make = [&](uint32_t pass, bool bare, bool matteShapes) {
             return std::async(std::launch::async, [&, pass, bare, matteShapes] {
@@ -1441,7 +1439,6 @@ void RayRenderer::createComputePipeline() {
                 own.bare = bare;
                 own.shares = shares;
                 own.matteShapes = matteShapes;
-                own.ownMeshes = ownMeshes;
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;
@@ -1918,6 +1915,11 @@ void RayRenderer::updateCausticGridBounds() {
 // The hash accumulates across frames; a scene or sun change clears it first.
 void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
     if (!m_causticsActive) return;
+    // Below the horizon the sun of a land gives no light, and its rays would
+    // come up through the ground.
+    float sunDirX, sunDirY, sunDirZ;
+    m_lights.sun.getDirection(sunDirX, sunDirY, sunDirZ);
+    if (m_land && sunDirY <= 0) return;
 
     const auto* lamp = m_physics ? &m_physics->scene() : nullptr;
     const bool cacheable = lamp && lamp->bounds;
@@ -1973,10 +1975,6 @@ void RayRenderer::recordCausticsPass(VkCommandBuffer cmdBuf) {
         m_causticPasses = 0;
         m_causticsNeedUpdate = false;
     }
-
-    // Sun direction: getDirection gives the direction TO the sun
-    float sunDirX, sunDirY, sunDirZ;
-    m_lights.sun.getDirection(sunDirX, sunDirY, sunDirZ);
 
     CausticsPushConstants pc{};
     pc.gridWidth = pc.gridHeight = causticPhotonGrid();
@@ -2369,11 +2367,21 @@ void RayRenderer::buildAccelerationStructures() {
         m_devFuncs->vkFreeMemory(dev, memory, nullptr);
     };
 
+    // On a land this tree serves the caustics alone. It leaves out plants and
+    // ground, which have a tree of their own and change while it stays.
+    std::set<uint32_t> own;
+    for (size_t i = 0; m_land && i < ownInstances(); ++i) own.insert(m_meshInstances[i].meshId);
+    std::set<uint32_t> ownMasks;
+    for (uint32_t id : own) ownMasks.insert(id % 7);
+    const bool sharedMasks = ownMasks.size() < own.size();
+
     std::vector<VkAccelerationStructureInstanceKHR> instances;
     auto add = [&](VkAccelerationStructureGeometryKHR geometry, uint32_t count, uint32_t mask, uint32_t id) {
         geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
         auto& as = m_bottomLevels.emplace_back();
         build(geometry, count, as);
+        const bool mesh = geometry.geometryType == VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        if (m_land && mesh && !own.count(id)) return;
         VkAccelerationStructureDeviceAddressInfoKHR info{};
         info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
         info.accelerationStructure = as.handle;
@@ -2381,6 +2389,9 @@ void RayRenderer::buildAccelerationStructures() {
         inst.transform.matrix[0][0] = inst.transform.matrix[1][1] = inst.transform.matrix[2][2] = 1;
         inst.mask = mask;
         inst.instanceCustomIndex = id;
+        // Meshes of a land are opaque. Where two share a mask, mesh.glsl has
+        // to see each candidate to tell them apart.
+        if (m_land && mesh && sharedMasks) inst.flags = VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
         inst.accelerationStructureReference = m_vkGetAccelerationStructureDeviceAddressKHR(dev, &info);
         instances.push_back(inst);
     };

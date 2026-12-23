@@ -868,7 +868,7 @@ int main(int argc, char** argv) {
         const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
         CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
         CHECK(!parametric::SceneLoader::loadString(around + still + " (land (seed 3))", ball));
-        CHECK(!loads(base));
+        CHECK(loads(base)); // glass casts its light on a land as well
         parametric::SceneData breeze;
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
         CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (color 1))", breeze));
