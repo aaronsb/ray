@@ -229,7 +229,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     std::vector<std::array<float, 3>> color; // a cell of the flat land has that of its cover
     std::optional<Land::Ground> square;
     std::optional<Planet::Ground> piece;
-    const double west = t.west(), north = t.north();
+    const double west = flat(t).west(), north = flat(t).north(); // of the flat land
     if (planet) {
         piece = planet->ground(t, trees);
         n.origin = piece->origin;

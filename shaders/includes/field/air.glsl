@@ -15,8 +15,9 @@ const uint airTable = airStart+airMost.x*airMost.y*uint(airSteps), skyStart = ai
 // the finest cell, and 1 if there is anything.
 const int hillSide = 256, hillGrids = 4;
 const uint hillStart = skyStart+skyGrid.x*skyGrid.y;
-float hillShade(vec3 p) {
+float hillShade(vec3 p, out bool sure) {
     vec4 place = canopy[hillStart];
+    sure = false;
     if (place.w == 0.) return 1.;
     vec2 off = p.xz-place.xy;
     float cell = place.z, reach = max(abs(off.x),abs(off.y));
@@ -30,8 +31,10 @@ float hillShade(vec3 p) {
     // The edge widens a little with the cells and hides them. Nothing is known
     // beyond the widest grid.
     float edge = smoothstep(.40,.49,reach/(cell*float(hillSide)));
+    sure = abs(p.y-top) > 20.+1.5*cell;
     return mix(smoothstep(-1.-.25*cell,1.+.25*cell,p.y-top),1.,grid == hillGrids-1 ? edge : 0.);
 }
+float hillShade(vec3 p) { bool sure; return hillShade(p,sure); }
 uvec2 airGrid() { return min((uvec2(pc.width,pc.height)+7u)/8u+1u,airMost); }
 
 // Height over the sea, exact also where the Earth bends away.

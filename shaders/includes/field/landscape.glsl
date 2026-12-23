@@ -154,8 +154,16 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it stands in
     // until there are enough of them.
     float mapped = treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
-    // The map knows no hills. Rays to the ground alone find them.
-    bool bare = far == 1.;
+    // The map knows no hills. Another tells where they surely shade or not,
+    // and rays that meet ground alone find the edges. No tree casts a shadow
+    // further away than the map reaches.
+    bool bare = far == 1. || (mapped < 0. && away > 1000.);
+    if (bare) {
+        bool sure;
+        float hills = hillShade(p,sure);
+        mapped = mapped < 0. ? 1. : mapped;
+        if (sure) return mapped*hills;
+    }
     // Told apart by where the instance stands. Its number may go to another.
     if ((surface & 0x80000000u) != 0u) {
         MeshInstance inst = meshInstances[surface & 0x7fffffffu];
