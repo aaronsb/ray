@@ -2573,6 +2573,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         // Light remembered from before a tile came late is in doubt. Its age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
         if (m_land->late) m_lateFrame = pc.fieldFrame;
+        else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
         if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
     }
     pc.numMeshes = uint32_t(m_meshRanges.size());
@@ -2755,7 +2756,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "edges");
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
-    if (m_worldTree && m_worldTree->lampCount) sendRays(cmdBuf, pc, false);
+    if (m_worldTree && (m_worldTree->lampCount || !m_levelPass)) sendRays(cmdBuf, pc, false);
     if (m_levelPass) recordLevels(cmdBuf, pc);
     m_camera = view;
     if (m_levelPass) smoothEdges(cmdBuf);

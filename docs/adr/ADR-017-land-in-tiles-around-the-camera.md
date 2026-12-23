@@ -17,7 +17,7 @@ The first landscape was written to files once, with its detail around one spot. 
 1. **The world is a function.** Height, ground cover and plants follow from a seed and a place alone (`src/parametric/land`). Any tile can be made at any time, on any thread, and fits its neighbors without knowing them.
 2. **Detail is a quadtree around the live camera.** A tile splits into four when its cells or Gaussians would look too wide from here. Ground and forest have trees of their own, since they need detail at different distances.
 3. **A tile stays until all four that replace it are ready.** Threads make tiles and a few reach the GPU in each frame, so a fast camera sees coarser land for a moment and never a hole or a stall.
-4. **Trees keep their places through all levels.** Whole models up to 700 m, about ten Gaussians merged from the same model up to 1.8 km, about four up to 3.3 km, then one Gaussian for each stand of trees.
+4. **Trees keep their places through all levels.** Whole models up to 700 m, about ten Gaussians merged from the same model up to 1.8 km, about four up to 3.3 km, then one Gaussian for each stand of trees. In the middle of the picture the last two distances are up to twice as far, see [ADR-015](ADR-015-splat-levels-for-distant-copies.md). When the buffer of tiles is full, that addition goes first, and whole trees only after it.
 5. **Slots have fixed sizes.** Every slot of ground owns a part of the vertex buffer and a hierarchy for rays, which is built again when a new tile moves in.
 6. **Rays only meet plants they need:** those drawn as triangles, and those near enough to cast a shadow into the view. A scene with solids that could mirror the world keeps all plants within 700 m.
 7. **Maps of shadow and canopy follow the camera.** Threads draw them anew every 250 m into a second buffer, and the GPU copies them over between frames.
@@ -34,7 +34,7 @@ Radeon RX 7900 XTX, 1833 x 997, splats on, a virtual display with 60 frames per 
 | The same, with a slim pipeline for each pass | 18 to 22 ms | 11 to 14 ms |
 | 2 km out of the valley at 100 m/s, in tiles, with those pipelines | 18 ms, one in 20 above 31 ms | 10 ms |
 
-The two landscapes are not the same picture: forest in tiles is as dense everywhere as it was in the valley. A tile takes 1 to 7 ms to make on one thread. All of the about 1,500 tiles of a first view take 3 s, and a window shows what it has after 0.6 s. Threads make the tile that looks largest from the camera first. The Gaussians of all tiles take 15 million places, or 0.8 GB.
+The two landscapes are not the same picture: forest in tiles is as dense everywhere as it was in the valley. A tile takes 1 to 7 ms to make on one thread. All of the about 1,500 tiles of a first view take 3 s, and a window shows what it has after 0.6 s. Threads make the tile that looks largest from the camera first. The Gaussians of all tiles take 15 million places, or 0.8 GB. With the focus of ADR-015 it is up to 23 million after a turn all around, in a buffer of 24 million, or 1.3 GB.
 
 One shader holds all passes, and the driver gives each ray the memory that the largest of them needs. A pipeline that serves one pass, in a scene of matte meshes in the sun, leaves out everything else. The pass for the camera's rays fell from 15 to 6.6 ms. Rooms with glass and mirrors gain nothing from it.
 

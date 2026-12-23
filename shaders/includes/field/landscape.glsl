@@ -236,8 +236,16 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
 }
 
 // Pass 31 sends the rays, pass 32 sizes it.
+//
+// It also goes through a part of the table in every frame, all of it in 128,
+// and drops what nobody used for 14 steps of time. The 4 bits would start
+// over, and an old answer would pass for a new one.
 void sizeSun(uint i) {
-    if (i != 0u) return;
+    if (i != 0u) {
+        uint slot = (pc.fieldFrame & 127u)*(sunSlots/128u)+i-1u, word = i <= sunSlots/128u ? sunSeen[slot] : 0u;
+        if (word != 0u && (sunTime()-(word >> 8) & 15u) >= 14u) sunSeen[slot] = 0u;
+        return;
+    }
     sunGroups = (min(sunAsked,sunBudget)+255u)/256u;
     sunY = sunZ = 1u;
 }

@@ -1661,11 +1661,11 @@ void sizeLevels(uint i, bool sorting) {
         if (n+i < uint(liveCenter.length())) liveCenter[n+i] = vec4(0.);
         if (i == 0u) {
             splatsSeen = levelCount; // for the CPU
-            groupsSeen = runCount;
             sortGroups = (n+255u)/256u;
             sortY = sortZ = 1u;
         }
     } else if (i == 0u) {
+        groupsSeen = runCount; // also those without room
         runCount = min(runCount,uint(run.length()));
         runGroups = (runCount+3u)/4u;
         runY = runZ = 1u;
@@ -1845,7 +1845,7 @@ void sampleLight(uint i) {
 void main() {
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (thisPass == 32u) { sizeSun(gl_GlobalInvocationID.x+gl_GlobalInvocationID.y); return; }
+    if (thisPass == 32u) { sizeSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }

@@ -19,7 +19,7 @@ A landscape holds many copies of a few plants. Up close their triangles matter. 
 3. **Pick by size on screen.** An instance is drawn as triangles until its leaves shrink to about a pixel, then as the finest level that fits a budget. Far instances are hidden from camera rays only. They still cast shadows and show in reflections.
 4. **Draw only what shows.** Groups of 64 splats are tested against the traced depth and against how deep the splats of the last frame let one see.
 5. **Spend detail where the camera looks.** When the budget does not reach for everything, splats may be twice as wide in the corners of the picture as in its middle, along a Gaussian. Tiles of forest in the middle show single trees from up to twice as far away. This focus leads a turn by about 0.3 seconds, and tiles in it are made first.
-6. **Take more time at rest.** The budget is 2 million splats in a moving view. It grows to 4 million, bit by bit, once the camera has been still for 15 frames.
+6. **Take more time at rest.** The budget is 2 million splats in a moving view. Once the camera has been still for 15 frames it grows bit by bit, up to 4 million, as long as a frame takes the GPU less than 15 ms. The buffers for sorting and drawing take about 600 MB for that, twice as much as for 2 million.
 
 ## Evidence, 22 December 2026
 

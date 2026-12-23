@@ -56,6 +56,7 @@ struct RayRenderer::LiveLand {
         uint32_t first = UINT32_MAX;      // of its Gaussians in the buffer
         uint64_t used = 0, stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
+        float height = 0;                 // about that of its ground, from the tile around it
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
@@ -123,6 +124,7 @@ struct RayRenderer::LiveLand {
     QVector3D trail;           // the direction of view, following with a delay
     QElapsedTimer sinceFrame;
     float reach = treeReach; // of whole trees, less when there are too many
+    float extra = 1;         // of the forest that the focus adds, less when there is no room
 
     std::vector<std::thread> threads;
     std::atomic<int> making{0}; // threads that have a tile in work
@@ -133,7 +135,7 @@ struct RayRenderer::LiveLand {
     void work();
     void make(Node& n) const;
 
-    Node& want(Kind kind, const Tile& tile);
+    Node& want(Kind kind, const Tile& tile, const Node* parent = nullptr);
     void rank(Node& n) const;
     bool splits(Node& n) const;
     float closer(const Node& n) const;

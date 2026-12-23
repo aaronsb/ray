@@ -395,12 +395,13 @@ void RayRenderer::LiveLand::make(Node& n) const {
 
 // ---- The quadtrees
 
-RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& tile) {
+RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& tile, const Node* parent) {
     auto& slot = nodes[kind][keyOf(tile)];
     if (!slot) {
         slot = std::make_unique<Node>();
         slot->kind = kind;
         slot->tile = tile;
+        if (parent) slot->height = (parent->lo[1] + parent->hi[1]) / 2;
         slot->stamp = ++stamps;
         ++pending;
         rank(*slot);
@@ -419,7 +420,9 @@ void RayRenderer::LiveLand::rank(Node& n) const {
     const auto& t = n.tile;
     const auto square = flat(t);
     const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
-    const Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
+    Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
+    const Vec up = planet ? unit(at) : Vec{0, 1, 0};
+    for (int k = 0; k < 3; ++k) at[k] += n.height * up[k];
     const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * t.size();
     // What shows in the middle comes before what is behind the camera.
     const auto d = (n.kind == Sky ? sky : frame).toScene(at) - eye;
@@ -448,7 +451,7 @@ float RayRenderer::LiveLand::closer(const Node& n) const {
     if (focus.edge >= 1) return 1;
     const auto d = middle(n) - eye;
     const float share = (std::max(focus.at(d, n.radius()), soon.at(d, n.radius())) - focus.edge) / (1 - focus.edge);
-    return (1 + share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
+    return (1 + extra * share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
 }
 
 bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from) const {
@@ -474,7 +477,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
         bool all = true;
         for (int i = 0; i < 4; ++i) {
             if (hidden(n.tile.child(i), from)) continue;
-            child[i] = &want(n.kind, n.tile.child(i));
+            child[i] = &want(n.kind, n.tile.child(i), &n);
             all &= child[i]->ready;
         }
         if (all) {
@@ -610,6 +613,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     }
     QElapsedTimer begun;
     begun.start();
+    bool lacking = false; // a tile found no place
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
     for (;;) {
         // Bring what the threads made to the GPU, the nearest first.
@@ -626,6 +630,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             n->ready = place(cmd, *n);
             full |= !n->ready;
         }
+        lacking = full;
         for (int k = 0; k < (weather ? kinds : Sky); ++k) {
             shown[k].clear();
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
@@ -648,7 +653,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             for (auto& kind : nodes)
                 for (auto& [key, n] : kind) wait[n->kind][n->tile.level] += !n->ready, splats += n->first == UINT32_MAX ? 0 : n->splats.splats.size();
             for (auto& s : shown) for (auto* n : s) ++tiles[n->kind][n->tile.level];
-            printf("land frame %llu full %d reach %.0f slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, room[0], room[1], splats * 1e-6);
+            printf("land frame %llu full %d reach %.0f extra %.2f slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, room[0], room[1], splats * 1e-6);
             for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
         }
         if (!first || !pending || full) break;
@@ -659,13 +664,17 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         done.wait_for(hold, std::chrono::milliseconds(2));
     }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
-    // Fewer whole trees when there is too much of everything, until it fits.
-    bool fits = makeRoom();
+    // When there is too much of everything, the focus gives way first, and
+    // then there are fewer whole trees, until it fits. Some always stay. The
+    // way back is slow, or tiles would come and go.
+    const bool stored = makeRoom() && !lacking;
+    extra = stored ? std::min(1.f, extra + .002f) : std::max(0.f, extra - .05f);
+    bool fits = stored || extra > 0;
     size_t idle = 0;
     for (auto* n : treeOwner) idle += !n || n->used + 5 < now;
     fits &= idle > treeSlots / 16;
     static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
-    reach = fits ? std::min(most, reach * 1.02f) : reach * .97f;
+    reach = fits ? std::min(most, reach * 1.02f) : std::max(200.f, reach * .97f);
     rebuild(cmd);
     // Grass and ferns only show close by.
     for (auto* n : shown[Forest]) {

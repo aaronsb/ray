@@ -485,7 +485,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 500000, tileSplats = 20000000;
+    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = 24000000;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
@@ -702,12 +702,20 @@ struct RayRenderer::LevelPass {
         // A moving view has to be quick. One that rests can take its time, so it
         // gets finer bit by bit, up to twice the splats.
         const bool moved = eye != lastEye || forward != lastForward;
+        const bool jumped = (eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
-        if (moved) settling = 50; // the opening of the eye takes a moment too
-        if (r.m_land && r.m_land->changed) settling = std::max(settling, 24); // new tiles blend in over 16 frames
-        if (!resting) room = std::max(.5f * capacity, .95f * room);
-        else if (resting > 15 && room < capacity) room = std::min(float(capacity), 1.02f * room), settling = std::max(settling, 8);
+        // Smoothing adds 1/16 of each frame, and after this many 1 % of an old
+        // picture is left.
+        constexpr int blend = 72;
+        if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the opening of the eye takes a moment too
+        // It stops where a frame would take longer than 1/60 s on the GPU, and
+        // gives some back above that.
+        const float half = .5f * capacity, spent = r.m_shownGpuMs;
+        if (jumped) room = half, share = std::max(share, .7f); // what shows now is anyone's guess
+        else if (!resting) room = std::max(half, .95f * room);
+        else if (resting > 15 && room < capacity && spent < 15) room = std::min(float(capacity), 1.02f * room), settling = std::max(settling, blend);
+        else if (resting > 15 && room > half && spent > 18) room = std::max(half, .98f * room), settling = std::max(settling, blend);
         // The GPU leaves out what is hidden and tells how much an earlier frame
         // drew. With that share, the CPU can tell what a width will bring, so
         // a sudden view never asks for more than fits.
@@ -732,7 +740,7 @@ struct RayRenderer::LevelPass {
             }
             // Finer again only bit by bit, which hides the change.
             const float next = share * wanted(least) <= .8f * room ? least : high;
-            if (std::abs(next / used - 1) > .01f) settling = std::max(settling, 8);
+            if (std::abs(next / used - 1) > .01f) settling = std::max(settling, blend);
             used = std::max(next, .9f * used);
         }
         asked[frame % asked.size()] = wanted(used);
@@ -1866,7 +1874,7 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
     barrier(compute, write, compute, read | write);
     start(32);
-    vk->vkCmdDispatch(cmd, 1, 1, 1);
+    vk->vkCmdDispatch(cmd, 1 + (1 << 24) / 128 / 256, 1, 1); // and forgets old answers, see sizeSun
     barrier(compute, write, compute | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | transfer, read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
     if (m_stats) {
         const VkBufferCopy asked{12, raysAsked(m_window->currentFrame()) + (splats ? 4 : 0), 4};
