@@ -57,7 +57,7 @@ uint findShadowCell(uvec2 key, bool add) {
 }
 
 // Emitters, then point lights without the sun.
-uint shadowSources() { return pc.numEmissiveLights+pc.numLights-1u; }
+uint shadowSources() { return lampCount+lightCount-1u; }
 
 // Lamps that have not moved since a frame, so that what was seen then holds.
 uint steadyLamps(uint since) {

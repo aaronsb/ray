@@ -367,6 +367,11 @@ std::vector<double> Land::heights(double x0, double z0, double step_, int n, dou
 
 double Land::height(double x, double z, double cell) const { return heights(x, z, 0, 1, cell)[0]; }
 
+std::vector<float> Land::grid(double west, double north, double cell, int n) const {
+    const auto y = heights(west, north, cell, n, cell);
+    return {y.begin(), y.end()};
+}
+
 Land::Ground Land::ground(const Tile& tile, bool trees) const {
     // One more point on each side gives slopes that both neighbors agree on.
     constexpr int n = cells + 1, row = n + 2;
@@ -448,9 +453,11 @@ std::vector<Land::Plant> Land::plants(const Ground& ground) const {
     Random random{tupleHash({seed, tile.face, tile.level, tile.x, tile.z, 8})};
     for (int k = 0; k < int(undergrowth * size * size); ++k) {
         const double a = random.uniform(0, size), b = random.uniform(0, size), x = west + a, z = north + b;
-        if (!forested(ground.cover[size_t(int(b / tile.cell())) * cells + size_t(int(a / tile.cell()))])) continue;
+        const Cover cover = ground.cover[size_t(int(b / tile.cell())) * cells + size_t(int(a / tile.cell()))];
+        const bool open = cover == Meadow0 || cover == Meadow1 || cover == Field;
+        if (!forested(cover) && !open) continue;
         const double shade = .55 * wide(x, z) + .4 * mid(x, z) + random.normal(.4);
-        const auto& kind = small[shade < 0 || random.uniform() < .3 ? 2 : random.uniform() < .6 ? 1 : 0];
+        const auto& kind = small[open || shade < 0 || random.uniform() < .3 ? 2 : random.uniform() < .6 ? 1 : 0];
         const int variant = int(random.uniform(0, kind.count));
         const double scale = random.uniform(.7, 1.4);
         add(uint32_t(kind.first + variant), x, z, scale, random.uniform(0, 360));

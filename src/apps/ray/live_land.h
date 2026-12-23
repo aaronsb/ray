@@ -116,4 +116,5 @@ struct RayRenderer::LiveLand {
     char* spareMap = nullptr;
     void refreshMaps(VkCommandBuffer cmd, bool first);
     std::vector<WorldTree::Placed> standing() const;
+    void fillHills(QVector3D around, float* to) const;
 };

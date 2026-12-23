@@ -4,7 +4,7 @@
 shared uint batchPath[256];
 
 void recordSegment(vec3 origin, vec3 direction, float distanceToHit) {
-    if (pc.updateGI != 2u || distanceToHit <= 0.) return;
+    if (thisPass != 2u || distanceToHit <= 0.) return;
     vec3 start = (origin - cam.gridOrigin.xyz) * cam.gridScale.xyz;
     vec3 delta = direction * cam.gridScale.xyz * distanceToHit;
     ivec3 cell = ivec3(clamp(start,0.,7.));

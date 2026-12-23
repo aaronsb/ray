@@ -71,7 +71,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     bool vacant = prior.surface == 0u;
     // Keep a visible incumbent across hash collisions. Reclaim its slot
     // after a full stagger cycle out of view, including settled samples.
-    bool readOnly = pc.updateGI == 13u || pc.updateGI >= 15u || (pc.updateGI == 9u && (pc.fieldFlags & 16384u) != 0u);
+    bool readOnly = thisPass == 13u || thisPass >= 15u || (thisPass == 9u && (pc.fieldFlags & 16384u) != 0u);
     if (!readOnly) {
         bool reclaim = !valid && primary && epoch - atomicAdd(gi.samples[id].epoch,0u) > max(4u, pc.sliceCount);
         if (valid && (gi.samples[id].status & 3u) != 0u && !outdated(gi.samples[id].status)) {
@@ -136,9 +136,9 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 // estimate of the visible solar disk, including just outside the shadow.
 // Return a negative result when a general visibility query is needed.
 float sphereVisibility(vec3 p, vec3 dir) {
-    if (pc.numCSGRoots > 16u || pc.causticPasses == 0u) return -1.;
+    if (shapeCount > 16u || pc.causticPasses == 0u) return -1.;
     float visible = 1.;
-    for (uint i = 0; i < pc.numCSGRoots; ++i) {
+    for (uint i = 0; i < shapeCount; ++i) {
         CSGNode node = csgNodes[csgRoots[i]];
         if (node.type != CSG_NODE_PRIMITIVE || materials[node.materialId].type != MAT_GLASS) return -1.;
         CSGPrimitive sphere = csgPrimitives[node.left];
@@ -163,7 +163,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface);
 #endif
 
 vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
-    bool lampsOnly = pc.updateGI == 21u || pc.updateGI == 23u;
+    bool lampsOnly = thisPass == 21u || thisPass == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
     if (!lampsOnly && getSunLight(dir,light) && (litShare(n,dir)>0. || throughLeaf>0.)) {
@@ -195,7 +195,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         // Leaves keep more blue than they pass on, so they glow yellow-green.
         result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
 #ifndef ROOM_FIELD
-        if (manyInstances && visibility > 0.) result *= cloudShade(p)*airGain(p,dir);
+        if (manyInstances && visibility > 0.) result *= cloudShade(p)*hillShade(p)*airGain(p,dir);
 #endif
     }
 #if FEATURE_AREA_LIGHTS
@@ -218,7 +218,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (debugField()) return indirect;
     if (showBounce()) return 6.*indirect;
     // Live Gaussians cover this pixel. It only asks the field for light here.
-    if (primary && pc.updateGI == 0u && splatted(surface)) return indirect;
+    if (primary && thisPass == 0u && splatted(surface)) return indirect;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += sampleCausticMap(p,n)*albedo;
@@ -239,7 +239,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
     float nearest = hit ? t : T_MAX;
     float floorT;
     vec3 floorN;
-    bool onFloor = pc.floorEnabled != 0u && hitFloorPlane(origin,d,pc.floorY,EPSILON,nearest,floorT,floorN);
+    bool onFloor = floorOn != 0u && hitFloorPlane(origin,d,pc.floorY,EPSILON,nearest,floorT,floorN);
     if (onFloor) nearest = floorT;
     // Fixed meshes can bounce light too. The renderer passes no meshes here
     // when they might move.
@@ -259,7 +259,7 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
         albedo = surfaceColor(materials[pc.floorMaterialId],vec3(p.x,0.,p.z));
     } else {
         if (!hit) {
-            if (pc.updateGI == 1u) light = vec3(pc.skyAmbient);
+            if (thisPass == 1u) light = vec3(pc.skyAmbient);
             return false;
         }
         Material m = materials[mat];
@@ -298,7 +298,7 @@ void remember(uint job, uint state, vec3 light) {
 // All light their points in a single place, because the compiler copies
 // directDiffuse into every call and runs out of IDs with several.
 void updateSurface() {
-    bool remembering = pc.updateGI == 21u, sighting = pc.updateGI == 23u;
+    bool remembering = thisPass == 21u, sighting = thisPass == 23u;
     uint lane = gl_LocalInvocationIndex, tier, id, job = 0u, states = 1u;
     uint lanes = 32u;
     Anchor a;

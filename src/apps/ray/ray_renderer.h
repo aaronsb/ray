@@ -341,6 +341,8 @@ private:
 
     // Vulkan resources
     VkPipeline m_computePipeline = VK_NULL_HANDLE;
+    std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
+    void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
@@ -472,6 +474,7 @@ private:
         bool castsCaustics;
         bool updateProbe = false;
         bool moves = false; // has moved since loading, so its light cannot be kept
+        bool ground = false; // land whose corners carry colors
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -496,6 +499,11 @@ private:
     static constexpr int TIMESTAMP_RING = 3;
     VkQueryPool m_timestampPools[TIMESTAMP_RING] = {};
     bool m_timestampWritten[TIMESTAMP_RING] = {};
+    // With RAY_LOG_FRAMES, the GPU time of each part of a frame.
+    static constexpr uint32_t mostMarks = 24;
+    VkQueryPool m_markPools[TIMESTAMP_RING] = {};
+    std::vector<const char*> m_marks[TIMESTAMP_RING];
+    void mark(VkCommandBuffer cmd, const char* ended);
     float m_gpuFrameMs = 0.0f;     // Most recent GPU time for photon pass + eye pass
     double m_gpuMsSum = 0.0;
     uint32_t m_gpuMsCount = 0;

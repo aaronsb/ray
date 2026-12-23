@@ -69,6 +69,8 @@ class Land {
 
     // Height with the detail that a mesh of such cells can show.
     double height(double x, double z, double cell) const;
+    // The same on a square of n x n places that lie a cell apart, x first.
+    std::vector<float> grid(double west, double north, double cell, int n) const;
     // With `trees`, forest shows its soil, because whole trees stand on it.
     Ground ground(const Tile& tile, bool trees = false) const;
     // Everything that grows on a tile of level 0, trees first.

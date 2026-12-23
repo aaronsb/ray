@@ -53,7 +53,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         r.m_meshInstances.push_back(rec);
     };
     firstGround = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i);
+    for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
     firstTree = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]);
     firstSmall = uint32_t(r.m_meshInstances.size());
@@ -166,7 +166,16 @@ void RayRenderer::LiveLand::make(Node& n) const {
         auto add = [&](int i, int j, float down) {
             const size_t k = size_t(j) * side + i;
             const auto& u = ground.normal[k];
-            n.vertices.push_back({float(i * t.cell()), height[k] - down, float(j * t.cell()), u[0], u[1], u[2], 0, 0});
+            // The mean color of the cells around, as groundColor reads it.
+            float sum[3]{}, count = 0;
+            for (int b = std::max(0, j - 1); b < std::min(j + 1, Land::cells); ++b)
+                for (int a = std::max(0, i - 1); a < std::min(i + 1, Land::cells); ++a, ++count)
+                    for (int c = 0; c < 3; ++c) sum[c] += Land::coverColors[ground.cover[size_t(b) * Land::cells + a]][c];
+            uint32_t packed = 0x3f000000u; // never the bits of a number that is none
+            for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
+            float color;
+            memcpy(&color, &packed, 4);
+            n.vertices.push_back({float(i * t.cell()), height[k] - down, float(j * t.cell()), u[0], u[1], u[2], color, float(t.cell())});
         };
         for (int j = 0; j < side; ++j)
             for (int i = 0; i < side; ++i) add(i, j, 0);
@@ -574,12 +583,61 @@ std::vector<RayRenderer::WorldTree::Placed> RayRenderer::LiveLand::standing() co
     return all;
 }
 
+// The height that the shadow of the hills reaches at each place. Seen from a
+// place, the hills toward the sun shade it up to their own height less what
+// the light falls on the way. One sweep that starts on the side of the sun
+// carries that along, and coarser grids tell what lies beyond the edge.
+void RayRenderer::LiveLand::fillHills(QVector3D around, float* to) const {
+    constexpr int n = WorldTree::hillSide, grids = WorldTree::hillGrids;
+    constexpr double finest = 12;
+    float sx, sy, sz;
+    r.m_lights.sun.getDirection(sx, sy, sz);
+    const double flat = std::max(1e-3, std::hypot(double(sx), double(sz))), dx = sx / flat, dz = sz / flat, fall = sy / flat;
+    const double x = std::floor(around.x() / 768) * 768, z = std::floor(around.z() / 768) * 768; // whole cells of the widest grid
+    to[0] = float(x), to[1] = float(z), to[2] = float(finest), to[3] = 1;
+    std::vector<std::vector<float>> height(grids), shadow(grids);
+    for (int grid = grids - 1; grid >= 0; --grid) {
+        const double cell = finest * (1 << 2 * grid), west = x - n / 2 * cell, north = z - n / 2 * cell;
+        height[grid] = land.grid(west, north, cell, n);
+        auto &h = height[grid], &s = shadow[grid];
+        s.assign(size_t(n) * n, -1e6f);
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) h[size_t(j) * n + i] -= float(bend(west + i * cell, north + j * cell));
+        // What reaches a point from one step toward the sun.
+        auto from = [&](int g, double px, double pz) {
+            const double c = finest * (1 << 2 * g), u = (px - x) / c + n / 2, v = (pz - z) / c + n / 2;
+            const int i = int(std::floor(u)), j = int(std::floor(v));
+            if (i < 0 || j < 0 || i >= n - 1 || j >= n - 1) return -2e6;
+            double out = 0;
+            for (int k = 0; k < 4; ++k) {
+                const size_t at = size_t(j + (k >> 1)) * n + i + (k & 1);
+                out += (k & 1 ? u - i : 1 - u + i) * (k >> 1 ? v - j : 1 - v + j) * std::max(height[g][at], shadow[g][at]);
+            }
+            return out;
+        };
+        // Steps cross one row or one column, whichever the light crosses faster.
+        const bool rows = std::abs(dz) >= std::abs(dx);
+        const double step = cell / std::max(std::abs(dx), std::abs(dz));
+        for (int a = 0; a < n; ++a) {
+            const int line = (rows ? dz : dx) > 0 ? n - 1 - a : a;
+            for (int b = 0; b < n; ++b) {
+                const int i = rows ? b : line, j = rows ? line : b;
+                const double px = west + i * cell, pz = north + j * cell;
+                double top = from(grid, px + dx * step, pz + dz * step);
+                if (top < -1.5e6) top = grid + 1 < grids ? from(grid + 1, px + dx * step * 4, pz + dz * step * 4) - 3 * step * fall : -1e6;
+                s[size_t(j) * n + i] = float(std::max(-1e6, top - step * fall));
+            }
+        }
+        for (size_t k = 0; k < s.size(); ++k) to[4 + 4 * (size_t(grid) * n * n + k)] = s[k];
+    }
+}
+
 // Threads draw new maps into a second buffer, and the GPU copies them over.
 void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     auto& tree = *r.m_worldTree;
     constexpr VkDeviceSize cells = VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16;
     if (!spare) {
-        r.createBuffer(WorldTree::shadeBytes + 12 + cells, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        r.createBuffer(WorldTree::shadeBytes + 12 + cells + WorldTree::hillBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, spare, spareMemory);
         void* p = nullptr;
         if (r.m_devFuncs->vkMapMemory(r.m_window->device(), spareMemory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) qFatal("Cannot map the maps");
@@ -593,15 +651,17 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
             if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back(&n->splats);
         const float up = eye.y() - height(eye.x(), eye.z()), all = 1.8f * treeReach;
         const float valid = std::max(2.f, std::sqrt(std::max(0.f, all * all - up * up)) - 100);
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(), sketched, valid] {
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(), sketched, valid, around = eye] {
             QElapsedTimer timer;
             timer.start();
+            fillHills(around, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
+            const auto hills = timer.elapsed();
             tree.fillShade(all, sketched, valid, spareMap);
             std::vector<std::array<float, 4>> canopy;
             const auto place = tree.fillCanopy(all, sketched, canopy);
             memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);
             memcpy(spareMap + WorldTree::shadeBytes + 12, canopy.data(), cells);
-            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms\n", timer.elapsed());
+            if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land maps %lld ms, hills %lld\n", timer.elapsed(), hills);
         }));
     }
     if (maps.empty()) return;
@@ -613,9 +673,10 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     constexpr VkDeviceSize head = 8 * 4 + 8 * 16; // before the cells, see createCanopy
     VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
     r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
-    const VkBufferCopy shadow{0, 0, WorldTree::shadeBytes}, crown[] = {{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells}};
+    const VkBufferCopy shadow{0, 0, WorldTree::shadeBytes}, crown[] = {{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells},
+                                                                             {WorldTree::shadeBytes + 12 + cells, tree.hillStart, WorldTree::hillBytes}};
     r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.shade, 1, &shadow);
-    r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.canopy, 2, crown);
+    r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.canopy, 3, crown);
     b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);

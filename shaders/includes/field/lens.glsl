@@ -26,7 +26,7 @@ const uint tracePupil = 0x20000000u;
 const uint lensOwner = ~(keepSharp | tracePupil);
 
 uint lensIndex(ivec2 p) { return uint(p.y)*pc.width + uint(p.x); }
-bool projecting() { return (pc.fieldFlags & 128u) != 0u && pc.updateGI == 0u; }
+bool projecting() { return (pc.fieldFlags & 128u) != 0u && thisPass == 0u; }
 
 // Negative on the camera side of the focal plane. Axial distance keeps
 // a frontoparallel plane in focus all the way to the corners.

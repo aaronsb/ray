@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
+#include <future>
 #include <cmath>
 
 
@@ -201,7 +202,19 @@ void RayRenderer::initResources() {
             m_timestampPools[i] = VK_NULL_HANDLE;
         }
         m_timestampWritten[i] = false;
+        queryInfo.queryCount = mostMarks;
+        if (qEnvironmentVariableIsSet("RAY_LOG_FRAMES")) m_devFuncs->vkCreateQueryPool(m_window->device(), &queryInfo, nullptr, &m_markPools[i]);
+        queryInfo.queryCount = 2;
     }
+}
+
+// Note the time at which all work so far has ended.
+void RayRenderer::mark(VkCommandBuffer cmd, const char* ended) {
+    const int slot = int(m_totalFrames % TIMESTAMP_RING);
+    auto& marks = m_marks[slot];
+    if (!m_markPools[slot] || marks.size() == mostMarks) return;
+    m_devFuncs->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_markPools[slot], uint32_t(marks.size()));
+    marks.push_back(ended);
 }
 
 void RayRenderer::initSwapChainResources() {
@@ -258,6 +271,9 @@ void RayRenderer::releaseResources() {
     for (int i = 0; i < TIMESTAMP_RING; i++) {
         if (m_timestampPools[i]) {
             m_devFuncs->vkDestroyQueryPool(dev, m_timestampPools[i], nullptr);
+            m_devFuncs->vkDestroyQueryPool(dev, m_markPools[i], nullptr);
+            m_markPools[i] = VK_NULL_HANDLE;
+            m_marks[i].clear();
             m_timestampPools[i] = VK_NULL_HANDLE;
         }
     }
@@ -276,6 +292,8 @@ void RayRenderer::releaseResources() {
     }
     if (m_computePipeline) {
         m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
+        for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
+        m_passPipelines.clear();
         m_computePipeline = VK_NULL_HANDLE;
     }
     if (m_pipelineLayout) {
@@ -1026,7 +1044,8 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = gpu[i].changedPose = 0;
+        gpu[i].flags = rec.ground ? 8u : 0u;
+        gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
     if (m_uploadedInstances.size() >= first + count) std::copy(gpu.begin(), gpu.end(), m_uploadedInstances.begin() + first);
@@ -1076,7 +1095,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -1306,6 +1325,8 @@ void RayRenderer::createComputePipeline() {
         uint32_t probeSide;
         VkBool32 imageTextures;
         VkBool32 manyInstances;
+        uint32_t onlyPass;
+        VkBool32 bare;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1316,7 +1337,9 @@ void RayRenderer::createComputePipeline() {
         !m_meshRanges.empty(),
         uint32_t(m_radianceProbe.width()),
         !m_materials.images().empty(),
-        bool(m_worldTree)
+        bool(m_worldTree),
+        UINT32_MAX,
+        false
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1324,7 +1347,9 @@ void RayRenderer::createComputePipeline() {
         {2, offsetof(DisplaySettings, meshAssets), sizeof(VkBool32)},
         {3, offsetof(DisplaySettings, probeSide), sizeof(uint32_t)},
         {4, offsetof(DisplaySettings, imageTextures), sizeof(VkBool32)},
-        {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)}
+        {5, offsetof(DisplaySettings, manyInstances), sizeof(VkBool32)},
+        {6, offsetof(DisplaySettings, onlyPass), sizeof(uint32_t)},
+        {7, offsetof(DisplaySettings, bare), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1337,8 +1362,33 @@ void RayRenderer::createComputePipeline() {
     if (m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_computePipeline) != VK_SUCCESS) {
         qFatal("Failed to create compute pipeline");
     }
+    const auto& materials = m_materials.materials();
+    if (m_worldTree && !m_csgScene.rootCount() && !m_floor.enabled && !m_lights.emissiveCount() && m_lights.pointLights.empty() && m_lights.spotLights.empty() &&
+        std::all_of(materials.begin(), materials.end(), [](const auto& m) { return m.type == uint32_t(parametric::MaterialType::Diffuse); })) {
+        std::map<uint32_t, std::future<VkPipeline>> made;
+        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
+            made[pass] = std::async(std::launch::async, [&, pass] {
+                DisplaySettings own = settings;
+                own.onlyPass = pass;
+                own.bare = true;
+                VkSpecializationInfo special = specialization;
+                special.pData = &own;
+                VkComputePipelineCreateInfo info = pipelineInfo;
+                info.stage.pSpecializationInfo = &special;
+                VkPipeline pipeline{};
+                return m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
+            });
+        for (auto& [pass, pipeline] : made)
+            if (auto p = pipeline.get()) m_passPipelines[pass] = p;
+    }
 
     m_devFuncs->vkDestroyShaderModule(dev, shaderModule, nullptr);
+}
+
+// The pipeline made for this pass if there is one, or the one for all.
+void RayRenderer::bindPass(VkCommandBuffer cmd, uint32_t pass) const {
+    const auto own = m_passPipelines.find(pass);
+    m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own == m_passPipelines.end() ? m_computePipeline : own->second);
 }
 
 // Push constants for caustics shader
@@ -2347,6 +2397,18 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_timestampWritten[slot] = true;
     }
 
+    QString parts;
+    if (m_markPools[slot]) {
+        auto& marks = m_marks[slot];
+        uint64_t at[mostMarks];
+        const float period = m_window->physicalDeviceProperties()->limits.timestampPeriod;
+        if (marks.size() > 1 && m_devFuncs->vkGetQueryPoolResults(m_window->device(), m_markPools[slot], 0, uint32_t(marks.size()), sizeof(at), at,
+                                                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            for (size_t i = 1; i < marks.size(); ++i) parts += QString(" gpu-%1 %2").arg(marks[i]).arg((at[i] - at[i - 1]) * period * 1e-6, 0, 'f', 2);
+        marks.clear();
+        m_devFuncs->vkCmdResetQueryPool(cmdBuf, m_markPools[slot], 0, mostMarks);
+        mark(cmdBuf, "start");
+    }
     if (m_meshDirty && m_causticsActive) updateCausticGridBounds();
     const auto previousPose = m_field.pose;
     QElapsedTimer part;
@@ -2364,8 +2426,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) pickLevels();
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
+    mark(cmdBuf, "trees");
     if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
     m_treeDirty = false;
+    m_frameNotes += parts;
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
     if (m_splatPass && !probes.table.empty()) {
@@ -2506,6 +2570,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (optics) pc.fieldFlags |= 2048u;
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
+    mark(cmdBuf, "field");
     if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending) {
         recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
         m_shadowReset = false;
@@ -2531,13 +2596,18 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         // Light the air before the pixels that look through it.
         RayPushConstants air = pc;
         air.updateGI = 30;
+        bindPass(cmdBuf, 30);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
         m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 255) / 256, 1, 1);
         VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
+    mark(cmdBuf, "air");
+    bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+    bindPass(cmdBuf, UINT32_MAX);
+    mark(cmdBuf, "camera");
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
     if (projectLens || fringe || aa || optics || depthPass) {
         auto post = [&](uint32_t pass, bool indirect = false) {
@@ -2587,6 +2657,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         }
     }
 
+    mark(cmdBuf, "edges");
     if (m_splatPass) recordSplatPass(cmdBuf, pc);
     if (liveSplats()) recordLiveSplats(cmdBuf, pc);
     if (m_levelPass) recordLevels(cmdBuf, pc);

@@ -9,6 +9,27 @@ const int airSteps = 16, airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
 const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells); // blocks, then the tables, then the map
 const uint airTable = airStart+airMost.x*airMost.y*uint(airSteps), skyStart = airTable+uint(airWide*airHigh+airBounce*airBounce);
+// After the map of the sky, where hills keep the sun away: four grids around
+// the camera, each four times as wide as the last. A cell holds the height
+// that the shadow of the hills reaches. First comes the middle, the size of
+// the finest cell, and 1 if there is anything.
+const int hillSide = 256, hillGrids = 4;
+const uint hillStart = skyStart+skyGrid.x*skyGrid.y;
+float hillShade(vec3 p) {
+    vec4 place = canopy[hillStart];
+    if (place.w == 0.) return 1.;
+    vec2 off = p.xz-place.xy;
+    float cell = place.z, reach = max(abs(off.x),abs(off.y));
+    int grid = 0;
+    while (grid < hillGrids-1 && reach > cell*float(hillSide/2-2)) { cell *= 4.; ++grid; }
+    vec2 at = clamp(off/cell+float(hillSide/2),vec2(0.),vec2(float(hillSide)-1.001));
+    ivec2 c = ivec2(at);
+    vec2 f = at-vec2(c);
+    uint i = hillStart+1u+uint(grid*hillSide*hillSide+c.y*hillSide+c.x);
+    float top = mix(mix(canopy[i].x,canopy[i+1u].x,f.x),mix(canopy[i+uint(hillSide)].x,canopy[i+uint(hillSide)+1u].x,f.x),f.y);
+    // The edge widens a little with the cells and hides them.
+    return smoothstep(-1.-.25*cell,1.+.25*cell,p.y-top);
+}
 uvec2 airGrid() { return min((uvec2(pc.width,pc.height)+7u)/8u+1u,airMost); }
 
 // Height over the sea, exact also where the Earth bends away.
@@ -57,6 +78,7 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, bool clouds, inout vec3 le
     vec3 blue = airBlue*layer.x, lost = blue+haze+airOzone*layer.z+1.e-12;
     vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
     float unused, lit = clouds && cloudy() ? exp(-cloudToward(p,sun,unused)) : 1.;
+    if (clouds && h < 6000.) lit *= hillShade(p);
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
     vec3 through = exp(-lost*(b-a));
     vec3 light = left*(1.-through)/lost*(once*airSun(h,mu)*lit+(blue+.9*haze)*more*mix(.6,1.,lit));

@@ -104,7 +104,11 @@ int main() {
             for (const auto& p : land.plants(ground)) {
                 check(p.x >= t.west() && p.x <= t.west() + t.size() && p.z >= t.north() && p.z <= t.north() + t.size(), "plants stay on their tile");
                 check(std::abs(p.y + .1 - ground.at(p.x, p.z)) < .05, "plants stand on the ground");
-                (p.model < 27 ? trees : under) += 1;
+                // Grass on open land does not count for the forest.
+                const auto cell = [&](double v) { return std::min(int(v / t.cell()), Land::cells - 1); };
+                const bool inside = ground.cover[size_t(cell(p.z - t.north())) * Land::cells + cell(p.x - t.west())] == Land::Soil;
+                if (p.model < 27) trees += 1;
+                else if (inside) under += 1;
                 if (Land::models()[p.model].leaves > 0) whole.insert({p.x, p.z});
             }
         }

@@ -11,7 +11,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #define FEATURE_FRESNEL         1   // Fresnel blend at boundaries
 #define FEATURE_SHADOWS         1   // Shadow rays for diffuse
 #define FEATURE_ABSORPTION      1   // Beer's law colored dielectric
-// Floor is now scene-defined via push constants (pc.floorEnabled)
+// Floor is now scene-defined via push constants (floorOn)
 #define FEATURE_BUMP            1   // Normal perturbation (orange peel, hammered metal)
 #define FEATURE_DISPERSION      0   // Chromatic aberration (TODO)
 #define FEATURE_EMISSION        1   // Self-illuminating materials
@@ -24,6 +24,18 @@ const int MAX_BOUNCES = 8;
 layout(rgba8, set = 0, binding = 0) writeonly uniform image2D outputImage;
 #include "scene_buffers.glsl"
 #include "primary.glsl"
+
+// A pipeline may serve a single pass, and a scene may be bare: matte meshes
+// in the sun, without glass, mirrors, lamps, analytic shapes or a floor. The
+// driver then leaves out all other code. The whole shader needs so much
+// memory for each ray that even its simplest pass is slow.
+layout(constant_id = 6) const uint onlyPass = 0xffffffffu;
+layout(constant_id = 7) const bool bare = false;
+#define thisPass (onlyPass != 0xffffffffu ? onlyPass : pc.updateGI)
+#define shapeCount (bare ? 0u : pc.numCSGRoots)
+#define floorOn (bare ? 0u : pc.floorEnabled)
+#define lampCount (bare ? 0u : pc.numEmissiveLights)
+#define lightCount (bare ? 1u : pc.numLights)
 
 // Helper to get background color as vec3
 vec3 getBackgroundColor() {
@@ -40,7 +52,7 @@ layout(binding = 16) uniform accelerationStructureEXT tlas;
 layout(binding = 24) uniform accelerationStructureEXT worldTree;
 layout(constant_id = 5) const bool manyInstances = false;
 // The light field outlives a frame. A moving mesh would leave its shadow there.
-#define SKIP_MOVING (pc.updateGI == 1u || pc.updateGI == 21u)
+#define SKIP_MOVING (thisPass == 1u || thisPass == 21u)
 #include "includes/mesh.glsl"
 
 // Fixed at pipeline creation. Motion changes transforms and bounds but
@@ -463,6 +475,7 @@ Interval evaluateCSGNode(vec3 ro, vec3 rd, uint nodeIndex) {
 // Nodes are stored in traversal order. A leaf always advances one node.
 // A missed branch jumps past both children without a private stack.
 bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 hitN, out int outMat, out uint hitRoot) {
+    if (bare) return false;
     float closestT = tMax;
     bool hit = false;
     uint index = 0u;
@@ -493,6 +506,7 @@ bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float hitT, out vec3 h
 }
 
 bool hitCSG(vec3 ro, vec3 rd, float tMin, float tMax, out float t, out vec3 n, out int mat) {
+    if (bare) return false;
     uint ignored;
     return hitCSG(ro,rd,tMin,tMax,t,n,mat,ignored);
 }
@@ -589,7 +603,7 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow) {
 // random box face would point away from the receiver half the time.
 // Passes whose colors reach a picture or a file as they are. The field's own
 // passes use one random sample and average over time.
-bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || (pc.updateGI >= 15u && pc.updateGI <= 18u) || pc.updateGI == 25u; }
+bool finalLight() { return thisPass == 0u || thisPass == 9u || thisPass == 13u || (thisPass >= 15u && thisPass <= 18u) || thisPass == 25u; }
 
 // Field updates accumulate across batches. Live shading uses a fixed
 // low-discrepancy pattern to keep a still view stable.
@@ -599,13 +613,13 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     if (abs(dy) <= panel.param1*scale) return 0.;
     vec3 center = vec3(panel.x, panel.y-sign(dy)*panel.param1*scale, panel.z);
     if (dot(n,center-p)+dot(abs(n.xz),halfSize) <= 0.) return 0.;
-    int samples = !finalLight() || cam.sourcePrimitive != 0xffffffffu ? 1 : pc.updateGI == 17u ? 4 : 16;
+    int samples = !finalLight() || cam.sourcePrimitive != 0xffffffffu ? 1 : thisPass == 17u ? 4 : 16;
     float sum = 0.;
     for (int i=0; i<samples; ++i) {
         vec2 uv = vec2(.5);
         if (samples == 4) uv = (vec2(i,bitfieldReverse(uint(i)) >> 30u)+vec2(rand(),rand()))/4.;
         else if (samples == 16) uv = (vec2(i,bitfieldReverse(uint(i)) >> 28u)+.5)/16.;
-        else if (pc.updateGI != 0u && pc.updateGI != 17u) uv = vec2(rand(),rand());
+        else if (thisPass != 0u && thisPass != 17u) uv = vec2(rand(),rand());
         vec2 offset = (2.*uv-1.)*halfSize;
         vec3 d = center + vec3(offset.x,0.,offset.y) - p;
         float distance = length(d);
@@ -652,8 +666,8 @@ struct Glow { vec3 center; float radius; vec3 light; };
 
 bool isGlowingSphere(uint i) {
     // Point lights follow the emitters in the shadow cache's list.
-    if (i >= pc.numEmissiveLights) {
-        uint type = lights[i-pc.numEmissiveLights+1u].type;
+    if (i >= lampCount) {
+        uint type = lights[i-lampCount+1u].type;
         return type == LIGHT_POINT || type >= PROJECTOR;
     }
     uint index = emissiveLights[i].primitiveIndex;
@@ -662,9 +676,9 @@ bool isGlowingSphere(uint i) {
 
 // Pass 21 lights the scene with one small white lamp at lampPlace instead.
 Glow glowOf(uint i) {
-    if (pc.updateGI == 21u) return Glow(lampPlace,.02,vec3(2500.));
-    if (i >= pc.numEmissiveLights) {
-        Light l = lights[i-pc.numEmissiveLights+1u];
+    if (thisPass == 21u) return Glow(lampPlace,.02,vec3(2500.));
+    if (i >= lampCount) {
+        Light l = lights[i-lampCount+1u];
         return Glow(l.direction,0.,l.color*l.intensity);
     }
     uint index = emissiveLights[i].primitiveIndex;
@@ -690,9 +704,9 @@ vec3 sphereLight(inout Glow s, vec3 p, vec3 n, int root, uint i) {
     d /= distance;
     float cosine = dot(n,d), size = s.radius/distance;
     if (cosine <= -size) return vec3(0.);
-    if (i >= pc.numEmissiveLights) { // a point light
+    if (i >= lampCount) { // a point light
         if (distance < .01) return vec3(0.);
-        uint type = lights[i-pc.numEmissiveLights+1u].type;
+        uint type = lights[i-lampCount+1u].type;
         return s.light*cosine/max(distance*distance,.01)*(type >= PROJECTOR ? projection(-d,type,cam.projector.xyz) : 1.);
     }
     if (root >= 0) {
@@ -743,15 +757,15 @@ float brightness(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
 // shadow cache also covers point lights, which mirrors do not pass on.
 vec3 sampleSpheres(vec3 p, vec3 n) {
     // Remembered lamps are not measured again with everything else.
-    if (pc.updateGI == 1u && (pc.fieldFlags & 131072u) != 0u) return vec3(0.);
-    uint lamps = pc.updateGI == 21u ? 1u : sightKnown ? shadowSources() :
-                 pc.updateGI == 23u ? min(shadowSources(),shadowLamps) : pc.numEmissiveLights;
+    if (thisPass == 1u && (pc.fieldFlags & 131072u) != 0u) return vec3(0.);
+    uint lamps = thisPass == 21u ? 1u : sightKnown ? shadowSources() :
+                 thisPass == 23u ? min(shadowSources(),shadowLamps) : lampCount;
     if (lamps == 0u) return vec3(0.);
     // Find the mirrors once for all lamps. Skip the search in scenes with
     // many solids.
     uint mirrors = 0u;
-    if (pc.numCSGRoots <= 32u && pc.updateGI != 23u)
-        for (uint root=0u; root<pc.numCSGRoots; ++root) mirrors |= uint(polishedBox(root)) << root;
+    if (shapeCount <= 32u && thisPass != 23u)
+        for (uint root=0u; root<shapeCount; ++root) mirrors |= uint(polishedBox(root)) << root;
     vec3 result = vec3(0.);
     // Pixels start at different places, so that neighbors do not miss the
     // same lamp.
@@ -767,7 +781,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
         for (int root=-1; ; root=findLSB(left), left&=left-1u) {
             bool usable = true;
             if (root >= 0) loadMirror(uint(root),p,usable);
-            for (uint i=0u; usable && i<(root < 0 ? lamps : pc.numEmissiveLights); ++i) {
+            for (uint i=0u; usable && i<(root < 0 ? lamps : lampCount); ++i) {
                 if (!isGlowingSphere(i)) continue;
                 uint bit = i < shadowLamps ? 1u << i : 0u;
                 bool sure = ((sightLit ^ sightDark) & bit) != 0u;
@@ -804,7 +818,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
         int tested = finalLight() ? 4 : 1, lit = 0;
         if (sightKnown) {
             // Neighboring Gaussians overlap and average the noise themselves.
-            tested = int(ceil((pc.updateGI == 17u ? 4. : 16.)*open/(open+known)));
+            tested = int(ceil((thisPass == 17u ? 4. : 16.)*open/(open+known)));
         } else {
             lamp = task%lamps;
             if (task != 0u && lamp == 0u) {
@@ -812,7 +826,7 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
                 left &= left-1u;
                 loadMirror(uint(root),p,usable);
             }
-            if (!usable || (pc.updateGI != 21u && !isGlowingSphere(lamp))) continue;
+            if (!usable || (thisPass != 21u && !isGlowingSphere(lamp))) continue;
             s = glowOf(lamp);
             light = sphereLight(s,p,n,root,lamp);
             if (light == vec3(0.)) continue;
@@ -832,20 +846,20 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
                     s = glowOf(lamp);
                     light = sphereLight(s,p,n,root,lamp);
                     light /= brightness(light);
-                    if (doubts == 1u && lamp >= pc.numEmissiveLights) tested = 1; // no penumbra
+                    if (doubts == 1u && lamp >= lampCount) tested = 1; // no penumbra
                 }
             }
-            if (sphereRay(s,p,n,root >= 0,i,turn,ring,lamp >= pc.numEmissiveLights)) {
+            if (sphereRay(s,p,n,root >= 0,i,turn,ring,lamp >= lampCount)) {
                 ++lit;
                 sum += light;
             }
             if (sightKnown) {
                 if (doubts == 1u && i == 3 && (lit == 0 || lit == 4)) tested = 4;
             // Neighboring Gaussians overlap and average the penumbra themselves.
-            } else if (i == 3 && lit != 0 && lit != 4 && pc.updateGI != 17u) tested = 16;
+            } else if (i == 3 && lit != 0 && lit != 4 && thisPass != 17u) tested = 16;
         }
         result += sum*(sightKnown ? open : 1.)/float(tested);
-        if (pc.updateGI == 23u && lamp < shadowLamps) {
+        if (thisPass == 23u && lamp < shadowLamps) {
             if (lit != 0) sightLit |= 1u << lamp;
             else sightDark |= 1u << lamp;
         }
@@ -855,16 +869,16 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
 
 // Sample direct lighting contribution from all emissive area lights
 vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
-    sightKnown = shadowCaching() && (pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 17u);
+    sightKnown = shadowCaching() && (thisPass == 0u || thisPass == 9u || thisPass == 17u);
     if (sightKnown) recallSight(hitPoint,normal);
 
     vec3 result = albedo*sampleSpheres(hitPoint,normal);
-    if (pc.updateGI == 21u || pc.updateGI == 23u) return result;
+    if (thisPass == 21u || thisPass == 23u) return result;
 
-    for (uint i = 0; i < pc.numEmissiveLights; i++) {
+    for (uint i = 0; i < lampCount; i++) {
         EmissiveLight eLight = emissiveLights[i];
         if (isGlowingSphere(i)) continue;
-        if (pc.updateGI!=0u && pc.updateGI!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
+        if (thisPass!=0u && thisPass!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
         CSGTransform tr = csgTransforms[eLight.primitiveIndex];
@@ -938,7 +952,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
     vec3 result = vec3(0.0);
 
     // Iterate through all lights (skip lights[0] which is the sun)
-    for (uint i = 1; i < pc.numLights; i++) {
+    for (uint i = 1; i < lightCount; i++) {
         Light light = lights[i];
         if (light.type != LIGHT_POINT && light.type < PROJECTOR) continue;
 
@@ -1012,7 +1026,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
     // A fresh reveal has no sample population yet. Its central reflection
     // gives a deterministic estimate until the first batch is published.
-    if ((pc.updateGI == 2u || pc.updateGI == 13u) && roughness > .001) {
+    if ((thisPass == 2u || thisPass == 13u) && roughness > .001) {
         float u = rand();
         vec3 d = reflect(incoming, sampleGGX(n, roughness, u, rand()));
         if (dot(d,n) > 0.) return d;
@@ -1062,7 +1076,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     bool skySeen = false;
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
-    for (int bounce = 0; bounce <= MAX_BOUNCES; bounce++) {
+    for (int bounce = 0; bounce <= (bare ? 0 : MAX_BOUNCES); bounce++) {
         if (bounce == MAX_BOUNCES) {
             if (reflectionWeight == 0.) break;
             if (!terminated) color += throughput * escapedRadiance(ray.direction, receiver);
@@ -1094,7 +1108,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         bool hitMesh;
         // A directional probe already knows its exact first intersection.
         // Only the secondary rays need to find a new surface.
-        if (pc.updateGI == 13u && bounce == 0) {
+        if (thisPass == 13u && bounce == 0) {
             t = 0.;
             normal = seedNormal;
             hitMatId = seedMaterial;
@@ -1128,7 +1142,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #endif
 
             // Scene-defined floor (runtime check)
-            if (pc.floorEnabled != 0u) {
+            if (floorOn != 0u) {
                 float floorT;
                 vec3 floorN;
 #if FEATURE_CSG
@@ -1182,7 +1196,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             if (projectHit(hitPoint,receiver,materials[mat])) return vec3(0.);
         }
 
-        if (bounce == 0 && !hitFloorFlag && pc.updateGI == 0u && (pc.fieldFlags & 2048u) != 0u &&
+        if (bounce == 0 && !hitFloorFlag && thisPass == 0u && (pc.fieldFlags & 2048u) != 0u &&
             (!hitMesh || (meshInstances[hitInstance].flags & 1u) == 0u)) {
             vec3 cached;
             if (reconstructOptical(hitPoint,normal,ray.direction,hitMesh ? hitInstance : hitRoot,
@@ -1275,10 +1289,14 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // Material id comes straight from the hit (per-triangle for meshes)
         Material mat = materials[hitMatId];
-        uint matType = mat.type;
+        uint matType = bare ? uint(MAT_DIFFUSE) : mat.type;
         vec3 baseColor = vec3(mat.r,mat.g,mat.b);
         if (hasImage(mat)) baseColor *= imageColor(mat.baseMap,hitInstance,hitFace,hitPoint);
-        if (bounce==0 && pc.updateGI!=13u && (meshInstances[hitInstance].flags & 1u)!=0u) {
+#ifndef ROOM_FIELD
+        if (manyInstances && hitMesh && (meshInstances[hitInstance].flags & 8u) != 0u)
+            baseColor = groundColor(hitPoint,hitInstance,hitFace,t,normal);
+#endif
+        if (bounce==0 && thisPass!=13u && (meshInstances[hitInstance].flags & 1u)!=0u) {
             float rim=pow(1.-abs(dot(normal,ray.direction)),3.);
             color+=vec3(.05,.85,1.)*(.04+rim);
         }
@@ -1390,7 +1408,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Matte end = ends[i];
         if (end.weight == vec3(0.)) continue;
         throughLeaf = end.through;
-        sunSurface = end.primary && pc.updateGI == 0u ? end.surface : 0u;
+        sunSurface = end.primary && thisPass == 0u ? end.surface : 0u;
         vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
         color += light;
         if (i < part) transmitted += light;
@@ -1473,7 +1491,7 @@ Ray glossRay(uint job, out float weight) {
     float v = (float(bitfieldReverse(i) >> 25u)+.5)/128.;
     vec3 origin = g.point+g.normal*(2.*EPSILON);
     weight = 1.;
-    for (uint k=0u; k<pc.numEmissiveLights; ++k) {
+    for (uint k=0u; k<lampCount; ++k) {
         uint index = emissiveLights[k].primitiveIndex;
         CSGPrimitive p = csgPrimitives[index];
         CSGTransform tr = csgTransforms[index];
@@ -1571,9 +1589,9 @@ bool probeBlocked(vec3 p, vec3 d, float distanceToEye) {
     vec3 n;
     uint mat;
     int csgMat;
-    return (pc.floorEnabled != 0u && hitFloorPlane(p,d,pc.floorY,EPSILON,distanceToEye,t,n)) ||
+    return (floorOn != 0u && hitFloorPlane(p,d,pc.floorY,EPSILON,distanceToEye,t,n)) ||
            (meshAssets && hitMeshesRay(p,d,EPSILON,distanceToEye,pc.numMeshes,t,n,mat)) ||
-           (pc.numCSGRoots != 0u && hitCSG(p,d,EPSILON,distanceToEye,t,n,csgMat));
+           (shapeCount != 0u && hitCSG(p,d,EPSILON,distanceToEye,t,n,csgMat));
 }
 
 void sampleAppearance(uint i) {
@@ -1684,7 +1702,7 @@ bool placeLive(uint i, out vec3 p, out vec3 n) {
 void sampleLight(uint i) {
     if (i >= pc.sliceIndex) return;
     uint base = 3u*i, surface, material, slot = 0u;
-    bool levels = pc.updateGI == 25u, living = pc.updateGI >= 17u && !levels, averaging = pc.updateGI == 18u;
+    bool levels = thisPass == 25u, living = thisPass >= 17u && !levels, averaging = thisPass == 18u;
     vec3 p, n;
     PlacedLevel placed;
     bool beyondMaps = false; // too far for a map of shadows
@@ -1747,7 +1765,7 @@ void sampleLight(uint i) {
     Material m = materials[stand ? 0u : material];
     uint instance = surface & 0x7fffffffu;
     vec3 image = vec3(1.);
-    if ((pc.updateGI == 16u || averaging) && hasImage(m) && (surface & 0x80000000u) != 0u) {
+    if ((thisPass == 16u || averaging) && hasImage(m) && (surface & 0x80000000u) != 0u) {
         int taps = averaging ? 24 : 1, kept = 0;
         vec3 sum = vec3(0.);
         mat3 cov = averaging ? symmetric(live[i].cov) : mat3(0.);
@@ -1804,21 +1822,21 @@ void sampleLight(uint i) {
 }
 
 void main() {
-    if (pc.updateGI == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 32u) { sizeSun(gl_GlobalInvocationID.x+gl_GlobalInvocationID.y); return; }
-    if (pc.updateGI == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 27u || pc.updateGI == 28u) { sizeLevels(gl_LocalInvocationIndex,pc.updateGI == 28u); return; }
-    if (pc.updateGI == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 1u || pc.updateGI == 21u || pc.updateGI == 23u) { updateSurface(); return; }
-    if (pc.updateGI >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 32u) { sizeSun(gl_GlobalInvocationID.x+gl_GlobalInvocationID.y); return; }
+    if (thisPass == 30u) { airBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 29u) { openBlocks(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 26u) { cullLevels(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 27u || thisPass == 28u) { sizeLevels(gl_LocalInvocationIndex,thisPass == 28u); return; }
+    if (thisPass == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 1u || thisPass == 21u || thisPass == 23u) { updateSurface(); return; }
+    if (thisPass >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 
-    if (pc.updateGI == 12u) {
+    if (thisPass == 12u) {
         // Equal-area Fibonacci sphere, independent of the capture frustum.
         uint i = gl_WorkGroupID.x*256u + gl_LocalInvocationIndex;
         if (i >= pc.width) return;
@@ -1830,14 +1848,14 @@ void main() {
                             packUnorm4x8(vec4(displayRGB(skyGradient(d)),1.)));
         return;
     }
-    if (pc.updateGI == 10u) { publishOptical(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    if (pc.updateGI==3u) { carryGloss(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
-    bool subpixel = pc.updateGI == 9u;
-    if (antialiasing() && pc.updateGI == 0u && all(equal(gl_GlobalInvocationID,uvec3(0)))) {
+    if (thisPass == 10u) { publishOptical(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass==3u) { carryGloss(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    bool subpixel = thisPass == 9u;
+    if (antialiasing() && thisPass == 0u && all(equal(gl_GlobalInvocationID,uvec3(0)))) {
         lensGroups = lensCount = 0u;
         lensY = lensZ = 1u;
     }
-    bool glossy = pc.updateGI == 2u;
+    bool glossy = thisPass == 2u;
     uint job = gl_WorkGroupID.x*16u + gl_LocalInvocationIndex/16u;
     bool activeJob = false;
     if (glossy) {
@@ -1871,7 +1889,7 @@ void main() {
     }
     ivec2 pixel = ivec2(cell * pc.pixelStride);
     if (glossy) pixel = ivec2(0);
-    bool pupil = pc.updateGI == 6u;
+    bool pupil = thisPass == 6u;
     bool activePupil = false;
     int sampleIndex = 0;
     if (pupil) {
@@ -1891,20 +1909,20 @@ void main() {
     }
     if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height)) return;
 
-    if (pc.updateGI == 8u) {
+    if (thisPass == 8u) {
         requestAA(pixel);
         return;
     }
-    if (pc.updateGI == 7u) {
+    if (thisPass == 7u) {
         uint tag = lens[lensIndex(pixel)].surface;
         if (tag != 0u) displayPixel(pixel,ivec2(1),resolveCenter(pixel,tag));
         return;
     }
-    if (pc.updateGI == 4u) {
+    if (thisPass == 4u) {
         markLensEdges(pixel);
         return;
     }
-    if (pc.updateGI == 5u) {
+    if (thisPass == 5u) {
         vec3 projectedColor;
         if (resolveLens(pixel,projectedColor))
             displayPixel(pixel,ivec2(1),projectedColor);
@@ -1920,7 +1938,7 @@ void main() {
     uv.y = 1.0 - uv.y;
 
     Ray chief = getCameraRay(uv);
-    if (pc.updateGI == 11u) {
+    if (thisPass == 11u) {
         // The lens scratch plane is free after compositing. Record primary
         // geometry once for the splat depth test and optional PLY capture.
         float t = T_MAX, d;
@@ -1931,10 +1949,10 @@ void main() {
         if (meshAssets && hitMeshesRay(chief.origin,chief.direction,EPSILON,t,pc.numMeshes,d,normal,material,instance)) {
             t=d; n=normal; surface=0x80000000u | instance;
         }
-        if (pc.numCSGRoots>0u && hitCSG(chief.origin,chief.direction,EPSILON,t,d,normal,csgMaterial,root)) {
+        if (shapeCount>0u && hitCSG(chief.origin,chief.direction,EPSILON,t,d,normal,csgMaterial,root)) {
             t=d; n=normal; surface=2u+root; material=uint(csgMaterial);
         }
-        if (pc.floorEnabled!=0u && hitFloorPlane(chief.origin,chief.direction,pc.floorY,EPSILON,t,d,normal)) {
+        if (floorOn!=0u && hitFloorPlane(chief.origin,chief.direction,pc.floorY,EPSILON,t,d,normal)) {
             t=d; n=normal; surface=1u; material=pc.floorMaterialId;
         }
         float z=t<T_MAX ? t*dot(chief.direction,normalize(pc.camTarget-pc.camPos)) : 0.;
@@ -1980,7 +1998,7 @@ void main() {
     }
     float weightSum = 0.;
     int endSample = pupil ? sampleIndex + int(activePupil) : samples;
-    if (pc.updateGI == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= levelPixels()) {
+    if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= levelPixels()) {
         // Only where the neighbors are closed too, so that an outline that
         // moved a little does not cut a ray short.
         for (int k=0; k<5; ++k) {
@@ -2017,7 +2035,7 @@ void main() {
     }
     // Splat levels need to know how far each camera ray came.
     // A preview paints several pixels with one ray, so all of them get its depth.
-    if (pc.updateGI == 0u && (pc.fieldFlags & 524288u) != 0u)
+    if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u)
         for (int y=0; y<extent.y; ++y)
             for (int x=0; x<extent.x; ++x)
                 lens[lensIndex(pixel+ivec2(x,y))].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));

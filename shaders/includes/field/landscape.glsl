@@ -181,3 +181,53 @@ void sendSun(uint i) {
     uint word = sunSeen[a.slot];
     storeSun(a.slot,a.tag,word >> 8 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),sunBlocked(p,sun));
 }
+
+float groundNoise(vec2 p) {
+    ivec2 c = ivec2(floor(p));
+    vec2 f = p-vec2(c);
+    f = f*f*(3.-2.*f);
+    vec4 v;
+    for (int k=0; k<4; ++k) v[k] = float(pcgHash(uint(c.x+(k & 1)) ^ pcgHash(uint(c.y+(k >> 1)))) >> 8)/16777216.;
+    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
+}
+// The color of a piece of land. Corners carry the mean color around them and
+// the size of a cell. Noise decides who wins in between, so that borders look
+// grown, and adds patches from the size of a tuft to that of a field, as far
+// as a pixel can show them.
+vec3 groundColor(vec3 p, uint instance, uint face, float away, inout vec3 n) {
+    MeshTriangle tri = meshTris[face];
+    vec2 far = cornerWeights(instance,face,p);
+    vec3 w = vec3(1.-far.x-far.y,far), color = vec3(0.);
+    vec4 corner[3] = vec4[](meshVerts[tri.v0].nyzUV,meshVerts[tri.v1].nyzUV,meshVerts[tri.v2].nyzUV);
+    float cell = corner[0].w, all = 0., pixel = away*cam.prevCamPos.w/float(pc.height)/max(.15,abs(dot(n,normalize(p-pc.camPos))));
+    float grain = groundNoise(p.xz/(.3*cell))-.5;
+    for (int k=0; k<3; ++k) {
+        vec3 c = unpackUnorm4x8(floatBitsToUint(corner[k].z)).rgb;
+        c *= c;
+        // Bright ground gains where the noise is high, dark where it is low.
+        float share = w[k]*max(.02,1.+3.*grain*(dot(c,vec3(1.))-.35));
+        share *= share;
+        color += share*c;
+        all += share;
+    }
+    color /= max(1.e-6,all);
+    float size = .3, sum = 0., tint = 0.;
+    for (int k=0; k<4; ++k) {
+        float shown = 1.-smoothstep(.15,.6,pixel/size);
+        if (shown > 0.) {
+            float v = shown*(groundNoise(p.xz/size+37.*float(k))-.5);
+            sum += v*(k == 0 ? .7 : .5);
+            tint += k > 1 ? v : 0.;
+        }
+        size *= 5.2;
+    }
+    if (pixel < .25) {
+        // Small bumps catch the light of a low sun.
+        const float step_ = .12;
+        float here = groundNoise(p.xz/.8);
+        vec2 rise = vec2(groundNoise((p.xz+vec2(step_,0.))/.8),groundNoise((p.xz+vec2(0.,step_))/.8))-here;
+        n = normalize(n-.10*(1.-smoothstep(.05,.25,pixel))*vec3(rise.x,0.,rise.y)/step_);
+    }
+    float calm = 1.-.8*smoothstep(.4,.8,color.g); // snow is even
+    return color*exp(calm*sum)*(1.+calm*tint*vec3(.30,.05,-.25));
+}

@@ -495,6 +495,8 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     float used = 0;                   // the splat width in pixels that fits
+    float share = 1;                  // of the splats in view that nothing hides
+    std::array<float, 8> asked{};     // splats in view for each of the last frames
     int settling = 60;                // frames to go on drawing in a still view
     struct Visible {
         uint32_t instance;
@@ -670,14 +672,37 @@ struct RayRenderer::LevelPass {
             while (level + 1 < v.asset->levels.size() && v.asset->levels[level + 1].sigma * v.pixels <= width) ++level;
             return level;
         };
-        // The GPU told how many splats an earlier frame drew.
+        // The GPU leaves out what is hidden and tells how much an earlier frame
+        // drew. With that share, the CPU can tell what a width will bring, so
+        // a sudden view never asks for more than fits.
         splatCount = lastSeen[0];
-        if (splatCount) {
-            const float change = std::sqrt(std::max(splatCount / (.8f * capacity), lastSeen[1] / (.9f * runs)));
-            if (change > 1.05f || change < .9f) used *= std::clamp(change, .9f, 1.2f), settling = 8;
+        const auto wanted = [&](float at) {
+            size_t sum = 0;
+            for (const auto &v : visible) sum += v.asset->levels[pickFor(v, at)].count;
+            return float(sum);
+        };
+        const uint32_t ago = r.m_window->concurrentFrameCount();
+        if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
+            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * capacity) / before), .02f, 1.f);
+            share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
-        if (settling) --settling;
         used = std::max(used, r.m_levelPixels);
+        float expected = share * wanted(used);
+        if (expected > .9f * capacity || (expected < .72f * capacity && used > r.m_levelPixels)) {
+            float low = r.m_levelPixels, high = 40;
+            for (int k = 0; k < 10; ++k) {
+                const float middle = std::sqrt(low * high);
+                (share * wanted(middle) > .8f * capacity ? low : high) = middle;
+            }
+            // Finer again only bit by bit, which hides the change.
+            const float next = share * wanted(r.m_levelPixels) <= .8f * capacity ? r.m_levelPixels : high;
+            if (std::abs(next / used - 1) > .01f) settling = 8;
+            used = std::max(next, .9f * used);
+        }
+        asked[frame % asked.size()] = wanted(used);
+        if (settling) --settling;
+        static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LEVELS");
+        if (report) printf("levels used %.2f splats %u groups %u settling %d visible %zu share %.2f\n", used, lastSeen[0], lastSeen[1], settling, visible.size(), share);
         for (const auto &v : visible) {
             const auto &levels = v.asset->levels;
             const size_t level = pickFor(v, used);
@@ -1798,11 +1823,15 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     for (uint32_t pass : {29u, 26u, 27u, 25u, 28u, 32u, 31u}) {
         pc.updateGI = pass;
         vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        bindPass(cmd, pass);
         if (pass == 25) vk->vkCmdDispatchIndirect(cmd, p.groups.handle, 0);
         else if (pass == 31) vk->vkCmdDispatchIndirect(cmd, m_worldTree->sun, 0);
         else vk->vkCmdDispatch(cmd, pass == 26 ? (p.count + 255) / 256 : pass == 29 ? ((pc.width + 7) / 8 * ((pc.height + 7) / 8) + 255) / 256 : 1, 1, 1);
         barrier(compute, write, compute | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+        if (pass == 26) mark(cmd, "find");
+        if (pass == 25) mark(cmd, "light");
+        if (pass == 31) mark(cmd, "sunrays");
         if (stopAfter == int(pass)) return;
     }
     v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
@@ -1813,10 +1842,12 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.gain = 1;
     v.meshes = 7; // tells the shaders to compare depths
     rasterSplats(cmd, p.view, p.view.framebuffer);
+    mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7;
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    mark(cmd, "resolve");
 }
