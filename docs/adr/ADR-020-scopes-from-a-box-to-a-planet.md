@@ -104,6 +104,22 @@ Both shaders run over the picture. For each block of 16 x 16 pixels they ask the
 
 Facing the corner in the room still takes 15 to 18 ms, since every pixel there meets a wall.
 
+### Light by scope, tried on `explore/scopes`
+
+Shapes in a landscape keep measured patches of light, as the walls of a room without land do. A measuring ray goes on by way of mirrors, brings back the light of land and sky, and adds what a wall already knows, so that all bounces count. The corners of the room are now dark, light falls off from the window, and the closed room with the mirror is nearly black.
+
+| View | Without this light | With it | Walls asked first, and a shader for matte shapes |
+| --- | ---: | ---: | ---: |
+| In the room, looking out | 20 to 22 ms | 28 ms | 16 to 18 ms |
+| The same without the glass ball | 20 to 22 ms | - | 11 ms |
+| Facing the corner | 15 to 18 ms | 23 to 28 ms | 13 to 14 ms |
+| The closed room, by way of the mirror | 32 to 35 ms | 30 to 33 ms | 21 to 23 ms |
+
+- Most of the time went into the order of questions. A ray searched all plants and only then asked for the wall in front of it. That is point 1 of the table above, that nothing is looked for behind something solid.
+- Facing the corner is within 1 ms of its limit of 13 ms.
+- Not met: the walls of the closed room have .9 % of the light in the hole, and the sum above gives 1.5 %. It leaves out that the hole is .4 m deep, so a traced reference has to decide.
+- Rays from mirrors still meet no Gaussians, so far hills in the mirror are bare.
+
 ### Tiles by angle, tried on `explore/scopes`
 
 The ridge at 30 mm, then twice at 200 mm with a return to 30 mm in between. The angle counts from 1200 lines at 30 mm, so the ordinary view is unchanged.
