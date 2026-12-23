@@ -177,7 +177,13 @@ void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
         g.status &= 3u;
 #endif
         g.batches++;
-        vec4 m=mix(vec4(g.mean,g.meanSquare),terms[0]/float(lanes),1./float(g.batches));
+        float share=1./float(g.batches);
+#ifndef ROOM_FIELD
+        // Walls in a landscape pass light on to each other, and the first
+        // measurements know little of it yet. Later ones count for more.
+        if (manyInstances) share=2./float(g.batches+1u);
+#endif
+        vec4 m=mix(vec4(g.mean,g.meanSquare),terms[0]/float(lanes),share);
         g.mean=m.xyz;
         g.meanSquare=m.w;
         g.error=sqrt(max(0.,m.w-dot(m.xyz,m.xyz))/(float(g.batches*lanes)-1.));

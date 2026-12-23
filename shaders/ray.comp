@@ -1462,7 +1462,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Matte end = ends[i];
         if (end.weight == vec3(0.)) continue;
         throughLeaf = end.through;
-        sunSurface = end.primary && thisPass == 0u ? end.surface : 0u;
+        // The maps behind remembered sunlight know no roofs, so shapes ask anew.
+        sunSurface = end.primary && thisPass == 0u && end.surface >= 0x80000000u ? end.surface : 0u;
 #ifndef ROOM_FIELD
         lampKey = lampTotal > 0u && manyInstances ? pcgHash(end.surface) | 1u : 0u;
 #endif

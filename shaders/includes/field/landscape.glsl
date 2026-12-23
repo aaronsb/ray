@@ -65,6 +65,22 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     return pc.skyAmbient*(day*sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04*day)+night;
 }
 
+// What comes from one direction where nothing stands in the way.
+vec3 openSky(vec3 p, vec3 d) {
+    vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
+    getSunLight(sunward,sun);
+    if (standColor[4].w > 0.) {
+        float mu = airMu(p,sunward);
+        over = normalize(p+vec3(0.,airRadius,0.));
+        day = airDay(mu)/airDay(standColor[4].w);
+        night = vec3(3.e-6,3.6e-6,5.e-6);
+        sunward -= (dot(sunward,over)-mu)*over;
+    }
+    vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),.5+.5*dot(d,over));
+    sky *= 1.+.5*dot(d,normalize(sunward+(.3-dot(sunward,over))*over))*vec3(1.,.9,.7);
+    return pc.skyAmbient*day*sky+night;
+}
+
 const int shadeSide = 4096;
 
 // Share of the sun between the plants, -1 outside the map.
