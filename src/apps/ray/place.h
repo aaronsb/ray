@@ -1,0 +1,122 @@
+#pragma once
+// A place on a planet as people write it: latitude, longitude, height, and
+// where one looks. One line of text brings back the same view.
+#include "land_frame.h"
+#include <cctype>
+#include <charconv>
+#include <optional>
+#include <string>
+#include <string_view>
+
+struct Place {
+    using Vec = parametric::Planet::Vec;
+    std::string body = "1";                       // for now the seed of the planet
+    double latitude = 0, longitude = 0;           // degrees, north and east are positive
+    double height = 0;                            // meters above the ball, not above the ground
+    double heading = 0, pitch = 0;                // degrees, clockwise from north, and up from the horizon
+
+    static Place of(std::string body, const Vec& world, const Vec& forward);
+    Vec world() const;
+    Vec forward() const;
+    std::string text() const; // body@latitude,longitude,height,heading,pitch
+    // Heading and pitch may be missing. What is wrong with a text goes to why.
+    static std::optional<Place> read(std::string_view text, std::string* why = nullptr);
+};
+
+namespace place_math {
+constexpr double degree = 3.14159265358979323846 / 180;
+struct Axes {
+    Place::Vec east, up, north;
+    explicit Axes(const Place& p) {
+        const double a = p.latitude * degree, o = p.longitude * degree;
+        up = {std::cos(a) * std::sin(o), std::sin(a), std::cos(a) * std::cos(o)};
+        east = {std::cos(o), 0, -std::sin(o)};
+        north = land_math::cross(up, east);
+    }
+};
+} // namespace place_math
+
+inline Place Place::of(std::string body, const Vec& at, const Vec& ahead) {
+    using namespace place_math;
+    using land_math::dot;
+    Place p;
+    p.body = std::move(body);
+    const double away = std::sqrt(dot(at, at)), aside = std::hypot(at[0], at[2]);
+    p.latitude = std::atan2(at[1], aside) / degree;
+    p.longitude = aside > 0 ? std::atan2(at[0], at[2]) / degree : 0;
+    p.height = away - parametric::Planet::radius;
+    const Axes axes(p);
+    const double east = dot(ahead, axes.east), north = dot(ahead, axes.north), up = dot(ahead, axes.up), level = std::hypot(east, north);
+    p.pitch = std::atan2(up, level) / degree;
+    if (level > 1e-9) p.heading = std::atan2(east, north) / degree;
+    if (p.heading < 0) p.heading += 360;
+    return p;
+}
+
+inline Place::Vec Place::world() const {
+    auto at = place_math::Axes(*this).up;
+    for (double& v : at) v *= parametric::Planet::radius + height;
+    return at;
+}
+
+inline Place::Vec Place::forward() const {
+    using place_math::degree;
+    const place_math::Axes axes(*this);
+    const double level = std::cos(pitch * degree), up = std::sin(pitch * degree), e = level * std::sin(heading * degree), n = level * std::cos(heading * degree);
+    Vec out;
+    for (int k = 0; k < 3; ++k) out[k] = e * axes.east[k] + n * axes.north[k] + up * axes.up[k];
+    return out;
+}
+
+inline std::string Place::text() const {
+    std::string out = body + "@";
+    const auto add = [&](double v, int digits, const char* after) {
+        char number[64];
+        const auto end = std::to_chars(number, number + sizeof(number), v, std::chars_format::fixed, digits);
+        out.append(number, end.ptr).append(after);
+    };
+    add(latitude, 7, ","), add(longitude, 7, ","), add(height, 2, ","), add(heading, 2, ","), add(pitch, 2, "");
+    return out;
+}
+
+inline std::optional<Place> Place::read(std::string_view text, std::string* why) {
+    const auto no = [&](std::string reason) {
+        if (why) *why = std::move(reason);
+        return std::nullopt;
+    };
+    const auto blank = [](char c) { return std::isspace(static_cast<unsigned char>(c)); };
+    while (!text.empty() && blank(text.front())) text.remove_prefix(1);
+    while (!text.empty() && blank(text.back())) text.remove_suffix(1);
+    // Fields after the first are for later. One marked with ! must be known.
+    if (const auto more = text.find(';'); more != text.npos) {
+        if (const auto must = text.find(";!", more); must != text.npos)
+            return no("This address needs " + std::string(text.substr(must + 2, text.find_first_of("=;", must + 2) - must - 2)) + ", which this version of Ray does not know.");
+        text = text.substr(0, more);
+    }
+    Place p;
+    if (const auto at = text.find('@'); at != text.npos) {
+        if (at) p.body = std::string(text.substr(0, at));
+        text.remove_prefix(at + 1);
+    }
+    double* const parts[] = {&p.latitude, &p.longitude, &p.height, &p.heading, &p.pitch};
+    int count = 0;
+    for (;; ++count) {
+        const auto comma = text.find(',');
+        auto part = text.substr(0, comma);
+        while (!part.empty() && blank(part.front())) part.remove_prefix(1);
+        while (!part.empty() && blank(part.back())) part.remove_suffix(1);
+        if (count == 5) return no("An address has five numbers at most: latitude, longitude, height, heading and pitch.");
+        if (!part.empty() && part.front() == '+') part.remove_prefix(1);
+        const auto end = std::from_chars(part.data(), part.data() + part.size(), *parts[count]);
+        if (part.empty() || end.ec != std::errc() || end.ptr != part.data() + part.size() || !std::isfinite(*parts[count]))
+            return no("\"" + std::string(part) + "\" is not a number.");
+        if (comma == text.npos) break;
+        text.remove_prefix(comma + 1);
+    }
+    if (count < 2) return no("An address needs latitude, longitude and height, such as 43.7,-10.04,500.");
+    if (std::abs(p.latitude) > 90) return no("Latitude goes from -90 to 90 degrees.");
+    if (std::abs(p.longitude) > 360 || std::abs(p.heading) > 360) return no("Longitude and heading go from -360 to 360 degrees.");
+    if (std::abs(p.pitch) > 90) return no("Pitch goes from -90, straight down, to 90, straight up.");
+    if (p.height < -1000 || p.height > 1e9) return no("Height goes from -1,000 meters to a million kilometers.");
+    return p;
+}
