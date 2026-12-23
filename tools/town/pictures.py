@@ -175,6 +175,9 @@ def draw_views(town, folder, only=(), size=(960, 540)):
             w += (p.x, p.y, p.z)
             if np.linalg.norm(w.mean(0) - eye) < 420 and ((w - eye) @ ahead).max() > 0:
                 parts.append((w, f, c))
+        for _, px, py, pz, m in town.pieces:
+            v, f, c = of(m, buildings.COLORS)
+            parts.append((v + (px, py, pz), f, c))
         for w, f, c in parts:
             c = np.tile((.2, .24, .09), (len(f), 1)) if c is None else c
             face = np.cross(w[f[:, 1]] - w[f[:, 0]], w[f[:, 2]] - w[f[:, 0]])
@@ -185,7 +188,6 @@ def draw_views(town, folder, only=(), size=(960, 540)):
 
 
 if __name__ == "__main__":
-    import buildings
     if sys.argv[2:3] in (["plan"], ["views"]):
         import generate
         town = generate.make_plan()
@@ -194,9 +196,11 @@ if __name__ == "__main__":
         else:
             draw_views(town, Path(sys.argv[1]), sys.argv[3:])
         sys.exit()
+    import buildings
+    import models
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
-    for name in sys.argv[2:] or buildings.MODELS:
-        m = buildings.MODELS[name]()
+    for name in sys.argv[2:] or models.MODELS:
+        m = models.MODELS[name]()
         save(views(m, buildings.COLORS), folder / f"model-{name}.png")
         print(name, m.count(), "triangles, from", *np.round(m.bounds(), 1))

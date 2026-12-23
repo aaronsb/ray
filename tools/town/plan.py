@@ -6,11 +6,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-import buildings
 
 ROAD = 5.      # from the middle of a street to its edge
 HEAD = 7.      # height of a street lamp above the ground
-FLOOR = .35    # a floor lies this far above the highest ground below it
+FLOOR = .3     # a floor lies this far above the highest ground below it, or just above the grass there
+TALL = {"grass": .75, "fern": .47, "bush": 2.35}  # of the models of small plants
 SPARE = .4     # and a foundation reaches this far below the lowest
 COPIES = 7     # of one mesh. Ray draws a mesh with eight copies as a plant.
 WEST, NORTH, STEP = 680., -1340., 2.  # of the grid of heights
@@ -26,9 +26,9 @@ class Ground:
             self.grid = np.array([f.readline().split() for _ in range(nz)], float)
             rows = [line.split() for line in f]
         assert self.grid.shape == (nz, nx)
-        small = ("grass", "fern", "bush")
-        self.trees = np.array([[float(k) for k in r[1:]] for r in rows if not r[0].startswith(small)])
-        self.bushes = np.array([[float(k) for k in r[1:]] for r in rows if r[0].startswith("bush")])
+        # x, y, z and size of the trees. Of small plants, y is the top.
+        self.trees = np.array([[float(k) for k in r[1:]] for r in rows if r[0][:-1] not in TALL])
+        self.small = np.array([(float(r[1]), float(r[2]) + TALL[r[0][:-1]] * float(r[4]), float(r[3])) for r in rows if r[0][:-1] in TALL])
 
     def at(self, x, z):
         a, b = (np.asarray(x, float) - WEST) / STEP, (np.asarray(z, float) - NORTH) / STEP
@@ -40,6 +40,12 @@ class Ground:
         """All heights below a box of x and z."""
         x, z = np.meshgrid(*(np.linspace(box[k], box[k + 2], max(2, int((box[k + 2] - box[k]) / step) + 2)) for k in (0, 1)))
         return self.at(x, z)
+
+    def grass(self, box):
+        """The top of the highest small plant in a box."""
+        p = self.small
+        p = p[(p[:, 0] > box[0]) & (p[:, 0] < box[2]) & (p[:, 2] > box[1]) & (p[:, 2] < box[3])]
+        return float(p[:, 1].max()) if len(p) else -1e9
 
 
 @dataclass
@@ -146,7 +152,7 @@ class Plan:
         if lo[0] < WEST + 4 or lo[1] < NORTH + 4 or hi[0] > EAST - 4 or hi[1] > SOUTH - 4:
             return None
         h = self.ground.under(box)
-        floor = round(float(h.max()) + FLOOR, 2)
+        floor = round(max(float(h.max()) + FLOOR, self.ground.grass(box) + .04), 2)
         if floor - h.min() > m.depth - SPARE:
             return None
         if m.door and reach is not None:
@@ -170,7 +176,7 @@ class Plan:
         """For landmarks, whose place is given."""
         p = self.spot(name, x, z, turn)
         if p is None or not self.free(p, 0.):
-            raise ValueError(f"No room for {name} at {x} {z}")
+            raise ValueError(f"No room for {name} at {x} {z}" if p else f"The ground is too steep for {name} at {x} {z}")
         self.placed.append(p)
         return p
 
@@ -180,10 +186,12 @@ class Plan:
         """The square lies west of the street at x = 992, the sports field
         between the floodlights, and the cathedral north of it."""
         self.square = (938.6, -1007., 987.4, -941.)
+        self.court = (986., -995., 1001., -956.)  # before the cathedral
         self.put("town-hall", 948.5, -974., 90)
         self.put("market", 970.5, -997.5, 0)
         self.put("shops", 973., -949.8, 180)
         self.put("fountain", 974., -973.5)
+        self.put("cathedral", 1050.7, -975.4, 270)
         p = np.array([l.at for l in self.floods])
         west, east, north, south = p[:, 0].min(), p[:, 0].max(), p[:, 2].min(), p[:, 2].max()
         x, z = (west + east) / 2, (north + south) / 2
@@ -199,8 +207,8 @@ class Plan:
         for px in (west + 1.5, east - 1.5):
             for pz in (north, south):
                 self.put_mast(px, pz, 1 if pz < z else -1)
-        self.church = (999., -995.5, 1101., -956.5)
-        self.keep += [self.square, self.church, (west - 8, north - 5, east + 8, south + 5)]
+        self.put("windmill", 1371., -520., 270)
+        self.keep += [self.square, (west - 8, north - 5, east + 8, south + 5)]
 
     def put_mast(self, x, z, s):
         p = self.spot("mast", x, z - s * 1.4, 0 if s > 0 else 180)
@@ -256,7 +264,7 @@ class Plan:
                     continue
                 along = at - (lo_x if turn in (0, 270) else -hi_x)
                 x, z = (along, street + back) if side in "NS" else (street + back, along)
-                p = self.spot(name, x, z, turn, 1.25 if name in ("shops", "terrace") else .8 if name == "barn" else 2.)
+                p = self.spot(name, x, z, turn, 1.5 if name in ("shops", "terrace") else .9 if name == "barn" else 2.)
                 if p and self.free(p):
                     self.placed.append(p)
                     at += wide + (rng.uniform(.9, 2.5) if r < 150 else rng.uniform(2, 13) if r < 235 else rng.uniform(22, 70))
@@ -300,17 +308,21 @@ class Plan:
         """Name, key, eye, target and focal length. The first is the camera."""
         up = lambda x, z, h: (x, float(self.ground.at(x, z)) + h, z)
         first = {p.model: p for p in reversed(self.placed)}
-        market, hall = first["market"], first["town-hall"]
+        market, hall, church = first["market"], first["town-hall"], first["cathedral"]
 
         def within(p, x, y, z):
             a, b = turned((x, z), p.turn)
             return p.x + a, p.y + y, p.z + b
 
         return [("home", None, up(838, -862, 74), up(1010, -985, 8), 30),
-                ("street", "h", up(884, -1085.5, 1.7), up(940, -1089.5, 4.5), 26),
+                ("street", "h", up(990.6, -1071., 1.7), up(995, -1012, 8), 24),
                 ("square", "n", up(984.5, -961.5, 1.7), up(952, -986, 7), 22),
                 ("arcade", "m", within(market, -12.9, 1.7, 3.1), within(market, 4, 2.4, .6), 22),
-                ("tower", "j", within(hall, 0, 20, 10.7), within(hall, -8, 8, 60), 24),
+                ("front", "b", up(965, -959.5, 1.7), within(church, 0, 23, 45), 19),
+                ("nave", "k", within(church, -.4, 1.75, -14.5), within(church, 0, 11, 45), 22),
+                ("aisle", "o", within(church, 9, 1.7, 36), within(church, 5.5, 6, 0), 22),
+                ("tower", "j", within(church, 7.2, 41., 46.9), within(church, -12, 6, 130), 26),
+                ("hall", "u", within(hall, 0, 20, 10.7), within(hall, 0, 9, 60), 22),
                 ("air", "l", up(790, -720, 175), up(985, -955, 0), 30)]
 
 

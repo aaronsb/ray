@@ -11,7 +11,7 @@ from solids import (Model, arch, area, box, circle, column, extrude, lathe, lay,
 
 # The share of light that comes back, in red, green and blue.
 COLORS = {"plaster-white": (.72, .69, .62), "plaster-ochre": (.66, .50, .28), "plaster-rose": (.62, .40, .32), "plaster-green": (.42, .47, .36),
-          "stone": (.52, .49, .43), "footing": (.34, .32, .29), "paving": (.30, .29, .27), "tiles": (.42, .16, .09), "tiles-brown": (.28, .15, .09),
+          "stone": (.52, .49, .43), "limestone": (.58, .53, .44), "footing": (.34, .32, .29), "paving": (.30, .29, .27), "tiles": (.42, .16, .09), "tiles-brown": (.28, .15, .09),
           "slate": (.13, .15, .18), "wood": (.30, .19, .10), "timber": (.17, .10, .06), "frame": (.09, .06, .045), "iron": (.05, .055, .06),
           "cloth": (.50, .09, .07), "gold": (.65, .45, .12), "water": (.06, .13, .15), "grass": (.16, .24, .07), "white": (.78, .78, .76)}
 
@@ -280,7 +280,7 @@ def shops():
         u = unit(w, 10., h, p, r, c)
         u.wide, u.deep = w, 10.
         out.append(u)
-    return row(out, 6)
+    return row(out, 8)
 
 
 def terrace():
@@ -289,7 +289,7 @@ def terrace():
         u = unit(w, 9., h, p, r)
         u.wide, u.deep = w, 9.
         out.append(u)
-    return row(out, 6)
+    return row(out, 8)
 
 
 def shed():
@@ -579,10 +579,3 @@ def goal():
     m.add("white", box(-3.78, 2.44, -.06, 3.78, 2.56, .06))
     m.door = (0, .1)
     return m
-
-
-MODELS = {"cottage-a": cottage, "cottage-b": lambda: cottage("plaster-rose", "tiles-brown"), "cottage-c": lambda: cottage("plaster-ochre", "slate"),
-          "gabled-a": gabled, "gabled-b": lambda: gabled("plaster-white", "tiles-brown"), "gabled-c": lambda: gabled("plaster-green", "tiles"),
-          "tall-a": tall, "tall-b": lambda: tall("plaster-white", "tiles"), "tall-c": lambda: tall("plaster-ochre", "slate"),
-          "villa-a": villa, "villa-b": lambda: villa("plaster-rose", "tiles"), "shops": shops, "terrace": terrace, "shed": shed, "barn": barn,
-          "market": market, "town-hall": town_hall, "fountain": fountain, "windmill": windmill, "stand": stand, "mast": mast, "goal": goal}

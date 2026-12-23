@@ -4,10 +4,12 @@
 usage: check.py [--ground tool] [--faults]
 
 - Every mesh is closed: each edge belongs to two triangles, which run along it
-  in opposite directions. Every solid faces outward, and so do its normals.
+  in opposite directions. Every solid faces outward, and so do its normals, and
+  no surface folds back on itself.
 - No building stands on a street, over a lamp, on a tree or in another building.
-- Every foundation reaches the lowest ground below it, and no ground comes
-  through a floor.
+- Paving lies on the ground, and each street lamp hangs at a post.
+- Every foundation reaches the lowest ground below it, and neither ground nor
+  grass comes through a floor.
 - No lamp of a room touches a wall, and no viewpoint lies in one or underground.
 
 --faults plants one fault after the other and expects to find each. The tool is
@@ -78,6 +80,14 @@ def closed(name, mesh):
     lean = np.einsum("ijk,ik->ij", mesh.n, face / np.maximum(1e-12, long)[:, None])
     if (lean[fair] < .5).any():
         found.append(f"{name}: {(lean[fair] < .5).sum()} normals point away from their triangle")
+    # Two triangles at an edge that lie on each other, back to back.
+    order, other = np.argsort(code), np.argsort(back)
+    if len(once) == len(code) and not len(alone):
+        unit = face / np.maximum(1e-12, long)[:, None]
+        i, j = order // 3, other // 3
+        folded = (np.sum(unit[i] * unit[j], 1) < -.9999) & fair[i] & fair[j]
+        if folded.any():
+            found.append(f"{name}: {folded.sum() // 2} edges where a surface folds back on itself")
     return found
 
 
@@ -133,18 +143,58 @@ class Town:
         self.views = [[float(k) for k in m.split()] for m in re.findall(r"\(at ([^)]+)\)", (SCENES / "town-views.inc").read_text())]
 
 
-def check(town):
+def say(s):
+    return f"{s.name} at {s.at[0]:g} {s.at[2]:g}"
+
+
+def spot(p):
+    return " ".join(f"{k:.1f}" for k in p)
+
+
+def paving(town):
+    return [s for s in town.stands if s.name.startswith("streets")]
+
+
+def houses(town):
+    return [s for s in town.stands if not s.name.startswith("streets")]
+
+
+def beside(s, p):
+    return s.box[0] - 1 < p[0] < s.box[2] + 1 and s.box[1] - 1 < p[2] < s.box[3] + 1
+
+
+def check_meshes(town):
+    return [f for path, mesh in town.meshes.items() for f in closed(path.stem, mesh)]
+
+
+def check_copies(town):
+    return [f"{n} stands there {town.names.count(n)} times, and Ray would draw it as a plant" for n in sorted(set(town.names)) if town.names.count(n) > plan.COPIES]
+
+
+def check_streets(town):
     found = []
-    for path, mesh in town.meshes.items():
-        found += closed(path.stem, mesh)
-    for n in set(town.names):
-        if town.names.count(n) > plan.COPIES:
-            found.append(f"{n} stands there {town.names.count(n)} times, and Ray would draw it as a plant")
-    say = lambda s: f"{s.name} at {s.at[0]:g} {s.at[2]:g}"
-    trees = town.ground.trees
-    for i, s in enumerate(town.stands):
+    for s in paving(town):
+        v = s.mesh.v @ s.axes.T + s.at
+        a, b, c = (v[s.mesh.f[:, k]] for k in range(3))
+        face = np.cross(b - a, c - a)
+        p = ((a + b + c) / 3)[(face[:, 1] > 1.) & (face[:, 1] > .8 * np.linalg.norm(face, axis=1))]
+        over = p[:, 1] - town.ground.at(p[:, 0], p[:, 2])
+        if over.max() > .5:
+            found.append(f"{say(s)} lies {over.max():.2f} m above the ground")
+        if (over < 0).mean() > .01:
+            found.append(f"{say(s)} has ground above {100 * (over < 0).mean():.0f} percent of its paving")
+    for l in town.street_lamps:
+        gap = min((reach(l.at, s.mesh, s.local(l.at)) for s in paving(town) if beside(s, l.at)), default=9.)
+        if not .15 < gap < .25:
+            found.append(f"the street lamp at {spot(l.at)} is {gap:.2f} m from its post")
+    return found
+
+
+def check_places(town):
+    found, trees, stands = [], town.ground.trees, houses(town)
+    for i, s in enumerate(stands):
         b = s.box
-        for t in town.stands[:i]:
+        for t in stands[:i]:
             if plan.overlap(b, t.box):
                 found.append(f"{say(s)} stands in {say(t)}")
         for street in town.streets:
@@ -160,23 +210,38 @@ def check(town):
             found.append(f"{say(s)} floats {s.low - h.min():.2f} m above the lowest ground")
         if s.name != "mast" and s.at[1] < h.max() + .1:
             found.append(f"{say(s)} has ground {h.max() - s.at[1]:.2f} m above its floor")
+        if s.name != "mast" and s.at[1] < town.ground.grass(b):
+            found.append(f"{say(s)} has a plant that grows {town.ground.grass(b) - s.at[1]:.2f} m through its floor")
+    return found
+
+
+def check_lamps(town):
+    found, stands = [], houses(town)
     for l in town.floods + town.rooms:
         size = .5 if l in town.floods else .1
-        for s in town.stands:
-            if s.box[0] - 1 < l.at[0] < s.box[2] + 1 and s.box[1] - 1 < l.at[2] < s.box[3] + 1:
+        for s in stands:
+            if beside(s, l.at):
                 gap = reach(l.at, s.mesh, s.local(l.at))
                 if gap < size + .02:
-                    found.append(f"the lamp at {l.at} is {gap:.2f} m from {say(s)}")
+                    found.append(f"the lamp at {spot(l.at)} is {gap:.2f} m from {say(s)}")
     for l in town.rooms:
-        if not any(s.box[0] < l.at[0] < s.box[2] and s.box[1] < l.at[2] < s.box[3] for s in town.stands):
-            found.append(f"the lamp at {l.at} is in no building")
+        if not any(s.box[0] < l.at[0] < s.box[2] and s.box[1] < l.at[2] < s.box[3] for s in stands):
+            found.append(f"the lamp at {spot(l.at)} is in no building")
+    return found
+
+
+def check_views(town):
+    found = []
     for v in town.views:
         if v[1] < town.ground.at(v[0], v[2]) + 1.2:
-            found.append(f"the view from {v} is too close to the ground")
+            found.append(f"the view from {spot(v)} is too close to the ground")
         for s in town.stands:
-            if s.box[0] - 1 < v[0] < s.box[2] + 1 and s.box[1] - 1 < v[2] < s.box[3] + 1 and reach(v, s.mesh, s.local(v)) < .3:
-                found.append(f"the view from {v} is in a wall of {say(s)}")
+            if beside(s, v) and reach(v, s.mesh, s.local(v)) < .3:
+                found.append(f"the view from {spot(v)} is in a wall of {say(s)}")
     return found
+
+
+ALL = (check_meshes, check_copies, check_streets, check_places, check_lamps, check_views)
 
 
 def plant_faults(town):
@@ -184,12 +249,15 @@ def plant_faults(town):
     missed = []
 
     def expect(what, words):
-        seen = [f for f in check(town) if words in f]
+        seen = [f for f in part(town) if words in f]
         print(f"  {what}: {seen[0] if seen else 'NOT FOUND'}")
         if not seen:
             missed.append(what)
 
+    town_meshes = town.meshes
+    part = check_meshes
     path, mesh = next((p, m) for p, m in town.meshes.items() if p.stem == "cottage-a")
+    town.meshes = {path: mesh}  # the others passed already
     f, n = mesh.f, mesh.n
     mesh.f, mesh.n = f[1:], n[1:]
     expect("a triangle left out", "one triangle only")
@@ -201,8 +269,17 @@ def plant_faults(town):
     mesh.f, mesh.n = f, n.copy()
     mesh.n[5] *= -1
     expect("a normal turned over", "point away")
-    mesh.f, mesh.n = f, n
+    mesh.f, mesh.n, v = f, n, mesh.v
+    # Pull a corner across the edge to the next triangle, if both are level.
+    face = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    a, b, c = next(t for t, n1 in zip(f, face) for u, n2 in zip(f, face) if t[1] in u and t[2] in u and t[0] not in u and n1 @ n2 > .999 * np.linalg.norm(n1) * np.linalg.norm(n2) > 0)
+    mesh.v = v.copy()
+    mesh.v[a] = 1.2 * (v[b] + v[c]) / 2 - .2 * v[a]
+    expect("a corner pulled across its triangle", "folds back")
+    mesh.v = v
+    town.meshes = town_meshes
 
+    part = check_places
     k = next(i for i, s in enumerate(town.stands) if s.name.startswith("gabled"))
     old = town.stands[k]
     put = lambda x, y, z: town.stands.__setitem__(k, Stand(old.name, old.mesh, (x, y, z), old.turn))
@@ -221,8 +298,20 @@ def plant_faults(town):
     expect("a house lifted by 5 m", "floats")
     put(x, y - 1, z)
     expect("a house sunk by 1 m", "above its floor")
+    expect("grass in the same house", "through its floor")
     town.stands[k] = old
 
+    part = check_streets
+    k = next(i for i, s in enumerate(town.stands) if s.name.startswith("streets"))
+    old = town.stands[k]
+    town.stands[k] = Stand(old.name, old.mesh, old.at + (0, 1, 0), 0)
+    expect("a street lifted by 1 m", "above the ground")
+    expect("a post that misses its lamp", "from its post")
+    town.stands[k] = Stand(old.name, old.mesh, old.at - (0, .3, 0), 0)
+    expect("a street sunk by 30 cm", "has ground above")
+    town.stands[k] = old
+
+    part = check_lamps
     lamp = town.rooms[0]
     home = lamp.at
     wall = town.stands[0]
@@ -231,6 +320,7 @@ def plant_faults(town):
     lamp.at = (700., 300., -400.)
     expect("a lamp in the open", "in no building")
     lamp.at = home
+    part = check_views
     town.views[0][1] -= 74
     expect("a view from the ground", "too close to the ground")
     town.views[0][1] += 74
@@ -239,6 +329,7 @@ def plant_faults(town):
     town.views[2][1] += .1
     expect("a view in a wall", "in a wall")
     town.views[2][:] = eye
+    part = check_copies
     names = list(town.names)
     town.names += [names[0]] * plan.COPIES
     expect("a mesh with many copies", "as a plant")
@@ -254,14 +345,15 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         town = Town(generate.read_ground(folder, args.ground))
     lamps = [l.at[1] - float(town.ground.at(l.at[0], l.at[2])) for l in town.street_lamps]
-    print(f"{len(town.stands)} buildings of {len(town.meshes)} meshes with {sum(len(m.f) for m in town.meshes.values())} triangles, {len(town.rooms)} lamps in rooms, "
+    print(f"{len(houses(town))} buildings and {len(paving(town))} pieces of paving, of {len(town.meshes)} meshes with {sum(len(m.f) for m in town.meshes.values())} triangles, {len(town.rooms)} lamps in rooms, "
           f"{len(town.streets)} pieces of streets, street lamps {min(lamps):.2f} to {max(lamps):.2f} m above the ground")
-    found = check(town)
+    found = [f for part in ALL for f in part(town)]
     print("\n".join(found[:40]) or "No faults")
     if args.faults and not found:
         found = plant_faults(town)
         # And with all taken out again.
-        found += check(town)
+        found += [f for part in ALL for f in part(town)]
+        print(f"{len(found)} faults missed or left behind")
     sys.exit(bool(found))
 
 

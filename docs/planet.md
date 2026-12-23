@@ -14,7 +14,7 @@ The planet is an experiment with [limits](#limits). The [decision records](#deci
 ./build/ray --view --scene scenes/planet/planet.scene --stats live
 ```
 
-The [README](../README.md#fly-around-a-planet) lists the eleven scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
+The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
@@ -80,6 +80,14 @@ The [light field](light-field.md) of a room stores light in patches of 0.24 unit
 [town.scene](../scenes/planet/town.scene) has 1,856 lamps and no houses. Each [lamp](scene-format.md#lights-and-receivers) gives off a fixed amount of light in lumens, which fades with the square of the distance and has no end. Lamps close together merge into one where nobody could tell the difference. The more a lamp adds to the light of a place, the finer its shadow there and the more often a ray tests it.
 
 The ground sends part of the light back. A thread follows it from one piece of ground to the next and leaves soft sources where it lands. Lamps also light the clouds from below.
+
+#### Houses below the lamps
+
+[town-built.scene](../scenes/planet/town-built.scene) puts houses beside the streets, and [town-day.scene](../scenes/planet/town-day.scene) shows them in the afternoon. There is a square with a market hall and a town hall, and a cathedral 97 m long whose doors stand open. The houses are hollow and their windows have no glass, so a weak lamp in a room lights the street outside. The street lamps are those of town.scene. The lamps in the rooms take the place of its loose ones.
+
+[tools/town](../tools/town) makes all of it from arches, plates and turned profiles. [plan.py](../tools/town/plan.py) finds the streets from the places of the lamps and looks for lots where the slope is not too steep and no tree stands. The build writes the meshes. What stands where is in `town-built.inc`, and `python3 tools/town/generate.py --plan` writes that file again after a change. A test, [check.py](../tools/town/check.py), looks for holes in the meshes, houses that overlap or float, and lamps in walls.
+
+A mesh has seven copies at most, because Ray treats a mesh with eight or more as a plant. More copies need a second `obj-mesh` line for the same file. Grass grows through the paving, since a scene cannot clear a piece of land.
 
 ### An eye that adapts
 

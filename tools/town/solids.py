@@ -133,9 +133,9 @@ def box(x0, y0, z0, x1, y1, z1):
 
 
 def loft(rings):
-    """A solid through rings of equally many points in space, the first and the
-    last closed by a fan. A ring may be a single point. Rings run
-    counterclockwise, seen from the side of the last one."""
+    """A solid through rings of equally many points in space. A fan from the
+    middle closes the first and the last. A ring may be a single point. Rings
+    run counterclockwise, seen from the side of the last one."""
     v, start = [], []
     for r in rings:
         start.append(sum(map(len, v)))
@@ -149,10 +149,13 @@ def loft(rings):
         if len(p) > 1:
             f.append(np.stack([a + i, a + j, b + (i if len(q) > 1 else 0 * i)], 1))
     for a, p, turn in ((start[0], v[0], True), (start[-1], v[-1], False)):
-        if len(p) > 2:
-            i = np.arange(1, len(p) - 1)
-            fan = np.stack([a + 0 * i, a + i, a + i + 1], 1)
+        if len(p) == 4:
+            f.append(a + np.array([(0, 2, 1), (0, 3, 2)] if turn else [(0, 1, 2), (0, 2, 3)]))
+        elif len(p) > 1:
+            i = np.arange(len(p))
+            fan = np.stack([sum(map(len, v)) + 0 * i, a + i, a + (i + 1) % len(p)], 1)
             f.append(fan[:, ::-1] if turn else fan)
+            v.append(p.mean(0, keepdims=True))
     return np.vstack(v), np.vstack(f)
 
 

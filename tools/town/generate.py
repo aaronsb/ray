@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Write the town that stands under the street lamps of scenes/planet.
 
-usage: generate.py --models folder    the meshes, as the build does
-       generate.py --plan             where they stand, by hand after a change
+usage: generate.py --models folder [--ground tool]    the meshes, as the build does
+       generate.py --plan                             where they stand, by hand
+                                                      after a change
 
-buildings.py shapes the models from solids.py, and plan.py puts them beside the
-streets. --plan writes town-built.inc, town-rooms.inc and town-views.inc in
-scenes/planet. It needs a C++ compiler for ground.cpp, which knows the heights.
+buildings.py and cathedral.py shape the models from solids.py, and plan.py puts
+them beside the streets, which streets.py paves. --plan writes town-built.inc,
+town-rooms.inc and town-views.inc in scenes/planet. The tool is ground.cpp,
+built, which knows the heights. Without it, this script builds one.
 """
 import argparse
 import subprocess
@@ -14,8 +16,10 @@ import tempfile
 from pathlib import Path
 
 import buildings
+import models
 import plan
 import solids
+import streets
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENES = ROOT / "scenes" / "planet"
@@ -36,13 +40,14 @@ def read_ground(folder, tool=None):
     return plan.Ground(out)
 
 
-def make_plan():
+def make_plan(tool=None):
     with tempfile.TemporaryDirectory() as folder:
-        ground = read_ground(folder)
-    models = {name: make() for name, make in buildings.MODELS.items()}
-    town = plan.Plan(ground, plan.read_lamps(SCENES / "town-streets.inc", SCENES / "town-floods.inc"), models)
+        ground = read_ground(folder, tool)
+    made = {name: make() for name, make in models.MODELS.items()}
+    town = plan.Plan(ground, plan.read_lamps(SCENES / "town-streets.inc", SCENES / "town-floods.inc"), made)
     town.landmarks()
     town.houses(MOST)
+    town.pieces = streets.pieces(ground, town.streets, [town.square, town.court])
     town.lit = town.room_lamps(WINDOWS) + town.hall_lamps()
     return town
 
@@ -57,6 +62,9 @@ def write_plan(town, folder):
             mesh = f"town-{name}-{k // plan.COPIES}"
             lines.append(f'(obj-mesh {mesh} "models/town/{name}.obj")')
             lines += [f"(instance {mesh} (at {p.x:g} {p.y:g} {p.z:g})" + (f" (rotate 0 {p.turn} 0)" if p.turn else "") + " file-materials)" for p in places[k:k + plan.COPIES]]
+    for name, x, y, z, _ in town.pieces:
+        lines.append(f'(obj-mesh town-{name} "models/town/{name}.obj")')
+        lines.append(f"(instance town-{name} (at {x:g} {y:g} {z:g}) file-materials)")
     (folder / "town-built.inc").write_text("\n".join(lines) + "\n")
     lines = [note + "lamps in rooms and halls."]
     lines += [f"(lamp (at {x:.1f} {y:.1f} {z:.1f}) (lumens {l}) (rgb 1 0.72 0.42) (r 0.1))" for x, y, z, l in town.lit]
@@ -73,15 +81,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", type=Path, metavar="folder")
     parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--ground", type=Path, metavar="tool")
     args = parser.parse_args()
-    if args.models:
-        args.models.mkdir(parents=True, exist_ok=True)
-        for name, make in buildings.MODELS.items():
-            solids.write(make(), args.models / f"{name}.obj", buildings.COLORS)
-    if args.plan:
-        write_plan(make_plan(), SCENES)
     if not args.models and not args.plan:
         parser.error("nothing to do")
+    town = make_plan(args.ground)
+    if args.models:
+        args.models.mkdir(parents=True, exist_ok=True)
+        for name, model in [*town.models.items(), *((p[0], p[4]) for p in town.pieces)]:
+            solids.write(model, args.models / f"{name}.obj", buildings.COLORS)
+    if args.plan:
+        write_plan(town, SCENES)
 
 
 if __name__ == "__main__":
