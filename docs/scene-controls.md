@@ -205,7 +205,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `orbit SPEED` | `["orbit",-20]` | Circle the target at so many degrees per second. Negative speed reverses direction. Zero stops the orbit. SPEED is a number from -360 to 360. |
 | `distance UNITS` | `["distance",6]` | Set the distance from the eye to the target in scene units. UNITS is a number from 0.001 to 1000000. |
 | `target X Y Z` | `["target",0,1,0]` | Set the point that the camera looks at and circles. X, Y and Z are numbers from -100000000 to 100000000. |
-| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the eye adapts to the light. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
+| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the eye adapts to the light. While the eye adapts, more than 4 stops count as 4. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
 | `antialias on/off` | `["antialias",false]` | Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still. |
 | `shadow-cache on/off` | `["shadow-cache",true]` | Test each lamp from small pieces of surface and trace only near shadow edges. Without it every lamp is traced for every pixel. Exports always do that. Works only outside the projection room. |
 | `light-memory on/off` | `["light-memory",true]` | Keep the bounce light a lamp causes from each place it has been, and blend it as lamps move. Works only with glowing spheres and no physics. |

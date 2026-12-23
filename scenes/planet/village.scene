@@ -1,0 +1,6 @@
+; A village at night beside a floodlit field.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(sun (azimuth 218) (elevation -20) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(include "village.inc")
+(camera (at 720 330 -470) (target 1060 262 -860))

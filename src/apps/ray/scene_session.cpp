@@ -755,6 +755,7 @@ void SceneSession::addExposureControls(QVBoxLayout* layout) {
     stops->setRange(most.least, most.most);
     stops->setSingleStep(.5);
     stops->setDecimals(1);
+    stops->setKeyboardTracking(false); // not while somebody types
     stops->setToolTip(commands::tooltip("exposure", 0));
     const auto send = [this, box, stops] {
         if (!command({"exposure", stops->value(), box->isChecked()})) updateExposure(exposureStops, eyesAdapt);

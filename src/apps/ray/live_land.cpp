@@ -98,7 +98,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
     firstAnchor = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < anchors; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
     firstSky = uint32_t(r.m_meshInstances.size());
-    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true;
+    // Clouds of their own shape have a material here, which tells them from the
+    // fields of cloud in tiles, see sampleLight in ray.comp.
+    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = cloudMaterial;
     if (weather)
         for (const auto& m : Weather::models()) {
             std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
@@ -553,6 +555,7 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
         n->stamp = ++stamps;
     }
     r.m_worldTree->sunStale = true;
+    r.m_frameMoved = true;
     r.m_treeDirty = true;
     changed = true;
     if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land frame moved in %.1f ms to %.0f %.0f %.0f\n", timer.nsecsElapsed() * 1e-6, to.at[0], to.at[1], to.at[2]);

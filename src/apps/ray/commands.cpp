@@ -71,7 +71,8 @@ const std::vector<Command>& table() {
          {control(number("STOPS", -10, 10), "Exposure in stops", "Darker or brighter by hand. Each stop halves or doubles the light."),
           control(optional(toggle("ADAPTS")), "Eyes adapt to the light",
                   "Open up under trees and at night, and close in the glare of noon. Without it the exposure stays at ordinary daylight.")},
-         "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "eyes adapt", 1}}, &landscape},
+         "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "eyes adapt", 1}}, &landscape,
+         "While the eye adapts, more than 4 stops count as 4."},
         {"antialias", "view", "Antialias when settled",
          "Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still.", {onOff()}, "antialias off"},
 

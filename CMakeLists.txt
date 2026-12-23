@@ -162,6 +162,25 @@ target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
 target_link_libraries(ray PRIVATE ray_physics ray_land)
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
+# The plants of scenes/planet take 90 MB, so a script grows them here.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy" RESULT_VARIABLE NO_NUMPY ERROR_QUIET)
+endif()
+set(PLANTS ${CMAKE_SOURCE_DIR}/scenes/planet/models)
+execute_process(COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_SOURCE_DIR}/scenes/planet/.writable RESULT_VARIABLE NO_ROOM ERROR_QUIET OUTPUT_QUIET)
+file(REMOVE ${CMAKE_SOURCE_DIR}/scenes/planet/.writable)
+if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
+    file(GLOB GROWERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/landscape/*.py)
+    add_custom_command(OUTPUT ${PLANTS}/covers.obj
+        COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
+        DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
+    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj)
+else()
+    message(WARNING "The build leaves out scenes/planet, since their plants cannot be grown. That takes Python 3 with NumPy, and a source folder that can be written to.")
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME version COMMAND ray --version)
@@ -170,6 +189,9 @@ if(BUILD_TESTING)
     file(GLOB scenes CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scenes/*.scene"
         "${CMAKE_SOURCE_DIR}/scenes/*/*.scene")
     list(FILTER scenes EXCLUDE REGEX "/scenes/(assets|lib)/")
+    if(NOT TARGET planet_models)
+        list(FILTER scenes EXCLUDE REGEX "/scenes/planet/")
+    endif()
     foreach(scene IN LISTS scenes)
         get_filename_component(name "${scene}" NAME_WE)
         add_test(NAME scene-${name} COMMAND scenecheck "${scene}")

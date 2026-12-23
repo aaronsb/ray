@@ -70,6 +70,25 @@ Other starting points include the [pendant tour](scenes/physics/pendant-tour.sce
 [animated focus pull](scenes/materials/tracks.scene), [Bézier teapots](scenes/showcase/teapot.scene)
 and the [amber studio scene](docs/examples/amber-dragon.scene).
 
+## Fly around a planet
+
+`scenes/planet` holds a planet as big as the Earth. Ray makes its ground, forests and clouds around the camera while you move, from a single leaf up to orbit. The build grows the plant models, which takes Python 3 with NumPy and about 90 MB.
+
+```bash
+./build/ray --view --scene scenes/planet/planet.scene --stats live
+```
+
+| Scene | What it shows |
+| --- | --- |
+| [planet](scenes/planet/planet.scene) | Above the valley where the planet starts |
+| [forest](scenes/planet/forest.scene), [ridge](scenes/planet/ridge.scene) | Under the trees, and across them to the eastern range |
+| [noon](scenes/planet/noon.scene), [orbit](scenes/planet/orbit.scene) | Snow below a high sun, and a height of 180 km |
+| [tour](scenes/planet/tour.scene) | From the forest floor to 400 km and back in a minute |
+| [village](scenes/planet/village.scene), [field](scenes/planet/field.scene), [town](scenes/planet/town.scene), [snow](scenes/planet/snow.scene) | Lamps at night, up to 1,856 of them |
+| [spheres](scenes/planet/spheres.scene) | A mirror, a glass ball and a lamp in the woods |
+
+Press **F7** to walk. Move with WASD and the mouse, and tap space twice to start or end flight. In flight, W goes where you look, space climbs, and shift is faster. The speed grows with the height.
+
 ## Run and capture
 
 ```sh

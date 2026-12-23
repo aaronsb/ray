@@ -202,6 +202,7 @@ public:
     // The eye of a landscape adapts to the light, and a correction in stops comes
     // on top. One that does not adapt stays at ordinary daylight.
     bool setExposure(float stops, bool adapts);
+    void setInitialExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
     float exposure() const { return m_exposure; }
     bool eyeAdapts() const { return m_eyeAdapts; }
     void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
@@ -631,6 +632,7 @@ private:
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
+    bool m_frameMoved = false; // the scene has moved along with the camera, not the camera in it
     void uploadLights(VkCommandBuffer cmd);
     static void updateStorage(QVulkanDeviceFunctions* dev, VkCommandBuffer cmd, VkBuffer buffer, size_t size, const void* data, VkDeviceSize start = 0);
     std::array<float, 2> m_wind{};
@@ -647,6 +649,7 @@ private:
     uint32_t m_lateFrame = 0;
     void pickLevels();
     bool levelsSettling() const;
+    void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
@@ -705,6 +708,7 @@ private:
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
     bool tryBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
                    VkBuffer& buffer, VkDeviceMemory& memory);
+    bool createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory);
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                       VkMemoryPropertyFlags properties, VkBuffer& buffer,
                       VkDeviceMemory& memory);
@@ -744,6 +748,7 @@ public:
     void countFrames() { m_countFrames = true; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
+    void setExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
     void setDispersion(float value) { m_initialDispersion = value; }
     void setCausticGrid(uint32_t grid) { m_causticGrid = grid; }
     const QString& scenePath() const { return m_scenePath; }
@@ -799,6 +804,8 @@ private:
     bool m_spinOnStart = false;
     bool m_countFrames = false;
     bool m_orbitOnStart = false;
+    float m_exposure = 0;
+    bool m_eyeAdapts = true;
     float m_initialDispersion = -1;
     uint32_t m_causticGrid = 0;  // 0 = default
 

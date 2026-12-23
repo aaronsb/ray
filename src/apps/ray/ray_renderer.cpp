@@ -2681,7 +2681,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, 0, 0};
+            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, 0};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }
@@ -3216,6 +3216,42 @@ uint32_t RayRenderer::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags 
     return 0;
 }
 
+// A buffer in video memory that the CPU can write (resizable BAR). False, with
+// nothing created, when the CPU cannot reach most of video memory, when the
+// buffer may not live there, or when it does not fit. Without resizable BAR
+// only a window of 256 MB is open, and drivers need it themselves.
+bool RayRenderer::createDirectBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) {
+    VkPhysicalDeviceMemoryProperties device;
+    m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceMemoryProperties(m_window->physicalDevice(), &device);
+    VkDeviceSize largest = 0;
+    for (uint32_t i = 0; i < device.memoryHeapCount; ++i)
+        if (device.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) largest = std::max(largest, device.memoryHeaps[i].size);
+
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = usage;
+    if (m_devFuncs->vkCreateBuffer(m_window->device(), &info, nullptr, &buffer) != VK_SUCCESS) return false;
+    VkMemoryRequirements needs;
+    m_devFuncs->vkGetBufferMemoryRequirements(m_window->device(), buffer, &needs);
+    constexpr VkMemoryPropertyFlags direct = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (uint32_t i = 0; i < device.memoryTypeCount; ++i) {
+        const auto& type = device.memoryTypes[i];
+        if (!(needs.memoryTypeBits & (1u << i)) || (type.propertyFlags & direct) != direct ||
+            device.memoryHeaps[type.heapIndex].size < largest / 2) continue;
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize = needs.size;
+        allocation.memoryTypeIndex = i;
+        if (m_devFuncs->vkAllocateMemory(m_window->device(), &allocation, nullptr, &memory) != VK_SUCCESS) continue;
+        if (m_devFuncs->vkBindBufferMemory(m_window->device(), buffer, memory, 0) == VK_SUCCESS) return true;
+        m_devFuncs->vkFreeMemory(m_window->device(), memory, nullptr);
+    }
+    m_devFuncs->vkDestroyBuffer(m_window->device(), buffer, nullptr);
+    buffer = VK_NULL_HANDLE;
+    memory = VK_NULL_HANDLE;
+    return false;
+}
+
 void RayRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                    VkMemoryPropertyFlags properties,
                                    VkBuffer& buffer, VkDeviceMemory& memory) {
@@ -3622,6 +3658,7 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);
     m_renderer->setInitialDispersion(m_initialDispersion);
+    m_renderer->setInitialExposure(m_exposure, m_eyeAdapts);
     return m_renderer;
 }
 
@@ -3734,7 +3771,9 @@ bool RayRenderer::viewpoint(const std::string& name) {
 
 bool RayRenderer::setExposure(float stops, bool adapts) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
-    m_exposure = std::clamp(stops, -10.f, 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    // An eye that adapts reads its own picture, and a white one tells it little.
+    m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
+    settleLevels();
     markCameraMotion();
     emit static_cast<RayWindow*>(m_window)->exposureChanged(m_exposure, m_eyeAdapts);
     return true;

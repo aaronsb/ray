@@ -26,7 +26,7 @@ int main() {
             const auto frame = memory.advance(ring(count, f / 60.), 1 / 60.);
             check(frame.lamps.size() >= size_t(count) && frame.lamps.size() <= LightMemory::maxLamps, "every lamp has an entry");
             // The shader divides by the total, so a part of the places will do.
-            for (int i = 0; i < count; ++i) dark += count > 16 ? !(total(frame.lamps[i]) > 0) : std::abs(total(frame.lamps[i]) - 1) > 1e-3f;
+            for (int i = 0; i < count; ++i) dark += count > 32 ? !(total(frame.lamps[i]) > 0) : std::abs(total(frame.lamps[i]) - 1) > 1e-3f;
             for (size_t i = count; i < frame.lamps.size(); ++i) check(total(frame.lamps[i]) == 0, "a look ahead adds no light");
         }
         check(dark == 0, "moving lamps keep their light");

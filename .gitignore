@@ -6,6 +6,7 @@ compile_commands.json
 
 __pycache__/
 scenes/assets/*.ply
+scenes/planet/models/
 *.rsc
 
 /tools/site/node_modules/
