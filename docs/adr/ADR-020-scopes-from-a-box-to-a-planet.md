@@ -20,10 +20,11 @@ Today one flag, `manyInstances`, decides for the whole scene. It is on for every
 2. **An opening joins two scopes.** A door, a window or an arch is a part of the edge of a scope through which light and sight pass. A meadow has no walls, so its opening is everything around it. A field, a courtyard, a cloister and a closed room are therefore one model with openings of different sizes, and not two modes.
 3. **What a scope may cost follows from what it changes here.** For the eye that is the share of the picture it covers through the openings. For a surface it is the light it brings through them. Both are solid angles, and both fall off without a step. From the back of a room through its doorway to the open they grow from almost nothing to everything, so nothing has to switch.
 4. **Sight and light through an opening are separate questions.** The eye needs the far valley sharp, but only inside the narrow cone of the window. The walls need it blurred, but from all sides. So splats outside the cone are left out, and the light that enters is kept as Gaussians on the opening. The room then has an area light, and does not ask the valley again for every surface.
-5. **Those Gaussians work in both directions.** Seen from the valley at night, they are the lit window. A town of rooms can shine without loading one of them.
-6. **The outside is renewed when it would be wrong by something visible,** a pixel of place or a small step in brightness, and not in every frame. For a picture of 1,000 lines over 45 degrees and a walking pace of 1.4 m/s, a thing 1 km away moves by one pixel in .6 seconds, and one 5 km away in 3 seconds. Turning the head needs no renewal, since splats keep their place in the world. The time this frees belongs to the scope the camera is in.
-7. **What can be reached soon stays loaded, though coarse.** Leaving through the door must not show an empty valley. The detail kept depends on the time it takes to get there and not on whether it is in view.
-8. **The code gets three layers.** *World* knows scopes, places and generators and nothing of graphics. *Residency* decides what is loaded, by point 3 and one budget for all of it. *Renderer* draws and lights what is there. The editor and the viewer use the library as any other program would.
+5. **Sight follows its path, also by way of a mirror.** What the camera can see is not what lies inside its cone. A flat mirror is an opening too: behind it stands the same world, turned over. The camera is mirrored at its plane and looks out through its frame, with the splats, the levels and the focus of any other view. The path of openings and mirrors then decides what is loaded and how finely. Curved mirrors have no single mirrored camera. Their rays get wider and need coarser Gaussians.
+6. **The Gaussians on an opening work in both directions.** Seen from the valley at night, they are the lit window. A town of rooms can shine without loading one of them.
+7. **The outside is renewed when it would be wrong by something visible,** a pixel of place or a small step in brightness, and not in every frame. For a picture of 1,000 lines over 45 degrees and a walking pace of 1.4 m/s, a thing 1 km away moves by one pixel in .6 seconds, and one 5 km away in 3 seconds. Turning the head needs no renewal, since splats keep their place in the world. The time this frees belongs to the scope the camera is in.
+8. **What can be reached soon stays loaded, though coarse.** Leaving through the door must not show an empty valley. The detail kept depends on the time it takes to get there and not on whether it is in view.
+9. **The code gets three layers.** *World* knows scopes, places and generators and nothing of graphics. *Residency* decides what is loaded, by point 3 and one budget for all of it. *Renderer* draws and lights what is there. The editor and the viewer use the library as any other program would.
 
 ## Scope, rank and schedule
 
@@ -39,7 +40,7 @@ The rules above say what matters. These say when work is done for it. Nothing is
 
 - **Solid has to be certain.** A wall, a rock or a bulkhead hides what is behind it. Leaves and glass do not. In doubt a thing counts as visible.
 - **Hidden is not absent.** A tree beside the window is out of sight and still throws its shadow on the floor. Sight, light and shadow therefore have a rank each, and a thing is dropped when all three are low.
-- **A table holds the ranks for the place of the viewer.** Its key is a cell of space and an opening. Its entries are what counted from there: a tree that covers part of the window, the sky behind it. Drawing fills it, since the GPU already knows which splats ended up in the picture. Coming back to a place finds the answer ready.
+- **A table holds the ranks for the place of the viewer.** Its key is a cell of space and the path of openings and mirrors. Its entries are what counted from there: a tree that covers part of the window, the sky behind it. Drawing fills it, since the GPU already knows which splats ended up in the picture. Coming back to a place finds the answer ready.
 - **A wrong rank shows as something coarse, never as a hole.** Everything reachable has a coarse form in memory.
 - **There are three places to keep things.** Video memory has what is drawn now and next. System memory has what can be reached soon, and the light that was worked out for it. What a seed can make again may be forgotten.
 
@@ -63,6 +64,7 @@ A room of 8 x 8 x 4 m was put above the first valley, with two open windows to t
 - The cost is the wrong way round. Facing the corner, nothing of the valley is seen, and the frame still costs more than the open valley.
 - Most of that is one switch. A land without shapes, lamps or glass gets a small shader of its own, in which all other code is left out. One shape anywhere gives every pixel the large one. The valley with a single stone of 1 m behind the camera takes 24 to 28 ms and without it 13 to 15 ms, and the camera pass alone goes from 7 to about 20 ms.
 - The crowded ray tree is a second fault. Any shape counts as a mirror that may look anywhere, so all plants are kept. Trimming them from 80,800 to 3,200 saved 2 or 3 ms at most, which is within the spread of these readings.
+- A second test closes the room but for a hole of 1.5 x 1.8 m, with a flat mirror outside at 45 degrees. From inside, the only sight of the valley is by way of the mirror. Trees up to about 700 m are right. The hills behind them are bare, since rays from a mirror meet triangles and no Gaussians, and the clouds are grainy. The room is evenly gray where it should be nearly dark. A frame takes 32 to 35 ms, against 15 to 16 ms for the same view without room and mirror.
 - The scene uses 5.6 GB of video memory, the room alone .4 to .5 GB.
 
 ## First experiments
@@ -74,7 +76,8 @@ The tower room is the test. Limits set beforehand:
 3. **Behind a wall.** Facing the corner takes at most 2 ms more than the room without the planet.
 4. **The walk out.** A camera goes from the back wall through a door into the open. No step in brightness between two frames beyond that of the same walk with everything loaded, and no missing trees outside the door.
 5. **The box alone.** A Cornell box allocates no buffer and runs no pass that belongs to land, weather or air.
-6. **The window from outside.** At night, a room with a lamp is seen from 500 m with only its Gaussians loaded.
+6. **Through the mirror.** In the closed room with the mirror outside, the hills in the mirror carry their forest, and the picture in its frame matches that of the mirrored camera without a room. The walls are dark but for the light that comes in by the mirror. The frame costs at most 3 ms more than facing a wall, since only a small part of the picture shows the valley.
+7. **The window from outside.** At night, a room with a lamp is seen from 500 m with only its Gaussians loaded.
 
 Experiments 1 to 3 come before the code is split, since they show where to cut. The library follows in steps that only move code, with the same shaders to the byte and all suites passing.
 
@@ -82,7 +85,8 @@ Experiments 1 to 3 come before the code is split, since they show where to cut. 
 
 - Who finds the openings? A scene can name them. Finding them in any mesh is hard, and a wrong one shows as light through a wall.
 - A cloister is open on one side along its whole length. Is that one large opening, or many small ones?
-- Mirrors and glass carry sight around corners. The share of the picture has to follow them, as in the open question on the width of a ray in ADR-015.
+- Two mirrors that face each other make an endless path. The share of the picture that is left has to end it.
+- Light by way of a mirror is a beam and not a soft glow. Gaussians on the opening have to keep directions well enough for a patch of sun on the wall, or that patch needs rays of its own.
 - Two rooms in a row pass light through two openings. How deep does the chain go before it is cut?
 
 ## Alternatives
