@@ -276,6 +276,7 @@ void SceneSession::buildWorkspace() {
     walkAction->setObjectName("walkAction");
     walkAction->setCheckable(true);
     walkAction->setShortcut(QKeySequence("F7"));
+    walkAction->setAutoRepeat(false);
     connect(walkAction, &QAction::triggered, this, [this](bool on) {
         if (!command({"walk", on})) updateWalk(!on);
     });

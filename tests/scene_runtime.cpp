@@ -1254,6 +1254,7 @@ int main(int argc, char** argv) {
     auto* walkBox = session.findChild<QCheckBox*>("walk");
     auto* walkItem = session.findChild<QAction*>("walkAction");
     CHECK(walkBox && !walkBox->isChecked() && walkItem && !walkItem->isChecked());
+    CHECK(!walkItem->autoRepeat()); // holding F7 toggles once
     walkBox->click();
     CHECK(last[0] == "walk" && last[1].toBool());
     session.updateWalk(true); // the viewer confirms, whichever control asked

@@ -1,7 +1,10 @@
+#include "../src/apps/ray/pointer_hold.h"
 #include "../src/apps/ray/walker.h"
 #include "scene/scene_loader.h"
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <unistd.h>
 
 using namespace parametric;
 
@@ -89,6 +92,18 @@ int walk(float h) {
     w.start({-2 * u, h, 0});
     hold(w, 2, {1}, quarter);
     CHECK(near(w.eye().x, -3.25f * u, .08f * u) && near(w.eye().y, h, .05f * u));
+    CHECK(hold(w, 3, {1, 0, 0, false, true}, quarter) > h + .4f * u);
+    hold(w, 1, {}, quarter);
+    CHECK(near(w.eye().x, -3.25f * u, .08f * u) && near(w.eye().y, h, .05f * u));
+
+    // A tap that ends before the next step, however short that step is
+    w.start({0, h, 0});
+    hold(w, .5, {});
+    w.jump();
+    CHECK(w.step(1e-4, {}, 0, 0));
+    CHECK(near(hold(w, .6, {}), h + .55f * u, .12f * u));
+    hold(w, 1, {});
+    CHECK(hold(w, 1, {}) < h + .05f * u); // one tap, one jump
 
     // One jump from standing
     w.start({0, h, 0});
@@ -157,6 +172,68 @@ int ledge(float h) {
     return 0;
 }
 
+// A track that changes the size of a shape. Its collision follows, and the
+// old sizes are given back.
+int resize() {
+    const float h = 1.6f;
+    auto size = [](float major) {
+        CSGScene s;
+        s.addTorusShape(0, 1, 0, major, .5f, 0);
+        return s;
+    };
+    auto resident = [] {
+        long total = 0, pages = 0;
+        std::ifstream("/proc/self/statm") >> total >> pages;
+        return pages * sysconf(_SC_PAGESIZE) / 1e6;
+    };
+    Walker w(h);
+    w.setFloor(0);
+    auto solid = [](uint32_t) { return true; };
+    w.setShapes(size(2), solid);
+    for (float major : {2.f, 4.f}) {
+        w.setShapes(size(major), solid);
+        w.start({0, h, 10});
+        hold(w, 6, {1});
+        CHECK(near(w.eye().z, major + .5f + .25f, .1f));
+    }
+    const double before = resident();
+    for (int i = 0; i < 1000; ++i) w.setShapes(size(2 + .001f * (i % 100)), solid);
+    CHECK(resident() - before < 20);
+    return 0;
+}
+
+int pointer() {
+    const float h = 0;
+    using Point = PointerHold::Point;
+    const Point center{400, 300};
+    auto still = [](Point p) { return std::abs(p.x) < 1e-3f && std::abs(p.y) < 1e-3f; };
+    PointerHold hold;
+    // Events from before the cursor moves count as motion, the move itself does not.
+    CHECK(hold.enter({700, 500}, center));
+    CHECK(near(hold.move({705, 500}, center).x, 5, 1e-3f) && !hold.stray(center, 150));
+    CHECK(near(hold.move({712, 500}, center).x, 7, 1e-3f) && !hold.stray(center, 150));
+    CHECK(still(hold.move({400, 300}, center)));
+    CHECK(near(hold.move({390, 300}, center).x, -10, 1e-3f) && !hold.stray(center, 150));
+    CHECK(near(hold.move({600, 300}, center).x, 210, 1e-3f) && hold.stray(center, 150));
+    CHECK(near(hold.move({602, 300}, center).x, 2, 1e-3f));
+    CHECK(near(hold.move({403, 300}, center).x, 3, 1e-3f)); // moved, and pushed on since
+    // Starting beside the center needs no move, and so no event is mistaken for one.
+    CHECK(!hold.enter({420, 310}, center));
+    CHECK(near(hold.move({405, 305}, center).x, -15, 1e-3f));
+    // A desktop that never moves the cursor. Give up, but not over a few late events.
+    PointerHold refused;
+    CHECK(refused.enter({700, 500}, center));
+    int events = 0;
+    for (; events < 1000 && refused.usable(); ++events) {
+        CHECK(near(refused.move({700.f + events % 2, 500}, center).x, events ? (events % 2 ? 1 : -1) : 0, 1e-3f));
+        refused.stray(center, 150);
+    }
+    CHECK(events > 60 && events < 300);
+    CHECK(!refused.stray(center, 150));
+    CHECK(refused.enter({700, 500}, center) && refused.usable());
+    return 0;
+}
+
 int form() {
     const double h = 0;
     SceneData plain, sized;
@@ -174,5 +251,5 @@ int form() {
 int main() {
     for (float h : {1.6f, .64f, 16.f})
         if (walk(h) || ledge(h)) return 1;
-    return form();
+    return resize() || pointer() || form();
 }

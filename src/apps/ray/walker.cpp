@@ -51,8 +51,14 @@ struct Walker::Impl {
     std::vector<std::unique_ptr<btCollisionObject>> objects;
     std::vector<btCollisionObject*> instances;
     std::vector<Transform> placed;
+    // A track can resize a shape on every frame, so each solid owns its parts.
+    struct Parts {
+        std::unique_ptr<btTriangleMesh> mesh;
+        std::vector<std::unique_ptr<btCollisionShape>> shapes; // the last one is the whole
+    };
     struct Solid {
         uint32_t primitive;
+        Parts parts;
         btCollisionObject* object;
     };
     std::vector<Solid> solids;
@@ -64,6 +70,7 @@ struct Walker::Impl {
     float rise = 0; // vertical speed
     bool grounds = false;
     double spare = 0;
+    bool leap = false; // a jump was asked for since the last tick
     float shownY = 0;
     bool floats = false;
 
@@ -93,23 +100,24 @@ struct Walker::Impl {
             z(btQuaternion({0, 0, 1}, t.rotZ));
         return btTransform(x * y * z, scale * btVector3(p.x, p.y, p.z));
     }
-    btCollisionShape* shape(const CSGPrimitive& p) {
+    Parts shape(const CSGPrimitive& p) const {
         const float a = scale * p.param0, b = scale * p.param1, c = scale * p.param2;
+        Parts parts;
         auto keep = [&](btCollisionShape* s) {
-            shapes.emplace_back(s);
+            parts.shapes.emplace_back(s);
             return s;
         };
         switch (static_cast<CSGPrimType>(p.type)) {
-        case CSGPrimType::Sphere: return keep(new btSphereShape(a));
-        case CSGPrimType::Box: return keep(new btBoxShape({a, b, c}));
-        case CSGPrimType::Cylinder: return keep(centered(keep(new btCylinderShape({a, b / 2, a})), b));
-        case CSGPrimType::Cone: return keep(centered(keep(new btConeShape(a, b)), b));
+        case CSGPrimType::Sphere: keep(new btSphereShape(a)); break;
+        case CSGPrimType::Box: keep(new btBoxShape({a, b, c})); break;
+        case CSGPrimType::Cylinder: keep(centered(keep(new btCylinderShape({a, b / 2, a})), b)); break;
+        case CSGPrimType::Cone: keep(centered(keep(new btConeShape(a, b)), b)); break;
         case CSGPrimType::Torus:
-            triangles.push_back(std::make_unique<btTriangleMesh>());
-            torus(*triangles.back(), a, b);
-            return keep(new btBvhTriangleMeshShape(triangles.back().get(), true));
+            parts.mesh = std::make_unique<btTriangleMesh>();
+            torus(*parts.mesh, a, b);
+            keep(new btBvhTriangleMeshShape(parts.mesh.get(), true));
         }
-        return nullptr;
+        return parts;
     }
     // Cut and shared shapes collide as the whole of their first part.
     void collect(const CSGScene& scene, uint32_t index, std::vector<uint32_t>& found) const {
@@ -289,18 +297,23 @@ void Walker::setShapes(const CSGScene& scene, const std::function<bool(uint32_t)
             for (uint32_t i : found) {
                 const auto &p = scene.primitives()[i];
                 const auto &t = scene.transforms()[i];
-                auto* shape = w.shape(p);
-                shape->setLocalScaling({t.scale, t.scale, t.scale});
-                w.solids.push_back({i, w.add(shape, w.pose(p, t))});
+                auto parts = w.shape(p);
+                auto* whole = parts.shapes.back().get();
+                whole->setLocalScaling({t.scale, t.scale, t.scale});
+                w.solids.push_back({i, std::move(parts), w.add(whole, w.pose(p, t))});
             }
         }
     } else {
-        for (const auto& s : w.solids) {
+        for (auto& s : w.solids) {
             const auto &p = scene.primitives().at(s.primitive), &old = w.primitives[s.primitive];
             const auto &t = scene.transforms()[s.primitive], &turn = w.transforms[s.primitive];
             const bool resized = memcmp(&p.param0, &old.param0, 3 * sizeof(float));
             if (!resized && !memcmp(&p, &old, sizeof(p)) && !memcmp(&t, &turn, sizeof(t))) continue;
-            if (resized) s.object->setCollisionShape(w.shape(p));
+            if (resized) {
+                auto parts = w.shape(p);
+                s.object->setCollisionShape(parts.shapes.back().get());
+                std::swap(s.parts, parts);
+            }
             if (resized || t.scale != turn.scale)
                 s.object->getCollisionShape()->setLocalScaling({t.scale, t.scale, t.scale});
             s.object->setWorldTransform(w.pose(p, t));
@@ -326,8 +339,10 @@ void Walker::start(const Vec3& eye) {
     if (drop >= 0 && drop < eyeMeters) w.at.setY(w.at.y() + eyeMeters - drop + skin);
     w.spare = w.rise = 0;
     w.floats = drop < 0;
-    w.grounds = false;
+    w.grounds = w.leap = false;
 }
+
+void Walker::jump() { impl->leap = true; }
 
 bool Walker::step(double seconds, const Input& in, float azimuth, float elevation) {
     auto& w = *impl;
@@ -343,12 +358,13 @@ bool Walker::step(double seconds, const Input& in, float azimuth, float elevatio
             move = in.forward * (std::cos(elevation) * ahead - btVector3(0, std::sin(elevation), 0)) + in.right * side +
                    btVector3(0, in.up, 0);
         if (move.length2() > 1) move.normalize();
-        w.advance(move * (tick * pace * (in.run ? runSpeed : walkSpeed)), in.jump);
+        w.advance(move * (tick * pace * (in.run ? runSpeed : walkSpeed)), in.jump || w.leap);
+        w.leap = false;
         // Ease the eyes over steps, which lift the body at once.
         w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
         if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
     }
-    return in.forward || in.right || in.jump || (w.floats && in.up) || !(w.floats || w.grounds) ||
+    return in.forward || in.right || in.jump || w.leap || (w.floats && in.up) || !(w.floats || w.grounds) ||
            (w.at - before).length2() > 1e-8f || w.shownY != shown;
 }
 

@@ -182,8 +182,11 @@ stays as it was when you started. Set your size with
 [`walk`](scene-format.md#walking-height). A few things differ from what you
 see:
 
-- Lamps, simulated bodies and surfaces with cutout images, such as leaves, do
-  not stop you.
+- Glowing shapes and simulated bodies do not stop you. A mesh with a glowing
+  material does.
+- Triangles with a cutout image, such as leaves, do not stop you as long as
+  the holes show. An `instance` with a material of its own fills the holes,
+  and is solid.
 - A shape made with `subtract` or `intersect` is solid over all of its first
   part, so you cannot walk through a doorway cut into a box.
 - With nothing below you, for example in a plain Gaussian file, you float. W

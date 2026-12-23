@@ -285,6 +285,8 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::closeRequested, &session, &QWidget::close);
         auto* container = QWidget::createWindowContainer(owner.release());
         container->setFocusPolicy(Qt::StrongFocus);
+        container->installEventFilter(&window);
+        QObject::connect(&window, &RayWindow::walkChanged, container, [container](bool on) { if (on) container->setFocus(); });
         return SceneSession::Window(container);
     };
     if (!session.open(path))
