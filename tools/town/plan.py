@@ -9,7 +9,8 @@ import numpy as np
 
 ROAD = 5.      # from the middle of a street to its edge
 HEAD = 7.      # height of a street lamp above the ground
-FLOOR = .3     # a floor lies this far above the highest ground below it, or just above the grass there
+FLOOR = .15    # a floor lies this far above the highest ground below the house
+HALLS = "market", "town-hall", "cathedral"  # one walks in, so their floors lie above the grass too
 TALL = {"grass": .75, "fern": .47, "bush": 2.35}  # of the models of small plants
 SPARE = .4     # and a foundation reaches this far below the lowest
 COPIES = 7     # of one mesh. Ray draws a mesh with eight copies as a plant.
@@ -152,14 +153,26 @@ class Plan:
         if lo[0] < WEST + 4 or lo[1] < NORTH + 4 or hi[0] > EAST - 4 or hi[1] > SOUTH - 4:
             return None
         h = self.ground.under(box)
-        floor = round(max(float(h.max()) + FLOOR, self.ground.grass(box) + .04), 2)
-        if floor - h.min() > m.depth - SPARE:
+        # The lowest floor that no ground comes through, below any of its houses
+        # or before any of its doors.
+        floors = []
+        for part in m.parts or [(lo_x, lo_z, hi_x, hi_z, 0.)]:
+            a = np.array([turned(p, turn) for p in (part[:2], part[2:4])])
+            floors.append(self.ground.under((*(a.min(0) + (x, z)), *(a.max(0) + (x, z)))).max() + FLOOR - part[4])
+        foot = []
+        for dx, dz, y in m.doors:
+            a, b = turned((dx, dz), turn)
+            foot.append(float(self.ground.at(x + a, z + b)) - y)
+        if name in HALLS:
+            floors.append(self.ground.grass(box) + .04)
+        floor = round(float(max(floors + foot)), 2)
+        if floor + min([p[4] for p in m.parts], default=0.) - h.min() > m.depth - SPARE:
             return None
-        if m.door and reach is not None:
-            a, b = turned(m.door, turn)
-            if floor - self.ground.at(x + a, z + b) > reach:
-                return None
-        return Placed(name, round(x, 2), floor, round(z, 2), turn % 360, box, (float(h.min()), float(h.max())))
+        p = Placed(name, round(x, 2), floor, round(z, 2), turn % 360, box, (float(h.min()), float(h.max())))
+        p.climb = [floor - f for f in foot] or [0.]  # from the ground to each door
+        if reach is not None and max(p.climb) > reach:
+            return None
+        return p
 
     def free(self, p, gap=1.2, trees=2.2):
         if any(overlap(p.box, q.box, gap) for q in self.placed) or any(overlap(p.box, k) for k in self.keep):
@@ -189,7 +202,8 @@ class Plan:
         self.court = (986., -995., 1001., -956.)  # before the cathedral
         self.put("town-hall", 948.5, -974., 90)
         self.put("market", 970.5, -997.5, 0)
-        self.put("shops", 973., -949.8, 180)
+        rows = [p for p in (self.spot(n, 973., -949.8, 180) for n in self.models if n.startswith("shops")) if p]
+        self.put(min(rows, key=lambda p: np.mean(p.climb)).model, 973., -949.8, 180)
         self.put("fountain", 974., -973.5)
         self.put("cathedral", 1050.7, -975.4, 270)
         p = np.array([l.at for l in self.floods])
@@ -208,6 +222,10 @@ class Plan:
             for pz in (north, south):
                 self.put_mast(px, pz, 1 if pz < z else -1)
         self.put("windmill", 1371., -520., 270)
+        for x, z in ((966.5, -987.), (983., -987.), (961., -958.6), (981., -958.6), (984.5, -973.5), (965.5, -981.), (965.5, -967.), (998., -989.), (998., -962.)):
+            self.put("square-lamp", x, z, 0 if x < 990 else 90)
+        for z in (-984., -967.):
+            self.put("uplight", 997.4, z, 270)
         self.keep += [self.square, (west - 8, north - 5, east + 8, south + 5)]
 
     def put_mast(self, x, z, s):
@@ -241,33 +259,41 @@ class Plan:
         town = {"terrace": 3., "tall": 2., "gabled": 4., "villa": 2.5, "cottage": 2.}
         edge = {"gabled": 2., "villa": 1.5, "cottage": 4., "barn": 1.2}
         pick = rows if r < 150 else town if r < 235 else edge
-        weight = {n: next((w for k, w in pick.items() if n.split("-")[0] == k), 0) for n in self.models}
-        for k in pick:
-            same = [n for n in weight if n.split("-")[0] == k]
-            for n in same:
-                weight[n] /= len(same)
-        names = [n for n in weight if weight[n] > 0]
-        w = np.array([weight[n] for n in names])
-        return names, w / w.sum()
+        w = np.array(list(pick.values()))
+        return list(pick), w / w.sum()
+
+    def fitted(self, kind, at, end, street, side, turn, gap, reach):
+        """A building of a kind for a lot that starts at a place along a street.
+        Of the rows, it takes the one that follows the slope best."""
+        same = [n for n in self.models if n.split("-")[0] == kind]
+        if kind not in ("shops", "terrace"):
+            same = [same[self.rng.integers(len(same))]]
+        found = []
+        for name in same:
+            lo_x, _, hi_x, hi_z = self.models[name].footprint()
+            if at + hi_x - lo_x > end - ROAD - 1.5:
+                continue
+            along, back = at - (lo_x if turn in (0, 270) else -hi_x), street + street_side(side) * (ROAD + .4 + hi_z + gap)
+            p = self.spot(name, *((along, back) if side in "NS" else (back, along)), turn, reach)
+            if p and self.free(p):
+                p.wide = hi_x - lo_x
+                found.append(p)
+        return min(found, key=lambda p: np.mean(p.climb), default=None)
 
     def line(self, side, street, start, end, turn, r):
         """Fills one side of a block along a street from start to end."""
-        names, weight = self.kinds(r)
+        kinds, weight = self.kinds(r)
         rng = self.rng
         at = start + ROAD + 1.5 + rng.uniform(0, 2 if r < 150 else 8 if r < 235 else 45)
         while at < end - ROAD - 5:
-            for name in rng.choice(names, size=len(names), replace=False, p=weight):
-                m = self.models[name]
-                lo_x, lo_z, hi_x, hi_z = m.footprint()
-                wide, back = hi_x - lo_x, street_side(side) * (ROAD + .4 + hi_z + (0 if r < 150 else rng.uniform(0, 2.5 if r < 235 else 6)))
-                if at + wide > end - ROAD - 1.5:
-                    continue
-                along = at - (lo_x if turn in (0, 270) else -hi_x)
-                x, z = (along, street + back) if side in "NS" else (street + back, along)
-                p = self.spot(name, x, z, turn, 1.5 if name in ("shops", "terrace") else .9 if name == "barn" else 2.)
-                if p and self.free(p):
+            gap = 0 if r < 150 else rng.uniform(0, 2.5 if r < 235 else 6)
+            order = rng.choice(kinds, size=len(kinds), replace=False, p=weight)
+            # First what stands low, and only then what needs many steps.
+            for kind, reach in [(k, .6) for k in order] + [(k, .95 if k in ("shops", "terrace", "barn") else 1.25 if r < 235 else 1.8) for k in order]:
+                p = self.fitted(kind, at, end, street, side, turn, gap, reach)
+                if p:
                     self.placed.append(p)
-                    at += wide + (rng.uniform(.9, 2.5) if r < 150 else rng.uniform(2, 13) if r < 235 else rng.uniform(22, 70))
+                    at += p.wide + (rng.uniform(.9, 2.5) if r < 150 else rng.uniform(2, 13) if r < 235 else rng.uniform(22, 70))
                     break
             else:
                 at += 2.
@@ -281,26 +307,28 @@ class Plan:
                 self.placed.append(p)
                 return
 
-    # ---- Light in the rooms
+    # ---- Light
+
+    def world(self, p, point):
+        a, b = turned((point[0], point[2]), p.turn)
+        return p.x + a, p.y + point[1], p.z + b
 
     def room_lamps(self, most):
-        """Weak lamps in some rooms, as (x, y, z, lumens)."""
-        rooms = []
-        for p in self.placed:
-            for r in self.models[p.model].rooms:
-                a, b = turned((r[0], r[2]), p.turn)
-                rooms.append((p.x + a, p.y + r[1], p.z + b))
+        """Weak lamps in some rooms, as (place, lumens, radius)."""
+        rooms = [self.world(p, r) for p in self.placed for r in self.models[p.model].rooms]
         keep = self.rng.permutation(len(rooms))[:most]
-        return [(*rooms[k], int(self.rng.choice([400, 800, 1200, 2000], p=[.3, .3, .25, .15]))) for k in sorted(keep)]
+        return [(rooms[k], int(self.rng.choice([400, 800, 1200, 2000], p=[.3, .3, .25, .15])), .1) for k in sorted(keep)]
+
+    def lantern_lamps(self, near=190.):
+        """Lamps beside the doors around the square, and beside a few others."""
+        middle = (self.square[0] + self.square[2]) / 2, (self.square[1] + self.square[3]) / 2
+        return [(self.world(p, l), 700, .07) for p in self.placed for l in self.models[p.model].lanterns
+                if np.hypot(p.x - middle[0], p.z - middle[1]) < near or self.rng.uniform() < .08]
 
     def hall_lamps(self):
-        out = []
-        for p in self.placed:
-            for r in self.models[p.model].inside:
-                a, b = turned((r[0], r[2]), p.turn)
-                out.append((p.x + a, p.y + r[1], p.z + b, r[3] if len(r) > 3 else 2500))
-        return out
-
+        """In halls and on the square. Some have a beam and a place to aim at."""
+        return [(self.world(p, l), l[3] if len(l) > 3 else 2500, .1, *((l[4], self.world(p, l[5])) if len(l) > 4 else ()))
+                for p in self.placed for l in self.models[p.model].inside]
 
     # ---- Views
 

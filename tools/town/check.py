@@ -8,8 +8,8 @@ usage: check.py [--ground tool] [--faults]
   no surface folds back on itself.
 - No building stands on a street, over a lamp, on a tree or in another building.
 - Paving lies on the ground, and each street lamp hangs at a post.
-- Every foundation reaches the lowest ground below it, and neither ground nor
-  grass comes through a floor.
+- Every foundation reaches the lowest ground below it, and no ground comes
+  through a floor, in each house of a row. No grass grows in a hall.
 - No lamp of a room touches a wall, and no viewpoint lies in one or underground.
 
 --faults plants one fault after the other and expects to find each. The tool is
@@ -120,7 +120,8 @@ class Stand:
         self.axes = np.array([(c, 0, s), (0, 1, 0), (-s, 0, c)])
         v = mesh.v @ self.axes.T + self.at
         lo, hi = v.min(0), v.max(0)
-        self.box, self.low = (lo[0], lo[2], hi[0], hi[2]), lo[1]
+        self.box = lo[0], lo[2], hi[0], hi[2]
+        self.parts = []  # houses of a row: lowest x and z, highest x and z, floor, and foot of the foundation, all from its place
 
     def local(self, p):
         return (np.asarray(p) - self.at) @ self.axes
@@ -134,6 +135,15 @@ class Town:
         self.meshes = {f: Mesh(f) for f in sorted(set(files.values()))}
         self.stands = [Stand(files[m[1]].stem, self.meshes[files[m[1]]], [float(k) for k in m[2].split()], float(m[3] or 0))
                        for m in re.finditer(r"\(instance (\S+) \(at ([^)]+)\)(?: \(rotate 0 (\S+) 0\))? file-materials\)", text)]
+        for m in re.finditer(r"^\((house|floor) ([^)]+)\)", (SCENES / "town-land.inc").read_text(), re.M):
+            p = [float(k) for k in m[2].split()]
+            home = [s for s in houses(self) if s.box[0] < (p[0] + p[2]) / 2 < s.box[2] and s.box[1] < (p[1] + p[3]) / 2 < s.box[3]]
+            assert len(home) == 1, f"{len(home)} buildings around {m[0].strip()}"
+            v = home[0].mesh.v @ home[0].axes.T + home[0].at
+            v = v[(v[:, 0] > p[0] - .01) & (v[:, 0] < p[2] + .01) & (v[:, 2] > p[1] - .01) & (v[:, 2] < p[3] + .01), 1]
+            x, y, z = home[0].at
+            home[0].parts.append((p[0] - x, p[1] - z, p[2] - x, p[3] - z, p[4] - y, v.min() - y))
+        assert all(s.parts for s in self.stands if not s.name.startswith("streets")), "a building that town-land.inc leaves out"
         assert len(self.stands) == text.count("(instance "), "an instance in a form that this script cannot read"
         self.names = re.findall(r"\(instance (\S+)", text)
         self.street_lamps = plan.read_lamps(SCENES / "town-streets.inc")
@@ -141,6 +151,9 @@ class Town:
         self.rooms = plan.read_lamps(SCENES / "town-rooms.inc")
         self.streets = plan.find_streets(self.street_lamps)
         self.views = [[float(k) for k in m.split()] for m in re.findall(r"\(at ([^)]+)\)", (SCENES / "town-views.inc").read_text())]
+
+
+OPEN = "mast", "square-lamp", "uplight"  # posts without a floor
 
 
 def say(s):
@@ -205,20 +218,23 @@ def check_places(town):
                 found.append(f"{say(s)} stands over the lamp at {l.at[0]} {l.at[2]}")
         if np.any((trees[:, 0] > b[0]) & (trees[:, 0] < b[2]) & (trees[:, 2] > b[1]) & (trees[:, 2] < b[3])):
             found.append(f"{say(s)} stands on a tree")
-        h = town.ground.under(b)
-        if s.low > h.min() - .2:
-            found.append(f"{say(s)} floats {s.low - h.min():.2f} m above the lowest ground")
-        if s.name != "mast" and s.at[1] < h.max() + .1:
-            found.append(f"{say(s)} has ground {h.max() - s.at[1]:.2f} m above its floor")
-        if s.name != "mast" and s.at[1] < town.ground.grass(b):
-            found.append(f"{say(s)} has a plant that grows {town.ground.grass(b) - s.at[1]:.2f} m through its floor")
+        x, y, z = s.at
+        for p in s.parts:
+            area, floor, foot = (p[0] + x, p[1] + z, p[2] + x, p[3] + z), p[4] + y, p[5] + y
+            h = town.ground.under(area)
+            if foot > h.min() - .2:
+                found.append(f"{say(s)} floats {foot - h.min():.2f} m above the lowest ground")
+            if s.name not in OPEN and floor < h.max() + .1:
+                found.append(f"{say(s)} has ground {h.max() - floor:.2f} m above its floor")
+            if s.name in plan.HALLS and floor < town.ground.grass(area):
+                found.append(f"{say(s)} has a plant that grows {town.ground.grass(area) - floor:.2f} m through its floor")
     return found
 
 
 def check_lamps(town):
     found, stands = [], houses(town)
     for l in town.floods + town.rooms:
-        size = .5 if l in town.floods else .1
+        size = float(re.search(r"\(r ([0-9.]+)\)", l.line)[1])
         for s in stands:
             if beside(s, l.at):
                 gap = reach(l.at, s.mesh, s.local(l.at))
@@ -282,7 +298,11 @@ def plant_faults(town):
     part = check_places
     k = next(i for i, s in enumerate(town.stands) if s.name.startswith("gabled"))
     old = town.stands[k]
-    put = lambda x, y, z: town.stands.__setitem__(k, Stand(old.name, old.mesh, (x, y, z), old.turn))
+
+    def put(x, y, z, k=k):
+        new = Stand(town.stands[k].name, town.stands[k].mesh, (x, y, z), town.stands[k].turn)
+        new.parts, town.stands[k] = town.stands[k].parts, new
+
     x, y, z = old.at
     other = next(s for s in town.stands if s is not old and s.name.startswith("villa"))
     put(other.at[0] + 4, other.at[1], other.at[2] + 4)
@@ -298,8 +318,17 @@ def plant_faults(town):
     expect("a house lifted by 5 m", "floats")
     put(x, y - 1, z)
     expect("a house sunk by 1 m", "above its floor")
-    expect("grass in the same house", "through its floor")
     town.stands[k] = old
+    row = next(i for i, s in enumerate(town.stands) if s.name == "terrace-4")
+    parts = town.stands[row].parts
+    town.stands[row].parts = parts[:-1] + [(*parts[-1][:4], parts[-1][4] - 1.5, parts[-1][5])]
+    expect("one house of a row sunk by 1.5 m", "above its floor")
+    town.stands[row].parts = parts
+    hall = next(i for i, s in enumerate(town.stands) if s.name == "cathedral")
+    church = town.stands[hall]
+    put(*(church.at - (0, .5, 0)), hall)
+    expect("grass in the cathedral", "through its floor")
+    town.stands[hall] = church
 
     part = check_streets
     k = next(i for i, s in enumerate(town.stands) if s.name.startswith("streets"))

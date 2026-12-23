@@ -373,7 +373,14 @@ def furniture(m):
         m.add("iron", block(-wide + .06, y + .02, p - .04, wide - .06, y + .1, p + .04), block(-.04, y + .02, p - wide + .06, .04, y + .1, p + wide - .06), block(-.025, y + .05, p - .025, .025, HIGH + RISE - .3, p + .025))
         for a in np.arange(8) * np.pi / 4:
             m.add("white", at(lathe([(0, 0), (.04, 0), (.04, .25), (0, .25)], 6), (wide - .06) * np.cos(a), p + (wide - .06) * np.sin(a), y + .12))
-        m.inside.append((0, y - .35, Z0 - p, 9000 if wide > 1.5 else 4500))
+        m.inside.append((0, y - .35, Z0 - p, 12000 if wide > 1.5 else 6500))
+    # A lamp on each pier, on the side of the nave.
+    for p in [NAVE + k * BAY for k in range(1, BAYS)] + [CHOIR + k * BAY for k in range(1, CHOIR_BAYS)]:
+        for s in (-1, 1):
+            x = s * (PIER - .83)
+            a, b = sorted((x + s * .1, x - s * .22))
+            m.add("iron", block(a, 3.18, p - .02, b, 3.22, p + .02), at(lathe([(0, -.32), (.09, -.3), (.13, -.17), (0, -.17)], 8), x - s * .22, p, 3.4))
+            m.inside.append((x - s * .22, 3.4, Z0 - p, 900))
     mid = FACE - .05 + TOWER / 2
     m.inside += [(s * mid, 5.2, Z0 - TOWER / 2, 900) for s in (-1, 1)] + [(s * mid, 28.4, Z0 - TOWER / 2, 2500) for s in (-1, 1)]
     way = (FACE + WALL + AISLE) / 2

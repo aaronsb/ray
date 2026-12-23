@@ -7,7 +7,7 @@ usage: generate.py --models folder [--ground tool]    the meshes, as the build d
 
 buildings.py and cathedral.py shape the models from solids.py, and plan.py puts
 them beside the streets, which streets.py paves. --plan writes town-built.inc,
-town-rooms.inc and town-views.inc in scenes/planet. The tool is ground.cpp,
+town-land.inc, town-rooms.inc and town-views.inc in scenes/planet. The tool is ground.cpp,
 built, which knows the heights. Without it, this script builds one.
 """
 import argparse
@@ -23,7 +23,7 @@ import streets
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENES = ROOT / "scenes" / "planet"
-MOST = 560      # buildings
+MOST = 570      # buildings and what else stands on its own
 WINDOWS = 860   # rooms with a lamp
 
 
@@ -48,7 +48,7 @@ def make_plan(tool=None):
     town.landmarks()
     town.houses(MOST)
     town.pieces = streets.pieces(ground, town.streets, [town.square, town.court])
-    town.lit = town.room_lamps(WINDOWS) + town.hall_lamps()
+    town.lit = town.room_lamps(WINDOWS) + town.lantern_lamps() + town.hall_lamps()
     return town
 
 
@@ -66,15 +66,28 @@ def write_plan(town, folder):
         lines.append(f'(obj-mesh town-{name} "models/town/{name}.obj")')
         lines.append(f"(instance town-{name} (at {x:g} {y:g} {z:g}) file-materials)")
     (folder / "town-built.inc").write_text("\n".join(lines) + "\n")
-    lines = [note + "lamps in rooms and halls."]
-    lines += [f"(lamp (at {x:.1f} {y:.1f} {z:.1f}) (lumens {l}) (rgb 1 0.72 0.42) (r 0.1))" for x, y, z, l in town.lit]
-    (folder / "town-rooms.inc").write_text("\n".join(lines) + "\n")
     place = lambda p: " ".join(f"{k:.2f}".rstrip("0").rstrip(".") for k in p)
+    lines = [note + "lamps in rooms and halls, beside doors and on the square."]
+    for at, lumens, radius, *beam in town.lit:
+        lines.append(f"(lamp (at {place(at)}) (lumens {lumens}) (rgb 1 0.72 0.42) (r {radius:g})" + (f" (beam {beam[0]}) (aim {place(beam[1])}))" if beam else ")"))
+    (folder / "town-rooms.inc").write_text("\n".join(lines) + "\n")
     lines = [note + "views of the town."]
     for name, key, eye, target, lens in town.views():
         head = f"(viewpoint {name}" if key else "(camera"
         lines.append(f"{head} (at {place(eye)}) (target {place(target)})" + (f" (focal-length {lens}) (key {key}))" if key else ")"))
     (folder / "town-views.inc").write_text("\n".join(lines) + "\n")
+    box = lambda b: " ".join(f"{k:.2f}" for k in b)
+    lines = [note + "what covers the land.", "; Ray does not read this file yet. Plants should stay out of all these boxes, and",
+             "; the land may be made level below a house or a floor. A box is its lowest x and", "; z, then its highest.",
+             ";   (paving box)", ";   (field box)", ";   (house box height-of-its-floor)", ";   (floor box height), for halls, posts and all other things"]
+    lines += [f"(paving {box(s.box(streets.HALF))})" for s in town.streets] + [f"(paving {box(b)})" for b in (town.square, town.court)] + [f"(field {box(town.field)})"]
+    for p in town.placed:
+        m = town.models[p.model]
+        for part in m.parts or [(*m.footprint(), 0.)]:
+            a = sorted(plan.turned(k, p.turn) for k in (part[:2], part[2:4]))
+            x, z = sorted(k[0] for k in a), sorted(k[1] for k in a)
+            lines.append(f"({'house' if m.parts else 'floor'} {box((p.x + x[0], p.z + z[0], p.x + x[1], p.z + z[1]))} {p.y + part[4]:.2f})")
+    (folder / "town-land.inc").write_text("\n".join(lines) + "\n")
 
 
 def main():

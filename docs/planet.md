@@ -83,11 +83,11 @@ The ground sends part of the light back. A thread follows it from one piece of g
 
 #### Houses below the lamps
 
-[town-built.scene](../scenes/planet/town-built.scene) puts houses beside the streets, and [town-day.scene](../scenes/planet/town-day.scene) shows them in the afternoon. There is a square with a market hall and a town hall, and a cathedral 97 m long whose doors stand open. The houses are hollow and their windows have no glass, so a weak lamp in a room lights the street outside. The street lamps are those of town.scene. The lamps in the rooms take the place of its loose ones.
+[town-built.scene](../scenes/planet/town-built.scene) puts houses beside the streets, and [town-day.scene](../scenes/planet/town-day.scene) shows them in the afternoon. There is a square with a market hall and a town hall, and a cathedral 97 m long whose doors stand open. The houses are hollow and their windows have no glass, so a weak lamp in a room lights the street outside. The street lamps are those of town.scene. The lamps in the rooms and beside the doors take the place of its loose ones. The floodlights are off, because they outshine all others. One line in the scene turns them on.
 
 [tools/town](../tools/town) makes all of it from arches, plates and turned profiles. [plan.py](../tools/town/plan.py) finds the streets from the places of the lamps and looks for lots where the slope is not too steep and no tree stands. The build writes the meshes. What stands where is in `town-built.inc`, and `python3 tools/town/generate.py --plan` writes that file again after a change. A test, [check.py](../tools/town/check.py), looks for holes in the meshes, houses that overlap or float, and lamps in walls.
 
-A mesh has seven copies at most, because Ray treats a mesh with eight or more as a plant. More copies need a second `obj-mesh` line for the same file. Grass grows through the paving, since a scene cannot clear a piece of land.
+A mesh has seven copies at most, because Ray treats a mesh with eight or more as a plant. More copies need a second `obj-mesh` line for the same file. Grass grows through the paving, since a scene cannot clear a piece of land. [town-land.inc](../scenes/planet/town-land.inc) lists the streets, squares and houses for a land that will. Ray does not read it yet.
 
 ### An eye that adapts
 

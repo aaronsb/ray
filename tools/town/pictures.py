@@ -142,7 +142,7 @@ def draw_plan(town, path, scale=1.8):
             a, b = plan.turned(door, p.turn)
             x, y = at(p.x + a, p.z + b)
             d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=(255, 255, 255))
-    for x, y, z, _ in town.lit:
+    for (x, y, z), *_ in town.lit:
         x, y = at(x, z)
         d.point([(x + i, y + j) for i in range(2) for j in range(2)], fill=(255, 235, 60))
     for l in town.lamps:

@@ -26,13 +26,19 @@ class Building(Model):
         super().__init__()
         self.depth = depth  # how far it goes down below its floor
         self.door = door    # x and z of the foot of its stairs, if it has a door
+        self.doors = []     # x, z and floor of each door of a house
+        self.parts = []     # lowest and highest x and z of each house in a row, and its floor
         self.rooms = []     # where a lamp may hang
-        self.inside = []    # and those of a hall that one walks through
+        self.lanterns = []  # and those beside the doors
+        self.inside = []    # and in a hall that one walks through
+        self.size = None
 
     def footprint(self):
         """The lowest x and z, then the highest, of all that stands there."""
-        lo, hi = self.bounds()
-        return lo[0], lo[2], hi[0], hi[2]
+        if self.size is None:
+            lo, hi = self.bounds()
+            self.size = lo[0], lo[2], hi[0], hi[2]
+        return self.size
 
 
 def ring(x0, z0, x1, z1, y):
@@ -76,6 +82,26 @@ def stoop(m, x, z, w=1.7, out=1.2, steps=10, side=1):
         s = mirror(s)
     m.add("footing", move(s, x))
     m.door = (x + side * (w / 2 + steps * run / 2), z + out)
+    m.doors.append((x, z + out / 2, 0.))
+
+
+def steps_down(m, x, z, w=1.5, out=.45, steps=5):
+    """A few steps from a door straight to the street."""
+    rise, run = .17, .27
+    profile = [(z - .05, -m.depth), (z - .05, -.02), (z + out, -.02)]
+    for k in range(1, steps + 1):
+        profile += [(z + out + (k - 1) * run, -.02 - k * rise), (z + out + k * run, -.02 - k * rise)]
+    profile += [(z + out + steps * run, -m.depth)]
+    m.add("footing", turn(extrude(np.array(profile)[::-1], w, -x - w / 2), -90))
+    m.door = (x, z + out + steps * run)
+    m.doors.append((x, z + out / 2, 0.))
+
+
+def lantern(m, x, z, y=2.45):
+    """A small lamp on an arm, before a wall whose face is at z."""
+    m.add("iron", box(x - .06, y - .1, z - .02, x + .06, y + .32, z + .03), box(x - .015, y + .2, z, x + .015, y + .24, z + .3),
+          move(lathe([(0, .13), (.17, .13), (.04, .26), (0, .26)], 6), x, y, z + .3))
+    m.lanterns.append((x, y, z + .3))
 
 
 def gable_roof(m, w, d, y, pitch, material, over=.5, ends=.4, thick=.2, z=0., x=0., ridge=True):
@@ -109,6 +135,7 @@ def shell(m, w, d, heights, walls, plaster, split=None, gable=None):
     and left, a function that adds windows and doors and returns their holes.
     gable is the height of the peak of the side walls. Rooms are split at x."""
     top = heights[-1]
+    m.parts = [(-w / 2 - .08, -d / 2 - .08, w / 2 + .08, d / 2 + .08, 0.)]
     m.add("footing", box(-w / 2 - .08, -m.depth, -d / 2 - .08, w / 2 + .08, 0, d / 2 + .08))
     for i in range(4):
         wide = w if i % 2 == 0 else d - 2 * WALL + .1
@@ -167,6 +194,9 @@ def house(w, d, storeys, front, plaster, roof, pitch=42, style="gable", back=(),
     for x in front[0]:
         if isinstance(x, tuple):
             stoop(m, x[1], d / 2, side=entry or (1 if x[1] <= 0 else -1))
+            if attic:  # below the eaves, and beside the columns of a villa
+                off = 1.45 if style == "hip" else .95
+                lantern(m, x[1] + (-off if x[1] <= 0 else off), d / 2, 2.45 if storeys > 1 else 1.8)
     m.ridge = ridge
     return m
 
@@ -210,7 +240,9 @@ def tall(plaster="plaster-rose", roof="tiles-brown"):
     body.add("timber", box(d / 2 - .5, ridge - .75, -.09, d / 2 + 1.1, ridge - .55, .09))
     m.join(body, lambda s: turn(s, -90))
     m.rooms = [(-z, y, x) for x, y, z in body.rooms]
+    m.parts = [(-w / 2 - .08, -d / 2 - .08, w / 2 + .08, d / 2 + .08, 0.)]
     stoop(m, -2.2, d / 2, side=1)
+    lantern(m, -3.2, d / 2)
     return m
 
 
@@ -221,7 +253,7 @@ def villa(plaster="plaster-white", roof="slate"):
         chimney(m, s * 3.4, -.6, 6., m.ridge + .9, .9)
     m.add("stone", box(-6.58, 3.05, -5.08, 6.58, 3.2, 5.08))  # a band around the house
     for s in (-1, 1):
-        m.add("stone", move(lathe([(0, -.05), (.2, -.05), (.2, .12), (.14, .2), (.12, 2.35), (.2, 2.45), (.2, 2.55), (0, 2.55)], 8), s * .75, 0, 5.95))
+        m.add("stone", move(lathe([(0, -.05), (.2, -.05), (.2, .12), (.14, .2), (.12, 2.35), (.2, 2.45), (.2, 2.55), (0, 2.55)], 6), s * .75, 0, 5.95))
     m.add("stone", box(-1.05, 2.53, 4.95, 1.05, 2.75, 6.2))
     return m
 
@@ -252,44 +284,46 @@ def unit(w, d, heights, plaster, roof, shop=None, pitch=40):
     shell(m, w, d, heights, [front, None, rear, None], plaster, None, peak)
     ridge = gable_roof(m, w, d, top, pitch, roof, ends=.02 if shop else .05, over=.35)
     chimney(m, w / 2 - .5, -1.2, top - .5, ridge + .7)
+    at = w / 2 - .85 if shop else -w / 2 + 1.05
+    steps_down(m, at, d / 2)
+    lantern(m, at + (-.85 if shop else .9), d / 2, 2.35)
     return m
 
 
-def row(units, steps):
-    """Houses wall to wall, with one flight of steps along all of them."""
+def row(units, step):
+    """Houses wall to wall. Each floor lies a step above the one to its left, so
+    that a row can follow a street uphill or downhill."""
     m = Building(units[0].depth)
     x = -sum(u.wide for u in units) / 2
-    for u in units:
-        m.join(u, lambda s, at=x + u.wide / 2: move(s, at))
-        m.rooms += [(rx + x + u.wide / 2, ry, rz) for rx, ry, rz in u.rooms]
+    for k, u in enumerate(units):
+        at, y = x + u.wide / 2, (k - (len(units) - 1) / 2) * step
+        m.join(u, lambda s: move(s, at, y))
+        m.rooms += [(rx + at, ry + y, rz) for rx, ry, rz in u.rooms]
+        m.lanterns += [(rx + at, ry + y, rz) for rx, ry, rz in u.lanterns]
+        m.doors += [(dx + at, dz, y) for dx, dz, _ in u.doors]
+        m.parts += [(x, u.parts[0][1], x + u.wide, u.parts[0][3], y)]
         x += u.wide
-    d = units[0].deep
-    profile = [(d / 2 - .05, -m.depth), (d / 2 - .05, -.02), (d / 2 + .5, -.02)]
-    for k in range(1, steps + 1):
-        profile += [(d / 2 + .5 + (k - 1) * .3, -.02 - k * .17), (d / 2 + .5 + k * .3, -.02 - k * .17)]
-    profile += [(d / 2 + .5 + steps * .3, -m.depth)]
-    m.add("footing", turn(extrude(np.array(profile)[::-1], 2 * abs(x) - .04, -abs(x) + .02), -90))
-    m.door = (0, d / 2 + .5 + steps * .3)
+    m.door = m.doors[len(units) // 2][0], units[0].door[1]
     return m
 
 
-def shops():
+def shops(step=0.):
     out = []
     for w, h, p, r, c in ((7.2, [3.3, 6.1, 8.7], "plaster-ochre", "tiles", "cloth"), (6.6, [3.3, 6.0], "plaster-white", "tiles-brown", "plaster-green"),
                           (7.4, [3.3, 6.2, 9.1], "plaster-rose", "tiles", "plaster-white")):
-        u = unit(w, 10., h, p, r, c)
-        u.wide, u.deep = w, 10.
+        u = unit(w, 9., h, p, r, c)
+        u.wide = w
         out.append(u)
-    return row(out, 8)
+    return row(out, step)
 
 
-def terrace():
+def terrace(step=0.):
     out = []
     for w, h, p, r in ((5.6, [2.9, 5.6], "plaster-white", "tiles"), (5.6, [2.9, 5.6], "plaster-green", "tiles"), (6., [2.9, 5.6, 8.1], "plaster-ochre", "tiles-brown"), (5.6, [2.9, 5.6], "plaster-rose", "tiles")):
-        u = unit(w, 9., h, p, r)
-        u.wide, u.deep = w, 9.
+        u = unit(w, 8.4, h, p, r)
+        u.wide = w
         out.append(u)
-    return row(out, 8)
+    return row(out, step)
 
 
 def shed():
@@ -340,6 +374,7 @@ def barn():
     m.join(body, lambda s: turn(s, 90))
     m.rooms = [(0, 4.4, -4.5), (0, 4.4, 4.5)]
     m.door = (0, w / 2 + .5)
+    m.doors = [(0, w / 2 + .5, 0.)]
     return m
 
 
@@ -450,6 +485,7 @@ def town_hall():
         return [tall_window(x, y + .9, place) for y in (0, heights[0]) for x in (-3.6, 0, 3.6)]
 
     shell(m, w, d, heights, [front, flank, rear, flank], "plaster-ochre", None)
+    m.parts = []  # the tower belongs to it too
     m.rooms = [(x, y, z) for y in (3.4, 7.6) for x in (-8, 0, 8) for z in (0.,)]
     for y in (heights[0] - .12, heights[1] - .35):  # bands of stone
         m.add("stone", extruded_band(w, d, y, .3, .14))
@@ -578,4 +614,24 @@ def goal():
         m.add("white", box(x - .06, -1.6, -.06, x + .06, 2.5, .06))
     m.add("white", box(-3.78, 2.44, -.06, 3.78, 2.56, .06))
     m.door = (0, .1)
+    return m
+
+
+def square_lamp():
+    """A post with two lanterns for the square."""
+    m = Building(1.5)
+    m.add("iron", lathe([(0, -1.5), (.2, -1.5), (.2, .25), (.09, .4), (.05, 3.9), (.1, 4.), (0, 4.15)], 8), box(-.72, 3.62, -.03, .72, 3.68, .03))
+    for x in (-.65, .65):
+        m.add("iron", move(lathe([(0, .15), (.24, .15), (.05, .33), (0, .33)], 8), x, 3.3))
+        m.inside.append((x, 3.3, 0, 1700))
+    m.door = (0, .3)
+    return m
+
+
+def uplight():
+    """A lamp in the ground that shines up at a front, 30 m away and 24 m high."""
+    m = Building(1.)
+    m.add("iron", lay(extrude([rect(-.35, -.35, .35, .35), rect(-.27, -.27, .27, .27)], 1.45, -1.)), box(-.3, -1., -.3, .3, .1, .3))
+    m.inside.append((0, .3, 0, 9000, 75, (0, 26., -6.)))
+    m.door = (0, .4)
     return m

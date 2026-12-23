@@ -1,5 +1,5 @@
-; A town at night: 621 houses, a market hall, a town hall and a cathedral below
-; the street lamps of town.scene, with lamps in some of the rooms.
+; A town at night: 640 houses, a market hall, a town hall and a cathedral below
+; the street lamps of town.scene, with lamps in some of the rooms and beside doors.
 ; Keys: Home, H street, N square, M under the arcade, B front of the cathedral,
 ; K its nave with the rose window, O its aisle, J from its tower, U from the
 ; tower of the town hall, L from the air.
@@ -7,7 +7,8 @@
 (include "world.inc")
 (sun (azimuth 218) (elevation -20) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (include "town-streets.inc")
-(include "town-floods.inc")
+; The floodlights are off, since no one plays. They would outshine the lamps:
+; (include "town-floods.inc")
 (include "town-built.inc")
 (include "town-rooms.inc")
 (include "town-views.inc")
