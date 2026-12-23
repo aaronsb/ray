@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Fetch, build and open a scene by its name, from main or from a branch that is
+# still in the works. Your own checkout and its build stay as they are: this
+# keeps a clone below ~/.cache/ray-play, with a folder and a build for every
+# branch. It never deletes any of them.
+set -euo pipefail
+{ # read to the end before it starts, since a pull may change this file meanwhile
+
+usage() {
+    cat <<'END'
+./play               list the scenes
+./play NAME          fetch, build and open a scene; a part of the name will do
+./play NAME --on B   the scene as it is on branch B
+./play NAME -- ...   pass the rest on to ray
+END
+}
+
+name='' on='' extra=()
+while (($#)); do
+    case $1 in
+        -h | --help) usage; exit ;;
+        --on) [ $# -ge 2 ] || { usage >&2; exit 2; }; on=$2; shift ;;
+        --) shift; extra=("$@"); break ;;
+        -*) usage >&2; exit 2 ;;
+        *) [ -z "$name" ] || { usage >&2; exit 2; }; name=$1 ;;
+    esac
+    shift
+done
+
+mine=$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)
+url=$(git -C "$mine" remote get-url origin)
+home=${XDG_CACHE_HOME:-}
+[[ $home == /* ]] || home=$HOME/.cache
+home=$home/ray-play/${url//[^A-Za-z0-9._]/-} # a fork has a place of its own
+mkdir -p "$home"
+exec 9>"$home/lock" # closed for whatever may stay behind in the background
+flock -n 9 || { echo "Another ./play is at work, waiting for it." >&2; flock 9; }
+
+if [ ! -e "$home/clone/.git" ]; then
+    echo "Making a clone in $home, once." >&2
+    git clone --quiet --no-checkout --reference-if-able "$(git -C "$mine" rev-parse --path-format=absolute --git-common-dir)" --dissociate "$url" "$home/clone" 9>&-
+fi
+cd "$home/clone"
+git fetch --quiet --prune origin 9>&- || echo "No connection, so this uses what was fetched last." >&2
+
+on_branch() { # branch: its scenes as lines of "branch<TAB>file"
+    local file
+    while read -r file; do
+        [[ $file != *.scene ]] || printf '%s\t%s\n' "$1" "$file"
+    done < <(git ls-tree -r --name-only "origin/$1" scenes)
+}
+unmerged() {
+    git for-each-ref --no-merged origin/main --sort=-committerdate --format='%(refname:lstrip=3)' refs/remotes/origin
+}
+if [ -n "$on" ]; then
+    git rev-parse --verify --quiet "refs/remotes/origin/$on^{commit}" >/dev/null || { echo "There is no branch $on on origin." >&2; exit 1; }
+    all=$(on_branch "$on")
+else # those of main, then those that only a branch has
+    all=$(on_branch main
+        while read -r branch; do on_branch "$branch"; done < <(unmerged))
+    all=$(awk -F'\t' '$1 == "main" { known[$2] = 1 } $1 == "main" || !($2 in known)' <<<"$all")
+fi
+[ -n "$all" ] || { echo "There are no scenes on ${on:-main}." >&2; exit 1; }
+
+if [ -z "$name" ]; then
+    last=''
+    while IFS=$'\t' read -r branch file; do
+        [ "$branch" = "$last" ] || printf '\n%s\n' "$branch"
+        last=$branch
+        about=$(git show "origin/$branch:$file" | sed -n '1s/^; *//p')
+        printf '  %-24s %s\n' "$(basename "$file" .scene)" "${about:0:90}"
+    done <<<"$all"
+    printf '\n'; usage
+    exit
+fi
+
+# A whole name, with or without its folder, wins over a part of one.
+found=$(awk -F'\t' -v n="$name" '{ s = $2; sub(/^scenes\//, "", s); sub(/\.scene$/, "", s); t = s; sub(/.*\//, "", t) } s == n || t == n' <<<"$all")
+[ -n "$found" ] || found=$(awk -F'\t' -v n="$name" '{ s = $2; sub(/.*\//, "", s); sub(/\.scene$/, "", s) } index(s, n)' <<<"$all")
+[ -n "$found" ] || { echo "No scene is called $name. ./play lists them." >&2; exit 1; }
+if [[ $found == *$'\n'* ]]; then
+    echo "$name could be any of these. Give more of the name, its folder, or --on and the branch:" >&2
+    while IFS=$'\t' read -r branch file; do file=${file#scenes/}; echo "  ${file%.scene} on $branch" >&2; done <<<"$found"
+    exit 1
+fi
+IFS=$'\t' read -r branch file <<<"$found"
+if [ -z "$on" ]; then
+    while read -r other; do
+        [ "$other" != "$branch" ] || continue
+        git cat-file -e "origin/$other:$file" 2>/dev/null || continue
+        changed=0
+        git diff --quiet "origin/main...origin/$other" -- "$file" 2>/dev/null || changed=$?
+        [ "$changed" != 1 ] || echo "$other changes this scene too: add --on $other to see it."
+    done < <(unmerged)
+fi
+
+place=$home/branches/$branch tree=$home/branches/$branch/ray
+new=$(git rev-parse "origin/$branch^{commit}")
+# "at" lists what this script put there. Without "whole" it was stopped halfway,
+# and what lies there is its own.
+if [ -e "$tree/.git" ] && [ ! -e "$place/whole" ]; then
+    echo "$new" >>"$place/at"
+    git -C "$tree" checkout --quiet --force --detach "$new" 9>&-
+elif [ -e "$tree/.git" ]; then
+    if ! grep -qx "$(git -C "$tree" rev-parse HEAD)" "$place/at" || [ -n "$(git -C "$tree" status --porcelain --untracked-files=no)" ]; then
+        echo "Somebody has worked in $tree. Move that work elsewhere first, or remove the folder." >&2
+        exit 1
+    fi
+    rm "$place/whole"
+    echo "$new" >>"$place/at"
+    git -C "$tree" checkout --quiet --detach "$new" 9>&- || { touch "$place/whole"; exit 1; }
+else
+    mkdir -p "$place"
+    echo "$new" >"$place/at"
+    git worktree add --quiet --force --detach "$tree" "$new" 9>&-
+fi
+touch "$place/whole"
+
+# Where Bullet is no package of the system, an earlier build of this checkout or
+# of the one it belongs to knows where it lies.
+options=()
+for from in "$mine" "$(dirname "$(git -C "$mine" rev-parse --path-format=absolute --git-common-dir)")"; do
+    bullet=$(sed -n 's/^BULLET_ROOT:[A-Z]*=//p' "$from/build/CMakeCache.txt" 2>/dev/null || true)
+    [ -z "$bullet" ] || { options+=("-DBULLET_ROOT=$bullet"); break; }
+done
+build() {
+    cmake -S "$tree" -B "$tree/build" "${options[@]}" || return
+    local targets=(ray) # and the plants of the planet, where there is a Python to grow them
+    [[ $(cmake --build "$tree/build" --target help) != *planet_models* ]] || targets+=(planet_models)
+    cmake --build "$tree/build" --parallel --target "${targets[@]}"
+}
+echo "Building $branch ($(git -C "$tree" log -1 --format='%h, %cr')). The first time takes a minute or more."
+if ! build >"$place/build.log" 2>&1 9>&-; then
+    tail -n 25 "$place/build.log" >&2
+    echo "The build failed. All of it is in $place/build.log" >&2
+    exit 1
+fi
+echo "Opening $(basename "$file" .scene). A new version takes up to 40 seconds to show its first picture."
+cd "$OLDPWD" # pictures land where you are
+exec 9>&-
+exec "$tree/build/ray" --view --scene "$tree/$file" --stats live "${extra[@]}"
+}

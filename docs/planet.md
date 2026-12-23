@@ -14,7 +14,7 @@ The planet is an experiment with [limits](#limits). The [decision records](#deci
 ./build/ray --view --scene scenes/planet/planet.scene --stats live
 ```
 
-The [README](../README.md#fly-around-a-planet) lists the eleven scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
+The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
