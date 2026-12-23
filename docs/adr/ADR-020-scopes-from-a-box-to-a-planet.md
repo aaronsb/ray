@@ -100,7 +100,7 @@ A room of 8 x 8 x 4 m was put above the first valley, with two open windows to t
 
 ### A stone costs a stone, tried on `explore/scopes`
 
-Both shaders run over the picture. For each block of 16 x 16 pixels they ask the same question, whether a ray through it can meet the box around a shape or the shadow of that box, and only one of them goes on. The valley with the stone behind the camera takes 14 to 17 ms, against 24 to 28 before and 13 to 15 without the stone. A tower, a slab and a mirror ball in view look the same as before. All six GPU suites pass.
+Both shaders run over the picture. For each block of 16 x 16 pixels they ask the same question, whether a ray through it can meet the box around a shape or the shadow of that box, and only one of them goes on. The valley with the stone behind the camera takes 14 to 17 ms, against 24 to 28 before and 13 to 15 without the stone. A tower, a slab and a mirror ball in view look the same as before. Five of six GPU suites passed at once. `light_field` failed in the full run with the extra frame of issue 17, in a scene without land, and passed alone.
 
 Facing the corner in the room still takes 15 to 18 ms, since every pixel there meets a wall.
 
