@@ -53,6 +53,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         r.m_meshInstances.push_back(rec);
     };
     firstGround = uint32_t(r.m_meshInstances.size());
+    others = firstGround - 1; // the last one carries the colors of the ground
     for (uint32_t i = 0; i < groundSlots; ++i) add(firstMesh + i), r.m_meshInstances.back().ground = true;
     firstTree = uint32_t(r.m_meshInstances.size());
     for (uint32_t i = 0; i < treeSlots * treesEach; ++i) add(models[i % models.size()]);
@@ -408,6 +409,7 @@ int RayRenderer::LiveLand::take(std::vector<Node*>& owners, int Node::* slot, No
     if (best < 0) return -1;
     if (auto* old = owners[best]) {
         old->*slot = -1;
+        old->stamp = ++stamps;
         if (slot == &Node::slot) old->ready = false;
     }
     owners[best] = &n;
@@ -588,11 +590,10 @@ std::vector<RayRenderer::WorldTree::Placed> RayRenderer::LiveLand::standing() co
 // place, the hills toward the sun shade it up to their own height less what
 // the light falls on the way. One sweep that starts on the side of the sun
 // carries that along, and coarser grids tell what lies beyond the edge.
-void RayRenderer::LiveLand::fillHills(QVector3D around, float* to) const {
+void RayRenderer::LiveLand::fillHills(QVector3D around, QVector3D sun, float* to) const {
     constexpr int n = WorldTree::hillSide, grids = WorldTree::hillGrids;
     constexpr double finest = 12;
-    float sx, sy, sz;
-    r.m_lights.sun.getDirection(sx, sy, sz);
+    const float sx = sun.x(), sy = sun.y(), sz = sun.z();
     const double flat = std::max(1e-3, std::hypot(double(sx), double(sz))), dx = sx / flat, dz = sz / flat, fall = sy / flat;
     const double x = std::floor(around.x() / 768) * 768, z = std::floor(around.z() / 768) * 768; // whole cells of the widest grid
     to[0] = float(x), to[1] = float(z), to[2] = float(finest), to[3] = 1;
@@ -644,20 +645,26 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         if (r.m_devFuncs->vkMapMemory(r.m_window->device(), spareMemory, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS) qFatal("Cannot map the maps");
         spareMap = static_cast<char*>(p);
     }
-    if (maps.empty() && (first || (QVector2D(eye.x() - mapped.x(), eye.z() - mapped.z()).length() > 250 && frame > mappedAt + 8))) {
+    QVector3D sun;
+    r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
+    const bool stale = QVector2D(eye.x() - mapped.x(), eye.z() - mapped.z()).length() > 250 || (mappedEarly && !pending) ||
+                       QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
+    if (maps.empty() && (first || (stale && frame > mappedAt + 8))) {
         mapped = eye;
+        mappedSun = sun;
+        mappedEarly = pending;
         // Trees of a tile are in use now, so the tile stays for long enough.
         WorldTree::Sketched sketched;
         for (const auto* n : shown[Forest])
             if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back(&n->splats);
         const float up = eye.y() - height(eye.x(), eye.z()), all = sketchReach;
         const float valid = std::max(2.f, std::sqrt(std::max(0.f, all * all - up * up)) - 100);
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(), sketched, valid, around = eye] {
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(), sketched, valid, around = eye, sun] {
             QElapsedTimer timer;
             timer.start();
-            fillHills(around, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
+            fillHills(around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
             const auto hills = timer.elapsed();
-            tree.fillShade(all, sketched, valid, spareMap);
+            tree.fillShade(all, sketched, sun, valid, spareMap);
             std::vector<std::array<float, 4>> canopy;
             const auto place = tree.fillCanopy(all, sketched, canopy);
             memcpy(spareMap + WorldTree::shadeBytes, place.data(), 12);

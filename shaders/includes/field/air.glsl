@@ -92,6 +92,20 @@ vec3 airScale(out vec3 sun) {
     return .85*3.14159265*color/max(vec3(1.e-3),airSun(0.,sun.y));
 }
 
+// Eyes open up below a closed canopy, where little light arrives. Daylight
+// stays as it is. The last picture tells how bright this one will be.
+void adaptEye() {
+    float now = max(1.,standColor[0].w), sum = 0.;
+    const ivec2 grid = ivec2(32,18);
+    for (int k=0; k<grid.x*grid.y; ++k) {
+        vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
+        vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2))/now;
+        sum += log(max(1.e-3,dot(c,vec3(.25,.65,.10))));
+    }
+    float want = clamp(pow(.085/exp(sum/float(grid.x*grid.y)),.75),1.,7.);
+    standColor[0].w = exp(mix(log(now),log(want),.08));
+}
+
 // Pass 30, for one block or one cell of the map.
 void airBlocks(uint i) {
     uvec2 grid = airGrid();
@@ -109,6 +123,7 @@ void airBlocks(uint i) {
         return;
     }
     i -= grid.x*grid.y;
+    if (i == skyGrid.x*skyGrid.y && pc.fieldFrame > 1u) adaptEye();
     if (i >= skyGrid.x*skyGrid.y) return;
     // Across: the turn away from the sun. Up: dense at the horizon.
     vec2 at = vec2(i%skyGrid.x,i/skyGrid.x)/vec2(skyGrid-1u);

@@ -587,7 +587,7 @@ private:
     // Every instance at its place in the world, see world_tree.cpp
     struct WorldTree;
     std::shared_ptr<WorldTree> m_worldTree;
-    bool manyInstances() const { return !m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"; }
+    bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
     struct LiveLand; // see live_land.h

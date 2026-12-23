@@ -495,6 +495,7 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     float used = 0;                   // the splat width in pixels that fits
+    QVector3D lastEye, lastForward;
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
     int settling = 60;                // frames to go on drawing in a still view
@@ -532,7 +533,8 @@ struct RayRenderer::LevelPass {
         r.createBuffer(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
         check(view.vk->vkMapMemory(view.device, seen.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&lastSeen)));
         lastSeen[0] = lastSeen[1] = 0;
-        for (uint32_t i = 0; !r.m_land && i < r.m_meshInstances.size(); ++i)
+        const size_t fixed = r.m_land ? r.m_land->others : r.m_meshInstances.size();
+        for (uint32_t i = 0; i < fixed; ++i)
             if (const auto found = assets.find(r.m_meshInstances[i].meshId); found != assets.end()) spots.push_back(place(i, found->second));
         view.sizes = groups.handle;
         // The resolve pass leaves the depth of the splats in this buffer.
@@ -686,6 +688,9 @@ struct RayRenderer::LevelPass {
             const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * capacity) / before), .02f, 1.f);
             share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
+        // The eye also needs a moment after the view changes.
+        if (eye != lastEye || forward != lastForward) settling = 50;
+        lastEye = eye, lastForward = forward;
         used = std::max(used, r.m_levelPixels);
         float expected = share * wanted(used);
         if (expected > .9f * capacity || (expected < .72f * capacity && used > r.m_levelPixels)) {
@@ -696,7 +701,7 @@ struct RayRenderer::LevelPass {
             }
             // Finer again only bit by bit, which hides the change.
             const float next = share * wanted(r.m_levelPixels) <= .8f * capacity ? r.m_levelPixels : high;
-            if (std::abs(next / used - 1) > .01f) settling = 8;
+            if (std::abs(next / used - 1) > .01f) settling = std::max(settling, 8);
             used = std::max(next, .9f * used);
         }
         asked[frame % asked.size()] = wanted(used);
@@ -1683,7 +1688,7 @@ bool RayRenderer::showLevels(bool on) {
         m_levelPass.reset();
         std::fill(m_worldTree->asSplats.begin(), m_worldTree->asSplats.end(), 0);
         m_worldTree->left.clear();
-        m_meshDirty = true;
+        m_meshDirty = m_treeDirty = true;
         bindLiveSplats();
         markCameraMotion();
         return true;

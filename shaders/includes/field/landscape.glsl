@@ -3,7 +3,7 @@
 layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
-    vec4 standColor[8]; // of distant forest
+    vec4 standColor[8]; // of distant forest, and in the first w how far the eye opens
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -38,6 +38,9 @@ vec3 landscapeLight(vec3 p, vec3 n) {
     // A little outside its own twig, a leaf sees what lies in front of it.
     float open = skyShare(p+2.*n), up = .5+.5*n.y;
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
+    // The sky is brighter toward the sun, which gives form to trunks in shade.
+    float toward = dot(n,normalize(vec3(sunward.x,.3,sunward.z)));
+    sky *= 1.+.5*toward*vec3(1.,.9,.7);
     vec3 ground = .30*max(0.,sunward.y)*sun*vec3(1.,.85,.5)*(1.-up);
     return pc.skyAmbient*(sky*open + ground*open + .10*sun*vec3(.8,1.,.45)*sqrt(open) + .04);
 }
@@ -46,6 +49,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
 // place along the light and its spread, then how much leaf the light crosses.
 layout(std430, binding=32) readonly buffer Shade {
     vec4 shadePlace; // corner, cell size, 0 for none, 1 for all over, or how far from the middle of the canopy it holds
+    vec4 shadeSun;   // the sun of the map, and where places along its light count from
     uvec2 shade[];
 };
 const int shadeSide = 4096;
@@ -53,12 +57,15 @@ const int shadeSide = 4096;
 // Share of the sun between the plants, -1 outside the map.
 float treeShade(vec3 p, vec3 sun) {
     if (shadePlace.w > 1. && distance(p.xz,canopyPlace.xy+.5*float(canopyCells)*canopyPlace.z) > shadePlace.w) return -1.;
+    // A sun that moves leaves the map behind, a little until it is made anew.
+    if (dot(sun,shadeSun.xyz) < .9994) return -1.;
+    sun = shadeSun.xyz;
     vec3 u = normalize(cross(vec3(0.,1.,0.),sun)), v = cross(sun,u);
     vec2 at = (vec2(dot(p,u),dot(p,v))-shadePlace.xy)/max(1.e-6,shadePlace.z)-.5;
     ivec2 c = ivec2(floor(at));
     if (shadePlace.w == 0. || any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(shadeSide-1)))) return -1.;
     vec2 f = at-vec2(c);
-    float place = dot(p,sun), share = 0.;
+    float place = dot(p,sun)-shadeSun.w, share = 0.;
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         uvec2 cell = shade[q.y*shadeSide+q.x];

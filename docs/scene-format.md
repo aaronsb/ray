@@ -298,7 +298,8 @@ and body width grow with it.
 ```
 
 `land` grows ground, plants and distant forest around the camera, wherever it
-goes. The scene has to bring the models: an `obj-mesh` for each plant and one
+goes. It works with caustics off and without physics, and next to meshes that
+stand still. The scene has to bring the models: an `obj-mesh` for each plant and one
 named `covers`, with a triangle in the color of each kind of ground.
 `python3 tools/landscape/generate.py folder --live` writes such a scene as
 `folder/land.scene`. Read [ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md)

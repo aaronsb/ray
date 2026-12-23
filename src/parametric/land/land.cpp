@@ -227,6 +227,7 @@ class Patches {
 
 // Tries per square meter. Clearings and big trees leave .029 trees of them.
 constexpr double tries = .048, undergrowth = .07;
+static_assert(int(tries * 128 * 128) <= Land::mostTrees, "every try may become a tree");
 double room(int variant) { return 2.2 + 1.3 * variant; }
 double crowded(double patch) { return clip(.8 + .8 * patch, .03, 1); }
 

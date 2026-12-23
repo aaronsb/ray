@@ -39,7 +39,7 @@ struct RayRenderer::LiveLand {
         float radius() const { return QVector3D(float(tile.size()), high - low, float(tile.size())).length() / 2; }
     };
 
-    static constexpr uint32_t groundSlots = 768, treeSlots = 512, smallSlots = 64, treesEach = 640, smallEach = 1280;
+    static constexpr uint32_t groundSlots = 768, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1280;
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
@@ -62,6 +62,7 @@ struct RayRenderer::LiveLand {
     RayRenderer& r;
     Land land;
     std::vector<Node*> shown[2];
+    uint32_t others = 0; // instances of the scene itself, which come first
     bool changed = false; // other tiles than in the last frame
 
   private:
@@ -111,10 +112,12 @@ struct RayRenderer::LiveLand {
     std::vector<std::future<void>> maps;
     QVector3D mapped, eye;
     uint64_t mappedAt = 0;
+    bool mappedEarly = false; // tiles were still missing
+    QVector3D mappedSun;
     VkBuffer spare{};
     VkDeviceMemory spareMemory{};
     char* spareMap = nullptr;
     void refreshMaps(VkCommandBuffer cmd, bool first);
     std::vector<WorldTree::Placed> standing() const;
-    void fillHills(QVector3D around, float* to) const;
+    void fillHills(QVector3D around, QVector3D sun, float* to) const;
 };

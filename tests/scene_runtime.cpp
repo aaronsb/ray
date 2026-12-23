@@ -854,6 +854,22 @@ int main(int argc, char** argv) {
         CHECK(int(frame.patchInstances.size()) == live && frame.csg.primitives()[0].param0 == 2);
     }
 
+    // A land refuses what it cannot be combined with, before anything is made.
+    {
+        std::ofstream(garden.path().toStdString() + "/covers.mtl") << "newmtl soil\nKd .1 .1 .1\n";
+        std::ofstream(garden.path().toStdString() + "/covers.obj") << "mtllib covers.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl soil\nf 1 2 3\n";
+        const std::string base = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (land (seed 3))", still = " (render (caustics off))";
+        auto loads = [](const std::string& text) {
+            parametric::SceneData scene;
+            return parametric::SceneLoader::loadString(text, scene) && scene.land == 3;
+        };
+        CHECK(loads(base + still));
+        CHECK(!loads(base));
+        CHECK(!loads(base + still + " (land (seed 3))"));
+        CHECK(!loads("(land (seed 3))" + still));
+        CHECK(!loads("(track r (key 0 1) (key 2 3)) " + base + still + " (instance covers (at $r 2 3) file-materials)"));
+    }
+
     parametric::SceneData limited;
     limited.overrides = {{"max-instances", 3}, {"shape", 1}};
     CHECK(parametric::SceneLoader::loadFile("scenes/physics/gumballs.scene", limited));

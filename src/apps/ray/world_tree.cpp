@@ -221,13 +221,14 @@ void RayRenderer::WorldTree::createCanopy() {
 // A cell holds how much leaf its ray of light crosses, and the mean and
 // spread of the place along the ray. treeShade in field/landscape.glsl reads
 // it, softly and without a ray.
-void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, float valid, void* to) const {
-    float x, y, z;
-    r.m_lights.sun.getDirection(x, y, z);
-    const QVector3D sun(x, y, z), u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
+void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, const Sketched& sketched, QVector3D sun, float valid, void* to) const {
+    const QVector3D u = QVector3D::crossProduct({0, 1, 0}, sun).normalized(), v = QVector3D::crossProduct(sun, u);
     std::vector<std::future<void>> work;
     constexpr int side = shadeSide;
-    struct { float u, v, cell, on; } head{0, 0, 1, 0};
+    struct { float u, v, cell, on, sun[3], from; } head{0, 0, 1, 0, {sun.x(), sun.y(), sun.z()}, 0};
+    // Places along the light count from here, since they have few bits.
+    if (!standing.empty()) head.from = QVector3D::dotProduct({standing[0].at.px, standing[0].at.py, standing[0].at.pz}, sun);
+    else if (!sketched.empty()) head.from = QVector3D::dotProduct({sketched[0]->splats[0].at[0], sketched[0]->splats[0].at[1], sketched[0]->splats[0].at[2]}, sun);
     float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
     for (const auto& rec : standing) {
         if (plants[rec.mesh].empty()) continue;
@@ -311,7 +312,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
         // The place to 24 bits, over 16 km, then the spread and the amount.
         const double mean = c.amount > 0 ? c.place / c.amount : 0;
         const float spread = c.amount > 0 ? float(std::sqrt(std::max(.04, c.square / c.amount - mean * mean))) : 1;
-        *out++ = uint32_t(std::clamp((mean + 8192) * 1024, 0., 16777215.)) | uint32_t(std::clamp(spread * 2, 1.f, 255.f)) << 24;
+        *out++ = uint32_t(std::clamp((mean - head.from + 8192) * 1024, 0., 16777215.)) | uint32_t(std::clamp(spread * 2, 1.f, 255.f)) << 24;
         *out++ = uint32_t(std::clamp(c.amount * 4096, 0.f, 4294967040.f));
     }
 }
@@ -321,7 +322,9 @@ void RayRenderer::WorldTree::createShade() {
                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, shade, shadeMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), shadeMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the shade");
-    fillShade(standing(), {}, 0, data);
+    QVector3D sun;
+    r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
+    fillShade(standing(), {}, sun, 0, data);
     r.m_devFuncs->vkUnmapMemory(r.m_window->device(), shadeMemory);
 }
 
@@ -420,6 +423,7 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         // Only the ground and plants that this view needs.
         count = 0;
         auto add = [&](uint32_t i) { out[count] = t.instances[i], out[count++].mask = mask(i); };
+        for (uint32_t i = 0; i < m_land->others; ++i) add(i);
         for (const auto* n : m_land->shown[LiveLand::Ground]) add(m_land->groundBase(*n));
         if (m_levelPass) for (uint32_t i : t.near) add(i);
         else for (const auto* n : m_land->shown[LiveLand::Forest]) {

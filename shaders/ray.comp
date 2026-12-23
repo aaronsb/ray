@@ -21,7 +21,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #define FEATURE_CAUSTIC_MAP     1   // Area-ratio caustic map (light through dielectrics)
 
 const int MAX_BOUNCES = 8;
-layout(rgba8, set = 0, binding = 0) writeonly uniform image2D outputImage;
+layout(rgba8, set = 0, binding = 0) uniform image2D outputImage;
 #include "scene_buffers.glsl"
 #include "primary.glsl"
 
@@ -1418,7 +1418,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         // Splats draw the clouds that the camera sees itself.
         vec4 clouds = skySeen && (pc.fieldFlags & 524288u) != 0u ? vec4(0.,0.,0.,1.) : cloudsAlong(skyFrom,skyDir);
         // The camera also sees shafts of light between the clouds.
-        vec3 seen = skySeen ? airSeen(skyDir) : skyLight;
+        vec3 seen = skySeen && lights[0].intensity >= .001 ? airSeen(skyDir) : skyLight;
         color += skyWeight*(clouds.rgb + clouds.a*seen - skyLight);
     }
     if (manyInstances && firstDepth > 0.) color = throughAir(color,ray0,firstDepth);
@@ -1562,6 +1562,9 @@ void publishGloss(uint job, bool activeJob, vec3 value) {
 }
 
 vec3 displayRGB(vec3 color) {
+#ifndef ROOM_FIELD
+    if (manyInstances && canopyPlace.w > 0.) color *= max(1.,standColor[0].w);
+#endif
     // Compress bright daylight caustics without clipping the channels independently.
     float peak = max(color.r, max(color.g, color.b));
     if (lights[0].intensity > 0. && peak > .75) color *= (.75 + .25 * (peak - .75) / (peak - .5)) / peak;

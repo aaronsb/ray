@@ -72,8 +72,9 @@ void RayRenderer::buildWalker() {
         return found->second;
     };
     // Simulated bodies come and go. The walker passes through them.
-    if (!m_physics && !m_land)
-        for (const auto& instance : m_meshInstances) {
+    if (!m_physics)
+        for (size_t i = 0; i < (m_land ? m_land->others : m_meshInstances.size()); ++i) {
+            const auto& instance = m_meshInstances[i];
             m_walker->addInstance(collider(instance.meshId, instance.materialId == UINT32_MAX), instance.xform);
             ++m_walkerInstances;
         }

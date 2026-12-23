@@ -16,6 +16,7 @@ class Land {
   public:
     static constexpr double side = 131072; // of the square that tiles divide
     static constexpr int cells = 64;       // along a tile, at every level
+    static constexpr int mostTrees = 800;  // on a tile of level 0
     static constexpr int levels = 11;      // tiles of 128 m to the whole square
 
     // A quadtree: tile (x, z) of a level holds (2x, 2z) to (2x+1, 2z+1) of

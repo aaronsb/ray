@@ -1,5 +1,6 @@
 // Tiles of the landscape: the same as Python, and the same for all who ask.
 #include "land/land.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -101,7 +102,9 @@ int main() {
             const auto ground = land.ground(four.child(i / 4).child(i % 4), true);
             const auto& t = ground.tile;
             for (auto c : ground.cover) woods += c == Land::Soil ? t.cell() * t.cell() : 0;
-            for (const auto& p : land.plants(ground)) {
+            const auto plants = land.plants(ground);
+            check(std::count_if(plants.begin(), plants.end(), [](const auto& p) { return p.model < 27; }) <= Land::mostTrees, "a tile holds no more trees than it says");
+            for (const auto& p : plants) {
                 check(p.x >= t.west() && p.x <= t.west() + t.size() && p.z >= t.north() && p.z <= t.north() + t.size(), "plants stay on their tile");
                 check(std::abs(p.y + .1 - ground.at(p.x, p.z)) < .05, "plants stand on the ground");
                 // Grass on open land does not count for the forest.

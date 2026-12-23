@@ -119,12 +119,20 @@ void RayRenderer::initResources() {
         }
 
         if (sceneData.land) {
+            const auto& meshes = sceneData.objMeshes;
+            std::string missing;
+            for (const auto& m : parametric::Land::models())
+                if (const auto name = m.name + std::to_string(m.variant); !meshes.count(name)) missing = name;
             // An instance that stays at the origin carries all distant forest.
-            const uint32_t covers = appendLocalMesh(sceneData.objMeshes.at(parametric::SceneData::landCovers));
-            m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
-            std::vector<uint32_t> models;
-            for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(sceneData.objMeshes.at(m.name + std::to_string(m.variant))));
-            m_land = std::make_shared<LiveLand>(*this, *sceneData.land, models, covers);
+            const uint32_t covers = appendLocalMesh(meshes.at(parametric::SceneData::landCovers));
+            if (m_meshRanges[covers].triCount < parametric::Land::coverColors.size()) missing = "a triangle for each kind of ground";
+            if (missing.empty()) {
+                m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
+                std::vector<uint32_t> models;
+                for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, models, covers);
+            } else
+                qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
 
         m_probeRoots = sceneData.probeRoots;
@@ -2599,7 +2607,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         air.updateGI = 30;
         bindPass(cmdBuf, 30);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
-        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 255) / 256, 1, 1);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 1 + 255) / 256, 1, 1);
         VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);

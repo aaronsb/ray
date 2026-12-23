@@ -319,6 +319,9 @@ public:
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
             if (data.land) {
+                if (data.physics.active()) throw std::runtime_error("land does not work with physics");
+                if (data.render.caustics) throw std::runtime_error("land needs (render (caustics off))");
+                if (data.animated.count("instance")) throw std::runtime_error("Tracks cannot move meshes on a land yet");
                 loader.useFileMaterials(SceneData::landCovers);
                 for (const auto& [name, mesh] : data.objMeshes) loader.useFileMaterials(name);
             }
