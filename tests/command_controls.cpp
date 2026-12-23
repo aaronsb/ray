@@ -154,6 +154,8 @@ int main(int argc, char** argv) {
     CHECK(QApplication::clipboard()->text() == valley && session.statusBar()->currentMessage().contains(valley));
     // What was copied is what goto takes.
     CHECK(session.run("goto " + QApplication::clipboard()->text()).isEmpty() && (last == QJsonArray{"goto", valley}));
+    // It has air as well, so the exposure is there too.
+    CHECK(session.findChild<QDoubleSpinBox*>("exposure") && session.findChild<QCheckBox*>("eye-adapts"));
 
     // Scripts send the same commands as JSON lines on standard input. The
     // fields of the lens follow, and do not send it once more.

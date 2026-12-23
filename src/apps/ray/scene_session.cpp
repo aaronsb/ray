@@ -140,6 +140,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     info.splats = scene->splats;
     info.viewpoints = scene->viewpoints;
     info.render = scene->render;
+    info.lights.sun = scene->lights.sun;
     info.planet = scene->planet;
     auto next = createWindow(std::move(scene));
     if (!next) {
