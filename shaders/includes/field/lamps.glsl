@@ -2,6 +2,12 @@
 // square of the distance, without an end. What a lamp adds to the light that a
 // place has already decides how often a ray asks for its shadow. The answers
 // share the table of remembered sun rays.
+//
+// Lamps close together are merged into one with the light of all, and those
+// again, as splats are. Light from a source is how bright it looks times how
+// much of the view it fills, so a group opens where it fills enough of the
+// view for its parts to matter. The list holds the tree from the top down, and
+// each entry tells where the next one beside it stands.
 struct Lamp {
     vec3 at;
     float radius;
@@ -9,6 +15,10 @@ struct Lamp {
     float focus; // of the beam, 0 for all around
     vec3 aim;
     uint own;    // tells its answers apart, and changes when it moves
+    float reach; // from the middle to the furthest lamp of a group, 0 for a single one
+    uint next;
+    uint soft;   // 1 for lit ground, which shows by itself
+    float peak;  // of the beam, against the mean over all directions
 };
 layout(std430, binding=33) readonly buffer Lamps {
     uint lampTotal, lampPad[3];
@@ -68,41 +78,83 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth) {
     return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }
 
+// About how much light all lamps bring to a place, from a few groups.
+float lampRough(vec3 p) {
+    float sum = 0.;
+    for (uint i=0u; i<lampTotal; ) {
+        Lamp s = landLamp[i];
+        vec3 d = s.at-p;
+        float middle = length(d);
+        if (s.reach > .8*middle) { ++i; continue; }
+        i = s.next;
+        sum += dot(s.light,vec3(.2126,.7152,.0722))*beamShare(s,-d/max(1.e-3,middle))/max(s.radius*s.radius,middle*middle);
+    }
+    return .5*sum; // it comes from all sides
+}
+
 vec3 lampLight(vec3 p, vec3 n) {
     vec3 sum = vec3(0.);
     if (lampTotal == 0u) return sum;
     const vec3 eye = vec3(.2126,.7152,.0722);
     float open = standColor[0].w > 0. ? standColor[0].w : 1.;
-    float stepHere = max(.02*dot(landscapeLight(p,n),eye),.002/open);
-    for (uint i=0u; i<lampTotal; ++i) {
+    float stepHere = max(.02*(dot(landscapeLight(p,n),eye)+lampRough(p)),.002/open);
+    for (uint i=0u; i<lampTotal; ) {
         Lamp s = landLamp[i];
         vec3 d = s.at-p;
-        float far = max(length(d),s.radius);
-        d /= far;
+        float middle = length(d);
+        if (s.reach > 0.) {
+            // How wrong one lamp in the middle can be, in steps that show.
+            float near = max(middle-s.reach,.3*s.reach), wide = s.reach/near;
+            if (dot(s.light,eye)*s.peak/(near*near)*min(1.,wide*wide) > stepHere) { ++i; continue; }
+        }
+        uint k = i;
+        i = s.next;
+        float far = max(middle,s.radius);
+        d /= max(1.e-3,middle);
         // Leaves pass some of it on, yellow-green as for the sun.
         vec3 lit = vec3(litShare(n,d))+throughLeaf*litShare(n,-d)*vec3(1.15,1.1,.5);
         vec3 light = s.light*beamShare(s,-d)/(far*far)*lit;
         float worth = dot(light,eye)/stepHere;
         if (worth <= 0.) continue;
-        sum += light*lampSeen(p,n,i,worth);
+        sum += light*(worth < .25 ? .6 : lampSeen(p,n,k,worth));
     }
     return sum;
 }
 
 // The lamps themselves, as the camera sees them. One that is narrower than a
-// pixel fills a part of it.
+// pixel fills a part of it, and so does a whole town.
 vec3 lampsInView(vec3 color, vec3 from, vec3 dir, inout float depth) {
     float nearest = depth > 0. ? depth : 1.e30;
-    for (uint i=0u; i<lampTotal; ++i) {
+    for (uint i=0u; i<lampTotal; ) {
         Lamp s = landLamp[i];
         vec3 d = s.at-from;
-        float along = dot(d,dir);
-        if (along <= 0. || along > nearest) continue;
-        float off2 = dot(d,d)-along*along, wide = max(s.radius,.75*along*cam.prevCamPos.w/float(pc.height));
-        if (off2 > wide*wide) continue;
-        float part = s.radius*s.radius/(wide*wide);
-        color = mix(color,s.light*beamShare(s,-dir)/(PI*s.radius*s.radius),part);
-        nearest = depth = along;
+        float along = dot(d,dir), off2 = dot(d,d)-along*along, pixel = .75*max(along,0.)*cam.prevCamPos.w/float(pc.height);
+        float bound = s.reach+max(s.radius,pixel);
+        bool past = along+s.reach <= 0. || along-s.reach > nearest || off2 > bound*bound;
+        if (!past && s.reach > pixel) { ++i; continue; }
+        i = s.next;
+        float wide = max(max(s.radius,s.reach),pixel);
+        if (past || s.soft != 0u || along <= 0. || along > nearest || off2 > wide*wide) continue;
+        // Its light, spread over the disk that is drawn.
+        vec3 seen = s.light*beamShare(s,-dir)/(PI*wide*wide);
+        if (wide <= s.radius) { color = seen; nearest = depth = along; }
+        else color += seen;
     }
     return color;
+}
+
+// Clouds from below. Nothing stands between that is worth a ray.
+vec3 lampGlow(vec3 p) {
+    const vec3 eye = vec3(.2126,.7152,.0722);
+    float open = standColor[0].w > 0. ? standColor[0].w : 1., stepHere = .002/open;
+    vec3 sum = vec3(0.);
+    for (uint i=0u; i<lampTotal; ) {
+        Lamp s = landLamp[i];
+        vec3 d = s.at-p;
+        float middle = length(d), near = max(middle-s.reach,.3*s.reach+1.), wide = s.reach/near;
+        if (s.reach > 0. && dot(s.light,eye)*s.peak/(near*near)*min(1.,wide*wide) > stepHere) { ++i; continue; }
+        i = s.next;
+        sum += s.light*beamShare(s,-d/max(1.e-3,middle))/max(1.,middle*middle);
+    }
+    return sum;
 }

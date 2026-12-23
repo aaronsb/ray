@@ -2,6 +2,7 @@
 #include "ray_renderer.h"
 #include "splat_levels.h"
 #include <array>
+#include <map>
 
 struct RayRenderer::WorldTree {
     RayRenderer& r;
@@ -50,6 +51,7 @@ struct RayRenderer::WorldTree {
     // see lamps.cpp
     uint32_t lampCount = 0;
     std::vector<char> lampBytes; // as last written
+    std::map<uint32_t, float> lampHeights; // above the ground
     void createLamps();
     void recordLamps(VkCommandBuffer cmd);
     // Clouds and distant forest, already in place, in groups: place, six

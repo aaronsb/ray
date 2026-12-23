@@ -62,6 +62,7 @@ float cloudShade(vec3 p) {
 // which lines a cloud before the sun with silver. Light that bounced several
 // times goes any way and gets deeper into the cloud. Each round of the loop
 // stands for more bounces (after Wrenninge and others, "Oz", 2013).
+vec3 lampGlow(vec3 p); // lamps.glsl
 vec3 cloudLight(vec3 p, vec3 dir) {
     vec3 sun, color;
     getSunLight(sun,color);
@@ -80,7 +81,7 @@ vec3 cloudLight(vec3 p, vec3 dir) {
     float up = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-cloudPlace.w)/900.,0.,1.);
     vec3 day = vec3(1.);
     if (standColor[4].w > 0.) day = airDay(airMu(p,sun))/airDay(standColor[4].w);
-    return .135*color*sum + day*pc.skyAmbient*vec3(.62,.80,1.08)*mix(.42,1.05,up) + .035*color*vec3(1.,.9,.65)*(1.-up);
+    return .135*color*sum + day*pc.skyAmbient*vec3(.62,.80,1.08)*mix(.42,1.05,up) + .035*color*vec3(1.,.9,.65)*(1.-up)+.22*lampGlow(p);
 }
 
 // The clouds along a ray that left the scene: their light, and the share of
