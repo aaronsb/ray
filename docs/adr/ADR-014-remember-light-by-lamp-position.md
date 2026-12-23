@@ -100,3 +100,13 @@ Not covered: scenes with physics, lamps without a track, places on both sides of
 - **A larger light field.** Simple, and worth doing in any case. It does not help moving lamps.
 - **More rays per frame.** Shortens the delay in proportion to its cost.
 - **Baked light.** Fast, and wrong as soon as a lamp moves.
+
+## Related work
+
+Checked on 22 December 2026 with a few searches, so absence here proves little.
+
+- **Kristensen, Akenine-Möller and Jensen, 2005, [Precomputed Local Radiance Transfer for Real-Time Lighting Design](https://lup.lub.lu.se/record/229458).** The nearest relative. It relights scenes from local lights through an "unstructured light cloud", and stores the indirect part in 8 to 16 coefficients per vertex after compression. Everything is computed beforehand. Read as an abstract only, because the paper's site did not answer. Its compression is worth trying here.
+- **Boissé and others, 2023, [GI-1.0](https://arxiv.org/abs/2310.19855).** A cache of light in the world that blends new estimates in to limit lag. Known here from search results only.
+- **Yang and others, 2025, [Virtualized 3D Gaussians](https://arxiv.org/abs/2505.06523).** Clusters of 4,096 Gaussians in levels, chosen by their footprint on screen, after Unreal's Nanite. Scenes hold about 0.1 billion. Streaming is named as future work.
+- **Windisch and others, 2025, [A LoD of Gaussians](https://arxiv.org/abs/2507.01110).** Keeps all Gaussians in system memory and streams the visible ones.
+- **Epic Games, [Nanite Foliage](https://dev.epicgames.com/documentation/unreal-engine/nanite-foliage).** Draws triangles up close and voxels of about one pixel far away, for trees in particular.
