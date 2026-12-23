@@ -1,0 +1,76 @@
+# ADR-021: Standing liquid, with small waves as Gaussians of slope
+
+> Working draft. Nothing of it runs in Ray yet. One assumption is tested on the processor.
+
+Status: Draft
+Date: 2026-12-23
+Deciders: @aaron
+Related: [ADR-015](ADR-015-splat-levels-for-distant-copies.md), [ADR-016](ADR-016-good-enough-now-exact-later.md), [ADR-018](ADR-018-a-planet-of-tiles.md)
+Reversibility: reversible, a scene without a liquid stays as it is
+
+## Context
+
+Ray shows solids and gas. It has no liquid, apart from glass shapes with another index of refraction. A film, a puddle, a lake and an ocean are the same thing at different sizes, and none of them has to be water: Titan has lakes of methane under thick air. A liquid also has to work without a planet, such as in a tray on a flat floor or in a Cornell box.
+
+This record is about how a liquid looks and moves on a small scale. Why a coast or a beach is where it is belongs to the making of land and is left out.
+
+## Proposed decision
+
+1. **Substance and form are separate.** A substance has an index of refraction, absorption and scattering for each color, density, surface tension and viscosity. A form is a film, a level surface in a hollow, or a level that a whole body shares. Names in code, scenes and docs use the form (lake, ocean, puddle), never the substance.
+2. **The surroundings come from the scope the liquid is in.** Gravity, wind and the density of the air belong to a room or a body. A scene without any gets plain defaults, so a tray in a box needs no planet.
+3. **Waves have three owners, chosen by the size of a pixel.** Waves much longer than a pixel move the surface. Waves about as long tilt its normal. Shorter ones become a Gaussian of slopes, a mean and a covariance along two axes. What leaves one owner arrives at the next, so the sum of the squares of the slopes stays the same at every distance.
+4. **That Gaussian follows the rule of the splat levels.** ADR-015 merges leaves by mean and covariance. Patches of a liquid merge in the same way, only with slopes in place of positions. A distant lake is then a few numbers for each cell and costs the same in calm and in storm.
+5. **The covariance is the width of the reflection.** It turns the reflected ray into a cone. A narrow one asks for one ray into the scene. A wide one reads the map of the sky and coarse splats, which are already blurred to that width.
+6. **Light below the surface is lost with distance,** by the absorption of the substance, on the way down and up again. The ground under a shallow edge stays visible without a separate effect.
+7. **A film has no geometry.** It darkens the ground, makes it smoother and lets the solid show through. A thicker film becomes a puddle when it covers the grain of the ground.
+8. **Foam and spray are splats,** like clouds. They scatter light and have no surface.
+9. **Disturbances are wave packets.** A packet is a Gaussian that carries a short train of waves and travels at the speed the liquid gives it. A dropped ball sends out a ring of them. This is an idea to try, not a plan.
+
+## Evidence, 23 December 2026
+
+`tools/liquid/slope.py` compares, for 160 pixels each, the light of 1,600 small facets with that of one Gaussian. The camera is 1.7 m above a sea like the Earth's, under a sky that brightens toward the horizon with a low sun. The column "mean slope" shows what happens when waves smaller than a pixel are simply dropped.
+
+| Wind | Distance | Error of the mean light, mean slope only | With the Gaussian | Spread between pixels, with the Gaussian |
+| ---: | ---: | ---: | ---: | ---: |
+| 3 m/s | 10 m | +3.5 % | +1.8 % | 32 % |
+| 3 m/s | 100 m | -85 % | -1.8 % | 18 % |
+| 3 m/s | 1000 m | -88 % | -0.3 % | 10 % |
+| 8 m/s | 3 m | +12 % | -0.4 % | 68 % |
+| 8 m/s | 100 m | -17 % | -1.7 % | 18 % |
+| 8 m/s | 1000 m | -79 % | -0.4 % | 12 % |
+
+- The mean light is right to 3 % in all twelve cases, near and far. Without the Gaussian most of the glitter of the sun is lost at a distance.
+- The last column is what one Gaussian cannot give: single glints in single pixels. It is largest close by, where a pixel holds only a few waves. There the waves have to be drawn, or glints added by chance with the right count.
+- The test leaves out waves that hide each other, light that bounces between waves, and motion. It says nothing about time on the GPU.
+
+The numbers of a substance decide the character of its waves. Values for Titan are rounded from memory and have to be checked against sources before a scene uses them.
+
+| Liquid | Slowest wave | Its length | Speed of a wave of 10 m | Reflection seen from straight above |
+| --- | ---: | ---: | ---: | ---: |
+| Water on the Earth | 0.23 m/s | 1.7 cm | 4.0 m/s | 2.0 % |
+| Methane on Titan | 0.12 m/s | 3.3 cm | 1.5 m/s | 1.4 % |
+
+## What stands in the way
+
+- The size and air of the Earth are constants in `planet.h`, `land.h`, `live_land.cpp`, `air_tables.h` and `air.glsl`. Another body needs them as data.
+- The land has no hollows. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
+- Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
+- How much slope a wind gives is measured for water on the Earth (Cox and Munk 1954). For other liquids and airs it is a guess.
+
+## Experiments, in order
+
+1. One lake in a hollow of the first valley: level surface, reflection, absorption, small waves as a Gaussian. Limit: 2 ms of GPU time on the 7900 XTX, no seam between the three owners while the camera rises from 2 m to 2 km, and unchanged pictures without the lake.
+2. The same liquid in a tray in a box, without any land.
+3. The same lake with the numbers of methane, and air as data.
+4. A film on rock, then puddles.
+5. A ball dropped into the tray, with wave packets.
+
+## Alternatives
+
+- **Waves from a Fourier transform on a grid** (Tessendorf) give a rich near view. They repeat with the size of the grid and still need point 3 at a distance. They can become the owner of the middle waves later.
+- **A simulated fluid** is exact for splashes in a tray and far too much for a lake.
+- **Normal maps that scroll** are cheap, slide instead of travel, and turn a distant lake into a mirror.
+
+## Sources
+
+Cox and Munk 1954 (slopes from sun glitter); Elfouhaily et al. 1997 (spectrum of short waves); Bruneton, Neyret and Holzschuch 2010 (waves move from geometry to normals to reflection by their size in the picture); Olano and Baker 2010 (slopes as mean and covariance in textures); Jeschke and Wojtan 2017 (wave packets).
