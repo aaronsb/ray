@@ -1832,6 +1832,7 @@ bool RayRenderer::showLevels(bool on) {
 }
 
 bool RayRenderer::shapesReflect() const {
+    if (m_land && !m_land->lakes.empty()) return true;
     const auto& materials = m_materials.materials();
     const auto& nodes = m_csgScene.nodes();
     const auto reflects = [&](const auto& n) {

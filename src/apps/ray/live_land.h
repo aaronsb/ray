@@ -69,7 +69,14 @@ struct RayRenderer::LiveLand {
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
 
     // Lays out the slots as meshes and instances. Before the buffers are made.
-    LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& models, uint32_t covers);
+    // `scene` brings the lakes.
+    LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers, const parametric::SceneData& scene);
+    struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; };
+    std::vector<Lake> lakes;
+    parametric::Waves waves;
+    static constexpr uint32_t mostWaves = 48;
+    static constexpr VkDeviceSize lakeBytes = 32 + 8 * 48 + mostWaves * 16;
+    std::vector<float> lakeWords() const; // as in field/lakes.glsl
     ~LiveLand();
     void createBuffers();
     void releaseBuffers(); // tiles go too, and come back with the next frame

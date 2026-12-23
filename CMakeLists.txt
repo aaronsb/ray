@@ -60,6 +60,17 @@ foreach(SHADER ${SHADERS})
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
 
+# The same shader with lakes. Scenes without any keep the one they had.
+set(LAKE_SPV ${SHADER_BINARY_DIR}/lake.spv)
+file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
+add_custom_command(
+    OUTPUT ${LAKE_SPV}
+    COMMAND ${GLSLC} -O -DLAKES --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${LAKE_SPV}
+    DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
+    COMMENT "Compiling ray.comp with lakes"
+)
+list(APPEND SHADER_SPV_FILES ${LAKE_SPV})
+
 add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
 # ============ CORE LIBRARY (header-only) ============

@@ -1,0 +1,9 @@
+; A lake in the valley, 3 km north of the start.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(material water (type liquid) (ior 1.333) (absorb 0.40 0.09 0.06) (scatter 0.004 0.018 0.020))
+(lake (at 1520 -3000) (r 450) (depth 25) water)
+(camera (at 1500 141.3 -2520) (target 1530 139 -2760))
+(viewpoint shore (at 1500 141.3 -2520) (target 1530 139 -2760) (focal-length 30) (key h))
+(viewpoint above (at 1250 330 -2150) (target 1530 138 -3000) (focal-length 30) (key j))

@@ -134,7 +134,7 @@ void RayRenderer::initResources() {
                 m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
                 std::vector<uint32_t> models;
                 for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, models, covers);
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, models, covers, sceneData);
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
@@ -282,6 +282,8 @@ void RayRenderer::releaseResources() {
     m_shadowPass.reset();
     VkDevice dev = m_window->device();
 
+    if (m_lakeBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_lakeBuffer, nullptr); m_lakeBuffer = VK_NULL_HANDLE; }
+    if (m_lakeMemory) { m_devFuncs->vkFreeMemory(dev, m_lakeMemory, nullptr); m_lakeMemory = VK_NULL_HANDLE; }
     if (m_blockBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_blockBuffer, nullptr); m_blockBuffer = VK_NULL_HANDLE; }
     if (m_blockMemory) { m_devFuncs->vkFreeMemory(dev, m_blockMemory, nullptr); m_blockMemory = VK_NULL_HANDLE; }
     if (m_cameraHistoryBuffer) { m_devFuncs->vkDestroyBuffer(dev, m_cameraHistoryBuffer, nullptr); m_cameraHistoryBuffer = VK_NULL_HANDLE; }
@@ -1223,7 +1225,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 33};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1319,6 +1321,12 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 34;
         extraWrite.pBufferInfo = &blocks;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        if (!m_lakeBuffer)
+            createBuffer(m_land ? LiveLand::lakeBytes : 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_lakeBuffer, m_lakeMemory);
+        const VkDescriptorBufferInfo lakes{m_lakeBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 35;
+        extraWrite.pBufferInfo = &lakes;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1334,9 +1342,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 35> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 36> bindings{};
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u, 35u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1371,7 +1379,10 @@ void RayRenderer::createComputePipeline() {
     }
 
     QString shaderPath = QCoreApplication::applicationDirPath() + (m_field.room ? "/shaders/room.spv" : "/shaders/ray.spv");
-    VkShaderModule shaderModule = createShaderModule(shaderPath);
+    // Lakes have a shader of their own. Land without any goes on with the other.
+    const bool lakes = m_land && !m_land->lakes.empty();
+    const VkShaderModule dryModule = createShaderModule(shaderPath);
+    const VkShaderModule shaderModule = lakes ? createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/lake.spv") : dryModule;
 
     VkPipelineShaderStageCreateInfo stageInfo{};
     stageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1456,7 +1467,7 @@ void RayRenderer::createComputePipeline() {
         }) &&
         (m_land || !m_csgScene.rootCount()) &&
         (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }))) {
-        const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes);
+        const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes || lakes);
         std::map<uint32_t, std::future<VkPipeline>> made;
         const auto make = [&](uint32_t pass, bool bare, bool matteShapes) {
             return std::async(std::launch::async, [&, pass, bare, matteShapes] {
@@ -1469,6 +1480,7 @@ void RayRenderer::createComputePipeline() {
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;
                 info.stage.pSpecializationInfo = &special;
+                if (bare) info.stage.module = dryModule;
                 VkPipeline pipeline{};
                 return m_devFuncs->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
             });
@@ -1486,7 +1498,8 @@ void RayRenderer::createComputePipeline() {
             if (auto p = pipeline.get()) m_passPipelines[pass] = p;
     }
 
-    m_devFuncs->vkDestroyShaderModule(dev, shaderModule, nullptr);
+    if (lakes) m_devFuncs->vkDestroyShaderModule(dev, shaderModule, nullptr);
+    m_devFuncs->vkDestroyShaderModule(dev, dryModule, nullptr);
 }
 
 // The pipeline made for this pass if there is one, or the one for all.
@@ -2766,6 +2779,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                 words[k][3] = float(at - 4096 * std::floor(at / 4096));
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
+        }
+        if (m_land && !m_land->lakes.empty()) {
+            const auto words = m_land->lakeWords();
+            updateStorage(m_devFuncs, cmdBuf, m_lakeBuffer, words.size() * 4, words.data());
         }
         // Light the air before the pixels that look through it.
         RayPushConstants air = pc;

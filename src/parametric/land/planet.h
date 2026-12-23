@@ -78,7 +78,18 @@ class Planet {
     // Where the x, y and z of a plant's model point. y is up.
     static std::array<Small, 3> axes(int face, const Plant& plant);
 
-    explicit Planet(int64_t seed = 1) : seed(seed) {}
+    // A hollow with a level surface of some liquid in it. The land around it is
+    // bent toward its rim, which nowhere lies below that surface.
+    struct Lake {
+        Vec middle;        // the direction from the center of the ball, of length 1
+        double radius;     // meters, of the mean shore
+        double depth;      // of its middle
+        double level = -1; // of the surface above the ball. Below 0: a little under the lowest point of the rim
+        static constexpr double most = 1.6;  // where the bowl has turned into the land, in radii
+        static constexpr double reach = 1.3; // no part of the surface lies further out
+    };
+    explicit Planet(int64_t seed = 1, std::vector<Lake> lakes = {});
+    const std::vector<Lake>& lakes() const { return hollows; }
 
     // Height above the ball below or above a place, with the detail that a
     // mesh of such cells can show.
@@ -95,6 +106,7 @@ class Planet {
 
   private:
     int64_t seed;
+    std::vector<Lake> hollows;
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };

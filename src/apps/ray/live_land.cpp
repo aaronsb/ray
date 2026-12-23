@@ -39,11 +39,24 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers)
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers, const parametric::SceneData& scene)
     : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
     if (ball) {
-        planet.emplace(seed), weather.emplace(seed);
         frame = next = start = sky = nextSky = Frame::above(Planet::start);
+        std::vector<Planet::Lake> hollows;
+        for (const auto& lake : scene.lakes) hollows.push_back({unit(start.toWorld({float(lake.x), 0, float(lake.z)})), lake.radius, lake.depth, lake.level});
+        planet.emplace(seed, hollows), weather.emplace(seed);
+        double widest = 0;
+        for (size_t i = 0; i < hollows.size(); ++i) {
+            const auto& lake = planet->lakes()[i];
+            const auto& liquid = scene.liquids.at(scene.lakes[i].liquid);
+            const double from = Planet::radius + lake.level;
+            lakes.push_back({{lake.middle[0] * from, lake.middle[1] * from, lake.middle[2] * from}, float(lake.level), float(lake.radius * Planet::Lake::reach), liquid,
+                             r.m_materials.materials().at(r.m_materials.find(scene.lakes[i].liquid)).ior});
+            widest = std::max(widest, 2 * lake.radius);
+        }
+        // Hills around a lake keep about half of the wind away.
+        if (!lakes.empty()) waves = parametric::Waves(.5 * scene.wind[0], .5 * scene.wind[1], widest, 9.81, lakes[0].liquid, mostWaves);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
@@ -1139,6 +1152,26 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
         for (int k = 0; k < 3; ++k) sum[k] += part[k];
     const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
+}
+
+std::vector<float> RayRenderer::LiveLand::lakeWords() const {
+    std::vector<float> out(lakeBytes / 4);
+    const uint32_t counts[] = {uint32_t(lakes.size()), uint32_t(waves.list.size())};
+    std::memcpy(out.data(), counts, 8);
+    out[2] = float(waves.x), out[3] = float(waves.z), out[4] = float(waves.alongRest), out[5] = float(waves.acrossRest);
+    for (size_t i = 0; i < lakes.size(); ++i) {
+        const auto& lake = lakes[i];
+        const auto at = frame.toScene(lake.middle);
+        const float words[] = {at.x(), at.y(), at.z(), lake.reach, lake.liquid.absorb[0], lake.liquid.absorb[1], lake.liquid.absorb[2], lake.ior,
+                               lake.liquid.scatter[0], lake.liquid.scatter[1], lake.liquid.scatter[2], lake.level};
+        std::copy(std::begin(words), std::end(words), out.begin() + 8 + 12 * i);
+    }
+    float* to = out.data() + 8 + 12 * 8;
+    for (const auto& w : waves.list) {
+        *to++ = float(w.kx), *to++ = float(w.kz), *to++ = float(w.slope);
+        *to++ = float(std::remainder(w.phase - w.speed * r.m_windTime, 2 * M_PI));
+    }
+    return out;
 }
 
 // Threads draw new maps into a second buffer, and the GPU copies them over.

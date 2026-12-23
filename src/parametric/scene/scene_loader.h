@@ -14,6 +14,7 @@
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
 #include <algorithm>
+#include "../land/waves.h"
 #include <array>
 #include <atomic>
 #include <exception>
@@ -110,6 +111,10 @@ struct SceneData {
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
     bool planet = false;         // and it is a ball as big as the Earth
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
+    // A lake lies in a hollow of its own on a planet. x and z are its middle.
+    struct Lake { double x, z, radius, depth, level; std::string liquid; };
+    std::vector<Lake> lakes;
+    std::map<std::string, Liquid> liquids; // materials with (type liquid), which are glass otherwise
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -330,6 +335,10 @@ public:
                 loader.requireMaterial(data.floor.materialName);
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
+            for (const auto& lake : data.lakes) {
+                if (!data.planet) throw std::runtime_error("lake needs a planet");
+                if (!data.liquids.count(lake.liquid)) throw std::runtime_error("A lake needs a material of the type liquid, not " + lake.liquid);
+            }
             if (data.land) {
                 if (data.physics.active()) throw std::runtime_error("land does not work with physics");
                 if (data.animated.count("instance")) throw std::runtime_error("Tracks cannot move meshes on a land yet");
@@ -705,6 +714,23 @@ public:
             if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
             data_.planet = cmd == "planet";
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+        } else if (cmd == "lake") {
+            Lake lake{0, 0, 0, 10, -1, {}};
+            for (size_t i = 1; i + 1 < expr.size(); ++i) {
+                const auto& p = expr[i];
+                const auto& key = p.head();
+                PhysicsScene::arity(p, key == "at" ? 2 : 1);
+                const auto value = [&](size_t j, double lo, double hi) { return PhysicsScene::number(p[j], lo, hi, "lake " + key); };
+                if (key == "at") lake.x = value(1, -20000, 20000), lake.z = value(2, -20000, 20000);
+                else if (key == "r") lake.radius = value(1, 20, 5000);
+                else if (key == "depth") lake.depth = value(1, .2, 500);
+                else if (key == "level") lake.level = value(1, 0, 9000);
+                else throw std::runtime_error("Unknown lake property " + key);
+            }
+            if (expr.size() < 3 || lake.radius <= 0) throw std::runtime_error("Expected (lake (at x z) (r meters) [(depth meters)] [(level meters)] liquid)");
+            lake.liquid = PhysicsScene::symbol(expr[expr.size() - 1]);
+            if (data_.lakes.size() == 8) throw std::runtime_error("A planet has room for 8 lakes");
+            data_.lakes.push_back(lake);
         } else if (cmd == "wind") {
             PhysicsScene::arity(expr, 2);
             double speed = 0, azimuth = 0;
@@ -740,6 +766,8 @@ public:
         } else
             throw std::runtime_error("Unknown scene form " + cmd);
     }
+
+    using Lake = SceneData::Lake;
 
     static bool symbolOn(const SExp& v) {
         auto name = PhysicsScene::symbol(v);
@@ -1286,13 +1314,14 @@ public:
         mat.seed = math_.seed();
         auto family = MaterialFamily::Unspecified;
         std::set<std::string> seen;
+        std::optional<Liquid> liquid;
         for (size_t i = 2; i < expr.size(); ++i) {
             const auto& p = expr[i];
             const auto& key = p.head();
             if (!seen.insert(key).second)
                 throw std::runtime_error("Duplicate " + key + " in " + name);
             bool triple =
-                key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset";
+                key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset" || key == "absorb" || key == "scatter";
             PhysicsScene::arity(p, triple ? 3 : 1);
             auto scalar = [&](size_t j = 1, double lo = 0, double hi = 1) {
                 return float(PhysicsScene::number(p[j], lo, hi, name + " " + key));
@@ -1303,10 +1332,13 @@ public:
                 const auto base = requireMaterial(PhysicsScene::symbol(p[1]));
                 mat = data_.materials.materials().at(base);
                 family = data_.materials.family(base);
+                if (auto it = data_.liquids.find(PhysicsScene::symbol(p[1])); it != data_.liquids.end()) liquid = it->second;
             } else if (key == "family") {
                 family = parseMaterialFamily(PhysicsScene::symbol(p[1]));
             } else if (key == "type") {
-                const auto& type = PhysicsScene::symbol(p[1]);
+                auto type = PhysicsScene::symbol(p[1]);
+                liquid.reset();
+                if (type == "liquid") liquid.emplace(), type = "glass", mat.ior = 1.333f;
                 auto it = std::find(materialTypeNames.begin(), materialTypeNames.end(), type);
                 if (it == materialTypeNames.end())
                     throw std::runtime_error("Unknown material type " + type);
@@ -1335,12 +1367,23 @@ public:
                 mat.ior = scalar(1, 1, 100);
             else if (key == "dispersion")
                 mat.dispersion = scalar(1, 0, .1);
+            else if (liquid && (key == "absorb" || key == "scatter"))
+                for (size_t k = 0; k < 3; ++k) (key == "absorb" ? liquid->absorb : liquid->scatter)[k] = scalar(k + 1, 0, key == "absorb" ? 1000 : 1);
+            else if (liquid && key == "density")
+                liquid->density = scalar(1, 1, 30000);
+            else if (liquid && key == "tension")
+                liquid->tension = scalar(1, 1e-4, 1);
             else if (key == "emissive")
                 mat.emissive = scalar(1, 0, 1e9);
             else
                 throw std::runtime_error("Unknown material property " + key);
         }
 
+        if (liquid) {
+            // In a shape it is a glass that takes as much light per meter.
+            mat.r = std::exp(-liquid->absorb[0]), mat.g = std::exp(-liquid->absorb[1]), mat.b = std::exp(-liquid->absorb[2]);
+            data_.liquids[name] = *liquid;
+        }
         data_.materials.add(name, mat, family);
     }
 

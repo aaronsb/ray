@@ -471,6 +471,8 @@ private:
     std::vector<uint32_t> m_probeRoots;
     bool splatKey(int key);
     QImage m_radianceProbe;
+    VkBuffer m_lakeBuffer = VK_NULL_HANDLE; // the lakes of a planet and their waves
+    VkDeviceMemory m_lakeMemory = VK_NULL_HANDLE;
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
