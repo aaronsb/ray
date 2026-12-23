@@ -286,6 +286,7 @@ public:
     void setWalkInput(const Walker::Input& input);
     void turnHead(float dAzimuth, float dElevation);
     void changePace(float steps);
+    void toggleFlight();
 
     bool hasPhysics() const { return bool(m_physics); }
     PhysicsWorld* physics() { return m_physics.get(); }
@@ -310,6 +311,7 @@ private:
     RayCamera m_walkCamera;           // the last camera that the walker set
     float m_walkHeight = 1.6f;
     size_t m_walkerInstances = 0;
+    bool m_flying = false; // while walking on a land
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
     void moveWalkerScenery();
@@ -593,6 +595,8 @@ private:
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
+    bool m_landHome = false; // the camera was set in the coordinates of the scene file
+    void uploadLights(VkCommandBuffer cmd);
     std::array<float, 2> m_wind{};
     double m_windTime = 0;
     bool windy() const { return m_worldTree && (m_wind[0] || m_wind[1]); }
@@ -739,6 +743,7 @@ private:
     PointerHold::Point pointerCenter() const;
     PointerHold m_pointer;
     QSet<int> m_walkKeys;
+    quint64 m_lastSpace = 0;
     bool m_holding = false, m_keyboard = false;
     bool eventFilter(QObject* container, QEvent* event) override;
 

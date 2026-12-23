@@ -72,7 +72,7 @@ struct Walker::Impl {
     double spare = 0;
     bool leap = false; // a jump was asked for since the last tick
     float shownY = 0;
-    bool floats = false;
+    bool floats = false, flies = false;
 
     explicit Impl(float eyeHeight) : scale(eyeMeters / eyeHeight) {
         world.setForceUpdateAllAabbs(false); // scenery only moves through moveInstance and setShapes
@@ -196,7 +196,7 @@ struct Walker::Impl {
     }
     void advance(const btVector3& move, bool jump) {
         separate();
-        floats = below(at) < 0;
+        floats = flies || below(at) < 0;
         if (floats) {
             grounds = false;
             rise = 0;
@@ -342,7 +342,7 @@ void Walker::start(const Vec3& eye) {
     // A path camera often runs lower than a person's eyes. Stand up there.
     if (drop >= 0 && drop < eyeMeters) w.at.setY(w.at.y() + eyeMeters - drop + skin);
     w.spare = w.rise = 0;
-    w.floats = drop < 0;
+    w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
 }
 
@@ -362,7 +362,7 @@ bool Walker::step(double seconds, const Input& in, float azimuth, float elevatio
             move = in.forward * (std::cos(elevation) * ahead - btVector3(0, std::sin(elevation), 0)) + in.right * side +
                    btVector3(0, in.up, 0);
         if (move.length2() > 1) move.normalize();
-        w.advance(move * (tick * pace * (in.run ? runSpeed : walkSpeed)), in.jump || w.leap);
+        w.advance(move * (tick * pace * (w.floats ? haste : 1) * (in.run ? runSpeed : walkSpeed)), in.jump || w.leap);
         w.leap = false;
         // Ease the eyes over steps, which lift the body at once.
         w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
@@ -376,5 +376,12 @@ Vec3 Walker::eye() const {
     const auto p = impl->at / impl->scale;
     return {p.x(), impl->shownY / impl->scale, p.z()};
 }
+void Walker::shift(const Vec3& eye) {
+    auto& w = *impl;
+    const btVector3 to = w.scale * btVector3(eye.x, eye.y, eye.z);
+    w.at = {to.x(), w.at.y() + to.y() - w.shownY, to.z()};
+    w.shownY = to.y();
+}
+void Walker::fly(bool on) { impl->flies = on; }
 bool Walker::grounded() const { return impl->grounds; }
 bool Walker::floating() const { return impl->floats; }

@@ -36,6 +36,7 @@ struct RayRenderer::LiveLand {
         QVector3D turned(const Vec& v) const;
         QVector3D toScene(const Vec& world) const { return turned({world[0] - at[0], world[1] - at[1], world[2] - at[2]}); }
         Vec toWorld(QVector3D scene) const;
+        QVector3D fromScene(const Frame& other, QVector3D direction) const; // how a direction of another frame reads here
     };
     struct Plant {
         uint32_t model;
@@ -76,7 +77,10 @@ struct RayRenderer::LiveLand {
     void createBuffers();
     void releaseBuffers(); // tiles go too, and come back with the next frame
     // Choose tiles for this view, and bring new ones to the GPU.
-    void update(VkCommandBuffer cmd, QVector3D eye);
+    // On a planet the scene moves along with the camera, so that numbers stay
+    // small and up is up. With `home` it goes back to where it began, since
+    // the camera comes from the scene.
+    void update(VkCommandBuffer cmd, QVector3D eye, bool home);
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty(); }
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
@@ -91,7 +95,7 @@ struct RayRenderer::LiveLand {
     RayRenderer& r;
     Land land;
     std::optional<Planet> planet; // instead of the flat land
-    Frame frame;
+    Frame frame, start;
     std::vector<Node*> shown[2];
     uint32_t others = 0; // instances of the scene itself, which come first
     bool changed = false; // other tiles than in the last frame
@@ -154,7 +158,10 @@ struct RayRenderer::LiveLand {
     VkBuffer spare{};
     VkDeviceMemory spareMemory{};
     char* spareMap = nullptr;
+    Frame next;    // that the maps in work are for
+    Vec madeFor{}; // and where the scene was when they began
     void refreshMaps(VkCommandBuffer cmd, bool first);
+    void move(VkCommandBuffer cmd, const Frame& to, bool camera);
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;
 };

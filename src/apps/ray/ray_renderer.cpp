@@ -877,6 +877,12 @@ void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
     m_camera.distance = std::hypot(x, y, z);
     m_camera.azimuth = std::atan2(x, z);
     m_camera.elevation = std::atan2(y, std::hypot(x, z));
+    m_landHome = true;
+}
+
+void RayRenderer::uploadLights(VkCommandBuffer cmd) {
+    const auto lights = m_lights.buildBuffer();
+    updateStorage(m_devFuncs, cmd, m_lightBuffer, lights.size() * sizeof(lights[0]), lights.data());
 }
 
 void RayRenderer::applyTrackCamera(const parametric::SceneData& frame) {
@@ -2427,7 +2433,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         uploadMeshInstances(cmdBuf);
         parametric::Vec3 eye;
         m_camera.getPosition(eye.x, eye.y, eye.z);
-        m_land->update(cmdBuf, {eye.x, eye.y, eye.z});
+        m_land->update(cmdBuf, {eye.x, eye.y, eye.z}, std::exchange(m_landHome, false));
         m_landChanged = m_land->changed;
         m_treeDirty |= m_land->changed;
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
@@ -3635,6 +3641,7 @@ void RayWindow::wheelEvent(QWheelEvent* event) {
 bool RayRenderer::viewpoint(const std::string& name) {
     if (name == "home") {
         m_camera = m_initialCamera;
+        m_landHome = true;
     } else {
         auto it = m_viewpoints.find(name);
         if (it == m_viewpoints.end()) return false;
@@ -3666,6 +3673,7 @@ bool RayRenderer::fieldKey(int key) {
         m_field.clear = true;
     } else if (m_field.room && key == Qt::Key_Home) {
         m_camera = m_initialCamera;
+        m_landHome = true;
     } else if (m_field.room && key == Qt::Key_R) {
         m_field.polished = !m_field.polished;
     } else if (m_field.room && key == Qt::Key_M) {

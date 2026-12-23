@@ -34,9 +34,14 @@ class Walker {
     // Advance and return whether the walker is still moving or could move on.
     bool step(double seconds, const Input& input, float azimuth, float elevation);
     parametric::Vec3 eye() const;
+    // The same place under another name, when the scene moves.
+    void shift(const parametric::Vec3& eye);
+    // Fly instead of walk, also with ground below.
+    void fly(bool on);
     bool grounded() const;
     bool floating() const;
     float pace = 1; // multiplies the walking speed
+    float haste = 1; // and this the speed of flight
 
   private:
     struct Impl;

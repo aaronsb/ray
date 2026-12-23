@@ -64,6 +64,13 @@ Vec RayRenderer::LiveLand::Frame::toWorld(QVector3D scene) const {
     return out;
 }
 
+QVector3D RayRenderer::LiveLand::Frame::fromScene(const Frame& other, QVector3D d) const {
+    Vec world{};
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 3; ++j) world[k] += other.axis[j][k] * d[j];
+    return turned(world);
+}
+
 parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Frame& in) const {
     const auto at = in.toScene(n.origin);
     return {at.x(), at.y(), at.z(), 1, in.turn};
@@ -76,7 +83,7 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
 
 RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers)
     : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors) {
-    if (ball) planet.emplace(seed), frame = Frame::above(Planet::start);
+    if (ball) planet.emplace(seed), frame = next = start = Frame::above(Planet::start);
     const auto& range = r.m_meshRanges[covers];
     for (uint32_t i = 0; i < range.triCount; ++i) coverMaterial.push_back(r.m_meshTriangles[range.triBase + i].materialId);
     for (const auto& m : Land::models()) {
@@ -424,7 +431,63 @@ void RayRenderer::LiveLand::visit(Node& n) {
     shown[n.kind].push_back(&n);
 }
 
-void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
+// Everything goes to its place in the new frame, and the camera and the sun
+// read differently there. Nothing in the picture moves.
+void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to, bool camera) {
+    const Frame from = frame;
+    frame = to;
+    QElapsedTimer timer;
+    timer.start();
+    auto& c = r.m_camera;
+    if (camera) {
+        eye = to.toScene(eyeWorld);
+        const auto ahead = to.fromScene(from, c.forward());
+        c.elevation = -std::asin(std::clamp(ahead.y(), -1.f, 1.f));
+        c.azimuth = std::atan2(-ahead.x(), -ahead.z());
+        if (r.m_walker) r.m_walker->shift({eye.x(), eye.y(), eye.z()});
+        r.lookFrom({eye.x(), eye.y(), eye.z()});
+    }
+    for (int k : {0, 3}) {
+        const auto p = to.toScene(from.toWorld({r.m_prevCam[k], r.m_prevCam[k + 1], r.m_prevCam[k + 2]}));
+        for (int j = 0; j < 3; ++j) r.m_prevCam[k + j] = p[j];
+    }
+    auto& sun = r.m_lights.sun;
+    QVector3D toward;
+    sun.getDirection(toward[0], toward[1], toward[2]);
+    toward = to.fromScene(from, toward).normalized();
+    sun.elevation = std::asin(toward.y()) * float(180 / M_PI);
+    sun.azimuth = std::atan2(toward.x(), toward.z()) * float(180 / M_PI);
+    r.uploadLights(cmd);
+    // Things of the scene itself stay in the world.
+    const auto at = to.toScene(start.at);
+    const auto turn = turnTo(wide(to.fromScene(start, {1, 0, 0})), wide(to.fromScene(start, {0, 1, 0})), wide(to.fromScene(start, {0, 0, 1})));
+    for (uint32_t i = 0; i < firstGround; ++i) r.m_meshInstances[i].xform = {at.x(), at.y(), at.z(), 1, turn};
+    r.moveInstances(cmd, 0, firstGround);
+    for (auto* n : groundOwner)
+        if (n) r.m_meshInstances[groundBase(*n)].xform = placed(*n, frame);
+    r.moveInstances(cmd, firstGround, groundSlots);
+    for (auto* n : anchorOwner)
+        if (n) {
+            r.m_meshInstances[anchor(*n)].xform = placed(*n, frame);
+            n->asset.center = frame.toScene(n->origin) + frame.turned(wide(n->own));
+        }
+    r.moveInstances(cmd, firstAnchor, anchors);
+    for (auto* n : treeOwner) {
+        if (!n || !n->ready) continue;
+        if (n->used + 2 < now) { n->ready = false; continue; } // planted again when it is asked for
+        plant(cmd, treeBase(*n), *n, 0, n->trees);
+        if (n->small >= 0) plant(cmd, smallBase(*n), *n, n->trees, std::min(uint32_t(n->plants.size()) - n->trees, smallEach));
+        n->stamp = ++stamps;
+    }
+    r.m_worldTree->sunStale = true;
+    r.m_treeDirty = true;
+    changed = true;
+    if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land frame moved in %.1f ms to %.0f %.0f %.0f\n", timer.nsecsElapsed() * 1e-6, to.at[0], to.at[1], to.at[2]);
+}
+
+void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at, bool home) {
+    changed = false;
+    if (planet && home && now && frame.at != start.at) move(cmd, start, false);
     eye = at;
     eyeWorld = frame.toWorld(at);
     ++now;
@@ -514,7 +577,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             n->stamp = ++stamps;
         }
     }
-    changed = first;
+    changed |= first;
     for (int k : {Ground, Forest}) {
         std::vector<uint64_t> after;
         for (auto* n : shown[k]) after.push_back(n->stamp);
@@ -829,17 +892,25 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && !pending) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && (first || (stale && now > mappedAt + 8))) {
+        // The scene moves together with its maps, unless it has things that
+        // cannot turn with it.
+        next = frame;
+        madeFor = frame.at;
+        static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
+        if (planet && !fixed && !others && !r.m_csgScene.rootCount() && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        const auto around = next.toScene(eyeWorld);
+        sun = next.fromScene(frame, sun);
         mapped = eyeWorld;
-        mappedSun = sun;
+        mappedSun = frame.fromScene(next, sun);
         mappedEarly = pending;
         // Trees of a tile are in use now, so the tile stays for long enough.
         WorldTree::Sketched sketched;
         for (const auto* n : shown[Forest])
-            if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, frame)});
+            if (n->tile.level == 1 && !n->splats.levels.empty()) sketched.push_back({&n->splats, placed(*n, next)});
         const std::vector<const Node*> ground(shown[Ground].begin(), shown[Ground].end());
         const float up = eye.y() - height(eye.x(), eye.z()), all = sketchReach;
         const float valid = std::max(2.f, std::sqrt(std::max(0.f, all * all - up * up)) - 100);
-        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(frame), sketched, ground, valid, in = frame, around = eye, sun] {
+        maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, in = next, around, sun] {
             QElapsedTimer timer;
             timer.start();
             fillHills(ground, in, around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
@@ -856,6 +927,10 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     if (!first && maps[0].wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     maps[0].get();
     maps.clear();
+    if (next.at != frame.at) {
+        if (madeFor != frame.at) return; // the scene went home meanwhile
+        move(cmd, next, true);
+    }
     mappedAt = now;
     changed = true;
     constexpr VkDeviceSize head = 8 * 4 + 8 * 16; // before the cells, see createCanopy
