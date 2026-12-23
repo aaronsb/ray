@@ -256,6 +256,7 @@ public:
     size_t ownInstances() const; // how many mesh instances the scene brings itself, which come first
     void meshMoved(size_t index);
     bool photonsPending() const;
+    bool sunIsUp() const;
 
 
     // In-engine object editing (mesh instances)
