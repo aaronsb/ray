@@ -140,20 +140,20 @@ When video memory is full, the kernel moves whole allocations to system memory, 
 
 ### How late may it be
 
-ADR-020 renews a thing when it would be wrong by a pixel. The latest time follows from that: distance times the angle of a pixel, over the speed of the camera across the view. A walker at 1.4 m/s has .6 s for a thing 1 km away and 2.8 s at 5 km. A flight at 150 m/s has 5 ms and 26 ms, so there distance buys next to nothing.
+ADR-020 renews a thing when it would be wrong by a pixel. The latest time is therefore its distance times the angle of a pixel, over the speed of the camera across the view. A walker at 1.4 m/s has .6 s for a thing 1 km away and 2.8 s at 5 km. In flight at 150 m/s it is 5 and 26 ms, so distance buys next to nothing.
 
-**This is no new measure.** Rank is the error now, and the latest time is how long until the error shows. For a missing piece it adds nothing. For one that is there and ages, such as a map or the light on an opening, it says when to renew it, which the error now does not. It fills the field for the deadline.
+**This is no new measure.** Rank is the error now, and the latest time is how long until it shows. For a missing piece it adds nothing. For one that is there and ages, such as a map, it says when to renew it. It fills the field for the deadline.
 
 | Case | What to do |
 | --- | --- |
 | A ball falls, a shadow moves | Add its own speed. A cloud shadow at 9 m/s, 1 km away, has 90 ms |
-| A lamp is switched on | A step has no speed. Nobody can tell a short delay, unless they pressed the switch |
-| The camera turns | Old pieces stay right. New ones are due when they enter the view |
-| It jumps | All is due now, so the coarse stand-in shows |
-| A lens of 200 mm in place of 30 | 6.7 times less time |
-| A mirror | The whole path counts, and a curved mirror needs its own angle |
+| A lamp is switched on | Nobody can tell a short delay, unless they pressed the switch |
+| The camera turns | New pieces are due when they enter the view |
+| It jumps | All is due now, so stand-ins show |
+| A lens of 200 mm, not 30 | 6.7 times less time |
+| A mirror | The whole path counts, and a curved one has its own angle |
 
-**Cause before effect.** A deadline by distance alone breaks this: a far lamp could wait while the wall beside us, which is near, is lit at once. So a request may name the key it follows from, and is never shown before it. By reading the code, none of today's caches leads. Shadows of lamps, bounce light, reflections and the maps of trees and clouds use the state of this frame or an older one. They lag, and bounce light outlasts a lamp by one to three seconds. No test checks the order yet.
+**Cause before effect.** Distance alone breaks this: a far lamp could wait while the near wall that it lights changes at once. So a request may name the key it follows from, and is never shown before it. By reading the code, none of today's caches leads. Shadows of lamps, bounce light, reflections and the maps of trees and clouds use the state of this frame or an older one. Bounce light can lag by one to three seconds (ADR-014). No test checks the order.
 
 ### Its boundary is plain data
 
