@@ -181,6 +181,15 @@ def patch(path, left, top, right, bottom):
         return ImageStat.Stat(image.convert("RGB").crop([round(v) for v in box])).mean
 
 
+def wait(ray, directory, pattern):
+    deadline = time.monotonic() + 60
+    while not (found := list(directory.glob(pattern))):
+        assert ray.poll() is None and time.monotonic() < deadline, "no screenshot"
+        time.sleep(.05)
+    time.sleep(.3)
+    return found[0]
+
+
 def test_moved(directory):
     # Move the lit panel away after its light has settled on the block.
     write_panel(directory, "", linear((230, 30, 30)))
@@ -191,23 +200,14 @@ def test_moved(directory):
 """)
     command = [str(Path("build/ray").resolve()), "--scene", str(source), "--no-exit", "--control-stdin",
                "--frames", "200", "--screenshot", str(first)]
-    deadline = time.monotonic() + 60
-
-    def wait(pattern):
-        while not (found := list(directory.glob(pattern))):
-            assert ray.poll() is None and time.monotonic() < deadline, "no screenshot"
-            time.sleep(.05)
-        time.sleep(.3)
-        return found[0]
-
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
                           env=gpu.environment(RAY_FIELD_BOUNCE="1")) as ray:
         try:
-            before = patch(wait(first.name), -.08, .52, .08, .58)
+            before = patch(wait(ray, directory, first.name), -.08, .52, .08, .58)
             print('["move",0,0,50,0]', file=ray.stdin, flush=True)
             time.sleep(2)
             print('["screenshot"]', file=ray.stdin, flush=True)
-            after = patch(wait("raytrace_*.png"), -.08, .52, .08, .58)
+            after = patch(wait(ray, directory, "raytrace_*.png"), -.08, .52, .08, .58)
         finally:
             ray.terminate()
     print("bounced light before and after the panel moves away", before, after)
@@ -226,6 +226,45 @@ def test_buried(directory):
     wall = patch(directory / "buried.png", -.1, .5, .1, .6)
     print("wall above a buried panel", wall)
     assert wall[1] > 20 and wall[0] - wall[1] < 3, "light came through the floor"
+
+
+def bright(path):
+    with Image.open(path) as image:
+        gray = list(image.convert("L").getdata())
+    return sum(v > 20 for v in gray) / len(gray)
+
+
+def test_settled_edges(directory):
+    # No light enters this box, but a patch counts as ambient until it is
+    # measured. Subpixel samples from that time must not stay on the pattern.
+    # A pending capture keeps Ray drawing, so also look at a view that was
+    # left alone until it went idle.
+    write_panel(directory, "map_Kd images/fine.png", (1, 1, 1))
+    fine = Image.new("RGB", (64, 64), (60, 60, 60))
+    for y in range(64):
+        for x in range(y % 2, 64, 2):
+            fine.putpixel((x, y), (250, 250, 250))
+    fine.save(directory / "images" / "fine.png")
+    walls = "".join(f"(shape (box (at {x} {y} {z}) (half {a} {b} {c})) white)\n" for x, y, z, a, b, c in (
+        (0, 0, -3.1, 3.2, 3.2, .1), (0, 0, 3.1, 3.2, 3.2, .1), (-3.1, 0, 0, .1, 3.2, 3.2),
+        (3.1, 0, 0, .1, 3.2, 3.2), (0, -3.1, 0, 3.2, .1, 3.2), (0, 3.1, 0, 3.2, .1, 3.2)))
+    run(directory, EVEN + "(material white (rgb 0.9 0.9 0.9))\n" + walls +
+        "(camera (at 0 0 2.5) (target 0 0 0))\n(instance panel (at 0 0 -1) (scale 0.5) file-materials)\n",
+        directory / "dark.png", 600)
+    first = directory / "early.png"
+    command = [str(Path("build/ray").resolve()), "--scene", str(directory / "panel.scene"), "--no-exit",
+               "--control-stdin", "--frames", "2", "--screenshot", str(first)]
+    with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True, env=gpu.environment()) as ray:
+        try:
+            wait(ray, directory, first.name)
+            time.sleep(20)
+            print('["screenshot"]', file=ray.stdin, flush=True)
+            idle = bright(wait(ray, directory, "raytrace_*.png"))
+        finally:
+            ray.terminate()
+    captured = bright(directory / "dark.png")
+    print("pixels that keep early light: %.2f%% in a capture, %.2f%% when idle" % (100 * captured, 100 * idle))
+    assert max(captured, idle) < .01, "antialiasing kept light from before the field settled"
 
 
 def test_baked(directory):
@@ -248,7 +287,8 @@ def test_baked(directory):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp:
-        for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
-                     test_baked):
+    # Each test waits for its own screenshots, so none may see another's.
+    for test in (test_orientation, test_mirror, test_missing, test_bounce, test_moved, test_buried,
+                 test_settled_edges, test_baked):
+        with tempfile.TemporaryDirectory() as temp:
             test(Path(temp))
