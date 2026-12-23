@@ -1,6 +1,6 @@
 # ADR-013: Render light into Gaussians offline
 
-> Working draft, written before the experiments that decide it. Only the experiments exist in code, behind environment variables. See the [current architecture](../architecture.md) for what Ray does today.
+> Working draft, written before the experiments that decide it. The offline mode exists only as experiments behind environment variables. Its placement on meshes also serves the [live splat view](../scene-controls.md#show-a-live-scene-as-splats). See the [current architecture](../architecture.md) for what Ray does today.
 
 Status: Draft
 Date: 2026-12-22
@@ -14,7 +14,7 @@ Ray can already export a Gaussian PLY. The camera discovers surface points, then
 
 - Placement follows the camera, so quality depends on the sweep path.
 - The export stores 8-bit display color, so light cannot be accumulated, separated or changed afterward.
-- The light it samples comes from interactive mode, with one diffuse bounce, clamped bright samples, meshes left out of the bounce and a fixed stopping point. More time does not remove these limits.
+- The light it samples comes from interactive mode, with one diffuse bounce, clamped bright samples, moving meshes left out of the bounce and a fixed stopping point. More time does not remove these limits.
 
 Interactive mode must answer immediately. Producing a Gaussian dataset can take minutes or hours. One set of limits cannot serve both.
 
@@ -154,7 +154,7 @@ Objects seen in the glass are blurred, as the first study predicts. This experim
 
 ### A mesh scene, 22 December 2026
 
-Sibenik Cathedral has 75,284 triangles, 46% of them smaller than one Gaussian at a budget of one million. The test used flat material colors, two point lights and mesh bounce light, which Ray leaves out by default. Numbers are mean error against live views from five places inside, on a 0–255 scale.
+Sibenik Cathedral has 75,284 triangles, 46% of them smaller than one Gaussian at a budget of one million. The test used flat material colors, two point lights and mesh bounce light, which Ray left out by default at the time. Numbers are mean error against live views from five places inside, on a 0–255 scale.
 
 | Version | Surface Gaussians | Error |
 | --- | ---: | ---: |

@@ -13,6 +13,7 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include <atomic>
 #include <future>
 #include "../../parametric/bezier/patch_group.h"
 #include "../../parametric/mesh/tessellate.h"
@@ -168,6 +169,7 @@ class RayRenderer : public QVulkanWindowRenderer {
 public:
     explicit RayRenderer(QVulkanWindow* window,
                          const QString& scenePath, std::unique_ptr<parametric::SceneData> scene);
+    ~RayRenderer() override { *m_stopPlacing = true; } // then wait for the worker
 
     void initResources() override;
     void initSwapChainResources() override;
@@ -351,12 +353,19 @@ private:
     // Gaussians placed on this scene's meshes, drawn in place of them
     struct LiveSplat;
     std::shared_ptr<SplatPass> m_livePass;
-    std::future<std::vector<LiveSplat>> m_placing;
+    struct Placement {
+        std::vector<LiveSplat> splats;
+        std::vector<std::pair<uint32_t, uint32_t>> instances; // mesh and material they were placed for
+    };
+    std::vector<std::pair<uint32_t, uint32_t>> m_placed;
+    std::shared_ptr<std::atomic<bool>> m_stopPlacing = std::make_shared<std::atomic<bool>>(false);
+    std::future<Placement> m_placing;
     bool m_showSplats = false;
     float m_splatSize = 1;
     uint32_t m_splatBudget = 1000000, m_placedBudget = 0;
     void placeSplats();
-    bool liveSplats() const { return m_showSplats && m_livePass; }
+    // A bake keeps the traced depth of every surface.
+    bool liveSplats() const { return m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
     uint32_t liveSplatCount() const;
     float m_shownGpuMs = 0; // smoothed for the title
     void adoptSplats();
@@ -618,7 +627,7 @@ signals:
     void exportProgress(int view, int views);
     void exportFinished(const QString& path, bool ok);
     void splatOverlayChanged(bool geometry, bool caustics);
-    void liveSplatsChanged(bool on);
+    void liveSplatsChanged(bool on, int count, float size);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);

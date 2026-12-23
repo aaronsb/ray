@@ -330,6 +330,10 @@ int main(int argc, char** argv) {
         CHECK(std::abs(at(4 - 1e-9)) < 1e-6);
         for (double t : {1., 3.}) CHECK(std::abs(speed(t) - speed(t - 1e-5)) < 1e-3);
         CHECK(std::abs(speed(0) - speed(4 - 2e-5)) < 1e-3 && speed(0) > .5);
+        // A brightness that rises from zero must not dip below it first.
+        const parametric::SceneTrack glow(parametric::parseSExp(
+            "(track g (ease spline) (key 0 0) (key 1 0) (key 2 90) (key 3 0) (key 4 0))")[0]);
+        for (double t = 0; t < 4; t += .01) CHECK(glow.sample(t)[0] >= 0 && glow.sample(t)[0] <= 90);
         const parametric::SceneTrack behind(parametric::parseSExp("(track q (follow p 1.5))")[0], {{"p", track}});
         for (double t : {0., 1., 2.5, 9.}) CHECK(std::abs(behind.sample(t)[0] - at(t + 2.5)) < 1e-9);
     }
@@ -1277,6 +1281,12 @@ int main(int argc, char** argv) {
     CHECK(!session.command({"save-image", "image.ply"}));
     CHECK(!session.command({"export-ply", "image.png"}));
     CHECK(!session.command({"splat-geometry", 1}));
+    CHECK(session.command({"show-splats", true}) && last[0] == "show-splats" && last[1].toBool());
+    CHECK(!session.command({"show-splats"}) && !session.command({"show-splats", 1}));
+    CHECK(session.command({"splat-count", 3000000}) && last[1] == 3000000);
+    CHECK(!session.command({"splat-count", 0}) && !session.command({"splat-count", 5000000}));
+    CHECK(session.command({"splat-size", .3}) && last[1] == .3);
+    CHECK(!session.command({"splat-size", 0}) && !session.command({"splat-size", 2}));
     CHECK(session.command({"export-ply", "new.ply"}) && last[1] == "new.ply");
     CHECK(session.command({"export-ply", "new.ply", 24, 64}) && last[3] == 64);
     CHECK(!session.command({"export-ply", "new.ply", 65, 1}));

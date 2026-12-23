@@ -127,7 +127,7 @@ struct LightField {
     bool room = false, optics = false;
     bool clear = true, relight = false;
     bool follow = false; // lights moved this frame and nothing else
-    uint32_t lightAge = 0; // frames since they last did, plus one, or 0 for never
+    uint32_t lightFrame = 0; // the frame they last did, plus one, or 0 for never
     bool coverage = false, bounce = false, flux = false, shifted = false, polished = false;
     uint32_t frame = 0, glassFrame = 0, pose = 0;
 

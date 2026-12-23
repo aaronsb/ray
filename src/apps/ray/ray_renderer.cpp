@@ -1006,7 +1006,8 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u);
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) |
+                     (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
     if (changed) ++m_field.pose;
@@ -2326,11 +2327,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     pc.fieldFrame = m_field.frame;
     pc.fieldFlags = m_field.flags(getenv("RAY_FIELD_DUMP") != nullptr);
     if (m_splatPass && !probes.table.empty()) pc.fieldFlags |= 8192u;
-    if (m_field.clear) m_field.lightAge = 0;
-    else if (m_field.follow) m_field.lightAge = 1;
-    else if (m_field.lightAge) m_field.lightAge = std::min(m_field.lightAge + 1, 32767u);
+    if (m_field.clear) m_field.lightFrame = 0;
+    else if (m_field.follow) m_field.lightFrame = m_field.frame + 1;
     if (m_field.follow && !m_field.clear) pc.fieldFlags |= 32768u;
-    pc.fieldFlags |= m_field.lightAge << 17;
     if (liveSplats()) pc.fieldFlags |= 65536u;
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
@@ -2359,6 +2358,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         hist.lensSamples = m_render.lensSamples;
         hist.pose = m_field.pose;
         hist.changes = m_field.changes;
+        memcpy(&hist.changes.origin[3], &m_field.lightFrame, sizeof(uint32_t));
         hist.source = m_physics ? m_physics->scene().sourcePrimitive : UINT32_MAX;
         if (m_physics) {
             const auto& s = m_physics->scene();

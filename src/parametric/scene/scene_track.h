@@ -88,7 +88,15 @@ struct SceneTrack {
                 const auto &from = keys[first ? last - 1 : k - 1], &to = keys[end ? 1 : k + 1];
                 const double before = first ? keys[last].time - from.time : keys[k].time - from.time;
                 const double after = end ? to.time : to.time - keys[k].time;
-                return (to.value[j] - from.value[j]) / (before + after);
+                const double slope = (to.value[j] - from.value[j]) / (before + after);
+                if (width != 1) return slope;
+                // A brightness or a size must not pass its keys, where it could
+                // turn negative. Rest at a peak and limit steep neighbors.
+                const double in = (keys[first ? last : k].value[j] - from.value[j]) / before;
+                const double out = (to.value[j] - keys[k].value[j]) / after;
+                if (in * out <= 0) return 0.;
+                const double most = 3 * std::min(std::abs(in), std::abs(out));
+                return std::clamp(slope, -most, most);
             };
             const double span = b->time - a.time, u2 = u * u, u3 = u2 * u;
             for (size_t j = 0; j < width; ++j)

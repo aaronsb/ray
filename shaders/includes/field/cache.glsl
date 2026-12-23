@@ -76,12 +76,8 @@ layout(std430, set=0, binding=13) buffer GI {
 
 // Only lights moved. Keep the old measurements and let new ones replace them.
 bool following() { return (pc.fieldFlags & 32768u) != 0u; }
-// True for a patch last measured before the lights came to rest. The top
-// bits count frames since the last change: 1 while it goes on, 0 for never.
-bool outdated(uint status) {
-    uint age = pc.fieldFlags >> 17;
-    return age != 0u && pc.fieldFrame-(status >> 2) >= age-1u;
-}
+// True for a patch last measured before the lights came to rest.
+bool outdated(uint status) { return (status >> 2) < floatBitsToUint(cam.gridOrigin.w); }
 bool debugField() { return (pc.fieldFlags & 1u) != 0u; }
 bool showBounce() { return (pc.fieldFlags & 32u) != 0u; }
 bool showFlux() { return (pc.fieldFlags & 2u) != 0u; }
@@ -167,6 +163,8 @@ void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
             g.batches=0u;
             g.status=0u;
         }
+        // While a lamp moves, a patch blends in the same directions each time.
+        // Its small fixed error disturbs less than noise that changes.
         if (following()) {
             g.batches=min(g.batches,3u);
             g.status=0u;

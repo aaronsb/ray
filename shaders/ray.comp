@@ -567,6 +567,10 @@ bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist) {
 
 // Integrate the facing broad side of a thin horizontal panel. A single
 // random box face would point away from the receiver half the time.
+// Passes whose colors reach a picture or a file as they are. The field's own
+// passes use one random sample and average over time.
+bool finalLight() { return pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || pc.updateGI >= 15u; }
+
 // Field updates accumulate across batches. Live shading uses a fixed
 // low-discrepancy pattern to keep a still view stable.
 float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
@@ -575,11 +579,13 @@ float panelIrradiance(CSGPrimitive panel, float scale, vec3 p, vec3 n) {
     if (abs(dy) <= panel.param1*scale) return 0.;
     vec3 center = vec3(panel.x, panel.y-sign(dy)*panel.param1*scale, panel.z);
     if (dot(n,center-p)+dot(abs(n.xz),halfSize) <= 0.) return 0.;
-    int samples = (pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u) && cam.sourcePrimitive == 0xffffffffu ? 16 : 1;
+    int samples = !finalLight() || cam.sourcePrimitive != 0xffffffffu ? 1 : pc.updateGI == 17u ? 4 : 16;
     float sum = 0.;
     for (int i=0; i<samples; ++i) {
-        vec2 uv = samples == 1 ? (pc.updateGI == 0u ? vec2(.5) : vec2(rand(),rand())) :
-            (vec2(i,bitfieldReverse(uint(i)) >> 28u)+.5)/16.;
+        vec2 uv = vec2(.5);
+        if (samples == 4) uv = (vec2(i,bitfieldReverse(uint(i)) >> 30u)+vec2(rand(),rand()))/4.;
+        else if (samples == 16) uv = (vec2(i,bitfieldReverse(uint(i)) >> 28u)+.5)/16.;
+        else if (pc.updateGI != 0u && pc.updateGI != 17u) uv = vec2(rand(),rand());
         vec2 offset = (2.*uv-1.)*halfSize;
         vec3 d = center + vec3(offset.x,0.,offset.y) - p;
         float distance = length(d);
@@ -640,7 +646,7 @@ float sphereIrradiance(vec3 center, float radius, vec3 p, vec3 n, bool mirrored)
     // Part of the sphere is below the horizon near grazing angles.
     float facing = cosine >= size ? cosine : (cosine+size)*(cosine+size)/(4.*size);
     vec3 u = normalize(abs(d.x) < .9 ? cross(d,vec3(1.,0.,0.)) : cross(d,vec3(0.,1.,0.))), v = cross(d,u);
-    bool live = pc.updateGI == 0u || pc.updateGI == 9u || pc.updateGI == 13u || pc.updateGI == 17u;
+    bool live = finalLight();
     float turn = 6.2831853*rand();
     int lit = 0, tested = live ? 4 : 1;
     for (int i=0; i<tested; ++i) {
@@ -680,7 +686,7 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 
     for (uint i = 0; i < pc.numEmissiveLights; i++) {
         EmissiveLight eLight = emissiveLights[i];
-        if (pc.updateGI!=0u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
+        if (pc.updateGI!=0u && pc.updateGI!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
         CSGTransform tr = csgTransforms[eLight.primitiveIndex];
@@ -1407,10 +1413,15 @@ layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 
 mat3 symmetric(float m[6]) { return mat3(m[0],m[1],m[2],m[1],m[3],m[4],m[2],m[4],m[5]); }
 
-// Follow the mesh. False for a Gaussian that is out of sight.
+// Follow the mesh. False for a Gaussian that is out of sight, or whose mesh
+// has been replaced since the Gaussians were placed.
 bool placeLive(uint i, out vec3 p, out vec3 n) {
     LiveSplat s = live[i];
     MeshInstance inst = meshInstances[s.surface & 0x7fffffffu];
+    if ((inst.flags & 4u) == 0u) {
+        liveCenter[i] = vec4(0.);
+        return false;
+    }
     mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz));
     p = turn*vec3(s.at[0],s.at[1],s.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
     n = normalize(turn*primaryNormal(s.normal));
@@ -1626,7 +1637,7 @@ void main() {
         // Live Gaussians stand in for matte meshes only. Everything else keeps
         // its traced pixels, marked by a negative depth.
         uint type=materials[material].type;
-        if ((pc.fieldFlags & 65536u)!=0u && ((surface & 0x80000000u)==0u || (type!=MAT_DIFFUSE && type<MAT_CHECKER))) z=-z;
+        if ((pc.fieldFlags & 65536u)!=0u && (!splatted(surface) || (type!=MAT_DIFFUSE && type<MAT_CHECKER))) z=-z;
         lens[lensIndex(pixel)] = LensPixel(floatBitsToUint(z),packPrimaryNormal(n),surface,material);
         return;
     }

@@ -249,8 +249,14 @@ public:
         try {
             std::set<double> times;
             for (const auto& [name, track] : data.tracks)
-                for (const auto& key : track.keys)
-                    times.insert(key.time);
+                for (size_t k = 0; k < track.keys.size(); ++k) {
+                    const double at = track.keys[k].time + track.delay;
+                    times.insert(at);
+                    // A spline can swing past its keys in between.
+                    if (track.spline && k + 1 < track.keys.size())
+                        for (double part : {.2, .5, .8})
+                            times.insert(at + part * (track.keys[k + 1].time - track.keys[k].time));
+                }
             for (double time : times)
                 sample(data, time);
         } catch (const std::exception& e) {

@@ -47,6 +47,13 @@ class Viewer:
         self.run = subprocess.Popen(["./build/ray", "--view", "--debug", "--control-stdin", "--scene", str(scene)],
                                     env=gpu.environment(QT_SCALE_FACTOR="0.6"), stdin=subprocess.PIPE,
                                     stdout=self.log, stderr=subprocess.STDOUT, text=True)
+        try:
+            self.start(scene)
+        except BaseException:
+            self.stop()
+            raise
+
+    def start(self, scene):
         started = scene.with_suffix(".started.png")
         self.send("save-image", str(started))
         self.wait(started.exists)
@@ -81,13 +88,21 @@ class Viewer:
             last = shot
         return last
 
-    def close(self):
+    def stop(self):
         self.run.terminate()
         self.run.wait(20)
-        self.log.seek(0)
-        reports = set(gpu.reports(self.log.read()))
         self.log.close()
-        assert not reports, reports
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        alive = self.run.poll() is None
+        text = Path(self.log.name).read_text()
+        self.stop()
+        if kind is None:
+            assert alive, "Ray stopped early:\n" + text
+            assert not gpu.reports(text), gpu.reports(text)
 
 
 def difference(a, b):
@@ -110,33 +125,45 @@ def test_live_splats(folder):
 (render (caustics off) (focal-length 20))
 (camera (at 0 1.8 2.9) (target 0 1.5 -3))
 """)
-    viewer = Viewer(scene)
-    viewer.send("show-splats", True)
-    viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
-    views = {}
-
-    def both(turn):
-        views[turn, "splats"] = viewer.image(folder / f"{turn}-splats.png")
-        viewer.send("show-splats", False)
-        views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png")
+    with Viewer(scene) as viewer:
         viewer.send("show-splats", True)
+        viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+        views = {}
 
-    viewer.send("pause-tracks")
-    both("first")
-    for _ in range(20):  # play on until the lamp has changed sides
-        viewer.send("pause-tracks")
-        time.sleep(.4)
-        viewer.send("pause-tracks")
-        if difference(viewer.image(folder / "probe.png"), views["first", "splats"]) > 8:
-            break
-    both("second")
-    # Few enough to leave gaps once they shrink.
-    viewer.send("splat-count", 20000)
-    viewer.wait(lambda: viewer.output().count("Live splats:") == 2)
-    viewer.send("splat-size", .1)
-    dots = viewer.image(folder / "dots.png")
-    viewer.close()
+        def both(turn):
+            views[turn, "splats"] = viewer.image(folder / f"{turn}-splats.png")
+            viewer.send("show-splats", False)
+            views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png")
+            viewer.send("show-splats", True)
 
+        viewer.send("pause-tracks")
+        both("first")
+        for _ in range(20):  # play on until the lamp has changed sides
+            viewer.send("pause-tracks")
+            time.sleep(.4)
+            viewer.send("pause-tracks")
+            if difference(viewer.image(folder / "probe.png"), views["first", "splats"]) > 8:
+                break
+        both("second")
+        # Few enough to leave gaps once they shrink.
+        viewer.send("splat-count", 20000)
+        viewer.wait(lambda: viewer.output().count("Live splats:") == 2)
+        viewer.send("splat-size", .1)
+        dots = viewer.image(folder / "dots.png")
+        # An export takes the traced surfaces, glass included, whatever the view shows.
+        counts = []
+        for shown in (True, False):
+            viewer.send("show-splats", shown)
+            ply = folder / f"shown-{shown}.ply"
+            viewer.send("export-ply", str(ply))
+            viewer.wait(ply.exists)
+            counts.append(int(ply.read_bytes()[:200].split(b"element vertex ")[1].split()[0]))
+        # A count chosen while hidden applies once the splats return.
+        viewer.send("splat-count", 40000)
+        viewer.send("show-splats", True)
+        viewer.wait(lambda: viewer.output().count("Live splats:") == 3)
+
+    assert counts[0] == counts[1], f"The splat view changed an export: {counts}"
     for turn in ("first", "second"):
         error = difference(views[turn, "splats"], views[turn, "traced"])
         assert .05 < error < 4, f"{turn} view: splats differ from the traced picture by {error:.2f}"
@@ -151,7 +178,7 @@ def test_live_splats(folder):
 def test_bounce_light_catches_up(folder):
     """A lamp that moved and stopped must light the room like one that never moved."""
     write_room(folder)
-    shots, viewers = [], []
+    shots, scenes = [], []
     for name, keys in (("moved", "(key 0 1.6 2 -1) (key 2 1.6 2 -1) (key 2.4 -1.6 2 -1)"),
                        ("resting", "(key 0 -1.6 2 -1) (key 1 -1.6 2 -1)")):
         scene = folder / f"{name}.scene"
@@ -163,11 +190,10 @@ def test_bounce_light_catches_up(folder):
 (shape (sphere (at $lamp.x $lamp.y $lamp.z) (r 0.15)) lamp)
 (render (focal-length 20)) (camera (at 0 1.8 2.9) (target 0 1.5 -3))
 """)
-        viewers.append(Viewer(scene))
-    time.sleep(6)
-    for viewer, name in zip(viewers, ("moved", "resting")):
-        shots.append(viewer.image(folder / f"{name}.png"))
-        viewer.close()
+        scenes.append(scene)
+    with Viewer(scenes[0]) as moved, Viewer(scenes[1]) as resting:
+        time.sleep(6)
+        shots = [viewer.image(folder / f"{name}.png") for viewer, name in ((moved, "moved"), (resting, "resting"))]
     error = difference(*shots)
     assert error < .6, f"Old bounce light stayed behind, {error:.2f} from a lamp at rest"
     print(f"Bounce light catches up with a moved lamp, {error:.2f} apart.")
@@ -175,7 +201,7 @@ def test_bounce_light_catches_up(folder):
 
 def test_moving_mesh_keeps_bounce_light(folder):
     write_room(folder)
-    shots, viewers = [], []
+    shots, scenes = [], []
     for name, turn in (("still", "0"), ("spinning", "$turn")):
         scene = folder / f"{name}.scene"
         # A panel hides the lamp from the walls below it, so they show bounce light alone.
@@ -190,21 +216,41 @@ def test_moving_mesh_keeps_bounce_light(folder):
 (sun (intensity 0) (ambient 0)) (background 0 0 0) (render (focal-length 20))
 (camera (at 0 1.4 2.9) (target 0 1.2 -3))
 """)
-        viewers.append(Viewer(scene))
-    time.sleep(6)
-    for viewer, name in zip(viewers, ("still", "spinning")):
-        path = folder / f"{name}.png"
-        viewer.send("save-image", str(path))
-        viewer.wait(path.exists)
-        time.sleep(.3)
-        with Image.open(path) as shot:
-            width, height = shot.size
-            shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
-        viewer.close()
+        scenes.append(scene)
+    with Viewer(scenes[0]) as first, Viewer(scenes[1]) as second:
+        time.sleep(6)
+        for viewer, name in ((first, "still"), (second, "spinning")):
+            path = folder / f"{name}.png"
+            viewer.send("save-image", str(path))
+            viewer.wait(path.exists)
+            time.sleep(.3)
+            with Image.open(path) as shot:
+                width, height = shot.size
+                shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
     still, spinning = shots
     assert still > 8, f"The test view has no bounce light ({still:.1f})"
     assert spinning > .85 * still, f"A small spinning mesh cut the bounce light from {still:.1f} to {spinning:.1f}"
     print(f"Bounce light with a still and a spinning mesh: {still:.1f}, {spinning:.1f}.")
+
+
+def test_bodies_dropped_after_placing(folder):
+    """A physics body that arrives later has no splats, so it must stay traced."""
+    scene = folder / "drop.scene"
+    source = Path("scenes/materials/pattern-lab.scene").resolve()
+    scene.write_text(f'(include "{source}")\n')
+    with Viewer(scene) as viewer:
+        viewer.send("show-splats", True)
+        viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+        time.sleep(6)
+        viewer.send("emit", "drop")
+        time.sleep(7)
+        viewer.send("pause")
+        splats = viewer.image(folder / "drop-splats.png")
+        viewer.send("show-splats", False)
+        traced = viewer.image(folder / "drop-traced.png")
+    error = difference(splats, traced)
+    assert error < 2, f"Bodies dropped after placing differ from the traced picture by {error:.2f}"
+    print(f"Bodies dropped after placing stay visible, {error:.2f} from the traced picture.")
 
 
 if __name__ == "__main__":
@@ -212,3 +258,4 @@ if __name__ == "__main__":
         test_live_splats(Path(folder))
         test_bounce_light_catches_up(Path(folder))
         test_moving_mesh_keeps_bounce_light(Path(folder))
+        test_bodies_dropped_after_placing(Path(folder))

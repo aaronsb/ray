@@ -750,6 +750,8 @@ void RayRenderer::placeSplats() {
     };
     std::map<uint32_t, Asset> assets;
     double total = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> instances;
+    for (const auto &inst : m_meshInstances) instances.push_back({inst.meshId, inst.materialId});
     for (uint32_t i = 0; i < m_meshInstances.size(); ++i) {
         const auto &inst = m_meshInstances[i];
         auto &asset = assets[inst.meshId];
@@ -791,8 +793,10 @@ void RayRenderer::placeSplats() {
     const auto &limits = m_window->physicalDeviceProperties()->limits;
     const size_t room = std::min<size_t>(limits.maxStorageBufferRange / sizeof(LiveSplat),
                                          256ull * limits.maxComputeWorkGroupCount[0]);
-    m_placing = std::async(std::launch::async, [assets = std::move(assets), matte = std::move(matte), pictures = std::move(pictures), total, room, budget = m_splatBudget]() mutable {
-        std::vector<LiveSplat> out;
+    m_placing = std::async(std::launch::async, [assets = std::move(assets), matte = std::move(matte), pictures = std::move(pictures), total, room, budget = m_splatBudget,
+                                                 instances = std::move(instances), stop = m_stopPlacing]() mutable {
+        Placement done{{}, std::move(instances)};
+        auto &out = done.splats;
         // Light changes later, so only the pictures count as detail.
         std::vector<QImage> images;
         for (const auto &path : pictures)
@@ -804,7 +808,7 @@ void RayRenderer::placeSplats() {
                     const auto &image = images.at(s.material);
                     color.push_back(image.isNull() ? QVector3D(.5f, .5f, .5f) : corners->at(s.face).color(image, s.position));
                 }
-                return true;
+                return !*stop;
             };
             const auto own = std::partition(asset.facets.begin(), asset.facets.end(), [&](const auto &f) {
                 return std::any_of(asset.copies.begin(), asset.copies.end(), [&](const auto &copy) {
@@ -835,12 +839,13 @@ void RayRenderer::placeSplats() {
                     out.push_back(live);
                 }
         }
-        return out;
+        return done;
     });
 }
 
 bool RayRenderer::setSplatCount(uint32_t count) {
     m_splatBudget = count;
+    emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(m_showSplats, m_splatBudget, m_splatSize);
     if (m_showSplats && count != m_placedBudget) placeSplats();
     markCameraMotion();
     return true;
@@ -849,8 +854,8 @@ bool RayRenderer::setSplatCount(uint32_t count) {
 bool RayRenderer::showSplats(bool on) {
     if (on && !canShowSplats()) return false;
     m_showSplats = on;
-    if (on && !m_livePass) placeSplats();
-    emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(on);
+    if (on && (!m_livePass || m_placedBudget != m_splatBudget)) placeSplats();
+    emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(on, m_splatBudget, m_splatSize);
     markCameraMotion();
     return true;
 }
@@ -859,6 +864,7 @@ uint32_t RayRenderer::liveSplatCount() const { return m_livePass->view.count; }
 
 bool RayRenderer::setSplatSize(float size) {
     m_splatSize = size;
+    emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(m_showSplats, m_splatBudget, m_splatSize);
     markCameraMotion();
     return true;
 }
@@ -866,17 +872,21 @@ bool RayRenderer::setSplatSize(float size) {
 // Take a finished placement before the frame records anything.
 void RayRenderer::adoptSplats() {
     if (!m_placing.valid() || m_placing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    const auto placed = m_placing.get();
+    auto [placed, instances] = m_placing.get();
     if (m_placedBudget != m_splatBudget) placeSplats();
     if (placed.empty()) {
         qWarning("No Gaussians could be placed on this scene");
         m_showSplats = false;
-        emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(false);
+        emit static_cast<RayWindow *>(m_window)->liveSplatsChanged(false, m_splatBudget, m_splatSize);
         return;
     }
     m_devFuncs->vkDeviceWaitIdle(m_window->device());
+    if (m_livePass) m_livePass->releaseImages();
+    m_livePass.reset(); // before the new one takes as much again
     m_livePass = std::make_shared<SplatPass>(*this, placed);
     m_livePass->resize();
+    m_placed = std::move(instances);
+    m_meshDirty = true; // tell the shader which meshes the Gaussians cover
     bindLiveSplats();
     printf("Live splats: %zu Gaussians\n", placed.size());
     fflush(stdout); // scripts wait for this line

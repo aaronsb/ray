@@ -344,8 +344,9 @@ strictly. Use one scalar or three components throughout a track. Defaults
 are linear interpolation and holding the final key. `ease smooth` uses a
 cubic smoothstep per segment, so motion stops at each key. `ease spline`
 runs a smooth curve through the keys without stopping, which suits a camera
-or a traveling light. It can swing slightly past a key. Match loop endpoints
-for continuity.
+or a traveling light. A position can swing slightly past a key. A single
+number, such as a brightness, stays between its keys. Match loop endpoints for
+continuity.
 
 `follow` repeats an earlier track some seconds behind it. One rail can carry
 a light and a camera that chases it:

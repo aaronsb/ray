@@ -118,7 +118,7 @@ int main(int argc, char* argv[]) {
     if (!parser.isSet("view") && !capturing)
         printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
     printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
+    printf("F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, Ctrl+Shift+P screenshot, Esc quit\n");
 
     // Vulkan setup
     QVulkanInstance inst;

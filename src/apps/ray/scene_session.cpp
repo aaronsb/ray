@@ -629,7 +629,10 @@ void SceneSession::showInspector(const Scene& scene) {
     antialias->setToolTip(tr("Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still."));
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
-    if (!scene.splats) addLiveSplatControls(layout);
+    if (!scene.splats) {
+        addLiveSplatControls(layout);
+        updateLiveSplats(false, 1000000, 1); // a new scene starts traced
+    }
     auto* walk = new QCheckBox(tr("Walk through the scene (F7)"));
     walk->setObjectName("walk");
     walk->setToolTip(tr("W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. "
@@ -727,7 +730,7 @@ void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
     count->setCurrentIndex(1);
     count->setToolTip(tr("More splats show finer pictures and take longer to place, light and draw."));
     connect(count, &QComboBox::currentIndexChanged, this,
-            [this, count] { command({"splat-count", count->currentData().toInt()}); });
+            [this, count] { if (!command({"splat-count", count->currentData().toInt()})) updateLiveSplats(splatsShown, splatCount, splatSize); });
     row->addWidget(new QLabel(tr("Splats")));
     row->addWidget(count);
     auto* size = new QSlider(Qt::Horizontal);
@@ -735,14 +738,30 @@ void SceneSession::addLiveSplatControls(QVBoxLayout* layout) {
     size->setRange(5, 100);
     size->setValue(100);
     size->setToolTip(tr("Shrink the splats to see each one."));
-    connect(size, &QSlider::valueChanged, this, [this](int percent) { command({"splat-size", percent / 100.}); });
+    connect(size, &QSlider::valueChanged, this, [this](int percent) {
+        if (!command({"splat-size", percent / 100.})) updateLiveSplats(splatsShown, splatCount, splatSize);
+    });
     row->addWidget(new QLabel(tr("Size")));
     row->addWidget(size);
     layout->addLayout(row);
 }
 
-void SceneSession::updateLiveSplats(bool on) {
-    if (auto* box = panel ? panel->findChild<QCheckBox*>("show-splats") : nullptr) box->setChecked(on);
+// The controls follow the renderer, whoever sent the command.
+void SceneSession::updateLiveSplats(bool on, int count, float size) {
+    splatsShown = on;
+    splatCount = count;
+    splatSize = size;
+    if (!panel) return;
+    if (auto* box = panel->findChild<QCheckBox*>("show-splats")) box->setChecked(on);
+    if (auto* choice = panel->findChild<QComboBox*>("splat-count")) {
+        QSignalBlocker block(choice);
+        if (choice->findData(count) < 0) choice->addItem(QString::number(count), count);
+        choice->setCurrentIndex(choice->findData(count));
+    }
+    if (auto* slider = panel->findChild<QSlider*>("splat-size")) {
+        QSignalBlocker block(slider);
+        slider->setValue(qRound(size * 100));
+    }
 }
 
 void SceneSession::updateSplatOverlay(bool geometry, bool caustics) {

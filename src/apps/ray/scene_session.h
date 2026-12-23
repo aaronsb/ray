@@ -45,7 +45,7 @@ class SceneSession : public QMainWindow {
     void exportProgress(int view, int views);
     void exportFinished(const QString& file, bool ok);
     void updateSplatOverlay(bool geometry, bool caustics);
-    void updateLiveSplats(bool on);
+    void updateLiveSplats(bool on, int count, float size);
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
     void updateWalk(bool on);
@@ -67,6 +67,9 @@ class SceneSession : public QMainWindow {
     void addTargets(QVBoxLayout*, const parametric::PhysicsScene&);
     void addOrbitControls(QVBoxLayout*);
     void addLiveSplatControls(QVBoxLayout* layout);
+    bool splatsShown = false;
+    int splatCount = 1000000;
+    float splatSize = 1;
     QPushButton* orbitButton = nullptr;
     QAction* walkAction = nullptr;
     QDoubleSpinBox *orbitSpeed = nullptr, *orbitDistance = nullptr;

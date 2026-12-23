@@ -142,8 +142,11 @@ draws those in place of the traced surfaces. The camera, lamps and tracks
 keep moving. Each frame lights the visible splats with the same lamps,
 shadows and bounce light as the traced picture.
 
-Glass, metal, lamps, the floor and simple shapes stay traced. Reflections
-and refractions show the traced meshes, not the splats.
+Glass, metal, lamps, the floor and simple shapes stay traced. So do meshes
+that appear after the splats were placed, such as bodies dropped later in a
+physics scene. Reflections and refractions show the traced meshes, not the
+splats. Splats stay sharp when the lens is open. Exports always use the traced
+meshes.
 
 | Control | Result |
 | --- | --- |
@@ -270,6 +273,9 @@ with subprocess.Popen(["./build/ray", "--scene", "scenes/showcase/dragon.scene",
 | `["splat-geometry",true]`, `["splat-caustics",false]` | Set the collision overlay or registered caustics on a loaded capture |
 | `["save-image","view.png"]`, `["export-ply","view.ply"]` | Save the live view as PNG or bake it as Gaussian PLY |
 | `["export-ply","sweep.ply",24,64]`, `["cancel-export"]` | Sweep with a view count and frames per view, or cancel the current export |
+| `["show-splats",true]` | Show matte meshes as splats, or `false` for traced surfaces |
+| `["splat-count",3000000]` | Place this many splats, from 1,000 to 4 million |
+| `["splat-size",0.3]` | Shrink the splats, from 0.05 to 1 |
 | `["antialias",false]` | Turn off settled antialiasing for the current view. Use `true` to restore it. |
 | `["walk",true]` | Start or stop walking |
 | `["orbit",-20]` | Orbit at a signed speed in degrees per second, from −360 to 360. Use 0 to stop. |
