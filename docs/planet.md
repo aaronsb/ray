@@ -1,0 +1,134 @@
+# A planet as big as the Earth
+
+[![Conifers and a few golden trees around open land, with clouds over a range in the distance](media/planet.png)](media/planet.png)
+
+The scenes in [scenes/planet](../scenes/planet) share one planet. Its ground, forests and clouds follow from a single number, the seed, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
+
+The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
+
+## Run it
+
+[Build Ray](../README.md#quick-start) first, with Python 3 and NumPy installed, and run this from the repository root.
+
+```sh
+./build/ray --view --scene scenes/planet/planet.scene --stats live
+```
+
+The [README](../README.md#fly-around-a-planet) lists the eleven scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
+
+A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
+
+For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the plants, the wind and the line `(planet (seed 1))`. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
+
+## What you see
+
+The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin, and snow lies some 600 m above that. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the highest summits reach about 4,400 m, and hardly any land lies above 4,000 m.
+
+[![Clouds around white mountains with patches of rock, and the shadows of clouds on the snow](media/planet-noon.png)](media/planet-noon.png)
+
+[noon.scene](../scenes/planet/noon.scene) starts on the other side of the pole, at 71 degrees north, where the sun stands 70 degrees high. The sun is the same as in the valley, where it stands at 31 degrees. Day, dusk and night come from the place on the ball.
+
+## Land in tiles
+
+The ball is a cube blown up to a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from the seed and its place alone, and tiles of the same size agree on the points along their shared edge.
+
+[live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
+
+A 32-bit number is only good to half a meter at this distance from the center of the ball. Each tile therefore counts from its own middle, and only the middle is stored with more digits. The scene moves too: when the camera is 20 km from its origin, or a quarter of its height if that is more, Ray puts the origin below the camera and turns up to match.
+
+The mountains follow large bands of noise. Valleys run down their slopes and branch, as if rain had cut them. Nothing flows in this calculation. It lays waves of noise along the slope, each half as long as the one before.
+
+## Plants from triangles to Gaussians
+
+[![Trunks with furrowed bark, bushes and grass in spots of sunlight](media/planet-forest.png)](media/planet-forest.png)
+
+Eight kinds of trees grow here, from Douglas fir to aspen, each in three or four ages. Dead trees, bushes, ferns and grass bring the number of models to 35. Height, moisture and whether a slope faces the pole decide which kind stands where.
+
+A leaf far away is smaller than a pixel, and a ray would hit or miss it by chance. So Ray draws distant plants as Gaussians: soft, see-through ellipsoids. Each merges several leaves and keeps their area, place, spread and main direction.
+
+| Distance | What stands for a tree |
+| --- | --- |
+| Up to 700 m | The whole model. It is drawn as triangles until its leaves are about a pixel wide, then as ever fewer Gaussians |
+| Up to 1.8 km | About ten Gaussians |
+| Up to 3.3 km | About four Gaussians |
+| Further away | One Gaussian for all trees on a cell of the ground, which is 16 m wide or more |
+| Tiles from 130 km in width | The color of the ground |
+
+Bushes, ferns and grass only grow up to 230 m from the camera.
+
+## Sky and clouds
+
+[![The edge of the planet from 180 km, with rows of small clouds below and an even gray cover toward the horizon](media/planet-orbit.png)](media/planet-orbit.png)
+
+The air reaches up to 100 km. Molecules scatter blue light, haze near the ground scatters all colors, and ozone takes away some orange. [air.glsl](../shaders/includes/field/air.glsl) adds up that light along the view, which gives the blue sky, the red of a low sun and the thin blue edge seen from orbit. Hills and clouds cast shadows into the air, so shafts of light show between clouds.
+
+[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. Up to about 50 km away they are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
+
+## Light
+
+The [light field](light-field.md) of a room stores light in patches of 0.24 units, far too small for a landscape. Here Ray uses maps, and it remembers rays.
+
+- **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray remembers the answers from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
+- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Beyond that, the shade inside a forest is a guess. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
+- **Sky.** A map of the leaves over the ground tells how much of the sky a place sees. Light that trees and slopes pass on to each other is estimated and not traced.
+- **Leaves.** They pass on a part of the sunlight that falls on their far side.
+
+### Lamps at night
+
+[![Pools of light from hundreds of street lamps around a floodlit field, with lit trees at the edge](media/planet-town.png)](media/planet-town.png)
+
+[town.scene](../scenes/planet/town.scene) has 1,856 lamps and no houses. Each [lamp](scene-format.md#lights-and-receivers) gives off a fixed amount of light in lumens, which fades with the square of the distance and has no end. Lamps close together merge into one where nobody could tell the difference. The more a lamp adds to the light of a place, the finer its shadow there and the more often a ray tests it.
+
+The ground sends part of the light back. A thread follows it from one piece of ground to the next and leaves soft sources where it lands. Lamps also light the clouds from below.
+
+### An eye that adapts
+
+The picture opens up below a dense forest and closes in the glare of snow, as an eye does. It reads the last frame for that, and it closes faster than it opens. Without lamps it opens up to 7 times as far as in ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It closes to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
+
+### Glass and mirrors
+
+[![A glass ball that shows the forest upside down, a mirror ball and a glowing ball among trunks](media/planet-spheres.png)](media/planet-spheres.png)
+
+Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scene](../scenes/planet/spheres.scene). Their rays meet triangles and no Gaussians, so a reflection shows trees up to about 700 m away and the ground without them beyond that.
+
+## Detail where the camera looks
+
+Ray draws up to 2 million Gaussians while the camera moves. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
+
+The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first. After that whole trees give way, though never closer than 200 m.
+
+Once the camera has been still for 15 frames, the number of Gaussians grows bit by bit up to 4 million, as long as a frame takes the graphics card less than 15 ms.
+
+## Controls
+
+Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
+
+## How the build grows the plants
+
+The models take 90 MB, so they are not in the repository. The build runs [generate.py](../tools/landscape/generate.py) once and again when a script in its folder changes. It writes them to `scenes/planet/models`, which Git ignores. [plants.py](../tools/landscape/plants.py) starts from the diameter of a trunk. That sets the width of the crown, after equations fitted to measured trees, and the height, after a curve that levels off at the size of the species. Branches then grow inside the crown.
+
+This takes Python 3 with NumPy and a source folder that can be written to. CMake checks for them when it configures. If something is missing, it prints a warning and builds everything else. The planet scenes then stop with `obj-mesh could not load`, and the tests leave them out. After you install NumPy, run `cmake -S . -B build` again and then build.
+
+## Limits
+
+- **One kind of planet.** The size and the air of the Earth are fixed in the code. A scene chooses the seed, the sun, the haze and the wind.
+- **No ocean, lake, river or puddle.** The lowest land lies a few meters above the zero level.
+- **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
+- **No physics.** The loader refuses a planet together with physics or caustics.
+- **You walk through trees.** Only the ground stops you, and solids or meshes that the scene brings itself.
+- **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
+- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.
+- **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.
+- **Whole clouds do not form or vanish.** They only drift with the wind.
+- **The haze does not catch the light of lamps.** A beam shows where it lands and not on its way. Ground in the shadow of a tree still sends light back, because the thread that follows this light does not see the trees. On its last way to what you see, trees do block it.
+- **An empty night sky.** There is a little light from moon and stars, and neither is in the picture.
+- **Much memory on the graphics card.** The buffer for the Gaussians of tiles alone takes 1.3 GB.
+
+## Decision records
+
+- [ADR-015](adr/ADR-015-splat-levels-for-distant-copies.md) merges leaves into Gaussians and spends detail in the middle of the view.
+- [ADR-016](adr/ADR-016-good-enough-now-exact-later.md) remembers answers about light and estimates new ones.
+- [ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md) makes land in tiles around the camera.
+- [ADR-018](adr/ADR-018-a-planet-of-tiles.md) turns the tiles into a planet, with times for each camera path on a Radeon RX 7900 XTX.
+
+They are working drafts from the time of the experiments. Where they differ from this page, the code is newer.
