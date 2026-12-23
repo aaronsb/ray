@@ -1,0 +1,94 @@
+#pragma once
+#include "land.h"
+
+namespace parametric {
+
+// Any tile of a ball as big as the Earth, as a function of seed and place
+// alone. It follows the rules of Land for ground, plants and stands, but large
+// bands of noise decide where mountains rise, not a valley at the origin.
+// All members are const and share nothing, so any thread may ask.
+//
+// Planet coordinates are meters from the center of the ball. y is the axis,
+// north is +y. A float is only good to half a meter out there, so every tile
+// has an origin in doubles, and all it holds is relative to that, along the
+// axes of the planet.
+class Planet {
+  public:
+    static constexpr double radius = 6371000;
+    static constexpr int cells = Land::cells;
+    static constexpr int levels = 17; // the last one has a tile for each face
+    static constexpr double side = 128. * (1 << (levels - 1)); // of a face, in nominal meters
+    using Vec = std::array<double, 3>;
+    using Small = std::array<float, 3>;
+
+    // Each face of a cube is a quadtree as in Land. Equal steps across a face
+    // are equal angles (the tangent mapping), so a nominal meter is .84 to
+    // 1.19 m long, and a tile of level 0 is 108 to 153 m wide. As in Land,
+    // x cross z points into the ground.
+    struct Tile {
+        int face = 0, level = 0; // +x, -x, +y, -y, +z, -z
+        int64_t x = 0, z = 0;
+        int64_t count() const { return int64_t(1) << (levels - 1 - level); } // along a face
+        double size() const { return 128. * double(int64_t(1) << level); }   // nominal
+        double cell() const { return size() / cells; }
+        double west() const { return double(x) * size() - side / 2; }
+        double north() const { return double(z) * size() - side / 2; }
+        Tile child(int i) const { return {face, level - 1, 2 * x + (i & 1), 2 * z + (i >> 1)}; }
+        // The tile beyond the side with the lowest x, highest x, lowest z or
+        // highest z, also on another face, which has its own x and z.
+        Tile neighbor(int side) const;
+        // The middle of the tile at height 0, in whole meters.
+        Vec origin() const;
+        bool operator==(const Tile& o) const { return face == o.face && level == o.level && x == o.x && z == o.z; }
+    };
+    static Tile under(const Vec& place, int level);
+
+    // Points go along x first, and cells are cut as in Land. Points that two
+    // tiles of a level share are the same to the last bit with the origins
+    // added, and so are their normals inside a face.
+    struct Ground {
+        Tile tile;
+        Vec origin;
+        float low, high;                 // of the heights
+        std::vector<float> height;       // 65 x 65, above the ball
+        std::vector<Small> point;        // 65 x 65
+        std::vector<Small> normal;       // 65 x 65
+        std::vector<Land::Cover> cover;  // 64 x 64
+        std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
+        // On the triangles, at nominal meters from the corner of the tile.
+        Vec at(double x, double z) const;
+        double heightAt(double x, double z) const;
+    };
+
+    // Up is the direction from the center of the ball. The turn, in degrees,
+    // is around it, from the x of the face: see axes().
+    struct Plant {
+        uint32_t model;
+        Small at, up;
+        float scale, turn;
+    };
+    // Where the x, y and z of a plant's model point. y is up.
+    static std::array<Small, 3> axes(int face, const Plant& plant);
+
+    explicit Planet(int64_t seed = 1) : seed(seed) {}
+
+    // Height above the ball below or above a place, with the detail that a
+    // mesh of such cells can show.
+    double height(const Vec& place, double cell) const;
+    // With `trees`, forest shows its soil, because whole trees stand on it.
+    Ground ground(const Tile& tile, bool trees = false) const;
+    // The trees of a tile of level 0 to 2, at most Land::mostTrees for each of
+    // level 0, then the small plants if it is one of level 0. All levels give
+    // the same trees, standing on the ground given.
+    std::vector<Plant> plants(const Ground& ground) const;
+    // Gaussians as in Land: three for a tree up to level 2, then one for the
+    // trees of a cell. The shape is along the axes of the planet.
+    std::vector<Land::Gaussian> forest(const Ground& ground) const;
+
+  private:
+    int64_t seed;
+    struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
+    std::vector<Tree> trees(const Tile& tile) const;
+};
+
+} // namespace parametric

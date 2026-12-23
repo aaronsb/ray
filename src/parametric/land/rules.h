@@ -5,6 +5,7 @@
 #include "land.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numeric>
 
 namespace parametric::rules {
@@ -72,6 +73,29 @@ class Band {
         for (int p = 0; p < 4; ++p) out += s.w[p] * across(s.at + p, t);
         return 4.5 * out;
     }
+    // The same up to rounding, four additions at a time. The flat land keeps
+    // the order that its files were made with.
+    double quick(double x, double z) const {
+        double out = 0;
+        const double one = 1;
+        const int first = 0;
+        add(&x, &z, &one, &first, 1, &out);
+        return out;
+    }
+    // For many places: adds the noise, times a weight, to out[to[k]]. Places
+    // without a weight may lie outside the area.
+    void add(const double* x, const double* z, const double* weight, const int* to, size_t count, double* out) const {
+        for (size_t k0 = 0; k0 < count; k0 += 4) {
+            const size_t n = std::min(size_t(4), count - k0);
+            const Splines s(x + k0, n, scale, double(i0) + 1), t(z + k0, n, scale, double(j0) + 1);
+            for (size_t k = 0; k < n; ++k) {
+                if (weight[k0 + k] <= 0) continue;
+                const double* v = &values[size_t(s.at[k]) * m + t.at[k]];
+                const Four rows = s.w[0][k] * four(v) + s.w[1][k] * four(v + m) + s.w[2][k] * four(v + 2 * m) + s.w[3][k] * four(v + 3 * m);
+                out[to[k0 + k]] += weight[k0 + k] * 4.5 * (t.w[0][k] * rows[0] + t.w[1][k] * rows[1] + t.w[2][k] * rows[2] + t.w[3][k] * rows[3]);
+            }
+        }
+    }
     // The same for n x n places, x first. Sharing the work of rows and columns
     // is what makes a tile cheap.
     std::vector<double> grid(double x, double z, double step, int n) const {
@@ -90,11 +114,7 @@ class Band {
         return out;
     }
 
-  private:
-    double scale;
-    int64_t i0, j0;
-    int m;
-    std::vector<double> values;
+    // The four coefficients around a place, and their weights.
     struct Spline {
         int at;
         double w[4];
@@ -107,6 +127,30 @@ class Band {
             w[3] = t * t * t / 6;
         }
     };
+
+  private:
+    // GCC and Clang know such numbers, with or without a processor for them.
+    typedef double Four __attribute__((vector_size(32)));
+    typedef int Whole __attribute__((vector_size(16)));
+    static Four four(const double* from, size_t n = 4) {
+        Four out{};
+        std::memcpy(&out, from, n * sizeof(double));
+        return out;
+    }
+    struct Splines { // Spline for up to four places
+        Whole at;
+        Four w[4];
+        Splines(const double* x, size_t n, double scale, double first) {
+            const Four u = four(x, n) * scale, cut = __builtin_convertvector(__builtin_convertvector(u, Whole), Four);
+            const Four c = cut > u ? cut - 1 : cut, t = u - c, r = 1 - t, t2 = t * t, t3 = t2 * t;
+            at = __builtin_convertvector(c - first, Whole);
+            w[0] = r * r * r * (1 / 6.), w[1] = (3 * t3 - 6 * t2 + 4) * (1 / 6.), w[2] = (3 * (t2 + t - t3) + 1) * (1 / 6.), w[3] = t3 * (1 / 6.);
+        }
+    };
+    double scale;
+    int64_t i0, j0;
+    int m;
+    std::vector<double> values;
     double across(int i, const Spline& t) const {
         const double* v = &values[size_t(i) * m + t.at];
         return t.w[0] * v[0] + t.w[1] * v[1] + t.w[2] * v[2] + t.w[3] * v[3];
@@ -117,12 +161,13 @@ class Band {
     }
 };
 
-inline Land::Cover coverOf(double y, double slope, double wide, double mid, double fine) {
+// Fields and meadows lie below the height `fields`.
+inline Land::Cover coverOf(double y, double slope, double wide, double mid, double fine, double fields = 260) {
     const double tone = wide * .5 + mid + fine, line = 1350 + 160 * mid + 90 * fine;
     if (y > line + 420 + 350 * std::max(0., slope - .5) && slope < 1.5) return Land::Snow;
     if (slope > 1.05 + .15 * mid || y > line + 260) return tone > 0 ? Land::Rock0 : Land::Rock1;
     if (y > line && slope < .9) return Land::Meadow1;
-    if (y < 260 && slope < .25 && wide + .7 * mid > .1) return tone > .9 ? Land::Field : mid > 0 ? Land::Meadow0 : Land::Meadow1;
+    if (y < fields && slope < .25 && wide + .7 * mid > .1) return tone > .9 ? Land::Field : mid > 0 ? Land::Meadow0 : Land::Meadow1;
     if (mid + .8 * fine > 1.9 && y < 900) return Land::Forest3;
     return tone < -.9 ? Land::Forest2 : tone > .9 ? Land::Forest1 : Land::Forest0;
 }

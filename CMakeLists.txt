@@ -71,7 +71,7 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp)
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp)
 target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
