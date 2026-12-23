@@ -724,6 +724,19 @@ void RayRenderer::startNextFrame() {
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
         m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
         m_window->requestUpdate();
+        // The next update comes when the screen has taken this frame. A GPU
+        // that needs longer than a refresh would then rest until the one after,
+        // and lower its clock as well. One frame more keeps it at work. No
+        // others follow until the screen asks, so a hidden window stays quiet.
+        if (!m_ahead && m_gpuFrameMs > 10 && !m_capturePending) {
+            m_ahead = true;
+            auto* window = m_window;
+            QTimer::singleShot(0, window, [window] {
+                QEvent more(QEvent::UpdateRequest);
+                QCoreApplication::sendEvent(window, &more);
+            });
+        } else
+            m_ahead = false;
     } else {
         m_lastFrameTime = 0;
     }

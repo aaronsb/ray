@@ -36,6 +36,8 @@ Radeon RX 7900 XTX, 1833 x 997, a virtual display with 60 frames per second at m
 
 Moving the scene takes 0.2 to 1.2 ms. The same view of land 26 km from the start, with the scene moved and not moved, shows the same ground. A window shows its first picture 3.2 seconds after launch, with full detail near the camera and coarse land behind it, and the rest is there about 2.5 seconds later. A picture for a file waits for all tiles.
 
+A graphics card that rests between frames lowers its clock, from 2.5 to 1.5 GHz here, so times in milliseconds only compare at the same clock. When a frame takes long, the renderer starts one more before the screen asks for it. The tour then runs at 17 to 19 ms from frame to frame, against 30 to 33 before, and the forest floor at 21 against 26.
+
 Distances of a planet broke three things that had worked for the flat land: rays ended at 1,000 km, the key that sorts Gaussians at 185 km, and the half floats of the depth image at 65 km. The last one hid and showed stands of trees in turn, as dark specks before the horizon.
 
 ## Open questions

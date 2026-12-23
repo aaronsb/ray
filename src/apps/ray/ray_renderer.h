@@ -632,6 +632,7 @@ private:
     // Frame tracking
     qint64 m_budgetMs = 0;
     bool m_capturePending = false;
+    bool m_ahead = false; // this frame did not wait for the screen
     uint32_t m_captureFrames = 0;
     uint32_t m_frameIndex = 0;
     bool m_needsImageTransition = true;
