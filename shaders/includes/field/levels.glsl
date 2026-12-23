@@ -9,8 +9,13 @@ struct LevelSplat {
     uint material, pad;
 };
 layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]; };
-struct Picked { uint instance, first, start, pad; }; // start counts all splats before this one
-layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedSplats, pickedPad[2]; Picked picked[]; };
+struct Picked { uint instance, first, start; float margin; }; // start counts all splats before this one
+layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedSplats, pickedFrame, pickedPad; Picked picked[]; };
+
+// How far one can see into the splats of the last frame, 0 for all the way,
+// then the frame each instance was last in view. The CPU reads the latter.
+layout(std430, binding=27) readonly buffer LevelDepth { float levelDepth[]; };
+layout(std430, binding=28) writeonly buffer LevelSeen { uint levelSeen[]; };
 
 // Sun light on pieces that face any way, seen from one side: the mean over
 // what a viewer sees. Zero spread is an ordinary flat piece.
@@ -53,6 +58,17 @@ bool placeLevel(uint i, out PlacedLevel s) {
     ivec2 pixel = clamp(ivec2(at),ivec2(0),ivec2(screen)-1);
     float front = abs(uintBitsToFloat(lens[lensIndex(pixel)].rg)), depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (front != 0. && z > front+4.*depth+.05*z/focal) return false;
+    // Behind the crowns that the last frame drew here.
+    if (pc.width*pc.height <= uint(levelDepth.length())) {
+        float open = 0.;
+        for (int k=0; k<5; ++k) {
+            ivec2 q = clamp(pixel+(k == 0 ? ivec2(0) : 3*ivec2((k & 1)*2-1,(k & 2)-1)),ivec2(0),ivec2(screen)-1);
+            float seen = levelDepth[lensIndex(q)];
+            open = seen == 0. ? 1e9 : max(open,seen);
+        }
+        if (z > open+picked[lo].margin) return false;
+    }
+    levelSeen[picked[lo].instance] = pickedFrame;
     // The splat covers as many pixels as the pieces in it show. The vertex
     // shader widens it by the same .3 square pixels.
     vec3 dx = (right-slope.x*forward)*(focal/z), dy = (down-slope.y*forward)*(focal/z);

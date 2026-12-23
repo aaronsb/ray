@@ -1110,7 +1110,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 26};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1206,9 +1206,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 27> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 29> bindings{};
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};

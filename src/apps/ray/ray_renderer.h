@@ -581,7 +581,7 @@ private:
     bool m_treeDirty = false;
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
-    float m_levelNear = 1.5f, m_levelPixels = .75f; // widths on screen: triangles above, coarsest splat
+    float m_levelNear = .5f, m_levelPixels = 1; // widths on screen: triangles above, coarsest splat
     void pickLevels();
     QString levelStatus() const;
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);

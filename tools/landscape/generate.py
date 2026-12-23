@@ -105,10 +105,14 @@ def main():
     args.folder.mkdir(parents=True, exist_ok=True)
     n, size = args.grid, args.size
 
-    ground = 70 * (size / 1000) * heights(n, np.random.default_rng(args.seed))
-    # A shallow valley runs away from the camera, so that the view is open.
+    # One long valley winds away from the camera between two ridges and falls
+    # toward the far end, so that everything from near to far is in view.
     x = np.linspace(-.5, .5, n + 1)
-    ground += 260 * (size / 1000) * np.minimum(np.abs(x[:, None]), .4) ** 2
+    bend = .07 * np.sin(5 * x + .6)
+    across = np.abs(x[:, None] - bend[None])
+    side = np.clip((across - .03) / .40, 0, 1)
+    side = side * side * (3 - 2 * side)
+    ground = size / 1000 * (190 * side + 45 * x[None] + (6 + 38 * side) * heights(n, np.random.default_rng(args.seed), .47))
     vertices = np.stack([np.broadcast_to(x[:, None] * size, ground.shape), ground,
                          np.broadcast_to(x[None] * size, ground.shape)], -1).reshape(-1, 3)
     i, j = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
@@ -139,12 +143,17 @@ def main():
     while len(lines) < args.trees:
         px, pz = rng.uniform(-.49, .49, 2) * size
         wood = density[int((px / size + .5) * 64), int((pz / size + .5) * 64)]
-        if rng.uniform() > np.clip(.5 + 1.5 * wood, .04, 1) or (abs(px) < 9 and pz > .3 * size):
+        if rng.uniform() > np.clip(.5 + 1.5 * wood, .04, 1) or abs(px / size - .07 * np.sin(5 * pz / size + .6)) < .012:
             continue
         lines.append(f"(instance tree{rng.integers(KINDS)} (at {px:.2f} {height(px, pz) - .1:.2f} {pz:.2f}) "
                      f"(scale {rng.uniform(.7, 1.5):.2f}) (rotate 0 {rng.uniform(0, 360):.0f} 0) file-materials)\n")
-    eye = np.array([0, 0, .47 * size])
-    eye[1] = height(eye[0], eye[2]) + 38
+    # Sweep: over the treetops at one end, down into the valley, and back up.
+    stops = []
+    for px, pz, up, tx, tz, down in ((-.10, .46, 40, .02, .0, 40), (.05, .34, 34, .0, -.1, 22), (.075, .20, 30, -.02, -.3, 20),
+                                     (.16, .10, 45, -.06, -.3, 60), (-.10, .46, 40, .02, .0, 40)):
+        y = height(px * size, pz * size) + up
+        stops.append((px * size, y, pz * size, tx * size, y - down, tz * size))
+    keys = [" ".join(f"(key {8 * k} {s[i]:.2f} {s[i + 1]:.2f} {s[i + 2]:.2f})" for k, s in enumerate(stops)) for i in (0, 3)]
     scene = args.folder / f"forest-{args.trees}.scene"
     scene.write_text(f"""; A fractal landscape {size:g} units wide with {args.trees} trees of {KINDS} kinds.
 ; Written by tools/landscape/generate.py with seed {args.seed}.
@@ -153,8 +162,9 @@ def main():
 (sun (azimuth 130) (elevation 38) (color 1.0 0.94 0.84) (intensity 1.1) (ambient 0.28))
 (obj-mesh ground "ground.obj") (instance ground (at 0 0 0) file-materials)
 """ + "".join(f'(obj-mesh tree{k} "tree{k}.obj")\n' for k in range(KINDS)) + "".join(lines) + f"""(render (caustics off) (focal-length 30))
-(track eye (loop on) (ease smooth) (key 0 0 {eye[1]:.2f} {eye[2]:.2f}) (key 20 0 {eye[1] - 12:.2f} {eye[2] - .12 * size:.2f}) (key 40 0 {eye[1]:.2f} {eye[2]:.2f}))
-(camera (at $eye.x $eye.y $eye.z) (target 0 {eye[1] - 45:.2f} {.1 * size:.2f}))
+(track eye (loop on) (ease spline) {keys[0]})
+(track look (loop on) (ease spline) {keys[1]})
+(camera (at $eye.x $eye.y $eye.z) (target $look.x $look.y $look.z))
 (walk (height 1.8))
 """)
     print(f"{scene}: {args.trees} trees of about {triangles // KINDS} triangles, ground of {len(faces)}")

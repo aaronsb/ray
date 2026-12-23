@@ -491,20 +491,24 @@ struct RayRenderer::LevelPass {
         float radius = 0;
     };
     struct Picked {
-        uint32_t instance, first, start, pad = 0;
+        uint32_t instance, first, start;
+        float margin;
     };
-    static constexpr uint32_t capacity = 2000000;
+    static constexpr uint32_t capacity = 2000000, depthPixels = 3840 * 2160;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
-    SplatPass::Buffer splats, picks;
+    SplatPass::Buffer splats, picks, seen;
     char *mapped = nullptr;
+    uint32_t *lastSeen = nullptr, frame = 16;
     std::map<uint32_t, Asset> assets; // by mesh
     uint32_t count = 0, drawn = 0;    // splats and instances this frame
+    uint32_t hiddenCount = 0;
     float used = 0;                   // the splat width in pixels that fits
     struct Visible {
         uint32_t instance;
         const Asset *asset;
-        float pixels;
+        float pixels, margin;
+        bool hidden; // behind other trees lately, so a few splats will do to find out
     };
     std::vector<Visible> visible;
     size_t pickBytes = 0;
@@ -520,10 +524,19 @@ struct RayRenderer::LevelPass {
         check(view.vk->vkMapMemory(view.device, staging.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&mapped)));
         r.createBuffer(pickBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, picks.handle, picks.memory);
+        r.createBuffer(r.m_meshInstances.size() * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, seen.handle, seen.memory);
+        check(view.vk->vkMapMemory(view.device, seen.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void **>(&lastSeen)));
+        std::fill_n(lastSeen, r.m_meshInstances.size(), frame);
+        // The resolve pass leaves the depth of the splats in this buffer.
+        view.vk->vkDestroyBuffer(view.device, view.samples.handle, nullptr);
+        view.vk->vkFreeMemory(view.device, view.samples.memory, nullptr);
+        r.createBuffer(depthPixels * 4ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, view.samples.handle, view.samples.memory);
     }
     SplatPass::Buffer staging;
     ~LevelPass() {
-        for (auto &b : {splats, picks, staging}) {
+        for (auto &b : {splats, picks, staging, seen}) {
             view.vk->vkDestroyBuffer(view.device, b.handle, nullptr);
             view.vk->vkFreeMemory(view.device, b.memory, nullptr);
         }
@@ -535,8 +548,10 @@ struct RayRenderer::LevelPass {
         bool changed = false;
         auto *head = reinterpret_cast<uint32_t *>(mapped + r.m_window->currentFrame() * pickBytes);
         auto *out = reinterpret_cast<Picked *>(head + 4);
-        count = drawn = 0;
+        count = drawn = hiddenCount = 0;
         visible.clear();
+        ++frame;
+        const uint32_t recent = frame - r.m_window->concurrentFrameCount() - 6;
         const float sx = std::hypot(1.f, .5f * width / focal), sy = std::hypot(1.f, .5f * height / focal);
         for (uint32_t i = 0; i < r.m_meshInstances.size(); ++i) {
             const auto &inst = r.m_meshInstances[i];
@@ -557,12 +572,13 @@ struct RayRenderer::LevelPass {
             const float z = QVector3D::dotProduct(d, forward);
             if (!far || z < -radius || std::abs(QVector3D::dotProduct(d, right)) > .5f * width / focal * z + radius * sx ||
                 std::abs(QVector3D::dotProduct(d, down)) > .5f * height / focal * z + radius * sy) continue;
-            visible.push_back({i, &a, pixels});
+            visible.push_back({i, &a, pixels, .5f * radius, int32_t(lastSeen[i] - recent) < 0});
         }
         // Coarsen every tree alike until the splats fit.
         const auto pickFor = [](const Visible &v, float width) {
             size_t level = 0;
-            while (level + 1 < v.asset->levels.size() && v.asset->levels[level + 1].sigma * v.pixels <= width) ++level;
+            while (level + 1 < v.asset->levels.size() && (v.asset->levels[level + 1].sigma * v.pixels <= width ||
+                                                          (v.hidden && v.asset->levels[level].count > 16))) ++level;
             return v.asset->levels[level];
         };
         for (used = r.m_levelPixels;; used *= 1.15f) {
@@ -573,11 +589,13 @@ struct RayRenderer::LevelPass {
         for (const auto &v : visible) {
             const auto l = pickFor(v, used);
             if (count + l.count > capacity) break;
-            out[drawn++] = {v.instance, l.first, count};
+            hiddenCount += v.hidden;
+            out[drawn++] = {v.instance, l.first, count, v.margin};
             count += l.count;
         }
         head[0] = drawn;
         head[1] = count;
+        head[2] = frame;
         return changed;
     }
 };
@@ -1016,8 +1034,10 @@ void RayRenderer::bindLiveSplats() {
     const SplatPass *pass = m_levelPass ? &m_levelPass->view : m_livePass.get();
     const VkBuffer buffers[] = {pass ? pass->centers.handle : m_gaussianBuffer, pass ? pass->shapes.handle : m_gaussianBuffer,
                                 m_levelPass ? m_levelPass->splats.handle : m_gaussianBuffer,
-                                m_levelPass ? m_levelPass->picks.handle : m_gaussianBuffer};
-    for (uint32_t i = 0; i < 4; ++i) {
+                                m_levelPass ? m_levelPass->picks.handle : m_gaussianBuffer,
+                                m_levelPass ? m_levelPass->view.samples.handle : m_gaussianBuffer,
+                                m_levelPass ? m_levelPass->seen.handle : m_gaussianBuffer};
+    for (uint32_t i = 0; i < 6; ++i) {
         const VkDescriptorBufferInfo info{buffers[i], 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = m_descriptorSet;
@@ -1596,7 +1616,7 @@ void RayRenderer::pickLevels() {
 }
 
 QString RayRenderer::levelStatus() const {
-    return m_levelPass ? QString(" · %1 trees as %2 splats of %3 px").arg(m_levelPass->drawn).arg(m_levelPass->count).arg(m_levelPass->used, 0, 'f', 2) : QString();
+    return m_levelPass ? QString(" · %1 trees and %4 hidden as %2 splats of %3 px").arg(m_levelPass->drawn - m_levelPass->hiddenCount).arg(m_levelPass->count).arg(m_levelPass->used, 0, 'f', 2).arg(m_levelPass->hiddenCount) : QString();
 }
 
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
