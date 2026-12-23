@@ -89,7 +89,7 @@ bool accepted(const QJsonArray& args) {
 }
 const char* const before[] = {"set", "reload", "call", "spawn", "emit", "repeat", "pause-tracks", "restart-tracks", "screenshot", "clear", "pause", "restart", "reset", "save-image", "export-ply", "cancel-export",
                               "viewpoint", "seek-tracks", "splat-count", "level-pixels", "exposure", "splat-size", "walk", "splat-geometry", "splat-caustics", "show-splats", "light-memory", "shadow-cache",
-                              "splat-levels", "fly", "stride", "antialias", "orbit", "distance", "turn", "select", "move", "impulse", "target", "mode", "lens", "", "Walk"};
+                              "splat-levels", "fly", "stride", "antialias", "orbit", "distance", "turn", "select", "move", "impulse", "target", "mode", "", "Walk"};
 
 std::string show(const QJsonArray& args) { return QJsonDocument(args).toJson(QJsonDocument::Compact).toStdString(); }
 bool typedAs(const char* line, const QJsonArray& args) {
@@ -185,6 +185,10 @@ int main(int argc, char** argv) {
         Here h;
         CHECK(noEffect({"goto", valley}, h) == "goto works only on a planet.");
     }
+
+    // Only Developer controls could set the lens before.
+    for (const QJsonArray& good : {QJsonArray{"lens", 35, 6, .05}, {"lens", 5, .001, 0}, {"lens", 500, 1e6, 100}}) CHECK(refusal(good).isEmpty());
+    for (const QJsonArray& bad : {QJsonArray{"lens"}, {"lens", 35, 6}, {"lens", 35, 6, 0, 0}, {"lens", 4.9, 6, 0}, {"lens", 35, 0, 0}, {"lens", 35, 6, -1}, {"lens", 35, 6, true}, {"lens", "35", 6, 0}}) CHECK(!refusal(bad).isEmpty());
 
     // The table itself.
     {

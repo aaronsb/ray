@@ -80,6 +80,7 @@ class SceneSession : public QMainWindow {
     void addExposureControls(QVBoxLayout* layout);
     float exposureStops = 0;
     bool eyesAdapt = true;
+    bool followingLens = false; // the fields show what a command has set, and send nothing
     bool splatsShown = false;
     bool cachedShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
     int splatCount = 1000000;

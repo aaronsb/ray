@@ -257,6 +257,15 @@ bool SceneSession::command(const QJsonArray& args) {
             QSignalBlocker block(box);
             box->setChecked(args[1].toBool());
         }
+    if (op == "lens" && panel) {
+        followingLens = true;
+        int i = 0;
+        for (const char* name : {"focal-length", "focus-distance", "aperture"}) {
+            ++i;
+            if (auto* box = panel->findChild<QDoubleSpinBox*>(name)) box->setValue(args[i].toDouble());
+        }
+        followingLens = false;
+    }
     return true;
 }
 
@@ -549,8 +558,7 @@ void SceneSession::showInspector(const Scene& scene) {
     }
     if (!scene.variables.empty()) {
         auto lens = addLensControls(layout, scene, [this](const QJsonArray& args) {
-            if (accepting && dispatch)
-                dispatch(args);
+            if (!followingLens) command(args);
         });
         auto* form = new QFormLayout;
         layout->addLayout(form);

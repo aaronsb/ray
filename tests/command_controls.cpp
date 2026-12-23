@@ -14,7 +14,16 @@
 #include <QSlider>
 #include <QStatusBar>
 #include <QThread>
+#include <QTimer>
 #include <cstdio>
+#include <unistd.h>
+
+// Why commands from standard input were refused.
+static QStringList rejected;
+static void note(QtMsgType, const QMessageLogContext&, const QString& text) {
+    if (text.startsWith("Rejected")) rejected.append(text);
+    else fprintf(stderr, "%s\n", qPrintable(text));
+}
 
 #define CHECK(expr)                                                              \
     do {                                                                         \
@@ -112,5 +121,26 @@ int main(int argc, char** argv) {
     line->setText("fly");
     press(Qt::Key_Return);
     CHECK(session.statusBar()->currentMessage().contains("only while walking on a land"));
+
+    // Scripts send the same commands as JSON lines on standard input. The
+    // fields of the lens follow, and do not send it once more.
+    int ends[2];
+    CHECK(!pipe(ends) && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO);
+    SceneSession scripted(false, true);
+    std::vector<QJsonArray> sent;
+    scripted.createWindow = [&](std::unique_ptr<SceneSession::Scene>) {
+        scripted.dispatch = [&](const QJsonArray& args) { return sent.push_back(args), true; };
+        QTimer::singleShot(0, &scripted, [&] { scripted.ready(); });
+        return std::make_unique<QWidget>();
+    };
+    CHECK(scripted.open("scenes/physics/pendant.scene"));
+    qInstallMessageHandler(note);
+    const QByteArray lines = "[\"lens\",50,7,0.25]\n[\"lens\",50,7]\n[\"goto\",\"91,0,0\"]\n[\"goto\",\"1@43.7,-10.04,500\"]\n";
+    CHECK(write(ends[1], lines.constData(), size_t(lines.size())) == lines.size());
+    for (int i = 0; i < 300 && sent.size() + size_t(rejected.size()) < 4; ++i) app.processEvents(QEventLoop::AllEvents, 10), QThread::msleep(10);
+    qInstallMessageHandler(nullptr);
+    CHECK(sent.size() == 2 && (sent[0] == QJsonArray{"lens", 50, 7, .25}) && (sent[1] == QJsonArray{"goto", "1@43.7,-10.04,500"}));
+    CHECK(rejected.size() == 2 && rejected[0].contains("lens needs more") && rejected[1].contains("Latitude goes from"));
+    CHECK(scripted.findChild<QDoubleSpinBox*>("focal-length")->value() == 50 && scripted.findChild<QDoubleSpinBox*>("focus-distance")->value() == 7 && scripted.findChild<QDoubleSpinBox*>("aperture")->value() == .25);
     return 0;
 }

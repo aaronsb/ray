@@ -87,6 +87,8 @@ const std::vector<Command>& table() {
                   "Open up under trees and at night, and close in the glare of noon. Without it the exposure stays at ordinary daylight.")},
          "exposure -1", {{"[", "darker", 0, -.5}, {"]", "brighter", 0, .5}, {"F10", "eyes adapt", 1}}, &landscape,
          "While the eye adapts, more than 4 stops count as 4."},
+        {"lens", "view", "Lens", "Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units.",
+         {number("FOCAL", 5, 500), number("FOCUS", .001, 1e6), number("APERTURE", 0, 100)}, "lens 35 6 0.05", {}, nullptr, "An aperture of 0 keeps everything sharp."},
         {"antialias", "view", "Antialias when settled",
          "Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still.", {onOff()}, "antialias off"},
 
