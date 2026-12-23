@@ -3,7 +3,7 @@
 layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
-    vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, the time, and on a planet the sine of the height the sun had at first
+    vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -222,17 +222,99 @@ float groundNoise(vec2 p) {
     for (int k=0; k<4; ++k) v[k] = float(pcgHash(uint(c.x+(k & 1)) ^ pcgHash(uint(c.y+(k >> 1)))) >> 8)/16777216.;
     return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
 }
+// Smooth noise in space, fixed to the world, so it neither smears on a steep
+// slope nor changes when the scene moves. at is below 4096 m or a little
+// outside, and size is a power of 2, so that both sides of that border agree.
+// Gives the slope, per cell, and the value.
+vec4 worldNoise(vec3 at, float size, uint own) {
+    vec3 p = at/size, base = floor(p), f = p-base;
+    uvec3 c = uvec3(ivec3(base)) & uint(4096./size)-1u;
+    uvec3 d = c+1u & uint(4096./size)-1u;
+    vec3 u = f*f*(3.-2.*f), du = 6.*f*(1.-f);
+    float v[8];
+    uvec2 z = uvec2(pcgHash(c.z+own),pcgHash(d.z+own));
+    for (int k=0; k<4; ++k) {
+        uint column = pcgHash(((k & 1) == 0 ? c.y : d.y) ^ z[k >> 1]);
+        v[2*k] = float(pcgHash(c.x ^ column) >> 8)/16777216.;
+        v[2*k+1] = float(pcgHash(d.x ^ column) >> 8)/16777216.;
+    }
+    vec4 along = vec4(v[1]-v[0],v[3]-v[2],v[5]-v[4],v[7]-v[6]), low = vec4(v[0],v[2],v[4],v[6])+u.x*along;
+    vec2 up = low.yw-low.xz, flat_ = low.xz+u.y*up;
+    vec2 side = mix(along.xz,along.yw,u.y);
+    return vec4(du*vec3(mix(side.x,side.y,u.z),mix(up.x,up.y,u.z),flat_.y-flat_.x),mix(flat_.x,flat_.y,u.z));
+}
+
+// Rock breaks into blocks with flat faces: the nearest of a few points spread
+// in space owns a place. Gives the way its face leans, and how far the next
+// block is, in cells.
+vec4 worldBlock(vec3 at, float size, uint own) {
+    vec3 p = at/size, base = floor(p-.5);
+    ivec3 c = ivec3(base);
+    float least = 9., next = 9.;
+    uint best = 0u;
+    for (int k=0; k<8; ++k) {
+        ivec3 o = ivec3(k & 1,k >> 1 & 1,k >> 2);
+        uvec3 q = uvec3(c+o) & uint(4096./size)-1u;
+        uint h = pcgHash(q.x ^ pcgHash(q.y ^ pcgHash(q.z+own)));
+        vec3 d = base+vec3(o)+.1+.8*vec3(h & 1023u,h >> 10 & 1023u,h >> 20 & 1023u)/1023.-p;
+        float far = dot(d,d);
+        if (far < least) next = least, least = far, best = h;
+        else next = min(next,far);
+    }
+    best = pcgHash(best);
+    return vec4(vec3(best & 1023u,best >> 10 & 1023u,best >> 20 & 1023u)/511.5-1.,sqrt(next)-sqrt(least));
+}
+
+// Bare rock lies in layers. Hard ones stand out and keep their edge, soft ones
+// crumble, cracks run through all of them, and each octave is drawn as far as
+// a pixel can show it. rise collects the slope of the relief, in planet axes.
+float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout vec3 rise) {
+    float tone = 0.;
+    vec4 broad = worldNoise(at,64.,91u), mid = worldNoise(at,16.,92u);
+    float bend = 26.*(broad.w-.5)+5.*(mid.w-.5);
+    for (int k=0; k<3; ++k) {
+        float thick = k == 0 ? 17. : k == 1 ? 4.3 : .9, shown = steep*(1.-smoothstep(.12,.5,pixel/thick));
+        if (shown <= 0.) continue;
+        float level = (height+bend)/thick, layer = floor(level), part = level-layer;
+        uint own = pcgHash(uint(int(layer)) ^ uint(k)*0x9e3779b9u);
+        float hard = float(own & 255u)/255., next = float(pcgHash(uint(int(layer)+1) ^ uint(k)*0x9e3779b9u) & 255u)/255.;
+        float edge = smoothstep(.72,1.,part);
+        tone += shown*(k == 0 ? .30 : k == 1 ? .34 : .22)*(mix(hard,next,edge)-.5);
+        // Under a hard layer the soft one has worn back and lies in shade.
+        float over = 4.*edge*(1.-edge)*(next-hard);
+        tone -= shown*.35*max(0.,over);
+        rise -= shown*(k == 0 ? .9 : .75)*over*up;
+    }
+    rise += .5*(1.-smoothstep(1.5,6.,pixel))*(broad.xyz+mid.xyz);
+    float size = 4.;
+    for (int k=0; k<4; ++k, size *= .25) {
+        float shown = 1.-smoothstep(.10,.4,pixel/size);
+        if (shown <= 0.) break;
+        // Blocks are worn round toward their joints, and not every joint is open.
+        vec4 v = worldBlock(at+size*(.35*mid.xyz+broad.xyz),size,95u+uint(k)), rough = worldNoise(at,.5*size,99u+uint(k));
+        float open = 1.-smoothstep(0.,.05+.6*pixel/size,v.w);
+        rise += shown*(.20*smoothstep(0.,.25,v.w)*v.xyz+(k == 0 ? .30 : .24)*rough.xyz);
+        tone += shown*(.10*v.y+.45*(rough.w-.5)-.34*open*smoothstep(-.3,.6,v.x)*(k < 2 ? 1. : .6));
+    }
+    return tone;
+}
+
 // The color of a piece of land. Corners carry the mean color around them and
 // the size of a cell. Noise decides who wins in between, so that borders look
 // grown, and adds patches from the size of a tuft to that of a field, as far
 // as a pixel can show them.
-vec3 groundColor(vec3 p, uint instance, uint face, float away, inout vec3 n) {
+vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n) {
     MeshTriangle tri = meshTris[face];
+    MeshInstance inst = meshInstances[instance];
     vec2 far = cornerWeights(instance,face,p);
     vec3 w = vec3(1.-far.x-far.y,far), color = vec3(0.);
     vec4 corner[3] = vec4[](meshVerts[tri.v0].nyzUV,meshVerts[tri.v1].nyzUV,meshVerts[tri.v2].nyzUV);
     float cell = corner[0].w, all = 0., pixel = away*cam.prevCamPos.w/float(pc.height)/max(.15,abs(dot(n,normalize(p-pc.camPos))));
-    float grain = groundNoise(p.xz/(.3*cell))-.5;
+    // Tiles lie at whole meters of their world and along its axes.
+    mat3 turn = mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz); // takes a direction of the scene to the world
+    vec3 local = vec3(dot(inst.w2l0,vec4(p,1.)),dot(inst.w2l1,vec4(p,1.)),dot(inst.w2l2,vec4(p,1.)));
+    vec3 at = local+mod(round(vec3(standColor[5].w,standColor[6].w,standColor[7].w)+turn*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)),4096.);
+    float grain = worldNoise(at,min(1024.,exp2(round(log2(.3*cell)))),0u).w-.5;
     for (int k=0; k<3; ++k) {
         vec3 c = unpackUnorm4x8(floatBitsToUint(corner[k].z)).rgb;
         c *= c;
@@ -243,27 +325,37 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, inout vec3 n) {
         all += share;
     }
     color /= max(1.e-6,all);
-    float size = .058, sum = 0., tint = 0.;
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
+    float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
+    // Rock has little color of its own, and snow is much brighter.
+    float rock = first ? (1.-smoothstep(.22,.34,(gray-min(color.r,min(color.g,color.b)))/gray))*(1.-smoothstep(.3,.45,gray)) : 0.;
+    float size = .0625, sum = 0., tint = 0.;
     for (int k=0; k<5; ++k) {
         float shown = 1.-smoothstep(.15,.6,pixel/size);
         if (shown > 0.) {
-            float v = shown*(groundNoise(p.xz/size+37.*float(k))-.5);
-            sum += v*(k == 0 ? .8 : k == 1 ? .7 : .5);
-            tint += k > 2 || k == 0 ? v : 0.;
+            float v = shown*(worldNoise(at,size,uint(k)+1u).w-.5);
+            sum += v*(k == 0 ? .8 : k == 1 ? .7 : .5)*(1.-.6*rock);
+            tint += k > 2 || k == 0 ? v*(1.-.55*rock) : 0.;
         }
-        size *= 5.2;
+        size *= k == 2 ? 8. : 4.;
     }
-    if (pixel < .25) {
-        // Small bumps catch the light of a low sun.
-        const float step_ = .12;
-        float here = groundNoise(p.xz/.8);
-        vec2 rise = vec2(groundNoise((p.xz+vec2(step_,0.))/.8),groundNoise((p.xz+vec2(0.,step_))/.8))-here;
-        n = normalize(n-.10*(1.-smoothstep(.05,.25,pixel))*vec3(rise.x,0.,rise.y)/step_);
+    vec3 rise = vec3(0.);
+    // Small bumps catch the light of a low sun.
+    if (pixel < .25 && rock < 1.) rise = .10*(1.-smoothstep(.05,.25,pixel))*(1.-rock)*worldNoise(at,1.,7u).xyz;
+    if (rock > 0. && pixel < 8.) {
+        vec3 own = vec3(0.);
+        float height = standColor[4].w > 0. ? airHeight(p) : p.y;
+        sum += rock*rockTone(at,turn*up,height,1.-smoothstep(.75,.93,level),pixel,own);
+        rise += rock*own;
+    }
+    if (rise != vec3(0.)) {
+        rise = rise*turn; // back to the scene
+        n = normalize(n-(rise-dot(rise,n)*n));
     }
     // Moss and fallen leaves on the soil of a forest.
     float soil = 1.-smoothstep(.02,.05,distance(color,vec3(.17,.13,.07)));
     if (soil > 0.) {
-        float moss = smoothstep(.52,.75,groundNoise(p.xz/2.3)+.35*(groundNoise(p.xz/.21)-.5));
+        float moss = smoothstep(.52,.75,worldNoise(at,2.,8u).w+.35*(worldNoise(at,.25,9u).w-.5));
         color = mix(color,vec3(.075,.105,.03),.75*soil*moss);
         float near = soil*(1.-smoothstep(.02,.06,pixel));
         for (int k=0; k<2 && near > 0.; ++k) {

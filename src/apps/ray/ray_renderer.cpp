@@ -2628,6 +2628,16 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
+        if (m_land && m_land->planet) {
+            // Where the scene lies, so that the grain of the ground stays when it moves.
+            float words[3][4];
+            for (int k = 0; k < 3; ++k) {
+                std::copy_n(m_worldTree->colors[size_t(k) + 5].data(), 3, words[k]);
+                const double at = m_land->frame.at[k];
+                words[k][3] = float(at - 4096 * std::floor(at / 4096));
+            }
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
+        }
         // Light the air before the pixels that look through it.
         RayPushConstants air = pc;
         air.updateGI = 30;
