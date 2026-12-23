@@ -313,7 +313,8 @@ for how it works.
 The scene starts in a valley at 43.7 degrees north, where y is the height
 over the ball in meters and north is -z. The camera can go anywhere, also far
 out into space. The scene then moves along, unless it has solids, meshes, a
-floor, point lights or spotlights of its own. The option `--planet` writes such a scene as `folder/planet.scene`.
+floor, point lights or spotlights of its own. The option `--planet` writes
+such a scene as `folder/planet.scene`.
 Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 ## Lights and receivers
