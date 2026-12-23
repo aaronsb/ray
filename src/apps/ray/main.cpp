@@ -268,6 +268,13 @@ int main(int argc, char* argv[]) {
             if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
             if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
+            if (args[0] == "goto") {
+                std::string why;
+                const auto to = Place::read(args[1].toString().toStdString(), &why);
+                if (to && renderer->goTo(*to, &why)) return true;
+                fprintf(stderr, "%s\n", why.c_str());
+                return false;
+            }
             if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());

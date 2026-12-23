@@ -26,6 +26,20 @@ void RayRenderer::turn(float degrees) {
     markCameraMotion();
 }
 
+std::optional<Place> RayRenderer::place() const { return m_land ? m_land->place() : std::nullopt; }
+
+bool RayRenderer::goTo(const Place& to, std::string* why) {
+    if (!m_land) {
+        if (why) *why = "This scene has no planet.";
+        return false;
+    }
+    if (!m_land->go(to, why)) return false;
+    setOrbitSpeed(0);
+    m_tracksPaused = true; // a path would pull the camera back
+    m_window->requestUpdate();
+    return true;
+}
+
 void RayRenderer::lookFrom(const parametric::Vec3& eye) {
     // Keep the orbit distance, so that orbiting resumes around a point ahead.
     const auto ahead = m_camera.forward() * m_camera.distance;

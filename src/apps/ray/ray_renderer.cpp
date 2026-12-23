@@ -3609,6 +3609,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    if (const auto here = place(); here && !ply) image.setText("Place", QString::fromStdString(here->text()));
     return ply ? exported : image.save(filename);
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "land_frame.h"
+#include "place.h"
 #include "world_tree.h"
 #include "splat_levels.h"
 #include "../../parametric/land/weather.h"
@@ -79,6 +80,11 @@ struct RayRenderer::LiveLand {
     void update(VkCommandBuffer cmd, QVector3D eye);
     // The camera or the sun of the renderer was just set from the scene file.
     void cameraFromStart();
+    // Where the camera is on a planet, and a jump to another place with the next
+    // frame. False, and why, when the scene has to stay where it is.
+    std::optional<Place> place() const;
+    double aboveGround() const;
+    bool go(const Place& to, std::string* why);
     void sunFromStart();
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty(); }
@@ -186,6 +192,11 @@ struct RayRenderer::LiveLand {
     std::vector<Cast> casting(const Frame& in) const;
     static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     uint64_t mappedAt = 0;
+    bool dropMaps = false;     // those in work are for another place
+    std::optional<Place> going;
+    std::string body;          // its name in an address
+    bool movable() const;      // nothing holds the scene to its start
+    void arrive(VkCommandBuffer cmd);
     bool mappedEarly = false; // tiles were still missing
     QVector3D mappedSun, cloudSun;
     VkBuffer spare{};

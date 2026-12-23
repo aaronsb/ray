@@ -1,4 +1,5 @@
 #include "scene_session.h"
+#include "place.h"
 #include <QCheckBox>
 #include "scene_files.h"
 #include "scene_editor.h"
@@ -258,6 +259,8 @@ bool SceneSession::command(const QJsonArray& args) {
     } else if (op == "level-pixels") {
         if (args.size() < 3 || args.size() > 6 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
         if (args.size() == 6 && !(args[5].toDouble() > 0 && args[5].toDouble() <= 1)) return false;
+    } else if (op == "goto") {
+        if (args.size() != 2 || !args[1].isString() || !Place::read(args[1].toString().toStdString())) return false;
     } else if (op == "exposure") {
         if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(std::abs(args[1].toDouble()) <= 10) || (args.size() == 3 && !args[2].isBool())) return false;
     } else if (op == "splat-size") {
