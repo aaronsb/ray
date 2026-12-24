@@ -1,0 +1,8 @@
+; Heaps of dark smoke. It absorbs three quarters of the light, as fresh soot
+; does (Bond and Bergstrom 2006), and more of the blue, as one over the length
+; of the wave. How it throws light forward is chosen by eye.
+(include "world.inc")
+(substance soot (scatter 0.21 0.25 0.31) (absorb 0.64 0.75 0.92) (ahead 0.6) (back 0.0) (share 1.0))
+(planet (weather fair) (substance soot))
+(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at 0 900 900) (target -400 1150 -100))

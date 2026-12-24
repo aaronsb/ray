@@ -1,5 +1,12 @@
 #pragma once
+#include "clearing.h"
 #include "land.h"
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+#include "landforms.h"
+#include <algorithm>
 
 namespace parametric {
 
@@ -50,6 +57,11 @@ class Planet {
     // sides about 150 m high. Fields lie 1 to 3 km to the east, and behind
     // them a range with snow rises to 2900 m, 6 km away and more.
     static constexpr Vec start{-803315, 4401634, 4535646};
+    // That place without a source of landforms, unless it is under water. With
+    // a source, the start it names, or else the floor of a dry valley with a
+    // ridge beside it. If there is none, some dry land. Looking takes up to
+    // a second.
+    Vec home() const;
 
     // Points go along x first, and cells are cut as in Land. Points that two
     // tiles of a level share are the same to the last bit with the origins
@@ -63,6 +75,7 @@ class Planet {
         std::vector<Small> normal;       // 65 x 65
         std::vector<Land::Cover> cover;  // 64 x 64
         std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
+        std::vector<std::pair<int, Remains>> cut; // cells of forest that a clearing takes from, in order
         // On the triangles, at nominal meters from the corner of the tile.
         Vec at(double x, double z) const;
         double heightAt(double x, double z) const;
@@ -78,24 +91,55 @@ class Planet {
     // Where the x, y and z of a plant's model point. y is up.
     static std::array<Small, 3> axes(int face, const Plant& plant);
 
-    // A hollow with a level surface of some liquid in it. The land around it is
-    // bent toward its rim, which nowhere lies below that surface.
-    struct Lake {
-        Vec middle;        // the direction from the center of the ball, of length 1
-        double radius;     // meters, of the mean shore
-        double depth;      // of its middle
-        double level = -1; // of the surface above the ball. Below 0: a little under the lowest point of the rim
-        static constexpr double most = 1.6;  // where the bowl has turned into the land, in radii
+    // `sea` is the share of the ball under water, from 0 to 1. The land stays
+    // as it is, and water stands on it up to one level. Without a sea all is as
+    // if there were no such thing. With one, this takes a moment.
+    // `forms` brings continents and oceans. Without it the land is all plains
+    // and mountains, as the scenes know it. With it and a share below 0, the
+    // sea stands at height 0 of that source.
+    explicit Planet(int64_t seed = 1, double sea = 0, std::shared_ptr<const Landforms> forms = nullptr);
+    // The same planet, with plants that stay out of a clearing.
+    Planet cleared(std::shared_ptr<const Clearing> clearing) const;
+    static constexpr double none = -1e9; // the level of water where there is none
+    double seaLevel() const { return level; } // above the ball, or none
+
+    // A level surface of some liquid. A sea stands around the whole ball. A lake
+    // lies in a hollow, and the land around it is bent toward its rim, which
+    // nowhere lies below that surface.
+    struct Body {
+        Vec middle;         // the direction from the center of the ball, of length 1
+        double radius;      // meters, of the mean shore, and 0 for a sea
+        double depth;       // of the middle of a lake
+        double level;       // of the surface above the ball
+        std::string liquid; // the name of its material
+        static constexpr double most = 1.6;  // where the hollow has turned into the land, in radii
         static constexpr double reach = 1.3; // no part of the surface lies further out
     };
-    explicit Planet(int64_t seed = 1, std::vector<Lake> lakes = {});
-    const std::vector<Lake>& lakes() const { return hollows; }
+    std::vector<Body> bodies() const; // the sea first, if there is one, then the lakes
+
+    // The water at a place, in meters. Depth and shore are below 0 on land.
+    struct Water {
+        double level = none;           // of its surface above the ball
+        double depth = -1e9;           // from there down to the ground
+        double shore = -1e9;           // to the nearest shore
+        bool wet() const { return depth > 0; }
+    };
+    // With the detail that a mesh of such cells can show. The way to the shore
+    // takes much longer than the rest, about 8 ms. It is right to 3 % for half
+    // of all places. For one in ten it misses a small island or pond close by,
+    // and says about twice the way.
+    Water water(const Vec& place, double cell, bool shore = true) const;
 
     // Height above the ball below or above a place, with the detail that a
     // mesh of such cells can show.
     double height(const Vec& place, double cell) const;
     // With `trees`, forest shows its soil, because whole trees stand on it.
-    Ground ground(const Tile& tile, bool trees = false) const;
+    Ground ground(const Tile& tile, bool trees = false) const { return groundOf(tile, trees, false); }
+    // The same as seen from above: where the sea covers the ground, its level
+    // surface, in a color that tells how deep it is. Without a sea there is no
+    // difference to the last bit.
+    Ground surface(const Tile& tile, bool trees = false) const { return groundOf(tile, trees, true); }
+    double surface(const Vec& place, double cell) const { return std::max(height(place, cell), level); }
     // The trees of a tile of level 0 to 2, at most Land::mostTrees for each of
     // level 0, then the small plants if it is one of level 0. All levels give
     // the same trees, standing on the ground given.
@@ -106,9 +150,24 @@ class Planet {
 
   private:
     int64_t seed;
-    std::vector<Lake> hollows;
+    double level = none;
+    std::shared_ptr<const Landforms> forms;
+    Ground groundOf(const Tile& tile, bool trees, bool filled) const;
+    std::shared_ptr<const Clearing> clearing;
+    Clearing::Near clear(const Tile& tile) const;
+    std::string seaOf = "water";
+    std::vector<Body> lakes;
+    std::optional<Vec> began; // home() without its lakes, if it has any
+    friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };
+
+// Plates whose continents leave this share of the ball under water, with coasts
+// near height 0.
+std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int count = 0);
+
+// The planet that a scene describes.
+Planet planetOf(const PlanetSpec& spec);
 
 } // namespace parametric

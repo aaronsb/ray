@@ -26,7 +26,7 @@
 //
 //   Interval sphereMinusBox(vec3 ro, vec3 rd) {
 //       Interval sphere = raySphere(ro, rd, vec3(0), 1.0);
-//       Interval box = rayBox(ro, rd, vec3(0), vec3(0.6));
+//       Interval box = rayBox(ro, rd, vec3(0), vec3(0.6), 0.0);
 //       return opSubtract(sphere, box);
 //   }
 //
@@ -38,6 +38,7 @@
 //
 // ============================================================================
 
+#include "slab.glsl"
 #include "csg/interval.glsl"
 #include "csg/primitives.glsl"
 #include "csg/operations.glsl"

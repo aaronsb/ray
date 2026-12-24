@@ -4,7 +4,7 @@
 
 The scenes in [scenes/planet](../scenes/planet) share one planet. Its ground, forests and clouds follow from a single number, the seed, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
 
-The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
+[How a land grows](how-land-grows.md) explains the engine behind it. The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
 
 ## Run it
 
@@ -18,7 +18,7 @@ The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](..
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
-For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the plants, the wind and the line `(planet (seed 1))`. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
+For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the line `(planet (seed 1))` and, from [plants.inc](../scenes/planet/plants.inc), the plants and the wind. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
 
 ## What you see
 
@@ -81,6 +81,16 @@ The [light field](light-field.md) of a room stores light in patches of 0.24 unit
 
 The ground sends part of the light back. A thread follows it from one piece of ground to the next and leaves soft sources where it lands. Lamps also light the clouds from below.
 
+#### Houses below the lamps
+
+[town-built.scene](../scenes/planet/town-built.scene) puts houses beside the streets, and [town-day.scene](../scenes/planet/town-day.scene) shows them in the afternoon. There is a square with a market hall and a town hall, and a cathedral 97 m long whose doors stand open. The houses are hollow and their windows have no glass, so a weak lamp in a room lights the street outside. The street lamps are those of town.scene. The lamps in the rooms and beside the doors take the place of its loose ones. The floodlights are off, because they outshine all others. One line in the scene turns them on.
+
+[tools/town](../tools/town) makes all of it from arches, plates and turned profiles. [plan.py](../tools/town/plan.py) finds the streets from the places of the lamps and looks for lots where the slope is not too steep and no tree stands. The build writes the meshes to `scenes/planet/models/town`, and beside them six files that the scenes include: what stands where, the lamps in the rooms, the panes, the clearings and the views. They change with the next build, so edit the scripts and not these files. A test, [check.py](../tools/town/check.py), looks for holes in the meshes, houses that overlap or float, and lamps in walls.
+
+[town-glass.scene](../scenes/planet/town-glass.scene) puts a pane into each of the 75 windows of the cathedral and starts inside. Every pane has a material of its own, such as `glass-rose-west` or `glass-aisle-south-1`, counted from the west front, and texture coordinates from 0 to 1 over its window as seen from inside. So one picture fills one window. The panes are pale and let no light through yet. The sun stands at an azimuth of 276 and 30 degrees high. There the light through the west rose falls on the floor of the nave, 24 to 33 m from the front, and on two pillars.
+
+A mesh has seven copies at most, because Ray treats a mesh with eight or more as a plant. More copies need a second `obj-mesh` line for the same file. `town-land.inc` keeps [plants off](scene-format.md#walking-height) the streets, squares and houses. The materials `limestone`, `plaster`, `roof-tile` and `cobbles` have the same names in all meshes, so that a texture can go by them. A color follows after a dash where there are several, as in `plaster-ochre`. `limestone-wall` is masonry with joints, and `limestone-stone` is cut from one block, as a sill, a column or tracery is. `limestone-pier` names the pillars of the cathedral, for larger blocks, and `limestone-floor` its floor. Foundations have `footing-wall` and, for steps, `footing-stone`. Texture coordinates are in meters. On a wall, `v` is the height above the floor and `u` runs on around the corners. On a roof `v` goes up the slope, and paving uses the coordinates of the scene, so the pattern continues from one street to the next.
+
 ### Automatic exposure
 
 The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
@@ -115,8 +125,8 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Limits
 
-- **One kind of planet.** The size and the air of the Earth are fixed in the code. A scene chooses the seed, the sun, the haze and the wind.
-- **No ocean, river or puddle, and lakes only where a scene puts them.** The lowest land lies a few meters above the zero level.
+- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the sun, the haze and the wind.
+- **No river or puddle, and lakes only where a scene puts them.** The planet of these scenes has no sea, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **A lake is drawn from above only.** From below its surface Ray shows no sky and no total reflection.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics.** The loader refuses a planet together with physics.

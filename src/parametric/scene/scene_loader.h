@@ -3,16 +3,19 @@
 // Scene loader: S-expression -> CSGScene + MaterialLibrary + Patches
 // Uses the same public API you'd use programmatically
 
+#include "suspension.h"
 #include "sexp.h"
 #include "scene_controls.h"
 #include "scene_math.h"
 #include "scene_track.h"
 #include "../csg/csg.h"
+#include "../land/clearing.h"
 #include "../materials/material.h"
 #include "../bezier/patch_group.h"
 #include "../lights/lights.h"
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
+#include "../land/landforms.h"
 #include <algorithm>
 #include "../land/waves.h"
 #include <array>
@@ -27,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 namespace parametric {
 
@@ -110,12 +114,15 @@ struct SceneData {
     std::string gaussians; // file with clouds and distant forest, for landscapes
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
     bool planet = false;         // and it is a ball as big as the Earth
+    std::vector<Clearing::Box> clearing; // where its plants keep off, with the margins
+    PlanetSpec planetSpec;       // then this is what the scene says of its ground, sea and lakes, and the sky is below
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
-    // A lake lies in a hollow of its own on a planet. x and z are its middle.
-    struct Lake { double x, z, radius, depth, level; std::string liquid; };
-    std::vector<Lake> lakes;
     std::map<std::string, Liquid> liquids; // materials with (type liquid), which are glass otherwise
     double windBlown = 0;        // seconds before the scene starts
+    std::string weather;         // by name, for a planet. Empty is the sky of before
+    double cloudCover = .6;      // of the whole planet
+    std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
+    std::map<std::string, Suspension> suspensions; // from (substance name ...)
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -334,9 +341,10 @@ public:
             if (data.physics.pendulum) loader.requireMaterial(data.physics.pendulum->chain);
             if (data.floor.enabled)
                 loader.requireMaterial(data.floor.materialName);
+            if (!data.land && !data.clearing.empty()) throw std::runtime_error("clear needs a land or a planet");
             if (!data.land && !data.lights.lamps.empty()) throw std::runtime_error("lamp needs a land or a planet");
             if (!data.lights.lamps.empty() && data.lights.haze() <= 0) throw std::runtime_error("lamp needs haze. Add it to the sun, for example (sun (haze 0.000025))");
-            for (const auto& lake : data.lakes) {
+            for (const auto& lake : data.planetSpec.lakes) {
                 if (!data.planet) throw std::runtime_error("lake needs a planet");
                 if (!data.liquids.count(lake.liquid)) throw std::runtime_error("A lake needs a material of the type liquid, not " + lake.liquid);
             }
@@ -397,7 +405,7 @@ public:
     std::vector<Mesh*> rough_;         // still need the normals of their creases
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
-    std::set<std::string> dynamicNames_;
+    std::set<std::string> dynamicNames_, planetKeys_;
 
     void bind(const std::string& name, const SceneTrack& track, double seconds) {
         auto value = track.sample(seconds);
@@ -705,18 +713,19 @@ public:
         }
         if (cmd == "material") {
             processMaterial(expr);
+        } else if (cmd == "substance") {
+            processSubstance(expr);
         } else if (cmd == "shape") {
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
-        } else if (cmd == "land" || cmd == "planet") {
+        } else if (cmd == "land") {
             PhysicsScene::arity(expr, 1);
             PhysicsScene::arity(expr[1], 1);
             if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
-            data_.planet = cmd == "planet";
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
         } else if (cmd == "lake") {
-            Lake lake{0, 0, 0, 10, -1, {}};
+            PlanetSpec::Lake lake{0, 0, 0, 10, -1, {}};
             for (size_t i = 1; i + 1 < expr.size(); ++i) {
                 const auto& p = expr[i];
                 const auto& key = p.head();
@@ -730,8 +739,12 @@ public:
             }
             if (expr.size() < 3 || lake.radius <= 0) throw std::runtime_error("Expected (lake (at x z) (r meters) [(depth meters)] [(level meters)] liquid)");
             lake.liquid = PhysicsScene::symbol(expr[expr.size() - 1]);
-            if (data_.lakes.size() == 8) throw std::runtime_error("A planet has room for 8 lakes");
-            data_.lakes.push_back(lake);
+            if (data_.planetSpec.lakes.size() == 8) throw std::runtime_error("A planet has room for 8 lakes");
+            data_.planetSpec.lakes.push_back(lake);
+        } else if (cmd == "planet") {
+            processPlanet(expr);
+        } else if (cmd == "clear") {
+            processClear(expr);
         } else if (cmd == "wind") {
             if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
             double speed = 0, azimuth = 0, blown = 0;
@@ -770,7 +783,104 @@ public:
             throw std::runtime_error("Unknown scene form " + cmd);
     }
 
-    using Lake = SceneData::Lake;
+    [[noreturn]] void refuse(const SExp& at, const std::string& what) const {
+        throw std::runtime_error((file_.empty() ? "Line " : std::filesystem::path(file_).filename().string() + ", line ") + std::to_string(at.line) + ": " + what);
+    }
+
+    // (planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71 water) (weather storm) (cover 0.5) (substance rust))
+    // A second one adds what the first left open, so that scenes can share one.
+    void processPlanet(const SExp& expr) {
+        if (data_.land && !data_.planet) refuse(expr, "a scene has one land or one planet");
+        PlanetSpec& spec = data_.planetSpec;
+        const auto text = [](double v) {
+            std::ostringstream out;
+            out << v;
+            return out.str();
+        };
+        const auto number = [&](const SExp& p, const std::string& name, double low, double high, bool whole) {
+            const std::string range = name + " takes a " + (whole ? "whole " : "") + "number from " + text(low) + " to " + (high == 1e9 ? "1000000000" : text(high));
+            if (p.size() != 2 || !p[1].isNumber()) refuse(p, range);
+            const double v = p[1].asNumber();
+            if (!(v >= low && v <= high) || (whole && v != std::floor(v))) refuse(p, range + ", not " + text(v));
+            return v;
+        };
+        const auto named = [&](const SExp& p, const char* expected) {
+            if (!p.isList() || !p.size() || !p[0].isSymbol()) refuse(p.line ? p : expr, expected);
+            return p.head();
+        };
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share) and (substance name)");
+            if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
+            if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
+            else if (key == "sea") {
+                // The name of the liquid comes last, as in a lake.
+                auto share = p;
+                if (p.size() == 3) {
+                    // Water needs no material. Another liquid has to come before the planet.
+                    if (!p[2].isSymbol() || (p[2].asSymbol() != "water" && !data_.liquids.count(p[2].asSymbol()))) refuse(p, "a sea is of water" + (p[2].isSymbol() ? ", and " + p[2].asSymbol() + " is not known yet" : ""));
+                    spec.seaOf = p[2].asSymbol();
+                    share.asList().pop_back();
+                }
+                spec.sea = number(share, "sea, the share of the surface under water,", 0, PlanetSpec::mostSea, false);
+            }
+            else if (key == "landforms") {
+                std::string known;
+                const LandformsKind* kind = nullptr;
+                for (const auto& k : landformsKinds()) {
+                    known += (known.empty() ? "" : " or ") + std::string(k.name);
+                    if (p.size() > 1 && p[1].isSymbol() && p[1].asSymbol() == k.name) kind = &k;
+                }
+                if (!kind) refuse(p, "landforms are " + known + (p.size() > 1 && p[1].isSymbol() ? ", not " + p[1].asSymbol() : ""));
+                spec.landforms = kind->name;
+                for (size_t j = 2; j < p.size(); ++j) {
+                    const std::string all = spec.landforms + " takes ";
+                    const auto own = named(p[j], (all + "parameters such as (seed n)").c_str());
+                    const auto it = std::find_if(kind->parameters.begin(), kind->parameters.end(), [&](const auto& k) { return own == k.name; });
+                    if (it == kind->parameters.end()) {
+                        std::string list;
+                        for (const auto& k : kind->parameters) list += (list.empty() ? "" : " and ") + std::string(k.name);
+                        refuse(p[j], all + (list.empty() ? "no parameters" : list) + ", not " + own);
+                    }
+                    if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
+                    spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
+                }
+            } else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
+            else if (key == "weather" || key == "substance") {
+                if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
+                (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
+                if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
+            } else refuse(p, "planet takes seed, landforms, sea, weather, cover and substance, not " + key);
+        }
+        if (!planetKeys_.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
+        // Without a word on the sea there is as much as goes with the landforms.
+        if (!planetKeys_.count("sea"))
+            for (const auto& k : landformsKinds()) if (spec.landforms == k.name) spec.sea = k.sea;
+        data_.planet = true, data_.land = spec.seed;
+    }
+
+    // (clear (box x0 z0 x1 z1) (margin m)) - no plant has its foot there
+    void processClear(const SExp& expr) {
+        static const std::string form = "Expected (clear (box x0 z0 x1 z1) (margin m)), with the lowest x and z first. The margin may be left out";
+        std::optional<Clearing::Box> box;
+        std::optional<double> margin;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            if (!p.isList() || !p.size() || !p[0].isSymbol()) throw std::runtime_error(form);
+            const auto& key = p.head();
+            if (key == "box" && !box && p.size() == 5) {
+                double v[4];
+                for (int k = 0; k < 4; ++k) v[k] = PhysicsScene::number(p[size_t(k) + 1], -1e7, 1e7, "clear box");
+                box = Clearing::Box{v[0], v[1], v[2], v[3]};
+            } else if (key == "margin" && !margin && p.size() == 2)
+                margin = PhysicsScene::number(p[1], 0, 1e5, "clear margin");
+            else
+                throw std::runtime_error(form + ". Found " + key + " with " + std::to_string(p.size() - 1) + " values" + ((key == "box" && box) || (key == "margin" && margin) ? ", for the second time" : ""));
+        }
+        if (!box || box->x0 >= box->x1 || box->z0 >= box->z1) throw std::runtime_error(form);
+        const double m = margin.value_or(0);
+        data_.clearing.push_back({box->x0 - m, box->z0 - m, box->x1 + m, box->z1 + m});
+    }
 
     static bool symbolOn(const SExp& v) {
         auto name = PhysicsScene::symbol(v);
@@ -1118,12 +1228,12 @@ public:
         }
 
         // Parse and process included file
-        std::string savedBase = basePath_;
+        std::string savedBase = basePath_, savedFile = std::exchange(file_, fullPath);
         basePath_ = nestedBase;
         for (const auto& e : expressions) {
             processTopLevel(e);
         }
-        basePath_ = savedBase;
+        basePath_ = savedBase, file_ = savedFile;
         activeIncludes_.erase(fullPath);
     }
 
@@ -1302,6 +1412,30 @@ public:
         }
 
         data_.patchInstances.push_back(inst);
+    }
+
+    // (substance name (scatter r g b) (absorb r g b) (glow r g b) (ahead g) (back g) (share s))
+    // What a thing is made of, here as small particles in suspension.
+    void processSubstance(const SExp& expr) {
+        if (expr.size() < 2) throw std::runtime_error("substance requires a name");
+        const auto name = PhysicsScene::symbol(expr[1]);
+        if (data_.suspensions.count(name) || std::any_of(waterInAir.begin(), waterInAir.end(), [&](const auto& w) { return w.first == name; })) throw std::runtime_error("Duplicate substance " + name);
+        Suspension of;
+        std::set<std::string> seen;
+        for (size_t i = 2; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            const auto& key = p.head();
+            if (!seen.insert(key).second) throw std::runtime_error("Duplicate " + key + " in " + name);
+            const auto number = [&](size_t j, double lo, double hi) { return float(PhysicsScene::number(p[j], lo, hi, name + " " + key)); };
+            if (key == "scatter" || key == "absorb" || key == "glow") {
+                PhysicsScene::arity(p, 3);
+                for (size_t k = 0; k < 3; ++k) (key == "scatter" ? of.scatter : key == "absorb" ? of.absorb : of.glow)[k] = number(k + 1, 0, 100);
+            } else if (key == "ahead" || key == "back" || key == "share") {
+                PhysicsScene::arity(p, 1);
+                (key == "ahead" ? of.ahead : key == "back" ? of.back : of.share) = key == "share" ? number(1, 0, 1) : number(1, -.95, .95);
+            } else throw std::runtime_error("Unknown property " + key + " of substance " + name);
+        }
+        data_.suspensions[name] = of;
     }
 
     // (material name (type ...) (albedo r g b) ...)
@@ -1566,7 +1700,7 @@ public:
     }
 
     SceneData& data_;
-    std::string basePath_;
+    std::string basePath_, file_; // the folder, and the file included right now
     std::unordered_set<std::string> includedFiles_, activeIncludes_;
 };
 

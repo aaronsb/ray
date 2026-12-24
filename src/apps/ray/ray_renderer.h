@@ -545,6 +545,7 @@ private:
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
+        uint32_t tile = 0; // of a landscape: its level, and in the bit above whether it is an odd one
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -686,6 +687,15 @@ private:
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
     std::string m_gaussianFile;
+    std::vector<parametric::Suspension> m_suspensions; // drops and ice, then those of the scene
+    std::vector<std::string> m_suspensionNames;
+    uint32_t suspensionRow(const std::string& name) const {
+        const auto found = std::find(m_suspensionNames.begin(), m_suspensionNames.end(), name);
+        return found == m_suspensionNames.end() ? 0 : uint32_t(found - m_suspensionNames.begin());
+    }
+    // For the shader: 0 without sheets above the heaps. Else 1, plus the row of
+    // the sheets, plus 16 times that of the heaps.
+    float sheetsAbove() const;
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
     Focus focus() const;
@@ -769,6 +779,10 @@ private:
 class RayWindow : public QVulkanWindow {
     Q_OBJECT
 public:
+    // The swapchain and the device have to go before the surface. Qt sees to it
+    // in event(), which ~QWindow no longer reaches. A widget around the window
+    // does the same, but a window of its own has none.
+    ~RayWindow() override { destroy(); }
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }

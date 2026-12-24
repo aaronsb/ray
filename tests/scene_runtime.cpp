@@ -882,6 +882,67 @@ int main(int argc, char** argv) {
         const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
         CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
         CHECK(!parametric::SceneLoader::loadString(around + still + " (land (seed 3))", ball));
+        // What a scene can say of a planet, and what it hears about mistakes.
+        CHECK(ball.planetSpec.name() == "3" && ball.planetSpec.landforms == "noise" && ball.planetSpec.values.empty() && ball.planetSpec.sea == 0);
+        const std::string covers = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\")\n";
+        const auto described = [&](const std::string& planet, std::string* why) {
+            parametric::SceneData scene;
+            why->clear();
+            return parametric::SceneLoader::loadString(covers + planet, scene, "", why) && scene.planet && scene.land == scene.planetSpec.seed ? scene.planetSpec : parametric::PlanetSpec{-1, "", {}, -1};
+        };
+        std::string why;
+        auto spec = described("(planet (seed 5) (landforms plates))", &why);
+        CHECK(spec.seed == 5 && spec.landforms == "plates" && spec.values.empty() && spec.sea == .71);
+        spec = described("(let n 12) (planet (sea 0.4) (landforms plates (count $n) (seed 8)) (seed 5))", &why);
+        CHECK(spec.seed == 5 && spec.values == (std::map<std::string, double>{{"count", 12}, {"seed", 8}}) && spec.sea == .4);
+        CHECK(described("(planet (seed 5) (landforms noise) (sea 0.3))", &why).sea == .3);
+        // Spread over two forms it means the same, with the sea of the landforms
+        // unless one of them names another.
+        spec = described("(planet (seed 5)) (planet (landforms plates (count 9)) (weather storm))", &why);
+        CHECK(spec.seed == 5 && spec.landforms == "plates" && spec.values.at("count") == 9 && spec.sea == .71);
+        CHECK(described("(planet (seed 5) (sea 0.2)) (planet (landforms plates))", &why).sea == .2);
+        CHECK(described("(planet (seed 5) (landforms plates) (sea 0.6 water))", &why).sea == .6);
+        for (const auto& [text, expected] : {std::pair{"(planet (seed 1)\n(sea 0.5 methane))", "Line 3: a sea is of water, and methane is not known yet"},
+                                             {"(planet (seed 1) (sea 0.5 7))", "Line 2: a sea is of water"},
+                                             {"(planet (seed 1) (sea water))", "Line 2: sea, the share"},
+                                             {"(planet (seed 1) (sea 0.5 water water))", "Line 2: sea, the share"},
+                                             {"(planet)", "Line 2: planet needs a seed"},
+                                             {"(planet (seed 1)\n  (sea 2))", "Line 3: sea, the share of the surface under water, takes a number from 0 to 0.95, not 2"},
+                                             {"(planet (seed 1) (sea lots))", "Line 2: sea, the share"},
+                                             {"; hills\n(planet (seed 1)\n\n(landforms moon))", "Line 5: landforms are noise or plates, not moon"},
+                                             {"(planet (seed 1) (landforms plates (count 2)))", "Line 2: count of plates takes a whole number from 3 to 16, not 2"},
+                                             {"(planet (seed 1) (landforms plates (count 9.5)))", "Line 2: count of plates"},
+                                             {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
+                                             {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
+                                             {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover and substance, not moons"},
+                                             {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
+                                             {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
+                                             {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},
+                                             {"(planet (seed 1) (sea 0.5))\n(planet (sea 0.4))", "Line 3: planet has two of sea"},
+                                             {"(planet (seed 1) (weather 7))", "Line 2: weather of a planet takes a name"},
+                                             {"(land (seed 1))\n(planet (seed 1))", "Line 3: a scene has one land or one planet"}}) {
+            CHECK(described(text, &why).seed == -1);
+            if (why.rfind(expected, 0) != 0) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
+            CHECK(why.rfind(expected, 0) == 0);
+        }
+        std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
+        CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        // A second planet adds what the first left open, and nothing twice.
+        {
+            const std::string stuff = "(substance ash (scatter 0.1 0.1 0.1) (absorb 0.2 0.2 0.2))", cloudy = around + " " + stuff + " (planet (weather storm) (cover 0.4) (substance ash))";
+            parametric::SceneData sky;
+            CHECK(parametric::SceneLoader::loadString(cloudy, sky) && sky.land == 3 && sky.weather == "storm" && std::abs(sky.cloudCover - .4) < 1e-9 && sky.cloudsOf == "ash" && sky.suspensions.count("ash") == 1);
+            parametric::SceneData plain;
+            CHECK(parametric::SceneLoader::loadString(around, plain) && plain.weather.empty() && plain.cloudsOf.empty());
+            const std::string covers = around.substr(0, around.find("(planet"));
+            for (const std::string& wrong : {covers + "(planet (seed 1) (seed 2))", covers + "(land (seed 1) (seed 2))", around + " (planet (seed 4))", around + " (planet (weather fair) (weather storm))",
+                                             around + " (planet (weather fair)) (planet (weather storm))", around + " (planet (cover 0.4) (cover 0.5))", around + " (planet (cover 0.99))",
+                                             around + " (planet (substance ash))", around + " " + stuff + " (planet (substance ash) (substance ash))", around + " (planet (clouds storm))", covers + "(land (seed 3) (weather storm))"}) {
+                parametric::SceneData refused;
+                CHECK(!parametric::SceneLoader::loadString(wrong, refused));
+            }
+        }
         CHECK(loads(base)); // glass casts its light on a land as well
         parametric::SceneData breeze;
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
@@ -891,13 +952,18 @@ int main(int argc, char** argv) {
         CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (color 1))", breeze));
         parametric::SceneData shore, colored, dry;
         const std::string pond = around + " (material water (type liquid) (ior 1.333) (absorb 0.395 0.085 0.0565) (scatter 0.28 0.28 0.205) (ahead 0.924)";
-        CHECK(parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) water)" + still, shore) && shore.lakes.size() == 1);
+        CHECK(parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) water)" + still, shore) && shore.planetSpec.lakes.size() == 1);
         const auto& water = shore.liquids.at("water");
         CHECK(std::abs(water.backward() - .017f) < 1e-4f && std::abs(water.loss(1) - .09f) < .001f);
         const std::array<float, 3> endless{.004f, .018f, .020f};
         for (int k = 0; k < 3; ++k) CHECK(std::abs(water.endless()[k] / endless[k] - 1) < .02f);
         CHECK(parametric::SceneLoader::loadString(pond + " (deep 0.1 0.2 0.3)) (lake (at 0 -900) (r 200) water)" + still, colored) && colored.liquids.at("water").endless()[1] == .2f);
         CHECK(!parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) stone)" + still, dry));
+        // A sea of something other than water needs its material before the planet.
+        const std::string methane = "(material methane (type liquid) (ior 1.27) (absorb 0.1 0.1 0.1)) ";
+        parametric::SceneData titan;
+        CHECK(parametric::SceneLoader::loadString(covers + methane + "(planet (seed 1) (sea 0.5 methane))", titan) && titan.planetSpec.seaOf == "methane");
+        CHECK(!parametric::SceneLoader::loadString(covers + "(planet (seed 1) (sea 0.5 methane)) " + methane, dry));
         // Still air leaves a mirror, and wind makes slopes as Cox and Munk found them.
         const auto slopes = [](double wind) {
             const parametric::Waves w(wind, 0, 900, 9.81, {});
