@@ -543,13 +543,6 @@ void RayRenderer::LiveLand::visit(Node& n) {
     shown[n.kind].push_back(&n);
 }
 
-void RayRenderer::LiveLand::recast(const Frame& from, const Frame& to, const Vec& eyeAt) {
-    auto& c = r.m_camera;
-    std::tie(c.azimuth, c.elevation) = to.anglesFrom(from, c.forward(), c.up());
-    const auto at = to.toScene(eyeAt) + c.forward() * c.distance;
-    c.targetX = at.x(), c.targetY = at.y(), c.targetZ = at.z();
-}
-
 void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
     auto& sun = r.m_lights.sun;
     QVector3D toward;
@@ -561,30 +554,25 @@ void RayRenderer::LiveLand::turnSun(const Frame& from, const Frame& to) {
 
 // The scene file knows only the frame of the start.
 void RayRenderer::LiveLand::cameraFromStart() {
-    if (!planet || frame.at == start.at) return;
-    parametric::Vec3 at;
-    r.m_camera.getPosition(at.x, at.y, at.z);
-    recast(start, frame, start.toWorld({at.x, at.y, at.z}));
+    if (planet) r.m_camera.onPlanet(start, frame);
 }
 void RayRenderer::LiveLand::sunFromStart() {
     if (planet && frame.at != start.at) turnSun(start, frame);
 }
 
-// Everything goes to its place in the new frame, and the camera and the sun
-// read differently there. Nothing in the picture moves.
+// Everything goes to its place in the new frame, and the sun reads differently
+// there. The camera knows its place on the planet. Nothing in the picture moves.
 void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
     const Frame from = frame;
     frame = to;
     QElapsedTimer timer;
     timer.start();
     eye = to.toScene(eyeWorld);
-    recast(from, to, eyeWorld);
+    r.m_camera.follow(to);
     if (r.m_walker) r.m_walker->shift({eye.x(), eye.y(), eye.z()});
-    r.lookFrom({eye.x(), eye.y(), eye.z()});
-    for (int k : {0, 3}) {
-        const auto p = to.toScene(from.toWorld({r.m_prevCam[k], r.m_prevCam[k + 1], r.m_prevCam[k + 2]}));
-        for (int j = 0; j < 3; ++j) r.m_prevCam[k + j] = p[j];
-    }
+    r.walkFromHere();
+    for (int k : {0, 1}) r.m_prevCam[k] = to.toScene(from.toWorld(r.m_prevCam[k]));
+    r.m_prevCam[2] = to.fromScene(from, r.m_prevCam[2]);
     turnSun(from, to);
     mappedSun = to.fromScene(from, mappedSun);
     cloudSun = to.fromScene(from, cloudSun);
@@ -617,18 +605,12 @@ bool RayRenderer::LiveLand::movable() const {
 }
 
 RayRenderer::LiveLand::Vec RayRenderer::LiveLand::camera() const {
-    parametric::Vec3 at;
-    r.m_camera.getPosition(at.x, at.y, at.z);
-    return frame.toWorld({at.x, at.y, at.z});
+    return planet ? r.m_camera.world() : frame.toWorld(r.m_camera.position());
 }
 
 std::optional<Place> RayRenderer::LiveLand::place() const {
     if (!planet) return {};
-    Vec ahead{};
-    const auto look = r.m_camera.forward();
-    for (int k = 0; k < 3; ++k)
-        for (int j = 0; j < 3; ++j) ahead[k] += frame.axis[j][k] * look[j];
-    return Place::of(body, camera(), ahead);
+    return Place::of(body, camera(), r.m_camera.worldForward(), r.m_camera.worldUp());
 }
 
 std::optional<Spot> RayRenderer::LiveLand::spot() const {
@@ -669,12 +651,8 @@ void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
         dropMaps = !maps.empty();
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
-    auto& c = r.m_camera;
-    const auto look = frame.turned(to.forward());
-    c.azimuth = std::atan2(-look.x(), -look.z()), c.elevation = std::clamp(-std::asin(std::clamp(look.y(), -1.f, 1.f)), -1.569f, 1.569f);
-    if (std::hypot(look.x(), look.z()) < 1e-3f) c.azimuth = -float(to.heading * place_math::degree); // straight up or down
-    const auto at = frame.toScene(eyeWorld);
-    r.lookFrom({at.x(), at.y(), at.z()});
+    r.m_camera.stand(frame, eyeWorld, to.forward(), to.right());
+    r.walkFromHere();
     if (r.m_walking) r.startWalker();
     r.markCameraMotion();
     emit static_cast<RayWindow*>(r.m_window)->arrived();
@@ -701,9 +679,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     changed = replanted = late = false;
     if (going) {
         arrive(cmd);
-        parametric::Vec3 there;
-        r.m_camera.getPosition(there.x, there.y, there.z);
-        at = {there.x, there.y, there.z};
+        at = r.m_camera.position();
     }
     eye = at;
     focus = r.focus();
@@ -714,7 +690,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     soon = focus.leading(trail, 2);
     // The distances here suit 1200 lines through a lens of 30 mm.
     lens = std::max(1.f, r.m_window->swapChainImageSize().height() / r.m_camera.filmScale / 1500);
-    eyeWorld = frame.toWorld(at);
+    eyeWorld = camera();
     eyeSky = sky.toWorld(eye - r.cloudDrift());
     ++now;
     const bool first = now == 1;

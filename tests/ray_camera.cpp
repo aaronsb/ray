@@ -1,0 +1,185 @@
+// The camera on a planet, from the ground to far out: the scene may follow it
+// without a change in the picture, and the mouse turns it the same everywhere.
+#include "../src/apps/ray/ray_camera.h"
+#include <algorithm>
+#include <cstdio>
+
+#ifndef OTHER_RIG // a build of another camera can stand in for this one
+using Vec = LandFrame::Vec;
+struct Rig {
+    RayCamera camera;
+    Rig(const LandFrame& frame, const Vec& at, const Vec& forward, const Vec& right) { camera.stand(frame, at, forward, right); }
+    void follow(const LandFrame& to) { camera.follow(to); }
+    void mouse(float left, float down) { camera.look(left, down); }
+    const LandFrame& frame() const { return *camera.frame(); }
+    QVector3D forward() const { return camera.forward(); }
+    QVector3D up() const { return camera.up(); }
+};
+#endif
+
+using namespace land_math;
+using parametric::Planet;
+
+namespace {
+int failures = 0;
+void check(bool ok, const char* what) {
+    if (!ok) ++failures, printf("FAILED: %s\n", what);
+}
+double length(const Vec& a) { return std::sqrt(dot(a, a)); }
+Vec sum(const Vec& a, double s, const Vec& b) { return {a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]}; }
+double between(const Vec& a, const Vec& b) { return std::atan2(length(cross(a, b)), dot(a, b)); }
+Vec worldly(const LandFrame& f, const QVector3D& d) {
+    Vec out{};
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 3; ++j) out[k] += f.axis[j][k] * d[j];
+    return out;
+}
+// Places all over the ball, with both poles.
+std::vector<Vec> places() {
+    std::vector<Vec> out{{0, 1, 0}, {0, -1, 0}, unit({1e-4, 1, 0}), unit(Planet::start)};
+    for (int k = 0; k < 20; ++k) {
+        const double y = 1 - (2 * k + 1.) / 20, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+        out.push_back({r * std::cos(a), y, r * std::sin(a)});
+    }
+    return out;
+}
+constexpr double degree = M_PI / 180;
+struct View { Vec forward, right; };
+// Level against the ground: by so much below the horizon, 90 for straight down.
+View levelled(const Vec& up, double heading, double down) {
+    const auto f = LandFrame::above(up);
+    const Vec ahead = sum({}, -std::cos(heading), f.axis[2]), level = sum(ahead, std::sin(heading), f.axis[0]); // north, then east
+    return {sum(sum({}, std::cos(down), level), -std::sin(down), up), cross(level, up)};
+}
+} // namespace
+
+int main() {
+    // The scene follows the eye. Neither the direction nor the top of the
+    // picture may notice, also in views that lean.
+    double worst[2]{};
+    int looked = 0;
+    for (const double height : {10., 1e3, 1e5, 4e5, 1e6, 5e6, 2e7, 6e7})
+        for (const Vec& over : places())
+            for (int side = 0; side < 4; ++side) {
+                const auto from = LandFrame::above(over);
+                // As far to the side as the eye gets before the scene follows.
+                const double off = std::max(20000., height / 4), t = side * M_PI / 2 + .3;
+                const Vec at = sum(sum(sum(from.at, height, from.axis[1]), off * std::cos(t), from.axis[0]), off * std::sin(t), from.axis[2]);
+                const auto to = LandFrame::above(at);
+                for (const double down : {-90., -45., 0., 30., 80., 86., 89.9, 90.})
+                    for (int turn = 0; turn < 6; ++turn) {
+                        const auto view = levelled(from.axis[1], turn * M_PI / 3 + .1, down * degree);
+                        Rig rig(from, at, view.forward, view.right);
+                        const Vec ahead = worldly(rig.frame(), rig.forward()), top = worldly(rig.frame(), rig.up());
+                        rig.follow(to);
+                        worst[0] = std::max(worst[0], between(ahead, worldly(rig.frame(), rig.forward())));
+                        worst[1] = std::max(worst[1], between(top, worldly(rig.frame(), rig.up())));
+                        ++looked;
+                    }
+            }
+    printf("%d times the scene follows: the direction moves by up to %.2g degrees, the top of the picture by %.2g\n", looked, worst[0] / degree, worst[1] / degree);
+    check(worst[0] < 1e-5 && worst[1] < 1e-5, "the picture stays when the scene follows the eye");
+
+    // Far out the same way of the mouse turns the view by the same angle,
+    // wherever it looks, and nothing stops it on the way across the disc.
+    double least = 1e9, most = 0, across = 1e9;
+    for (const double height : {1.001e6, 5e6, 2e7, 6e7})
+        for (const Vec& over : places()) {
+            const auto f = LandFrame::above(over);
+            const Vec at = sum(f.at, height, f.axis[1]);
+            for (const auto& [left, down] : {std::pair{.02f, 0.f}, {0.f, .02f}, {.012f, -.016f}})
+                for (const double from : {-20., 0., 45., 80., 85., 89., 90.}) {
+                    const auto view = levelled(f.axis[1], .7, from * degree);
+                    Rig rig(f, at, view.forward, view.right);
+                    for (int k = 0; k < 3; ++k) {
+                        const Vec before = worldly(rig.frame(), rig.forward());
+                        rig.mouse(left, down);
+                        const double turned = between(before, worldly(rig.frame(), rig.forward()));
+                        least = std::min(least, turned), most = std::max(most, turned);
+                    }
+                }
+            // From 30 degrees before the center to 30 behind it.
+            const auto view = levelled(f.axis[1], 1.2, 60 * degree);
+            Rig rig(f, at, view.forward, view.right);
+            const Vec before = worldly(rig.frame(), rig.forward());
+            for (int k = 0; k < 60; ++k) rig.mouse(0, float(degree));
+            across = std::min(across, between(before, worldly(rig.frame(), rig.forward())));
+        }
+    printf("A step of %.3f degrees with the mouse turns the view by %.3f to %.3f, and 60 across the disc by at least %.1f\n", .02 / degree, least / degree, most / degree, across / degree);
+    check(least > .0199 && most < .0201, "far out the mouse turns the view the same everywhere");
+    check(across > 59.9 * degree, "nothing stops the view at the center of the disc");
+#ifndef OTHER_RIG
+    // Near the ground it is the camera there always was: around the vertical,
+    // up and down, with a stop short of straight down, and a level horizon.
+    double off = 0;
+    for (const double height : {2., 500., 9e4})
+        for (const Vec& over : places()) {
+            const auto f = LandFrame::above(over);
+            const auto view = levelled(f.axis[1], 0, 0);
+            Rig rig(f, sum(f.at, height, f.axis[1]), view.forward, view.right);
+            float azimuth = 0, elevation = 0;
+            for (int k = 0; k < 400; ++k) {
+                const float left = .05f * std::sin(k * 1.7f), down = .04f * std::cos(k * .11f);
+                rig.mouse(left, down);
+                azimuth += left, elevation = std::clamp(elevation + down, -1.5f, 1.5f);
+                const QVector3D ahead(-std::sin(azimuth) * std::cos(elevation), -std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)), side(std::cos(azimuth), 0, -std::sin(azimuth));
+                off = std::max({off, double((rig.forward() - ahead).length()), double((rig.camera.right() - side).length())});
+            }
+        }
+    printf("Near the ground it differs from azimuth and elevation by %.2g\n", off);
+    check(off < 2e-5, "near the ground the mouse does what it always did");
+
+    // From far out, leaning any way, down to the ground. The horizon levels
+    // itself on the way, without a jerk, and what is ahead stays ahead.
+    double lean = 0, jerk = 0, drift = 0;
+    for (const Vec& over : places())
+        for (int k = 0; k < 12; ++k) {
+            const auto f = LandFrame::above(over);
+            Rig rig(f, sum(f.at, 3e6, f.axis[1]), levelled(f.axis[1], k, (k % 5) * .25).forward, levelled(f.axis[1], k, (k % 5) * .25).right);
+            for (int j = 0; j < 40; ++j) rig.mouse(.1f * std::sin(j + k), .1f * std::cos(1.3f * j)); // tumbles
+            // Look at the horizon again, however the picture leans.
+            Vec look = worldly(f, rig.forward()), up = unit(sum(f.axis[1], .2 * std::sin(k), f.axis[0]));
+            const Vec level = unit(sum(look, -dot(look, f.axis[1]) - .1 * (k % 7), f.axis[1])), t = unit(cross(level, up)), b = cross(t, level);
+            const double a = k * .52;
+            rig.camera.stand(f, sum(f.at, 3e6, f.axis[1]), level, sum(sum({}, std::cos(a), t), std::sin(a), b));
+            for (int j = 0; j < 1800; ++j) {
+                const double height = rig.camera.height();
+                const Vec before = worldly(f, rig.up()), ahead = worldly(f, rig.forward());
+                rig.camera.move(QVector3D(0, float(-.01 * height), 0), 1 - std::exp(-1 / 36.));
+                jerk = std::max(jerk, between(before, worldly(f, rig.up())));
+                drift = std::max(drift, between(ahead, worldly(f, rig.forward())));
+            }
+            const Vec here = unit(rig.camera.world());
+            check(rig.camera.height() < 1000 && dot(worldly(f, rig.up()), here) > 0, "a camera that came down stands upright");
+            lean = std::max(lean, std::abs(std::asin(dot(worldly(f, rig.camera.right()), here))));
+        }
+    printf("After 30 seconds of descent the horizon leans by up to %.2g degrees. It turned by up to %.2f degrees in a frame, and the direction by %.2g\n", lean / degree, jerk / degree, drift / degree);
+    check(lean < 1e-4, "the horizon is level near the ground");
+    check(jerk < 1 * degree && drift < 1e-5, "it levels itself gently, around the direction of the view");
+
+    // A camera that rests keeps every bit, also when the scene follows it.
+    {
+        const auto f = LandFrame::above(Planet::start);
+        const auto view = levelled(f.axis[1], .4, .2);
+        RayCamera camera;
+        camera.stand(f, sum(f.at, 3e5, f.axis[1]), view.forward, sum(view.right, .4, f.axis[1]));
+        const auto before = camera;
+        camera.follow(LandFrame::above(sum(f.at, 3e4, f.axis[0])));
+        check(camera.stands(before) && camera != before, "nothing but the numbers in the scene changes");
+        camera.follow(f);
+        check(camera == before, "and those come back");
+        // The other ways to turn it keep what they turn around.
+        const auto around = camera.target();
+        camera.rotate(.3f, .1f), camera.zoom(2);
+        check((camera.target() - around).length() < .1f && !camera.stands(before), "it circles and nears a point ahead"); // floats at 300 km
+        const Vec at = camera.world();
+        camera.turn(20), camera.nudge(1e-4f, 1e-4f), camera.look(.1f, 0);
+        check(camera.world() == at, "and turns on the spot");
+        // Its own pixels: what the shaders get gives the axes it has here.
+        const auto ahead = (camera.aim() - camera.position()).normalized(), side = QVector3D::crossProduct(ahead, camera.over()).normalized();
+        check((ahead - camera.forward()).length() < 1e-4f && (side - camera.right()).length() < 1e-4f, "the shaders see the same axes");
+    }
+#endif
+    if (failures) return printf("%d failed\n", failures), 1;
+    printf("Ray camera: all checks passed\n");
+}

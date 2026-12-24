@@ -221,7 +221,6 @@ struct RayRenderer::LiveLand {
     Frame next; // that the maps in work are for
     void refreshMaps(VkCommandBuffer cmd, bool first);
     void move(VkCommandBuffer cmd, const Frame& to);
-    void recast(const Frame& from, const Frame& to, const Vec& eyeAt);
     void turnSun(const Frame& from, const Frame& to);
     void moveSky(VkCommandBuffer cmd);
     std::vector<WorldTree::Placed> standing(const Frame& in) const;

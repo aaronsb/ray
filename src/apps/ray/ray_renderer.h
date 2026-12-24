@@ -31,6 +31,7 @@
 #include "../../parametric/lights/lights.h"
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
+#include "ray_camera.h"
 
 using parametric::CSGScene;
 using parametric::CSGPrimitive;
@@ -85,102 +86,6 @@ struct RayPushConstants {
     uint32_t updateGI;     // 0 display, otherwise light-field pass
     uint32_t numMeshes;  // Local mesh asset count
     uint32_t causticPasses;    // Completed photon passes
-};
-
-// Simple orbit camera
-struct RayCamera {
-    float filmScale = .8f;
-    float distance = 18.0f;
-    float azimuth = 0.3f;
-    float elevation = 0.5f;
-    float targetX = 0.0f;
-    float targetY = 1.0f;
-    float targetZ = 0.0f;
-
-    // Only azimuth changes. Even steep authored views keep their exact elevation.
-    void orbit(float degrees) {
-        azimuth = std::remainder(azimuth + qDegreesToRadians(degrees), qDegreesToRadians(360.f));
-    }
-
-    // Sample the same closed path by index so a slow frame cannot change
-    // the next camera. Short sweeps use one revolution to avoid aliasing.
-    RayCamera sweep(int index, int count) const {
-        if (!index) return *this;
-        RayCamera pose = *this;
-        const float phase = 2.f * float(M_PI) * index / count;
-        const bool full = count >= 16;
-        pose.orbit(360.f * (full ? 3 : 1) * index / count);
-        pose.elevation = std::clamp(elevation + qDegreesToRadians(25.f) *
-            std::sin((full ? 5 : 1) * phase), -1.48f, 1.48f);
-        pose.distance *= 1.f + .15f * std::sin((full ? 7 : 1) * phase);
-        return pose;
-    }
-
-    void rotate(float dAzimuth, float dElevation) {
-        azimuth += dAzimuth;
-        elevation += dElevation;
-        elevation = std::clamp(elevation, -1.5f, 1.5f);
-    }
-
-    QVector3D forward() const {
-        return {-std::sin(azimuth) * std::cos(elevation), -std::sin(elevation),
-                -std::cos(azimuth) * std::cos(elevation)};
-    }
-    QVector3D right() const { return {std::cos(azimuth), 0, -std::sin(azimuth)}; }
-    QVector3D up() const { return QVector3D::crossProduct(right(), forward()); }
-    void screenPan(float dx, float dy, float height) {
-        auto delta = (up() * dy - right() * dx) * (filmScale * distance / height);
-        targetX += delta.x();
-        targetY += delta.y();
-        targetZ += delta.z();
-    }
-    void zoom(float delta) {
-        distance *= std::exp(-delta * .1f);
-        distance = std::clamp(distance, 1.0f, 50.0f);
-    }
-
-    // Drag in the ground plane or constrain movement to world Y.
-    void pan(float dx, float dy, bool vertical = false) {
-        const float speed = distance * 0.01f;
-        if (vertical) {
-            targetY -= dy * speed;
-            return;
-        }
-        // Forward vector (from camera to target, in XZ plane)
-        float forwardX = -std::sin(azimuth);
-        float forwardZ = -std::cos(azimuth);
-
-        // Right vector (perpendicular to forward, in XZ plane)
-        float rightX = std::cos(azimuth);
-        float rightZ = -std::sin(azimuth);
-
-        targetX += (rightX * dx - forwardX * dy) * speed;
-        targetZ += (rightZ * dx - forwardZ * dy) * speed;
-    }
-
-    void getPosition(float& x, float& y, float& z) const {
-        x = targetX + distance * std::cos(elevation) * std::sin(azimuth);
-        y = targetY + distance * std::sin(elevation);
-        z = targetZ + distance * std::cos(elevation) * std::cos(azimuth);
-    }
-
-    // The point that tells the shaders where the camera looks. They subtract
-    // the eye from it. Thousands of kilometers out a float only knows meters,
-    // so a target a few steps ahead would turn the view by degrees, and it
-    // has to lie further away.
-    QVector3D aim() const {
-        QVector3D eye;
-        getPosition(eye[0], eye[1], eye[2]);
-        const float out = eye.length();
-        return out > 1000 * distance ? eye + forward() * out : QVector3D(targetX, targetY, targetZ);
-    }
-
-    bool operator==(const RayCamera& other) const {
-        return filmScale == other.filmScale && distance == other.distance && azimuth == other.azimuth &&
-               elevation == other.elevation && targetX == other.targetX &&
-               targetY == other.targetY && targetZ == other.targetZ;
-    }
-    bool operator!=(const RayCamera& other) const { return !(*this == other); }
 };
 
 class RayRenderer : public QVulkanWindowRenderer {
@@ -349,6 +254,7 @@ private:
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
     RayCamera m_walkCamera;           // the last camera that the walker set
+    QVector3D m_walkEye;              // where the walker's eyes were then
     float m_walkHeight = 1.6f;
     size_t m_walkerInstances = 0;
     bool m_flying = false; // while walking on a land
@@ -357,7 +263,7 @@ private:
     void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
-    void lookFrom(const parametric::Vec3& eye);
+    void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -490,9 +396,10 @@ private:
     QImage m_radianceProbe;
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
+    static constexpr VkDeviceSize cameraHeader = 96 + sizeof(LightField::Changes); // before the probe, see CameraHistory in scene_buffers.glsl
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
-    float m_prevCam[6] = {0, 0, 0, 0, 0, 0};  // Position and target of the previous frame
+    QVector3D m_prevCam[3];  // Position, target and up of the previous frame
     bool m_prevCamValid = false;
 
     // Tessellated mesh geometry (bindings 1-3)
