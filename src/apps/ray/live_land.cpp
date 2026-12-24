@@ -582,7 +582,7 @@ void RayRenderer::LiveLand::logCoarse() {
             latest = now, longest = std::max(longest, time - from);
         }
     const auto share = [&](int k) { return area[k] > 0 ? late[k] / area[k] : 0; };
-    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu, unforeseen ones took %.1f frames\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started, store->delay());
+    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started);
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
