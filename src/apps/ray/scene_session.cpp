@@ -266,7 +266,10 @@ bool SceneSession::command(const QJsonArray& args) {
         const auto text = address ? address() : QString();
         if (text.isEmpty()) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));
         QApplication::clipboard()->setText(text);
-        say(tr("Copied %1").arg(text));
+        // Wayland lets only the window with the focus set the clipboard, and
+        // tells nobody. From the terminal the address itself has to do.
+        const bool copied = QGuiApplication::platformName() != "wayland" || QGuiApplication::focusWindow();
+        say(copied ? tr("Copied %1").arg(text) : tr("The address is %1").arg(text));
         return true;
     }
     remark.clear();
@@ -303,10 +306,11 @@ bool SceneSession::command(const QJsonArray& args) {
     return true;
 }
 
-bool SceneSession::waiting() const { return arrival && arrival->isActive(); }
+bool SceneSession::arriving() const { return arrival && arrival->isActive(); }
+bool SceneSession::waiting() const { return arriving() || (window && !accepting); }
 
 void SceneSession::arrived() {
-    if (!waiting()) return;
+    if (!arriving()) return;
     arrival->stop();
     resumeInput();
 }
@@ -593,7 +597,7 @@ void SceneSession::showInspector(const Scene& scene) {
     scroll->setWidget(content);
     scroll->setWidgetResizable(true);
     auto* layout = new QVBoxLayout(content);
-    contactInfo = nullptr, spotInfo = nullptr, newSpot.reset();
+    contactInfo = nullptr, spotInfo = nullptr, spotIsNew = true;
     if (scene.planet) addPlace(layout);
     if (scene.splats || !scene.viewpoints.empty()) addCaptureControls(layout, scene);
     targets = nullptr;
@@ -834,8 +838,8 @@ void SceneSession::addPlace(QVBoxLayout* layout) {
 
 // Every frame of a moving camera has another place. The label shows ten of them
 // a second at most, the last one always, and none while nobody sees it.
-void SceneSession::updateSpot(const Spot& spot) {
-    newSpot = spot;
+void SceneSession::moved() {
+    spotIsNew = true;
     showSpot();
 }
 
@@ -846,12 +850,14 @@ void SceneSession::showSpot() {
         spotRest->setInterval(100);
         spotRest->callOnTimeout([this] { showSpot(); });
     }
-    if (!spotInfo || !newSpot || !spotInfo->isVisible() || spotRest->isActive()) return;
-    const Spot spot = *std::exchange(newSpot, {});
+    if (!spotInfo || !spotIsNew || !spotInfo->isVisible() || spotRest->isActive()) return;
+    const auto now = spot ? spot() : std::nullopt;
+    if (!now) return;
+    spotIsNew = false;
     spotRest->start();
     const auto degrees = [](double v) { return QString::number(v, 'f', 5) + QString::fromUtf8("°"); };
     spotInfo->setText(tr("Latitude %1    Longitude %2\nHeight %3    %4")
-                          .arg(degrees(spot.latitude), degrees(spot.longitude), QString::fromStdString(Spot::length(spot.height)), QString::fromStdString(spot.overGround())));
+                          .arg(degrees(now->latitude), degrees(now->longitude), QString::fromStdString(Spot::length(now->height)), QString::fromStdString(now->overGround())));
 }
 
 // How bright a landscape looks: by eyes that adapt, by hand, or both.

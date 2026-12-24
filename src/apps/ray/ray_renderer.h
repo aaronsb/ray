@@ -550,7 +550,7 @@ private:
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
-    std::optional<Spot> m_reportedSpot;
+    std::optional<Place> m_reportedPlace;
     std::optional<Place> m_recordedPlace; // of the last frame, for pictures of it
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
@@ -795,7 +795,7 @@ signals:
     void exposureChanged(float stops, bool adapts);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
-    void spotChanged(const Spot& spot); // on a planet
+    void placeChanged(); // on a planet
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void walkChanged(bool on);
     void arrived(); // where goto has sent the camera

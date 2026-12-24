@@ -237,6 +237,20 @@ int main(int argc, char** argv) {
         type(p, "expo");
         type(p, "s\t-1");
         CHECK(p.text() == "exposure -1" && p.offers.empty());
+        // Control characters of two bytes stay out too, also in pieces.
+        type(p, "\x05\x15" "fly\u009b2J\xc2"), type(p, "\x85" "\u00a0\u00c2");
+        CHECK(p.text() == "fly2J\u00a0\u00c2");
+        // Wide letters take two columns, and accents of their own none.
+        for (int width = 5; width < 60; ++width)
+            for (int steps = 0; steps < 32; ++steps) {
+                Prompt q;
+                for (int i = 0; i < 15; ++i) q.type("\u5c71e\u0301");
+                for (int i = 0; i < steps; ++i) q.type("\x1b[D");
+                const auto shown = plain(q.show(width, true));
+                size_t taken = 0;
+                for (size_t i = 0; i < shown.size(); ++i) taken += shown.compare(i, 3, "\u5c71") == 0 ? 2 : (shown[i] & 0x80) ? 0 : 1;
+                CHECK(taken <= size_t(width) && taken + 3 >= std::min<size_t>(width, 47 - (steps ? 1 : 0)));
+            }
         for (int width = 1; width < 60; ++width)
             for (int steps = 0; steps < 45; ++steps) {
                 Prompt q;

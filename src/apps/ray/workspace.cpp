@@ -671,16 +671,21 @@ void SceneSession::setupCommands() {
                         [this, path] { open(path); });
             }
         } else {
-            // A typed command comes first. One that lacks something comes last
-            // with what is wrong, so that Enter takes a menu entry that fits.
+            // A typed command comes first. One that lacks something, or does not
+            // work here, comes last with what is wrong, so that Enter takes a
+            // menu entry that fits.
             QListWidgetItem* unfinished = nullptr;
             const auto* typed = words.isEmpty() ? nullptr : commands::find(words[0]);
             if (typed && typed->example) {
-                const auto wrong = commands::parse(query).error;
+                const auto parsed = commands::parse(query);
+                const auto now = here ? here() : commands::Here{};
+                const bool elsewhere = parsed.error.isEmpty() && typed->where && !typed->where->here(now);
+                const auto wrong = elsewhere ? commands::noEffect(parsed.args, now) : parsed.error;
                 auto* row = new QListWidgetItem(commands::usage(*typed) + "     ·     " + (wrong.isEmpty() ? commands::tooltip(typed->name) : wrong));
                 row->setData(Qt::UserRole, words.size() > 1 || typed->arguments.empty() ? query : query + " ");
                 row->setData(Qt::UserRole + 1, int(line->actions.size()));
-                if (!wrong.isEmpty()) row->setData(Qt::UserRole + 2, row->data(Qt::UserRole)), unfinished = row;
+                if (!wrong.isEmpty()) unfinished = row;
+                if (!parsed.error.isEmpty()) row->setData(Qt::UserRole + 2, row->data(Qt::UserRole));
                 line->actions.push_back([this, query] {
                     if (const auto why = run(query); !why.isEmpty()) statusBar()->showMessage(why, 8000);
                 });

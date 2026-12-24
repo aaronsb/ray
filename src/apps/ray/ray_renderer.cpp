@@ -637,9 +637,9 @@ void RayRenderer::startNextFrame() {
         m_reportedOrbit = orbit;
         emit static_cast<RayWindow*>(m_window)->orbitChanged(orbit[0], orbit[1], orbit[2], orbit[3], orbit[4]);
     }
-    if (const auto here = spot(); here && !(here == m_reportedSpot)) {
-        m_reportedSpot = here;
-        emit static_cast<RayWindow*>(m_window)->spotChanged(*here);
+    if (const auto here = place(); here && !(here == m_reportedPlace)) {
+        m_reportedPlace = here;
+        emit static_cast<RayWindow*>(m_window)->placeChanged();
     }
     m_lastFrameTime = now;
     const auto frame = m_window->currentFrame();
@@ -3932,9 +3932,9 @@ bool RayRenderer::fieldCommand(const QString& name, bool on) {
         m_field.relight |= m_field.shifted != on;
         m_field.shifted = on;
     } else {
-        m_field.coverage = on && name == "field-coverage";
-        m_field.bounce = on && name == "indirect-light";
-        m_field.flux = on && name == "room-caustics";
+        auto& view = name == "field-coverage" ? m_field.coverage : name == "indirect-light" ? m_field.bounce : m_field.flux;
+        if (on) m_field.coverage = m_field.bounce = m_field.flux = false;
+        view = on;
     }
     markCameraMotion();
     return true;

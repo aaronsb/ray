@@ -1,6 +1,6 @@
 # ADR-019: Places in nested frames
 
-> Working draft. The address of a place on a planet is being built. The frames above a planet are only a plan.
+> Working draft. A place on a planet has an address, `goto` brings the camera there, and the display shows where it is. The frames above a planet are only a plan.
 
 Status: Draft
 Date: 2026-12-23
@@ -10,7 +10,7 @@ Reversibility: reversible now, expensive once saved places and scenes use the ad
 
 ## Context
 
-Ray has one planet, and a place on it is a number of meters from its center. A scene says where its camera is in the frame of the start, which gives numbers such as `-1436688.7 -3268855.7 -5379993.2` for a hill at noon. Nobody can read that, type it or tell a friend. The program does not show where the camera is either, so a strange spot is hard to find again.
+Ray has one planet, and a place on it is a number of meters from its center. A scene says where its camera is in the frame of the start, which gives numbers such as `-1436688.7 -3268855.7 -5379993.2` for a hill at noon. Nobody can read that, type it or tell a friend. Before addresses the program did not show where the camera was either, so a strange spot was hard to find again.
 
 Later there may be more bodies: a moon, other planets, other stars. A double holds 53 bits. Counted in meters, that is a tenth of a millimeter across the orbit of the Earth, 2 mm across the solar system, and more than 100 km across a galaxy. Another unit does not help, since the number of digits stays the same. So no single set of coordinates serves for everything, and what counts as standing still depends on the body one stands on.
 
@@ -47,13 +47,13 @@ Later there may be more bodies: a moon, other planets, other stars. A double hol
 | Part | State |
 | --- | --- |
 | Body and scene frame | `Planet` and `LandFrame`, for one body |
-| Address, and a command to go there | In work |
+| Address, a command to go there, and a display of where one is | `Place` and `Spot`, `goto` and `copy-address`. Pictures carry the address |
 | The body turns, and the sun is a place and not a direction | Missing. A scene gives the direction of its sun |
 | Tiles, clouds, air and light memory know which body they belong to | Missing. Radius and air are constants |
 | A second body in the sky, first as a lit ball | Missing |
 | System and galaxy | Missing |
 
-A useful order: the address, then a planet that turns under a sun with a place, then a moon. The moon is the first real test, since it needs two bodies, their common frame and the change from one to the other.
+A useful order from here: a planet that turns under a sun with a place, then a moon. The moon is the first real test, since it needs two bodies, their common frame and the change from one to the other.
 
 ## Consequences
 

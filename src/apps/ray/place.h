@@ -18,6 +18,9 @@ struct Place {
     static Place of(std::string body, const Vec& world, const Vec& forward);
     Vec world() const;
     Vec forward() const;
+    bool operator==(const Place& o) const {
+        return body == o.body && latitude == o.latitude && longitude == o.longitude && height == o.height && heading == o.heading && pitch == o.pitch;
+    }
     std::string text() const; // body@latitude,longitude,height,heading,pitch
     // Heading and pitch may be missing. What is wrong with a text goes to why.
     static std::optional<Place> read(std::string_view text, std::string* why = nullptr);

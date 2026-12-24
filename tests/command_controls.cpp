@@ -39,13 +39,13 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     SceneSession session(false, false);
     QJsonArray last;
-    bool willing = true;
+    bool willing = true, holdFrame = false; // the first frame, which makes a scene ready
     commands::Here here;
     QString remark;
     session.createWindow = [&](std::unique_ptr<SceneSession::Scene>) {
         session.dispatch = [&](const QJsonArray& args) { return last = args, session.remark = remark, willing; };
         session.here = [&] { return here; };
-        session.ready();
+        if (!holdFrame) session.ready();
         return std::make_unique<QWidget>();
     };
     CHECK(session.run("walk on").contains("not ready"));
@@ -158,11 +158,26 @@ int main(int argc, char** argv) {
     CHECK(lookUp("pause tr") > 1 && row("Pause / resume tracks") == 0 && list->item(list->count() - 1)->text().contains("pause takes no values"));
     press(Qt::Key_Return);
     CHECK(last == QJsonArray{"pause-tracks"});
+    // The bare word is a command for physics, which this scene does not have.
+    session.here = [] {
+        commands::Here here;
+        here.editor = here.tracks = true;
+        return here;
+    };
+    for (const auto& [word, start, sent] : {std::tuple{"pause", "Pause / resume tracks", "pause-tracks"}, std::tuple{"restart", "Restart tracks", "restart-tracks"}}) {
+        CHECK(lookUp(word) > 1 && row(start) == 0 && list->item(list->count() - 1)->text().contains("works only"));
+        press(Qt::Key_Return);
+        CHECK(last == QJsonArray{sent});
+    }
+    session.here = {};
 
     // Only a scene on a planet shows where the camera is and copies its address.
     willing = true;
     CHECK(!session.findChild<QLabel*>("spot") && !session.findChild<QDoubleSpinBox*>("exposure"));
-    session.updateSpot({1, 2, 3, 4}); // which nobody shows here
+    Spot place{1, 2, 3, 4};
+    int asked = 0;
+    session.spot = [&] { return ++asked, std::optional(place); };
+    session.moved(); // which nobody shows here
     QApplication::clipboard()->setText("before");
     CHECK(session.run("copy-address") == "copy-address works only on a planet." && QApplication::clipboard()->text() == "before");
     QTemporaryDir folder;
@@ -176,19 +191,21 @@ int main(int argc, char** argv) {
     auto* spot = session.findChild<QLabel*>("spot");
     CHECK(spot);
     // Nobody sees the panel yet, so the label waits, and catches up when it shows.
-    session.updateSpot({43.6907387, -10.0435876, 500.06, 336.21});
-    CHECK(spot->text().isEmpty());
+    place = {43.6907387, -10.0435876, 500.06, 336.21};
+    session.moved();
+    CHECK(spot->text().isEmpty() && !asked); // the height of the ground takes time
     auto* dock = session.findChild<QDockWidget*>("developerDock");
     dock->show();
     app.processEvents();
     for (const char* part : {"Latitude 43.69074", "Longitude -10.04359", "Height 500.1 m", "336.2 m above ground"}) CHECK(spot->text().contains(part));
     // A moving camera sends one for every frame. Most are left out, the last is not.
-    for (int i = 1; i <= 50; ++i) session.updateSpot({double(i), 0, 0, 0});
-    CHECK(!spot->text().contains("Latitude 50.00000"));
+    asked = 0;
+    for (int i = 1; i <= 50; ++i) place = {double(i), 0, 0, 0}, session.moved();
+    CHECK(!spot->text().contains("Latitude 50.00000") && asked <= 1);
     for (int i = 0; i < 200 && !spot->text().contains("Latitude 50.00000"); ++i) app.processEvents(QEventLoop::AllEvents, 10), QThread::msleep(10);
     CHECK(spot->text().contains("Latitude 50.00000"));
     for (int i = 0; i < 20; ++i) app.processEvents(QEventLoop::AllEvents, 10), QThread::msleep(10);
-    session.updateSpot({51, 0, 0, 0}); // after a rest at once
+    place = {51, 0, 0, 0}, session.moved(); // after a rest at once
     CHECK(spot->text().contains("Latitude 51.00000"));
     dock->hide();
     const QString valley = "1@43.6907387,-10.0435876,500.06,7.59,-5.67";
@@ -206,6 +223,14 @@ int main(int argc, char** argv) {
     CHECK(session.waiting() && !resumed);
     session.arrived();
     CHECK(!session.waiting() && resumed == 1);
+    // What is pasted after reload waits until the scene shows, as in a script.
+    holdFrame = true;
+    CHECK(session.run("reload").isEmpty() && session.waiting() && resumed == 1);
+    session.arrived(); // of an older goto, which ends nothing
+    CHECK(session.waiting() && resumed == 1);
+    holdFrame = false;
+    session.ready();
+    CHECK(!session.waiting() && resumed == 2);
     session.resumed = {};
     // It has air as well, so the exposure is there too.
     CHECK(session.findChild<QDoubleSpinBox*>("exposure") && session.findChild<QCheckBox*>("eye-adapts"));
