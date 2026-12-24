@@ -1,4 +1,5 @@
 #include "climate.h"
+#include "globe.h"
 #include "rules.h"
 #include <string_view>
 
@@ -9,8 +10,9 @@ constexpr double degree = M_PI / 180, km = 1000;
 constexpr const char* names[] = {"-", "Af", "Am", "Aw", "BWh", "BWk", "BSh", "BSk", "Csa", "Csb", "Csc", "Cwa", "Cwb", "Cwc", "Cfa", "Cfb", "Cfc",
                                  "Dsa", "Dsb", "Dsc", "Dsd", "Dwa", "Dwb", "Dwc", "Dwd", "Dfa", "Dfb", "Dfc", "Dfd", "ET", "EF"};
 
-// Each number below was measured on the Earth for its own sake. None is fitted
-// to the map of climates.
+// None of these is fitted to the map of climates. The first two were measured on
+// the Earth for their own sake, the third is fitted to three cities, and the
+// fourth is a guess.
 constexpr double dries = 600 * km;    // rain falls to a third this far from a sea (Makarieva and Gorshkov 2007, table 1)
 constexpr double thick = 2200;        // meters in which the vapor in the air falls to a third
 constexpr double hardens = 4500 * km; // land on the way of the wind that makes winters hard. Moscow, Omsk and Yakutsk give this
@@ -97,7 +99,7 @@ double Climate::Place::spread() const {
 }
 
 Climate::Place Climate::at(const Vec& up, double height) const {
-    const double y = std::clamp(up[1], -1., 1.), lat = std::asin(y), lon = std::atan2(-up[2], up[0]), around = std::cos(lat);
+    const double y = std::clamp(up[1], -1., 1.), lat = std::asin(y), lon = globe::longitude(up), around = std::cos(lat);
     // The air sinks where it has come as far toward the pole as the turning of
     // the ball lets it. That latitude grows as the ball slows (Held and Hou
     // 1980), so the belts are those of the Earth, stretched.
@@ -114,7 +116,7 @@ Climate::Place Climate::at(const Vec& up, double height) const {
         for (int k = steps; k >= 0; --k) {
             const double way = first * std::pow(wider, k), away = (way - first) / (wider - 1); // from the stop before, and to here
             const double there = lon + (s ? 1 : -1) * away / (Planet::radius * std::max(around, .05));
-            const Vec p{around * std::cos(there), y, -around * std::sin(there)};
+            const Vec p = globe::direction(lat, there);
             stops[s][k] = {world.sea ? world.sea(p, way / 2) : 0, std::max(0., world.height(p, way / 2))};
             seas += way * stops[s][k].sea, length += way;
         }

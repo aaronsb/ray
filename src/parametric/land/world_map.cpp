@@ -1,10 +1,12 @@
 #include "world_map.h"
+#include "globe.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -23,6 +25,7 @@ WorldMap::WorldMap(const std::string& path) {
     std::string line;
     if (!std::getline(in, line) || line != "ray-map 1") wrong("does not start with \"ray-map 1\"");
     int wide = 0, high = 0;
+    double step = 0;
     std::optional<float> none;
     std::vector<std::string> names;
     bool data = false;
@@ -52,8 +55,21 @@ WorldMap::WorldMap(const std::string& path) {
     if (!data) wrong("has no line \"data\"");
     if (names.empty()) wrong("names no fields");
     if (wide < 1 || high < 1 || wide > 1 << 16 || high > 1 << 16 || !(step > 0)) wrong("has no size, or one that cannot be");
-    if (wide * step > 360 + 1e-6 || south < -90 - 1e-6 || south + high * step > 90 + 1e-6) wrong("reaches further than around the ball");
-    around = std::abs(wide * step - 360) < 1e-6;
+    // The step of a file is often rounded, so half a cell is let pass. A map
+    // that goes around, or from pole to pole, gets the exact step.
+    const double spare = step / 2;
+    if (!(wide * step < 360 + spare && south > -90 - spare && south + high * step < 90 + spare)) wrong("reaches further than around the ball");
+    stepX = stepY = step;
+    around = wide * step > 360 - spare;
+    if (around) stepX = 360. / wide;
+    if (south < -90 + spare && south + high * step > 90 - spare) south = -90, stepY = 180. / high;
+    // Nothing is stored before the file is known to hold that much.
+    const size_t cells = size_t(wide) * high;
+    const auto from = in.tellg();
+    in.seekg(0, std::ios::end);
+    const size_t held = size_t(in.tellg() - from) / sizeof(float);
+    in.seekg(from);
+    if (held < cells * names.size()) wrong("ends before the field \"" + names[held / cells] + "\" does");
     for (const auto& name : names) {
         Grid grid{wide, high, std::vector<float>(size_t(wide) * high)};
         if (!in.read(reinterpret_cast<char*>(grid.value.data()), std::streamsize(grid.value.size() * sizeof(float)))) wrong("ends before the field \"" + name + "\" does");
@@ -63,7 +79,7 @@ WorldMap::WorldMap(const std::string& path) {
     if (in.peek() != std::ifstream::traits_type::eof()) wrong("goes on after its last field");
 }
 
-WorldMap::WorldMap(const Planet& planet) : step(.25), around(true) {
+WorldMap::WorldMap(const Planet& planet) : stepX(.25), stepY(.25), around(true) {
     constexpr int wide = 1440, high = 720;
     const bool sea = planet.seaLevel() != Planet::none;
     const double zero = sea ? planet.seaLevel() : 0;
@@ -74,12 +90,11 @@ WorldMap::WorldMap(const Planet& planet) : step(.25), around(true) {
         pool.emplace_back([&] {
             for (int j; (j = next++) < high;)
                 for (int i = 0; i < wide; ++i) {
-                    const double lat = (south + (j + .5) * step) * degree, lon = (west + (i + .5) * step) * degree;
-                    const Vec up{std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+                    const Vec place = globe::direction((south + (j + .5) * stepY) * degree, (west + (i + .5) * stepX) * degree);
                     const size_t k = size_t(j) * wide + i;
-                    height.value[k] = float(planet.height(up, 25000) - zero);
+                    height.value[k] = float(planet.height(place, 25000) - zero);
                     // A coast has more detail than the mean of such a cell.
-                    if (sea) share.value[k] = planet.water(up, 4096, false).wet();
+                    if (sea) share.value[k] = planet.water(place, 4096, false).wet();
                 }
         });
     for (auto& t : pool) t.join();
@@ -90,7 +105,7 @@ WorldMap::WorldMap(const Planet& planet) : step(.25), around(true) {
 void WorldMap::save(const std::string& path) const {
     std::ofstream out(path, std::ios::binary);
     const Grid& first = fields[0].levels[0];
-    out << "ray-map 1\nsize " << first.wide << " " << first.high << "\nfrom " << west << " " << south << "\nstep " << step << "\nunknown -1e9\n";
+    out << "ray-map 1\nsize " << first.wide << " " << first.high << "\nfrom " << west << " " << south << "\nstep " << std::setprecision(12) << stepY << "\nunknown -1e9\n";
     if (!table.empty()) out << "classes " << std::filesystem::absolute(table).string() << "\n";
     out << "fields";
     for (const auto& f : fields) out << " " << f.name;
@@ -132,14 +147,14 @@ const WorldMap::Field* WorldMap::find(const std::string& name) const {
     return nullptr;
 }
 
-double WorldMap::value(const Field& field, int level, const Vec& up, bool smooth) const {
+double WorldMap::value(const Field& field, int level, const Vec& place, bool smooth) const {
     const Grid& grid = field.levels[level];
-    const double lat = std::asin(std::clamp(up[1], -1., 1.)) / degree;
-    double lon = std::atan2(-up[2], up[0]) / degree - west;
+    const double lat = globe::latitude(place) / degree;
+    double lon = globe::longitude(place) / degree - west;
     lon -= 360 * std::floor(lon / 360);
     // In cells of the file first, to see whether it reaches here.
-    const double u = lon / step, v = (lat - south) / step;
-    if (u > field.levels[0].wide || v < 0 || v > field.levels[0].high) return unknown;
+    const double u = lon / stepX, v = (lat - south) / stepY, rounding = 1e-9;
+    if (u > field.levels[0].wide + rounding || v < -rounding || v > field.levels[0].high + rounding) return unknown;
     const double x = u / (1 << level) - .5, y = v / (1 << level) - .5;
     const auto cell = [&](int i, int j) -> double {
         i = around ? (i % grid.wide + grid.wide) % grid.wide : std::clamp(i, 0, grid.wide - 1);
@@ -158,7 +173,7 @@ double WorldMap::value(const Field& field, int level, const Vec& up, bool smooth
 double WorldMap::read(const std::string& name, const Vec& up, double wide) const {
     const Field* field = find(name);
     if (!field) return unknown;
-    const double own = step * degree * Planet::radius;
+    const double own = stepY * degree * Planet::radius;
     const int level = wide > own ? int(std::lround(std::log2(wide / own))) : 0;
     return value(*field, std::min(level, int(field->levels.size()) - 1), up, true);
 }
@@ -204,7 +219,10 @@ std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> m
                 };
                 // Steep land in the file is taken for mountains.
                 constexpr double off = 25000 / Planet::radius;
-                const Vec side = std::abs(p[1]) < .9 ? Vec{-p[2], 0, p[0]} : Vec{0, p[2], -p[1]}; // level, and about as long as p
+                // East and north. Another pair closer to the poles would see
+                // other ground, and leave a step in the land where it begins.
+                const double flat = std::hypot(p[0], p[2]);
+                const Vec side = flat > 1e-9 ? Vec{p[2] / flat, 0, -p[0] / flat} : Vec{1, 0, 0};
                 const Vec other{p[1] * side[2] - p[2] * side[1], p[2] * side[0] - p[0] * side[2], p[0] * side[1] - p[1] * side[0]};
                 double low = 1e9, top = -1e9;
                 for (const auto& [way, s] : {std::pair{&side, off}, {&side, -off}, {&other, off}, {&other, -off}}) {

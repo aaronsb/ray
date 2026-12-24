@@ -1,5 +1,6 @@
 // The climate of a place: the names of Koeppen and Geiger, and that water,
 // wind and mountains act on warmth and rain as they should.
+#include "land/globe.h"
 #include "land/world_map.h"
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <sys/resource.h>
 #include <thread>
 #include <unistd.h>
 
@@ -29,11 +31,8 @@ static void named(const Year& year, const std::string& want) {
 }
 constexpr double degree = M_PI / 180;
 // Longitude counts to the east, which is where the planet turns.
-static Vec place(double lat, double lon) {
-    lat *= degree, lon *= degree;
-    return {std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
-}
-static double lonOf(const Vec& up) { return std::atan2(-up[2], up[0]) / degree; }
+static Vec place(double lat, double lon) { return parametric::globe::direction(lat * degree, lon * degree); }
+static double lonOf(const Vec& up) { return parametric::globe::longitude(up) / degree; }
 
 // A year as a wave with its top in July, and rain set for each half.
 static Year wave(double cold, double warm, double winter, double summer) {
@@ -130,6 +129,39 @@ static void files() {
     fails("ray-map 1\nsize 1 1\ndata\n", 0, "without fields");
     fails("ray-map 1\nsize 5 1\nstep 90\nfields a\ndata\n", 5, "that goes around more than once");
     fails("ray-map 1\nsize 1 1\nfeilds a\ndata\n", 1, "with a word that is not known");
+
+    // A header may ask for more than there is, and no memory is taken for that.
+#ifndef __SANITIZE_ADDRESS__
+    rlimit before{};
+    getrlimit(RLIMIT_AS, &before);
+    const rlimit few{std::min<rlim_t>(rlim_t(8) << 30, before.rlim_max), before.rlim_max};
+    setrlimit(RLIMIT_AS, &few); // 8 GB, and the map would take 17
+#endif
+    try {
+        save("ray-map 1\nsize 65536 65536\nfrom -65 -65\nstep 0.002\nfields height rain\ndata\n", {1, 2, 3}), load();
+        check(false, "a map that is much too short is read");
+    } catch (const std::exception& e) { check(std::string(e.what()).find("ends before the field \"height\"") != std::string::npos, "a short map tells which field is missing"); }
+#ifndef __SANITIZE_ADDRESS__
+    setrlimit(RLIMIT_AS, &before);
+#endif
+    // The step is often rounded, down or up, and the map still closes.
+    for (const char* step : {"0.8333333", "0.8333334", "0.833"}) {
+        std::vector<float> values(432 * 216);
+        for (size_t k = 0; k < values.size(); ++k) values[k] = float(k % 432);
+        save(std::string("ray-map 1\nsize 432 216\nfrom -180 -90\nstep ") + step + "\nfields height\ndata\n", values);
+        const auto map = load();
+        check(std::abs(map->nearest("height", place(0, 179.99999)) - 431) < 1e-9 && std::abs(map->nearest("height", place(0, -179.99999))) < 1e-9, "a map with a rounded step has all of its cells");
+        check(!std::isnan(map->read("height", place(90, 0))) && !std::isnan(map->read("height", place(-90, 0))) && std::abs(map->read("height", place(0, 180)) - 215.5) < .01, "and reaches both poles and the back");
+    }
+    fails("ray-map 1\nsize 5 1\nfrom -180 0\nstep 80\nfields a\ndata\n", 5, "that goes around by half a cell too much");
+    // Longitudes are those of the viewer, whose start is at 43.69 north and
+    // 10.04 west on its planet 1, as docs/scene-controls.md says.
+    {
+        std::vector<float> values(360 * 180);
+        for (size_t k = 0; k < values.size(); ++k) values[k] = float(double(k % 360) - 179.5);
+        save("ray-map 1\nsize 360 180\nfrom -180 -90\nstep 1\nfields east\ndata\n", values);
+        check(std::abs(load()->read("east", Planet::start) + 10.0435876) < 1e-3 && std::abs(lonOf(Planet::start) + 10.0435876) < 1e-6, "a map and an address mean the same longitude");
+    }
 
     // Our own rule written to a file and read back gives the same climate.
     Climate::World w;

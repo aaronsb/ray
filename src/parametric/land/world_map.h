@@ -30,8 +30,8 @@ class WorldMap {
     struct Field { std::string name; std::vector<Grid> levels; }; // each half as fine as the one before
     void add(const std::string& name, Grid grid);
     const Field* find(const std::string& name) const;
-    double value(const Field& field, int level, const Vec& up, bool smooth) const;
-    double west = -180, south = -90, step = 1;
+    double value(const Field& field, int level, const Vec& place, bool smooth) const;
+    double west = -180, south = -90, stepX = 1, stepY = 1; // the last two are the size of a cell, all in degrees
     bool around = false; // it closes at the back
     std::vector<Field> fields;
     std::string table;
