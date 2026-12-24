@@ -88,6 +88,19 @@ float litShare(vec3 n, vec3 l) {
     return mix(flatShare,2./(3.*PI)*(sin(a)+(PI-a)*c),facingSpread);
 }
 
+// What a forest lets through, for trees that no map of shadows holds. crown is
+// the area of leaves over a unit of ground, the height of a piece above the mean
+// height of the leaves in units of their spread, and that spread.
+// Both are the mean of what the maps give for the trees in view, on eight places
+// of the planet, so the light of near trees goes over into this without a line.
+float crownSky(vec3 crown, float up) { return exp(-.5*crown.x/(1.+exp(1.7*(crown.y+3.333*up/max(.5,crown.z))))); }
+float crownSun(vec3 crown, float up, float high, float along) {
+    float side = sqrt(max(0.,1.-along*along));
+    float depth = .647*crown.y*high+.746*along+.444*side+.312-.054*up;
+    float leaves = 3.*crown.x/pow(max(.05,high),.077)/(1.+exp(1.7*depth));
+    return pow(1.+leaves/.544,-.544); // crowns leave gaps, so more comes through than an even spread lets by
+}
+
 struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
 layout(std430, binding=29) buffer LevelRuns {
     uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
@@ -113,7 +126,7 @@ layout(std430, binding=31) buffer SunSeen {
 };
 
 vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
-struct PlacedLevel { vec3 p, n; mat3 cov; float alpha, spread; uint surface, material; };
+struct PlacedLevel { vec3 p, n, crown; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
@@ -124,8 +137,11 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz)); // rotation times scale
     s.p = turn*vec3(a.at[0],a.at[1],a.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
-    s.n = normalize(turn*primaryNormal(a.normal));
-    s.spread = a.spread;
+    s.spread = min(1.,a.spread);
+    // Trees of a tile face any way. In place of a direction they tell where in
+    // the forest they are, see crowns() in live_land.cpp.
+    s.crown = a.spread > 1. ? vec3(a.normal & 1023u,(a.normal >> 10 & 2047u),a.normal >> 21)*vec3(1./16.,1./128.,1./64.)-vec3(0.,8.,0.) : vec3(0.);
+    s.n = s.crown.z > 0. ? normalize(pc.camPos-s.p) : normalize(turn*primaryNormal(a.normal));
     s.surface = 0x80000000u | instance;
     s.material = inst.materialId == 0xffffffffu ? a.material : inst.materialId;
     float scale2 = dot(inst.l2w0.xyz,inst.l2w0.xyz);
