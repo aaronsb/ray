@@ -31,15 +31,22 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 
 // Patches of this size cannot fill a landscape, so land and plants take plain
 // sky light. Shapes keep patches as in a room, because they can have a roof,
-// up to where a patch is 5 pixels wide: 60 m through a lens of 30 mm.
+// up to where a patch is 5 pixels wide: 60 m through a lens of 30 mm. Under a
+// roof plain sky light would be far too bright, so there they go on to four
+// times that.
 #define patchesReach (.2*patchSize*float(pc.height)/cam.prevCamPos.w)
 float fieldSure = 0.; // how well the last answer was known, 0 to 1
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #ifndef ROOM_FIELD
-    if (manyInstances && (!hasLand || bare || ofLand(surface) || distance(p,pc.camPos) > patchesReach)) {
-        fieldSure = 1.;
-        return landscapeLight(p,n);
+    float away = distance(p,pc.camPos), roof = 0.;
+    if (manyInstances) {
+        bool plain = !hasLand || bare || ofLand(surface);
+        if (!plain && away > .75*patchesReach && away < 4.*patchesReach) roof = roofed(p,n,surface,primary);
+        if (plain || (away > patchesReach && roof == 0.)) {
+            fieldSure = 1.;
+            return landscapeLight(p,n);
+        }
     }
 #endif
     // A rotated box still has six flat faces. Give each its own 2D lattice
@@ -146,7 +153,10 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     vec3 base = mix(priorLight, broad.rgb/max(broad.a,1e-6), smoothstep(0.,1.25,broad.a));
     vec3 light = mix(base, fine.rgb/max(fine.a,1e-6), smoothstep(0.,2.5,fine.a));
 #ifndef ROOM_FIELD
-    if (manyInstances && !debugField()) light = mix(light,landscapeLight(p,n),smoothstep(.75*patchesReach,patchesReach,distance(p,pc.camPos)));
+    if (manyInstances && !debugField()) {
+        vec2 fade = smoothstep(vec2(.75,3.)*patchesReach,vec2(1.,4.)*patchesReach,vec2(away));
+        light = mix(light,landscapeLight(p,n),mix(fade.x,fade.y,roof));
+    }
 #endif
     return light;
 }
