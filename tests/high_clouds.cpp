@@ -3,6 +3,7 @@
 // do, not only our own weather.
 #include "kinds_maps.h"
 #include "land/high_clouds.h"
+#include "scene/compose.h"
 #include <algorithm>
 #include <cstring>
 #include <mutex>
@@ -182,6 +183,35 @@ int main() {
         }
         printf("Of the pieces above the bank %.0f %% are ice in storms before their end, and %.0f %% in fading ones\n", 100 * ice[0] / all2[0], 100 * ice[1] / all2[1]);
         check(ice[1] / all2[1] > 1.3 * ice[0] / all2[0], "clouds freeze as they age");
+    }
+    // ---- Composing things of parts
+    {
+        using namespace parametric::compose;
+        const Map ball{Vec{3, .5, 0}, Vec{.4, 2, .3}, Vec{0, -.6, 1}}, back = chain(ball, inverse(ball));
+        double off = 0;
+        for (int c = 0; c < 3; ++c) for (int r = 0; r < 3; ++r) off += std::abs(back[size_t(c)][size_t(r)] - (c == r));
+        Outline one(.1), two(.1);
+        one.add({1, 0, 0}, ball), two.add({1, 0, 0}, ball), two.add({4, 0, 0}, ball);
+        Vec edge = times(ball, unit(Vec{1, 2, -1}));
+        edge[0] += 1;
+        check(off < 1e-9 && std::abs(one.to(0, edge)) < 1e-9, "the surface of a part is where its map puts the ball");
+        check(two.at({2.5, 0, 0}).joined <= two.at({2.5, 0, 0}).nearest, "parts grow together where they meet");
+        // Between two equal parts each place keeps the pieces of one of them, and
+        // nothing is kept deep inside.
+        const Skin skin{.3, 0, .1};
+        int kept[3]{};
+        for (int k = 0; k < 4000; ++k) {
+            const Vec p{1 + 3. * (k % 20) / 19, ((k / 20) % 20) * .2 - 2, (k / 400) * .2 - 1};
+            if (two.at(p).joined > 0) continue;
+            ++kept[(needed(two, 0, p, 0, .5, skin) > 0) + (needed(two, 1, p, 0, .5, skin) > 0)];
+        }
+        printf("Of places inside two parts %d have no piece, %d those of one, %d those of both\n", kept[0], kept[1], kept[2]);
+        check(kept[1] > 100 && kept[0] > 100 && kept[2] < kept[1] / 20, "overlapping parts share the space");
+        check(needed(two, 0, {40, 0, 0}, 0, .5, skin) < 1e-6, "nothing sticks out");
+        float shape[6]{2, .3f, -.2f, 1, .1f, .5f}, turned[6];
+        turnShape(ball, shape, turned);
+        const auto volume = [](const float* s) { return s[0] * (double(s[3]) * s[5] - double(s[4]) * s[4]) - s[1] * (double(s[1]) * s[5] - double(s[4]) * s[2]) + s[2] * (double(s[1]) * s[4] - double(s[3]) * s[2]); };
+        check(std::abs(volume(turned) / volume(shape) / std::pow(determinant(ball), 2) - 1) < 1e-4, "a covariance follows the map of its part");
     }
     {
         const Tile t = Planet::under(Planet::start, 8);

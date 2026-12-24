@@ -37,7 +37,7 @@ struct Weather::Air::Storms {
     Here look(const Vec& up) const;
     void line(const std::vector<Vec>& course, Random& random, int which);
     void group(const Tile& home, int which, std::vector<Thunderstorm>& to) const;
-    void add(std::vector<Thunderstorm>& to, const Vec& up, const Vec& next, Vec axis, const Vec& ahead, double age, double size, bool line, Random& random) const;
+    void add(std::vector<Thunderstorm>& to, const Vec& up, const Vec& next, Vec axis, const Vec& ahead, double age, double size, double room, Random& random) const;
 };
 
 const Weather::Air::Storms& Weather::Air::storms() const {
@@ -64,14 +64,14 @@ Weather::Air::Storms::Here Weather::Air::Storms::look(const Vec& up) const {
     return out;
 }
 
-void Weather::Air::Storms::add(std::vector<Thunderstorm>& to, const Vec& up, const Vec& next, Vec axis, const Vec& ahead, double age, double size, bool line, Random& random) const {
+void Weather::Air::Storms::add(std::vector<Thunderstorm>& to, const Vec& up, const Vec& next, Vec axis, const Vec& ahead, double age, double size, double room, Random& random) const {
     axis = unit(axis - up * dot(axis, up));
     Column c;
     columns({up}, 20000, &c, 0);
     const Layer& l = c.layers[Towers];
     // They grow to their full height and stay there.
     const double grown = std::clamp(.30 + 1.45 * age, .34, 1.) * random.uniform(.88, 1) * size;
-    to.push_back({up, next, axis, cross(up, axis) * (dot(cross(up, axis), ahead) < 0 ? -1. : 1.), l.base, l.base + float(grown) * (l.top - l.base), float(random.normal(9)), float(age), uint32_t(2.999 * random.uniform()), l.substance, 1, line});
+    to.push_back({up, next, axis, cross(up, axis) * (dot(cross(up, axis), ahead) < 0 ? -1. : 1.), l.base, l.base + float(grown) * (l.top - l.base), float(random.normal(9)), float(age), uint32_t(2.999 * random.uniform()), l.substance, 1, room > 0, float(room)});
 }
 
 // Cells along a course, in stretches that each have a young and an old end.
@@ -101,7 +101,7 @@ void Weather::Air::Storms::line(const std::vector<Vec>& course, Random& random, 
             up.push_back(aside(p, here.into, 22e3 * (age - .35) + random.normal(2500)));
             ages.push_back(age);
         }
-        for (int k = 0; k < count; ++k) add(all, up[size_t(k)], up[size_t(std::min(k + 1, count - 1))], way * (youngFirst ? 1. : -1.), here.into * -1., ages[size_t(k)], which ? .85 : 1, true, random);
+        for (int k = 0; k < count; ++k) add(all, up[size_t(k)], up[size_t(std::min(k + 1, count - 1))], way * (youngFirst ? 1. : -1.), here.into * -1., ages[size_t(k)], which ? .85 : 1, std::max(4e3, each * std::sqrt(std::max(0., 1 - std::pow(dot(unit(way), here.wind), 2)))), random);
         s += long_ + random.uniform(20e3, 90e3);
     }
 }
@@ -132,7 +132,7 @@ void Weather::Air::Storms::group(const Tile& home, int which, std::vector<Thunde
     for (size_t k = 0; k < up.size(); ++k) {
         const double age = std::clamp((double(k) + .5) / double(up.size()) + random.normal(.15), .05, 1.);
         const bool near = k + 1 < up.size() && apart(up[k], up[k + 1]) < 32e3;
-        add(to, up[k], near ? up[k + 1] : up[k], across, wind, age, cluster ? 1 : .72, false, random);
+        add(to, up[k], near ? up[k + 1] : up[k], across, wind, age, cluster ? 1 : .72, 0, random);
     }
 }
 

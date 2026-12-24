@@ -121,6 +121,7 @@ class Weather {
         uint8_t substance;
         float anvil;      // of its size alone, where a sheet is there already
         bool line;        // one of a line along a front
+        float room;       // meters to the next anvil across the wind, or 0 if it is free
     };
     // Those that stand in a tile of level 8 up. All are worked out at the first
     // call, for the whole planet, so all tiles agree.
