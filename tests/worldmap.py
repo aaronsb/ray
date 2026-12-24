@@ -10,7 +10,8 @@ TOOL = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "build/worldmap")
 
 
 def draw(*words):
-    done = subprocess.run([TOOL, *map(str, words)], capture_output=True, text=True, timeout=300)
+    # Seconds on a desktop, minutes on a runner that shares four cores with other tests.
+    done = subprocess.run([TOOL, *map(str, words)], capture_output=True, text=True, timeout=1200)
     rows = [line.split("\t") for line in done.stdout.splitlines()]
     return done, {(name, what, code): float(share) for name, what, code, share, _ in rows}
 
