@@ -41,7 +41,7 @@ struct View {
     QVector4D plane;
 };
 static_assert(sizeof(View) == 128);
-constexpr auto colorFormat = VK_FORMAT_R16G16B16A16_UNORM, depthFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // see closed.glsl
+constexpr auto wholeFormat = VK_FORMAT_R16G16B16A16_UNORM, halfFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // see closed.glsl
 constexpr auto markFormat = VK_FORMAT_D16_UNORM; // which has to be supported
 // As the buffer Sort in splat.glsl
 constexpr uint32_t mostBatches = 16, binsAt = (mostBatches + 1) * 16, histogramBytes = binsAt + 65536 * 4;
@@ -307,10 +307,6 @@ struct RayRenderer::SplatPass {
     }
 
     void createPipelines() {
-        VkFormatProperties can;
-        r.m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFormatProperties(r.m_window->physicalDevice(), colorFormat, &can);
-        constexpr auto needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
-        if ((can.optimalTilingFeatures & needed) != needed) qFatal("Splats need a graphics card that blends pictures of 16 bits per channel (R16G16B16A16_UNORM)");
         r.createBuffer(histogramBytes + view.count * 8,
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
@@ -340,7 +336,7 @@ struct RayRenderer::SplatPass {
         VkAttachmentReference refs[3]{};
         for (uint32_t i = 0; i < 3; i++) {
             auto &t = targets[i];
-            t.format = i == 2 ? markFormat : i ? depthFormat : colorFormat;
+            t.format = i == 2 ? markFormat : i || r.halfSplats() ? halfFormat : wholeFormat;
             t.samples = VK_SAMPLE_COUNT_1_BIT;
             t.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             t.storeOp = i == 2 ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
@@ -382,7 +378,7 @@ struct RayRenderer::SplatPass {
             rp.pDependencies = deps;
             auto &way = ways[marked];
             check(vk->vkCreateRenderPass(device, &rp, nullptr, &way.pass));
-            way.project = r.graphicsPipeline(way.pass, layout, "splat", SplatDraw::Splats);
+            way.project = r.graphicsPipeline(way.pass, layout, "splat", r.halfSplats() ? SplatDraw::FarToNear : SplatDraw::Splats);
         }
         VkDescriptorSetLayoutBinding read[2]{};
         for (uint32_t i = 0; i < 2; ++i) read[i] = {i, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -421,7 +417,7 @@ struct RayRenderer::SplatPass {
             if (&layer == &layers[2] && mirror == UINT32_MAX)
                 continue;
             bool local = &layer >= &layers[3];
-            const auto format = &layer == &layers[1] || &layer == &layers[4] ? depthFormat : colorFormat;
+            const auto format = &layer == &layers[1] || &layer == &layers[4] || r.halfSplats() ? halfFormat : wholeFormat;
             if (local && r.m_field.probes.table.empty()) continue;
             constexpr auto side = LightField::ProbeSchedule::side;
             r.createImage(local ? side : view.width, local ? side : view.height, format,
@@ -906,14 +902,30 @@ void RayRenderer::releaseSplatPassImages() {
     if (m_levelPass) m_levelPass->view.releaseImages();
 }
 
+// Pictures of whole numbers with 16 bits blend thin layers exactly, but not
+// every card has to be able to. The others keep half floats and draw from far
+// to near, where the layer in front counts fully, in one draw without marks.
+bool RayRenderer::halfSplats() const {
+    static const bool half = [this] {
+        VkFormatProperties can;
+        m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFormatProperties(m_window->physicalDevice(), wholeFormat, &can);
+        constexpr auto needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+        const bool cannot = (can.optimalTilingFeatures & needed) != needed;
+        if (cannot) printf("Splats: this card cannot blend 16 bits per channel in whole numbers, so they stay in half floats\n");
+        return cannot || qEnvironmentVariableIsSet("RAY_SPLAT_HALF"); // to try it on a card that can
+    }();
+    return half;
+}
+
 // Draws from near to far in batches. Between two of them, the pixels that are
 // opaque already get a mark, and the depth test then drops what lies behind.
 void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, int target) {
     // To compare: RAY_SPLAT_BATCHES from 1 to 16. RAY_SPLAT_MARKS=0 waits between the
     // batches as with marks, but draws none.
-    static const uint32_t batches = std::clamp(qEnvironmentVariable("RAY_SPLAT_BATCHES", "16").toInt(), 1, int(mostBatches));
+    static const uint32_t batches = halfSplats() ? 1 : std::clamp(qEnvironmentVariable("RAY_SPLAT_BATCHES", "16").toInt(), 1, int(mostBatches));
     static const bool marking = qEnvironmentVariable("RAY_SPLAT_MARKS") != "0", counting = qEnvironmentVariableIsSet("RAY_LOG_BATCHES");
     const bool marked = batches > 1;
+    const uint32_t shares = halfSplats() ? 0 : batches; // 0 draws from far to near
     const auto &way = p.ways[marked];
     auto &v = p.view;
     auto vk = m_devFuncs;
@@ -936,7 +948,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, int target) {
     for (uint32_t i = 0; i < 3; i++) {
         if (i)
             barrier(compute, write, compute, read | write);
-        v.pass = i | batches << 8;
+        v.pass = i | shares << 8;
         push();
         if (i != 1 && p.sizes) vk->vkCmdDispatchIndirect(cmd, p.sizes, 16);
         else vk->vkCmdDispatch(cmd, i == 1 ? 1 : (v.count + 255) / 256, 1, 1);
@@ -981,7 +993,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, int target) {
             vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, way.project);
             vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &p.set, 0, nullptr);
         }
-        v.pass = k | batches << 8;
+        v.pass = k | shares << 8;
         push();
         count(k, true);
         if (firstQuery != UINT32_MAX) vk->vkCmdBeginQuery(cmd, p.shaded, firstQuery / 2 + k, 0);

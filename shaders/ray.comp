@@ -42,6 +42,7 @@ const bool matteOnly = bare || matteShapes;
 layout(constant_id = 10) const uint ownMeshes = 0u; // of the scene itself, before those of the land
 layout(constant_id = 11) const bool hasLand = false; // not just many meshes
 layout(constant_id = 12) const bool shapesMove = false;
+layout(constant_id = 21) const bool halfSplats = false; // this card cannot blend pictures of whole numbers with 16 bits
 #define thisPass (onlyPass != 0xffffffffu ? onlyPass : pc.updateGI)
 #define shapeCount (bare ? 0u : pc.numCSGRoots)
 #define floorOn (matteOnly ? 0u : pc.floorEnabled)
@@ -270,7 +271,8 @@ vec4 cubeTexel(uint start, ivec2 xy) {
     uvec2 p = uvec2(clamp(xy,ivec2(0),ivec2(127)));
     uint at = start + 2u*(p.y*128u+p.x);
     // As splat_color.frag wrote it.
-    return vec4(vec3(colorRange),1.)*vec4(unpackUnorm2x16(cam.probe[at]),unpackUnorm2x16(cam.probe[at+1u]));
+    vec4 word = halfSplats ? vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u])) : vec4(unpackUnorm2x16(cam.probe[at]),unpackUnorm2x16(cam.probe[at+1u]));
+    return vec4(vec3(colorRange),1.)*word;
 }
 
 #ifndef ROOM_FIELD

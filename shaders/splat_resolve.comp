@@ -1,15 +1,16 @@
 #version 460
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_shader_image_load_formatted : require
 #include "splat.glsl"
 #include "primary.glsl"
 #include "spatial_hash.glsl"
 #include "closed.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) uniform image2D displayImage;
-layout(rgba16,binding=4) readonly uniform image2D splat;
+layout(binding=4) readonly uniform image2D splat; // whole numbers or half floats
 layout(rgba16f,binding=5) readonly uniform image2D geometry;
 layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
-layout(rgba16,binding=14) readonly uniform image2D reflected;
+layout(binding=14) readonly uniform image2D reflected;
 layout(std430,binding=7) buffer LevelDepth { float levelDepth[]; };
 layout(std430,binding=13) buffer Hits { float header[5]; uint primary[]; };
 layout(binding=8) uniform accelerationStructureEXT tlas;

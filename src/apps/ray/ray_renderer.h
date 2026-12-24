@@ -418,7 +418,8 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    enum class SplatDraw { None, Splats, Marks };
+    enum class SplatDraw { None, Splats, FarToNear, Marks };
+    bool halfSplats() const;
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, SplatDraw draw = SplatDraw::None);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;

@@ -20,7 +20,7 @@ void main() {
         }
         if (i == 255) {
             // The same number in each batch.
-            uint batches = view.pass >> 8, all = scan[i];
+            uint batches = max(1u,view.pass >> 8), all = scan[i];
             for (uint k=0; k<batches; ++k) draw[k] = uvec4(4,all*(k+1)/batches-all*k/batches,0,0);
             drawn = uvec4(all);
         }
