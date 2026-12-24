@@ -1190,7 +1190,7 @@ public:
                 if (m.name.compare(0, start.size(), start) == 0) fits = &surface; // longer ones come later
             if (fits && glow <= 0) {
                 auto surface = *fits;
-                surface.tinted = true;
+                surface.tinted = !surface.through; // the file knows a color of glass, not of lead
                 out.surface = data_.materials.addSurface(surface);
             }
             ids.push_back(data_.materials.add(name + "/" + m.name, out, MaterialFamily::Unspecified));

@@ -150,6 +150,7 @@ void RayRenderer::createImageBuffer() {
             // The parts that let nothing through are of the material itself.
             use.through = 1;
             m_surfaceColors[i] = {.08f, .08f, .08f};
+            if (!sets[i].files.empty() && !sets[i].files.count("solid")) continue; // it has none
             const auto name = QString::fromStdString(sets[i].file("solid"));
             const QImage solid = QImage(name).convertToFormat(QImage::Format_Grayscale8);
             if (solid.isNull()) qWarning("Cannot read texture %s, leaving out the solid parts of the pane", qPrintable(name));
