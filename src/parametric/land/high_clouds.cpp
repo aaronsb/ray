@@ -182,7 +182,7 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
         // one. A cloud freezes from its top, and as it ages. What is ice loses its
         // small bulges and swells.
         Random own{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 65})};
-        const int levels = t.level < finest ? 4 : near ? 3 : 2;
+        const int levels = t.level < finest ? 4 : near ? 3 : t.level == finest + 1 ? 2 : 1;
         const auto bubbles = cover(outline, middles, balls, .42, .10, levels, own);
         // A core for each part, so that nobody sees through.
         for (size_t k = 0; k < balls.size(); ++k) {
@@ -302,9 +302,9 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
     const Vec origin = t.origin();
     const double half = double(t.count()) * Planet::cells / 2; // cells of the tile for one step across the face
     const auto up = [&](double i, double j) { return towards(t.face, (double(t.x) * Planet::cells + i) / half - 1, (double(t.z) * Planet::cells + j) / half - 1); };
-    // Cells of the finest tiles are as wide as those one level up, since the
-    // noise of high layers ends at some kilometers.
-    const int step = t.level == finest ? 2 : 1, n = Planet::cells / step;
+    // The noise of high layers ends at some kilometers, so the two finest levels
+    // have cells of 500 m and of 1 km, twice as wide as those of other tiles.
+    const int step = t.level <= finest + 1 ? 2 : 1, n = Planet::cells / step;
     const double cell = t.cell() * step;
 
     // A wide cell is the mean of several places, or a front would fall between.
