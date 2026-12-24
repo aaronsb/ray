@@ -74,6 +74,7 @@ void RayRenderer::initResources() {
         m_lights = std::move(sceneData.lights);
         m_gaussianFile = sceneData.gaussians;
         m_wind = sceneData.wind;
+        if (!qEnvironmentVariableIsSet("RAY_SKY_START")) m_windTime = sceneData.windBlown;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
         m_render = sceneData.render;
