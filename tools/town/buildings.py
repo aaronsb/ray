@@ -20,7 +20,7 @@ COLORS = {"limestone-wall": (.56, .52, .44), "limestone-stone": (.56, .52, .44),
           "plaster-white": (.72, .69, .62), "plaster-rib": (.60, .54, .44), "plaster-ochre": (.66, .50, .28), "plaster-rose": (.62, .40, .32), "plaster-green": (.42, .47, .36),
           "roof-tile-red": (.42, .16, .09), "roof-tile-brown": (.28, .15, .09), "slate": (.13, .15, .18),
           "footing-wall": (.34, .32, .29), "footing-stone": (.34, .32, .29), "flagstones": (.30, .29, .27), "concrete": (.46, .46, .44), "terracotta": (.42, .16, .09),
-          "wood": (.30, .19, .10), "timber": (.17, .10, .06), "frame": (.09, .06, .045), "iron": (.05, .055, .06), "straw": (.66, .50, .28),
+          "wood": (.30, .19, .10), "wood-pew": (.30, .19, .10), "timber": (.17, .10, .06), "frame": (.09, .06, .045), "iron": (.05, .055, .06), "straw": (.66, .50, .28),
           "paint-green": (.42, .47, .36), "cloth-red": (.50, .09, .07), "cloth-green": (.42, .47, .36), "cloth-white": (.72, .69, .62),
           "gold": (.65, .45, .12), "water": (.06, .13, .15), "white": (.78, .78, .76)}
 

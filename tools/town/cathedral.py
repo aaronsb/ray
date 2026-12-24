@@ -358,7 +358,7 @@ def furniture(m):
     for side in (-1, 1):
         for p in np.arange(NAVE + 5.4, CROSS - 3, 1.25):
             a, b = sorted((side * 1.35, side * 4.5))
-            m.add("wood", block(a, .42, p, b, .48, p + .42), block(a, .45, p - .06, b, .92, p), block(a, 0, p - .06, a + .07, .95, p + .45), block(b - .07, 0, p - .06, b, .95, p + .45))
+            m.add("wood-pew", block(a, .42, p, b, .48, p + .42), block(a, .45, p - .06, b, .92, p), block(a, 0, p - .06, a + .07, .95, p + .45), block(b - .07, 0, p - .06, b, .95, p + .45))
     for k in range(3):  # steps to the choir
         out = .35 * (3 - k)
         m.add(STONE, block(-FACE - .05, -.02, CHOIR + 1.2 - out, FACE + .05, .16 * (k + 1), APSE + (.1 if k < 2 else 0)))
