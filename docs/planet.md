@@ -14,7 +14,7 @@ The planet is an experiment with [limits](#limits). The [decision records](#deci
 ./build/ray --view --scene scenes/planet/planet.scene --stats live
 ```
 
-The [README](../README.md#fly-around-a-planet) lists the eleven scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
+The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](../scenes/planet/tour.scene) needs no hands: it goes from among the trees, 12 m above the ground, to a height of 400 km and back in a minute, and then starts again.
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
@@ -83,7 +83,7 @@ The ground sends part of the light back. A thread follows it from one piece of g
 
 ### An eye that adapts
 
-The picture opens up below a dense forest and closes in the glare of snow, as an eye does. It reads the last frame for that, and it closes faster than it opens. Without lamps it opens up to 7 times as far as in ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It closes to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#camera-and-inspection).
+The picture opens up below a dense forest and closes in the glare of snow, as an eye does. It reads the last frame for that, and it closes faster than it opens. Without lamps it opens up to 7 times as far as in ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It closes to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
 
 ### Glass and mirrors
 
@@ -101,7 +101,7 @@ Once the camera has been still for 15 frames, the number of Gaussians grows bit 
 
 ## Controls
 
-Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#camera-and-inspection) and the [figures of `--stats`](scene-controls.md#watch-the-performance), which count the tiles still missing.
+Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
 
 ## How the build grows the plants
 

@@ -8,13 +8,12 @@
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QPointer>
-#include <QTimer>
 #include <cstdio>
 
 #include "ray_renderer.h"
 #include "scene_session.h"
 #include "scene_files.h"
-#include "stats.h"
+#include "console.h"
 #include <QDir>
 #include <QDateTime>
 
@@ -79,15 +78,21 @@ int main(int argc, char* argv[]) {
     parser.addOption({"inspect", "Display scene definitions, editable variables and actions."});
     parser.addOption({"control-stdin", "Read newline-delimited JSON commands from stdin."});
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
-    parser.addOption({"stats", "Show running performance figures in the terminal: live stays in place, log adds a line each time (default live).", "live|log"});
+    parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, but off for captures and with --control-stdin).", "live|log|off"});
+    parser.addOption({"commands", "List all commands and keys, then exit."});
+    parser.addPositionalArgument("scene", "A scene file, or the name of one below the scene folder, for the viewer alone.", "[scene]");
     // The parser knows no values that may be left out.
+    const QStringList modes{"live", "log", "off"};
     auto arguments = app.arguments();
     for (qsizetype i = 1; i < arguments.size(); ++i)
-        if (arguments[i] == "--stats" && (i + 1 == arguments.size() || arguments[i + 1].startsWith('-'))) arguments[i] = "--stats=live";
+        if (arguments[i] == "--stats" && !modes.contains(arguments.value(i + 1))) arguments[i] = "--stats=live";
     parser.process(arguments);
-    const auto statsMode = parser.value("stats");
-    if (parser.isSet("stats") && statsMode != "live" && statsMode != "log") {
-        fprintf(stderr, "Use --stats live or --stats log.\n");
+    if (parser.isSet("commands")) {
+        printf("%s", qPrintable(commands::everything(std::min(stats::Terminal::width(), 100))));
+        return 0;
+    }
+    if (parser.isSet("stats") && !modes.contains(parser.value("stats"))) {
+        fprintf(stderr, "Use --stats live, --stats log or --stats off.\n");
         return 2;
     }
     const bool bake = parser.isSet(splatOut);
@@ -127,33 +132,37 @@ int main(int argc, char* argv[]) {
         }
         path = dir.absoluteFilePath(files.first());
     }
+    const auto named = parser.positionalArguments();
+    if (!named.isEmpty()) {
+        if (named.size() > 1 || !path.isEmpty()) {
+            fprintf(stderr, "Name one scene, without --scene or --collection.\n");
+            return 2;
+        }
+        const auto found = findScene(named[0], QDir(QStringLiteral(RAY_SCENE_DIR)));
+        if (found.file.isEmpty()) {
+            fprintf(stderr, "%s\n", qPrintable(found.problem));
+            return 2;
+        }
+        path = found.file;
+    }
+    const bool direct = parser.isSet("view") || capturing || !named.isEmpty();
+    const QString statsMode = Console::mode(parser.value("stats"), stats::Terminal::possible(), capturing || parser.isSet("control-stdin"));
 
     printf("=== Ray's Bouncy Castle ===\n");
-    if (!parser.isSet("view") && !capturing)
-        printf("Ctrl+Enter commands, Ctrl+B preview, Alt+Enter full screen\n");
-    printf("Ctrl+O open, Ctrl+P quick open, Ctrl+R reload, Ctrl+PgUp/PgDown previous/next, Ctrl+D developer controls\n");
-    printf("F4 shared shadows, F5 light memory, F6 meshes as splats, F7 walk, F8 field coverage, F9 indirect light, F10 eyes adapt, [ ] exposure, Ctrl+Shift+P screenshot, Esc quit\n");
+    if (statsMode != "live" || !stats::Terminal::possible()) { // the display has them otherwise
+        commands::Here everywhere;
+        everywhere.editor = !direct, everywhere.landscape = everywhere.lampMemory = true;
+        printf("%s", qPrintable(commands::keyLine(everywhere)));
+    }
 
-    // Figures come from the window that is there now, twice a second at most.
-    std::unique_ptr<stats::Terminal> terminal;
+    // Figures come from the window that is there now.
+    std::unique_ptr<Console> console;
     QPointer<RayWindow> shown;
-    stats::Process process;
-    QElapsedTimer uptime;
-    QTimer sampling;
-    if (parser.isSet("stats")) {
-        terminal = std::make_unique<stats::Terminal>(statsMode == "live");
-        uptime.start();
-        sampling.setSingleShot(true); // a late one does not hurry the next
-        sampling.setInterval(500);
-        sampling.callOnTimeout([&] {
-            stats::Figures figures;
-            figures.seconds = uptime.elapsed() * 1e-3;
-            if (shown && shown->renderer()) shown->renderer()->readStats(figures);
-            process.read(figures);
-            terminal->show(figures);
-            sampling.start();
-        });
-        sampling.start();
+    if (statsMode != "off") {
+        console = std::make_unique<Console>(statsMode == "live", !parser.isSet("control-stdin") && !capturing);
+        console->figures = [&](stats::Figures& to) {
+            if (shown && shown->renderer()) shown->renderer()->readStats(to);
+        };
     }
 
     // Vulkan setup
@@ -166,8 +175,17 @@ int main(int argc, char* argv[]) {
         printf("Vulkan validation layers enabled\n");
     }
 
-    const bool direct = parser.isSet("view") || capturing;
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
+    if (console) {
+        console->run = [&](const QString& line) { return session.run(line); };
+        console->waiting = [&] { return session.waiting(); };
+        session.resumed = [&] { console->work(); };
+        console->here = [&] {
+            auto here = session.here ? session.here() : commands::Here{};
+            here.editor = !direct;
+            return here;
+        };
+    }
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
     // Qt creates the logical device after the window is exposed. Keep the
@@ -186,7 +204,7 @@ int main(int argc, char* argv[]) {
         auto owner = std::make_unique<RayWindow>();
         RayWindow& window = *owner;
         window.setVulkanInstance(&inst);
-        if (terminal) {
+        if (console) {
             window.countFrames();
             shown = &window;
         }
@@ -252,7 +270,15 @@ int main(int argc, char* argv[]) {
                              &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
-        session.dispatch = [&window](const QJsonArray& args) {
+        session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
+        session.address = [&window] {
+            auto* r = window.renderer();
+            const auto place = r && !r->exporting() ? r->place() : std::nullopt;
+            return place ? QString::fromStdString(place->text()) : QString();
+        };
+        session.spot = [&window] { return window.renderer() ? window.renderer()->spot() : std::nullopt; };
+        window.command = [&session](const QJsonArray& args) { return session.command(args); };
+        session.dispatch = [&window, &session](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
                 return false;
@@ -277,8 +303,17 @@ int main(int argc, char* argv[]) {
             if (args[0] == "shadow-cache") return renderer->cacheShadows(args[1].toBool());
             if (args[0] == "light-memory") return renderer->rememberLight(args[1].toBool());
             if (args[0] == "show-splats") return renderer->showSplats(args[1].toBool());
+            if (QStringList{"field-coverage", "indirect-light", "clear-field", "room-caustics", "room-polish", "room-shift"}.contains(args[0].toString()))
+                return renderer->fieldCommand(args[0].toString(), args[1].toBool());
             if (args[0] == "splat-levels") return renderer->showLevels(args[1].toBool());
             if (args[0] == "level-pixels") return renderer->setLevelPixels(args[1].toDouble(), args[2].toDouble(), args[3].toDouble(.2), args[4].toDouble(1), args[5].toDouble(.5)), true;
+            if (args[0] == "goto") {
+                std::string remark;
+                const auto to = Place::read(args[1].toString().toStdString(), &remark);
+                const bool going = to && renderer->goTo(*to, &remark);
+                session.remark = QString::fromStdString(remark);
+                return going;
+            }
             if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
@@ -345,9 +380,12 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::exposureChanged, &session, &SceneSession::updateExposure);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
+        QObject::connect(&window, &RayWindow::placeChanged, &session, &SceneSession::moved);
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
         QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
+        // The frame that arrives is still being recorded.
+        QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (direct) {
             window.show();
             return owner;

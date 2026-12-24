@@ -31,6 +31,12 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+// The key of a menu entry. Esc quits only from the viewer.
+static QKeySequence keyOf(const char* name) {
+    const auto keys = commands::shortcuts(name);
+    return !qstrcmp(name, "quit") ? keys.last() : keys.first();
+}
+
 void SceneSession::buildWorkspace() {
     resize(1440, 900);
     auto* split = new QSplitter(Qt::Horizontal, this);
@@ -184,9 +190,9 @@ void SceneSession::buildWorkspace() {
     for (auto* tree : {project, sceneFiles, relationships})
         connect(tree, &QTreeWidget::itemActivated, this, activate);
     auto* file = menuBar()->addMenu(tr("&File"));
-    file->addAction(tr("&New scene"), QKeySequence::New, this, [this] { open({}); });
-    file->addAction(tr("&Open…"), QKeySequence::Open, this, [this] { browse(0); });
-    file->addAction(tr("Open folder…"), QKeySequence("Ctrl+Shift+O"), this, [this, files, projectHeader] {
+    file->addAction(tr("&New scene"), keyOf("new"), this, [this] { open({}); });
+    file->addAction(tr("&Open…"), keyOf("open"), this, [this] { browse(0); });
+    file->addAction(tr("Open folder…"), keyOf("open-folder"), this, [this, files, projectHeader] {
         auto directory = QFileDialog::getExistingDirectory(this, tr("Open folder"), projectRoot);
         if (!directory.isEmpty()) {
             projectRoot = directory;
@@ -195,12 +201,12 @@ void SceneSession::buildWorkspace() {
             projectHeader->setChecked(true);
         }
     });
-    file->addAction(tr("Reload from disk"), QKeySequence("Ctrl+R"), this, [this] { open(path); });
+    file->addAction(tr("Reload from disk"), keyOf("reload"), this, [this] { open(path); });
     file->addSeparator();
-    file->addAction(tr("&Save"), QKeySequence::Save, this, [this] { save(); });
-    file->addAction(tr("Save &as…"), QKeySequence::SaveAs, this, [this] { save(true); });
+    file->addAction(tr("&Save"), keyOf("save"), this, [this] { save(); });
+    file->addAction(tr("Save &as…"), keyOf("save-as"), this, [this] { save(true); });
     file->addSeparator();
-    file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
+    file->addAction(tr("&Quit"), keyOf("quit"), this, &QWidget::close);
 
     auto* edit = menuBar()->addMenu(tr("&Edit"));
     edit->addAction(tr("Undo"), QKeySequence::Undo, editor, &QPlainTextEdit::undo);
@@ -210,7 +216,7 @@ void SceneSession::buildWorkspace() {
     edit->addAction(tr("Copy"), QKeySequence::Copy, editor, &QPlainTextEdit::copy);
     edit->addAction(tr("Paste"), QKeySequence::Paste, editor, &QPlainTextEdit::paste);
     edit->addAction(tr("Select all"), QKeySequence::SelectAll, editor, &QPlainTextEdit::selectAll);
-    edit->addAction(tr("Find…"), QKeySequence::Find, this, [this] {
+    edit->addAction(tr("Find…"), keyOf("find"), this, [this] {
         const auto text = QInputDialog::getText(this, tr("Find in scene"), tr("Text"), QLineEdit::Normal,
                                                 editor->textCursor().selectedText());
         if (text.isEmpty())
@@ -228,11 +234,11 @@ void SceneSession::buildWorkspace() {
 
     auto* view = menuBar()->addMenu(tr("&View"));
     auto* navigate = menuBar()->addMenu(tr("&Go"));
-    navigate->addAction(tr("Quick open…"), QKeySequence("Ctrl+P"), this, [this] {
+    navigate->addAction(tr("Quick open…"), keyOf("quick-open"), this, [this] {
         showCommands();
         commandLine->setText("@");
     });
-    navigate->addAction(tr("Go to line…"), QKeySequence("Ctrl+G"), this, [this] {
+    navigate->addAction(tr("Go to line…"), keyOf("go-to-line"), this, [this] {
         bool ok;
         int row =
             QInputDialog::getInt(this, tr("Go to line"), tr("Line number"),
@@ -243,46 +249,46 @@ void SceneSession::buildWorkspace() {
             editor->setFocus();
         }
     });
-    navigate->addAction(tr("Previous file"), QKeySequence("Ctrl+PgUp"), this, [this] { browse(-1); });
-    navigate->addAction(tr("Next file"), QKeySequence("Ctrl+PgDown"), this, [this] { browse(1); });
+    navigate->addAction(tr("Previous file"), keyOf("previous"), this, [this] { browse(-1); });
+    navigate->addAction(tr("Next file"), keyOf("next"), this, [this] { browse(1); });
     auto* scene = menuBar()->addMenu(tr("R&un"));
-    scene->addAction(tr("Check scene"), QKeySequence("Ctrl+Shift+B"), this, &SceneSession::lintSource);
+    scene->addAction(tr("Check scene"), keyOf("check"), this, &SceneSession::lintSource);
     auto* apply = scene->addAction(tr("Preview edits"), this, [this] { preview(); });
-    apply->setShortcut(QKeySequence("Ctrl+B"));
+    apply->setShortcut(keyOf("preview"));
     auto* renderMenu = menuBar()->addMenu(tr("Re&nder"));
     renderMenu->addAction(tr("Save image…"), this, [this] { saveRender(false); });
     renderMenu->addAction(tr("Export Gaussian PLY…"), this, [this] { saveRender(true); });
     renderMenu->addAction(tr("Export Gaussian sweep…"), this, [this] { saveRender(true, true); });
-    renderMenu->addAction(tr("Quick screenshot"), QKeySequence("Ctrl+Shift+P"), this,
+    renderMenu->addAction(tr("Quick screenshot"), keyOf("screenshot"), this,
                           [this] { command({"screenshot"}); });
     auto* palette = edit->addAction(tr("Command palette…"), this, &SceneSession::showCommands);
     palette->setObjectName("commandPalette");
-    palette->setShortcuts({QKeySequence("Ctrl+Return"), QKeySequence("Ctrl+Enter")});
-    files->toggleViewAction()->setShortcut(QKeySequence("Ctrl+Alt+P"));
+    palette->setShortcuts(commands::shortcuts("command-line"));
+    files->toggleViewAction()->setShortcut(keyOf("explorer"));
     view->addAction(files->toggleViewAction());
     view->addAction(source);
     source->setCheckable(true);
     source->setChecked(true);
-    source->setShortcut(QKeySequence("Ctrl+E"));
+    source->setShortcut(keyOf("source"));
     connect(source, &QAction::toggled, sourcePane, &QWidget::setVisible);
     inspectorDock = new QDockWidget(tr("Developer controls"), this);
     inspectorDock->setObjectName("developerDock");
     addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
     inspectorDock->setVisible(inspect);
     auto* action = inspectorDock->toggleViewAction();
-    action->setShortcut(QKeySequence("Ctrl+D"));
+    action->setShortcut(keyOf("controls"));
     view->addAction(action);
-    walkAction = view->addAction(tr("Walk through the scene"));
+    walkAction = view->addAction(commands::get("walk").label);
     walkAction->setObjectName("walkAction");
     walkAction->setCheckable(true);
-    walkAction->setShortcut(QKeySequence("F7"));
+    walkAction->setShortcut(keyOf("walk"));
     walkAction->setAutoRepeat(false);
     connect(walkAction, &QAction::triggered, this, [this](bool on) {
         if (!command({"walk", on})) updateWalk(!on);
     });
     auto* full = view->addAction(tr("Toggle full screen"), this,
                                  [this] { isFullScreen() ? showNormal() : showFullScreen(); });
-    full->setShortcuts({QKeySequence("Alt+Return"), QKeySequence("Alt+Enter")});
+    full->setShortcuts(commands::shortcuts("full-screen"));
     setupCommands();
     updateTitle();
 }
@@ -558,6 +564,12 @@ class CommandLine final : public QLineEdit {
     void execute() {
         if (!results->currentItem())
             return;
+        // A command that lacks something stays here.
+        const auto rest = results->currentItem()->data(Qt::UserRole + 2);
+        if (rest.isValid()) {
+            if (text() != rest.toString()) setText(rest.toString());
+            return;
+        }
         auto run = actions.at(results->currentItem()->data(Qt::UserRole + 1).toInt());
         dismiss();
         run();
@@ -659,6 +671,26 @@ void SceneSession::setupCommands() {
                         [this, path] { open(path); });
             }
         } else {
+            // A typed command comes first. One that lacks something, or does not
+            // work here, comes last with what is wrong, so that Enter takes a
+            // menu entry that fits.
+            QListWidgetItem* unfinished = nullptr;
+            const auto* typed = words.isEmpty() ? nullptr : commands::find(words[0]);
+            if (typed && typed->example) {
+                const auto parsed = commands::parse(query);
+                const auto now = here ? here() : commands::Here{};
+                const bool elsewhere = parsed.error.isEmpty() && typed->where && !typed->where->here(now);
+                const auto wrong = elsewhere ? commands::noEffect(parsed.args, now) : parsed.error;
+                auto* row = new QListWidgetItem(commands::usage(*typed) + "     ·     " + (wrong.isEmpty() ? commands::tooltip(typed->name) : wrong));
+                row->setData(Qt::UserRole, words.size() > 1 || typed->arguments.empty() ? query : query + " ");
+                row->setData(Qt::UserRole + 1, int(line->actions.size()));
+                if (!wrong.isEmpty()) unfinished = row;
+                if (!parsed.error.isEmpty()) row->setData(Qt::UserRole + 2, row->data(Qt::UserRole));
+                line->actions.push_back([this, query] {
+                    if (const auto why = run(query); !why.isEmpty()) statusBar()->showMessage(why, 8000);
+                });
+                if (!unfinished) list->addItem(row);
+            }
             for (auto* group : menuBar()->actions()) {
                 if (!group->menu() || !group->isEnabled())
                     continue;
@@ -690,6 +722,16 @@ void SceneSession::setupCommands() {
                         }
                     });
                 }
+            for (const auto& name : commands::names()) {
+                const auto& c = *commands::find(name);
+                if (&c == typed) continue;
+                add(name, tr("Command") + "   " + (c.keys.empty() ? QString() : QString(c.keys[0].key)), [this, name] {
+                    if (const auto why = run(name); !why.isEmpty()) statusBar()->showMessage(why, 8000);
+                });
+                auto* row = list->item(list->count() - 1);
+                if (row && row->data(Qt::UserRole).toString() == name && !c.arguments.empty()) row->setData(Qt::UserRole + 2, name + " ");
+            }
+            if (unfinished) list->addItem(unfinished);
         }
         list->setCurrentRow(0);
         list->setFixedHeight(std::min(7, list->count()) * list->sizeHintForRow(0) + 4);
