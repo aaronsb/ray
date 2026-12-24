@@ -74,6 +74,10 @@ void RayRenderer::initResources() {
         m_lights = std::move(sceneData.lights);
         m_gaussianFile = sceneData.gaussians;
         m_wind = sceneData.wind;
+        for (const auto& [name, numbers] : parametric::waterInAir) m_suspensionNames.push_back(name), m_suspensions.push_back(numbers);
+        for (const auto& [name, numbers] : sceneData.suspensions)
+            if (m_suspensions.size() < parametric::suspensionRows) m_suspensionNames.push_back(name), m_suspensions.push_back(numbers);
+            else printf("There is room for %d suspensions, so %s is left out.\n", parametric::suspensionRows, name.c_str());
         if (!qEnvironmentVariableIsSet("RAY_SKY_START")) m_windTime = sceneData.windBlown;
         m_floor = sceneData.floor;
         m_background = sceneData.background;
@@ -139,7 +143,7 @@ void RayRenderer::initResources() {
                     printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
                     sceneData.weather = "fair";
                 }
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, parametric::Weather::Look{sceneData.weather, sceneData.cloudCover}, models, covers);
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, parametric::Weather::Look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf}, models, covers);
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
@@ -2765,7 +2769,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, m_land && m_land->high ? 1.f : 0.f};
+            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }

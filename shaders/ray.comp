@@ -1889,11 +1889,15 @@ void sampleLight(uint i) {
         live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
         live[slot].face = 0xffffffffu;
         // The side in view is lit, not the middle.
-        vec3 seen = placed.p+1.2*sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)))*facingViewer;
+        // Through a flat piece that lies aslant one sees less far.
+        vec3 high = standColor[4].w > 0. ? normalize(placed.p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+        float tall = dot(high,placed.cov*high), flat_ = sqrt(max(0.,.5*(placed.cov[0][0]+placed.cov[1][1]+placed.cov[2][2]-tall)));
+        tall = sqrt(max(0.,tall));
+        vec3 seen = placed.p+1.2*min(sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer))),tall/max(.02,abs(dot(facingViewer,high))))*facingViewer;
         vec3 sunward, any;
         getSunLight(sunward,any);
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
-        vec3 rgb = displayRGB(throughAir(material != cloudMaterial ? sheetLight(placed.p,-facingViewer,material) : cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
+        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick,smoothstep(.4,.8,1.-tall/max(1.,flat_)),rowOf(material)),-facingViewer,length(placed.p-pc.camPos)));
         live[slot].rgb[0] = packHalf2x16(rgb.rg);
         live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,1.)); // soft, so it hides nothing for later frames
         return;

@@ -43,6 +43,7 @@ class Weather {
     struct Look {
         std::string name;
         double cover = .6; // of the whole planet, about
+        std::string of = {}; // the one substance of all clouds, if they are not of water
         bool kinds() const { return !name.empty() && name != "today"; }
     };
     static bool knows(const std::string& name);
@@ -83,7 +84,12 @@ class Weather {
         float cover;      // of the sky, 0 to 1
         float base, top;  // meters above the ball, where no mountain lifts them
         float depth;      // optical depth of what is covered
+        uint8_t substance; // see substance()
     };
+    // The name of what a layer is made of. Whoever draws it knows how that
+    // scatters light.
+    std::string substance(uint8_t which) const;
+    static constexpr uint8_t substances = 3;
     enum Sheet { Upper, Middle, Lower, Towers, sheets };
     struct Column {
         State state;      // the one with the most weight

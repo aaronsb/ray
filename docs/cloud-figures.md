@@ -1,0 +1,28 @@
+# Figures of clouds
+
+The numbers behind the clouds of the planet, for [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). Heights, shares and depths belong to our simple weather, and the substances to Ray.
+
+## Where the numbers come from
+
+| What | Value | Source |
+| --- | --- | --- |
+| Bases of high and middle clouds, km | Polar 3 to 8 and 2 to 4, temperate 5 to 13 and 2 to 7, tropical 6 to 18 and 2 to 8 | [WMO](https://cloudatlas.wmo.int/en/some-useful-concepts-levels.html) |
+| Top of the weather, km | 8 at the poles, 18 in the tropics | [Stull](https://www.eoas.ubc.ca/books/Practical_Meteorology/prmet102/Ch06-clouds-v102b.pdf), table 6-1 |
+| Slope of a warm front | 1 in 150 here, 1 in 200 and 1 in 300 in sources | [Wikipedia](https://en.wikipedia.org/wiki/Warm_front), [Stull](https://www.eoas.ubc.ca/books/Practical_Meteorology/mse3/Ch12-Fronts.pdf) |
+| Optical depth | Thin below 3.6, thick above 23 | [ISCCP](https://isccp.giss.nasa.gov/analysis/climanal7.html) |
+| Share of each kind | In the record | [Li and others 2015](https://doi.org/10.5194/acp-15-519-2015), tables 1 and 2 |
+| Kinds by latitude, from ships | Below | [Warren and others 1988](https://www.osti.gov/servlets/purl/5415329), figure 11 |
+
+**Chosen by eye:** the optical depth of each kind, the width of a cold front, the distances ahead of a warm front, and the shares in each state, set so that the sums fit.
+
+## Substances
+
+| Substance | Values | Source |
+| --- | --- | --- |
+| Drops, ice | They absorb nothing. Lobes as in `suspension.h` | By eye. Drops keep the values the heaps had |
+| Dust as on Mars, `weather-dust.scene` | Lobes .889 and .094, share .743, and .975 of the light goes on, at 650 nm | [Chen-Chen and others 2019](https://arxiv.org/abs/1905.01074). Green and blue by eye |
+| Fresh soot, `weather-smoke.scene` | A quarter of the light goes on | [Bond and Bergstrom 2006](https://www.cfa.harvard.edu/hitran/HITRAN2012/Aerosols/papers/bond_aerscitech_2006.pdf) give .20 to .30. Color and lobe by eye |
+
+## By latitude
+
+By latitude the test compares with ships on the ocean, September to November, read off a figure by eye. Two gaps stay on purpose. Stratus and stratocumulus at 60 degrees south cover 15 % against 62, since they are clouds of the sea. High clouds at the equator cover 45 % against 12, since ships only see what lower clouds leave open, and satellites find up to [70 %](https://espo.nasa.gov/oib/node/16300) there.

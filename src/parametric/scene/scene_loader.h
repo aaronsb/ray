@@ -3,6 +3,7 @@
 // Scene loader: S-expression -> CSGScene + MaterialLibrary + Patches
 // Uses the same public API you'd use programmatically
 
+#include "suspension.h"
 #include "sexp.h"
 #include "scene_controls.h"
 #include "scene_math.h"
@@ -113,6 +114,8 @@ struct SceneData {
     double windBlown = 0;        // seconds before the scene starts
     std::string weather;         // by name, for a planet. Empty is the sky of before
     double cloudCover = .6;      // of the whole planet
+    std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
+    std::map<std::string, Suspension> suspensions; // materials with (type suspension)
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -713,6 +716,10 @@ public:
                 if (key == "seed" && !more) data_.land = int64_t(PhysicsScene::number(expr[i][1], 0, 1e9, "land seed"));
                 else if (key == "weather" && data_.planet) data_.weather = expr[i][1].asSymbol();
                 else if (key == "cover" && data_.planet) data_.cloudCover = PhysicsScene::number(expr[i][1], .05, .95, "cloud cover");
+                else if (key == "substance" && data_.planet) {
+                    data_.cloudsOf = expr[i][1].asSymbol();
+                    if (!data_.suspensions.count(data_.cloudsOf)) throw std::runtime_error("The planet needs a material " + data_.cloudsOf + " with (type suspension) before it");
+                }
                 else throw std::runtime_error("Unknown " + cmd + " property " + key);
             }
             if (!data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
@@ -1299,12 +1306,13 @@ public:
         mat.seed = math_.seed();
         auto family = MaterialFamily::Unspecified;
         std::set<std::string> seen;
+        std::optional<Suspension> suspension;
         for (size_t i = 2; i < expr.size(); ++i) {
             const auto& p = expr[i];
             const auto& key = p.head();
             if (!seen.insert(key).second)
                 throw std::runtime_error("Duplicate " + key + " in " + name);
-            bool triple =
+            bool triple = key == "scatter" || key == "absorb" || key == "glow" ||
                 key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset";
             PhysicsScene::arity(p, triple ? 3 : 1);
             auto scalar = [&](size_t j = 1, double lo = 0, double hi = 1) {
@@ -1319,7 +1327,9 @@ public:
             } else if (key == "family") {
                 family = parseMaterialFamily(PhysicsScene::symbol(p[1]));
             } else if (key == "type") {
-                const auto& type = PhysicsScene::symbol(p[1]);
+                auto type = PhysicsScene::symbol(p[1]);
+                suspension.reset();
+                if (type == "suspension") suspension.emplace(), type = "diffuse";
                 auto it = std::find(materialTypeNames.begin(), materialTypeNames.end(), type);
                 if (it == materialTypeNames.end())
                     throw std::runtime_error("Unknown material type " + type);
@@ -1348,12 +1358,19 @@ public:
                 mat.ior = scalar(1, 1, 100);
             else if (key == "dispersion")
                 mat.dispersion = scalar(1, 0, .1);
+            else if (suspension && (key == "scatter" || key == "absorb" || key == "glow"))
+                for (size_t k = 0; k < 3; ++k) (key == "scatter" ? suspension->scatter : key == "absorb" ? suspension->absorb : suspension->glow)[k] = scalar(k + 1, 0, 100);
+            else if (suspension && (key == "ahead" || key == "back"))
+                (key == "ahead" ? suspension->ahead : suspension->back) = scalar(1, -.95, .95);
+            else if (suspension && key == "share")
+                suspension->share = scalar();
             else if (key == "emissive")
                 mat.emissive = scalar(1, 0, 1e9);
             else
                 throw std::runtime_error("Unknown material property " + key);
         }
 
+        if (suspension) data_.suspensions[name] = *suspension;
         data_.materials.add(name, mat, family);
     }
 

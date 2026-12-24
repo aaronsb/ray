@@ -334,6 +334,12 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   the start. Without a name, or with `today`, the sky has one layer of heaps.
   `cover` is the share of the planet that clouds cover, 0.6 if left out. A second
   `planet` adds to the first, which scenes that share one can use.
+- `(material rust (type suspension) (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
+  is matter in suspension, such as dust or smoke. `scatter` and `absorb` are what
+  each unit of optical depth does to red, green and blue. `ahead` and `back` are
+  the mean cosines of two lobes, `share` is the light in the first, and
+  `(glow r g b)` is light of its own. `(planet (weather fair) (substance rust))`
+  makes all clouds of it.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
   shadows along, in units per second and in degrees as for the sun. Clouds
   then also roll and change, and the view never comes to rest.

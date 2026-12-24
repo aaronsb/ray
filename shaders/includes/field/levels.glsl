@@ -103,7 +103,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (z < .1) return false;
     vec2 slope = vec2(dot(d,right),dot(d,down))/z, screen = vec2(pc.width,pc.height), at = .5*screen+slope*focal;
-    if (s.material >= 0xfffffff0u) {
+    if (s.material >= 0xffffffc0u && s.material != 0xffffffffu) {
         // A wide piece of cloud far beside the view, such as one overhead, has
         // hardly any depth along it. Its flat projection would then smear over
         // the whole picture, so its true angle from the picture decides.

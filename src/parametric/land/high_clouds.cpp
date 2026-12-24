@@ -8,7 +8,13 @@ using Column = Weather::Column;
 using Layer = Weather::Layer;
 
 // The share of its cell that a layer hides.
-float hidden(const Layer& l) { return std::min(.97f, l.cover * (1 - std::exp(-l.depth))); }
+float hidden(const Layer& l) { return std::min(.999f, l.cover * (1 - std::exp(-l.depth))); }
+// The depth of a cell that hides as much. Where a layer is closed it has its
+// true depth, which tells how dark it is below.
+float depthOf(float hides, float cover, float depth) {
+    const float even = -std::log(1 - hides), closed = std::clamp((cover - .85f) / .13f, 0.f, 1.f);
+    return even + (std::max(even, depth) - even) * closed * closed;
+}
 // Of what a layer hides, the part that is a smooth veil close by. Streaks and
 // rolls leave gaps between them, and only where they are dense does a veil fill
 // these. As an optical depth.
@@ -22,7 +28,7 @@ float veilOf(const Layer& l) {
 // The ways along the wind, across it and up.
 struct Spot { Vec along, across, up; };
 
-void put(std::vector<Puff>& out, const Vec& at, const std::array<Vec, 3>& axes, float a, float b, float c, float depth, HighClouds::Stuff stuff) {
+void put(std::vector<Puff>& out, const Vec& at, const std::array<Vec, 3>& axes, float a, float b, float c, float depth, uint8_t substance) {
     Puff p{};
     for (int i = 0, k = 0; i < 3; ++i) {
         p.at[i] = float(at[size_t(i)]);
@@ -30,7 +36,7 @@ void put(std::vector<Puff>& out, const Vec& at, const std::array<Vec, 3>& axes, 
             p.shape[k++] = float(a * a * axes[0][size_t(i)] * axes[0][size_t(j)] + b * b * axes[1][size_t(i)] * axes[1][size_t(j)] + c * c * axes[2][size_t(i)] * axes[2][size_t(j)]);
     }
     p.area = depth * 6.2831853f * a * b; // seen from above
-    p.stuff = stuff;
+    p.substance = substance, p.heap = false;
     out.push_back(p);
 }
 } // namespace
@@ -60,7 +66,7 @@ std::vector<HighClouds::Storm> HighClouds::storms(const Tile& t) const {
         if (draws[k][0] * hides > l.cover * apart * apart) continue;
         // Some have only just begun.
         const float grown = float(.62 + .38 * std::sqrt(draws[k][1]));
-        out.push_back({up[k], l.base, l.base + grown * (l.top - l.base), float(draws[k][2]), uint32_t(draws[k][1] * 2.999)});
+        out.push_back({up[k], l.base, l.base + grown * (l.top - l.base), float(draws[k][2]), uint32_t(draws[k][1] * 2.999), l.substance});
     }
     return out;
 }
@@ -87,7 +93,7 @@ void HighClouds::raise(const Tile& t, const Storm& s, std::vector<Puff>& out) co
                 q.shape[c] = float(sum * scale * scale);
             }
         }
-        q.area = float(p.area * scale * scale), q.stuff = Heap;
+        q.area = float(p.area * scale * scale), q.substance = s.substance, q.heap = true;
         out.push_back(q);
     }
     // At the top the air can rise no further. It spreads, most of all downwind,
@@ -103,13 +109,13 @@ void HighClouds::raise(const Tile& t, const Storm& s, std::vector<Puff>& out) co
         const double thin = std::min(1., std::hypot(x, z) / reach), high = tall * (.90 + .025 * thin + .008 * random.normal(1));
         const Vec at = foot + along * x + across * z + s.up * high;
         const float wide = float(.060 * tall * size), depth = float(5 * std::exp(-3.2 * thin) + .30 * (1.1 - r));
-        put(out, at, {along, across, s.up}, 1.7f * wide, wide, float(tall * (.030 - .018 * thin)), depth, thin < .5 ? Sheet : Ice);
+        put(out, at, {along, across, s.up}, 1.7f * wide, wide, float(tall * (.030 - .018 * thin)), depth, s.substance == 0 && thin > .3 ? uint8_t(1) : s.substance);
     }
     // Rain hides what lies behind it.
     for (int k = 0; k < (t.level < lastStorm ? 14 : 3); ++k) {
         const double x = random.normal(.10 * tall), z = random.normal(.08 * tall);
         const float half = .5f * s.base;
-        put(out, foot + along * x + across * z - s.up * (.45 * s.base), {along, across, s.up}, float(.07 * tall), float(.06 * tall), half, .5f, Sheet);
+        put(out, foot + along * x + across * z - s.up * (.45 * s.base), {along, across, s.up}, float(.07 * tall), float(.06 * tall), half, .5f, s.substance);
     }
 }
 
@@ -141,18 +147,20 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
             e = unit(e), f = unit(f - e * dot(e, f));
             for (int s = 0; s < Weather::sheets; ++s) {
                 if (s == Weather::Lower || (s == Weather::Towers && t.level <= lastStorm)) continue;
-                float depth = 0, base = 0, top = 0, ice = 0;
+                float depth = 0, base = 0, top = 0, cover = 0, deep = 0, best = 0;
+                uint8_t substance = 0;
                 for (int b = 0; b < each; ++b)
                     for (int a = 0; a < each; ++a) {
                         const Layer& l = all[size_t(j * each + b) * n * each + i * each + a].layers[s];
                         if (l.cover < .01f) continue;
                         const float hides = near ? 1 - std::exp(-veilOf(l)) : hidden(l);
-                        depth += hides, base += hides * l.base, top += hides * l.top, ice += l.genus <= Weather::Cirrostratus ? hides : 0;
+                        depth += hides, base += hides * l.base, top += hides * l.top, deep += hides * (hides < hidden(l) ? 0 : l.depth), cover += l.cover;
+                        if (hides > best) best = hides, substance = l.substance;
                     }
                 if (depth < .015f * float(each * each)) continue;
-                base /= depth, top /= depth, ice /= depth, depth = -std::log(1 - depth / float(each * each));
+                base /= depth, top /= depth, deep /= depth, depth = depthOf(depth / float(each * each), cover / float(each * each), deep);
                 const Vec at = u * (Planet::radius + (base + top) / 2) - origin;
-                put(out, at, {e, f, u}, .5f * wide, .5f * wide, .29f * (top - base), depth / 1.5708f, ice > .5f ? Ice : Sheet);
+                put(out, at, {e, f, u}, .5f * wide, .5f * wide, .29f * (top - base), depth / 1.5708f, substance);
             }
         }
     if (t.level <= lastStorm)
@@ -200,7 +208,7 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
                     const Vec d = at - last, way = unit(d), across = unit(cross(s.up, way)), middle = (at + last) * .5;
                     const float wide = float(28 + 110 * (x - .5 / parts)), long2 = float(.42 * std::sqrt(dot(d, d)));
                     const float depth = float(strong * (1.1 - x) * 40 / wide);
-                    put(tuft, s.up * (Planet::radius + l.top) + middle - origin, {way, across, cross(way, across)}, long2, wide, .8f * wide, depth, Ice);
+                    put(tuft, s.up * (Planet::radius + l.top) + middle - origin, {way, across, cross(way, across)}, long2, wide, .8f * wide, depth, l.substance);
                     sum += tuft.back().area;
                 }
                 last = at;
@@ -220,7 +228,7 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
             const Vec u = up(i, j);
             const Spot at = turned(u);
             const float r = float(apart * .30 * size);
-            put(out, u * (Planet::radius + (l.base + l.top) / 2) - origin, {at.along, at.across, at.up}, .8f * r, 1.35f * r, .55f * r, std::min(2.2f, 1.1f * l.depth), s == Weather::Upper ? Ice : Sheet);
+            put(out, u * (Planet::radius + (l.base + l.top) / 2) - origin, {at.along, at.across, at.up}, .8f * r, 1.35f * r, .55f * r, std::min(2.2f, 1.1f * l.depth), l.substance);
         }
     }
     return out;

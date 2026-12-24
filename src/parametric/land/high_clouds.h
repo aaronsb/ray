@@ -17,10 +17,9 @@ class HighClouds {
         std::function<Vec(const Vec& up)> wind; // of length 1, along the ground
         int64_t seed = 1;
     };
-    // Ice lets most light through and throws it forward. A sheet is one
-    // Gaussian thick, so it has to know which side is lit.
-    enum Stuff : uint8_t { Ice, Sheet, Heap };
-    struct Puff : Weather::Puff { Stuff stuff; };
+    // Heaps roll, and stand below the sheets in the light of the sun. The
+    // substance is that of the layer.
+    struct Puff : Weather::Puff { uint8_t substance; bool heap; };
 
     // The finest tiles are 33 km wide and show single streaks and rolls. From
     // the next level on there is one flat Gaussian for each cell and layer.
@@ -31,7 +30,7 @@ class HighClouds {
     // Relative to the origin of the tile, as Weather::deck().
     std::vector<Puff> tile(const Tile& tile) const;
 
-    struct Storm { Vec up; float base, top, turn; uint32_t model; };
+    struct Storm { Vec up; float base, top, turn; uint32_t model; uint8_t substance; };
     std::vector<Storm> storms(const Tile& tile) const; // that begin in a tile up to lastStorm
 
   private:

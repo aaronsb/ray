@@ -104,6 +104,8 @@ struct RayRenderer::LiveLand {
     std::optional<Planet> planet; // instead of the flat land
     std::optional<Weather> weather;
     std::optional<parametric::HighClouds> high; // where the weather has all kinds
+    std::array<uint32_t, Weather::substances> rows{}; // of its substances in the table of suspensions
+    uint32_t heaps = 0; // the row of the low clouds
     Frame frame, start;
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them

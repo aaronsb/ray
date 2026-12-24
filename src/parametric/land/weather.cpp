@@ -733,6 +733,7 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
 
 Weather::Weather(int64_t seed, const Look& look) : air(std::make_shared<const Air>(seed, look)) {}
 bool Weather::kinds() const { return air->look.kinds(); }
+std::string Weather::substance(uint8_t which) const { return which == 0 ? "drops" : which == 1 ? "ice" : air->look.of; }
 Weather::Vec Weather::along(const Vec& up) const {
     const Vec v = air->along(unit(up));
     return v * (1 / std::sqrt(dot(v, v) + 1e-30));

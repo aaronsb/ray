@@ -481,7 +481,7 @@ struct RayRenderer::SplatPass {
 // Triangles up close and Gaussian levels further away, chosen per instance by
 // size on screen. See splat_levels.h and field/levels.glsl.
 // As in field/clouds.glsl
-static constexpr uint32_t cloudMaterial = 0xfffffff0u, standMaterial = 0xffffff00u;
+static constexpr uint32_t cloudMaterial = 0xffffffd0u, standMaterial = 0xffffff00u;
 struct RayRenderer::LevelPass {
     using Asset = LevelAsset;
     struct Picked {

@@ -9,7 +9,7 @@
 namespace {
 // The ground bends down with distance from the middle, as on the Earth.
 double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
-constexpr uint32_t standMaterial = 0xffffff00u, cloudMaterial = 0xfffffff0u, iceMaterial = 0xfffffff1u, sheetMaterial = 0xfffffff2u; // as in field/clouds.glsl
+constexpr uint32_t standMaterial = 0xffffff00u, suspended = 0xffffffc0u, heap = 16; // as in field/clouds.glsl
 constexpr int cloudSide = 2048; // cloudCells of field/clouds.glsl
 constexpr int topStand = 9; // from here on up, the color of the ground stands for forest
 using Land = parametric::Land;
@@ -43,6 +43,8 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
     : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
     if (ball) {
         planet.emplace(seed), weather.emplace(seed, look);
+        for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
+        heaps = rows[look.of.empty() ? 0 : 2];
         if (weather->kinds())
             high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out, ~(1u << Weather::Lower)); },
                                                         [this](const Vec& up) { return weather->along(up); }, seed});
@@ -103,7 +105,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
     firstSky = uint32_t(r.m_meshInstances.size());
     // Clouds of their own shape have a material here, which tells them from the
     // fields of cloud in tiles, see sampleLight in ray.comp.
-    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = cloudMaterial;
+    for (uint32_t i = 0; weather && i < skySlots * skyEach; ++i) add(firstMesh), r.m_meshInstances.back().ground = true, r.m_meshInstances.back().materialId = suspended + heap + heaps;
     if (weather)
         for (const auto& m : Weather::models()) {
             std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
@@ -234,7 +236,7 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
     n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, n.kind == High ? 19000 : 9000, edge);
     if (n.kind == High) {
         std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
-        for (const auto& p : high->tile(t)) pieces[p.stuff == parametric::HighClouds::Ice ? iceMaterial : p.stuff == parametric::HighClouds::Sheet ? sheetMaterial : cloudMaterial].push_back(pieceOf(p));
+        for (const auto& p : high->tile(t)) pieces[suspended + (p.heap ? heap : 0) + rows[p.substance]].push_back(pieceOf(p));
         pack(n, pieces);
         n.asset.soft = true;
         return;
@@ -248,7 +250,7 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
         return;
     }
     std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
-    for (const auto& p : weather->deck(t)) pieces[cloudMaterial].push_back(pieceOf(p));
+    for (const auto& p : weather->deck(t)) pieces[suspended + heap + heaps].push_back(pieceOf(p));
     pack(n, pieces);
     n.asset.soft = true;
 }
@@ -1114,7 +1116,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     };
                     const float wide = std::max(std::sqrt((along(lu) + along(lv)) / 2), .5f * head.cell);
                     drops[strip].push_back({(bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f, wide / head.cell,
-                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), g.material == iceMaterial || g.material == sheetMaterial});
+                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), (g.material & ~15u) == suspended});
                 }
             }
         }));
@@ -1258,7 +1260,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     }
     mappedAt = now;
     changed = replanted = true;
-    constexpr VkDeviceSize head = 8 * 4 + 9 * 16; // before the cells, see createCanopy
+    constexpr VkDeviceSize head = WorldTree::canopyHead;
     VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
     r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
     const VkBufferCopy shadow{0, 0, WorldTree::shadeBytes}, crown[] = {{WorldTree::shadeBytes, 0, 12}, {WorldTree::shadeBytes + 12, head, cells},
@@ -1273,3 +1275,5 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     r.m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
 }
+
+float RayRenderer::sheetsAbove() const { return m_land && m_land->high ? float(1 + m_land->rows[m_land->heaps == m_land->rows[0] ? 1 : 2] + 16 * m_land->heaps) : 0.f; }

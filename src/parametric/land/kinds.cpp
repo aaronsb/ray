@@ -433,7 +433,7 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
             };
             const float top = tropopause[k], base = level[k], part = slant[k];
             auto& l = c.layers;
-            const auto set = [&](Sheet at, Genus g, float from, float to) { l[at] = {g, covers[at][k], from, to, earth.depths[g]}; };
+            const auto set = [&](Sheet at, Genus g, float from, float to) { l[at] = {g, covers[at][k], from, to, earth.depths[g], uint8_t(!look.of.empty() ? 2 : g <= Cirrostratus)}; };
             const Genus high = pick(Upper, {Cirrus, Cirrocumulus, Cirrostratus}), mid = pick(Middle, {Altocumulus, Altostratus, Nimbostratus}), deep = pick(Lower, {Stratocumulus, Stratus, Cumulus});
             const float veil = std::max(.56f * top, climb[k]) * part + .62f * top * (1 - part);
             set(Upper, high, high == Cirrostratus ? veil : .70f * top, high == Cirrostratus ? std::max(veil + 1200, .72f * top) : high == Cirrocumulus ? .70f * top + 300 : .70f * top + 1500);
