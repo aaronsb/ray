@@ -118,22 +118,22 @@ def tracery(sill, spring, half, rise, thick=.26):
     mid = (half + .5 * bar) / 2 - bar / 4
     top = spring + rise - eye - .32 * half
     foot = top - eye - light * 1.45 - .08
-    lights = [opening(s * mid, sill + bar, foot, light, light * 1.3, 4) for s in (-1, 1)]
-    return extrude([opening(0, sill - .06, spring, half + .06, rise + .08, 6), circle(0, top, eye, 14)] + lights, thick, -thick / 2)
+    lights = [opening(s * mid, sill + bar, foot, light, light * 1.3, 8) for s in (-1, 1)]
+    return extrude([opening(0, sill - .06, spring, half + .06, rise + .08, 6), circle(0, top, eye, 28)] + lights, thick, -thick / 2)
 
 
 def rose(r, thick=.35):
     """A round window with twelve petals around an eye, and circles between
     their ends."""
-    holes = [circle(0, 0, .15 * r, 18)]
+    holes = [circle(0, 0, .15 * r, 36)]
     for k in range(12):
         a = k * np.pi / 6
         c, s = np.cos(a), np.sin(a)
-        end = np.linspace(-np.pi / 2, np.pi / 2, 7)
+        end = np.linspace(-np.pi / 2, np.pi / 2, 13)
         petal = np.vstack([[(.235 * r, .03 * r), (.235 * r, -.03 * r)], np.stack([.52 * r + .118 * r * np.cos(end), .118 * r * np.sin(end)], 1)])
         holes.append(petal @ np.array([(c, s), (-s, c)]))
         b = a + np.pi / 12
-        holes.append(circle(.81 * r * np.cos(b), .81 * r * np.sin(b), .145 * r, 14))
+        holes.append(circle(.81 * r * np.cos(b), .81 * r * np.sin(b), .145 * r, 28))
     return extrude([circle(0, 0, r + .06, 48)] + holes, thick, -thick / 2)
 
 
@@ -168,14 +168,14 @@ def arcade(p0, count):
         mid = p0 + (k + .5) * BAY
         out += [tuple(a) for a in arch(half, half * 1.33, 8) + (mid, LOW)]
         holes += [opening(mid + s * 1.35, 11.1, 12.5, .42, .6, 4) for s in (-1, 0, 1)]
-        holes.append(opening(mid, 14.9, 18.2, 1.35, 2.1, 6))
+        holes.append(opening(mid, 14.9, 18.2, 1.35, 2.1, 12))
     end = p0 + count * BAY
     return along([np.array(out + [(end, LOW), (end, TOP), (p0, TOP)])] + holes, FACE)
 
 
 def outer_wall(p0, count):
     end = p0 + count * BAY
-    holes = [opening(p0 + (k + .5) * BAY, 3., 6.3, 1.3, 2., 6) for k in range(count)]
+    holes = [opening(p0 + (k + .5) * BAY, 3., 6.3, 1.3, 2., 12) for k in range(count)]
     return along([rect(p0, -.5, end, 10.75)] + holes, AISLE)
 
 
@@ -214,13 +214,13 @@ def transept_arm(m):
     mid = (FACE + WALL + AISLE) / 2
     for p in (CROSS - WALL, CHOIR):
         # Not quite as wide as the aisle, so that its arch stands on something.
-        holes = [opening(mid, -.01, LOW, 1.95, 2.9, 7), opening(14.15, 3.6, 15.2, .95, 1.8, 6), opening(8.9, 14.9, 18., 1.15, 1.9, 6)]
+        holes = [opening(mid, -.01, LOW, 1.95, 2.9, 7), opening(14.15, 3.6, 15.2, .95, 1.8, 12), opening(8.9, 14.9, 18., 1.15, 1.9, 12)]
         m.add(WALLS, across([rect(x0, -.5, x1, TOP)] + holes, p))
         m.add(STONE, at(tracery(14.9, 18., 1.15, 1.9), 8.9, p + WALL / 2), at(tracery(3.6, 15.2, .95, 1.8), 14.15, p + WALL / 2))
         m.add(STONE, at(frame(1.95, LOW, 2.9, .3, .12), mid, p) if p < CHOIR else at(turn(frame(1.95, LOW, 2.9, .3, .12), 180), mid, p + WALL))
     a, b = CROSS - WALL, CHOIR + WALL
     c = (a + b) / 2
-    lights = [opening(c + s * 2.6, 3.6, 8.6 + (s == 0) * .9, .95, 1.6, 6) for s in (-1, 0, 1)]
+    lights = [opening(c + s * 2.6, 3.6, 8.6 + (s == 0) * .9, .95, 1.6, 12) for s in (-1, 0, 1)]
     shape = np.array([(a + .05, -.5), (b - .05, -.5), (b - .05, TOP), (c, RIDGE - .1), (a + .05, TOP)])
     m.add(WALLS, along([shape, circle(c, 16.4, 2.9, 40), circle(c, 26., .8, 16)] + lights, ARM))
     m.add(STONE, move(turn(rose(2.9), 90), ARM + WALL / 2, 16.4, Z0 - c))
@@ -324,7 +324,7 @@ def apse(m):
         a = 18 + 36 * k + 90
         wide = half + WALL * np.tan(np.radians(18)) * .98
         put = lambda s, a=a: at(turn(s, a), 0, APSE)
-        m.add(WALLS, put(move(extrude([rect(-wide, -.5, wide, TOP), opening(0, 4., 16.6, .95, 1.7, 6)], WALL), 0, 0, near)))
+        m.add(WALLS, put(move(extrude([rect(-wide, -.5, wide, TOP), opening(0, 4., 16.6, .95, 1.7, 12)], WALL), 0, 0, near)))
         m.add(STONE, put(move(tracery(4., 16.6, .95, 1.7), 0, 0, near + WALL / 2)))
         m.add(STONE, put(box(-wide, 3.6, near + WALL - .02, wide, 3.85, near + WALL + .14)), put(box(-wide - .1, TOP - .45, near + WALL - .02, wide + .1, TOP - .05, near + WALL + .28)))
         # A vault over each side, higher toward the window than at the corners.
@@ -403,7 +403,7 @@ def cathedral():
     tower(right)
     # The wall that ends the aisle of the choir.
     way = (FACE + WALL + AISLE) / 2
-    right.add(WALLS, across([np.array([(6., -.5), (12.3, -.5), (12.3, 10.6), (6., 14.1)]), opening(way, 3., 6.3, 1.1, 1.8)], APSE - .05, 1.))
+    right.add(WALLS, across([np.array([(6., -.5), (12.3, -.5), (12.3, 10.6), (6., 14.1)]), opening(way, 3., 6.3, 1.1, 1.8, 12)], APSE - .05, 1.))
     right.add(STONE, at(tracery(3., 6.3, 1.1, 1.8), way, APSE + .45))
     # The high arch from the crossing to the arm, and its pier on both ends.
     arch_ = np.array([(CROSS, HIGH)] + [tuple(a) for a in arch(4.9, RISE - .25, 9) + ((CROSS + CHOIR) / 2, HIGH)] + [(CHOIR, HIGH), (CHOIR, TOP), (CROSS, TOP)])
@@ -452,7 +452,7 @@ def pane(shape, grown):
 
 
 def lancet(sill, spring, half, rise):
-    return pane(opening(0, sill, spring, half, rise, 6), opening(0, sill - .04, spring, half + .04, rise + .06, 6)), 2 * half, spring + rise - sill
+    return pane(opening(0, sill, spring, half, rise, 12), opening(0, sill - .04, spring, half + .04, rise + .06, 12)), 2 * half, spring + rise - sill
 
 
 def round_(y, r):
