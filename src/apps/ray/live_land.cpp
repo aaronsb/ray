@@ -253,6 +253,8 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
     n.asset.levels = n.splats.levels;
+    n.layout = PageLayout(n.splats);
+    n.needs = n.layout.pages;
     n.own = (lo + hi) / 2;
     n.asset.radius = (hi - lo).length() / 2 + float(n.tile.cell());
 }
@@ -404,6 +406,7 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         slot = std::make_unique<Node>();
         slot->kind = kind;
         slot->tile = tile;
+        slot->top = !parent;
         if (parent) slot->height = (parent->lo[1] + parent->hi[1]) / 2;
         slot->stamp = ++stamps;
         ++pending;
@@ -491,11 +494,13 @@ void RayRenderer::LiveLand::visit(Node& n) {
     if (splits(n)) {
         Node* child[4]{};
         bool all = true;
-        for (int i = 0; i < 4; ++i) {
-            if (hidden(n.tile.child(i), from)) continue;
-            child[i] = &want(n.kind, n.tile.child(i), &n);
-            all &= child[i]->ready;
-        }
+        // Where the buffer has no room for one of the four, this one stays, and
+        // the others do not take room for nothing.
+        for (int i = 0; i < 4; ++i)
+            if (const auto found = nodes[n.kind].find(keyOf(n.tile.child(i))); found != nodes[n.kind].end() && room.barred(*found->second)) all &= hidden(n.tile.child(i), from);
+        for (int i = 0; i < 4 && all; ++i)
+            if (!hidden(n.tile.child(i), from)) child[i] = &want(n.kind, n.tile.child(i), &n);
+        for (auto* c : child) all &= !c || c->ready;
         if (all) {
             n.split = now;
             for (auto* c : child)
@@ -686,14 +691,6 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         for (auto* n : shown[k]) to[k == Forest && n->tile.level].push_back(n->stamp);
     };
     for (int k = 0; k < kinds; ++k) list(k, before[k]);
-    while (!freed.empty() && freed.front().frame + 5 < now) {
-        const auto f = freed.front();
-        freed.pop_front();
-        auto next = gaps.emplace(f.first, f.count).first;
-        if (auto after = std::next(next); after != gaps.end() && next->first + next->second == after->first) next->second += after->second, gaps.erase(after);
-        if (next != gaps.begin())
-            if (auto prior = std::prev(next); prior->first + prior->second == next->first) prior->second += next->second, gaps.erase(next);
-    }
     {
         // Tiles that a fast camera has left behind need not be made.
         std::lock_guard hold(lock);
@@ -712,15 +709,17 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         std::vector<Node*> made;
         for (auto& kind : nodes)
             for (auto& [key, n] : kind)
-                if (!n->ready && n->used + 2 >= now && n->made.load(std::memory_order_acquire)) made.push_back(n.get());
+                if (!n->ready && n->used + 2 >= now && !room.barred(*n) && n->made.load(std::memory_order_acquire)) made.push_back(n.get());
         std::sort(made.begin(), made.end(), [](auto* a, auto* b) { return a->tile.level > b->tile.level; });
         QElapsedTimer spent;
         spent.start();
         bool full = false;
+        wanted.clear();
         for (auto* n : made) {
             if (!first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000)) break; // more while the first view fills in
+            const size_t before = wanted.size();
             n->ready = place(cmd, *n);
-            full |= !n->ready;
+            full |= !n->ready && wanted.size() == before; // makeRoom sees to the others
         }
         lacking = full;
         for (int k = 0; k < (weather ? kinds : Sky); ++k) {
@@ -735,20 +734,24 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         // Everything is there before the first picture.
         pending = 0;
         for (auto& kind : nodes)
-            for (auto& [key, n] : kind) pending += !n->ready && n->used == now;
+            for (auto& [key, n] : kind) pending += !n->ready && n->used == now && !room.barred(*n);
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LAND");
         if (report) {
-            int room[2]{}, tiles[kinds][Planet::levels]{}, wait[kinds][Planet::levels]{};
+            int placed[2]{}, tiles[kinds][Planet::levels]{}, wait[kinds][Planet::levels]{};
             size_t splats = 0;
-            for (auto* o : groundOwner) room[0] += o != nullptr;
-            for (auto* o : treeOwner) room[1] += o != nullptr;
+            for (auto* o : groundOwner) placed[0] += o != nullptr;
+            for (auto* o : treeOwner) placed[1] += o != nullptr;
             for (auto& kind : nodes)
-                for (auto& [key, n] : kind) wait[n->kind][n->tile.level] += !n->ready, splats += n->first == UINT32_MAX ? 0 : n->splats.splats.size();
+                for (auto& [key, n] : kind) wait[n->kind][n->tile.level] += !n->ready, splats += n->pages.empty() ? 0 : n->splats.splats.size();
             for (auto& s : shown) for (auto* n : s) ++tiles[n->kind][n->tile.level];
-            printf("land frame %llu full %d reach %.0f extra %.2f slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, room[0], room[1], splats * 1e-6);
+            uint64_t oldest = 0;
+            int given = 0;
+            for (auto* n : wanted) oldest = std::max(oldest, now - n->lacks);
+            for (auto& kind : nodes) for (auto& [key, n] : kind) given += room.barred(*n);
+            printf("land frame %llu full %d reach %.0f extra %.2f slots %d %d splats %.2f million, free %.2f, %zu lack room for up to %llu frames, %d refused\n", (unsigned long long)now, full, reach, extra, placed[0], placed[1], splats * 1e-6, room.room() * PageLayout::size * 1e-6, wanted.size(), (unsigned long long)oldest, given);
             for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
         }
-        if (!first || !pending || full) break;
+        if (!first || !pending || full || !wanted.empty()) break;
         // A window shows coarse land early and refines it. A picture for a
         // file waits for all of it.
         if (!r.m_capturePending && begun.elapsed() > early && !shown[Ground].empty()) break;
@@ -756,12 +759,13 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         done.wait_for(hold, std::chrono::milliseconds(2));
     }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
-    // When there is too much of everything, the focus gives way first, and
-    // then there are fewer whole trees, until it fits. Some always stay. The
-    // way back is slow, or tiles would come and go.
-    const bool stored = makeRoom() && !lacking;
-    extra = stored ? std::min(1.f, extra + .002f) : std::max(0.f, extra - .05f);
-    bool fits = stored || extra > 0;
+    // When there is too much of everything, the focus gives way first. If the
+    // Gaussians still do not fit, some tiles stay coarse. If places for whole
+    // trees run out, fewer of them show, though some always do. The way back is
+    // slow, or tiles would come and go.
+    const int way = std::min(makeRoom(), lacking ? -1 : 1);
+    extra = way > 0 ? std::min(1.f, extra + .002f) : way < 0 ? std::max(0.f, extra - .05f) : extra;
+    bool fits = !lacking || extra > 0;
     size_t idle = 0;
     for (auto* n : treeOwner) idle += !n || n->used + 5 < now;
     fits &= idle > treeSlots / 16;
@@ -821,7 +825,7 @@ int RayRenderer::LiveLand::take(std::vector<Node*>& owners, int Node::* slot, No
         old->*slot = -1;
         old->stamp = ++stamps;
         if (slot == &Node::slot) old->ready = false;
-        if (old->first != UINT32_MAX) freed.push_back({now, old->first, uint32_t(old->splats.splats.size())}), old->first = UINT32_MAX;
+        room.give(*old);
     }
     owners[best] = &n;
     return best;
@@ -830,7 +834,7 @@ int RayRenderer::LiveLand::take(std::vector<Node*>& owners, int Node::* slot, No
 void RayRenderer::LiveLand::drop(Node& n) {
     if (n.slot >= 0) (n.kind == Ground ? groundOwner : n.kind == Sky && n.tile.level == Weather::cloudLevel ? skyOwner : n.tile.level ? anchorOwner : treeOwner)[n.slot] = nullptr;
     if (n.small >= 0) smallOwner[n.small] = nullptr;
-    if (n.first != UINT32_MAX) freed.push_back({now, n.first, uint32_t(n.splats.splats.size())});
+    room.give(n);
 }
 
 bool RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
@@ -965,58 +969,32 @@ void RayRenderer::LiveLand::rebuild(VkCommandBuffer cmd) {
 
 void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_t count) {
     splatMap = to;
-    gaps.clear();
-    freed.clear();
-    if (to) gaps[first] = count;
+    room.reset(first, to ? count : 0);
     for (auto kind : {Forest, Sky})
     for (auto& [key, n] : nodes[kind])
         if (n->tile.level && !(kind == Sky && n->tile.level == Weather::cloudLevel)) {
-            n->first = UINT32_MAX;
+            n->pages.clear();
             // One that finds no place comes back when it is asked for.
             if (n->ready && to) n->ready = store(*n);
         }
 }
 
-// Keep some of the buffer free ahead of time. Tiles that are out of use for
-// longest go first, and their place is free once no frame in flight reads it.
-// Returns false when all that is left is in use.
-bool RayRenderer::LiveLand::makeRoom() {
-    constexpr size_t enough = 1500000;
-    size_t room = 0;
-    for (const auto& [first, count] : gaps) room += count;
-    for (const auto& f : freed) room += f.count;
-    if (!splatMap || room >= enough) return true;
-    std::vector<Node*> idle;
+// Keep some of the buffer free ahead of time, and make room for the tiles that
+// found none. Says which way detail should go.
+int RayRenderer::LiveLand::makeRoom() {
+    static_assert(TilePages::flight >= QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT);
+    if (!splatMap) return 1;
+    std::vector<TilePages::Guest*> all;
     for (auto kind : {Forest, Sky})
     for (auto& [key, n] : nodes[kind])
-        if (n->first != UINT32_MAX && n->used + 5 < now) idle.push_back(n.get());
-    std::sort(idle.begin(), idle.end(), [](auto* a, auto* b) { return a->used < b->used; });
-    for (auto* n : idle) {
-        if (room >= enough) break;
-        const auto count = uint32_t(n->splats.splats.size());
-        freed.push_back({now, n->first, count});
-        n->first = UINT32_MAX;
-        n->ready = false;
-        room += count;
-    }
-    return room >= enough / 4;
+        if (!n->pages.empty()) all.push_back(n.get());
+    return room.clear(all, wanted, now, extra <= 0);
 }
 
 bool RayRenderer::LiveLand::store(Node& n) {
-    const auto count = uint32_t(n.splats.splats.size());
-    if (!splatMap || !count) return true; // traced only, or bare land
-    if (n.first != UINT32_MAX) return true;
-    auto gap = std::find_if(gaps.begin(), gaps.end(), [&](const auto& g) { return g.second >= count; });
-    if (gap == gaps.end()) return false; // makeRoom has some ready in a few frames
-    n.first = gap->first;
-    const uint32_t rest = gap->second - count;
-    gaps.erase(gap);
-    if (rest) gaps[n.first + count] = rest;
-    auto copy = n.splats.splats;
-    for (auto& s : copy) s.below += 128 * n.first;
-    memcpy(splatMap + n.first, copy.data(), count * sizeof(copy[0]));
-    n.asset.levels = n.splats.levels;
-    for (auto& l : n.asset.levels) l.first += n.first;
+    if (!splatMap || n.splats.splats.empty() || !n.pages.empty()) return true; // traced only, or bare land
+    if (!room.take(n, now)) return wanted.push_back(&n), false; // makeRoom has pages ready in a few frames
+    n.asset.parts = n.layout.place(n.splats, n.pages, splatMap);
     return true;
 }
 
