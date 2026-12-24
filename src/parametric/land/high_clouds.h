@@ -30,12 +30,25 @@ class HighClouds {
     // Relative to the origin of the tile, as Weather::deck().
     std::vector<Puff> tile(const Tile& tile) const;
 
-    struct Storm { Vec up; float base, top, turn; uint32_t model; uint8_t substance; float anvil; };
-    std::vector<Storm> storms(const Tile& tile) const; // that begin in a tile up to lastStorm
+    // Thunderstorms come in families: a line of 3 to 8, some 10 to 30 km apart,
+    // on one bank of low cloud. Cold air that flows out of an old storm lifts
+    // the warm air beside it, so young ones stand next to old ones. The age is 0
+    // for one that begins, about .5 for one in full growth, and 1 for one that
+    // fades.
+    struct Storm {
+        Vec up, next; // its place, and that of the neighbor to which its bank reaches
+        float base, top, turn, age;
+        uint32_t model;
+        uint8_t substance;
+        float anvil; // of its size alone, where others and a sheet are near
+    };
+    std::vector<Storm> storms(const Tile& tile) const; // that stand in a tile up to lastStorm
 
   private:
     Source source;
+    std::vector<Storm> family(const Tile& home, int which) const;
     void raise(const Tile& tile, const Storm& storm, std::vector<Puff>& out) const;
+    void bank(const Tile& tile, const Storm& storm, std::vector<Puff>& out) const;
 };
 
 } // namespace parametric
