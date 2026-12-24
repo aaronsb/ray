@@ -1496,6 +1496,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.origin = hitPoint - n * EPSILON * 2.0;
                 ray.direction = refracted;
                 throughput *= baseColor;
+#if FEATURE_FRESNEL
+                // What the face sends back inside is lost to this path. The
+                // reflection split off at the first face took its share above.
+                if (bounce > 0) throughput *= 1.-F;
+#endif
             }
         }
 #endif
@@ -2062,6 +2067,11 @@ void main() {
         requestAA(pixel);
         return;
     }
+    if (thisPass == 34u) { // after 7, which reads the colors of neighbors
+        uint id = lensIndex(pixel);
+        if (lens[id].surface != 0u) lens[id].rg = lens[historyAt(id)].rg;
+        return;
+    }
     if (thisPass == 7u) {
         uint tag = lens[lensIndex(pixel)].surface;
         if (tag != 0u) displayPixel(pixel,ivec2(1),resolveCenter(pixel,tag));
@@ -2187,7 +2197,12 @@ void main() {
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u)
         for (int y=0; y<extent.y; ++y)
             for (int x=0; x<extent.x; ++x)
-                lens[lensIndex(pixel+ivec2(x,y))].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
+            {
+                uint id = lensIndex(pixel+ivec2(x,y));
+                lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
+                // storeCenter() needs that place for the colors of glass.
+                if (fringing() && !antialiasing()) lens[historyAt(id)].rg = lens[id].rg;
+            }
     if (subpixel) {
         accumulateAA(lensIndex(pixel),color);
         return;
