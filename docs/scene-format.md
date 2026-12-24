@@ -124,7 +124,7 @@ thin leaf pass on that share of the sunlight it would reflect. The image path is
 library and may contain spaces or backslashes. Ray ignores options such as
 `-s`. It samples the image at the `vt` coordinates with bilinear filtering
 and repeat wrapping, converts it to linear color and multiplies it by `Kd`.
-Smaller copies serve pixels that see more than one texel, also in a mirror.
+Mip levels, smaller copies of the image, serve pixels that cover more than one texel, also in a mirror.
 A mask always uses the full image. The images are compressed on the
 graphics card, to a third of the size of plain texels.
 A missing image prints a warning and leaves `Kd`.
@@ -168,11 +168,11 @@ A set with a `recipe` and a picture `grain.png` gets its maps from [tools/surfac
 
 `rgb` is the mean color of the wall, and the set varies it. Without `rgb` the wall has the colors of the picture. A missing file prints a warning and leaves the plain color, a flat wall or a dull one.
 
-The height turns the surface toward or away from the light, without moving it. Outlines stay straight, and stones neither cover each other nor cast shadows. Relief that is finer than a pixel does not vanish: the smaller copies know how far the normals spread, so a wall under a low sun is as bright from 200 m as from close by. The sun also leaves a glint on the wall, as wide as the roughness and the unseen relief make it. In the shade the relief shows by the sky, in landscapes only.
+The height turns the surface toward or away from the light, without moving it. Outlines stay straight, and stones neither cover each other nor cast shadows. Relief that is finer than a pixel does not vanish: the mip levels store how far the normals spread, so a wall under a low sun is as bright from 200 m as from close by. The sun also leaves a glint on the wall, as wide as the roughness and the unseen relief make it. In the shade the relief shows by the sky, in landscapes only.
 
 A mesh with texture coordinates uses them as meters, u along the wall and v up. Other meshes and shapes need none. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs coordinates. What moves takes its picture along.
 
-A form of its own dresses the materials of OBJ files whose names start with a word. The longest one that fits counts, and the color of the file stays the mean.
+A form of its own applies a set to the materials of OBJ files whose names start with a word. The longest one that fits counts, and the color of the file stays the mean.
 
 ```lisp
 (surface "ashlar" (repeat 2) (for "limestone-wall"))
