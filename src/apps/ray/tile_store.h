@@ -27,7 +27,8 @@ class TileStore {
         Pool pool = Ground;
         bool top = false;                 // it has no coarser one that could stand in for it, so it stays while it is wanted
         bool always = false;              // and also when it is not
-        std::atomic<float> urgency{0};    // how large it looks from here, roughly
+        std::atomic<float> urgency{0};    // how large it looks from here, roughly. Threads make the largest first
+        float order = 0;                  // and those with the most are sent first
         // Written by the thread that makes it.
         uint32_t needs = 0;               // slots or pages. With 0 it is ready as soon as it is made
         size_t bytes = 0;                 // in system memory
@@ -61,8 +62,8 @@ class TileStore {
 
     // `done` is the last frame that the card has finished.
     void begin(uint64_t now, uint64_t done);
-    // Puts made tiles into video memory, those first that count most, until there
-    // is no more room or `enough` says so. Calls put(tile) for each.
+    // Puts made tiles into video memory, by their order, until there is no more
+    // room or `enough` says so. Calls put(tile) for each.
     template <class Put, class Enough> void send(Put&& put, Enough&& enough) {
         finish();
         do {

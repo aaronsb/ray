@@ -408,7 +408,13 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         found = &store->add(key, std::move(fresh));
     }
     Node& n = node(*found);
-    if (store->want(n, parent) && !n.ready) rank(n);
+    if (store->want(n, parent) && !n.ready) {
+        rank(n);
+        // Coarse tiles are sent first, and the four of a parent together, since only
+        // all four can show.
+        const float share = (parent ? parent : &n)->urgency.load(std::memory_order_relaxed);
+        n.order = float(tile.level) + share / (1 + share);
+    }
     return n;
 }
 
@@ -692,7 +698,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     if (picture) coasts = 0;
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
     for (;;) {
-        // Bring what the threads made to the GPU, the nearest first.
+        // Bring what the threads made to the GPU, coarse tiles first.
         QElapsedTimer spent;
         spent.start();
         store->send([&](TileStore::Tile& t) { place(cmd, node(t)); }, [&] { return !first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000); }); // more while the first view fills in

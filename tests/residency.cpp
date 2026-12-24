@@ -326,6 +326,7 @@ struct Ask { Tile tile; uint64_t parent; float rank; bool root, shown; };
 struct Keeper {
     std::unordered_map<uint64_t, uint64_t> before; // how often each was made
     uint64_t makes = 0, again = 0, waits = 0, peak = 0;
+    uint64_t shown = 0, coarse = 0; // tiles that show, and those of them that should have given way to finer ones
     uint64_t unsettled = 0; // frames in which a tile was missing
     virtual ~Keeper() = default;
     virtual void begin(uint64_t now) = 0;
@@ -362,7 +363,10 @@ struct ByTable : Keeper {
             ranks[key] = a.rank;
             Handle parent{};
             if (const auto it = c.tiles.find(a.parent); a.parent && it != c.tiles.end()) parent = it->second.at;
-            wants.push_back(wish(key, a.rank, tileBytes, (a.root ? Residency::Root : 0u) | (a.shown ? Residency::Shown : 0u), parent));
+            // As in LiveLand: coarse tiles first, and the four of a parent together, since
+            // only all four can show.
+            const float together = a.parent ? ranks[a.parent] : a.rank;
+            wants.push_back(wish(key, float(a.tile.level) + together / (1 + together), tileBytes, (a.root ? Residency::Root : 0u) | (a.shown ? Residency::Shown : 0u), parent));
         }
         c.want(wants);
         for (const auto& a : asks) if (a.shown) c.draw(keyOf(a.tile));
@@ -387,7 +391,8 @@ struct ByAge : Keeper {
         jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [&](Node* j) { return j->used + 30 < now && nodes.erase(j->key); }), jobs.end());
         std::vector<Node*> wait;
         for (auto& [key, j] : nodes) if (!j->ready && j->used + 2 >= now && j->made) wait.push_back(j.get());
-        std::sort(wait.begin(), wait.end(), [](auto* a, auto* b) { return a->level != b->level ? a->level > b->level : a->key < b->key; });
+        // Those of one level come in any order, as from the map in LiveLand.
+        std::sort(wait.begin(), wait.end(), [](auto* a, auto* b) { return a->level != b->level ? a->level > b->level : a->key * 0x9e3779b97f4a7c15u < b->key * 0x9e3779b97f4a7c15u; });
         if (wait.size() > sendsEach) wait.resize(sendsEach);
         for (auto* j : wait) {
             int best = -1;
@@ -465,8 +470,9 @@ struct Walk {
                     if (at[size_t(i)]) visit(t.child(i), at[size_t(i)]);
                 return;
             }
+            ++keeper.coarse;
         }
-        asks[self].shown = true;
+        asks[self].shown = true, ++keeper.shown;
     }
     void frame(const Pose& p, float lines) {
         ++now;
@@ -520,8 +526,7 @@ static int flights(uint64_t system) {
     };
     Boxes boxes(planet);
     // The same flight for the rule of today and for the table, with as much memory
-    // as that rule took at most and with what is asked for, sending at either end
-    // of a frame.
+    // as that rule took at most and with what is asked for.
     std::vector<std::string> said(list.size());
     std::vector<std::thread> pool;
     for (size_t i = 0; i < list.size(); ++i)
@@ -536,16 +541,15 @@ static int flights(uint64_t system) {
             const uint64_t same = std::max(age.peak, f.room * tileBytes);
             char line[512];
             const auto row = [&](const char* who, const Keeper& k) {
-                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, at most %5.2f GB\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.peak) * 1e-9);
+                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, %4.0f shown, %5.1f of them too coarse, at most %5.2f GB\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.shown) / f.frames, double(k.coarse) / f.frames, double(k.peak) * 1e-9);
                 said[i] += line;
             };
             row("after 1,200 frames", age);
-            for (const bool early : {false, true})
-                for (const uint64_t memory : {same, system}) {
-                    ByTable table(f.room, memory, early);
-                    fly(table);
-                    row(early ? memory == same ? "same memory, sent at start" : "as asked, sent at start" : memory == same ? "same memory, sent at end" : "as asked, sent at end", table);
-                }
+            for (const uint64_t memory : {same, system}) {
+                ByTable table(f.room, memory, true);
+                fly(table);
+                row(memory == same ? "table, same memory" : "table, as asked", table);
+            }
         });
     for (auto& t : pool) t.join();
     for (const auto& s : said) printf("%s", s.c_str());

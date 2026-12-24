@@ -74,6 +74,7 @@ struct World {
         }
         const double size = 128. * double(1L << level), away = std::hypot(double(tx) * size + size / 2 - x, high, double(tz) * size + size / 2 - z);
         t->urgency = float(size / std::max(.3 * size, away - .7 * size)); // as LiveLand::rank, without the focus
+        t->order = float(level);
         store.want(*t, parent);
         return *t;
     }

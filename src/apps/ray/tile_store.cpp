@@ -201,7 +201,7 @@ bool TileStore::want(Tile& t, const Tile* parent) {
 void TileStore::tell() {
     wants.clear();
     for (const auto* t : asked)
-        wants.push_back({t->key, t->at, t->parent, t->urgency.load(std::memory_order_relaxed), t->pool, guess(*t), 1,
+        wants.push_back({t->key, t->at, t->parent, t->order, t->pool, guess(*t), 1,
                          (t->shown ? Residency::Shown : 0u) | (t->top ? Residency::Held : 0u) | (t->always ? Residency::Root : 0u)});
     // The key of a level that no tile has.
     for (const auto& [t, urgency] : grass) wants.push_back({t->key | uint64_t(31) << 54, t->grass, {}, urgency, Grass, 0, 1, Residency::Copy});
