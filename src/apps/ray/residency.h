@@ -195,7 +195,7 @@ class Residency {
     std::array<Pool, pools> pool;
     uint32_t making = 0, missing = 0, worn = 0;
     std::vector<Entry> entries;
-    std::vector<uint32_t> buckets, unused, touched, before, empties; // places of entries
+    std::vector<uint32_t> buckets, unused, touched, askers, before, empties; // places of entries
     std::vector<Turn> asking;
     std::vector<uint32_t> picked;
     std::vector<Left> left; // a ring, by frame

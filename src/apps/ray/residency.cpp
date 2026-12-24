@@ -17,7 +17,7 @@ Residency::Residency(const Setup& s) : number(s.number), systemMost(s.system), e
     uint32_t size = 4;
     while (size < 2 * s.entries) size *= 2;
     buckets.assign(size, none);
-    for (auto* list : {&unused, &touched, &before, &empties, &picked}) list->reserve(s.entries);
+    for (auto* list : {&unused, &touched, &askers, &before, &empties, &picked}) list->reserve(s.entries);
     asking.reserve(s.entries);
     for (uint32_t p = 0; p < pools; ++p) pool[p].most = s.video[p];
     for (uint32_t i = s.entries; i--;) entries[i].version = std::max(1u, s.first), unused.push_back(i);
@@ -34,7 +34,7 @@ uint32_t Residency::want(Want* wants, size_t count) {
         settle();
         asked = now, missing = 0;
         std::swap(touched, before);
-        touched.clear();
+        touched.clear(), askers.clear();
     }
     uint32_t lost = 0;
     for (size_t k = 0; k < count; ++k) {
@@ -75,7 +75,7 @@ void Residency::plan(uint32_t sends, uint32_t makes, std::vector<Order>& orders,
     // Later than the frame after the last want, nobody knows what is wanted.
     if (asked + 1 < now) return;
     asking.clear();
-    for (const uint32_t i : touched) {
+    for (const uint32_t i : askers) {
         const auto& e = entries[i];
         if (e.used == asked && ((e.state == State::Asked && makes) || (e.state == State::System && sends && into >> e.pool & 1))) asking.push_back({~bits(e.rank), i});
     }
@@ -167,7 +167,9 @@ void Residency::touch(uint32_t i) {
     if (e.used == now) return;
     if (e.resting) wake(i);
     e.used = now, e.rank = 0, e.held = e.early = false;
-    if (touched.size() < entries.size()) touched.push_back(i);
+    if (touched.size() == entries.size()) return;
+    touched.push_back(i);
+    if (e.state != State::Video) askers.push_back(i);
 }
 
 void Residency::hold(Handle at) {

@@ -68,7 +68,7 @@ class TileStore {
         finish();
         do {
             orders.clear();
-            table->plan(8, 0, orders, 512, ~(1u << Grass));
+            table->plan(1, 0, orders, 512, ~(1u << Grass)); // one at a time, since a large one can take .5 ms
         } while (follow(put) && !enough());
     }
     // Before each walk through the trees. A frame can have several.
