@@ -536,7 +536,7 @@ namespace {
 struct Named { const char* name; State state; float front; };
 constexpr Named named[] = {
     {"high", Weather::High, 0}, {"trades", Weather::Trades, 0}, {"tropics", Weather::Tropics, 0}, {"polar", Weather::Polar, 0},
-    {"warm-front", Weather::WarmFront, 620}, {"warm-sector", Weather::WarmSector, 0}, {"cold-front", Weather::ColdFront, 0},
+    {"warm-front", Weather::WarmFront, 780}, {"warm-sector", Weather::WarmSector, 0}, {"cold-front", Weather::ColdFront, 0},
     {"showers", Weather::Showers, 0}, {"low", Weather::Low, 0}, {"storm", Weather::Storm, 0},
     {"overcast", Weather::WarmFront, 180}, {"wisps", Weather::WarmFront, 1080}, {"thunderstorm", Weather::ColdFront, 0}};
 } // namespace
