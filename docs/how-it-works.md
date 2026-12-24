@@ -29,7 +29,7 @@ Between two steps on the card stands a barrier. It makes sure that what the firs
 | --- | --- | --- | --- |
 | `trees` | Ray trees are built for new ground and for the plants that rays need. A ray tree has nothing to do with plants: it is a hierarchy of boxes in which the hardware quickly finds what a ray meets. The list of lamps goes up | Ray trees, lamps | The choice of tiles and levels |
 | `field` | Patches of bounce light are measured where the last frame needed them | [Patches](how-light-gathers.md#bounce-light-in-patches) | The queue of the last frame |
-| `air` | The light in the air is worked out for blocks of 8 × 8 pixels. Another pass notes [which shader draws which block](#three-shaders-share-one-picture) | Air, list of blocks | |
+| `air` | The shade of the clouds is added up along lines from the eye, for [shafts of light](planet.md#sky-and-clouds). With it, the light in the air is worked out for blocks of 8 × 8 pixels. Another pass notes [which shader draws which block](#three-shaders-share-one-picture) | Air, list of blocks | |
 | `camera` | One ray for each pixel finds ground, plants close by and shapes, and lights them | Picture, depth, queries for the next `field` | Trees, patches, air |
 | `find` | Groups of splats that are out of view or hidden drop out | List of groups | Depth of this frame, and of the splats in the last one |
 | `light` | Each splat that is left gets its place, its size and its light | Splats, queue of sun rays | List of groups, map of shadows |
