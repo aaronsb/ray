@@ -31,4 +31,5 @@ inline float floor(double x) { return float(std::floor(x)); }
 inline float atan(double y, double x) { return float(std::atan2(y, x)); }
 #define OUT(T) T&
 #include "../shaders/includes/footprint.glsl"
+#include "../shaders/includes/relief.glsl"
 } // namespace glsl

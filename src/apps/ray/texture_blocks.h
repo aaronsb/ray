@@ -254,4 +254,36 @@ inline Compressed compress(const std::vector<Plane>& planes, Kind kind) {
     return out;
 }
 
+// What the light needs to know of a relief: the part of the unit normal that
+// lies in the wall, x to the right and y up, and the squares of x, of y and of
+// (x + y)/sqrt(2). Their means in the smaller copies tell how far the normals
+// spread there. Heights go from 0 to 1 over the depth, and the picture
+// repeats. See shaders/includes/relief.glsl.
+struct Relief { Plane normal, squares, diagonal; };
+inline Relief relief(const Plane& height, float depth, float repeat) {
+    const int w = height.width, h = height.height;
+    Relief out{{w, h, 2}, {w, h, 2}, {w, h, 1}};
+    const float across = depth*w/(2*repeat), up = depth*h/(2*repeat);
+    sideBySide(h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            const float sx = (*height.at((x + 1)%w, y) - *height.at((x + w - 1)%w, y))*across;
+            const float sy = (*height.at(x, (y + h - 1)%h) - *height.at(x, (y + 1)%h))*up;
+            const float level = 1/std::sqrt(1 + sx*sx + sy*sy), nx = -sx*level, ny = -sy*level;
+            out.normal.at(x, y)[0] = nx;
+            out.normal.at(x, y)[1] = ny;
+            out.squares.at(x, y)[0] = nx*nx;
+            out.squares.at(x, y)[1] = ny*ny;
+            *out.diagonal.at(x, y) = .5f*(nx + ny)*(nx + ny);
+        }
+    });
+    return out;
+}
+
+// Two maps of one value each, side by side in one picture.
+inline Plane paired(const Plane& a, const Plane& b) {
+    Plane out(a.width, a.height, 2);
+    for (size_t i = 0; i < a.data.size(); ++i) { out.data[2*i] = a.data[i]; out.data[2*i + 1] = b.data[i]; }
+    return out;
+}
+
 } // namespace texture

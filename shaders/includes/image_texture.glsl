@@ -15,6 +15,9 @@ struct PictureUse {
     uint ownPlaces; // 1 where the mesh brings texture coordinates
     float perMeter; // pictures in a row
     float tint[3];  // one over the mean color
+    // The relief, 0 for none. relief.glsl tells what these hold.
+    uint normal, squares, rest;
+    float allNormal[2], allSquares[3]; // over the whole set
     uint spare;
 };
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {

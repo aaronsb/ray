@@ -1357,7 +1357,7 @@ public:
         data_.materials.add(name, mat, family);
     }
 
-    // (surface "ashlar" (repeat 2) (uv on))
+    // (surface "ashlar" (repeat 2) (depth 0.012) (uv on))
     MaterialLibrary::Surface readSurface(const SExp& p) const {
         if (p.size() < 2) throw std::runtime_error("surface requires the name of a texture set");
         MaterialLibrary::Surface out;
@@ -1368,6 +1368,7 @@ public:
             if (!seen.insert(key).second) throw std::runtime_error("Duplicate " + key + " in surface");
             PhysicsScene::arity(p[i], 1);
             if (key == "repeat") out.repeat = float(PhysicsScene::number(p[i][1], .001, 1e4, "surface repeat"));
+            else if (key == "depth") out.depth = float(PhysicsScene::number(p[i][1], 0, 1e3, "surface depth"));
             else if (key == "uv") out.ownPlaces = PhysicsScene::choice(p[i], {"on", "off"}) == "on";
             else throw std::runtime_error("Unknown surface property " + key);
         }

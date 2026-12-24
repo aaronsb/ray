@@ -1,6 +1,21 @@
 // Texture sets that scene materials name. Only what a camera path meets shows
-// them. Light that bounces, and all light that is remembered, takes the mean
-// color, which is the color of the material itself.
+// them. Light that bounces, and all diffuse light that is remembered, takes the
+// mean color, which is the color of the material itself, and the flat wall.
+#include "relief.glsl"
+
+// The relief at the point that is lit now, set by the caller. All light is
+// looked up by the normal of the flat wall and then made more or less.
+bool raised = false;
+Relief wallRelief = Relief(vec3(0.,0.,1.),vec3(0.),vec3(0.,0.,1.),vec3(0.),vec3(0.),vec3(0.),1.);
+vec3 wallSeen = vec3(0.); // the way of the ray that met it
+
+// The share of a light that a flat wall takes, for the relief on it. Without
+// sets nothing of this stays in the shader, not even a factor of one.
+float onRelief(float share, vec3 n, vec3 toLight) {
+    if (textureSets) if (raised) share *= reliefGain(wallRelief,n,toLight);
+    return share;
+}
+
 struct SetPlace {
     vec2 at;         // texture coordinates
     vec3 perU, perV; // how they change with a step in the scene
@@ -60,14 +75,30 @@ SetPlace placeInSet(PictureUse set, vec3 p, vec3 n, uint surface, uint face) {
     return s;
 }
 
-// The color of the material, varied as in the set. A ray of this width along d
-// sees it.
-vec3 setColor(Material m, vec3 p, vec3 n, vec3 d, float width, uint surface, uint face) {
+vec3 onWall(SetPlace s, vec3 n, vec3 local) { return local.x*s.u+local.y*s.v+local.z*n; }
+
+// The color of the material, varied as in the set, and the relief there. A ray
+// of this width along d sees them.
+vec3 wearSet(Material m, vec3 p, vec3 n, vec3 d, float width, uint surface, uint face) {
     PictureUse set = pictureUse[firstSet+m.surface-1u];
     SetPlace s = placeInSet(set,p,n,surface,face);
     vec3 across, along;
     footprint(n,d,width,across,along);
     vec2 a = vec2(dot(s.perU,across),dot(s.perV,across)), b = vec2(dot(s.perU,along),dot(s.perV,along));
     vec3 texel = pictureAt(set.color,s.at,a,b).rgb;
+    raised = set.normal != 0u;
+    if (raised) {
+        vec2 normal = pictureAt(set.normal,s.at,a,b).rg, squares = pictureAt(set.squares,s.at,a,b).rg;
+        vec2 rest = pictureAt(set.rest,s.at,a,b).rg; // the square along the diagonal, and the roughness
+        Relief all_ = readRelief(set.allNormal[0],set.allNormal[1],vec3(set.allSquares[0],set.allSquares[1],set.allSquares[2]));
+        wallRelief = readRelief(normal.x,normal.y,vec3(squares,rest.x));
+        wallRelief.normal = onWall(s,n,wallRelief.normal);
+        wallRelief.allNormal = onWall(s,n,all_.normal);
+        wallRelief.allSpread = all_.spread;
+        wallRelief.u = s.u;
+        wallRelief.v = s.v;
+        wallRelief.roughness = rest.y;
+        wallSeen = d;
+    }
     return min(vec3(m.r,m.g,m.b)*vec3(set.tint[0],set.tint[1],set.tint[2])*texel,vec3(1.));
 }

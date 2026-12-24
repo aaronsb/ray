@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
 
 // How solid a surface is at each texel. A mask counts by its alpha if any of
 // it is transparent, else by its brightness.
@@ -102,9 +103,11 @@ void RayRenderer::createImageBuffer() {
     struct PictureUse {
         uint32_t color = 0, mask = 0, ownPlaces = 0;
         float perMeter = 1, tint[3] = {1, 1, 1};
+        uint32_t normal = 0, squares = 0, rest = 0;
+        float allNormal[2] = {}, allSquares[3] = {};
         uint32_t spare = 0;
     };
-    static_assert(sizeof(PictureUse) == 32);
+    static_assert(sizeof(PictureUse) == 64);
     std::vector<PictureUse> uses(paths.size() + sets.size() + 1);
     for (size_t i = 0; i < paths.size() && limit; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
@@ -124,6 +127,7 @@ void RayRenderer::createImageBuffer() {
     }
     // Materials may share the files of a set.
     std::map<std::string, std::pair<uint32_t, std::array<float, 3>>> known;
+    std::map<std::pair<std::string, float>, std::optional<PictureUse>> reliefs;
     m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
     for (size_t i = 0; i < sets.size(); ++i) {
         auto& use = uses[paths.size() + i];
@@ -144,6 +148,55 @@ void RayRenderer::createImageBuffer() {
         use.ownPlaces = sets[i].ownPlaces;
         use.perMeter = 1 / sets[i].repeat;
         for (int k = 0; k < 3 && color; ++k) use.tint[k] = 1 / mean[k];
+
+        // Slopes depend on how large the set is made.
+        auto& raised = reliefs[{sets[i].path, sets[i].depth / sets[i].repeat}];
+        if (!raised && limit) {
+            raised.emplace();
+            const auto read = [&](const char* map, QImage::Format format) {
+                const auto name = QString::fromStdString(sets[i].file(map));
+                const auto image = QImage(name).convertToFormat(format);
+                if (image.isNull()) qWarning("Cannot read texture %s, leaving the surface %s", qPrintable(name), format == QImage::Format_Grayscale16 ? "flat" : "dull");
+                return image;
+            };
+            const auto height = read("height", QImage::Format_Grayscale16);
+            auto rough = read("rough", QImage::Format_Grayscale8);
+            const QSize size = !height.isNull() ? height.size() : rough.size();
+            if (!size.isEmpty()) {
+                texture::Plane heights(size.width(), size.height(), 1), dull(size.width(), size.height(), 1);
+                if (!height.isNull())
+                    for (int y = 0; y < size.height(); ++y) {
+                        const auto* in = reinterpret_cast<const quint16*>(height.constScanLine(y));
+                        for (int x = 0; x < size.width(); ++x) *heights.at(x, y) = in[x] / 65535.f;
+                    }
+                if (rough.isNull()) std::fill(dull.data.begin(), dull.data.end(), 1.f);
+                else {
+                    if (rough.size() != size)
+                        rough = rough.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+                    dull = shares(rough);
+                }
+                auto relief = texture::relief(heights, sets[i].depth, sets[i].repeat);
+                const auto normal = texture::levels(std::move(relief.normal)), squares = texture::levels(std::move(relief.squares)),
+                           rest = texture::levels(texture::paired(relief.diagonal, dull));
+                const auto name = QString::fromStdString(sets[i].path);
+                const uint32_t kept[3] = {keep(texture::compress(normal, texture::Kind::Normal), name),
+                                          keep(texture::compress(squares, texture::Kind::Pair), name),
+                                          keep(texture::compress(rest, texture::Kind::Pair), name)};
+                if (kept[0] && kept[1] && kept[2]) {
+                    raised->normal = kept[0]; raised->squares = kept[1]; raised->rest = kept[2];
+                    for (int k = 0; k < 2; ++k) {
+                        raised->allNormal[k] = normal.back().data[k];
+                        raised->allSquares[k] = squares.back().data[k];
+                    }
+                    raised->allSquares[2] = rest.back().data[0];
+                }
+            }
+        }
+        if (raised) {
+            use.normal = raised->normal; use.squares = raised->squares; use.rest = raised->rest;
+            std::copy(std::begin(raised->allNormal), std::end(raised->allNormal), use.allNormal);
+            std::copy(std::begin(raised->allSquares), std::end(raised->allSquares), use.allSquares);
+        }
     }
     m_materials.settleColors(m_surfaceColors);
     uploadPictures(pictures);

@@ -144,6 +144,8 @@ record for every 32 pixels.
 
 Pictures on surfaces are sampled images in one array at binding 36, with the sampler at 37. The table at 18 tells which of them a material uses. [texture_blocks.h](../src/apps/ray/texture_blocks.h) makes the smaller copies and compresses them while a scene loads, colors as BC7 and masks as BC4. A lookup passes the ellipse that the ray covers on the surface, so the sampler finds the right copy and follows walls at a flat angle. The [texture test](../tests/texture.cpp) runs that part of the shader on the processor against many rays.
 
+A [texture set](scene-format.md#texture-sets-on-walls) of 2048 x 2048 takes 22.4 MB in four images: the color (BC7), the part of the mean normal in the wall (BC5), the means of its squares (BC5), and the square along the diagonal with the roughness (BC5). [relief.glsl](../shaders/includes/relief.glsl) turns these into light. [texture_set.glsl](../shaders/includes/texture_set.glsl) reads them once, after a camera path has ended. Light is looked up and remembered for the flat wall, and only its share is then changed for the relief, so patches, shadow cells and remembered lamps know neither its colors nor its slopes.
+
 For a complete pinhole view with dispersive glass, bit 8 of the display
 flags enables the color gather. The 80-byte material record supplies
 the IOR offset to both camera and photon shaders. Pass 7 reads the lens

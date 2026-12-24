@@ -393,7 +393,7 @@ int main(int argc, char** argv) {
             CHECK(parametric::SceneLoader::loadString(R"(
                 (physics off)
                 (material a (surface "brick"))
-                (material b (type diffuse) (rgb 0.5 0.4 0.3) (surface "stone" (repeat 3) (uv on)))
+                (material b (type diffuse) (rgb 0.5 0.4 0.3) (surface "stone" (repeat 3) (uv on) (depth 0.05)))
                 (material c (surface "brick" (repeat 2)))
                 (material d (base b) (roughness 0.5))
                 (material e (base a) (rgb 0.1 0.2 0.3))
@@ -401,14 +401,14 @@ int main(int argc, char** argv) {
             const auto& sets = walls.materials.surfaces();
             const auto of = [&](const char* name) { return walls.materials.materials()[walls.materials.find(name)]; };
             CHECK(of("a").surface == 1 && of("b").surface == 2 && of("c").surface == 1 && of("d").surface == 2 && of("e").surface == 3);
-            CHECK(sets.size() == 3 && sets[1].repeat == 3 && sets[1].ownPlaces && !sets[0].ownPlaces && sets[0].repeat == 2);
+            CHECK(sets.size() == 3 && sets[1].repeat == 3 && sets[1].depth == .05f && sets[1].ownPlaces && !sets[0].ownPlaces && sets[0].repeat == 2);
             CHECK(sets[0].file("color") == root + "brick-color.png" && sets[1].file("color") == root + "stone/stone-color.png");
             CHECK(sets[0].file("rough") == root + "brick-rough.png"); // the name to complain about
             // Only a material without a color of its own takes that of the set.
             walls.materials.settleColors({{.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}});
             CHECK(of("a").r == .7f && of("a").b == .5f && of("b").r == .5f && of("d").g == .4f && of("e").b == .3f);
             for (const char* wrong : {"(material m (type metal) (surface \"brick\"))", "(material m (surface))",
-                                      "(material m (surface \"brick\" (repeat 0)))", "(material m (surface \"brick\" (size 2)))",
+                                      "(material m (surface \"brick\" (repeat 0)))", "(material m (surface \"brick\" (size 2)))", "(material m (surface \"brick\" (depth -1)))",
                                       "(material m (surface \"brick\" (uv maybe)))"}) {
                 parametric::SceneData none;
                 CHECK(!parametric::SceneLoader::loadString(std::string("(physics off)") + wrong, none, root));

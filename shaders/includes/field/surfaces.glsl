@@ -214,7 +214,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
         }
 #endif
         // Leaves keep more blue than they pass on, so they glow yellow-green.
-        result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
+        result = albedo*light*(onRelief(litShare(n,dir),n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
+        if (textureSets) if (raised) result += light*visibility*.85*glintRelief(wallRelief,n,dir,-wallSeen);
 #ifndef ROOM_FIELD
         if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
 #endif
@@ -263,6 +264,12 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (showBounce()) return 6.*indirect;
     // Live Gaussians cover this pixel. It only asks the field for light here.
     if (primary && thisPass == 0u && splatted(surface)) return indirect;
+#ifndef ROOM_FIELD
+    // Facets that look up see more of the sky, which shows a relief in the
+    // shade. Indoors nothing tells where remembered light came from.
+    if (textureSets) if (raised && manyInstances)
+        indirect *= landscapeLight(p,wallRelief.normal)/max(landscapeLight(p,n),vec3(1.e-9));
+#endif
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += causticLight(p,n,surface)*albedo;

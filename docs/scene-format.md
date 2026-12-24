@@ -146,14 +146,23 @@ A diffuse material can name a set of pictures that repeats over its surface.
 (shape (box (at 0 2 0) (half 6 2 0.3)) limestone)
 ```
 
-`"ashlar"` stands for `ashlar-color.png` beside the scene file, or for `ashlar-color.png` in a folder `ashlar`. The picture is sRGB and has to continue at its edges.
+`"ashlar"` stands for three files beside the scene file, or in a folder `ashlar` there. They have to continue at their edges.
+
+| File | Values |
+| --- | --- |
+| `ashlar-color.png` | The color in sRGB. |
+| `ashlar-height.png` | How far the surface stands out, linear, best with 16 bits. Black is deepest. |
+| `ashlar-rough.png` | The roughness, linear, 0 for polished and white for dull. |
 
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `repeat` | 2 | Meters from one copy to the next, up and to the side. |
+| `depth` | 0.012 | Meters from black to white in the height. |
 | `uv` | `off` | `on` uses the texture coordinates of an OBJ mesh, where 0 to 1 is one copy. |
 
-`rgb` is the mean color of the wall, and the set varies it. Without `rgb` the wall has the colors of the picture. A missing file prints a warning and leaves the plain color.
+`rgb` is the mean color of the wall, and the set varies it. Without `rgb` the wall has the colors of the picture. A missing file prints a warning and leaves the plain color, a flat wall or a dull one.
+
+The height turns the surface toward or away from the light, without moving it. Outlines stay straight, and stones neither cover each other nor cast shadows. Relief that is finer than a pixel does not vanish: the smaller copies know how far the normals spread, so a wall under a low sun is as bright from 200 m as from close by. The sun also leaves a glint on the wall, as wide as the roughness and the unseen relief make it. In the shade the relief shows by the sky, in landscapes only.
 
 Shapes and meshes need no texture coordinates. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs `uv`. What moves takes its picture along.
 
