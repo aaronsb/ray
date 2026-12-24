@@ -12,7 +12,7 @@ struct LevelSplat {
 layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]; };
 // One tree and the groups to test for it. A group is a splat of a coarse level
 // that stands for up to 64 finer ones, or for itself if the level is coarse.
-struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before
+struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, and above the first bit alone holds the level
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
 // How far one can see into the splats of the last frame, 0 for all the way.
@@ -54,7 +54,7 @@ float litShare(vec3 n, vec3 l) {
     return mix(flatShare,2./(3.*PI)*(sin(a)+(PI-a)*c),facingSpread);
 }
 
-struct Run { uint instance, first, count; float margin; };
+struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
 layout(std430, binding=29) buffer LevelRuns {
     uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
     uint sortGroups, sortY, sortZ, levelCount; // splats in view
@@ -143,7 +143,7 @@ void cullLevels(uint i) {
     if (!placeLevel(group,p.instance,p.margin,unused)) return;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
-    uint below = levelSplat[group].below;
-    run[slot] = p.alone != 0u ? Run(p.instance,group,1u,p.margin) : Run(p.instance,below >> 7,below & 127u,p.margin);
+    uint below = levelSplat[group].below, level = p.alone >> 1 << 8;
+    run[slot] = (p.alone & 1u) != 0u ? Run(p.instance,group,1u | level,p.margin) : Run(p.instance,below >> 7,below & 127u | level,p.margin);
 }
 

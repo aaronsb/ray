@@ -5,6 +5,7 @@
 #include "splat_levels.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "show.h"
 #include "stats.h"
 #include <future>
 #include <set>
@@ -352,8 +353,9 @@ struct RayRenderer::SplatPass {
             ci.stage.pName = "main";
             ci.stage.module =
                 r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
-            const VkSpecializationMapEntry entry{0, 0, sizeof(float)};
-            const VkSpecializationInfo spec{1, &entry, sizeof(float), &r.m_render.causticCellSize};
+            const struct { float cell; uint32_t show; } settings{r.m_render.causticCellSize, uint32_t(showing())};
+            const VkSpecializationMapEntry entries[]{{0, 0, sizeof(float)}, {20, sizeof(float), sizeof(uint32_t)}};
+            const VkSpecializationInfo spec{2, entries, sizeof(settings), &settings};
             if (name == "splat_resolve")
                 ci.stage.pSpecializationInfo = &spec;
             check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
@@ -757,13 +759,14 @@ struct RayRenderer::LevelPass {
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LEVELS");
 
         for (const auto &v : visible) {
-            v.asset->groupsOf(pickFor(v, used), [&](uint32_t first, uint32_t groups, bool alone) {
+            const size_t level = pickFor(v, used);
+            v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
                 if (drawn == mostPicked) return;
-                out[drawn++] = {v.instance, first, count, alone, v.margin};
+                out[drawn++] = {v.instance, first, count, uint32_t(alone) | uint32_t(level) << 1, v.margin};
                 count += groups;
             });
         }
-        if (report) printf("levels used %.2f splats %u groups %u settling %d visible %zu share %.2f picks %u of %zu\n", used, lastSeen[0], lastSeen[1], settling, visible.size(), share, drawn, mostPicked);
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;
