@@ -353,7 +353,8 @@ struct Keeper {
     std::unordered_map<uint64_t, uint64_t> before; // how often each was made
     uint64_t makes = 0, again = 0, waits = 0, peak = 0;
     uint64_t shown = 0; // tiles
-    double behind = 0;  // how many levels too coarse the picture is, on average over its area, summed over frames
+    double behind = 0;  // how many levels too coarse the picture is, on average over its pixels, summed over frames
+    uint64_t longest = 0; // frames that a tile on more than 1 % of the picture stayed two levels or more too coarse
     uint64_t returns = 0;  // tiles that were wanted all the time, left the card and came back within 600 frames
     uint64_t unsettled = 0; // frames in which a tile was missing
     virtual ~Keeper() = default;
@@ -480,6 +481,8 @@ struct Walk {
     std::unordered_map<uint64_t, uint64_t> split;
     std::vector<Ask> asks;
     double area = 0, coarse = 0; // of this frame
+    std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> poor; // since when a large tile is far too coarse, and the last such frame
+    static constexpr float film = .8f; // 24 mm behind a lens of 30
 
     float rank(const Tile& t, const Box& n) const { // as LiveLand::rank
         const double size = double(t.size()), away = std::sqrt(dot(to(n), to(n))) - .7 * size;
@@ -515,14 +518,19 @@ struct Walk {
         }
         asks[self].shown = true, ++keeper.shown;
         if (!view.focus.covers(middle, radius)) return;
-        const double size = double(t.size()), far = std::max(double(away), .3 * size), part = size * size / (far * far);
-        const double levels = std::log2(ground_split::fine * view.lens * size / std::max(double(away), 1.));
-        area += part, coarse += part * std::clamp(levels, 0., double(t.level));
+        // The share of the picture that it covers, about: its square, seen at a slant.
+        const double size = double(t.size()), far = std::max(double(away), .3 * size), slant = std::abs(double(QVector3D::dotProduct(middle.normalized(), n.axis[1])));
+        const double part = std::min(1., size * size * std::max(slant, .02) / (far * far * film * film * 1833 / 997));
+        const double levels = std::clamp(std::log2(ground_split::fine * view.lens * size / std::max(double(away), 1.)), 0., double(t.level));
+        area += part, coarse += part * levels;
+        if (part <= .01 || levels < 2) return;
+        auto& [from, latest] = poor[key];
+        if (latest + 1 != now) from = now;
+        latest = now, keeper.longest = std::max(keeper.longest, now - from + 1);
     }
     void frame(const Pose& p, float lines) {
         ++now;
         keeper.begin(now);
-        const float film = .8f; // 24 mm behind a lens of 30
         eye = p.eye;
         view.pixel = film / lines, view.lens = std::max(1.f, 1 / view.pixel / 1500);
         const auto before = view.focus.forward;
@@ -579,7 +587,7 @@ static int flights(uint64_t system) {
         pool.emplace_back([&, i] {
             const auto& f = list[i];
             const auto fly = [&](Keeper& k) {
-                Walk w{boxes, k, {}, {}, 0, false, {}, {}, 0, 0};
+                Walk w{boxes, k, {}, {}, 0, false, {}, {}, 0, 0, {}};
                 for (int n = 0; n < f.frames; ++n) w.frame(f.at(n), 2160);
             };
             ByAge age(f.room);
@@ -587,7 +595,7 @@ static int flights(uint64_t system) {
             const uint64_t same = std::max(age.peak, f.room * tileBytes);
             char line[512];
             const auto row = [&](const char* who, const Keeper& k) {
-                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, %4.0f shown, %.4f levels too coarse, at most %5.2f GB, %llu gave way and came back\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.shown) / f.frames, k.behind / f.frames, double(k.peak) * 1e-9, (unsigned long long)k.returns);
+                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, %4.0f shown, %.4f levels too coarse, two or more for up to %4llu frames, at most %5.2f GB, %llu gave way and came back\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.shown) / f.frames, k.behind / f.frames, (unsigned long long)k.longest, double(k.peak) * 1e-9, (unsigned long long)k.returns);
                 said[i] += line;
             };
             row("after 1,200 frames", age);
