@@ -106,6 +106,43 @@ The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/
 
 Water, the length of the day and the substance that falls are inputs. One call takes about 95 microseconds, and a height with cells of 2 m about 130.
 
+## A sea
+
+`explore/sea` can put a share of the planet under water. One level for the whole ball follows from the share. Heights stay as they are. Seed 1, 23 December 2026, by our rule for the climate and by the balance above:
+
+| Under water | Level | The start of the scenes lies | Tropical | Arid | Temperate | Cold | Polar |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nothing | | on land | 0.3 | 55.6 | 2.0 | 42.0 | .1 |
+| 30 % | 229 m | 62 m deep | 8.3 | 37.2 | 11.7 | 33.8 | 8.9 |
+| 60 % | 569 m | 402 m deep | 14.4 | 21.2 | 17.8 | 24.8 | 21.8 |
+| 71 % | 710 m | 543 m deep | 16.3 | 16.8 | 22.0 | 11.9 | 33.0 |
+| 60 %, by the balance | 569 m | 402 m deep | 22.2 | 9.4 | 26.4 | 12.6 | 29.4 |
+
+- **The planet stops being mostly arid,** by both sources. Polar land grows, since more of what stays dry lies near the poles, and the sea takes away the hot summers that keep it from being polar.
+- **The start stays dry.** The nearest land is 1 to 3 km away, on the sides of its own valley, and is cold desert or cold steppe with 139 to 280 mm of rain by our rule. A range to the west takes most of it.
+- **On the map** 62 to 63 % of the ball are sea at a share of 60 %, because cells of 4 km miss small summits.
+
+**There are no ocean basins, only flooded plains.** The heights of the Earth have two peaks, one for continents and one for the floor of the oceans. Ours have one, between 100 and 300 m, and nothing below 6 m.
+
+| | Earth | Ours, 60 % | Ours, 71 % |
+| --- | ---: | ---: | ---: |
+| Mean depth of the sea | 3,700 m | 280 m | 370 m |
+| Share of it less than 200 m deep | 8 % | 29 % | 20 % |
+| Share of it more than 1,000 m deep | 88 % | 0 | 0 |
+| Mean depth 200 to 400 km from land | 3,000 m | 370 m | 470 m |
+| Share of the sea that is one body of water | 100 % | 79 % | 95 % |
+
+The coasts are the edges of drowned valleys, and at 60 % about a fifth of the water stands in hollows without a way to the sea. The numbers for the Earth are from a map with cells of a quarter of a degree.
+
+**What the landforms would have to give,** so that a sea looks like one:
+
+- A second level of the ground: a floor of the ocean 4 to 5 km below the continents, over the share that is to be sea. The level would then follow from the landforms and not from a count of places.
+- Between the two a shelf less than 200 m deep and some tens of kilometers wide, and a slope from its edge to the floor.
+- Valleys that end at the level of the sea, since rivers do. Today they end where the ground flattens out above 0, at any height over or under the water.
+- Coasts of their own: beaches where the land is flat, cliffs where it is steep. Today a strip of gravel follows every shore.
+- Trees, fields and snow by the height above the sea. Today they count from the ball.
+- A start of the scenes on land.
+
 ## What a forest sheds
 
 Six plots in a Douglas fir forest of 450 years ([Abee 1973](https://andrewsforest.oregonstate.edu/pubs/pdf/pub1661.pdf), table 8, 1970 to 1971), and how fast it rots in the same region ([Fogel and Cromack 1977](https://andrewsforest.oregonstate.edu/pubs/pdf/pub524.pdf)).
