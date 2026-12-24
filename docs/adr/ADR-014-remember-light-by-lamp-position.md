@@ -21,10 +21,10 @@ A larger store alone fixes only the second. It would remember more light that is
 
 Remember what a lamp does from a place, not what the room looks like now.
 
-Light adds up. The bounce light of many lamps is the sum of the bounce light of each, and a lamp's brightness and color only scale its part. So the stored state is the bounce light of one white lamp at one position. It stays true until geometry or surface colors change, whatever the lamps do.
+Light transport is linear. The bounce light of many lamps is the sum of the bounce light of each, and a lamp's brightness and color only scale its part. So the stored state is the bounce light of one white lamp at one position. It stays valid until geometry or surface colors change, whatever the lamps do.
 
-1. **Look up.** Each frame, find the stored positions around every lamp and blend them, weighted by distance and scaled by the lamp's brightness and color. Sum the lamps. This gives a complete, approximate answer at once.
-2. **Refine.** The scheduler spends its rays on real lamps, where a state is missing, old or doubtful, and writes the result back. A few test rays per frame compare stored with measured light. A large difference marks the state for renewal.
+1. **Look up.** Each frame, find the stored positions around every lamp and blend them, weighted by distance and scaled by the lamp's brightness and color. Sum the lamps. This gives a complete, approximate result at once.
+2. **Refine.** The scheduler sends its rays for real lamps, where a state is missing, out of date or uncertain, and writes the result back. A few test rays per frame compare stored with measured light. A large difference marks the state for renewal.
 3. **Split where it matters.** Positions form a tree. A cell splits when its middle differs too much from the blend of its corners.
 
 Direct light and its shadows stay traced for every frame. They have sharp edges, which a blend of positions would smear.
@@ -109,7 +109,7 @@ Compared with 256 rays per lamp, the mean error per pixel at three moments is 2.
 
 - A moving object changes the light around it. Can only the blocks it reaches be renewed?
 - Reflections and glass need light by direction. Does the same store hold it, or do they stay as they are?
-- A second bounce is a sum too. Does feeding the stored light back give it for free?
+- A second bounce is a sum too. Does feeding the stored light back give it without extra rays?
 - How are states filled quickly in a new scene? Remembering which patches light each other would replace most rays with additions.
 
 ## Alternatives

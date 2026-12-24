@@ -1,6 +1,6 @@
 // What a small white lamp does from a few remembered places. One state holds
 // the bounce light every patch receives from a lamp at one position, for a
-// lamp whose radiance times squared radius is one. Light adds up, so the
+// lamp whose radiance times squared radius is one. Light transport is linear, so the
 // bounce light now is a weighted sum of states over all lamps.
 // Entry: half RGB, 10 bits naming the patch, 6 bits counting visits.
 layout(std430, binding=21) buffer LightPool { uvec2 remembered[]; };
@@ -27,7 +27,7 @@ layout(std430, binding=22) buffer LightWork {
 
 bool lightMemory() { return (pc.fieldFlags & 131072u) != 0u; }
 
-// Names the patch in a slot. A reused slot must not inherit a stranger's light.
+// Names the patch in a slot. A reused slot must not keep the light of another patch.
 uint patchName(Anchor a) {
     ivec3 c = ivec3(floor(a.point/patchSize)), n = ivec3(round(a.normal*2.));
     return pcgHash(uint(c.x)*73856093u ^ uint(c.y)*19349663u ^ uint(c.z)*83492791u ^
@@ -37,7 +37,7 @@ uint patchName(Anchor a) {
 uint visits(uvec2 entry, uint name) { return ((entry.y >> 16) & 1023u) == name ? entry.y >> 26 : 0u; }
 
 // Blend the states around every lamp into each patch in use, and queue the
-// patches that some state does not know yet, or only roughly.
+// patches for which some state has no light yet, or only a rough value.
 void recallLight(uint id) {
     if (id >= patches) return;
     Anchor a = gi.anchors[id];
