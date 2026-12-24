@@ -1,5 +1,6 @@
 """Vulkan image checks for shapes, glass and light on a planet. Run from the project root with Pillow."""
 from pathlib import Path
+import math
 import os
 import re
 import shutil
@@ -147,7 +148,32 @@ def test_far_end_of_a_hall(directory):
     assert far < 1.3 * near + 10, "the end of a hall is lit as if it had no roof"
 
 
+def test_shaft_in_the_dark(directory):
+    # No light gets into this room, so no face in it may stand out. Those narrower
+    # than a patch of the light field took a part of the open sky's light. A faint
+    # even glow of about 10 lies over the whole picture, narrow faces or not.
+    rings = [(.19, 0), (.19, 2.4), (.32, 2.8), (.32, 2.88), (.19, 2.9), (.19, 4)]
+    vertices, corner = [], lambda r, y, k: (r * math.cos(k * math.pi / 5), y, r * math.sin(k * math.pi / 5))
+    for (r, y), (r1, y1) in zip(rings, rings[1:]):
+        for k in range(10):
+            vertices += corner(r, y, k), corner(r1, y1, k), corner(r1, y1, k + 1), corner(r, y, k + 1)
+    (directory / "shaft.obj").write_text("".join("v %.5f %.5f %.5f\n" % v for v in vertices) +
+                                         "".join("f %d %d %d %d\n" % tuple(range(k, k + 4)) for k in range(1, len(vertices), 4)))
+    slabs = [(800, 419.8, -130, 4, .2, 4), (800, 424.2, -130, 4, .2, 4), (796.2, 422, -130, .2, 2.2, 4), (803.8, 422, -130, .2, 2.2, 4),
+             (800, 422, -133.8, 4, 2.2, .2), (800, 422, -126.2, 4, 2.2, .2)]
+    room = "".join("(shape (box (at %g %g %g) (half %g %g %g)) plain)\n" % s for s in slabs)
+    shafts = "".join(f"(instance shaft (at {x} 420 {z}) (rotate 0 {turn} 0) plain)\n" for x, z, turn in ((799.2, -131.6, 0), (800.4, -132.2, 11), (801.4, -131.4, 25)))
+    scene = f'(include "{MEADOW.with_name("world.inc").resolve()}")\n(sun (azimuth 180) (elevation 40) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.000025))\n' \
+            f"(wind (speed 0) (azimuth 115))\n(material plain (type diffuse) (rgb 0.6 0.6 0.6))\n{room}(obj-mesh shaft \"shaft.obj\")\n{shafts}(camera (at 800.3 422.2 -127) (target 800.3 422.2 -131))\n"
+    seen = sorted(max(p) for p in capture(directory, scene, 300).getdata())
+    middle, high = seen[len(seen) // 2], seen[len(seen) * 999 // 1000]
+    print("shafts in a dark room: half of the pixels above %d, one in 1000 above %d, the brightest %d" % (middle, high, seen[-1]))
+    assert middle < 15, "a closed room on a land is not dark"
+    assert high < middle + 6, "narrow faces under a roof take light from the open sky"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof, test_far_end_of_a_hall):
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof, test_far_end_of_a_hall,
+                     test_shaft_in_the_dark):
             test(Path(temp))

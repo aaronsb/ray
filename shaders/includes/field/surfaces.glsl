@@ -109,6 +109,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     int extent = axes.x + axes.y + axes.z == 2 ? 2 : 1;
     ivec3 reach = extent * axes;
     vec4 broad = vec4(0.), fine = vec4(0.);
+    float known = 0.; // batches near enough to count
     for (int z=-reach.z; z<=reach.z; ++z)
     for (int y=-reach.y; y<=reach.y; ++y)
     for (int x=-reach.x; x<=reach.x; ++x) {
@@ -142,6 +143,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         float w = exp(-.4*d2);
         vec4 sampleLight = vec4(light,1.) * taper;
         broad += sampleLight*w;
+        known += taper*w*float(gi.samples[k].batches);
         fine += sampleLight*(w*w*smoothstep(0.,6.,float(gi.samples[k].batches)));
     }
     vec3 priorLight = debugField() ? vec3(.01,.14,.85) : vec3(pc.skyAmbient);
@@ -150,7 +152,7 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
     if (manyInstances && !debugField()) priorLight = .2*landscapeLight(p,n);
 #endif
     // A single normalized sample would otherwise cancel its own falloff.
-    vec3 base = mix(priorLight, broad.rgb/max(broad.a,1e-6), smoothstep(0.,1.25,broad.a));
+    vec3 base = mix(priorLight, broad.rgb/max(broad.a,1e-6), smoothstep(0.,1.25,known));
     vec3 light = mix(base, fine.rgb/max(fine.a,1e-6), smoothstep(0.,2.5,fine.a));
 #ifndef ROOM_FIELD
     if (manyInstances && !debugField()) {
