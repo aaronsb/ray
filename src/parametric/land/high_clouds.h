@@ -28,6 +28,10 @@ class HighClouds {
     // Gaussians stand for one.
     // Close to a storm, tiles of 16 km show it finer, and the sheets as they are.
     static constexpr int closest = 7, finest = 8, lastStorm = 11;
+    // A tile is copied to the graphics card in one piece, within a frame, and
+    // needs a gap as large as itself. Where several storms share a tile, they
+    // share this room and have fewer and wider bubbles.
+    static constexpr size_t mostPuffs = 100000;
 
     explicit HighClouds(Source source) : source(std::move(source)) {}
     // Relative to the origin of the tile, as Weather::deck().
@@ -36,9 +40,9 @@ class HighClouds {
   private:
     Source source;
     std::vector<Puff> sheets(const Tile& tile) const;
-    void raise(const Tile& tile, const Weather::Thunderstorm& storm, std::vector<Puff>& out) const;
+    void raise(const Tile& tile, const Weather::Thunderstorm& storm, size_t room, std::vector<Puff>& out) const;
     void stamp(std::vector<Puff>& out, const Weather::Model& model, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, uint8_t substance) const;
-    void bank(const Tile& tile, const Weather::Thunderstorm& storm, std::vector<Puff>& out) const;
+    void bank(const Tile& tile, const Weather::Thunderstorm& storm, size_t room, std::vector<Puff>& out) const;
 };
 
 } // namespace parametric

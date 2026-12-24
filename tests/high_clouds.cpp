@@ -123,6 +123,7 @@ int main() {
         printf("Regions 120 km wide, by level:");
         for (int l = 0; l < 4; ++l) printf("  %d hides %.3f, at most %.3f from level 9, %zu puffs a tile;", 8 + l, mean[l] / regions, off[l], puffs[l]);
         printf(" at most %zu\n", most);
+        check(most <= HighClouds::mostPuffs, "a tile has a largest size");
         for (int l = 0; l < 4; ++l) check(std::abs(mean[l] - mean[1]) < .03 * regions && off[l] < .1, "near and far tiles hide the same");
     }
 
@@ -233,6 +234,37 @@ int main() {
             if (age < .3f) check(area == 0, "a young storm has no anvil");
             else check(lee > 25e3 && lee < 110e3 && luff < 12e3 && across > 5e3 && area > 100, "an anvil spreads downwind");
         }
+    }
+    // ---- Five storms in one tile share its room, and hide as much as each alone
+    {
+        const auto clear = [](const std::vector<Vec>& up, double, W::Column* out) { for (size_t k = 0; k < up.size(); ++k) out[k] = {}; };
+        const Tile t = Planet::under(at(20, 40), HighClouds::closest);
+        const Vec middle = unit(t.origin()), east = unit(cross({0, 1, 0}, middle)), north = cross(middle, east);
+        std::vector<W::Thunderstorm> five;
+        for (int k = 0; k < 5; ++k) {
+            const Vec up = beside(middle, (k % 2 * 2 - 1) * (k < 4) * 4000., (k / 2 * 2 - 1) * (k < 4) * 4000.);
+            five.push_back({up, up, north, east, 1400, 9000, .28f, 0, 1, false, 0}); // too young for an anvil, which would hide all
+        }
+        const auto wind = [&](const Vec&) { return east; };
+        View whole(middle, 9e3), alone(middle, 9e3);
+        const auto shared = HighClouds({clear, wind, [&](const Tile&) { return five; }, 1}).tile(t);
+        whole.add(t, shared);
+        // How much skin the bubbles make: the squares of their widths. Seen from
+        // above, the cores would hide it if they shrank.
+        const auto skin = [](const std::vector<HighClouds::Puff>& puffs) {
+            double sum = 0;
+            for (const auto& p : puffs) sum += p.heap ? (p.shape[0] + p.shape[3] + p.shape[5]) / 3e6 : 0;
+            return sum;
+        };
+        size_t each = 0;
+        double skins = 0;
+        for (const auto& s : five) {
+            const auto own = HighClouds({clear, wind, [&](const Tile&) { return std::vector<W::Thunderstorm>{s}; }, 1}).tile(t);
+            each += own.size(), skins += skin(own), alone.add(t, own);
+        }
+        printf("Five storms take %zu Gaussians alone and %zu in one tile, hide %.3f and %.3f, and have a skin of %.0f and %.0f km2\n", each, shared.size(), alone.hides(), whole.hides(), skins, skin(shared));
+        check(each > HighClouds::mostPuffs && shared.size() <= HighClouds::mostPuffs, "a tile has a largest size");
+        check(std::abs(alone.hides() - whole.hides()) < .02 && std::abs(skin(shared) / skins - 1) < .1, "thinned storms hide as much");
     }
     // ---- Composing things of parts
     {
