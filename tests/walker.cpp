@@ -321,6 +321,33 @@ int land(float h) {
     return 0;
 }
 
+// A jump to another place on a land, whose ground is somewhere else.
+int arrival() {
+    const float h = 1.8f;
+    Walker w(h);
+    w.setFloor(0);
+    w.start({0, 3, 0});
+    hold(w, 3, {});
+    CHECK(w.grounded());
+    // From the ground to a high place, where nobody may fall
+    CHECK(w.startAbove({0, 500, 0}, 120) && w.floating());
+    hold(w, 3, {});
+    CHECK(near(w.eye().y, 500, .05f));
+    // On foot not far above the ground, and from a fall to another place
+    CHECK(!w.startAbove({0, 149, 0}, 120) && !w.floating());
+    hold(w, 1, {});
+    CHECK(w.eye().y < 146);
+    CHECK(!w.startAbove({0, 149, 0}, 120));
+    hold(w, .1, {});
+    CHECK(w.eye().y > 148.8f); // the speed of the fall before is gone
+    hold(w, 6, {});
+    CHECK(w.grounded() && near(w.eye().y, 120 + h, .1f));
+    CHECK(w.startAbove({0, 500, 0}, 120));
+    hold(w, 3, {});
+    CHECK(near(w.eye().y, 500, .05f));
+    return 0;
+}
+
 int form() {
     const double h = 0;
     SceneData plain, sized;
@@ -339,5 +366,5 @@ int form() {
 int main() {
     for (float h : {1.6f, .64f, 16.f})
         if (walk(h) || ledge(h) || flight(h) || land(h)) return 1;
-    return resize() || pointer() || form();
+    return resize() || pointer() || arrival() || form();
 }

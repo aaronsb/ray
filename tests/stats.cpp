@@ -1,6 +1,7 @@
 // The figures of --stats as text: they fit the terminal, a log keeps its keys,
 // and a display that is drawn again covers the one before.
 #include "../src/apps/ray/stats.h"
+#include "screen.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,7 @@ Figures landscape() {
     f.splats = 1234567, f.splatPixels = .61, f.splatPlants = 8421, f.treePlants = 5120, f.treeMeshes = 5640;
     f.ground = 412, f.forest = 388, f.sky = 96, f.waiting = 12, f.busy = 3, f.workers = 24;
     f.lamps = 38, f.litGround = 1204, f.pixelRays = 212004, f.splatRays = 600120, f.rayBudget = 524288;
+    f.spot = Spot{43.6907387, -10.0435876, 500.06, 336.21};
     f.vram = 3328599654, f.vramBudget = 16320875724, f.ram = 2576980377, f.cpu = 214.6, f.threads = 61;
     return f;
 }
@@ -29,44 +31,6 @@ Figures roomy() {
     Figures f;
     f.fps = 0., f.ram = 1 << 30, f.cpu = 1., f.threads = 20;
     return f;
-}
-
-// Just enough of a terminal: text, colors, wiping, and the cursor going up.
-struct Screen {
-    size_t width, height, x = 0, y = 0;
-    std::vector<std::string> cells;
-    bool strange = false, wide = false;
-    int up = 0; // lines that the cursor went up
-    Screen(size_t w, size_t h) : width(w), height(h), cells(h, std::string(w, ' ')) {}
-    void write(const std::string& text) {
-        for (size_t i = 0; i < text.size(); ++i) {
-            if (text[i] == '\r') x = 0;
-            else if (text[i] == '\n') { // the terminal adds the return
-                x = 0;
-                if (++y == height) cells.erase(cells.begin()), cells.emplace_back(width, ' '), --y;
-            } else if (text[i] == '\x1b') {
-                size_t end = i + 2;
-                while (end < text.size() && (isdigit(text[end]) || text[end] == '?')) ++end;
-                const int n = std::atoi(text.c_str() + i + 2);
-                if (text[end] == 'A') up += n, strange |= size_t(n) > y, y -= std::min(y, size_t(n));
-                else if (text[end] == 'K' && n == 2) cells[y].assign(width, ' ');
-                else if (text[end] == 'J' && !n) {
-                    cells[y].replace(x, std::string::npos, width - x, ' ');
-                    for (size_t k = y + 1; k < height; ++k) cells[k].assign(width, ' ');
-                } else if (text[end] != 'm') strange = true;
-                i = end;
-            } else if (x == width) wide = true;
-            else cells[y][x++] = text[i];
-        }
-    }
-    std::string line(size_t at) const { return cells[at].substr(0, cells[at].find_last_not_of(' ') + 1); }
-};
-std::string plain(const std::string& line) {
-    std::string out;
-    for (size_t i = 0; i < line.size(); ++i)
-        if (line[i] == '\x1b') i = line.find('m', i);
-        else out += line[i];
-    return out;
 }
 } // namespace
 
@@ -87,10 +51,14 @@ int main() {
     for (const auto& lines : {narrow, broad}) {
         std::string all;
         for (const auto& l : lines) all += l + "\n";
-        for (const char* part : {"58.9 fps", "median 16.7 ms", "slowest 24.1 ms", "9.80 ms", "smooth 0.40", "1,234,567 drawn", "0.61 px wide", "5,120 plants", "412 ground",
+        for (const char* part : {"58.9 fps", "median 16.7 ms", "slowest 24.1 ms", "9.80 ms", "smooth 0.40", "1,234,567 drawn", "0.61 px wide", "lat 43.69074", "lon -10.04359", "height 500.1 m", "336.2 m above ground", "5,120 plants", "412 ground",
                                  "12 waiting", "3 of 24 busy", "38 lamps", "1,204 pieces of lit ground", "212,004 for pixels", "524,288 fit in each", "VRAM 3.1 of 15.2 GiB", "RAM 2.4 GiB", "CPU 215 %", "61 threads"})
             CHECK(all.find(part) != std::string::npos);
     }
+    // Where the camera is takes one line of a usual terminal, right below the frames.
+    CHECK(narrow[1] == "place    lat 43.69074    lon -10.04359   height 500.1 m  336.2 m above ground");
+    CHECK(Spot::length(-.01) == "0.0 m" && Spot::length(-20) == "-20.0 m" && Spot::length(8848.6) == "8849 m" && Spot::length(12345) == "12.3 km" && Spot::length(4e5) == "400 km");
+    CHECK((Spot{0, 0, 0, -.3}.overGround() == "0.3 m below ground") && (Spot{0, 0, 0, -.01}.overGround() == "0.0 m above ground"));
     // A scene without something has no line for it.
     CHECK(layout(small, 80, false).size() == 3);
     CHECK(layout(small, 80, false)[0] == "frames   at rest");
@@ -109,6 +77,7 @@ int main() {
             CHECK(!*end);
         }
         CHECK(found["splats"] == "1234567" && found["ray-budget"] == "524288" && found["vram-mib"] == "3174" && found["busy"] == "3");
+        CHECK(found["latitude"] == "43.6907387" && found["longitude"] == "-10.0435876" && found["height-m"] == "500.06" && found["above-ground-m"] == "336.21");
         CHECK(logLine(small) == "stats time 0.0 fps 0.0 ram-mib 1024 cpu 1 threads 20");
     }
 

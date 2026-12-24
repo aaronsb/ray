@@ -35,6 +35,9 @@ class Walker {
 
     // Stand below this eye position, or float there if nothing is below.
     void start(const parametric::Vec3& eye);
+    // The same on a land, whose ground is the floor here: on foot near it, and
+    // in flight from more than 30 m above. Returns whether the walker flies.
+    bool startAbove(const parametric::Vec3& eye, float ground);
     // Jump at the next step, even if no input holds the key by then.
     void jump();
     // Throws the walker, by a speed in the units of the scene a second.

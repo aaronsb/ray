@@ -181,7 +181,7 @@ bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reac
 bool RayRenderer::drop(const std::string& what) {
     if (!m_falls || exporting()) return false;
     if (what == "nothing") return m_falls->clear(), true;
-    return m_falls->drop(what);
+    return m_falls->drop(what.empty() ? names[m_dropped++ % std::size(names)] : what);
 }
 
 // Up and ahead, as from a sling.

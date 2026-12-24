@@ -16,7 +16,7 @@ static Swing swing(double unit, double length, double heading, double speed) {
     parametric::SceneData scene;
     const std::string text = "(physics on (meters-per-unit " + std::to_string(unit) + ") (gravity 0 -9.81 0))(material red (type diffuse) (rgb 1 0 0))"
         "(body stone (shape sphere) (material red))(pendulum (body stone) (anchor 0 2 0) (chain red) (length " + std::to_string(length) +
-        ") (speed " + std::to_string(speed) + ") (heading " + std::to_string(heading) + ") (variation 0) (damping 0) (angular-damping 0))";
+        ") (speed " + std::to_string(speed) + ") (heading " + std::to_string(heading) + ") (variation 0) (damping 0))";
     if (!parametric::SceneLoader::loadString(text, scene)) return printf("The scene does not load\n"), ++failures, Swing{};
     PhysicsWorld world(scene.physics);
     const auto at = [&] {
