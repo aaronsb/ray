@@ -88,6 +88,8 @@ Slots that a view asks for, by [tests/ground_split.cpp](../tests/ground_split.cp
 | The coast, **K** | 1,139 | 1,221 | 1,555 | 1,555 |
 | The orbit, **O** | 51 | 355 | 149 | 375 |
 
+In the viewer no tile of ground went without a slot in these views, but for the start on foot, which was not looked at. What does run short at the start is the buffer for Gaussians, with and without the rule for coasts. At 997 lines the extra detail in the middle of the picture then comes and goes, and at 2,160 lines whole trees end at 200 m and not at 700.
+
 Tiles differ in color along a shared edge, since each takes the mean color of its own cells. From orbit that can show as a faint straight line inside a continent. It is no gap.
 
 ## Climate
