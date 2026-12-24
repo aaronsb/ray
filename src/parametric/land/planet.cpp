@@ -919,25 +919,15 @@ constexpr int row = Planet::cells + 1;
 
 // Whole trees stand on soil, and coarse ground has the green of the forest
 // instead. Clearings have to show their soil there too, or they would turn
-// green at the border of two tiles. A cell loses its green as crowns get
-// thinner than in an average forest. Wide cells hold clearings and dense forest
-// alike, so they keep it, and that comes on over a few levels.
-void clearGround(int64_t seed, const Planet::Tile& tile, Covers& covers) {
-    const double c = tile.cell(), clear = clip(std::log2(256 / c) / 3, 0, 1);
-    if (covers.bare.empty() || clear <= 0) return;
-    if (covers.bare == covers.color) return; // no forest
-    const Patches patches(seed, tile, 0);
-    Random none{0}; // all patches are known
-    const int parts = c > 16 ? 2 : 1;
+// green at the border of two tiles. Wide cells hold clearings and dense forest
+// alike, so they stay green, and that comes on over a few levels.
+void clearGround(Sheet& middle, Covers& covers) {
+    const double clear = clip(std::log2(256 / middle.cell) / 3, 0, 1);
+    if (clear <= 0 || covers.bare.empty() || covers.bare == covers.color) return;
+    const auto wide = middle.band(256, 20 + closeness), small = middle.band(64, 20 + closeness); // as in Patches
     for (size_t k = 0; k < covers.color.size(); ++k) {
-        if (covers.bare[k] == covers.color[k]) continue;
-        double green = 0;
-        for (int i = 0; i < parts * parts; ++i) {
-            const double x = double(k % Planet::cells) + (i % parts + .5) / parts, z = double(k / Planet::cells) + (i / parts + .5) / parts;
-            const Spot spot(direction(tile.face, tile.west() + x * c, tile.north() + z * c));
-            green += crownsAt(patches.at(spot)(closeness, none)) / (parts * parts);
-        }
-        for (int i = 0; i < 3; ++i) covers.color[k][i] += float(clear * (1 - green)) * (covers.bare[k][i] - covers.color[k][i]);
+        const double soil = clear * (1 - greenOf(.55 * wide[k] + .4 * small[k]));
+        for (int i = 0; i < 3; ++i) covers.color[k][i] += float(soil) * (covers.bare[k][i] - covers.color[k][i]);
     }
 }
 
@@ -1040,7 +1030,7 @@ Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
         }
     Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
     auto covers = coversOf(middle, regions, p.data(), h, wider);
-    clearGround(seed, tile, covers);
+    clearGround(middle, covers);
     out.cover = std::move(covers.kind), out.color = std::move(covers.color);
     if (trees)
         for (size_t k = 0; k < out.cover.size(); ++k)
