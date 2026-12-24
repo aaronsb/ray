@@ -1285,6 +1285,8 @@ public:
         Material mat = {0.8f, 0.8f, 0.8f, 0, 0.5f, 0.0f, 1.0f, 0.0f};
         mat.seed = math_.seed();
         auto family = MaterialFamily::Unspecified;
+        MaterialLibrary::Surface surface;
+        bool colored = false;
         std::set<std::string> seen;
         for (size_t i = 2; i < expr.size(); ++i) {
             const auto& p = expr[i];
@@ -1293,7 +1295,7 @@ public:
                 throw std::runtime_error("Duplicate " + key + " in " + name);
             bool triple =
                 key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset";
-            PhysicsScene::arity(p, triple ? 3 : 1);
+            if (key != "surface") PhysicsScene::arity(p, triple ? 3 : 1);
             auto scalar = [&](size_t j = 1, double lo = 0, double hi = 1) {
                 return float(PhysicsScene::number(p[j], lo, hi, name + " " + key));
             };
@@ -1303,6 +1305,8 @@ public:
                 const auto base = requireMaterial(PhysicsScene::symbol(p[1]));
                 mat = data_.materials.materials().at(base);
                 family = data_.materials.family(base);
+                if (mat.surface) surface = data_.materials.surfaces().at(mat.surface - 1);
+                colored = !mat.surface || surface.tinted;
             } else if (key == "family") {
                 family = parseMaterialFamily(PhysicsScene::symbol(p[1]));
             } else if (key == "type") {
@@ -1317,6 +1321,9 @@ public:
                 mat.r = scalar();
                 mat.g = scalar(2);
                 mat.b = scalar(3);
+                colored = true;
+            } else if (key == "surface") {
+                surface = readSurface(p);
             } else if (key == "rgb2" || key == "color2") {
                 mat.r2 = scalar();
                 mat.g2 = scalar(2);
@@ -1341,7 +1348,30 @@ public:
                 throw std::runtime_error("Unknown material property " + key);
         }
 
+        if (!surface.path.empty()) {
+            if (mat.type != uint32_t(MaterialType::Diffuse))
+                throw std::runtime_error("A surface needs type diffuse in " + name);
+            surface.tinted = colored;
+            mat.surface = data_.materials.addSurface(surface);
+        }
         data_.materials.add(name, mat, family);
+    }
+
+    // (surface "ashlar" (repeat 2) (uv on))
+    MaterialLibrary::Surface readSurface(const SExp& p) const {
+        if (p.size() < 2) throw std::runtime_error("surface requires the name of a texture set");
+        MaterialLibrary::Surface out;
+        out.path = (std::filesystem::path(basePath_) / PhysicsScene::symbol(p[1])).string();
+        std::set<std::string> seen;
+        for (size_t i = 2; i < p.size(); ++i) {
+            const auto& key = p[i].head();
+            if (!seen.insert(key).second) throw std::runtime_error("Duplicate " + key + " in surface");
+            PhysicsScene::arity(p[i], 1);
+            if (key == "repeat") out.repeat = float(PhysicsScene::number(p[i][1], .001, 1e4, "surface repeat"));
+            else if (key == "uv") out.ownPlaces = PhysicsScene::choice(p[i], {"on", "off"}) == "on";
+            else throw std::runtime_error("Unknown surface property " + key);
+        }
+        return out;
     }
 
     // (shape geometry material-name)

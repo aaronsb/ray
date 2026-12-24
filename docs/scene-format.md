@@ -137,6 +137,28 @@ without partial transparency. Photons that cast caustics still treat the
 surface as whole, and so does the planar mirror in a captured Gaussian
 scene. Ray does not read other maps, such as bump.
 
+### Texture sets on walls
+
+A diffuse material can name a set of pictures that repeats over its surface.
+
+```lisp
+(material limestone (type diffuse) (rgb 0.6 0.5 0.4) (surface "ashlar" (repeat 2)))
+(shape (box (at 0 2 0) (half 6 2 0.3)) limestone)
+```
+
+`"ashlar"` stands for `ashlar-color.png` beside the scene file, or for `ashlar-color.png` in a folder `ashlar`. The picture is sRGB and has to continue at its edges.
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `repeat` | 2 | Meters from one copy to the next, up and to the side. |
+| `uv` | `off` | `on` uses the texture coordinates of an OBJ mesh, where 0 to 1 is one copy. |
+
+`rgb` is the mean color of the wall, and the set varies it. Without `rgb` the wall has the colors of the picture. A missing file prints a warning and leaves the plain color.
+
+Shapes and meshes need no texture coordinates. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs `uv`. What moves takes its picture along.
+
+Light that bounces off such a wall has its mean color. Exported Gaussians have that color too.
+
 ### Smoothing a mesh
 
 Use one `smooth-mesh` per named OBJ or physics casting (`dragon` or

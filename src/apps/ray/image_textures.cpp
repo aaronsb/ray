@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 // How solid a surface is at each texel. A mask counts by its alpha if any of
 // it is transparent, else by its brightness.
@@ -24,13 +25,8 @@ static QImage coverage(const QString& path) {
     return transparent ? alpha : gray;
 }
 
-// Colors in linear light. OBJ images follow a plain power of 2.2.
-static texture::Plane linearColors(const QImage& image) {
-    static const auto curve = [] {
-        std::array<float, 256> c;
-        for (int i = 0; i < 256; ++i) c[i] = std::pow(i / 255.f, 2.2f);
-        return c;
-    }();
+// Colors in linear light by this curve.
+static texture::Plane colors(const QImage& image, const std::array<float, 256>& curve) {
     texture::Plane plane(image.width(), image.height(), 3);
     for (int y = 0; y < plane.height; ++y) {
         const uchar* in = image.constScanLine(y);
@@ -38,6 +34,26 @@ static texture::Plane linearColors(const QImage& image) {
             for (int k = 0; k < 3; ++k) plane.at(x, y)[k] = curve[in[4*x + k]];
     }
     return plane;
+}
+
+// OBJ images follow a plain power of 2.2.
+static texture::Plane linearColors(const QImage& image) {
+    static const auto curve = [] {
+        std::array<float, 256> c;
+        for (int i = 0; i < 256; ++i) c[i] = std::pow(i / 255.f, 2.2f);
+        return c;
+    }();
+    return colors(image, curve);
+}
+
+// Texture sets are sRGB.
+static texture::Plane setColors(const QImage& image) {
+    static const auto curve = [] {
+        std::array<float, 256> c;
+        for (int i = 0; i < 256; ++i) c[i] = texture::fromSRGB(i / 255.f);
+        return c;
+    }();
+    return colors(image, curve);
 }
 
 static texture::Plane shares(const QImage& gray) {
@@ -51,6 +67,7 @@ void RayRenderer::createImageBuffer() {
     // The buffer tells which pictures a material uses. The pictures themselves
     // are sampled images, a third of the size they had as plain texels.
     const auto& paths = m_materials.images();
+    const auto& sets = m_materials.surfaces();
     auto* functions = m_window->vulkanInstance()->functions();
     // Leave most of the device's memory to the renderer.
     VkPhysicalDeviceMemoryProperties device;
@@ -61,7 +78,7 @@ void RayRenderer::createImageBuffer() {
             largest = std::max(largest, device.memoryHeaps[i].size);
     VkPhysicalDeviceFeatures features;
     functions->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
-    if (!features.textureCompressionBC && !paths.empty()) qWarning("This device reads no compressed pictures, using the material colors");
+    if (!features.textureCompressionBC && !(paths.empty() && sets.empty())) qWarning("This device reads no compressed pictures, using the material colors");
     const size_t limit = features.textureCompressionBC ? largest / 4 : 0;
 
     std::vector<texture::Compressed> pictures{texture::compress({[] {
@@ -81,8 +98,14 @@ void RayRenderer::createImageBuffer() {
         return uint32_t(pictures.size() - 1);
     };
 
-    struct PictureUse { uint32_t color, mask; };
-    std::vector<PictureUse> uses(std::max<size_t>(paths.size(), 1));
+    // Matches image_texture.glsl.
+    struct PictureUse {
+        uint32_t color = 0, mask = 0, ownPlaces = 0;
+        float perMeter = 1, tint[3] = {1, 1, 1};
+        uint32_t spare = 0;
+    };
+    static_assert(sizeof(PictureUse) == 32);
+    std::vector<PictureUse> uses(paths.size() + sets.size() + 1);
     for (size_t i = 0; i < paths.size() && limit; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         // Drop the image's own alpha, or scaling would turn clear texels black.
@@ -99,14 +122,40 @@ void RayRenderer::createImageBuffer() {
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
+    // Materials may share the files of a set.
+    std::map<std::string, std::pair<uint32_t, std::array<float, 3>>> known;
+    m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
+    for (size_t i = 0; i < sets.size(); ++i) {
+        auto& use = uses[paths.size() + i];
+        const auto [it, fresh] = known.try_emplace(sets[i].path, 0u, m_surfaceColors[i]);
+        auto& [color, mean] = it->second;
+        if (fresh && limit) {
+            const auto name = QString::fromStdString(sets[i].file("color"));
+            const auto image = QImage(name).convertToFormat(QImage::Format_RGBX8888);
+            if (image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(name));
+            else {
+                const auto levels = texture::levels(setColors(image));
+                color = keep(texture::compress(levels, texture::Kind::Color), name);
+                for (int k = 0; k < 3; ++k) mean[k] = std::max(levels.back().data[k], 1e-3f);
+            }
+        }
+        m_surfaceColors[i] = mean;
+        use.color = color;
+        use.ownPlaces = sets[i].ownPlaces;
+        use.perMeter = 1 / sets[i].repeat;
+        for (int k = 0; k < 3 && color; ++k) use.tint[k] = 1 / mean[k];
+    }
+    m_materials.settleColors(m_surfaceColors);
     uploadPictures(pictures);
 
-    const VkDeviceSize table = uses.size()*sizeof(uses[0]);
+    const uint32_t head[4] = {uint32_t(paths.size())};
+    const VkDeviceSize table = sizeof(head) + uses.size()*sizeof(uses[0]);
     createBuffer(table, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, m_imageBuffer, m_imageBufferMemory);
     void* data;
     if (m_devFuncs->vkMapMemory(m_window->device(), m_imageBufferMemory, 0, table, 0, &data) != VK_SUCCESS) qFatal("Cannot map textures");
-    memcpy(data, uses.data(), table);
+    memcpy(data, head, sizeof(head));
+    memcpy(static_cast<char*>(data) + sizeof(head), uses.data(), table - sizeof(head));
     m_devFuncs->vkUnmapMemory(m_window->device(), m_imageBufferMemory);
     if (pictures.size() > 1) printf("  Textures:   %zu pictures (%.1f MB)\n", pictures.size() - 1, bytes/1048576.);
 }

@@ -652,6 +652,7 @@ bool hitMeshes(Ray r, float tMin, float tMax,
 
 #include "projector.glsl"
 #include "image_texture.glsl"
+#include "texture_set.glsl"
 // AREA LIGHT SAMPLING IMPLEMENTATION
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
@@ -1143,7 +1144,15 @@ float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 float pixelCone() { return cam.prevCamPos.w*float(pc.pixelStride)/float(pc.height); }
 float lobe = 0.; // the same for one of the rays that a rough metal sends out
 // A matte surface at the end of a path, still to be lit.
-struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
+struct Matte {
+    vec3 p, n, albedo, weight;
+    uint surface;
+    bool primary;
+    float through;
+    vec3 toward; // the way of the ray that met it, and its width there
+    float width;
+    uint material, face;
+};
 
 // MAIN RENDER LOOP
 // ============================================================================
@@ -1329,7 +1338,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             Material floorMat = materials[pc.floorMaterialId];
             vec3 floorColor = surfaceColor(floorMat,vec3(hitPoint.x,0.,hitPoint.z));
 
-            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.);
+            ends[part] = Matte(hitPoint,normal,floorColor,throughput,1u,bounce == 0,0.,ray.direction,width,pc.floorMaterialId,noFace);
             terminated = true;
             continue;
         }
@@ -1402,7 +1411,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.direction = metalDirection(ray.direction,normal,mat.roughness);
                 cone += mat.roughness*mat.roughness;
             } else {
-                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.);
+                ends[part] = Matte(hitPoint,normal,matColor,throughput,2u + hitRoot,bounce == 0,0.,ray.direction,width,uint(csgMatId),noFace);
                 terminated = true;
                 continue;
             }
@@ -1444,7 +1453,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         // ----- DIFFUSE -----
         if (matType == MAT_DIFFUSE) {
-            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through);
+            ends[part] = Matte(hitPoint,normal,baseColor,throughput,0x80000000u | hitInstance,bounce == 0,mat.through,ray.direction,width,hitMatId,hitFace);
             terminated = true;
             continue;
         }
@@ -1535,6 +1544,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         Matte end = ends[i];
         if (end.weight == vec3(0.)) continue;
         throughLeaf = end.through;
+        if (textureSets && hasSet(materials[end.material]))
+            end.albedo = setColor(materials[end.material],end.p,end.n,end.toward,end.width,end.surface,end.face);
         sunSurface = end.primary && thisPass == 0u ? end.surface : 0u;
 #ifndef ROOM_FIELD
         // Cells remember a shadow for a while, so where shapes move they ask anew.

@@ -1,20 +1,34 @@
-// Pictures on surfaces: base colors and masks of OBJ meshes. A scene without
-// them compiles this out.
+// Pictures on surfaces: base colors and masks of OBJ meshes, and the texture
+// sets of texture_set.glsl. A scene without them compiles this out.
 #include "footprint.glsl"
 layout(constant_id = 4) const bool imageTextures = false;
+layout(constant_id = 13) const bool textureSets = false;
 
 // Compressed in blocks, with smaller copies for distance. The first is white.
 layout(set = 0, binding = 36) uniform texture2D pictures[];
 layout(set = 0, binding = 37) uniform sampler pictureSampler;
 
-// The pictures of an OBJ material: a color and a mask, 0 for none.
-struct PictureUse { uint color, mask; };
+// The pictures of an OBJ material (a color and a mask, 0 for none) or of a
+// set. Matches PictureUse on the CPU.
+struct PictureUse {
+    uint color, mask;
+    uint ownPlaces; // 1 where the mesh brings texture coordinates
+    float perMeter; // pictures in a row
+    float tint[3];  // one over the mean color
+    uint spare;
+};
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {
+    uint firstSet; // after those of OBJ materials
+    uint spareHead[3];
     PictureUse pictureUse[];
 };
 
 bool hasImage(Material m) {
     return imageTextures && m.type == MAT_DIFFUSE && m.baseMap != 0u;
+}
+
+bool hasSet(Material m) {
+    return textureSets && m.type == MAT_DIFFUSE && m.surface != 0u;
 }
 
 // OBJ places v = 0 at the bottom of the image.
