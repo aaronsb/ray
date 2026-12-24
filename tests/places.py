@@ -132,7 +132,24 @@ def test_goto_on_foot(folder):
     print("A walker that goto takes 400 m up stays there.")
 
 
+def test_empty_space(folder):
+    """Splats that were in view must leave nothing behind in a view without any."""
+    seen = {}
+    with Viewer(planet(folder, "orbit")) as viewer:
+        for name, pitch in (("planet", -35), ("space", 25)):
+            viewer.send("goto", address((43.6907387, -10.0435876, 180000, 7.59, pitch)))
+            time.sleep(5)
+            path = folder / f"{name}.png"
+            here(viewer, path)
+            with Image.open(path) as shot:
+                seen[name] = max(high for low, high in shot.convert("RGB").getextrema())
+    assert seen["planet"] > 60, "The planet is not in view"
+    assert seen["space"] < 4, f"Old splats show in empty space, up to {seen['space']} of 255"
+    print(f"Empty space stays black after a look at the planet, {seen['space']} at most.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_goto(Path(folder))
         test_goto_on_foot(Path(folder))
+        test_empty_space(Path(folder))

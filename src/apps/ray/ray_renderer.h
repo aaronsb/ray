@@ -685,6 +685,7 @@ private:
     void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
+    void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();

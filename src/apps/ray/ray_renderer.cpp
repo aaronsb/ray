@@ -2575,6 +2575,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         part.restart();
     }
     if (m_levelPass) pickLevels();
+    if (m_levelPass) reopenView(cmdBuf);
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
     if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
