@@ -230,7 +230,6 @@ int main(int argc, char* argv[]) {
             // Only what is named here is on.
             VkPhysicalDeviceFeatures can{};
             window.vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &can);
-            features.features.shaderStorageImageReadWithoutFormat = can.shaderStorageImageReadWithoutFormat; // splat_resolve.comp
             features.features.occlusionQueryPrecise = can.occlusionQueryPrecise, features.features.pipelineStatisticsQuery = can.pipelineStatisticsQuery; // RAY_LOG_BATCHES
         });
 

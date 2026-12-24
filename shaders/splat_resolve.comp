@@ -1,16 +1,15 @@
 #version 460
 #extension GL_EXT_ray_query : require
-#extension GL_EXT_shader_image_load_formatted : require
 #include "splat.glsl"
 #include "primary.glsl"
 #include "spatial_hash.glsl"
 #include "closed.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) uniform image2D displayImage;
-layout(binding=4) readonly uniform image2D splat; // whole numbers or half floats
+layout(rgba16f,binding=4) readonly uniform image2D splat;
 layout(rgba16f,binding=5) readonly uniform image2D geometry;
 layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
-layout(binding=14) readonly uniform image2D reflected;
+layout(rgba16f,binding=14) readonly uniform image2D reflected;
 layout(std430,binding=7) buffer LevelDepth { float levelDepth[]; };
 layout(std430,binding=13) buffer Hits { float header[5]; uint primary[]; };
 layout(binding=8) uniform accelerationStructureEXT tlas;
@@ -91,7 +90,8 @@ void drawContact(uint triangle) {
     }
 }
 
-const vec4 full = vec4(vec3(colorRange),1.);
+vec4 gathered(vec4 t) { return vec4(t.rgb,1.-t.a); } // alpha of the images is what still passes
+
 void main() {
     if(view.pass==5u) {
         drawContact(gl_WorkGroupID.x*256u+gl_LocalInvocationIndex);
@@ -104,10 +104,15 @@ void main() {
         primary[j+3u]=floatBitsToUint(60000.);
         return;
     }
-    if(view.pass==7u) {
-        vec4 over=full*imageLoad(splat,pixel);
+    if((view.pass&255u)==7u) {
+        vec4 over=gathered(imageLoad(splat,pixel));
+        vec4 seen=gathered(imageLoad(geometry,pixel));
+        if(view.pass!=7u) { // drawn from near to far
+            float layers=layersDrawn(seen.z,1.-over.a,1.-seen.a);
+            over.rgb*=1.+lostEach*layers;
+            seen.xy*=1.+lostEach*layers*min(1.,max(1e-6,1.-over.a)/max(1e-6,1.-seen.a));
+        }
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
-        vec4 seen=imageLoad(geometry,pixel);
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // How deep this pixel lets one see. What lies behind is not drawn in
         // the next frame, so it must not have helped to close the pixel, or it
@@ -124,18 +129,18 @@ void main() {
         // between them stays dark, and past an outline the sky shows through.
         float hit=uintBitsToFloat(primary[j]);
         if(hit<0.) return;
-        vec4 over=full*imageLoad(splat,pixel);
+        vec4 over=gathered(imageLoad(splat,pixel));
         vec3 behind=hit==0. ? imageLoad(displayImage,pixel).rgb : vec3(0.);
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*behind,1.));
         return;
     }
     vec2 uv=(vec2(pixel)+.5-.5*vec2(view.width,view.height))/view.focal;
     vec3 ray=view.forward+view.right*uv.x+view.down*uv.y;
-    vec4 g=imageLoad(geometry,pixel);
+    vec4 g=gathered(imageLoad(geometry,pixel));
     float depth=g.w>.5 ? g.x/g.w : 60000.;
     float first=uintBitsToFloat(primary[j]);
     bool inspect=view.pass==3u;
-    vec3 rgb=colorRange*imageLoad(splat,pixel).rgb;
+    vec3 rgb=imageLoad(splat,pixel).rgb;
     if (inspect) rgb=vec3(.035,.05,.07)+.28*rgb;
     if (inspect) depth=60000.;
     if(inspect || g.y>.03) {
@@ -179,7 +184,7 @@ void main() {
             vec3 normal;
             uint mat;
             if(hitMeshesRay(hit+.002*n,reflect(ray,n),.001,60000.,view.meshes,t,normal,mat)) return;
-            vec4 reflectedColor=full*imageLoad(reflected,pixel);
+            vec4 reflectedColor=imageLoad(reflected,pixel);
             imageStore(displayImage,pixel,vec4(reflectedColor.rgb*pow(view.x,vec3(1./2.2)),1.));
         }
         return;

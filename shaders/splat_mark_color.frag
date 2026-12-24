@@ -7,8 +7,8 @@ layout(input_attachment_index=0,binding=0) uniform subpassInput picture;
 layout(input_attachment_index=1,binding=1) uniform subpassInput depths;
 layout(depth_less) out float gl_FragDepth;
 void main() {
-    if (subpassLoad(picture).a < closedAt) discard;
+    if (subpassLoad(picture).a > openAt) discard;
     // Land behind a cloud does not show, but its depth hides what is behind it
     // in the next frame.
-    gl_FragDepth = subpassLoad(depths).a < closedAt ? opaqueMark : closedMark;
+    gl_FragDepth = subpassLoad(depths).a > openAt ? opaqueMark : closedMark;
 }

@@ -10,13 +10,13 @@ from PIL import Image, ImageChops, ImageStat
 import gpu
 
 
-def render(scene, output, views=1):
+def render(scene, output, views=1, **extra):
     args = ["./build/ray", "--scene", str(scene), "--debug", "--frames", "16"]
     if output.suffix == ".ply":
         args += ["--splat-out", str(output), "--splat-views", str(views)]
     else:
         args += ["--screenshot", str(output)]
-    run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6"),
+    run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6", **extra),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     gpu.check(run, output)
 
@@ -31,6 +31,22 @@ def records(path):
     assert header.count(b"property float f_rest_") == 45
     assert count and len(data) == count * ROW.size
     return data
+
+
+def write(path, splats):
+    """Each splat: position, color, alpha, the lengths of its axes."""
+    names = "x y z nx ny nz f_dc_0 f_dc_1 f_dc_2 opacity scale_0 scale_1 scale_2 rot_0 rot_1 rot_2 rot_3".split()
+    rows = [struct.pack("<17f", *at, 0, 0, 0, *((c-.5)/.28209479 for c in color), math.log(alpha/(1-alpha)),
+                        *map(math.log, size), 1, 0, 0, 0) for at, color, alpha, size in splats]
+    path.write_bytes(("ply\nformat binary_little_endian 1.0\ncomment ray_camera_v1 0 0 4 0 0 0 24\n"
+                      f"element vertex {len(rows)}\n" + "".join(f"property float {n}\n" for n in names) + "end_header\n").encode() + b"".join(rows))
+
+
+def middle(path):
+    """The mean color of 60 x 60 pixels."""
+    with Image.open(path) as image:
+        w, h = image.size
+        return ImageStat.Stat(image.convert("RGB").crop((w//2-30, h//2-30, w//2+30, h//2+30))).mean
 
 
 def test_round_trip(folder):
@@ -118,8 +134,42 @@ def test_sweep(folder):
     print(f"Sweep retained {sky} sky and {count-sky} surface records.")
 
 
+def test_thin_layers(folder):
+    # Many thin layers over each other, as in clouds. Without the random share
+    # of splat_share.glsl a card that rounds toward zero is off by 3 to 9 of 255.
+    for alpha, count in ((.01, 400), (.04, 225)):
+        color = .8, .5, .2
+        write(folder / "layers.ply", [((0, 0, -.01*k), color, alpha, (100, 100, .001)) for k in range(count)])
+        scene = folder / "layers.scene"
+        scene.write_text('(splat-set "layers.ply")\n')
+        render(scene, folder / "layers.png")
+        found, right = middle(folder / "layers.png"), [255*c*(1-(1-alpha)**count) for c in color]
+        print(f"{count} layers of {alpha}: {', '.join(f'{f:.1f} for {r:.1f}' for f, r in zip(found, right))}")
+        assert max(abs(f-r) for f, r in zip(found, right)) < 1.5, "Thin layers do not add up"
+
+
+def test_equal_depths(folder):
+    # Five colors at each of eight places, all at one depth. Batches from near to
+    # far must put the same one in front as the single draw from far to near.
+    colors = [(.9, .1, .1), (.1, .9, .1), (.1, .1, .9), (.9, .9, .1), (.1, .9, .9)]
+    write(folder / "equal.ply", [((.4*(k%4)-.6, .5*(k//4)-.25, 0), colors[(i+k)%5], .7, (.12, .12, .001)) for k in range(8) for i in range(5)])
+    scene = folder / "equal.scene"
+    scene.write_text('(splat-set "equal.ply")\n')
+    pictures = []
+    for batches in (1, 16):
+        render(scene, folder / f"equal-{batches}.png", RAY_SPLAT_BATCHES=str(batches))
+        with Image.open(folder / f"equal-{batches}.png") as image:
+            pictures.append(image.convert("RGB"))
+    assert ImageStat.Stat(pictures[0]).stddev[0] > 20, "Nothing to compare"
+    worst = max(high for _, high in ImageChops.difference(*pictures).getextrema())
+    print(f"Equal depths: one draw and 16 batches differ by {worst} of 255 at most.")
+    assert worst <= 3, "Splats at equal depth change places"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        test_thin_layers(Path(folder))
+        test_equal_depths(Path(folder))
         test_round_trip(Path(folder))
         test_camera_hint(Path(folder))
         test_sweep(Path(folder))

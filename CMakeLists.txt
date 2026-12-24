@@ -65,6 +65,7 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    blend_probe_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -160,6 +161,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/blend_rounding.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
@@ -265,6 +267,9 @@ if(BUILD_TESTING)
     add_executable(blend_order_test tests/blend_order.cpp)
     target_link_libraries(blend_order_test PRIVATE Qt6::Core)
     add_test(NAME blend_order COMMAND blend_order_test)
+    add_executable(splat_precision_test tests/splat_precision.cpp)
+    target_link_libraries(splat_precision_test PRIVATE Qt6::Core)
+    add_test(NAME splat_precision COMMAND splat_precision_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)

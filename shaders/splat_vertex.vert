@@ -30,7 +30,7 @@ vec3 radiance(uint id, vec3 dir) {
 
 void main() {
     // The list begins with the farthest. Batches walk it from its end, so that
-    // pieces at equal depth keep their order. Cards that keep half floats draw it as it is.
+    // pieces at equal depth keep their order. A single draw takes it as it is.
     uint batch = view.pass & 255u, batches = view.pass >> 8;
     uint id = indices[view.count+(batches == 0u ? gl_InstanceIndex : drawn.x-1u-starts[batch]-gl_InstanceIndex)];
     vec4 p = center[id];
