@@ -1,4 +1,5 @@
 #pragma once
+#include "body_groups.h"
 #include "ray_renderer.h"
 #include "splat_levels.h"
 #include <array>
@@ -40,6 +41,8 @@ struct RayRenderer::WorldTree {
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
     VkDeviceSize hillStart = 0; // in the buffer of the canopy
+    // The header of that buffer, see createCanopy.
+    static constexpr VkDeviceSize bodiesStart = 8 * 4 + 9 * 16, cellsStart = bodiesStart + sizeof(BodyGroups);
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
     // Besides the plants, Gaussians of trees that are already in their places.
     // valid is how far from its middle the map knows all trees, 0 for all over.

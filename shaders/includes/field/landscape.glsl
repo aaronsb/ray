@@ -5,8 +5,10 @@ layout(std430, binding=30) buffer Canopy {
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
     vec4 standColor[8]; // of distant forest, and in w the exposure, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
     vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, and 1 when the map of clouds holds all there are
-    vec4 bodyBall; // around all bodies that fall: middle and radius, 0 for none
-    uvec4 bodyRange; // the first of their instances, and how many
+    uvec4 bodyRange; // of bodies that fall: the first of their instances, how many, and in how many groups
+    vec4 bodyBall[8]; // around each group: middle and radius
+    uint bodyEnd[8];  // of each group in bodyOrder
+    uint bodyOrder[128]; // which bodies, counted from the first
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -50,15 +52,17 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 float bodySky(vec3 p, vec3 n) {
     float open = 1.;
     if ((seenMeshes & bodyMeshes) == 0u) return open; // light that is stored
-    if (bodyBall.w == 0. || distance(p,bodyBall.xyz) > bodyBall.w+3.) return open;
-    for (uint i=bodyRange.x; i<bodyRange.x+bodyRange.y; ++i) {
-        MeshInstance inst = meshInstances[i];
-        vec3 d = vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)-p;
-        float r = meshBounds[inst.meshId].high.y, far = dot(d,d);
-        if (far >= 100.*r*r) continue;
-        float taken = max(0.,dot(n,d))/sqrt(far)*min(1.,r*r/far);
-        open *= 1.-taken;
-        if (taken > .02 && (inst.flags & 64u) != 0u) bodyMoves = true;
+    for (uint k=0u, i=0u; k<bodyRange.z; i=bodyEnd[k++]) {
+        if (distance(p,bodyBall[k].xyz) > bodyBall[k].w+3.) continue;
+        for (; i<bodyEnd[k]; ++i) {
+            MeshInstance inst = meshInstances[bodyRange.x+bodyOrder[i]];
+            vec3 d = vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)-p;
+            float r = meshBounds[inst.meshId].high.y, far = dot(d,d);
+            if (far >= 100.*r*r) continue;
+            float taken = max(0.,dot(n,d))/sqrt(far)*min(1.,r*r/far);
+            open *= 1.-taken;
+            if (taken > .02 && (inst.flags & 64u) != 0u) bodyMoves = true;
+        }
     }
     return open;
 }
@@ -72,13 +76,15 @@ bool mayMeet(vec3 at, float radius, vec3 p, vec3 dir, float far, float off) {
 // The share of such light that they let through.
 float bodyShare(vec3 p, vec3 dir, float far, float off) {
     if ((seenMeshes & bodyMeshes) == 0u) return 1.;
-    if (bodyBall.w == 0. || !mayMeet(bodyBall.xyz,bodyBall.w,p,dir,far,off)) return 1.;
     bool meets = false, moves = false;
-    for (uint i=bodyRange.x; i<bodyRange.x+bodyRange.y && !moves; ++i) {
-        MeshInstance inst = meshInstances[i];
-        if (!mayMeet(vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w),length(meshBounds[inst.meshId].high),p,dir,far,off)) continue;
-        meets = true;
-        moves = (inst.flags & 64u) != 0u;
+    for (uint k=0u, i=0u; k<bodyRange.z && !moves; i=bodyEnd[k++]) {
+        if (!mayMeet(bodyBall[k].xyz,bodyBall[k].w,p,dir,far,off)) continue;
+        for (; i<bodyEnd[k] && !moves; ++i) {
+            MeshInstance inst = meshInstances[bodyRange.x+bodyOrder[i]];
+            if (!mayMeet(vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w),length(meshBounds[inst.meshId].high),p,dir,far,off)) continue;
+            meets = true;
+            moves = (inst.flags & 64u) != 0u;
+        }
     }
     if (!meets) return 1.;
     // The place decides and not the rays, which would change from frame to
@@ -340,7 +346,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
 // With the shadows of bodies that fall. Light on one of them is new in every
 // frame, since it turns.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
-    if (bodyBall.w == 0.) return heldSun(p,n,sun,surface);
+    if (bodyRange.z == 0u) return heldSun(p,n,sun,surface);
     if (ofBody(surface)) return sunShareNow(p,sun);
     float share = bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius));
     if (share == 0.) return 0.;

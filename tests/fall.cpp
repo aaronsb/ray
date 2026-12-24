@@ -1,5 +1,6 @@
 // Things that fall on ground with a known answer, near the middle of the world
 // and thousands of kilometers away from it.
+#include "../src/apps/ray/body_groups.h"
 #include "../src/apps/ray/fall.h"
 #include <chrono>
 #include <cmath>
@@ -391,6 +392,26 @@ int main() {
         for (size_t i = 0; i < f.count(); ++i) awake += !f.body(i).rests;
         printf("%d of 60 bodies still move after 25 s\n", awake);
         check(awake == 0, "a pile comes to rest");
+    }
+    // What the shaders look through.
+    {
+        const auto fits = [](const BodyGroups& g, const std::vector<std::array<float, 3>>& at, float radius) {
+            std::vector<int> seen(at.size());
+            for (uint32_t k = 0, i = 0; k < g.groups; ++k)
+                for (; i < g.end[k]; ++i) {
+                    const auto& p = at[g.order[i]];
+                    ++seen[g.order[i]];
+                    if (std::hypot(p[0] - g.ball[k][0], p[1] - g.ball[k][1], p[2] - g.ball[k][2]) + radius > g.ball[k][3] + 1e-3f) return false;
+                }
+            return std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; });
+        };
+        std::vector<std::array<float, 3>> heaps, spread;
+        for (int i = 0; i < 80; ++i) heaps.push_back({(i % 2 ? 1000.f : 0.f) + .6f * float(i % 5), .6f * float(i / 20), .6f * float(i % 4)});
+        for (int i = 0; i < 128; ++i) spread.push_back({37.f * float(i % 12), 0, 41.f * float(i / 12)});
+        const BodyGroups two(heaps, 5, .5f), many(spread, 5, .5f), none;
+        check(two.groups == 2 && two.first == 5 && two.count == 80 && two.end[0] == 40 && two.ball[0][3] < 5 && two.ball[1][3] < 5, "two heaps far apart are two small groups");
+        check(fits(two, heaps, .5f) && fits(many, spread, .5f) && many.groups == BodyGroups::most, "each body is in one group, and in its ball");
+        check(none.groups == 0, "without bodies there is no group");
     }
     if (failures) return printf("%d failed\n", failures), 1;
     printf("fall ok\n");

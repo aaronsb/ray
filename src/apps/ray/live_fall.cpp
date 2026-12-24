@@ -153,14 +153,12 @@ void RayRenderer::LiveFall::advance(double seconds) {
 }
 
 void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
-    // The shaders look for shadows of bodies only close to them.
-    const auto around = [&](const QVector3D& middle, float radius) {
-        struct { float middle[3], radius; uint32_t first, count, none[2]; } to{{middle.x(), middle.y(), middle.z()}, radius, first, count(), {}};
-        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(to), &to, 8 * 4 + 9 * 16); // see createCanopy
+    const auto tell = [&](const BodyGroups& bodies) {
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(bodies), &bodies, WorldTree::bodiesStart);
         shown = count();
     };
     if (!count()) {
-        if (shown) around({}, 0);
+        if (shown) tell({});
         return;
     }
     const bool elsewhere = placedFor != r.m_land->frame.at;
@@ -175,13 +173,13 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
         low = std::min(low, i), high = i;
     }
     if (low == UINT32_MAX) return;
-    QVector3D lowest(1e30f, 1e30f, 1e30f), highest = -lowest;
+    std::vector<std::array<float, 3>> at;
     for (uint32_t i = 0; i < count(); ++i) {
         const auto& t = r.m_meshInstances[first + i].xform;
-        const QVector3D at(t.px, t.py, t.pz);
-        for (int k = 0; k < 3; ++k) lowest[k] = std::min(lowest[k], at[k]), highest[k] = std::max(highest[k], at[k]);
+        at.push_back({t.px, t.py, t.pz});
     }
-    around((lowest + highest) / 2, (highest - lowest).length() / 2 + float(std::sqrt(3) * Fall::box));
+    static_assert(BodyGroups::bodies == Fall::capacity);
+    tell({at, first, float(std::sqrt(3) * Fall::box)});
     r.moveInstances(cmd, first + low, high - low + 1);
     r.m_treeDirty = true;
 }
