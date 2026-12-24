@@ -135,6 +135,11 @@ RayRenderer::LiveLand::~LiveLand() {
 void RayRenderer::LiveLand::releaseBuffers() {
     for (auto& m : maps) m.wait();
     maps.clear();
+    { // Only tiles in work have to be waited for.
+        std::lock_guard hold(lock);
+        for (auto* n : jobs) nodes[n->kind].erase(keyOf(n->tile));
+        jobs.clear();
+    }
     for (auto& kind : nodes) {
         for (auto& [key, n] : kind) {
             std::unique_lock hold(lock);
