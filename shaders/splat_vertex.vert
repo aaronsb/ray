@@ -3,6 +3,7 @@
 struct Splat { vec4 xx; vec2 yy; uint surfaceId; float confidence; uint sh[24]; };
 layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 #include "level_draw.glsl"
+#include "closed.glsl"
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
@@ -28,7 +29,8 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
-    uint id = indices[view.count+gl_InstanceIndex];
+    uint batch = view.pass & 255u, batches = view.pass >> 8;
+    uint id = indices[view.count+drawn.x*batch/batches+gl_InstanceIndex];
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
     float z = dot(view.forward,d);
@@ -63,7 +65,11 @@ void main() {
     vec2 size=sqrt(max(vec2(.3),mid+vec2(radius,-radius)));
     uv = 3.34*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
-    gl_Position=vec4(2.*(slope*view.focal+offset)/vec2(view.width,view.height),0,1);
+    vec2 at=2.*(slope*view.focal+offset)/vec2(view.width,view.height);
+    // Clouds and sky leave no depth, so a pixel that is opaque needs no more of
+    // them. The others go on until the depths are closed too, see splat_mark_color.frag.
+    bool soft = levels ? unpackHalf2x16(levelDraw[id].rgb.y).y > .5 : !live && shape[id].confidence < 0.;
+    gl_Position=vec4(at,soft ? skipSoft : skipAll,1);
     if (live) {
         uvec2 rgb;
         if (levels) rgb = levelDraw[id].rgb;

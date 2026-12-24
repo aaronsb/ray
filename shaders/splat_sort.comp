@@ -4,8 +4,8 @@
 layout(local_size_x=256) in;
 shared uint scan[256];
 void main() {
-    uint i = gl_GlobalInvocationID.x;
-    if (view.pass == 1u) {
+    uint i = gl_GlobalInvocationID.x, pass = view.pass & 255u;
+    if (pass == 1u) {
         // Exclusive prefix over the depth histogram, 256 bins per lane.
         uint base = i * 256;
         uint sum = 0;
@@ -18,7 +18,12 @@ void main() {
             scan[i] += add;
             barrier();
         }
-        if (i == 255) draw = uvec4(4,scan[i],0,0);
+        if (i == 255) {
+            // The same number in each batch.
+            uint batches = view.pass >> 8, all = scan[i];
+            for (uint k=0; k<batches; ++k) draw[k] = uvec4(4,all*(k+1)/batches-all*k/batches,0,0);
+            drawn = uvec4(all);
+        }
         uint cursor = scan[i]-sum;
         for (uint j=0; j<256; ++j) {
             uint n = bins[base+j];
@@ -28,7 +33,7 @@ void main() {
         return;
     }
     if (i >= view.count) return;
-    if (view.pass == 0u) {
+    if (pass == 0u) {
         vec4 p = center[i];
         vec3 d = p.xyz-view.eye;
         float z = dot(view.forward,d);
@@ -37,7 +42,8 @@ void main() {
         if (dot(vec4(p.xyz,1.),view.plane)>=0. && z>.01 && p.w>=1./255. && all(lessThan(abs(xy),.8*z*vec2(view.width,view.height)))) {
             // Logarithmic buckets preserve depth precision close to the camera.
             // Levels of a landscape go around a planet, 100,000 km at most.
-            key = uint(clamp(view.meshes == 0xffffffffu ? 58000.-2180.*log2(z) : 59000.-4096.*log2(z),0.,65535.));
+            // Near ones come first.
+            key = uint(clamp(view.meshes == 0xffffffffu ? 7535.+2180.*log2(z) : 6535.+4096.*log2(z),0.,65535.));
             atomicAdd(bins[key],1);
         }
         indices[i] = key;

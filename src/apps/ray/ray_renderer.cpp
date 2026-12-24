@@ -2914,10 +2914,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 }
 
 void RayRenderer::createPresentPipeline() {
-    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present", false);
+    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present");
 }
 
-VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats) {
+VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, SplatDraw draw) {
+    const bool splats = draw == SplatDraw::Splats, marks = draw == SplatDraw::Marks;
     const auto dir = QCoreApplication::applicationDirPath() + "/shaders/" + name;
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
@@ -2950,19 +2951,24 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    if (splats || marks) {
+        // Splats are only compared with the marks, which close more and more.
+        depth.depthTestEnable = VK_TRUE;
+        depth.depthWriteEnable = marks;
+        depth.depthCompareOp = VK_COMPARE_OP_LESS;
+    }
     VkPipelineColorBlendAttachmentState attachment{};
-    attachment.colorWriteMask = 0xf;
+    attachment.colorWriteMask = marks ? 0 : 0xf;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     if (splats) {
         attachment.blendEnable = VK_TRUE;
-        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        // From near to far, each one below what is there.
+        attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+        attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     }
     const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
-    blend.attachmentCount = splats ? 2 : 1;
+    blend.attachmentCount = splats || marks ? 2 : 1;
     blend.pAttachments = attachments;
 
     VkGraphicsPipelineCreateInfo info{};
@@ -3440,13 +3446,13 @@ void RayRenderer::createImage(uint32_t width, uint32_t height, VkFormat format,
     m_devFuncs->vkBindImageMemory(dev, image, memory, 0);
 }
 
-VkImageView RayRenderer::createImageView(VkImage image, VkFormat format) {
+VkImageView RayRenderer::createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect) {
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = image;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = format;
-    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.aspectMask = aspect;
     viewInfo.subresourceRange.baseMipLevel = 0;
     viewInfo.subresourceRange.levelCount = 1;
     viewInfo.subresourceRange.baseArrayLayer = 0;

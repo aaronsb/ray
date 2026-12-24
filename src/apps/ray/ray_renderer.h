@@ -418,7 +418,8 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
+    enum class SplatDraw { None, Splats, Marks };
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, SplatDraw draw = SplatDraw::None);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
     std::shared_ptr<MemoryPass> m_memoryPass;
@@ -748,7 +749,7 @@ private:
     void findEmissiveLights();  // Scan CSG roots for emissive materials
     void createImage(uint32_t width, uint32_t height, VkFormat format,
                      VkImageUsageFlags usage, VkImage& image, VkDeviceMemory& memory);
-    VkImageView createImageView(VkImage image, VkFormat format);
+    VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
     void transitionImageLayout(VkCommandBuffer cmdBuf, VkImage image,
                                VkImageLayout oldLayout, VkImageLayout newLayout,
                                VkAccessFlags srcAccess, VkAccessFlags dstAccess,

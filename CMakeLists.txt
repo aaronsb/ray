@@ -57,6 +57,8 @@ set(SHADERS
     splat_sort.comp
     splat_vertex.vert
     splat_color.frag
+    splat_mark_vertex.vert
+    splat_mark_color.frag
     splat_resolve.comp
     smooth.comp
     room.comp
@@ -258,6 +260,9 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(blend_order_test tests/blend_order.cpp)
+    target_link_libraries(blend_order_test PRIVATE Qt6::Core)
+    add_test(NAME blend_order COMMAND blend_order_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
