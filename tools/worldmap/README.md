@@ -27,7 +27,7 @@ fields height sea warmth swing rain summer
 data
 ```
 
-`size` is the number of cells to the east and to the north, `from` the longitude and latitude of the south-west corner, and `step` the width of a cell in degrees. After the line `data` come 32-bit floats, lowest byte first. Each field is a whole grid, in the order named, with rows from south to north and cells from west to east. A map may cover a part of the world. Places without a height are left blank on the sheet and do not count as land, but the wind of our rule for the climate takes them for flat land. `step` may be rounded: a map that goes around the world, or from pole to pole, gets the exact step. `unknown` is the value of a cell that is not known, and can be left out. A line may start with `note`, for people.
+`size` is the number of cells to the east and to the north, `from` the longitude and latitude of the south-west corner, and `step` the width of a cell in degrees. After the line `data` come 32-bit floats, lowest byte first. Each field is a whole grid, in the order named, with rows from south to north and cells from west to east. A map may cover a part of the world. Places without a height are left blank on the sheet and do not count as land, but the wind of our rule for the climate takes them for flat land. `step` may be rounded: a map that goes around the world, or from pole to pole, gets the exact step. Means over cells of a thousand kilometers can differ on the two sides of the back of a map, which moves the rain of our rule by about 1 mm a year. `unknown` is the value of a cell that is not known, and can be left out. A line may start with `note`, for people.
 
 | Field | What it holds |
 | --- | --- |
