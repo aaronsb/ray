@@ -30,26 +30,43 @@ Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] 
 template <class T> bool same(const T& a, const T& b) { return !std::memcmp(&a, &b, sizeof(T)); }
 template <class T> bool same(const std::vector<T>& a, const std::vector<T>& b) { return a.size() == b.size() && (a.empty() || !std::memcmp(a.data(), b.data(), a.size() * sizeof(T))); }
 
-// The start of the scene on the planet, worked out here on its own.
-const Vec up = unit(Planet::start), east = unit(cross({0, 1, 0}, up)), south = cross(east, up), origin{up[0] * Planet::radius, up[1] * Planet::radius, up[2] * Planet::radius};
-std::array<double, 2> placeOf(const Vec& world) {
-    const Vec d{world[0] - origin[0], world[1] - origin[1], world[2] - origin[2]};
-    return {dot(east, d), dot(south, d)};
-}
-Vec worldOf(double x, double z) {
-    Vec p;
-    for (int k = 0; k < 3; ++k) p[k] = origin[k] + x * east[k] + z * south[k];
-    return p;
-}
+// A scene on the planet, worked out here on its own, with its boxes.
+struct Site {
+    std::vector<Box> boxes;
+    Vec up, east = unit(cross({0, 1, 0}, up)), south = cross(east, up), origin{up[0] * Planet::radius, up[1] * Planet::radius, up[2] * Planet::radius};
+    Planet cleared{1, std::make_shared<Clearing>(boxes, origin, east, up, south)};
+
+    std::array<double, 2> placeOf(const Vec& world) const {
+        const Vec d{world[0] - origin[0], world[1] - origin[1], world[2] - origin[2]};
+        return {dot(east, d), dot(south, d)};
+    }
+    Vec worldOf(double x, double z) const {
+        Vec p;
+        for (int k = 0; k < 3; ++k) p[k] = origin[k] + x * east[k] + z * south[k];
+        return p;
+    }
+    // How far a place is inside the boxes, or below 0 how far outside, about.
+    double inside(double x, double z) const {
+        double most = -1e30;
+        for (const auto& b : boxes) most = std::max(most, std::min({x - b.x0, b.x1 - x, z - b.z0, b.z1 - z}));
+        return most;
+    }
+    // All tiles of a level from one corner of a rectangle to the other.
+    std::vector<Planet::Tile> tiles(int level, const Box& b) const {
+        std::set<std::array<int64_t, 3>> seen;
+        std::vector<Planet::Tile> out;
+        for (double x = b.x0; x <= b.x1; x += 60)
+            for (double z = b.z0; z <= b.z1; z += 60) {
+                const auto t = Planet::under(worldOf(x, z), level);
+                if (seen.insert({t.face, t.x, t.z}).second) out.push_back(t);
+            }
+        return out;
+    }
+};
 Vec sum(const Vec& a, const std::array<float, 3>& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 
 const std::vector<Box> boxes{{-300, -200, 40, 60}, {-900, 300, 700, 310}, {200, -700, 210, 900}, {100, 100, 101, 101}, {-50, -20, 90, 130}, {880, -1010, 1100, -800}};
-// How far a place is inside the boxes, or below 0 how far outside, about.
-double inside(double x, double z, double wider = 0) {
-    double most = -1e30;
-    for (const auto& b : boxes) most = std::max(most, std::min({x - b.x0, b.x1 - x, z - b.z0, b.z1 - z}) + wider);
-    return most;
-}
+const Box field{-1000, -1100, 1200, 1000}; // around them
 
 std::string read(const std::string& text, SceneData& data) {
     std::string why;
@@ -83,32 +100,21 @@ int testLoader() {
     return 0;
 }
 
-// All tiles of a level around the boxes.
-std::vector<Planet::Tile> tilesOf(int level) {
-    std::set<std::array<int64_t, 3>> seen;
-    std::vector<Planet::Tile> out;
-    for (double x = -1000; x <= 1200; x += 60)
-        for (double z = -1100; z <= 1000; z += 60) {
-            const auto t = Planet::under(worldOf(x, z), level);
-            if (seen.insert({t.face, t.x, t.z}).second) out.push_back(t);
-        }
-    return out;
-}
-
-int testNear(const Planet& plain, const Planet& cleared) {
+int testNear(const Planet& plain, const Site& site, const Box& field) {
+    const auto& cleared = site.cleared;
     int gone[2]{}, kept[2]{}, close = 0;
     for (int level = 0; level <= 2; ++level) {
-        const auto tiles = tilesOf(level);
+        const auto tiles = site.tiles(level, field);
         for (size_t k = 0; k < tiles.size(); k += level ? 1 : 3) {
             const auto ground = plain.ground(tiles[k], true), other = cleared.ground(tiles[k], true);
             CHECK(same(ground.height, other.height) && same(ground.point, other.point) && same(ground.normal, other.normal) && same(ground.cover, other.cover) && same(ground.color, other.color));
             const auto all = plain.plants(ground), left = cleared.plants(other);
             size_t at = 0;
             for (const auto& p : all) {
-                const auto [x, z] = placeOf(sum(ground.origin, p.at));
-                const double in = inside(x, z);
+                const auto [x, z] = site.placeOf(sum(ground.origin, p.at));
+                const double in = site.inside(x, z);
                 const bool there = at < left.size() && same(left[at], p);
-                if (std::abs(in) < .01) ++close; // rounding decides
+                if (std::abs(in) < .001) ++close; // rounding decides
                 else CHECK(there == (in < 0));
                 at += there, ++(there ? kept : gone)[p.model >= 27];
             }
@@ -121,12 +127,29 @@ int testNear(const Planet& plain, const Planet& cleared) {
     return 0;
 }
 
-int testFar(const Planet& plain, const Planet& cleared) {
+// The corners of the cube have the most skewed tiles. Many small boxes make sure
+// that some lie where these reach furthest. One far away keeps all of them from
+// sharing one set of bins, which would hide a reach that is too short.
+int testCorner(const Planet& plain) {
+    std::vector<Box> many{{40000, 40000, 40010, 40010}};
+    for (double x = -700; x <= 700; x += 35)
+        for (double z = -700; z <= 700; z += 35) many.push_back({x - 5, z - 5, x + 5, z + 5});
+    return testNear(plain, {many, unit({1, -1, 1})}, {-600, -600, 600, 600});
+}
+
+// The spread of a stand to the sides, without its height.
+double spread(const Land::Gaussian& g, const Vec& up) {
+    const auto& s = g.shape;
+    return s[0] + s[3] + s[5] - (up[0] * up[0] * s[0] + up[1] * up[1] * s[3] + up[2] * up[2] * s[5] + 2 * (up[0] * up[1] * s[1] + up[0] * up[2] * s[2] + up[1] * up[2] * s[4]));
+}
+
+int testFar(const Planet& plain, const Site& site) {
+    const auto& cleared = site.cleared;
     constexpr int n = Planet::cells;
     int dropped = 0, parts = 0, whole = 0;
     double before = 0, after = 0, wanted = 0;
     for (int level = 3; level <= 7; ++level)
-        for (const auto& t : tilesOf(level)) {
+        for (const auto& t : site.tiles(level, field)) {
             const auto ground = plain.ground(t), other = cleared.ground(t);
             CHECK(same(ground.height, other.height) && same(ground.point, other.point) && same(ground.cover, other.cover));
             // What stands in each cell.
@@ -143,14 +166,14 @@ int testFar(const Planet& plain, const Planet& cleared) {
                 for (int i = 0; i < n; ++i) {
                     const size_t k = size_t(j) * n + i;
                     const auto* q = &ground.point[size_t(j) * (n + 1) + i];
-                    const std::array<double, 2> c[4] = {placeOf(sum(ground.origin, q[0])), placeOf(sum(ground.origin, q[1])), placeOf(sum(ground.origin, q[n + 1])), placeOf(sum(ground.origin, q[n + 2]))};
+                    const std::array<double, 2> c[4] = {site.placeOf(sum(ground.origin, q[0])), site.placeOf(sum(ground.origin, q[1])), site.placeOf(sum(ground.origin, q[n + 1])), site.placeOf(sum(ground.origin, q[n + 2]))};
                     constexpr int tries = 40;
                     int in = 0, close = 0;
                     for (int a = 0; a < tries * tries; ++a) {
                         const double s = (a % tries + .5) / tries, r = (a / tries + .5) / tries;
                         double p[2];
                         for (int h = 0; h < 2; ++h) p[h] = (c[0][h] * (1 - s) + c[1][h] * s) * (1 - r) + (c[2][h] * (1 - s) + c[3][h] * s) * r;
-                        const double deep = inside(p[0], p[1]);
+                        const double deep = site.inside(p[0], p[1]);
                         in += deep > 0, close += std::abs(deep) < t.cell() / 10;
                     }
                     const double share = 1 - double(in) / (tries * tries);
@@ -163,8 +186,12 @@ int testFar(const Planet& plain, const Planet& cleared) {
                     CHECK(all[k].size() == 1 && left[k].size() <= 4);
                     double area = 0;
                     for (const auto& g : left[k]) {
-                        const auto [x, z] = placeOf(sum(ground.origin, {g.at[0], g.at[1], g.at[2]}));
-                        CHECK(inside(x, z) < .05 && g.kind == all[k][0].kind && g.area > 0);
+                        const Vec at = sum(ground.origin, {g.at[0], g.at[1], g.at[2]});
+                        const auto [x, z] = site.placeOf(at);
+                        CHECK(site.inside(x, z) < .05 && g.kind == all[k][0].kind && g.area > 0);
+                        // A part stands in a quarter of the cell. Even leaves on both edges
+                        // of that have no more than 3/4 of the spread of the whole.
+                        CHECK(same(all[k], left[k]) || spread(g, unit(at)) < .8 * spread(all[k][0], unit(at)));
                         area += g.area;
                     }
                     if (std::abs(area / all[k][0].area - share) > .1) return fprintf(stderr, "Level %d: %.3f of the leaves are left on %.3f of a cell\n", level, area / all[k][0].area, share), 1;
@@ -182,9 +209,10 @@ int testFar(const Planet& plain, const Planet& cleared) {
 }
 
 // The other side of the ball has the same x and z.
-int testElsewhere(const Planet& plain, const Planet& cleared) {
+int testElsewhere(const Planet& plain, const Site& site) {
+    const auto& cleared = site.cleared;
     for (int level : {0, 2, 4, 7})
-        for (const Vec& p : {Vec{-Planet::start[0], -Planet::start[1], -Planet::start[2]}, Vec{Planet::radius, 0, 0}, worldOf(30000, 5000)}) {
+        for (const Vec& p : {Vec{-Planet::start[0], -Planet::start[1], -Planet::start[2]}, Vec{Planet::radius, 0, 0}, site.worldOf(30000, 5000)}) {
             const auto t = Planet::under(p, level);
             const auto a = plain.ground(t, level <= 2), b = cleared.ground(t, level <= 2);
             CHECK(same(a.color, b.color) && same(plain.plants(a), cleared.plants(b)) && same(plain.forest(a), cleared.forest(b)));
@@ -192,9 +220,10 @@ int testElsewhere(const Planet& plain, const Planet& cleared) {
     return 0;
 }
 
-int testFlat() {
+int testFlat(const Site& site) {
     const Land plain(1), cleared(1, std::make_shared<Clearing>(boxes));
-    int gone = 0, kept = 0, stands = 0;
+    const auto inside = [&](double x, double z) { return site.inside(x, z); };
+    int gone = 0, kept = 0, stands = 0, soil = 0, green = 0;
     for (int i = 0; i < 64; ++i) {
         const Land::Tile t{0, 0, 508 + i % 8, 508 + i / 8};
         const auto ground = plain.ground(t, true), other = cleared.ground(t, true);
@@ -223,9 +252,25 @@ int testFlat() {
             for (const auto& g : left) CHECK(inside(g.at[0], g.at[2]) < edge);
             CHECK(!all.empty() && left.size() > 100 && std::abs(after / before - 1) < .05 && (level > 2 ? same_ > 100 : same_ == left.size()));
             stands += int(left.size());
+            // Seen from afar, ground under forest is green, and soil in a clearing.
+            if (level <= 2) continue;
+            constexpr int n = Land::cells;
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    const double c = t.cell(), in = inside(t.west() + (i + .5) * c, t.north() + (j + .5) * c);
+                    const auto before = ground.cover[size_t(j) * n + i], now = other.cover[size_t(j) * n + i];
+                    const bool forest = before >= Land::Forest0 && before <= Land::Forest3;
+                    if (forest && in > .75 * c) {
+                        CHECK(now == Land::Soil);
+                        ++soil;
+                    } else if (!forest || in < -.75 * c) {
+                        CHECK(now == before);
+                        green += forest;
+                    }
+                }
         }
-    printf("On flat land %d plants are gone and %d as before, and %d stands are left\n", gone, kept, stands);
-    CHECK(gone > 1000 && kept > 1000);
+    printf("On flat land %d plants are gone and %d as before, and %d stands are left. %d cells are soil now, and %d green as before\n", gone, kept, stands, soil, green);
+    CHECK(gone > 1000 && kept > 1000 && soil > 100 && green > 1000);
     return 0;
 }
 
@@ -251,6 +296,7 @@ int testBins() {
 } // namespace
 
 int main() {
-    const Planet plain(1), cleared(1, std::make_shared<Clearing>(boxes, origin, east, up, south));
-    return testLoader() || testBins() || testNear(plain, cleared) || testFar(plain, cleared) || testElsewhere(plain, cleared) || testFlat();
+    const Planet plain(1);
+    const Site start{boxes, unit(Planet::start)};
+    return testLoader() || testBins() || testNear(plain, start, field) || testCorner(plain) || testFar(plain, start) || testElsewhere(plain, start) || testFlat(start);
 }

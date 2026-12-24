@@ -990,13 +990,14 @@ double Planet::height(const Vec& place, double cell) const {
     return heightsOf(at, Regions(at, cell), cell).y[0];
 }
 
-// The boxes of the clearing that reach into a tile. A nominal meter is at most
-// 1.19 m long. Up leans away from that of the scene, and so do mountains.
+// The boxes of the clearing that reach into a tile. Tiles are squares with a half
+// diagonal of .71 of their size, but skewed ones near a corner of the cube reach
+// up to .974. Up leans away from that of the scene, and so do mountains.
 Clearing::Near Planet::clear(const Tile& tile) const {
     if (!clearing) return {};
     const Vec o = tile.origin();
     const auto [x, z] = clearing->place(o);
-    return clearing->around(o, .85 * tile.size() + 10 + 5000 * std::hypot(x, z) / radius);
+    return clearing->around(o, tile.size() + 10 + 5000 * std::hypot(x, z) / radius);
 }
 
 // The corners of a cell in x and z of the scene.
