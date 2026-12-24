@@ -42,7 +42,7 @@ class HighClouds {
     Source source;
     std::vector<Puff> sheets(const Tile& tile) const;
     void raise(const Tile& tile, const Weather::Thunderstorm& storm, size_t room, std::vector<Puff>& out) const;
-    void stamp(std::vector<Puff>& out, const Weather::Model& model, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, uint8_t substance) const;
+    void stamp(std::vector<Puff>& out, const Weather::Model& model, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, bool near, uint8_t substance) const;
     void bank(const Tile& tile, const Weather::Thunderstorm& storm, size_t room, std::vector<Puff>& out) const;
 };
 

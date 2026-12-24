@@ -82,23 +82,24 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, size_t room
             const Vec at = aside(aside(up, along, x + random.normal(.2 * apart)), across, z);
             const Vec e = source.wind(at);
             const double askew = random.uniform(-25, 25), turn = askew + (random.uniform() < .5 ? 180 : 0);
-            stamp(out, m, at * (Planet::radius + s.base) - origin, at, e, turn, std::min(size, 2.2), most, s.substance);
+            stamp(out, m, at * (Planet::radius + s.base) - origin, at, e, turn, std::min(size, 2.2), most, t.level <= finest, s.substance);
         }
 }
 
 // Puts one heap of the weather into a tile, from its largest puffs alone where it
 // is far away. These then stand for all, so they are denser.
-void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, uint8_t substance) const {
+void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, bool near, uint8_t substance) const {
     const Vec side = cross(up, wind), a = wind * std::cos(turn * M_PI / 180) + side * std::sin(turn * M_PI / 180);
     const std::array<Vec, 3> axes{a, up, cross(a, up)};
     const size_t step = std::max<size_t>(1, m.puffs.size() / most);
     for (size_t k = 0; k < std::min(most, m.puffs.size()); ++k) {
         // The bodies come first in a model, and then their buds. Close by, a few
-        // buds stand for many and are wider. The bodies are narrower, or they
-        // would lie bare between them as smooth balls.
+        // buds stand for many and are wide enough to cover the bodies, which
+        // would lie bare between them as smooth balls. The bodies are a little
+        // narrower, so that the heap hides as much as before.
         const bool body = k < most / 3;
         const auto& p = m.puffs[body ? k : k * step];
-        const double wide = most < 200 ? 1 : body ? .7 : 1.8;
+        const double wide = !near ? 1 : body ? .9 : 2.6;
         Puff q{};
         const Vec at = foot + (axes[0] * p.at[0] + axes[1] * p.at[1] + axes[2] * p.at[2]) * scale;
         for (int i = 0, c = 0; i < 3; ++i) {

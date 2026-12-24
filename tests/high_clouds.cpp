@@ -288,6 +288,23 @@ int main() {
         check(each > HighClouds::mostPuffs && shared.size() <= HighClouds::mostPuffs, "a tile has a largest size");
         check(std::abs(alone.hides() - whole.hides()) < .02 && std::abs(skin(shared) / skins - 1) < .1, "thinned storms hide as much");
     }
+    // ---- A bank close by, of many small pieces, hides as much as one far away
+    {
+        const auto clear = [](const std::vector<Vec>& up, double, W::Column* out) { for (size_t k = 0; k < up.size(); ++k) out[k] = {}; };
+        double hides[4]{};
+        for (int place = 0; place < 8; ++place) {
+            const Vec here = at(20 + 3 * place, 40 + 11 * place), east = unit(cross({0, 1, 0}, here)), north = cross(here, east);
+            const HighClouds h({clear, [&](const Vec&) { return east; }, [&](const Tile&) { return std::vector<W::Thunderstorm>{{here, beside(here, 0, 24e3), north, east, 1400, 9000, .28f, 0, 1, false, 0}}; }, 1});
+            for (int l = 0; l < 4; ++l) {
+                const Tile t = Planet::under(here, HighClouds::closest + l);
+                View view(beside(here, 0, 12e3), 2500);
+                view.add(t, h.tile(t));
+                hides[l] += view.hides() / 8;
+            }
+        }
+        printf("The middle of a bank hides %.3f, %.3f, %.3f and %.3f, from near to far\n", hides[0], hides[1], hides[2], hides[3]);
+        check(hides[2] > .4 && std::abs(hides[1] - hides[2]) < .06 && std::abs(hides[0] - hides[1]) < .02, "a bank hides the same near and far");
+    }
     // ---- The bank between a storm and its neighbor, alone and where room is short
     {
         const auto clear = [](const std::vector<Vec>& up, double, W::Column* out) { for (size_t k = 0; k < up.size(); ++k) out[k] = {}; };
