@@ -35,7 +35,7 @@ def bodies(viewer):
     """What Ray says of each body: how far away it is, how fast, how long since its drop, and whether it rests."""
     told = len(viewer.output())
     viewer.send("bodies")
-    viewer.wait(lambda: re.search(r"(from the camera.*|Nothing has been dropped\.)\n$", viewer.output()[told:]))
+    viewer.wait(lambda: re.search(r"^(\d+ bod(y|ies) in all|Nothing has been dropped)\.$", viewer.output()[told:], re.M))
     lines = re.findall(r"^\d+ (\w+), ([\d.]+) m from the camera, ([\d.]+) m/s, ([\d.]+) s after its drop(, at rest)?$", viewer.output()[told:], re.M)
     return [Body(kind, float(far), float(speed), float(age), bool(rests)) for kind, far, speed, age, rests in lines]
 
@@ -46,8 +46,14 @@ def until_rest(viewer):
 
 def ball_beyond(viewer, picture, far):
     """A picture of a ball that has come so far, and where it was before and after. That does not depend on how busy the machine is."""
-    viewer.wait(lambda: bodies(viewer)[-1].far > far)
-    before = bodies(viewer)[-1]
+    def came():
+        nonlocal before
+        before = bodies(viewer)[-1]
+        return before.far > far or before.rests
+
+    before = None
+    viewer.wait(came)
+    assert before.far > far, f"The ball stops before it is {far} m away: {before}"
     now = at_once(viewer, picture)
     return now, before, bodies(viewer)[-1]
 
@@ -66,7 +72,8 @@ def shadow(now, before):
 
 
 def grow(mask, pixels):
-    """The mask and about so many pixels around it."""
+    """The mask and about so many pixels around it, in a picture 1,000 pixels high. The size of the window depends on the display."""
+    pixels = max(1, round(pixels * len(mask) / 1000))
     step = max(1, pixels // 3)
     return np.max([np.roll(mask, (y, x), (0, 1)) for y in range(-pixels, pixels + 1, step) for x in range(-pixels, pixels + 1, step)], axis=0)
 
@@ -84,7 +91,7 @@ def test_rest_of_picture(viewer, folder):
     core = ~grow(~changed, 3)
     ring = grow(core, 40)
     left = (changed & ring & ~grow(core, 6)).sum() / ring.sum()
-    assert core.sum() > 500 and left < .001, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
+    assert core.mean() > .0003 and left < .001, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
     now, start, end = ball_beyond(viewer, picture, 9)
     off = np.abs(now - before).max(2)
     near = off > 40
@@ -117,8 +124,8 @@ def test_trail(viewer, folder):
         now = red()
         core = ~grow(~now, 3)
         seen, left = max(seen, core.sum()), max(left, (now & ~grow(core, 9)).sum() if core.any() else 0)
-    assert seen > 500, "The ball does not show"
-    assert left < 12, f"Behind the ball {left} pixels stay red"
+    assert seen > .0003 * now.size, "The ball does not show"
+    assert left < max(3, 7e-6 * now.size), f"Behind the ball {left} of {now.size} pixels stay red"
     print(f"Behind a ball that passes boxes at most {left} pixels are red.")
     viewer.send("drop", "nothing")
 

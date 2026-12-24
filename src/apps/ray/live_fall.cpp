@@ -141,11 +141,11 @@ std::string RayRenderer::LiveFall::tell() const {
         const auto b = fall->body(i);
         const Vec d{b.at[0] - from[0], b.at[1] - from[1], b.at[2] - from[2]};
         char line[160];
-        snprintf(line, sizeof(line), "%s%u %s, %.2f m from the camera, %.2f m/s, %.2f s after its drop%s", i ? "\n" : "", i, names[size_t(b.kind)], std::sqrt(dot(d, d)),
+        snprintf(line, sizeof(line), "%u %s, %.2f m from the camera, %.2f m/s, %.2f s after its drop%s\n", i, names[size_t(b.kind)], std::sqrt(dot(d, d)),
                  std::sqrt(dot(b.velocity, b.velocity)), b.age, b.rests ? ", at rest" : "");
         text += line;
     }
-    return text;
+    return text + std::to_string(count()) + (count() == 1 ? " body in all." : " bodies in all.");
 }
 
 void RayRenderer::LiveFall::clear() {
