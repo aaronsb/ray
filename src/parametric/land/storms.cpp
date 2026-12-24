@@ -21,13 +21,17 @@ Vec aside(const Vec& up, const Vec& way, double far) { return unit(up + way * (f
 double apart(const Vec& a, const Vec& b) { return std::sqrt(dot(a - b, a - b)) * Planet::radius; }
 } // namespace
 
+// Everything here is worked out in the axes of the sky, and turned to the planet
+// at the end. So a sky has the same storms wherever it is turned.
 struct Weather::Air::Storms {
     std::vector<Thunderstorm> all;
     std::unordered_map<uint64_t, std::vector<uint32_t>> homes;
     explicit Storms(const Air& air);
-
-  private:
     const Air& air;
+    void columns(std::vector<Vec> up, double cell, Column* out, unsigned wanted) const {
+        for (Vec& u : up) u = air.back(u);
+        air.columns(up, cell, out, wanted);
+    }
     // How the front lies at a place.
     struct Here { double front, lift; Vec into, wind; };
     Here look(const Vec& up) const;
@@ -45,24 +49,24 @@ Weather::Air::Storms::Here Weather::Air::Storms::look(const Vec& up) const {
     const Vec e = unit(cross(up, std::abs(up[1]) < .999 ? Vec{0, 1, 0} : Vec{1, 0, 0})), f = cross(e, up);
     constexpr double step = 25e3;
     Column c[5];
-    air.columns({up, aside(up, e, step), aside(up, e, -step), aside(up, f, step), aside(up, f, -step)}, 60000, c, 0);
+    columns({up, aside(up, e, step), aside(up, e, -step), aside(up, f, step), aside(up, f, -step)}, 60000, c, 0);
     Here out;
     out.front = c[0].front;
     const Vec into = e * double(c[1].front - c[2].front) + f * double(c[3].front - c[4].front);
     out.into = into * (1 / (std::sqrt(dot(into, into)) + 1e-9));
-    const Vec wind = air.along(up);
+    const Vec wind = air.turned(air.along(air.back(up)));
     out.wind = wind * (1 / std::sqrt(dot(wind, wind) + 1e-30));
     // Cold air on the move lifts, more so where a low is near. Dry air gives no
     // clouds however much it is lifted.
-    const double y = std::abs(air.turned(up)[1]);
-    const double moist = air.look.spread ? 1 - rules::step(9, 17, air.look.spread(up)) : 1;
+    const double y = std::abs(up[1]);
+    const double moist = air.look.spread ? 1 - rules::step(9, 17, air.look.spread(air.back(up))) : 1;
     out.lift = rules::step(.10, .65, -c[0].warm) * rules::step(.36, .52, y) * (1 - rules::step(.86, .93, y)) * (.75 + .4 * std::max(0.f, -c[0].pressure)) * moist;
     return out;
 }
 
 void Weather::Air::Storms::add(std::vector<Thunderstorm>& to, const Vec& up, const Vec& next, double age, double size, bool line, Random& random) const {
     Column c;
-    air.columns({up}, 20000, &c, 0);
+    columns({up}, 20000, &c, 0);
     const Layer& l = c.layers[Towers];
     // They grow to their full height and stay there.
     const double grown = std::clamp(.30 + 1.45 * age, .34, 1.) * random.uniform(.88, 1) * size;
@@ -108,13 +112,13 @@ void Weather::Air::Storms::group(const Tile& home, int which, std::vector<Thunde
     const double n = double(home.count()) / 2, live = random.uniform();
     const Vec middle = towards(home.face, (double(home.x) + random.uniform()) / n - 1, (double(home.z) + random.uniform()) / n - 1);
     Column c;
-    air.columns({middle}, 60000, &c, 0);
+    columns({middle}, 60000, &c, 0);
     // A cold front that moves has its lines, and nothing beside them.
     if (c.state == ColdFront || c.state == WarmFront || (std::abs(c.front) < 280 && c.warm < 0)) return;
     const bool cluster = c.state == Tropics || c.state == Storm;
     const int count = cluster ? 4 + int(4.999 * random.uniform()) : 3 + int(2.999 * random.uniform());
     const double hides = count * (cluster ? 1.5e8 : 2.5e8), room = std::pow(128. * (1 << homeLevel), 2) / 3;
-    if (live * hides > air.towers(middle) * room) return;
+    if (live * hides > air.towers(air.back(middle)) * room) return;
     const Vec wind = look(middle).wind, across = cross(middle, wind);
     std::vector<Vec> up;
     for (int k = 0; k < 40 && int(up.size()) < count; ++k) {
@@ -145,14 +149,13 @@ Weather::Air::Storms::Storms(const Air& air) : air(air) {
     }();
     std::vector<Column> sky(places.size());
     parallel(int(places.size() / 1000), [&](int part) {
-        air.columns({places.begin() + part * 1000, places.begin() + (part + 1) * 1000}, 60000, &sky[size_t(part) * 1000], 0);
+        columns({places.begin() + part * 1000, places.begin() + (part + 1) * 1000}, 60000, &sky[size_t(part) * 1000], 0);
     });
     const Wave wet(air.seed, 700e3, 30), gaps(air.seed, 420e3, 31);
     for (int which = 0; which < 2; ++which) {
         const double ahead = which ? -190 : -70; // km, into the warm air
         const auto strong = [&](const Vec& up, const Here& h) {
-            const Vec p = air.turned(up);
-            const F3 q{F{} + float(p[0]), F{} + float(p[1]), F{} + float(p[2])};
+            const F3 q{F{} + float(up[0]), F{} + float(up[1]), F{} + float(up[2])};
             if (h.lift < .12) return false; // no gap in the noise makes up for that
             return h.lift * (air.look.spread ? 1 : rules::clip(.75 + .45 * wet(q)[0], 0, 1.2)) + .16 * gaps(q)[0] > (which ? .62 : .30);
         };
@@ -212,11 +215,33 @@ Weather::Air::Storms::Storms(const Air& air) : air(air) {
     std::vector<Vec> up;
     for (const Thunderstorm& s : all) up.push_back(s.up);
     std::vector<Column> above(up.size());
-    air.columns(up, 20000, above.data(), 1 << Upper);
+    columns(up, 20000, above.data(), 1 << Upper);
     for (size_t k = 0; k < all.size(); ++k) {
         all[k].anvil = 1 - .8f * above[k].layers[Upper].cover;
+        all[k].up = air.back(all[k].up), all[k].next = air.back(all[k].next);
         homes[keyOf(Planet::under(all[k].up, homeLevel))].push_back(uint32_t(k));
     }
+}
+
+// A place some 55 km before a line of storms, with little else in the sky.
+Vec Weather::Air::beforeStorms() const {
+    const Storms storms(*this);
+    Vec best = unit(Planet::start);
+    double most = -1e9;
+    for (const Thunderstorm& s : storms.all) {
+        if (!s.line || s.age < .35 || s.age > .7) continue;
+        int near = 0;
+        for (const Thunderstorm& o : storms.all) near += o.line && dot(o.up, s.up) > std::cos(60 * km);
+        if (near < 5) continue;
+        const Vec p = aside(s.up, storms.look(s.up).into, -55e3);
+        int close = 0;
+        for (const Thunderstorm& o : storms.all) close += dot(o.up, p) > std::cos(35 * km);
+        Column c;
+        columns({p}, 15000, &c, 15);
+        const double good = std::min(near, 8) - 12 * close - 6 * (c.layers[Lower].cover + c.layers[Middle].cover) - 3 * c.layers[Upper].cover;
+        if (good > most) most = good, best = p;
+    }
+    return best;
 }
 
 std::vector<Thunderstorm> Weather::storms(const Tile& t) const {

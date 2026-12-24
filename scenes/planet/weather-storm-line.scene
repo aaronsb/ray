@@ -4,5 +4,5 @@
 ; One of seven skies that are hard to draw, see docs/adr/ADR-025.
 (include "world.inc")
 (planet (weather fair))
-(sun (azimuth -87.26) (elevation 9.97) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(camera (at 530773.66 -5933007.28 6333857.67) (target 531603.55 -5933568.97 6333912.47))
+(sun (azimuth -86.44) (elevation 10.02) (color 1.0 0.78 0.50) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at 530774.26 -5933006.79 6333864.83) (target 531604.15 -5933568.48 6333919.63))

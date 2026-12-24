@@ -321,7 +321,9 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
         put(Showers, mild * (1 - comes) * cold * (1 - airy::step(1.3f, 1.9f, d)));
         put(WarmSector, mild * (1 - cold) * (1 - airy::step(.6f, 1.1f, -d)));
         put(WarmFront, mild * comes * cold * (1 - airy::step(1.35f, 1.5f, d)));
-        put(ColdFront, mild * (1 - comes) * airy::step(-.11f, -.05f, d) * (1 - airy::step(.05f, .13f, d)));
+        // Its sheets begin where the front is at the ground. The storms ahead of it
+        // stand in the sky of the warm sector.
+        put(ColdFront, mild * (1 - comes) * airy::step(-.04f, 0, d) * (1 - airy::step(.10f, .20f, d)));
         put(Low, mild * airy::step(.45f, .8f, low));
         put(High, fair);
 
@@ -538,7 +540,7 @@ constexpr Named named[] = {
     {"high", Weather::High, 0}, {"trades", Weather::Trades, 0}, {"tropics", Weather::Tropics, 0}, {"polar", Weather::Polar, 0},
     {"warm-front", Weather::WarmFront, 780}, {"warm-sector", Weather::WarmSector, 0}, {"cold-front", Weather::ColdFront, 0},
     {"showers", Weather::Showers, 0}, {"low", Weather::Low, 0}, {"storm", Weather::Storm, 0},
-    {"overcast", Weather::WarmFront, 180}, {"wisps", Weather::WarmFront, 1080}, {"thunderstorm", Weather::ColdFront, 0}};
+    {"overcast", Weather::WarmFront, 180}, {"wisps", Weather::WarmFront, 1080}, {"thunderstorm", Weather::WarmSector, 0}};
 } // namespace
 
 bool Weather::knows(const std::string& name) {
@@ -556,7 +558,7 @@ void Weather::Air::face(const std::string& name) {
             const Vec e = unit(cross(up, {0, 1, 0}));
             return std::array<Vec, 3>{e, cross(e, up), up};
         };
-        const auto to = compass(example(n.state, n.front)), at = compass(unit(Planet::start));
+        const auto to = compass(name == "thunderstorm" ? beforeStorms() : example(n.state, n.front)), at = compass(unit(Planet::start));
         for (int i = 0; i < 3; ++i) turn[size_t(i)] = at[0] * to[0][size_t(i)] + at[1] * to[1][size_t(i)] + at[2] * to[2][size_t(i)];
     }
 }

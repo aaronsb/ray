@@ -104,24 +104,27 @@ float lobe(float g, float c) { return (1.-g*g)/pow(1.+g*g-2.*g*c,1.5); }
 // p is the place that is seen. thick is how far the piece reaches along the
 // light. From afar one stands for a whole cloud. Its middle lies deep inside,
 // but from the side of the sun one sees no deeper than light gets. level is how
-// flat it lies, 0 for a ball. Light leaves a heap at its sides, but a wide flat
-// layer only above and below.
-vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, uint row) {
+// flat it lies, 0 for a heap. Light leaves a heap at its sides, but a wide flat
+// layer only above and below. own is the depth of the piece itself, for places
+// that the map does not reach.
+vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row) {
     vec4 a = suspension[3u*row], b = suspension[3u*row+1u], e = suspension[3u*row+2u];
     vec3 lost = a.rgb+b.rgb, kept = a.rgb/max(lost,vec3(1.e-4)); // of the light that meets a particle, the part that goes on
     vec3 sun, color;
     getSunLight(sun,color);
     color *= airGain(p,sun);
     CloudAt cloud = cloudToward(p,sun);
-    float above = mix(cloudMean(0),cloud.above,cloud.known), whole = mix(2.*cloudMean(0),cloud.whole,cloud.known), c = dot(dir,sun);
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+    float tilt = dot(dir,up), c = dot(dir,sun);
+    own *= 1.6*abs(tilt); // straight down, with what its neighbors add
+    float above = mix(mix(cloudMean(0),own*(tilt > 0. ? .85 : .1),level),cloud.above,cloud.known), whole = mix(mix(2.*cloudMean(0),own,level),cloud.whole,cloud.known);
     // Light cannot bounce often where there is little to bounce on.
-    float many = 1.-exp(-1.5*whole), slab = level*smoothstep(4.,9.,whole);
+    float many = 1.-level*exp(-1.5*whole), slab = level*smoothstep(4.,9.,whole);
     float all = mix(1.,min(1.,thick*thick/max(1.,cloud.spread*cloud.spread)),cloud.known);
     if (thick > 0.) above = mix(above,min(above,1.),all*(1.-slab)*smoothstep(0.,.4,-c));
-    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
-    // From above all clouds one sees the lit top of a flat layer, however much
-    // lies below it. The map only knows the middle of all layers together.
-    if (level > 0. && eyeSet.w > 0.) above = mix(above,min(above,1.),level*smoothstep(0.,.25,-dot(dir,up))*smoothstep(9000.,16000.,airHeight(pc.camPos)));
+    // From above all clouds one sees their lit tops, however much lies below. The
+    // map only knows the middle of all layers together.
+    if (eyeSet.w > 0.) above = mix(above,min(above,1.),mix(.7,1.,level)*smoothstep(0.,.25,-tilt)*smoothstep(9000.,16000.,airHeight(pc.camPos)));
     vec3 sum = vec3(0.), left = kept, seen = lost*above;
     float back = lobe(b.w,c), g = a.w, part = 1., depth = 1.;
     for (int i=0; i<5; ++i) {
@@ -175,7 +178,7 @@ vec4 cloudSpan(vec3 from, vec3 dir, float low, float high, float most, int steps
         float density = sheets ? cloud.veil : cloud.density;
         if (density < 1.e-5) continue;
         float through = exp(-density*size);
-        light += left*(1.-through)*cloudLight(p,dir,0.,sheets ? 1. : 0.,row);
+        light += left*(1.-through)*cloudLight(p,dir,0.,sheets ? 1. : 0.,8.,row);
         left *= through;
     }
     return vec4(light,left);

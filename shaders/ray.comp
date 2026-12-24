@@ -1893,17 +1893,20 @@ void sampleLight(uint i) {
         // ones are narrow for their distance. The drawing works out how opaque
         // each of their pixels is, or the ground would show between them in a
         // grid. Clouds with a shape of their own stay soft.
+        float own = -log(max(3.e-4,1.-placed.alpha));
         if (meshInstances[surface & 0x7fffffffu].materialId == 0xffffffffu && eyeSet.z == 0.) placed.alpha = 1.-log(max(3.e-4,1.-placed.alpha));
         // The side in view is lit, not the middle.
         // Through a flat piece that lies aslant one sees less far.
         vec3 high = standColor[4].w > 0. ? normalize(placed.p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
         float tall = dot(high,placed.cov*high), flat_ = sqrt(max(0.,.5*(placed.cov[0][0]+placed.cov[1][1]+placed.cov[2][2]-tall)));
         tall = sqrt(max(0.,tall));
-        vec3 seen = placed.p+1.2*min(sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer))),tall/max(.02,abs(dot(facingViewer,high))))*facingViewer;
+        float reachesOut = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
+        if (!isHeap(material)) reachesOut = min(reachesOut,tall/max(.02,abs(dot(facingViewer,high))));
+        vec3 seen = placed.p+1.2*reachesOut*facingViewer;
         vec3 sunward, any;
         getSunLight(sunward,any);
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
-        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick,smoothstep(.4,.8,1.-tall/max(1.,flat_)),rowOf(material)),-facingViewer,length(placed.p-pc.camPos)));
+        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick,isHeap(material) ? 0. : smoothstep(.4,.8,1.-tall/max(1.,flat_)),own,rowOf(material)),-facingViewer,length(placed.p-pc.camPos)));
         storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;
     }

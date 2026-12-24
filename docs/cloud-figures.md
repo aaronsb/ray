@@ -24,7 +24,7 @@ The rule for kinds takes the share of sea around a place. With sea everywhere it
 
 | Substance | Values | Source |
 | --- | --- | --- |
-| Drops, ice | They absorb nothing. Lobes as in `suspension.h` | By eye. Drops keep the values the heaps had |
+| Drops, ice | They absorb nothing. Lobes as in `suspension.h` | By eye. Drops keep the values cumulus had |
 | Dust as on Mars, `weather-dust.scene` | Lobes .889 and .094, share .743, and .975 of the light goes on, at 650 nm | [Chen-Chen and others 2019](https://arxiv.org/abs/1905.01074). Green and blue by eye |
 | Fresh soot, `weather-smoke.scene` | A quarter of the light goes on | [Bond and Bergstrom 2006](https://www.cfa.harvard.edu/hitran/HITRAN2012/Aerosols/papers/bond_aerscitech_2006.pdf) give .20 to .30. Color and lobe by eye |
 
