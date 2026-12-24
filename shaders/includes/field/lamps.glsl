@@ -26,6 +26,9 @@ layout(std430, binding=33) readonly buffer Lamps {
 };
 bool lampLit() { return lampTotal > 0u; }
 bool soft(Lamp s) { return (s.kind & 1u) != 0u; }
+// In this frame or just before. Its light cannot be averaged with the past, see
+// bodyMoves.
+bool movesNow(Lamp s) { return (s.kind >> 2) != 0u && pc.fieldFrame+1u-(s.kind >> 2) < 3u; }
 uint lampKey = 0u;       // of the splat or the surface that is lit, 0 for none
 bool lampSplat = false;
 float lampFootprint = 1.; // pixels that this splat covers, at most 1
@@ -138,6 +141,7 @@ vec3 lampLight(vec3 p, vec3 n) {
         vec3 light = s.light*beamShare(s,-d)/(far*far)*lit;
         float worth = dot(light,eye)/stepHere;
         if (worth <= 0.) continue;
+        if (worth > 1. && movesNow(s)) bodyMoves = true;
         sum += light*(worth < .25 ? .6 : lampSeen(p,n,k,worth,far));
     }
     return sum;
@@ -162,6 +166,7 @@ vec3 lampsInView(vec3 color, vec3 from, vec3 dir, inout float depth) {
         if (past || shape || along <= 0. || along > nearest || off2 > wide*wide) continue;
         // Its light, spread over the disk that is drawn.
         vec3 seen = s.light*beamShare(s,-dir)/(PI*wide*wide);
+        if (movesNow(s)) bodyMoves = bodyShows = true;
         if (wide <= s.radius) { color = seen; nearest = depth = along; }
         else color += seen;
     }

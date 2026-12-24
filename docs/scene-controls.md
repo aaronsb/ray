@@ -176,7 +176,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | V | Added caustics | `splat-caustics` | In a capture with a surface and caustics |
 | Space | Pause | `pause` | In a capture with physics |
 | R | Restart | `restart` | In a capture with physics |
-| B | Drop a thing | `drop` | On a land |
+| B | Throw a thing | `toss` | On a land |
+| Shift+B | Throw a light | `toss` | On a land |
 | T | Throw yourself | `throw` | On a land |
 | Ctrl+R | Reload | `reload` | Everywhere |
 | Ctrl+Shift+P | Screenshot | `screenshot` | Everywhere |
@@ -244,7 +245,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `select BODY` | `["select",0]` | Select a body by its number from 0, or none with -1. Works only in physics scenes. BODY is a whole number, -1 or more. |
 | `move INDEX X Y Z` | `["move",0,0,1,0]` | Move a body, or a mesh in a scene without physics, by its number from 0. INDEX is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
 | `impulse BODY X Y Z` | `["impulse",0,0,2,0]` | Push a body by its number from 0. Works only in physics scenes. BODY is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
-| `drop [THING]` | `["drop","ball"]` | Drop a ball, a box or a teapot in front of the camera, or remove all of them with nothing. THING is ball, box, teapot or nothing. Without it the three follow each other. Works only on a land. |
+| `drop [THING]` | `["drop","ball"]` | Drop a ball, a box, a teapot or a lamp in front of the camera, or remove all of them with nothing. THING is ball, box, teapot, lamp or nothing. Without it the first three follow each other. Works only on a land. |
+| `toss [THING]` | `["toss","lamp"]` | Throw a ball, a box, a teapot or a lamp along the view. While you walk or fly, it also gets your speed. THING is ball, box, teapot or lamp. Without it the first three follow each other. Works only on a land. |
 | `bodies` | `["bodies"]` | Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop. Works only on a land. |
 | `throw` | `["throw"]` | Throw yourself up and ahead, to fall and land on foot. Starts walking if needed. Works only on a land. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |

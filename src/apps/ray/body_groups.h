@@ -19,8 +19,9 @@ struct BodyGroups {
     uint32_t order[bodies]{};                            // which bodies, counted from the first
 
     BodyGroups() = default;
-    // Of bodies at these places, none of which is larger than radius.
-    BodyGroups(const std::vector<std::array<float, 3>>& at, uint32_t first, float radius) : first(first), count(std::min(uint32_t(at.size()), bodies)) {
+    // Of bodies at these places, none of which is larger than radius. They are
+    // numbered as they come, or as `number` says.
+    BodyGroups(const std::vector<std::array<float, 3>>& at, uint32_t first, float radius, const std::vector<uint32_t>& number = {}) : first(first), count(std::min(uint32_t(at.size()), bodies)) {
         using Place = std::array<float, 3>;
         std::array<Place, most> low, high;
         std::array<uint32_t, bodies> group;
@@ -57,7 +58,7 @@ struct BodyGroups {
         }
         for (uint32_t k = 0, n = 0; k < groups; ++k) {
             for (uint32_t i = 0; i < count; ++i)
-                if (group[i] == k) order[n++] = i;
+                if (group[i] == k) order[n++] = number.empty() ? i : number[i];
             end[k] = n;
             for (int j = 0; j < 3; ++j) ball[k][j] = (low[k][j] + high[k][j]) / 2;
             ball[k][3] = across(low[k], high[k]) / 2 + radius;

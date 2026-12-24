@@ -1,5 +1,5 @@
 ; A mountainside with trees, to roll a ball down. The slope is 34 degrees.
-; B throws a ball, then a box, then a teapot. T throws you ahead. F7 walks or
+; B throws a ball, then a box, then a teapot, and Shift+B a lamp. T throws you ahead. F7 walks or
 ; flies, two taps on space start and end flight.
 (include "world.inc")
 (sun (azimuth 275) (elevation 45) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))

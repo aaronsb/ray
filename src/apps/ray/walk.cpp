@@ -57,7 +57,7 @@ bool RayRenderer::setWalking(bool on) {
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
-    m_walkInput = {};
+    m_walkInput = {}, m_walkSpeed = {};
     if (on) {
         setOrbitSpeed(0);
         if (!m_walker) buildWalker();
@@ -124,12 +124,22 @@ void RayRenderer::moveWalkerScenery() {
     });
 }
 
+// The mean over about .05 s, since steps and pictures do not match.
+void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
+    if (seconds <= 0) return;
+    const auto now = m_walker->eye();
+    const QVector3D speed = QVector3D(now.x - before.x, now.y - before.y, now.z - before.z) / float(seconds);
+    m_walkSpeed += (speed - m_walkSpeed) * (1 - std::exp(-float(seconds) / .05f));
+    if (m_walkSpeed.length() < 1e-3f) m_walkSpeed = {};
+}
+
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
     const auto &now = m_camera, &last = m_walkCamera;
     if (now.targetX != last.targetX || now.targetY != last.targetY || now.targetZ != last.targetZ ||
         now.distance != last.distance || now.azimuth != last.azimuth || now.elevation != last.elevation)
         m_walker->start(eyeOf(m_camera));
+    const auto before = m_walker->eye();
     moveWalkerScenery();
     if (m_land) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
@@ -142,6 +152,7 @@ void RayRenderer::advanceWalk(double seconds) {
         m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
     }
     m_walkBusy = m_walker->step(seconds, m_walkInput, m_camera.azimuth, m_camera.elevation);
+    measureWalk(before, seconds);
     const auto eye = m_walker->eye(), shown = eyeOf(m_camera);
     const float moved = std::max({std::abs(eye.x - shown.x), std::abs(eye.y - shown.y), std::abs(eye.z - shown.z)});
     // Rounding in the orbit camera must not restart the refinement of a still view.

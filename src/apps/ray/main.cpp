@@ -286,6 +286,7 @@ int main(int argc, char* argv[]) {
             }
             if (args[0] == "fly") return renderer->toggleFlight();
             if (args[0] == "drop") return renderer->drop(args[1].toString().toStdString());
+            if (args[0] == "toss") return renderer->toss(args[1].toString().toStdString());
             if (args[0] == "bodies") {
                 session.remark = QString::fromStdString(renderer->bodies());
                 return !session.remark.isEmpty();
