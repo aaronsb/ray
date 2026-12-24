@@ -1,5 +1,6 @@
 #pragma once
 #include "planet.h"
+#include <cmath>
 #include <functional>
 
 namespace parametric {
@@ -26,6 +27,7 @@ const char* nameOf(Koppen kind);
 class Climate {
   public:
     using Vec = Planet::Vec; // directions have length 1
+    static constexpr double lapse = 6.5e-3; // degrees for each meter up, as in the standard atmosphere
 
     struct Substance {
         const char* name = "water";
@@ -50,7 +52,8 @@ class Climate {
         double rain = 0, summer = .5; // mm in a year, and the share of it in the warmer half
         bool north = true, water = true;
         Year year() const;
-        Koppen kind() const { return water ? classOf(year()) : Koppen::None; }
+        bool known() const { return std::isfinite(warmth + swing + rain + summer); } // a file may not know
+        Koppen kind() const { return water && known() ? classOf(year()) : Koppen::None; }
     };
 
     static World planet(int64_t seed = 1); // Ray's own, which has no sea

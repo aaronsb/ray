@@ -74,7 +74,8 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp)
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp
+    src/parametric/land/world_map.cpp)
 target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
@@ -148,6 +149,11 @@ add_executable(scenecheck
 )
 
 target_link_libraries(scenecheck PRIVATE ray_scene Qt6::Core)
+
+# worldmap - the standpoint classification map of a planet, as a picture
+add_executable(worldmap tools/worldmap/worldmap.cpp)
+target_link_libraries(worldmap PRIVATE ray_land Qt6::Gui Threads::Threads)
+target_compile_definitions(worldmap PRIVATE RAY_CLASSES="${CMAKE_SOURCE_DIR}/tools/worldmap/koppen.txt")
 
 if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
@@ -238,6 +244,9 @@ if(BUILD_TESTING)
     add_executable(climate_test tests/climate.cpp)
     target_link_libraries(climate_test PRIVATE ray_land Threads::Threads)
     add_test(NAME climate COMMAND climate_test)
+    if(Python3_FOUND)
+        add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
+    endif()
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

@@ -1,18 +1,22 @@
 // The climate of a place: the names of Koeppen and Geiger, and that water,
 // wind and mountains act on warmth and rain as they should.
-#include "land/climate.h"
+#include "land/world_map.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <thread>
+#include <unistd.h>
 
 using parametric::Climate;
 using parametric::Koppen;
 using parametric::Planet;
+using parametric::WorldMap;
 using parametric::Year;
 using Vec = Climate::Vec;
 static int failures = 0;
@@ -90,8 +94,77 @@ static void names() {
     named(south, "Csa");
 }
 
+// Maps from a file, as another tool would write them.
+static void files() {
+    const std::string path = (std::filesystem::temp_directory_path() / ("ray-climate-" + std::to_string(getpid()) + ".map")).string();
+    const auto save = [&](const std::string& head, const std::vector<float>& values) {
+        std::ofstream out(path, std::ios::binary);
+        out << head;
+        out.write(reinterpret_cast<const char*>(values.data()), std::streamsize(values.size() * sizeof(float)));
+    };
+    const auto load = [&] { return std::make_shared<const WorldMap>(path); };
+    const auto fails = [&](const std::string& head, size_t count, const char* what) {
+        save(head, std::vector<float>(count));
+        try { load(); } catch (const std::runtime_error&) { return; }
+        ++failures, printf("FAILED: a map %s is read\n", what);
+    };
+    // Four cells around the ball and two up, south first.
+    const std::string head = "ray-map 1\nsize 4 2\nfrom -180 -90\nstep 90\nunknown -1\nfields height class\ndata\n";
+    save(head, {10, 20, 30, 40, 50, 60, 70, 80, 1, 2, 3, 4, 5, 6, -1, 8});
+    const auto map = load();
+    check(std::abs(map->read("height", place(-45, -135)) - 10) < 1e-9 && std::abs(map->read("height", place(45, 45)) - 70) < 1e-9, "the middle of a cell has its value, from the south-west on");
+    check(std::abs(map->read("height", place(-45, 0)) - 25) < 1e-9 && std::abs(map->read("height", place(0, -45)) - 40) < 1e-9, "between cells lies the mean");
+    check(std::abs(map->read("height", place(-45, 180)) - 25) < 1e-9, "the map closes at the back");
+    check(std::abs(map->read("height", place(-45, -90), 2e7) - 35) < 1e-9, "a wide cell has the mean of many");
+    check(map->nearest("class", place(80, -170)) == 5 && std::isnan(map->nearest("class", place(30, 10))), "classes are not mixed, and what is unknown stays so");
+    check(std::isnan(map->read("rain", place(0, 0))) && !map->has("rain"), "a field that is not there is not known");
+    // A part of the world.
+    save("ray-map 1\nsize 2 2\nfrom 170 40\nstep 10\nfields height\ndata\n", {1, 2, 3, 4});
+    check(std::abs(load()->read("height", place(45, 175)) - 1) < 1e-9 && std::abs(load()->read("height", place(55, -175)) - 4) < 1e-9, "a small map lies where it says, also across the back");
+    check(std::abs(load()->read("height", place(45, 171)) - 1) < 1e-9, "and its two ends do not touch");
+    check(std::isnan(load()->read("height", place(45, 165))) && std::isnan(load()->read("height", place(65, 175))), "and knows nothing beyond its edge");
+
+    fails("ray-map 2\nsize 1 1\nfields a\ndata\n", 1, "of another version");
+    fails("ray-map 1\nsize 1 2\nfields a\ndata\n", 1, "with too little data");
+    fails("ray-map 1\nsize 1 1\nfields a\ndata\n", 2, "with too much data");
+    fails("ray-map 1\nsize 1 1\ndata\n", 0, "without fields");
+    fails("ray-map 1\nsize 5 1\nstep 90\nfields a\ndata\n", 5, "that goes around more than once");
+    fails("ray-map 1\nsize 1 1\nfeilds a\ndata\n", 1, "with a word that is not known");
+
+    // Our own rule written to a file and read back gives the same climate.
+    Climate::World w;
+    w.height = [](const Vec& up, double) { return 1000 + 1000 * up[1]; };
+    w.sea = [](const Vec& up, double) { return lonOf(up) > 0 ? 0. : 1.; };
+    const Climate rule(w);
+    std::array<std::vector<float>, 6> grid;
+    for (int j = 0; j < 90; ++j)
+        for (int i = 0; i < 180; ++i) {
+            const auto up = place(-89 + 2 * j, -179 + 2 * i);
+            const auto p = rule.at(up);
+            int k = 0;
+            for (const double v : {w.height(up, 0), w.sea(up, 0), p.warmth, p.swing, p.rain, p.summer}) grid[k++].push_back(float(v));
+        }
+    std::vector<float> values;
+    for (const auto& g : grid) values.insert(values.end(), g.begin(), g.end());
+    save("ray-map 1\nsize 180 90\nfrom -180 -90\nstep 2\nfields height sea warmth swing rain summer\ndata\n", values);
+    const auto back = climateFrom(load());
+    for (const double lat : {-61., -9., 25., 47., 71.}) {
+        const auto up = place(lat, 61);
+        const auto a = rule.at(up), b = back(up, w.height(up, 0)), high = back(up, w.height(up, 0) + 1000);
+        check(a.kind() == b.kind() && std::abs(a.warmth - b.warmth) < 1e-4 && std::abs(a.rain - b.rain) < 1e-2, "a climate from a file is the one that was written");
+        check(std::abs(b.warmth - high.warmth - 6.5) < 1e-6, "and gets colder above its own ground");
+        check(b.north == a.north, "and knows its half of the ball");
+    }
+    const auto ground = worldFrom(load());
+    check(std::abs(ground.height(place(31, 61), 0) - 1000 * (1 + std::sin(31 * degree))) < 1e-3 && ground.sea(place(31, -61), 0) == 1, "heights and sea come from it as well");
+    save(head, std::vector<float>(16));
+    try { climateFrom(load()), check(false, "a file without rain is no climate"); } catch (const std::runtime_error&) {}
+    std::filesystem::remove(path);
+}
+
 int main() {
     names();
+    files();
 
     // Land from 0 to 90 degrees east, sea around it, and a range of 2.5 km at
     // 20 degrees if asked for.

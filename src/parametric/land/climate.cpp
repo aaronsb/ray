@@ -11,7 +11,6 @@ constexpr const char* names[] = {"-", "Af", "Am", "Aw", "BWh", "BWk", "BSh", "BS
 
 // Each number below was measured on the Earth for its own sake. None is fitted
 // to the map of climates.
-constexpr double lapse = 6.5e-3;      // degrees for each meter, as in the standard atmosphere
 constexpr double dries = 600 * km;    // rain falls to a third this far from a sea (Makarieva and Gorshkov 2007, table 1)
 constexpr double thick = 2200;        // meters in which the vapor in the air falls to a third
 constexpr double hardens = 4500 * km; // land on the way of the wind that makes winters hard. Moscow, Omsk and Yakutsk give this
