@@ -38,12 +38,27 @@ inline Map inverse(const Map& m) {
 class Outline {
   public:
     explicit Outline(double soft) : soft(soft) {}
-    void add(const Vec& at, const Map& ball) { parts.push_back({at, inverse(ball)}); }
+    void add(const Vec& at, const Map& ball) {
+        Part part{at, inverse(ball), 0};
+        // Along the thinnest way out, the inverse stretches most. Applied again
+        // and again it turns nearly any way to that one.
+        Vec way{.62, .54, .57};
+        double most = 0;
+        for (int k = 0; k < 40; ++k) {
+            const Vec u = times(part.back, way);
+            for (int i = 0; i < 3; ++i) way[i] = part.back[i][0] * u[0] + part.back[i][1] * u[1] + part.back[i][2] * u[2];
+            most = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+            for (double& v : way) v /= most;
+        }
+        part.thin = 1 / std::sqrt(most);
+        parts.push_back(part);
+    }
     // To one part alone. Exact at its surface and nearly right around it.
     double to(size_t part, const Vec& p) const {
         const Part& e = parts[part];
         const Vec u = times(e.back, {p[0] - e.at[0], p[1] - e.at[1], p[2] - e.at[2]});
         const double far = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        if (far < 1e-9) return -e.thin; // the middle has no way out of its own
         Vec steep;
         for (int k = 0; k < 3; ++k) steep[k] = e.back[k][0] * u[0] + e.back[k][1] * u[1] + e.back[k][2] * u[2];
         return far * (far - 1) / (std::sqrt(steep[0] * steep[0] + steep[1] * steep[1] + steep[2] * steep[2]) + 1e-12);
@@ -60,7 +75,7 @@ class Outline {
     }
 
   private:
-    struct Part { Vec at; Map back; };
+    struct Part { Vec at; Map back; double thin; }; // the least distance from the middle to the surface
     std::vector<Part> parts;
     double soft;
 };

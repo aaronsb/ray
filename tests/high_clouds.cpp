@@ -245,6 +245,14 @@ int main() {
         Vec edge = times(ball, unit(Vec{1, 2, -1}));
         edge[0] += 1;
         check(off < 1e-9 && std::abs(one.to(0, edge)) < 1e-9, "the surface of a part is where its map puts the ball");
+        // From the middle, the least way out over many ways.
+        double thin = 1e9;
+        for (int k = 0; k < 20000; ++k) {
+            const double y = 1 - (2 * k + 1.) / 20000, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+            const Vec e = times(ball, {r * std::cos(a), y, r * std::sin(a)});
+            thin = std::min(thin, std::sqrt(dot(e, e)));
+        }
+        check(std::abs(one.to(0, {1, 0, 0}) + thin) < 1e-3 * thin && one.at({1, 0, 0}).joined < -.9 * thin, "the middle of a part lies deep inside");
         check(two.at({2.5, 0, 0}).joined <= two.at({2.5, 0, 0}).nearest, "parts grow together where they meet");
         // Bubbles lie on the surface of the whole, none inside, and each small one
         // sits on a larger one.
