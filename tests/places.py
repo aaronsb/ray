@@ -148,15 +148,17 @@ def test_empty_space(folder):
     ground, space = ((43.6907387, -10.0435876, 180000, 7.59, pitch) for pitch in (-35, 25))
     path = folder / "space.png"
     with Viewer(planet(folder, "orbit")) as viewer:
+        # splats() moves the camera by up to a few meters, so the address is checked before it.
         viewer.send("goto", address(ground))
+        check(here(viewer, path), ground, "Over the planet")
         end = time.monotonic() + 60
         while (drawn := splats(viewer))[1] < 50000:
             assert time.monotonic() < end, f"The forests of the planet never came, {drawn}"
-        check(here(viewer, path), ground, "Over the planet")
         viewer.send("goto", address(space))
+        check(here(viewer, path), space, "Looking into space")
         time.sleep(1)
         assert splats(viewer)[0] == 0, "Splats are still in view in space"
-        check(here(viewer, path), space, "Looking into space")
+        here(viewer, path)
         with Image.open(path) as shot:
             brightest = max(high for low, high in shot.convert("RGB").getextrema())
     assert brightest < 4, f"Old splats show in empty space, up to {brightest} of 255"
