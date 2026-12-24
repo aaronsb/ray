@@ -60,8 +60,12 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
    - *Veils* (cirrostratus, altostratus, nimbostratus, stratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
    - *Cirrus*: tufts of 9 to 17 fibers that fall out of a small head and trail behind it, grown in tiles of 33 km. Wider tiles show flat cells.
    - *Altocumulus, cirrocumulus*: rolls and grains side by side, 340 and 210 m apart. They should look [1 to 5 degrees and below 1 degree wide](https://cloudatlas.wmo.int/en/clouds-genera-altocumulus.html).
-   - *Cumulonimbus*: the procedural model of cumulus with more energy, bubbles on bubbles over a flat base, and an equilibrium level where they spread into an anvil. The bank below a family is the same model with little energy, close together. The age gives height, anvil, rain, and how much has turned from drops with a hard edge to soft ice.
+   - *Cumulonimbus*: composed of ten to twenty large parts, two levels deep. Ellipsoids on one base give the outline, and each is filled with the pieces of a tower model under the linear map of its ellipsoid. One distance function over all parts, a smooth union, says which pieces are needed: where parts overlap the nearest keeps its own, what lies deep inside is left out, and what sticks out fades. `scene/compose.h` holds this alone and knows nothing of storms.
+
+     A storm shows four things: a leading edge with low young towers and a shelf where the warm air goes in, a lower ragged layer with light rain behind, an anvil that leaves downwind only as a fan of streaks, and a dome 1.3 km above it. The towers measure 2.2 to 2.8 times their height along the row and 1.4 to 1.6 across. The age gives height, anvil, rain, and how much has turned from drops with a hard edge to soft ice.
    - *Cumulus, stratocumulus*: the models of today, scaled to their layer.
+
+   - *Low clouds from afar*: one Gaussian for each cell. In a broken sky it is a small dense piece at a place of its own in the cell, near neighbors with more cloud, that hides as much as the wide pale one would. In the middle of each cell they would show as a grid from orbit.
 
    Near and far tiles hide the same share of the sky, which a test measures, also with a source that is no weather.
 
