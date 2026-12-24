@@ -79,6 +79,10 @@ struct Weather::Air::Kinds {
     // high is.
     static constexpr int side = 192;
     std::vector<Four> fronts;
+    // Where drops form in rising air, in meters above the ball, if the weather
+    // knows how moist the air is.
+    static constexpr int coarse = 96;
+    std::vector<Four> drops;
     std::array<Wave, 2> bends;
     struct Band { Wave wave; float tall; };
     std::vector<Band> upper, middle, lower, towers; // tall is how strong each is
@@ -188,6 +192,17 @@ Weather::Air::Kinds::Kinds(const Air& air) {
         }
     });
     bend(air);
+    if (!air.look.spread) return;
+    constexpr int wide = coarse + 2 * spare;
+    drops.resize(size_t(6) * wide * wide);
+    parallel(6 * wide, [&](int line) {
+        for (int i = 0; i < wide; ++i) {
+            const auto at = [](int k) { return (k - spare + .5) / coarse * 2 - 1; };
+            // On the ground, which does not turn with the sky.
+            const Vec up = towards(line / wide, at(i), at(line % wide));
+            drops[size_t(line) * wide + i] = Four{float(air.planet.height(up, 100e3) + air.look.rise * std::max(0.f, air.look.spread(up)))};
+        }
+    });
 }
 
 // A front changes its kind at some point along it, and the sky behind would
@@ -367,7 +382,9 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
         const auto thin = 1 - airy::step(.30f, .95f, y);
         const F tropopause = earth.pole + (earth.tropics - earth.pole) * thin, climb = most(d, F{}) * (1e6f * earth.slope), slant = w[WarmFront] / (w[WarmFront] + w[ColdFront] + w[Low] + .05f);
         // Heaps start at one level, as in Air::base(), and end below one lid.
-        const F level = 1450 + airy::step(float(100 * km), float(1000 * km), away) * clip(250 + 330 * a.bases(p), -250, 750);
+        F level = 1450 + airy::step(float(100 * km), float(1000 * km), away) * clip(250 + 330 * a.bases(p), -250, 750);
+        if (!kinds.drops.empty())
+            for (size_t k = 0; k < lanes; ++k) level[k] = std::max(300.f, Air::read(kinds.drops, Air::Kinds::coarse, up[first + std::min(k, n - 1)])[0] + .12f * (level[k] - 1450));
         const F lid = 900 * w[High] + 1300 * w[Trades] + 2400 * w[Tropics] + 700 * w[Polar] + 900 * w[WarmFront] + 1600 * w[WarmSector] + 2000 * w[ColdFront] + 2100 * w[Showers] + 1200 * w[Low] + 2200 * w[Storm];
 
         struct Sum { F known{}, all{}, hidden{}; };

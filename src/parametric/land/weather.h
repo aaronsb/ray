@@ -47,6 +47,11 @@ class Weather {
         std::string of = {}; // the one substance of all clouds, if they are not of water
         // How much of the ground around a place is sea, 0 to 1. Without it all is land.
         std::function<float(const Vec& up)> sea = {};
+        // By how many degrees the dew point near the ground lies below the
+        // warmth. Rising air forms drops where the two meet, so this gives the
+        // height of heaps over their ground. Without it a wave of noise does.
+        std::function<float(const Vec& up)> spread = {};
+        double rise = 125; // meters for each degree: 9.8 degrees a kilometer less 1.8, for the Earth
         bool kinds() const { return !name.empty() && name != "today"; }
     };
     static bool knows(const std::string& name);

@@ -233,6 +233,20 @@ int main(int argc, char** argv) {
         check(bases < 15 * pairs && tops < 60 * pairs, "cumulus has one base and one lid");
     }
 
+    // ---- Moist air has low clouds, and dry air high ones
+    {
+        W::Look look;
+        look.spread = [](const Vec& up) { return up[2] > 0 ? 20.f : 4.f; }; // a dry half and a wet one
+        const W half(1, look);
+        const auto places = spread(20000);
+        const auto sky = columns(half, places, 4000);
+        double sum[2]{}, count[2]{};
+        for (size_t k = 0; k < sky.size(); ++k)
+            if (std::abs(places[k][2]) > .2) sum[places[k][2] > 0] += sky[k].layers[W::Lower].genus == W::Stratus ? 0 : sky[k].layers[W::Lower].base - Planet(1).height(places[k], 100e3), count[places[k][2] > 0] += sky[k].layers[W::Lower].genus != W::Stratus;
+        printf("Heaps begin %.0f m over the ground where the dew point lies 4 degrees below the warmth, and %.0f m where it is 20\n", sum[0] / count[0], sum[1] / count[1]);
+        check(std::abs(sum[0] / count[0] - 500) < 100 && std::abs(sum[1] / count[1] - 2500) < 100, "the height of heaps follows from the moisture");
+    }
+
     // ---- How much of each kind
     {
         std::array<double, W::genera> sum{};
