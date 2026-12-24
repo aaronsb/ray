@@ -1,6 +1,7 @@
 // What falls on a planet: that it meets the ground and the trunks which the
 // picture shows, wherever it is.
 #include "../src/apps/ray/land_solids.h"
+#include "../src/apps/ray/land_frame.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -113,6 +114,34 @@ int main() {
         }
         printf("%d of %d balls came back from a trunk\n", back, tried);
         check(tried == 6 && back >= 5, "trunks are solid");
+    }
+
+    // The frame of the scene moves along with a camera that travels. Here it
+    // jumps by 20 km between any two pictures while a ball rolls, and the ball
+    // must go on as if nothing had happened, seen from a camera on the ground.
+    {
+        const Vec eye = raised(Planet::start, 1.6);
+        const LandFrame frames[] = {LandFrame::above(Planet::start), LandFrame::above(raised(beside(*planet, Planet::start, 14000, 14000), 0))};
+        Fall f(solids);
+        f.wait = true;
+        f.drop(Kind::Ball, raised(beside(*planet, Planet::start, 2, 1), 1), {1, 0, 1});
+        const auto seen = [&](const LandFrame& frame) {
+            const QVector3D d = frame.toScene(f.body(0).at) - frame.toScene(eye);
+            Vec out{};
+            for (size_t k = 0; k < 3; ++k) out[k] = frame.axis[0][k] * d.x() + frame.axis[1][k] * d.y() + frame.axis[2][k] * d.z();
+            return out;
+        };
+        double most = 0;
+        Vec last = seen(frames[0]);
+        for (int i = 1; i <= 300; ++i) {
+            f.advance(1. / 60);
+            const Vec now = seen(frames[i % 2]);
+            most = std::max(most, std::abs(size({now[0] - last[0], now[1] - last[1], now[2] - last[2]}) - size(f.body(0).velocity) / 60));
+            last = now;
+        }
+        printf("When the frame of the scene moves by 20 km, a rolling ball is at most %.4f m off its way\n", most);
+        check(size(f.body(0).velocity) > .5 || size({last[0], last[1], last[2]}) > 3, "the ball has rolled");
+        check(most < .02, "and does not jump with the frame of the scene");
     }
 
     // How far the ground of the next coarser tiles lies from this, for what
