@@ -342,6 +342,68 @@ int main() {
     printf("Stands against trees, %zu tiles: leaf area %+.1f%% in all, %.1f%% on the worst, color %.1f%%\n", eights.size(), 100 * (leaves[0] / leaves[1] - 1), 100 * off[0], 100 * off[1]);
     check(std::abs(leaves[0] / leaves[1] - 1) < .03 && off[0] < .15 && off[1] < .15, "stands match their trees");
 
+    // Up to level 2 whole trees stand on soil, and coarser ground is green in
+    // their place. In a clearing it has to look like soil as well, and in
+    // forest of the usual density it stays green.
+    const auto greenOf = [](const std::array<float, 3>& c) { // 0 for soil, about 1 for forest
+        const auto &soil = Land::coverColors[Land::Soil], &leaf = Land::coverColors[Land::Forest0];
+        double a = 0, b = 0;
+        for (int i = 0; i < 3; ++i) a += (c[i] - soil[i]) * (leaf[i] - soil[i]), b += (leaf[i] - soil[i]) * (leaf[i] - soil[i]);
+        return a / b;
+    };
+    struct Seen { double cells = 0, green = 0; std::array<double, 3> color{}; };
+    std::array<std::array<Seen, 3>, 3> ground{}; // of level 3 to 5: clearings, dense forest, all
+    parallel(400, [&](size_t k) {
+        const Tile t = Planet::under(spread(int(k), 400), 5);
+        const auto large = planet.ground(t);
+        if (!std::all_of(large.cover.begin(), large.cover.end(), [](auto c) { return c <= Land::Forest3; })) return;
+        // How much of each cell of 16 m lies under crowns, seen on a grid of 2 m.
+        constexpr int n = 4 * Land::cells, fine = 8;
+        std::vector<char> under(size_t(n) * fine * n * fine);
+        for (int i = 0; i < 64; ++i) {
+            const Tile s{t.face, 2, 8 * t.x + i % 8, 8 * t.z + i / 8};
+            const auto land = planet.ground(s, true);
+            for (const auto& p : planet.plants(land)) {
+                const auto in = Planet::within(sum(land.origin, p.at), t);
+                const double r = Land::models()[p.model].crown * p.scale / 2, x = in[0] / 2, z = in[1] / 2;
+                for (int b = std::max(0, int(z - r)); b <= std::min(n * fine - 1, int(z + r)); ++b)
+                    for (int a = std::max(0, int(x - r)); a <= std::min(n * fine - 1, int(x + r)); ++a)
+                        if (std::hypot(a + .5 - x, b + .5 - z) < r) under[size_t(b) * n * fine + a] = 1;
+            }
+        }
+        std::vector<double> covered(size_t(n) * n);
+        for (size_t a = 0; a < under.size(); ++a) covered[a / (n * fine) / fine * n + a % (n * fine) / fine] += under[a] / double(fine * fine);
+        for (int level = 3; level <= 5; ++level) {
+            const int across = 1 << (5 - level), cell = 1 << (level - 3); // tiles in this one, cells of 16 m in one
+            for (int i = 0; i < across * across; ++i) {
+                const auto land = level == 5 ? large : planet.ground({t.face, level, across * t.x + i % across, across * t.z + i / across});
+                std::lock_guard hold(lock);
+                for (int j = 0; j < Land::cells * Land::cells; ++j) {
+                    const int x = (i % across * Land::cells + j % Land::cells) * cell, z = (i / across * Land::cells + j / Land::cells) * cell;
+                    double share = 0;
+                    for (int b = 0; b < cell; ++b) for (int a = 0; a < cell; ++a) share += covered[size_t(z + b) * n + x + a] / (cell * cell);
+                    for (const int kind : {share < .1 ? 0 : share > .7 ? 1 : 2, 2}) {
+                        auto& to = ground[level - 3][kind];
+                        ++to.cells, to.green += greenOf(land.color[j]);
+                        for (int c = 0; c < 3; ++c) to.color[c] += land.color[j][c];
+                        if (kind == 2) break;
+                    }
+                }
+            }
+        }
+    });
+    for (int level = 3; level <= 5; ++level) {
+        printf("Green of the ground at level %d, 0 for soil and 1 for forest:", level);
+        for (int k = 0; k < 3; ++k) {
+            const auto& g = ground[level - 3][k];
+            printf(" %s %.2f (%.0f cells, color %.3f %.3f %.3f)", k == 0 ? "clearings" : k == 1 ? "dense" : "all", g.green / g.cells, g.cells, g.color[0] / g.cells, g.color[1] / g.cells, g.color[2] / g.cells);
+        }
+        printf("\n");
+        const auto green = [&](int k) { return ground[level - 3][k].green / ground[level - 3][k].cells; };
+        check(ground[level - 3][0].cells > 1000 && green(0) < (level < 5 ? .3 : .5), "clearings show their soil on coarse ground");
+        check(green(1) > .93 && green(2) > .8, "coarse ground below dense forest is green");
+    }
+
     // Not checked, since other programs may keep the processor busy.
     printf("Milliseconds for ground, plants and distant forest, on average and at most:\n");
     for (int level : {0, 2, 5, 10, Planet::levels - 1}) {
