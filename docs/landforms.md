@@ -13,7 +13,7 @@
 ## What a scene can say
 
 ```lisp
-(planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71))
+(planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71 water))
 ```
 
 | Word | Range | Without it |
@@ -23,6 +23,8 @@
 | `count` of plates | Whole number from 3 to 16 | The seed of the plates gives 9 to 14 |
 | `seed` of plates | Whole number from 0 to 1,000,000,000 | The seed of the planet |
 | `sea`, the share of the surface under water | 0 to 0.95 | 0.71 with `plates` and 0 with `noise` |
+
+The last word of `sea` names the liquid. It may be left out and then means water, and for now no other liquid is accepted.
 
 The 0.71 is the share of the Earth. For planets with plates it is a working assumption, set in `landformsKinds()` in [landforms.h](../src/parametric/land/landforms.h). A planet that sets only its seed keeps its ground, plants and clouds to the last bit.
 
@@ -93,6 +95,12 @@ Arid land in percent, on the heights and coasts of the Earth in cells of half a 
 | First version | 5.8 | 39.9 | 8.9 | 24.3 | 21.2 | 57 % |
 | With Hadley cells | 10.7 | 37.8 | 6.5 | 24.0 | 21.0 | 62 % |
 
-**The belts from 10 to 30 degrees got worse.** The published cells are a mean of the year. On the Earth the wet belt moves toward the summer hemisphere and brings monsoons to land that the mean leaves dry. On top of that the curve of warmth is steeper near the equator than the measured one, so the cells come out too strong: 2,900 mm a year at the equator itself. The rule caps this at the rain over the sea.
+### Known limit: land from 10 to 30 degrees is too dry
+
+This error comes from the rain and not from the share of sea, since the comparison uses the heights and coasts of the Earth. On land from 10 to 20 degrees the rule gives 237 mm a year where 954 are measured, and 217 where 601 are measured from 20 to 30 degrees. With the measured rain in place of its own, the rule finds 31 and 57 % arid land where 45 and 68 are measured. So 11 to 14 points have other causes, among them the warmth, the seasons and the cells of 2.5 degrees of the measured rain.
+
+The published cells are a mean of the year. On the Earth the wet belt moves toward the summer hemisphere. We tried that shift alone, by 6.25 degrees to each side, half of the way from 5.3° S to 7.2° N in [Donohoe and others 2013](https://dspace.mit.edu/handle/1721.1/85073). It lowers arid land from 88 to 84 % between 10 and 20 degrees and changes nothing from 20 to 30, so it is not in the code. What is still missing is probably the monsoon, wind from the sea that land draws in as it warms up in summer. The rule has no such wind.
+
+The curve of warmth is steeper near the equator than the measured one, so the cells also come out too strong: 2,900 mm a year at the equator itself. The rule caps this at the rain over the sea.
 
 On planets with plates the tropical share grows from 8 to 10 % of the land to 14 to 17 % (seeds 1 to 3, 71 % sea), and the arid share falls by 2 to 5 points. A planet without a sea keeps its climate, because the cells carry the vapor of seas.

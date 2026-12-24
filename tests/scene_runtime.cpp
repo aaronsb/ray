@@ -896,7 +896,12 @@ int main(int argc, char** argv) {
         spec = described("(let n 12) (planet (sea 0.4) (landforms plates (count $n) (seed 8)) (seed 5))", &why);
         CHECK(spec.seed == 5 && spec.values == (std::map<std::string, double>{{"count", 12}, {"seed", 8}}) && spec.sea == .4);
         CHECK(described("(planet (seed 5) (landforms noise) (sea 0.3))", &why).sea == .3);
-        for (const auto& [text, expected] : {std::pair{"(planet)", "Line 2: planet needs a seed"},
+        CHECK(described("(planet (seed 5) (landforms plates) (sea 0.6 water))", &why).sea == .6);
+        for (const auto& [text, expected] : {std::pair{"(planet (seed 1)\n(sea 0.5 methane))", "Line 3: a sea is of water, and methane is not known yet"},
+                                             {"(planet (seed 1) (sea 0.5 7))", "Line 2: a sea is of water"},
+                                             {"(planet (seed 1) (sea water))", "Line 2: sea, the share"},
+                                             {"(planet (seed 1) (sea 0.5 water water))", "Line 2: sea, the share"},
+                                             {"(planet)", "Line 2: planet needs a seed"},
                                              {"(planet (seed 1)\n  (sea 2))", "Line 3: sea, the share of the surface under water, takes a number from 0 to 0.95, not 2"},
                                              {"(planet (seed 1) (sea lots))", "Line 2: sea, the share"},
                                              {"; hills\n(planet (seed 1)\n\n(landforms moon))", "Line 5: landforms are noise or plates, not moon"},

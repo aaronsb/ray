@@ -752,7 +752,7 @@ public:
         throw std::runtime_error((file_.empty() ? "Line " : std::filesystem::path(file_).filename().string() + ", line ") + std::to_string(at.line) + ": " + what);
     }
 
-    // (planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71))
+    // (planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71 water))
     void processPlanet(const SExp& expr) {
         if (data_.land) refuse(expr, "a scene has one land or one planet");
         PlanetSpec spec;
@@ -777,10 +777,18 @@ public:
         std::set<std::string> seen;
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name) and (sea share)");
+            const auto key = named(p, "planet takes (seed n), (landforms name) and (sea share water)");
             if (!seen.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
-            else if (key == "sea") sea = number(p, "sea, the share of the surface under water,", 0, PlanetSpec::mostSea, false);
+            else if (key == "sea") {
+                // The name of the liquid comes last, as in a lake.
+                auto share = p;
+                if (p.size() == 3) {
+                    if (!p[2].isSymbol() || p[2].asSymbol() != "water") refuse(p, "a sea is of water" + (p[2].isSymbol() ? ", and " + p[2].asSymbol() + " is not known yet" : ""));
+                    share.asList().pop_back();
+                }
+                sea = number(share, "sea, the share of the surface under water,", 0, PlanetSpec::mostSea, false);
+            }
             else if (key == "landforms") {
                 std::string known;
                 kind = nullptr;
