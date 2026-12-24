@@ -68,7 +68,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Heights and d
    - *Wide, flat and thick:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth). Before, rain clouds were lit from 900 m above their base on.
    - *A heap* keeps the rule it had.
 
-   A scene adds a substance as `(material rust (type suspension) (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so. Halos are later work.
+   A scene adds a substance as `(material rust (type suspension) (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so.
 
 7. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So heaps and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up.
 
@@ -76,7 +76,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Heights and d
 
    | Name | View that is hard to draw |
    | --- | --- |
-   | `fair` | A deck of cumulus from just below and just above, and a flight through one |
+   | `fair` | A deck of cumulus from below, from above, and through one |
    | `warm-front` | The edge of the veil across a mirror, later a lake, and thin ice before the sun |
    | `overcast` | A dark base above bright ground |
    | `thunderstorm` | Towers lit by a low sun |
