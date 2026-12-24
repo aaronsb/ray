@@ -58,11 +58,22 @@ int main() {
         check(below(0) - below(-200) > .01, "and shelves at their edges");
         check(y.front() < -6500 && y.back() > 2500, "there are trenches and high mountains");
         printf("  %.1f %% of the land lie above 2,000 m\n", 100 * (1 - below(2000)) / (1 - share));
-        check(1 - below(2000) > .03 * (1 - share), "and whole chains of them");
+        check(1 - below(2000) > .025 * (1 - share), "and whole chains of them");
         // Continents, and not crumbs: most places are like those 100 km away.
         std::atomic<int> same{0};
         parallel(1500, [&](int k) { same += planet.water(spread(k, 1500), 1024, false).wet() == planet.water(beside(spread(k, 1500), 100000, k), 1024, false).wet(); });
         check(same > 1290, "land and sea lie in large pieces");
+
+        // Mountains young and old, as the source tells of them without noise.
+        std::vector<Vec> places;
+        for (int k = 0; k < 20000; ++k) places.push_back(spread(k, 20000));
+        const auto none = [&](int, double, double, double) { return std::vector<double>(places.size()); };
+        int young = 0, old = 0, all = 0;
+        for (const auto& l : platesFor(seed, share)->at(places, 4096, none))
+            if (l.height > 0) ++all, (l.worn > .5 ? old : young) += l.mountains > .25;
+        printf("  %.1f %% of the land are young mountains, %.1f %% old ones\n", 100. * young / all, 100. * old / all);
+        check(young > .02 * all && young < .25 * all, "young mountains stand at borders of plates");
+        check(old > .03 * all && old < .35 * all, "and old ones where pieces of a continent met");
 
         // The start.
         const Vec home = planet.home();

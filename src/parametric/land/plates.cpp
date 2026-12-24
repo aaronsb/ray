@@ -44,7 +44,7 @@ class Plates : public Landforms {
             // The one of some places that is furthest from the others.
             Plate best;
             double room = -1;
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 const Vec p = anywhere();
                 double near = 4;
                 for (const auto& o : all) near = std::min(near, 2 - 2 * dot(p, o.middle));
@@ -62,28 +62,37 @@ class Plates : public Landforms {
             const Vec way = cross(plate.turn, plate.middle), side = cross(plate.middle, way);
             const double large = uniform(.55, 1.15);
             all[k].weight += 1; // light rock stays up where plates meet
-            for (int i = 0; i < 6; ++i)
-                grow(unit(plus(plus(plate.middle, way, wide * uniform(-.1, .7)), side, wide * uniform(-.7, .7))), large * wide * uniform(.14, .5));
+            for (int i = 0; i < 8; ++i)
+                grow(unit(plus(plus(plate.middle, way, wide * uniform(-.25, .75)), side, wide * uniform(-.8, .8))), large * wide * uniform(.1, .42));
         }
         for (size_t a = 0; a < all.size(); ++a)
             for (size_t b = a + 1; b < all.size(); ++b) {
                 const Vec apart = plus(all[a].middle, all[b].middle, -1), turn = plus(all[a].turn, all[b].turn, -1);
                 const double length = std::sqrt(dot(apart, apart));
                 const double on = all[a].weight > all[b].weight ? 1 : -1;
-                borders[a][b] = {1 / (length * km), plus({}, cross(turn, apart), 1 / length), on};
-                borders[b][a] = {1 / (length * km), plus({}, cross(turn, apart), 1 / length), -on};
+                Border border{1 / (length * km), plus({}, cross(turn, apart), 1 / length), on};
+                // Two continents that drift apart were one before. Halfway
+                // between them its seam opened, and both keep the shape of it.
+                const Vec half = unit(plus(all[a].middle, all[b].middle, 1));
+                const bool neighbors = std::none_of(all.begin(), all.end(), [&](const Plate& o) { return dot(o.middle, half) > dot(all[a].middle, half) + 1e-9; });
+                const double wide = uniform(420, 1000), long_ = uniform(900, 1700);
+                if (neighbors && all[a].weight > 1 && all[b].weight > 1 && dot(border.meets, half) < -.15)
+                    border.torn = wide, border.reach = long_, border.along = plus({}, unit(cross(apart, half)), 1 / km), border.key = mixed(uint64_t(a * 16 + b) ^ state);
+                borders[a][b] = border, border.on = -on, borders[b][a] = border;
             }
     }
 
     std::vector<Landform> at(const std::vector<Vec>& up, double, const Noise& noise) const override {
         // Borders and coasts wind in and out.
         const auto wx = noise(60, 1 << 22, 1 << 19, .5), wy = noise(61, 1 << 22, 1 << 19, .5), wz = noise(62, 1 << 22, 1 << 19, .5);
-        const auto coast = noise(63, 1 << 21, 1 << 15, .65), upland = noise(64, 1 << 20, 1 << 17, .6), broken = noise(65, 1 << 19, 1 << 16, .7);
+        const auto coast = noise(63, 1 << 21, 1 << 15, .58), upland = noise(64, 1 << 21, 1 << 17, .5), broken = noise(65, 1 << 19, 1 << 16, .7);
         std::vector<Landform> out(up.size());
         for (size_t k = 0; k < up.size(); ++k) {
             const Vec p = unit({up[k][0] + .055 * wx[k], up[k][1] + .055 * wy[k], up[k][2] + .055 * wz[k]});
             const Edge e = edgeAt(p);
-            out[k] = shape(inside(p) + grown + 260 * coast[k], e, upland[k], broken[k], wx[k]);
+            const Ground g = groundAt(p);
+            const double edge = -over(-over(g.inside + grown, e.grows, 300), -e.ends, 100);
+            out[k] = shape(edge + (430 - 340 * e.torn) * coast[k], e, g.seam, upland[k], broken[k], wx[k]);
         }
         return out;
     }
@@ -97,12 +106,22 @@ class Plates : public Landforms {
     int size = 0; // of all pieces
     // Between each two plates: kilometers from there for a difference of what
     // they have in common with a place, and how fast they meet.
-    struct Border { double far; Vec meets; double on; }; // on is 1 where the first stays up, or -1
+    struct Border {
+        double far;
+        Vec meets;
+        double on;        // 1 where the first stays up, or -1
+        double torn = 0;  // kilometers from there to the coasts of a continent that broke, or 0
+        double reach = 0; // and how far along the border they go to both sides
+        Vec along{};      // tells how far that is
+        uint64_t key = 0;
+    };
     std::array<std::array<Border, 16>, 16> borders;
     double grown = 0;
 
-    // Kilometers to the edge of the continents, positive on them.
-    double inside(const Vec& p) const {
+    // Kilometers to the edge of the continents, positive on them, and how much
+    // of a seam between two old pieces is there.
+    struct Ground { double inside, seam; };
+    Ground groundAt(const Vec& p) const {
         constexpr double round = 300;
         Four most = Four{} - 1e6;
         std::array<Four, 24> in;
@@ -113,12 +132,25 @@ class Plates : public Landforms {
         }
         const double top = std::max(std::max(most[0], most[1]), std::max(most[2], most[3]));
         // Pieces that end at about the same place grow together there.
-        Four sum{};
+        Four sum{}, next = Four{} - 1e6;
         for (size_t k = 0; k < pieces.size(); ++k) {
-            const Four near = in[k] - top + round;
-            sum += near > 0 ? near * near : Four{};
+            const Four near = in[k] - top + round, rest = in[k] < top ? in[k] : Four{} - 1e6;
+            sum += near > 0 ? near * near : Four{}, next = rest > next ? rest : next;
         }
-        return top + (sum[0] + sum[1] + sum[2] + sum[3] - round * round) / (4 * round);
+        const double second = std::max(std::max(next[0], next[1]), std::max(next[2], next[3]));
+        return {top + (sum[0] + sum[1] + sum[2] + sum[3] - round * round) / (4 * round), bell(top - second, 260) * step(-100, 250, second + grown)};
+    }
+
+    // A line that winds, the same from both sides: kilometers for kilometers.
+    static double winds(double t, uint64_t key) {
+        double out = 0, tall = 210;
+        for (double wave = 1500; wave > 100; wave *= .5, tall *= .55, key = mixed(key + 1)) {
+            const double u = t / wave, c = std::floor(u), f = u - c;
+            const auto value = [&](double i) { return double(mixed(key ^ uint64_t(int64_t(c + i)) * 0x9E3779B97F4A7C15u)) * 0x1p-63 - 1; };
+            const double r = 1 - f;
+            out += tall * 1.5 * (r * r * r * value(-1) + (3 * f * f * f - 6 * f * f + 4) * value(0) + (3 * r * r * r - 6 * r * r + 4) * value(1) + f * f * f * value(2)) / 6;
+        }
+        return out;
     }
 
     // What the borders of plates do at a place.
@@ -126,6 +158,7 @@ class Plates : public Landforms {
         double ridge = 0, rift = 0;            // where plates part
         double trench = 0, arc = 0, front = 0, high = 0; // where they meet
         double near = 0;
+        double grows = -1e4, ends = 1e4, torn = 0; // where a continent broke: its coast from inside and from outside, and how surely
     };
     Edge edgeAt(const Vec& p) const {
         std::array<double, 16> m;
@@ -144,6 +177,16 @@ class Plates : public Landforms {
                 if (x > 2400) continue;
                 const double closing = dot(border.meets, p), here = step(.05, 0, off);
                 const double parts = here * step(.1, .5, -closing), meets = here * step(.1, .5, closing);
+                if (border.torn > 0) {
+                    const double t = dot(border.along, p), sure = step(border.reach + 500, border.reach, std::abs(t)) * step(.05, .01, off);
+                    if (sure > 0) {
+                        // The coast lies on the same line for both, moved apart.
+                        const double inland = x - border.torn - (a < b ? 1 : -1) * winds(t, border.key);
+                        const double block = std::min(std::min(inland, 1500 - inland), border.reach - std::abs(t));
+                        out.grows = std::max(out.grows, mix(-3000, block, sure)), out.ends = std::min(out.ends, mix(inland, 3000, std::pow(1 - sure, 2)));
+                        out.torn = std::max(out.torn, sure * bell(inland, 900));
+                    }
+                }
                 if (parts > 0) {
                     out.ridge = std::max(out.ridge, parts * std::max(0., 1 - std::sqrt(std::abs(x) / 2400)));
                     out.rift = std::max(out.rift, parts * bell(x, 60));
@@ -153,7 +196,7 @@ class Plates : public Landforms {
                     // its rock comes up again.
                     const double on = border.on * x;
                     out.trench = std::max(out.trench, meets * bell(on + 70, 90)), out.arc = std::max(out.arc, meets * bell(on - 190, 110));
-                    out.front = std::max(out.front, meets * bell(on - 170, on < 170 ? 330 : 420)), out.high = std::max(out.high, meets * bell(on - 520, 620));
+                    out.front = std::max(out.front, meets * bell(on - 170, on < 170 ? 420 : 560)), out.high = std::max(out.high, meets * bell(on - 560, 760));
                     out.near = std::max(out.near, meets * bell(x, 700));
                 }
             }
@@ -161,7 +204,7 @@ class Plates : public Landforms {
         return out;
     }
 
-    static Landform shape(double s, const Edge& e, double upland, double broken, double wide) {
+    static Landform shape(double s, const Edge& e, double seam, double upland, double broken, double wide) {
         const double land = step(-130, 10, s); // 0 on the floor of an ocean, 1 from the edge of a shelf on
         // The floor gets deeper as it cools, away from the ridge that made it.
         double floor = -5300 + 2900 * e.ridge - 500 * e.rift + 260 * wide;
@@ -169,13 +212,14 @@ class Plates : public Landforms {
         // A shelf is wide at a quiet coast and narrow at a front.
         const double shelf = (160 + 110 * clip(wide, -1, 1)) * (1 - .8 * e.near);
         const double inland = s - shelf, far = 1 - std::exp(-std::max(0., inland) / 420);
-        double ground = inland < 0 ? -150 * std::pow(std::min(1., -inland / shelf), 1.5) : 12 + 60 * std::min(1., inland / 60) + far * (60 + over(0, 270 + 450 * upland + 200 * wide, 300));
+        double ground = inland < 0 ? -150 * std::pow(std::min(1., -inland / shelf), 1.5) : 12 + 60 * std::min(1., inland / 60) + far * (60 + over(0, 270 + 420 * upland + 200 * wide, 300));
         const double chain = e.front * step(-1.6, .1, broken);
-        const double old = step(.45, 1.1, upland + .5 * broken) * step(100, 400, inland) * (1 - e.near);
-        ground += 1500 * chain + 2300 * e.high * e.front + 500 * e.high + 350 * old - 500 * e.rift;
+        // Where two old pieces met, their mountains have worn down since.
+        const double old = seam * step(-.9, .5, broken + .4 * upland) * step(60, 350, inland) * (1 - e.near);
+        ground += 1700 * chain + 2300 * e.high * e.front + 500 * e.high + 1000 * old - 500 * e.rift;
         Landform out;
         out.height = mix(floor, ground, land);
-        out.mountains = clip(land * std::max(1.25 * chain, .55 * old) + (1 - land) * .8 * e.arc, 0, 1);
+        out.mountains = clip(land * std::max(1.25 * chain, .6 * old) + (1 - land) * .8 * e.arc, 0, 1);
         out.worn = clip(step(0, .3, old - chain), 0, 1);
         out.detail = mix(.35 + .4 * e.ridge + .6 * e.arc, 1, land);
         return out;
