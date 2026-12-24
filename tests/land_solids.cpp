@@ -25,6 +25,29 @@ static Vec beside(const Planet& planet, const Vec& at, double east, double south
     const double high = Planet::radius + planet.height(up, 2);
     return {up[0] * high, up[1] * high, up[2] * high};
 }
+// How far a place is from the triangles around it.
+static double clear(const Solids& solids, const Vec& at) {
+    using V = QVector3D;
+    std::vector<Solids::Key> keys;
+    solids.near(at, 2, .3, keys);
+    double least = 1e9;
+    for (const auto key : keys) {
+        const auto piece = solids.piece(key, true);
+        const V p(float(at[0] - piece->origin[0]), float(at[1] - piece->origin[1]), float(at[2] - piece->origin[2]));
+        const auto corner = [&](size_t i) { return V(piece->corners[i][0], piece->corners[i][1], piece->corners[i][2]); };
+        for (size_t i = 0; i < piece->corners.size(); i += 3) {
+            const V c[]{corner(i), corner(i + 1), corner(i + 2)}, n = V::normal(c[0], c[1], c[2]);
+            bool inside = true;
+            for (int k = 0; k < 3; ++k) {
+                const V side = c[(k + 1) % 3] - c[k], from = p - c[k];
+                inside &= V::dotProduct(V::crossProduct(side, from), n) >= 0;
+                least = std::min(least, double((from - side * std::clamp(V::dotProduct(from, side) / side.lengthSquared(), 0.f, 1.f)).length()));
+            }
+            if (inside) least = std::min(least, double(std::abs(V::dotProduct(p - c[0], n))));
+        }
+    }
+    return least;
+}
 
 int main() {
     const Land land(1);
@@ -43,6 +66,24 @@ int main() {
         const auto p = solids->piece(key, true);
         if (p->origin != ground.origin) continue;
         check(p->corners.size() == 16 * 16 * 6, "a piece has 16 x 16 cells");
+        // Each cell is cut along the more level of its two ways across.
+        for (size_t i = 0; i + 5 < p->corners.size(); i += 6) {
+            std::vector<std::array<float, 3>> twice, once;
+            for (size_t j = i; j < i + 6; ++j) {
+                const auto times = std::count(p->corners.begin() + long(i), p->corners.begin() + long(i) + 6, p->corners[j]);
+                auto& to = times == 2 ? twice : once;
+                if (std::find(to.begin(), to.end(), p->corners[j]) == to.end()) to.push_back(p->corners[j]);
+            }
+            check(twice.size() == 2 && once.size() == 2, "a cell is two triangles");
+            if (twice.size() != 2 || once.size() != 2) break;
+            const double r = size(p->origin);
+            const auto rise = [&](const auto& ends) {
+                double sum = 0;
+                for (size_t d = 0; d < 3; ++d) sum += p->origin[d] / r * (ends[0][d] - ends[1][d]);
+                return std::abs(sum);
+            };
+            check(rise(twice) <= rise(once) + 1e-3, "a cell is cut as in the picture");
+        }
         for (const auto& c : p->corners) shared += std::find(ground.point.begin(), ground.point.end(), c) != ground.point.end(), ++corners;
     }
     check(corners && shared == corners, "its corners are those of the tile");
@@ -83,12 +124,13 @@ int main() {
             const auto g = planet->ground(t);
             const Vec p = g.at(in[0], in[1]);
             const double high = size(b.at) - size({g.origin[0] + p[0], g.origin[1] + p[1], g.origin[2] + p[2]}), low = i ? Fall::ball : Fall::box;
-            worst = std::max(worst, low - high);
+            if (i) worst = std::max(worst, Fall::ball - clear(*solids, b.at));
             // On a mountain it may still be on its way down.
             check(high > low - .06 && (high < low * 2.2 || size(b.velocity) > 5), "a body lies on the ground that is drawn");
         }
     }
-    printf("The deepest that a body lies in the ground of its cell is %.3f m. 24 places took %.1f s\n", worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    check(worst < .005, "a ball lies on the ground and not in it");
+    printf("The deepest that a ball lies in the ground is %.4f m. 24 places took %.1f s\n", worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 
     // A ball that starts beside a trunk and is thrown at it comes back.
     {
@@ -162,7 +204,8 @@ int main() {
         Fall f(flat);
         f.wait = true;
         const auto high = [&](double x, double z) { return land.height(x, z, 2) - (x * x + z * z) / (2 * Planet::radius); };
-        f.drop(Kind::Box, {900, high(900, -700) + 3, -700});
+        // Here the bend of the Earth is 4 m.
+        f.drop(Kind::Box, {5000, high(5000, -5000) + 3, -5000});
         run(f, 12);
         const auto b = f.body(0);
         const double above = b.at[1] - high(b.at[0], b.at[2]);

@@ -114,6 +114,22 @@ int main() {
             const auto b = f.body(0);
             check(b.rests && std::abs(b.at[1] - ramp->at[1] - Fall::ball) < .01, "a ball rests on flat ground and does not sink in");
         }
+        // Level ground made of triangles is as smooth as a plane.
+        {
+            Fall f(ramp);
+            f.wait = true;
+            f.drop(Kind::Ball, on(1.1, Fall::ball + .001), {7, 0, 3});
+            f.drop(Kind::Box, on(-3.1, Fall::box + .001), {-3, 0, -1});
+            double hop[2]{}, bend = 0;
+            for (int i = 0; i < 90; ++i) {
+                f.advance(1. / 60);
+                for (size_t j = 0; j < 2; ++j) hop[j] = std::max(hop[j], f.body(j).at[1] - ramp->at[1] - (j ? Fall::box : Fall::ball));
+                bend = std::max(bend, std::abs(f.body(0).at[2] - ramp->at[2] - 7.3 - (f.body(0).at[0] - ramp->at[0] - 1.1) * 3 / 7));
+            }
+            if (!k) printf("On level ground a ball rises by %.4f m at most and a box by %.4f m. The ball gets %.4f m off its line\n", hop[0], hop[1], bend);
+            check(hop[0] < .002 && hop[1] < .02, "nothing hops over the edges between triangles");
+            check(f.body(0).at[0] - ramp->at[0] > 8 && bend < .01, "a ball goes straight ahead");
+        }
         // Against a trunk.
         ramp->post = .3f;
         {

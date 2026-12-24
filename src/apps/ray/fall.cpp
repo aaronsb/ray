@@ -18,11 +18,20 @@ Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
 double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 double length(const Vec& a) { return std::sqrt(dot(a, a)); }
 
-// A ball that rolls over the edge between two triangles of level ground must
-// not feel it.
-bool smoothEdge(btManifoldPoint& p, const btCollisionObjectWrapper* a, int partA, int indexA, const btCollisionObjectWrapper* b, int partB, int indexB) {
-    if (b->getCollisionShape()->getShapeType() == TRIANGLE_SHAPE_PROXYTYPE) btAdjustInternalEdgeContacts(p, b, a, partB, indexB);
-    else if (a->getCollisionShape()->getShapeType() == TRIANGLE_SHAPE_PROXYTYPE) btAdjustInternalEdgeContacts(p, a, b, partA, indexA);
+// What moves over the edge between two triangles of level ground must not feel
+// it. Bullet corrects the normal of such a contact. A ball also needs the point
+// moved to where its surface has that normal: at the old point, its rotation
+// goes into the ground, and the ball would bounce.
+bool smoothEdge(btManifoldPoint& p, const btCollisionObjectWrapper* a, int, int, const btCollisionObjectWrapper* b, int part, int index) {
+    if (b->getCollisionShape()->getShapeType() != TRIANGLE_SHAPE_PROXYTYPE) return true;
+    const btVector3 before = p.m_normalWorldOnB, touched = p.m_positionWorldOnB;
+    btAdjustInternalEdgeContacts(p, b, a, part, index);
+    const btVector3& n = p.m_normalWorldOnB;
+    if (a->getCollisionShape()->getShapeType() != SPHERE_SHAPE_PROXYTYPE || n.dot(before) > .99999f) return true;
+    const btVector3 at = a->getWorldTransform().getOrigin() - n * static_cast<const btSphereShape*>(a->getCollisionShape())->getRadius();
+    p.m_distance1 = n.dot(at - touched);
+    p.m_positionWorldOnA = at, p.m_positionWorldOnB = at - n * p.m_distance1;
+    p.m_localPointA = a->getWorldTransform().invXform(at), p.m_localPointB = b->getWorldTransform().invXform(p.m_positionWorldOnB);
     return true;
 }
 
@@ -185,6 +194,23 @@ struct Fall::Impl {
         if (all) pull(i);
         i.due = now + (all ? uint64_t(ahead / tick) : 4);
     }
+    // Grass and soil give way a little under a ball, which holds its rotation
+    // back. Bullet does this along two fixed axes, and the path of a ball would
+    // bend toward one of them.
+    void slow(Lot& lot) {
+        for (int m = 0; m < lot.dispatcher.getNumManifolds(); ++m) {
+            const auto& pair = *lot.dispatcher.getManifoldByIndexInternal(m);
+            const int a = pair.getBody0()->getUserIndex(), b = pair.getBody1()->getUserIndex();
+            if ((a < 0) == (b < 0)) continue; // between two bodies nothing gives way
+            auto& i = items[size_t(std::max(a, b))];
+            if (i.kind != Kind::Ball) continue;
+            double push = 0;
+            for (int k = 0; k < pair.getNumContacts(); ++k) push += pair.getContactPoint(k).getAppliedImpulse();
+            const btVector3 turn = i.body->getAngularVelocity();
+            const double fast = turn.length(), inertia = .4 * mass[0] * ball * ball;
+            if (fast > 0) i.body->setAngularVelocity(turn * btScalar(1 - std::min(1., rolls * ball * push / (inertia * fast))));
+        }
+    }
     void note(Lot& lot) {
         for (int m = 0; m < lot.dispatcher.getNumManifolds(); ++m) {
             const auto& pair = *lot.dispatcher.getManifoldByIndexInternal(m);
@@ -207,10 +233,8 @@ struct Fall::Impl {
         for (auto& i : items) {
             const bool awake = i.hangs || i.body->isActive();
             if (awake && !i.hangs && length(place(i) - i.lot->middle) > leaves) {
-                const auto v = i.body->getLinearVelocity(), w = i.body->getAngularVelocity();
                 settle(i, place(i), i.body->getWorldTransform());
                 look(i); // or it would stand still for a step
-                i.body->setLinearVelocity(v), i.body->setAngularVelocity(w);
             }
             if ((awake && now >= i.due) || now % 512 == 0) look(i);
             i.before = i.body->getWorldTransform();
@@ -220,7 +244,7 @@ struct Fall::Impl {
             for (auto& i : items) awake |= i.lot == l.get() && !i.hangs && i.body->isActive();
             if (!awake) continue;
             l->world.stepSimulation(btScalar(tick), 0);
-            note(*l);
+            slow(*l), note(*l);
         }
         if (now % 512) return;
         for (auto& l : lots)
@@ -250,9 +274,7 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     auto& b = *i.body;
     b.setUserIndex(int(number));
     b.setFriction(.8f), b.setRestitution(btScalar(f.bouncy[size_t(kind)]));
-    // Grass and soil give way a little under what rolls.
-    if (kind == Kind::Ball) b.setRollingFriction(btScalar(rolls * ball)), b.setSpinningFriction(.01f);
-    else b.setDamping(.01f, .05f);
+    if (kind != Kind::Ball) b.setDamping(.01f, .05f);
     b.setCcdMotionThreshold(btScalar(.5 * f.across[size_t(kind)])), b.setCcdSweptSphereRadius(btScalar(.5 * f.across[size_t(kind)]));
     b.setSleepingThresholds(.05f, .1f);
     b.setFlags(b.getFlags() | BT_DISABLE_WORLD_GRAVITY);
