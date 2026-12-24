@@ -271,6 +271,11 @@ if(BUILD_TESTING)
         endforeach()
     endif()
 
+    find_program(SPIRV_DIS spirv-dis)
+    if(SPIRV_DIS AND Python3_FOUND)
+        add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
+    endif()
+
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
     target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)

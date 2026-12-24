@@ -4,7 +4,9 @@
 layout(constant_id = 4) const bool imageTextures = false;
 layout(constant_id = 13) const bool textureSets = false;
 
-// Compressed in blocks, with smaller copies for distance. The first is white.
+// Compressed in blocks, with mip levels. The first is white. Neighboring pixels
+// may read different ones. The driver has to be told at each read, or a pixel
+// gets the picture of another. tests/nonuniform.py checks that.
 layout(set = 0, binding = 36) uniform texture2D pictures[];
 layout(set = 0, binding = 37) uniform sampler pictureSampler;
 
@@ -41,7 +43,7 @@ bool hasSet(Material m) {
 // OBJ places v = 0 at the bottom of the image.
 vec4 pictureAt(uint picture, vec2 uv, vec2 across, vec2 along) {
     const vec2 down = vec2(1.,-1.);
-    return textureGrad(sampler2D(pictures[nonuniformEXT(picture)],pictureSampler),down*uv,down*across,down*along);
+    return textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(picture)],pictureSampler)),down*uv,down*across,down*along);
 }
 
 // Called by the ray traversal in mesh.glsl. True where a mask leaves a hole.
@@ -53,7 +55,7 @@ bool cutAway(uint face, vec2 at) {
     vec2 a = meshVerts[tri.v0].nyzUV.zw, b = meshVerts[tri.v1].nyzUV.zw, c = meshVerts[tri.v2].nyzUV.zw;
     vec2 uv = a + at.x*(b-a) + at.y*(c-a);
     // Always from the sharpest copy, or thin leaves would vanish far away.
-    return textureLod(sampler2D(pictures[nonuniformEXT(pictureUse[m.baseMap-1u].mask)],pictureSampler),vec2(uv.x,-uv.y),0.).r < .5;
+    return textureLod(nonuniformEXT(sampler2D(pictures[nonuniformEXT(pictureUse[m.baseMap-1u].mask)],pictureSampler)),vec2(uv.x,-uv.y),0.).r < .5;
 }
 
 const uint noFace = 0xffffffffu;

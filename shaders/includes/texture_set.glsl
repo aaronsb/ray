@@ -95,12 +95,12 @@ vec3 pieceTint(PictureUse set, vec2 at, vec2 a, vec2 b, uint seed) {
         vec2 p = at+(taps == 1 ? vec2(0.) : (i == 0 ? .125*a+.375*b : i == 1 ? .375*a-.125*b : i == 2 ? -.125*a-.375*b : -.375*a+.125*b));
         p.y = -p.y;
         vec2 cell = floor(p);
-        ivec2 size = textureSize(sampler2D(pictures[nonuniformEXT(set.pieces)],pictureSampler),0);
-        uvec2 piece = uvec2(texelFetch(sampler2D(pictures[nonuniformEXT(set.pieces)],pictureSampler),min(ivec2((p-cell)*vec2(size)),size-1),0).rg*255.+.5);
+        ivec2 size = textureSize(pictures[nonuniformEXT(set.pieces)],0);
+        uvec2 piece = uvec2(texelFetch(pictures[nonuniformEXT(set.pieces)],min(ivec2((p-cell)*vec2(size)),size-1),0).rg*255.+.5);
         if (piece.x == 0u) { sum += vec3(1.); continue; }
         uvec2 copy = uvec2(ivec2(cell)+ivec2(piece.y%3u,piece.y/3u)-1);
         uint pick = pcgHash(copy.x ^ pcgHash(copy.y ^ pcgHash(piece.x ^ pcgHash(seed))));
-        sum += texelFetch(sampler2D(pictures[nonuniformEXT(set.palette)],pictureSampler),ivec2(pick%set.colors,0),0).rgb*(255./128.);
+        sum += texelFetch(pictures[nonuniformEXT(set.palette)],ivec2(pick%set.colors,0),0).rgb*(255./128.);
     }
     return mix(sum/float(taps),vec3(1.),smoothstep(.4,1.,wide));
 }
