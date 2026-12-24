@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "land_solids.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -369,12 +370,10 @@ void RayRenderer::LiveLand::make(Node& n) const {
         for (int edge = 0; edge < 4; ++edge)
             for (int i = 0; i < side; ++i) edge < 2 ? add(i, edge ? side - 1 : 0, deep) : add(edge == 3 ? side - 1 : 0, i, deep);
         for (auto c : cover) n.materials.push_back(coverMaterial[c]);
-        // A crest that crosses the cuts would look like a saw.
         for (int j = 0; j < Land::cells; ++j)
             for (int i = 0; i < Land::cells; ++i) {
                 const auto* a = &point[size_t(j) * side + i];
-                const auto rise = [&](const QVector3D& p, const QVector3D& q) { return std::abs(QVector3D::dotProduct(p - q, n.axis[1])); };
-                n.turned.push_back(rise(a[1], a[side]) < rise(a[0], a[side + 1]));
+                n.turned.push_back(cutOther(a[0], a[1], a[side], a[side + 1], n.axis[1]));
             }
         return;
     }

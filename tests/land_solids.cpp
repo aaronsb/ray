@@ -1,0 +1,289 @@
+// What falls on a planet: that it meets the ground and the trunks which the
+// picture shows, wherever it is.
+#include "../src/apps/ray/land_solids.h"
+#include "../src/apps/ray/land_frame.h"
+#include "../src/apps/ray/workers.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <future>
+#include <string>
+
+using parametric::Land;
+using parametric::Planet;
+using Vec = Solids::Vec;
+using Kind = Fall::Kind;
+static int failures = 0;
+static void check(bool ok, const char* what) {
+    if (!ok && ++failures < 20) printf("FAILED: %s\n", what);
+}
+static double size(const Vec& a) { return std::hypot(a[0], a[1], a[2]); }
+static Vec raised(const Vec& a, double by) { const double r = size(a); return {a[0] * (1 + by / r), a[1] * (1 + by / r), a[2] * (1 + by / r)}; }
+static void run(Fall& f, double seconds) { for (int k = 0; k < int(std::lround(seconds * 60)); ++k) f.advance(1. / 60); }
+// A place some meters away along the ball, on the ground.
+static Vec beside(const Planet& planet, const Vec& at, double east, double south) {
+    const double r = size(at), lat = std::asin(at[1] / r) - south / Planet::radius, lon = std::atan2(-at[2], at[0]) + east / Planet::radius / std::cos(std::asin(at[1] / r));
+    const Vec up{std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+    const double high = Planet::radius + planet.height(up, 2);
+    return {up[0] * high, up[1] * high, up[2] * high};
+}
+// How far a place is from the triangles around it.
+static double clear(const Solids& solids, const Vec& at) {
+    using V = QVector3D;
+    std::vector<Solids::Key> keys;
+    solids.near(at, 2, .3, keys);
+    double least = 1e9;
+    for (const auto key : keys) {
+        const auto piece = solids.piece(key, true, 0);
+        const V p(float(at[0] - piece->origin[0]), float(at[1] - piece->origin[1]), float(at[2] - piece->origin[2]));
+        const auto corner = [&](size_t i) { return V(piece->corners[i][0], piece->corners[i][1], piece->corners[i][2]); };
+        for (size_t i = 0; i < piece->corners.size(); i += 3) {
+            const V c[]{corner(i), corner(i + 1), corner(i + 2)}, n = V::normal(c[0], c[1], c[2]);
+            bool inside = true;
+            for (int k = 0; k < 3; ++k) {
+                const V side = c[(k + 1) % 3] - c[k], from = p - c[k];
+                inside &= V::dotProduct(V::crossProduct(side, from), n) >= 0;
+                least = std::min(least, double((from - side * std::clamp(V::dotProduct(from, side) / side.lengthSquared(), 0.f, 1.f)).length()));
+            }
+            if (inside) least = std::min(least, double(std::abs(V::dotProduct(p - c[0], n))));
+        }
+    }
+    return least;
+}
+
+int main() {
+    const Land land(1);
+    const std::optional<Planet> planet(std::in_place, 1);
+    const auto solids = std::make_shared<LandSolids>(land, planet);
+
+    // A piece has the corners of the tile that is drawn up close, and the
+    // trunks of its trees.
+    const auto tile = Planet::under(Planet::start, 0);
+    const auto ground = planet->ground(tile, true);
+    std::vector<Solids::Key> keys;
+    solids->near(Planet::start, 5, .3, keys);
+    check(!keys.empty() && keys.size() <= 4, "few pieces lie within some meters");
+    size_t shared = 0, corners = 0, trunks = 0;
+    for (const auto key : keys) {
+        const auto p = solids->piece(key, true, 0);
+        if (p->origin != ground.origin) continue;
+        check(p->corners.size() == 16 * 16 * 6, "a piece has 16 x 16 cells");
+        // Each cell is cut along the more level of its two ways across.
+        for (size_t i = 0; i + 5 < p->corners.size(); i += 6) {
+            std::vector<std::array<float, 3>> twice, once;
+            for (size_t j = i; j < i + 6; ++j) {
+                const auto times = std::count(p->corners.begin() + long(i), p->corners.begin() + long(i) + 6, p->corners[j]);
+                auto& to = times == 2 ? twice : once;
+                if (std::find(to.begin(), to.end(), p->corners[j]) == to.end()) to.push_back(p->corners[j]);
+            }
+            check(twice.size() == 2 && once.size() == 2, "a cell is two triangles");
+            if (twice.size() != 2 || once.size() != 2) break;
+            const double r = size(p->origin);
+            const auto rise = [&](const auto& ends) {
+                double sum = 0;
+                for (size_t d = 0; d < 3; ++d) sum += p->origin[d] / r * (ends[0][d] - ends[1][d]);
+                return std::abs(sum);
+            };
+            check(rise(twice) <= rise(once) + 1e-3, "a cell is cut as in the picture");
+        }
+        for (const auto& c : p->corners) shared += std::find(ground.point.begin(), ground.point.end(), c) != ground.point.end(), ++corners;
+    }
+    check(corners && shared == corners, "its corners are those of the tile");
+    keys.clear();
+    solids->near(ground.origin, 80, .3, keys);
+    size_t wanted = 0;
+    for (const auto& p : planet->plants(ground)) wanted += Land::models()[p.model].trunk > 0;
+    for (const auto key : keys)
+        if (const auto p = solids->piece(key, true, 0); p->origin == ground.origin)
+            for (const auto& post : p->posts) ++trunks, check(post.radius > .03 && post.radius < .7, "trunks are as thick as trunks");
+    printf("%zu trunks on the tile of the start\n", trunks);
+    check(trunks == wanted && trunks > 20, "every tree has a trunk, and once");
+
+    // At many places all over the ball, and beside the edges of its faces,
+    // things come to rest on the ground that a tile shows there.
+    double worst = 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int k = 0; k < 24; ++k) {
+        Vec at;
+        if (k == 0) at = Planet::start;
+        else {
+            const double y = 1 - (2 * k + 1.) / 24, r = std::sqrt(1 - y * y), a = k * 2.4;
+            at = {r * std::cos(a), y, r * std::sin(a)};
+            if (k % 3 == 0) at[0] = at[2] + 1e-7; // on the edge between two faces
+            at = raised(at, 0);
+            const double high = Planet::radius + planet->height(at, 2), l = size(at);
+            for (auto& v : at) v *= high / l;
+        }
+        Fall f(solids);
+        f.wait = true;
+        f.drop(Kind::Box, raised(at, 3)), f.drop(Kind::Ball, raised(beside(*planet, at, 3, 0), 3));
+        run(f, 12);
+        for (size_t i = 0; i < 2; ++i) {
+            const auto b = f.body(i);
+            // The lowest that it can be is on its side, on the ground below.
+            const auto t = Planet::under(b.at, 0);
+            const auto in = Planet::within(b.at, t);
+            const auto g = planet->ground(t);
+            const Vec p = g.at(in[0], in[1]);
+            const double high = size(b.at) - size({g.origin[0] + p[0], g.origin[1] + p[1], g.origin[2] + p[2]}), low = i ? Fall::ball : Fall::box;
+            if (i) worst = std::max(worst, Fall::ball - clear(*solids, b.at));
+            // On a mountain it may still be on its way down.
+            check(high > low - .06 && (high < low * 2.2 || size(b.velocity) > 5), "a body lies on the ground that is drawn");
+        }
+    }
+    check(worst < .005, "a ball lies on the ground and not in it");
+    printf("The deepest that a ball lies in the ground is %.4f m. 24 places took %.1f s\n", worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+
+    // A ball that starts beside a trunk and is thrown at it comes back.
+    {
+        int back = 0, tried = 0;
+        for (const auto& p : planet->plants(ground)) {
+            if (Land::models()[p.model].trunk <= .1 || tried == 6) continue;
+            ++tried;
+            const Vec foot{ground.origin[0] + p.at[0], ground.origin[1] + p.at[1], ground.origin[2] + p.at[2]};
+            const Vec from = raised(beside(*planet, foot, 3, 0), 1.2);
+            Vec v{raised(foot, 1.8)[0] - from[0], raised(foot, 1.8)[1] - from[1], raised(foot, 1.8)[2] - from[2]};
+            const double l = size(v);
+            for (auto& x : v) x *= 9 / l;
+            Fall f(solids);
+            f.wait = true;
+            f.drop(Kind::Ball, from, v);
+            double least = 1e9;
+            for (int i = 0; i < 60; ++i) {
+                f.advance(1. / 60);
+                const auto b = f.body(0);
+                least = std::min(least, b.velocity[0] * v[0] + b.velocity[1] * v[1] + b.velocity[2] * v[2]);
+            }
+            back += least < 0;
+        }
+        printf("%d of %d balls came back from a trunk\n", back, tried);
+        check(tried == 6 && back >= 5, "trunks are solid");
+    }
+
+    // The frame of the scene moves along with a camera that travels. Here it
+    // jumps by 20 km between any two pictures while a ball rolls, and the ball
+    // must go on as if nothing had happened, seen from a camera on the ground.
+    {
+        const Vec eye = raised(Planet::start, 1.6);
+        const LandFrame frames[] = {LandFrame::above(Planet::start), LandFrame::above(raised(beside(*planet, Planet::start, 14000, 14000), 0))};
+        Fall f(solids);
+        f.wait = true;
+        f.drop(Kind::Ball, raised(beside(*planet, Planet::start, 2, 1), 1), {1, 0, 1});
+        const auto seen = [&](const LandFrame& frame) {
+            const QVector3D d = frame.toScene(f.body(0).at) - frame.toScene(eye);
+            Vec out{};
+            for (size_t k = 0; k < 3; ++k) out[k] = frame.axis[0][k] * d.x() + frame.axis[1][k] * d.y() + frame.axis[2][k] * d.z();
+            return out;
+        };
+        double most = 0;
+        Vec last = seen(frames[0]);
+        for (int i = 1; i <= 300; ++i) {
+            f.advance(1. / 60);
+            const Vec now = seen(frames[i % 2]);
+            most = std::max(most, std::abs(size({now[0] - last[0], now[1] - last[1], now[2] - last[2]}) - size(f.body(0).velocity) / 60));
+            last = now;
+        }
+        printf("When the frame of the scene moves by 20 km, a rolling ball is at most %.4f m off its way\n", most);
+        check(size(f.body(0).velocity) > .5 || size({last[0], last[1], last[2]}) > 3, "the ball has rolled");
+        check(most < .02, "and does not jump with the frame of the scene");
+    }
+
+    // 128 bodies, each 3 km from the next, want ground at once. A few threads
+    // make it, and all bodies come to rest. Down a long slope a box tumbles for
+    // some minutes.
+    {
+        const auto threads = [] {
+            int n = 0;
+            for (const auto& t : std::filesystem::directory_iterator("/proc/self/task")) n += t.exists();
+            return n;
+        };
+        // One of them runs before the count. The first thread of a program can
+        // bring another one along, as with the thread checker.
+        const auto crew = Workers::ground();
+        std::promise<void> ran;
+        crew->add(0, [&] { ran.set_value(); });
+        ran.get_future().wait();
+        const int before = threads();
+        Fall f(solids);
+        for (int i = 0; i < 128; ++i) {
+            const Vec at = beside(*planet, Planet::start, 3000. * (i % 12 - 6), 3000. * (i / 12 - 5));
+            f.drop(i % 2 ? Kind::Box : Kind::Teapot, raised(at, 2));
+        }
+        int most = 0, frames = 0;
+        double longest = 0;
+        for (; f.running() && frames < 60 * 400; ++frames) {
+            const auto from = std::chrono::steady_clock::now();
+            f.advance(1. / 60);
+            longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+            if (frames < 600) most = std::max(most, threads());
+            std::this_thread::sleep_for(std::chrono::microseconds(frames < 600 ? 2000 : 200)); // threads need real time
+        }
+        int moving = 0, below = 0;
+        for (size_t i = 0; i < f.count(); ++i) moving += !f.body(i).rests, below += clear(*solids, f.body(i).at) > .6;
+        printf("128 bodies 3 km apart need %d threads more, and %.1f ms for the longest frame. %d still move after %.0f s\n", most - before, longest, moving, frames / 60.);
+        check(most - before < crew->size() && crew->size() <= 4, "a fixed number of threads makes the ground");
+        check(!moving && !below, "and all bodies come to rest on it");
+    }
+    // The nearest job comes first.
+    {
+        Workers one(1);
+        std::mutex lock;
+        std::string order;
+        lock.lock();
+        one.add(0, [&] { std::lock_guard hold(lock); });
+        for (const char c : {'5', '2', '4', '1', '3', '6'}) one.add(c - '0', [&, c] { std::lock_guard hold(lock); order += c; });
+        std::promise<void> last;
+        one.add(9, [&] { last.set_value(); });
+        lock.unlock();
+        last.get_future().wait();
+        check(order == "123456", "the nearest ground is made first");
+    }
+
+    // How far the ground of the next coarser tiles lies from this, for what
+    // happens further away.
+    for (int level = 1; level <= 3; ++level) {
+        std::vector<double> off;
+        for (int k = 0; k < 400; ++k) {
+            const Vec at = beside(*planet, Planet::start, 37. * (k % 20) - 370, 41. * (k / 20) - 410);
+            off.push_back(std::abs(planet->height(at, 2) - planet->height(at, 2 << level)));
+        }
+        std::sort(off.begin(), off.end());
+        printf("Cells of %d m lie %.2f m off for half of all places, and %.2f m for one in ten\n", 2 << level, off[200], off[360]);
+    }
+
+    // The flat land gives the same.
+    {
+        const auto flat = std::make_shared<LandSolids>(land, std::optional<Planet>{});
+        Fall f(flat);
+        f.wait = true;
+        const auto high = [&](double x, double z) { return land.height(x, z, 2) - (x * x + z * z) / (2 * Planet::radius); };
+        // Here the bend of the Earth is 4 m.
+        f.drop(Kind::Box, {5000, high(5000, -5000) + 3, -5000});
+        run(f, 12);
+        const auto b = f.body(0);
+        const double above = b.at[1] - high(b.at[0], b.at[2]);
+        check(above > Fall::box - .2 && above < 3 * Fall::box, "a box lies on the flat land");
+    }
+    // A sea is as solid as it looks. Nothing sinks to the ground below it.
+    {
+        const std::optional<Planet> wet(std::in_place, 1, .5);
+        Vec at{};
+        for (int k = 0; k < 1000 && at == Vec{}; ++k) {
+            const double y = 1 - (2 * k + 1.) / 1000, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+            const Vec up{r * std::cos(a), y, r * std::sin(a)};
+            if (wet->seaLevel() - wet->height(up, 2) > 50) at = raised(up, Planet::radius + wet->seaLevel() - 1);
+        }
+        check(at != Vec{}, "a planet that is half under water has a deep place");
+        Fall f(std::make_shared<LandSolids>(land, wet));
+        f.wait = true;
+        f.drop(Kind::Ball, raised(at, 2), {});
+        run(f, 5);
+        const double over = size(f.body(0).at) - Planet::radius - wet->seaLevel();
+        printf("On the sea a ball lies %.3f m above its level\n", over);
+        check(std::abs(over - Fall::ball) < .02, "a ball comes to rest on the sea");
+    }
+    if (failures) return printf("%d failed\n", failures), 1;
+    printf("land solids ok\n");
+}

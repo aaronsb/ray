@@ -285,6 +285,12 @@ int main(int argc, char* argv[]) {
                 return renderer->walking();
             }
             if (args[0] == "fly") return renderer->toggleFlight();
+            if (args[0] == "drop") return renderer->drop(args[1].toString().toStdString());
+            if (args[0] == "bodies") {
+                session.remark = QString::fromStdString(renderer->bodies());
+                return !session.remark.isEmpty();
+            }
+            if (args[0] == "throw") return renderer->throwWalker();
             if (args[0] == "viewpoint")
                 return renderer->viewpoint(args[1].toString().toStdString());
             if (args[0] == "splat-geometry" || args[0] == "splat-caustics")

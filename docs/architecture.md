@@ -251,7 +251,7 @@ photon sheets, display resources and staging allocations add to the total.
 ## Build and verification
 
 The CMake targets `ray_scene` and `raycore` supply interface dependencies.
-`ray_physics` links Bullet. `ray` depends on the shader target.
+`ray_physics` links Bullet, and `ray_fall` links Jolt for bodies on a land. `ray` depends on the shader target.
 `scenecheck` uses Qt Core and the scene headers. The default build type
 is `RelWithDebInfo` for single-configuration builds.
 
@@ -262,6 +262,7 @@ ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/images.py  # requires Pillow
 python3 tests/land.py    # requires Pillow, shapes on a planet
+python3 tests/bodies.py  # requires Pillow and NumPy, bodies on a land
 ```
 
 CTest discovers playable scene files, excludes library data and runs the

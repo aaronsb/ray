@@ -107,11 +107,12 @@ void main() {
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
         if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
-        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*under.rgb,1.));
+        // Else it tells whether a body moves there, for smooth.comp.
+        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*under.rgb,show==showBlocks ? 1. : under.a));
         if(show==showDepth) {
             uint blocks=480u*270u;
             float open=levelDepth[uint(levelDepth.length())-blocks+uint(pixel.y/8)*((view.width+7u)/8u)+uint(pixel.x/8)];
-            imageStore(displayImage,pixel,vec4(open>1.e29 ? vec3(1.) : rampHue(.5*(log2(max(open,1.))-2.)),1.));
+            imageStore(displayImage,pixel,vec4(open>1.e29 ? vec3(1.) : rampHue(.5*(log2(max(open,1.))-2.)),under.a));
         }
         vec4 seen=imageLoad(geometry,pixel);
         // How deep this pixel lets one see. What lies behind is not drawn in

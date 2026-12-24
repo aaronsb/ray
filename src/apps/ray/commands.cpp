@@ -22,6 +22,7 @@ const Place views{"with viewpoints, in a capture or in the projection room", [](
 const Place notRoom{"outside the projection room", [](const Here& h) { return !h.room; }};
 const Place onFoot{"while walking", [](const Here& h) { return h.walking; }};
 const Place overLand{"while walking on a land", [](const Here& h) { return h.walking && h.land; }};
+const Place land{"on a land", [](const Here& h) { return h.land; }};
 const Place notOnFoot{"when not walking", [](const Here& h) { return !h.walking; }};
 const Place planet{"on a planet", [](const Here& h) { return h.planet; }};
 const Place landscape{"in a landscape", [](const Here& h) { return h.landscape; }};
@@ -49,6 +50,13 @@ Argument address() {
     a.wrong = [](const QString& text) {
         std::string why;
         return ::Place::read(text.toStdString(), &why) ? QString() : QString::fromStdString(why);
+    };
+    return a;
+}
+Argument falling() {
+    Argument a = word("THING");
+    a.wrong = [](const QString& text) {
+        return QStringList{"ball", "box", "teapot", "nothing"}.contains(text) ? QString() : QString("THING must be ball, box, teapot or nothing.");
     };
     return a;
 }
@@ -147,6 +155,14 @@ const std::vector<Command>& table() {
          {whole("INDEX", 0, maxInt), number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "move 0 0 1 0"},
         {"impulse", "physics", "Apply impulse", "Push a body by its number from 0.",
          {whole("BODY", 0, maxInt), number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "impulse 0 0 2 0", {}, &physics},
+
+        {"drop", "physics", "Drop a thing", "Drop a ball, a box or a teapot in front of the camera, or remove all of them with nothing.",
+         {optional(falling())}, "drop ball", {{"B", "drop a thing"}}, &land,
+         "THING is ball, box, teapot or nothing. Without it the three follow each other."},
+        {"bodies", "physics", "List the bodies", "Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop.",
+         {}, "bodies", {}, &land},
+        {"throw", "physics", "Throw yourself", "Throw yourself up and ahead, to fall and land on foot. Starts walking if needed.",
+         {}, "throw", {{"T", "throw yourself"}}, &land},
 
         {"set", "files", "Set a variable", "Set a variable of the scene, or a choice by its number from 0, and rebuild the scene.",
          {word("NAME"), number("VALUE")}, "set radius 1.2"},

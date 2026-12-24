@@ -19,6 +19,7 @@ Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-c
 
 Build from the repository root. You need a C++17 compiler, CMake 3.20 or newer,
 Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc` and `spirv-opt` from the Vulkan SDK, and Bullet.
+CMake fetches Jolt Physics 5.7.0 once, checks its checksum and builds it. Set `JOLT_SOURCE` to a folder with its sources to build without a network.
 The renderer needs a graphical session and a Vulkan device with ray queries,
 acceleration structures, deferred host operations and buffer device addresses.
 The shader target is Vulkan 1.2.
@@ -139,6 +140,7 @@ python3 tests/light_field.py
 python3 tests/live_splats.py
 python3 tests/lamp_shadows.py
 python3 tests/places.py
+python3 tests/bodies.py
 python3 tests/images.py
 python3 tests/splats.py
 python3 tests/wide_splats.py
@@ -182,6 +184,7 @@ Set `QT_FORCE_STDERR_LOGGING=1` when you run Ray with `--debug` and capture its 
 
 This is a personal research project. Issues and pull requests are welcome.
 Ray’s code is available under the [MIT License](LICENSE).
+The program includes [Jolt Physics](LICENSES/JoltPhysics.txt), also under the MIT License.
 
 See the [asset notes](scenes/assets/README.md) for the sources of the XYZ RGB
 Dragon and Martin Newell’s Utah teapot. The dragon has separate usage terms.

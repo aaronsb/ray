@@ -2,6 +2,10 @@
 // The last pass over a landscape. While the camera rests, frames that are a
 // fraction of a pixel apart add up. The first frames, and all of a moving
 // view, get their edges smoothed instead (after Lottes, "FXAA", 2009).
+//
+// Where a body or its shadow moves, only few frames add up, and the past is
+// held within the colors around the pixel. A pixel that it has just left starts
+// anew, or its outline would stay there. The rest of the picture goes on.
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=0) uniform image2D picture;
 layout(binding=1) uniform sampler2D last;
@@ -63,13 +67,31 @@ void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q,size))) return;
     if (pass == 0u) {
-        vec3 now = imageLoad(picture,q).rgb;
-        imageStore(next,q,vec4(share < 1. ? mix(texelFetch(last,q,0).rgb,now,share) : now,1.));
+        // The history counts its frames in a. That is below 0 where a body
+        // moved, and .5 lower still where it showed here or next to here.
+        vec4 now = imageLoad(picture,q), past = texelFetch(last,q,0);
+        bool moves = show != showBlocks && now.a < .75, shows = false;
+        if (share == 1.) past = vec4(now.rgb,0.);
+        float frames = min((past.a < 0. ? floor(-past.a) : past.a)+1.,1./share);
+        if (!moves && past.a < 0.) frames = 1.;
+        if (moves) {
+            vec3 low = now.rgb, high = now.rgb;
+            for (int k=0; k<9; ++k) {
+                vec4 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1));
+                low = min(low,c.rgb), high = max(high,c.rgb);
+                if (c.a < .25) shows = true;
+            }
+            past.rgb = clamp(past.rgb,low,high);
+            // In its shadow, too, nothing of the body may stay.
+            frames = fract(-past.a) > .25 && past.a < 0. && !shows ? 1. : min(frames,4.);
+        }
+        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames-(shows ? .5 : 0.) : frames));
         return;
     }
     // Here `last` is what the first pass wrote. Enough frames need no help.
-    float help = smoothstep(.08,.3,share);
-    vec3 color = help > 0. ? mix(texelFetch(last,q,0).rgb,smoothEdge(q),help) : texelFetch(last,q,0).rgb;
+    vec4 made = texelFetch(last,q,0);
+    float help = smoothstep(.08,.3,1./(made.a < 0. ? floor(-made.a) : made.a));
+    vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
     if (show == showFocus) color = paintFocus(vec2(q)+.5,color);
     imageStore(picture,q,vec4(color,1.));
 }

@@ -55,6 +55,7 @@ class Land {
         int variant;
         double height, crown, leaves; // meters, radius in meters, square meters
         int color;                    // of forestColors
+        double trunk = 0;             // radius in meters at the height of a chest
     };
     static const std::vector<Model>& models();
     struct Plant {

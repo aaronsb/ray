@@ -176,6 +176,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | V | Added caustics | `splat-caustics` | In a capture with a surface and caustics |
 | Space | Pause | `pause` | In a capture with physics |
 | R | Restart | `restart` | In a capture with physics |
+| B | Drop a thing | `drop` | On a land |
+| T | Throw yourself | `throw` | On a land |
 | Ctrl+R | Reload | `reload` | Everywhere |
 | Ctrl+Shift+P | Screenshot | `screenshot` | Everywhere |
 | Ctrl+O | Open a scene file |  | Everywhere |
@@ -204,6 +206,8 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `walk on/off` | `["walk",true]` | Walk through the scene, or return to its camera path. W, A, S and D walk, the mouse looks around, Space jumps and Shift runs. Lamps and other tracks keep moving. Works only outside the projection room. |
 | `stride FORWARD RIGHT UP RUN` | `["stride",1,0,0,true]` | Go on walking or flying without a key: forward, right and up as shares of full speed, and whether to run. Works only while walking. FORWARD, RIGHT and UP are numbers from -1 to 1. RUN is on or off. |
 | `fly` | `["fly"]` | Start or end flight. Works only while walking on a land. |
+| `keys FORWARD RIGHT UP` | `["keys",1,0,0]` | Hold the keys for walking, for a flight from a script. FORWARD, RIGHT and UP are numbers from -1 to 1. |
+| `look LEFT DOWN` | `["look",5,0]` | Turn the view as the mouse does while walking. LEFT and DOWN are numbers from -360 to 360. |
 | `turn DEGREES` | `["turn",90]` | Turn the camera on the spot, in degrees to the left. DEGREES is a number from -360 to 360. |
 | `orbit SPEED` | `["orbit",-20]` | Circle the target at so many degrees per second. Negative speed reverses direction. Zero stops the orbit. SPEED is a number from -360 to 360. |
 | `distance UNITS` | `["distance",6]` | Set the distance from the eye to the target in scene units. UNITS is a number from 0.001 to 1000000. |
@@ -242,6 +246,9 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `select BODY` | `["select",0]` | Select a body by its number from 0, or none with -1. Works only in physics scenes. BODY is a whole number, -1 or more. |
 | `move INDEX X Y Z` | `["move",0,0,1,0]` | Move a body, or a mesh in a scene without physics, by its number from 0. INDEX is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
 | `impulse BODY X Y Z` | `["impulse",0,0,2,0]` | Push a body by its number from 0. Works only in physics scenes. BODY is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
+| `drop [THING]` | `["drop","ball"]` | Drop a ball, a box or a teapot in front of the camera, or remove all of them with nothing. THING is ball, box, teapot or nothing. Without it the three follow each other. Works only on a land. |
+| `bodies` | `["bodies"]` | Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop. Works only on a land. |
+| `throw` | `["throw"]` | Throw yourself up and ahead, to fall and land on foot. Starts walking if needed. Works only on a land. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
 | `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
