@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 770" width="1000" height="770" role="img" aria-labelledby="title desc">
+  <title id="title">Where things are kept and how they get there</title>
+  <desc id="desc">System memory on the left and graphics memory on the right, joined by the bus. The processor writes tiles, maps and captures straight into graphics memory through the resizable BAR. Lists of plants, textures and lamp states are copied. Small changes travel inside the commands. Counts come back.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; fill:#152e40 }
+      .b { font-weight:600 }
+    </style>
+    <marker id="gpu" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#00706a"/></marker>
+    <marker id="plain" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#4c6070"/></marker>
+    <marker id="ask" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b43d26"/></marker>
+  </defs>
+  <rect width="1000" height="770" rx="14" fill="#f5f7f7"/>
+  <rect x="20" y="20" width="350" height="730" rx="12" fill="#eef3fa" stroke="#20599e" stroke-width="2"/>
+  <rect x="630" y="20" width="350" height="730" rx="12" fill="#e9f5f2" stroke="#00706a" stroke-width="2"/>
+  <text x="195" y="54" font-size="22" style="fill:#20599e" text-anchor="middle" class="b">System memory</text>
+  <text x="805" y="54" font-size="22" style="fill:#00706a" text-anchor="middle" class="b">Graphics memory</text>
+  <text x="500" y="54" font-size="22" style="fill:#4c6070" text-anchor="middle" class="b">The bus</text>
+  <rect x="32" y="72" width="326" height="78" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="195" y="106.7" font-size="19" style="fill:#6a42a3" text-anchor="middle" class="b">Finished tiles</text>
+  <text x="195" y="130" font-size="18" text-anchor="middle">just made by a thread</text>
+  <rect x="642" y="72" width="326" height="78" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="805" y="106.7" font-size="19" style="fill:#6a42a3" text-anchor="middle" class="b">Splats of all tiles</text>
+  <text x="805" y="130" font-size="18" text-anchor="middle">24 million, 1.3 GB</text>
+  <rect x="32" y="166" width="326" height="78" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="195" y="200.7" font-size="19" style="fill:#8a5208" text-anchor="middle" class="b">Maps in work</text>
+  <text x="195" y="224" font-size="18" text-anchor="middle">drawn by threads</text>
+  <rect x="642" y="166" width="326" height="78" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="805" y="200.7" font-size="19" style="fill:#8a5208" text-anchor="middle" class="b">Maps of shadows and clouds</text>
+  <text x="805" y="224" font-size="18" text-anchor="middle">a spare, then the one in use</text>
+  <rect x="32" y="268" width="326" height="78" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="195" y="302.7" font-size="19" style="fill:#20599e" text-anchor="middle" class="b">Plants of this frame</text>
+  <text x="195" y="326" font-size="18" text-anchor="middle">and their levels</text>
+  <rect x="642" y="268" width="326" height="78" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="805" y="302.7" font-size="19" style="fill:#6a42a3" text-anchor="middle" class="b">Splats in view</text>
+  <text x="805" y="326" font-size="18" text-anchor="middle">4 million, sorted, 0.2 GB</text>
+  <rect x="32" y="362" width="326" height="78" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="195" y="396.7" font-size="19" style="fill:#8a5208" text-anchor="middle" class="b">Lamp states not in use</text>
+  <text x="195" y="420" font-size="18" text-anchor="middle">light memory, up to 2 GiB</text>
+  <rect x="642" y="362" width="326" height="78" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="805" y="396.7" font-size="19" style="fill:#8a5208" text-anchor="middle" class="b">Lamp states in use</text>
+  <text x="805" y="420" font-size="18" text-anchor="middle">128 of 2 MiB</text>
+  <rect x="32" y="464" width="326" height="78" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="195" y="498.7" font-size="19" style="fill:#20599e" text-anchor="middle" class="b">Camera, lamps, moves</text>
+  <text x="195" y="522" font-size="18" text-anchor="middle">written in every frame</text>
+  <rect x="642" y="464" width="326" height="78" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="805" y="498.7" font-size="19" style="fill:#00706a" text-anchor="middle" class="b">Small buffers</text>
+  <text x="805" y="522" font-size="18" text-anchor="middle">one for each kind of thing</text>
+  <rect x="32" y="558" width="326" height="78" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="195" y="592.7" font-size="19" style="fill:#20599e" text-anchor="middle" class="b">Corners and triangles</text>
+  <text x="195" y="616" font-size="18" text-anchor="middle">of all meshes</text>
+  <rect x="642" y="558" width="326" height="78" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="805" y="592.7" font-size="19" style="fill:#00706a" text-anchor="middle" class="b">Ray trees</text>
+  <text x="805" y="616" font-size="18" text-anchor="middle">over the triangles</text>
+  <rect x="32" y="660" width="326" height="78" rx="8" fill="#fbe5df" stroke="#b43d26" stroke-width="2"/>
+  <text x="195" y="694.7" font-size="19" style="fill:#b43d26" text-anchor="middle" class="b">Counts</text>
+  <text x="195" y="718" font-size="18" text-anchor="middle">what was queued and drawn</text>
+  <rect x="642" y="660" width="326" height="78" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="805" y="694.7" font-size="19" style="fill:#8a5208" text-anchor="middle" class="b">Cached light</text>
+  <text x="805" y="718" font-size="18" text-anchor="middle">patches, cells, sun rays</text>
+  <path d="M358 111 641 111" fill="none" stroke="#00706a" stroke-width="5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <text x="500" y="98" font-size="18" style="fill:#00706a" text-anchor="middle" class="b">written in place (BAR)</text>
+  <path d="M358 205 641 205" fill="none" stroke="#00706a" stroke-width="5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <text x="500" y="192" font-size="18" style="fill:#00706a" text-anchor="middle" class="b">written in place (BAR)</text>
+  <path d="M358 307 641 307" fill="none" stroke="#4c6070" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#plain)"/>
+  <text x="500" y="295" font-size="18" style="fill:#4c6070" text-anchor="middle">copied by the card</text>
+  <path d="M358 392 641 392" fill="none" stroke="#4c6070" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#plain)"/>
+  <path d="M642 412 359 412" fill="none" stroke="#4c6070" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#plain)"/>
+  <text x="500" y="380" font-size="18" style="fill:#4c6070" text-anchor="middle">copied both ways</text>
+  <path d="M358 503 641 503" fill="none" stroke="#4c6070" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#plain)"/>
+  <text x="500" y="491" font-size="18" style="fill:#4c6070" text-anchor="middle">inside the commands</text>
+  <path d="M358 597 641 597" fill="none" stroke="#4c6070" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#plain)"/>
+  <text x="500" y="585" font-size="18" style="fill:#4c6070" text-anchor="middle">read when a ray hits</text>
+  <path d="M642 699 359 699" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#ask)"/>
+  <text x="500" y="687" font-size="18" style="fill:#b43d26" text-anchor="middle">counts come back</text>
+</svg>

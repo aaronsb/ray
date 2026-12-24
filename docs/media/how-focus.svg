@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" role="img" aria-labelledby="title desc">
+  <title id="title">The focus and what it steers</title>
+  <desc id="desc">On the left the picture with rings where the focus falls by a tenth, from 1 in the middle to one half in the corners. On the right what it steers: how wide splats may be, how far away single trees show, and which tile is made first. In a turn the focus for tiles runs ahead.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; fill:#152e40 }
+      .b { font-weight:600 }
+    </style>
+    <radialGradient id="g" gradientUnits="userSpaceOnUse" cx="264.0" cy="197.0" r="275.4"><stop offset="0.00" stop-color="#6a42a3" stop-opacity="0.680"/><stop offset="0.20" stop-color="#6a42a3" stop-opacity="0.646"/><stop offset="0.40" stop-color="#6a42a3" stop-opacity="0.550"/><stop offset="0.60" stop-color="#6a42a3" stop-opacity="0.406"/><stop offset="0.80" stop-color="#6a42a3" stop-opacity="0.236"/><stop offset="1.00" stop-color="#6a42a3" stop-opacity="0.060"/></radialGradient>
+    <clipPath id="c"><rect x="24" y="62" width="480" height="270" rx="6"/></clipPath>
+    <marker id="ask" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b43d26"/></marker>
+  </defs>
+  <rect width="1000" height="640" rx="14" fill="#f5f7f7"/>
+  <text x="24" y="42" font-size="20" class="b">The share of detail over the picture</text>
+  <rect x="24" y="62" width="480" height="270" rx="6" fill="#fff"/><rect x="24" y="62" width="480" height="270" rx="6" fill="url(#g)" stroke="#6a42a3" stroke-width="2"/>
+  <circle cx="264.0" cy="197.0" r="107.4" fill="none" stroke="#fff" stroke-width="1.6" clip-path="url(#c)"/>
+  <circle cx="264.0" cy="197.0" r="156.2" fill="none" stroke="#fff" stroke-width="1.6" clip-path="url(#c)"/>
+  <circle cx="264.0" cy="197.0" r="197.5" fill="none" stroke="#fff" stroke-width="1.6" clip-path="url(#c)"/>
+  <circle cx="264.0" cy="197.0" r="236.4" fill="none" stroke="#fff" stroke-width="1.6" clip-path="url(#c)"/>
+  <text x="264" y="204" font-size="21" style="fill:#ffffff" text-anchor="middle" class="b">1</text>
+  <text x="396" y="203" font-size="18" text-anchor="middle" class="b">0.9</text>
+  <text x="441" y="203" font-size="18" text-anchor="middle" class="b">0.8</text>
+  <path d="M250 185 200 154" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#ask)"/>
+  <path d="M167.0 139.0h26M180.0 126.0v26" stroke="#b43d26" stroke-width="4"/>
+  <text x="24" y="368" font-size="19">Red: while you turn, the focus for tiles</text>
+  <text x="24" y="394" font-size="19">runs about 0.3 seconds ahead, by</text>
+  <text x="24" y="420" font-size="19">20 degrees at most.</text>
+  <path d="M74 586 496 586" fill="none" stroke="#4c6070" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M74 458 74 586" fill="none" stroke="#4c6070" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M74.0 466.0 84.2 466.1 94.5 466.2 104.8 466.5 115.0 466.8 125.2 467.3 135.5 467.9 145.8 468.5 156.0 469.3 166.2 470.1 176.5 471.1 186.8 472.1 197.0 473.3 207.2 474.5 217.5 475.8 227.8 477.1 238.0 478.6 248.2 480.1 258.5 481.7 268.8 483.4 279.0 485.1 289.2 486.9 299.5 488.7 309.8 490.6 320.0 492.5 330.2 494.5 340.5 496.5 350.8 498.5 361.0 500.6 371.2 502.6 381.5 504.7 391.8 506.9 402.0 509.0 412.2 511.1 422.5 513.3 432.8 515.4 443.0 517.6 453.2 519.7 463.5 521.8 473.8 523.9 484.0 526.0" fill="none" stroke="#6a42a3" stroke-width="3.5"/>
+  <text x="65" y="472" font-size="18" text-anchor="end">1</text>
+  <text x="65" y="532" font-size="18" text-anchor="end">0.5</text>
+  <text x="65" y="592" font-size="18" text-anchor="end">0</text>
+  <text x="74" y="614" font-size="18" style="fill:#4c6070">middle</text>
+  <text x="484" y="614" font-size="18" style="fill:#4c6070" text-anchor="end">corner</text>
+  <text x="540" y="42" font-size="20" class="b">What it steers</text>
+  <rect x="540" y="62" width="436" height="128" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="758" y="110.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">How wide splats may be</text>
+  <text x="758" y="134.12" font-size="18" text-anchor="middle">If not all of them fit, 1 / share times</text>
+  <text x="758" y="157.16" font-size="18" text-anchor="middle">as wide: twice in the corners</text>
+  <rect x="540" y="206" width="436" height="128" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="758" y="254.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">How far single trees show</text>
+  <text x="758" y="278.12" font-size="18" text-anchor="middle">ten or four splats for a tree reach</text>
+  <text x="758" y="301.16" font-size="18" text-anchor="middle">twice as far in the middle</text>
+  <rect x="540" y="350" width="436" height="128" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="758" y="398.56" font-size="20" style="fill:#20599e" text-anchor="middle" class="b">Which tile is made first</text>
+  <text x="758" y="422.12" font-size="18" text-anchor="middle">the one that looks largest, times</text>
+  <text x="758" y="445.16" font-size="18" text-anchor="middle">the square of the share</text>
+  <text x="540" y="522" font-size="19">Too little room for tiles? The second</text>
+  <text x="540" y="548" font-size="19">gives way first. Then whole trees</text>
+  <text x="540" y="574" font-size="19">reach less far, but at least 200 m.</text>
+</svg>

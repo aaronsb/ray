@@ -1,0 +1,42 @@
+{
+  "pictures": {
+    "how-land-tiles": {"scene": "scenes/planet/ridge.scene", "show": "tiles"},
+    "how-land-detail": {"scene": "scenes/planet/ridge.scene", "show": "detail", "small": true},
+    "how-orbit-tiles": {"scene": "scenes/planet/orbit.scene", "show": "tiles", "small": true},
+    "how-land-rays-1": {"scene": "scenes/planet/ridge.scene", "show": "rays", "frames": 2, "small": true},
+    "how-land-rays-60": {"scene": "scenes/planet/ridge.scene", "show": "rays", "settle": 14, "small": true},
+    "how-forest-depth": {"scene": "scenes/planet/forest.scene", "show": "depth", "flat": true},
+    "how-forest-rays-2": {"scene": "scenes/planet/forest.scene", "show": "rays", "frames": 2, "small": true},
+    "how-forest-rays-60": {"scene": "scenes/planet/forest.scene", "show": "rays", "frames": 60, "small": true},
+    "how-focus-turn": {"scene": "scenes/planet/ridge.scene", "show": "focus", "turn": 45},
+    "how-box": {"scene": "scenes/planet/cornell-meadow.scene", "viewpoint": "far", "small": true},
+    "how-box-blocks": {"scene": "scenes/planet/cornell-meadow.scene", "viewpoint": "far", "show": "blocks"},
+    "how-lamps": {"scene": "docs/examples/lamps.scene"},
+    "how-lamps-shadows": {"scene": "docs/examples/lamps.scene", "show": "shadows"},
+    "how-patches-5": {"scene": "scenes/showcase/radiosity.scene", "camera": "(camera (at 0.013 2.513 10.2) (target 0 2.5 0))", "show": "patches", "frames": 5, "crop": "1010x997+412+0", "flat": true},
+    "how-patches-250": {"scene": "scenes/showcase/radiosity.scene", "camera": "(camera (at 0.013 2.513 10.2) (target 0 2.5 0))", "show": "patches", "frames": 250, "crop": "1010x997+412+0", "flat": true},
+    "how-patches-600": {"scene": "scenes/showcase/radiosity.scene", "camera": "(camera (at 0.013 2.513 10.2) (target 0 2.5 0))", "show": "patches", "frames": 600, "crop": "1010x997+412+0", "flat": true},
+    "how-bounce-600": {"scene": "scenes/showcase/radiosity.scene", "camera": "(camera (at 0.013 2.513 10.2) (target 0 2.5 0))", "show": "bounce", "frames": 600, "crop": "1010x997+412+0"},
+    "how-caustics": {"scene": "scenes/optics/glass-sphere.scene", "frames": 200, "crop": "480x400+560+590", "beside": [{"RAY_CAUSTIC_PASSES": "1"}, {"RAY_CAUSTIC_PASSES": "8"}, {"RAY_CAUSTIC_PASSES": "128"}]}
+  },
+  "times": {
+    "cornell": {"scene": "scenes/showcase/cornell.scene", "orbit": 0.05},
+    "radiosity": {"scene": "scenes/showcase/radiosity.scene", "orbit": 0.05},
+    "pendant": {"scene": "scenes/physics/pendant.scene"},
+    "lamps": {"scene": "docs/examples/lamps.scene", "orbit": 0.05},
+    "forest": {"scene": "scenes/planet/forest.scene"},
+    "planet": {"scene": "scenes/planet/planet.scene"},
+    "ridge": {"scene": "scenes/planet/ridge.scene"},
+    "noon": {"scene": "scenes/planet/noon.scene"},
+    "orbit": {"scene": "scenes/planet/orbit.scene"},
+    "town": {"scene": "scenes/planet/town.scene"},
+    "cornell-meadow": {"scene": "scenes/planet/cornell-meadow.scene"},
+    "lamps-traced": {"scene": "docs/examples/lamps.scene", "orbit": 0.05, "send": ["shadow-cache", false]},
+    "box": {"scene": "scenes/planet/cornell-meadow.scene", "viewpoint": "far"},
+    "box-one-shader": {"scene": "scenes/planet/cornell-meadow.scene", "viewpoint": "far", "env": {"RAY_ONE_SHADER": "1"}},
+    "planet-one-shader": {"scene": "scenes/planet/planet.scene", "env": {"RAY_ONE_SHADER": "1"}},
+    "turn-focus": {"scene": "scenes/planet/planet.scene", "turn": 30, "seconds": 8},
+    "turn-even": {"scene": "scenes/planet/planet.scene", "turn": 30, "seconds": 8, "send": ["level-pixels", 1, 0.6, 0.2, 1, 1]},
+    "tour": {"scene": "scenes/planet/tour.scene", "seconds": 60}
+  }
+}
