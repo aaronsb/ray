@@ -21,10 +21,16 @@ nav = [
     {"Directional color tests" = "splats/bake-notes.md"},
     {"The bicycle capture" = "splats/park.md"},
   ]},
+  {"How it works" = [
+    {"How Ray draws a frame" = "how-it-works.md"},
+    {"How light gathers" = "how-light-gathers.md"},
+    {"How a land grows" = "how-land-grows.md"},
+  ]},
   {"Rendering" = [
     {"Rays and splats" = "rays-and-splats.md"},
     {"Light field" = "light-field.md"},
     {"Planet" = "planet.md"},
+    {"Continents and seas" = "landforms.md"},
     {"Glass dragon" = "dragon.md"},
     {"Architecture" = "architecture.md"},
     {"Decision records" = "adr/README.md"},

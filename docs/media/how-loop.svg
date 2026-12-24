@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 372" width="1000" height="372" role="img" aria-labelledby="title desc">
+  <title id="title">Look up, estimate, queue, refresh</title>
+  <desc id="desc">A query about light is first looked up in the cache. If nothing is there, a cheap estimate is used. The query goes into a queue with a budget. A pass traces the queue and stores the results. Cached results are traced again now and then.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; fill:#152e40 }
+      .b { font-weight:600 }
+    </style>
+    <marker id="light" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#8a5208"/></marker>
+    <marker id="ask" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b43d26"/></marker>
+  </defs>
+  <rect width="1000" height="372" rx="14" fill="#f5f7f7"/>
+  <rect x="24" y="64" width="214" height="140" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="131" y="107.04" font-size="20" style="fill:#8a5208" text-anchor="middle" class="b">1  Look up</text>
+  <text x="131" y="130.6" font-size="18" text-anchor="middle">use the cached</text>
+  <text x="131" y="153.64" font-size="18" text-anchor="middle">result if there is</text>
+  <text x="131" y="176.68" font-size="18" text-anchor="middle">one that still holds</text>
+  <rect x="278" y="64" width="214" height="140" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="385" y="107.04" font-size="20" style="fill:#8a5208" text-anchor="middle" class="b">2  Estimate</text>
+  <text x="385" y="130.6" font-size="18" text-anchor="middle">or else a map,</text>
+  <text x="385" y="153.64" font-size="18" text-anchor="middle">a neighbor or an</text>
+  <text x="385" y="176.68" font-size="18" text-anchor="middle">older result</text>
+  <rect x="532" y="64" width="214" height="140" rx="8" fill="#fbe5df" stroke="#b43d26" stroke-width="2"/>
+  <text x="639" y="107.04" font-size="20" style="fill:#b43d26" text-anchor="middle" class="b">3  Queue</text>
+  <text x="639" y="130.6" font-size="18" text-anchor="middle">put the query</text>
+  <text x="639" y="153.64" font-size="18" text-anchor="middle">in a queue with</text>
+  <text x="639" y="176.68" font-size="18" text-anchor="middle">a fixed length</text>
+  <rect x="786" y="64" width="190" height="140" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="881" y="107.04" font-size="20" style="fill:#00706a" text-anchor="middle" class="b">Trace</text>
+  <text x="881" y="130.6" font-size="18" text-anchor="middle">the queue in full</text>
+  <text x="881" y="153.64" font-size="18" text-anchor="middle">groups, and</text>
+  <text x="881" y="176.68" font-size="18" text-anchor="middle">store it</text>
+  <path d="M238 134 277 134" fill="none" stroke="#8a5208" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#light)"/>
+  <path d="M492 134 531 134" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#ask)"/>
+  <path d="M746 134 785 134" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#ask)"/>
+  <path d="M881 64 881 30 131 30 131 63" fill="none" stroke="#8a5208" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#light)"/>
+  <path d="M131 204 131 258 639 258 639 205" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#ask)"/>
+  <text x="385" y="246" font-size="20" style="fill:#b43d26" text-anchor="middle" class="b">4  Refresh: trace again now and then</text>
+  <text x="24" y="310" font-size="19">The picture is drawn with what there is after step 2. What the</text>
+  <text x="24" y="338" font-size="19">budget does not cover comes up again in one of the next frames.</text>
+</svg>
