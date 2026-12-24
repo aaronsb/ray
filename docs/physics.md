@@ -314,7 +314,7 @@ These bodies have nothing to do with the `physics` form above, which does not wo
 | Box | 0.6 m edge | 25 kg |
 | Teapot | 0.4 m from its middle to the furthest point | 6 kg |
 
-There is room for 128 bodies. The next one replaces the oldest.
+There is room for 128 bodies. The next one replaces the furthest body that rests out of view, or the oldest if there is none.
 
 ### How it works
 
@@ -322,9 +322,11 @@ There is room for 128 bodies. The next one replaces the oldest.
 
 Up close, where the picture draws cells of 2 m, the triangles are the same ones as in the picture. Further away the picture draws larger cells, and a body can seem to lie above or below the ground. At cells of 4 m that is 3 cm in half of all places, and more than 20 cm in one of ten.
 
-Positions are in doubles, in the coordinates of the world. Bullet has 32-bit numbers, so bodies near each other share a simulation that counts from a place among them. A body that gets 1.5 km away from there changes over to another one. The camera and the origin of the scene play no part in this, and a ball takes the same path 6,000 km from the center of the world as at its center.
+[Jolt Physics](https://github.com/jrouwe/JoltPhysics) does the simulation, with positions in doubles, and does not show outside of [fall.cpp](../src/apps/ray/fall.cpp). All bodies share one simulation, in the coordinates of the world, so two of them meet however far apart they start. The camera and the origin of the scene play no part in this, and a ball takes the same path 6,000 km from the center of the world as at its center. The `physics` form above stays with Bullet.
 
-A simulation step is 1/120 s, and a picture shows a moment between two steps. A body looks for ground four times a second, as far ahead as its speed can take it. Until that ground is made, it stays where it is. Bodies at rest sleep and take no time, until something hits them. The ground holds back a rolling ball by 0.06 of its weight, so it stops on slopes of less than 3.4 degrees.
+Friction and restitution of two bodies are multiplied. Each triangle of the ground can carry a number for its kind of surface, which all behave alike so far. A ground piece knows nothing of the next one, so Ray turns contacts with its outer edges upright. Otherwise a ball at 15 m/s would jump by up to 1.1 m where two pieces meet.
+
+A simulation step is 1/120 s, and a picture shows a moment between two steps. A body looks for ground four to eight times a second, as far ahead as its speed can take it in a quarter of a second. Until that ground is made, it stays where it is. Bodies at rest sleep and take no time, until something hits them. The ground holds back a rolling ball by 0.06 of its weight, so it stops on slopes of less than 3.4 degrees.
 
 The light on a land comes from [cached rays](planet.md). Falling bodies are left out of all of them, since a cached shadow would stay behind when the body has moved. Each pixel near a body sends rays of its own for the shadow of the bodies, and works out how much of the sky they cover. In a picture of 1833 x 997 pixels, 41 bodies add 1.3 ms to 10.8 ms on the graphics card, and a single box at rest adds nothing that can be measured.
 

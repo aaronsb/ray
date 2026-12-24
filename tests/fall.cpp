@@ -20,6 +20,7 @@ struct Ramp : Solids {
     Vec at{};
     double rise = 0; // meters for each meter
     float post = 0;
+    bool mixed = false; // a number for the surface of each triangle
     mutable bool late = false; // pieces are not made yet
     mutable int made = 0;
     double height(double x) const { return at[1] + rise * (x - at[0]); }
@@ -39,10 +40,17 @@ struct Ramp : Solids {
         for (int j = 0; j < 16; ++j)
             for (int i = 0; i < 16; ++i)
                 for (const auto& [a, b] : {std::pair{0, 0}, {1, 1}, {1, 0}, {0, 0}, {0, 1}, {1, 1}}) p->corners.push_back(corner(i + a, j + b));
+        for (size_t i = 0; mixed && i < p->corners.size() / 3; ++i) p->surface.push_back(uint8_t(i % 4));
         if (post > 0) p->posts.push_back({{16, float(16 * rise) - .5f, 16}, {16, float(16 * rise) + 8, 16}, post});
         return p;
     }
     Vec gravity(const Vec&) const override { return {0, -9.81, 0}; }
+};
+// Nothing at all.
+struct Space : Solids {
+    void near(const Vec&, double, double, std::vector<Key>&) const override {}
+    std::shared_ptr<const Piece> piece(Key, bool) const override { return nullptr; }
+    Vec gravity(const Vec&) const override { return {}; }
 };
 static void run(Fall& f, double seconds) { for (int k = 0; k < int(std::lround(seconds * 60)); ++k) f.advance(1. / 60); }
 
@@ -112,7 +120,7 @@ int main() {
             check(f.touches().empty(), "once");
             run(f, 20);
             const auto b = f.body(0);
-            check(b.rests && std::abs(b.at[1] - ramp->at[1] - Fall::ball) < .01, "a ball rests on flat ground and does not sink in");
+            check(b.rests && std::abs(b.at[1] - ramp->at[1] - Fall::ball) < .004, "a ball rests on flat ground and does not sink in");
         }
         // Level ground made of triangles is as smooth as a plane.
         {
@@ -147,7 +155,7 @@ int main() {
             f.wait = true, f.bounce = 0;
             for (int i = 0; i < 3; ++i) f.drop(Kind(i), on(2.2 + 3 * i, 30), {0, -90, 0});
             run(f, 10);
-            for (int i = 0; i < 3; ++i) check(f.body(size_t(i)).at[1] > ramp->at[1] + .1 && f.body(size_t(i)).at[1] < ramp->at[1] + 1, "nothing falls through the ground");
+            for (int i = 0; i < 3; ++i) check(f.body(size_t(i)).at[1] > ramp->at[1] + (i == 0 ? Fall::ball - .005 : i == 1 ? Fall::box - .005 : .1) && f.body(size_t(i)).at[1] < ramp->at[1] + 1, "nothing falls through the ground or stays in it");
         }
     }
     printf("Thousands of kilometers away it rolls %.4f and %.4f m further, and bounces %.4f and %.4f m higher\n", rolled[1] - rolled[0], rolled[2] - rolled[0], bounced[1] - bounced[0], bounced[2] - bounced[0]);
@@ -165,8 +173,7 @@ int main() {
         run(f, 8);
         check(std::abs(f.body(0).at[1] - Fall::ball) < .01, "and then falls on it");
     }
-    // Far apart, bodies do not share a lot, and one that goes far gets another
-    // without a jump.
+    // Bodies rest wherever they are, and one that flies far does not jump.
     {
         Fall f(flat);
         f.wait = true, f.bounce = 0;
@@ -215,6 +222,76 @@ int main() {
         g.unseen = [](const Vec&) { return -1.; };
         check(g.drop(Kind::Ball, {0, 92, 9}) == 0 && g.drop(Kind::Ball, {0, 93, 9}) == 1, "with all in view, the oldest does");
         check(!f.count() && !f.running(), "and none are left after a sweep");
+    }
+    // Two balls meet, however far apart they start, also at the radius of a
+    // planet. The case is by Omar: with simulations 1.4 km wide side by side,
+    // the balls went through each other from 702 m on.
+    for (const double far : {0., 6371000.})
+        for (const double apart : {698., 702., 1400.}) {
+            Fall f(std::make_shared<Space>());
+            f.drop(Kind::Ball, {far, 0, far / 2}, {15, 0, 0}), f.drop(Kind::Ball, {far + apart, 0, far / 2}, {-15, 0, 0});
+            run(f, apart / 30 + 2);
+            const auto a = f.body(0), b = f.body(1);
+            check(f.touches().size() == 1 && std::abs(a.velocity[0] + 15) < .01 && std::abs(b.velocity[0] - 15) < .01 && a.at[0] < b.at[0], "two balls meet and turn back");
+        }
+    // Ground comes in pieces of 32 m. Nothing hops where two of them meet.
+    for (const double far : {0., 6371000.})
+        for (const double speed : {1.5, 5., 15.})
+            for (const double way : {0., .7, 1.5})
+                for (const Kind kind : {Kind::Ball, Kind::Box}) {
+                    auto level = std::make_shared<Ramp>();
+                    level->at = {far, far ? 3000. : 0, far / 3};
+                    Fall f(level);
+                    f.wait = true;
+                    const double low = kind == Kind::Ball ? Fall::ball : Fall::box, x = std::cos(way), z = std::sin(way);
+                    f.drop(kind, {far + 32 - .4 * speed * x, level->at[1] + low + .0005, far / 3 + 32 - .4 * speed * z}, {speed * x, 0, speed * z},
+                           kind == Kind::Ball ? Vec{speed * z / low, 0, -speed * x / low} : Vec{});
+                    double hop = 0;
+                    for (int i = 0; i < 60; ++i) f.advance(1. / 60), hop = std::max(hop, f.body(0).at[1] - level->at[1] - low);
+                    check(hop < .01, "nothing hops from one piece of ground to the next");
+                }
+    // Nor does anything fall through where they meet, whichever way it lands.
+    {
+        auto ridge = std::make_shared<Ramp>();
+        ridge->rise = .3;
+        Fall f(ridge);
+        f.wait = true;
+        for (int i = 0; i < 126; ++i) f.drop(Kind(i % 3), {.02 * (i % 7) - .06, 1 + .7 * (i / 42), 1.5 * (i % 42) - 31}, {0, -.1 * i, 0}, {.3 * i, 5 - .1 * i, .2 * i});
+        run(f, 12);
+        int below = 0;
+        for (size_t i = 0; i < f.count(); ++i) below += f.body(i).at[1] < ridge->height(f.body(i).at[0]);
+        check(!below, "nothing falls through between two pieces of ground");
+    }
+    // Threads and numbers for surfaces do not change the result.
+    {
+        Vec first[3]{};
+        for (int k = 0; k < 3; ++k) {
+            auto ground = std::make_shared<Ramp>();
+            ground->rise = .1, ground->mixed = k == 2;
+            Fall f(ground);
+            f.wait = true, f.threads = k == 1 ? 4 : 1;
+            for (int i = 0; i < 60; ++i) f.drop(Kind(i % 3), {.7 * (i % 8), 2 + .3 * i, .7 * (i / 8)});
+            run(f, 4);
+            Vec sum{};
+            for (size_t i = 0; i < f.count(); ++i)
+                for (size_t c = 0; c < 3; ++c) sum[c] += f.body(i).at[c] * double(i + 1);
+            first[k] = sum;
+        }
+        check(first[0] == first[1], "four threads give the same as one, to the bit");
+        // Contacts of a mixed ground stay apart, so a pile may settle a little otherwise.
+        check(gap(first[0], first[2]) / (60 * 61 / 2) < 2, "ground with numbers for its surfaces is as solid");
+    }
+    // Fast down a steep slope, where a ball turns 12 times a second.
+    {
+        auto steep = std::make_shared<Ramp>();
+        steep->rise = .4;
+        Fall f(steep);
+        f.wait = true;
+        const double turn = std::atan(.4), wanted = 9 * 9.81 * (std::sin(turn) - Fall::rolls * std::cos(turn)) / 1.4;
+        f.drop(Kind::Ball, {5.7, steep->height(5.7) + Fall::ball / std::cos(turn) + .001, 7.3});
+        run(f, 9);
+        printf("Down a steep slope a ball has %.2f m/s after 9 s, and %.2f by calculation\n", gap(f.body(0).velocity, {}), wanted);
+        check(std::abs(gap(f.body(0).velocity, {}) / wanted - 1) < .01, "a ball rolls as fast as it should down a steep slope");
     }
     // A pile that leans on a gentle slope comes to rest, balls and all.
     {

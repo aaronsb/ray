@@ -21,6 +21,7 @@ class Solids {
         std::vector<std::array<float, 3>> corners; // three for each triangle, seen from outside against the clock
         struct Post { std::array<float, 3> foot, top; float radius; }; // round at both ends
         std::vector<Post> posts;
+        std::vector<uint8_t> surface; // of each triangle, below 32, or empty for 0 everywhere
     };
     virtual ~Solids() = default;
     // The pieces within reach of a place. Details much smaller than `size` may
@@ -32,9 +33,9 @@ class Solids {
 };
 
 // Things that fall, bounce, roll and come to rest. A body gets the ground
-// around it from a source, and not from what a screen shows. Bodies far from
-// each other are worked out apart, each lot around a place of its own, so that
-// numbers stay small and nothing depends on where the camera or a scene is.
+// around it from a source, and not from what a screen shows. All of them are in
+// one simulation with positions in doubles, so that nothing depends on where
+// the camera or a scene is. Jolt does the work and does not show here.
 class Fall {
   public:
     using Vec = Solids::Vec;
@@ -47,6 +48,7 @@ class Fall {
     explicit Fall(std::shared_ptr<const Solids> solids, std::vector<std::array<float, 3>> corners = {});
     ~Fall();
     double bounce = .4;  // how much of its speed a ball keeps when it hits the ground
+    int threads = 1;     // with the one that calls, 8 at most
     bool wait = false;   // for ground that is not made yet. Otherwise a body hangs in the air until then
 
     // How far from the viewer a place out of view is, or below 0 in view. When
