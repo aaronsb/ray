@@ -1,38 +1,39 @@
-# The classes of Köppen and Geiger, in the usual colors, for land where water falls.
+# The classes of Köppen and Geiger for land where water falls. The colors are
+# our own: a hue for each group and dry season, and lighter where it is warmer.
 # The form is in README.md. The numbers are those of Koppen in climate.h.
 title Köppen-Geiger
-group A 0 120 255 tropical
-group B 245 165 0 arid
-group C 100 255 80 temperate
-group D 0 125 125 cold
-group E 178 178 178 polar
-class 1 Af A 0 0 255 rainforest
-class 2 Am A 0 120 255 monsoon
-class 3 Aw A 70 170 250 savanna
-class 4 BWh B 255 0 0 desert, hot
-class 5 BWk B 255 150 150 desert, cold
-class 6 BSh B 245 165 0 steppe, hot
-class 7 BSk B 255 220 100 steppe, cold
-class 8 Csa C 255 255 0 dry summer, hot summer
-class 9 Csb C 200 200 0 dry summer, warm summer
-class 10 Csc C 150 150 0 dry summer, cold summer
-class 11 Cwa C 150 255 150 dry winter, hot summer
-class 12 Cwb C 100 200 100 dry winter, warm summer
-class 13 Cwc C 50 150 50 dry winter, cold summer
-class 14 Cfa C 200 255 80 wet, hot summer
-class 15 Cfb C 100 255 80 wet, warm summer
-class 16 Cfc C 50 200 0 wet, cold summer
-class 17 Dsa D 255 0 255 dry summer, hot summer
-class 18 Dsb D 200 0 200 dry summer, warm summer
-class 19 Dsc D 150 50 150 dry summer, cold summer
-class 20 Dsd D 150 100 150 dry summer, bitter winter
-class 21 Dwa D 170 175 255 dry winter, hot summer
-class 22 Dwb D 90 120 220 dry winter, warm summer
-class 23 Dwc D 75 80 180 dry winter, cold summer
-class 24 Dwd D 50 0 135 dry winter, bitter winter
-class 25 Dfa D 0 255 255 wet, hot summer
-class 26 Dfb D 55 200 255 wet, warm summer
-class 27 Dfc D 0 125 125 wet, cold summer
-class 28 Dfd D 0 70 95 wet, bitter winter
-class 29 ET E 178 178 178 tundra
-class 30 EF E 102 102 102 frost
+group A 196 49 86 tropical
+group B 231 172 35 arid
+group C 89 197 110 temperate
+group D 89 146 197 cold
+group E 189 189 189 polar
+class 1 Af A 134 19 48 rainforest
+class 2 Am A 196 49 86 monsoon
+class 3 Aw A 230 137 160 savanna
+class 4 BWh B 201 80 29 desert, hot
+class 5 BWk B 224 160 133 desert, cold
+class 6 BSh B 231 172 35 steppe, hot
+class 7 BSk B 240 218 148 steppe, cold
+class 8 Csa C 191 221 157 dry summer, hot summer
+class 9 Csb C 146 197 89 dry summer, warm summer
+class 10 Csc C 105 151 53 dry summer, cold summer
+class 11 Cwa C 157 221 210 dry winter, hot summer
+class 12 Cwb C 89 197 179 dry winter, warm summer
+class 13 Cwc C 53 151 135 dry winter, cold summer
+class 14 Cfa C 157 221 170 wet, hot summer
+class 15 Cfb C 89 197 110 wet, warm summer
+class 16 Cfc C 53 151 73 wet, cold summer
+class 17 Dsa D 212 157 221 dry summer, hot summer
+class 18 Dsb D 182 89 197 dry summer, warm summer
+class 19 Dsc D 138 53 151 dry summer, cold summer
+class 20 Dsd D 90 34 98 dry summer, bitter winter
+class 21 Dwa D 174 157 221 dry winter, hot summer
+class 22 Dwb D 118 89 197 dry winter, warm summer
+class 23 Dwc D 79 53 151 dry winter, cold summer
+class 24 Dwd D 51 34 98 dry winter, bitter winter
+class 25 Dfa D 157 191 221 wet, hot summer
+class 26 Dfb D 89 146 197 wet, warm summer
+class 27 Dfc D 53 105 151 wet, cold summer
+class 28 Dfd D 34 68 98 wet, bitter winter
+class 29 ET E 189 189 189 tundra
+class 30 EF E 115 115 115 frost
