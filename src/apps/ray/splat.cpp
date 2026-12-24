@@ -159,7 +159,8 @@ struct RayRenderer::SplatPass {
         view.count = capacity;
         view.gain = 1;
         constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        r.createBuffer(capacity * 128ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
+        // LevelDraw in level_draw.glsl. Six floats and two packed half pairs.
+        r.createBuffer(capacity * 32ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
         r.createBuffer(capacity * 16ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, centers.handle, centers.memory);
         upload(samples, 16, [](char *p) { memset(p, 0, 16); });
         createPipelines();
@@ -1007,23 +1008,8 @@ bool RayRenderer::setSplatOverlay(bool geometry, bool on) {
     return true;
 }
 
-bool RayRenderer::splatKey(int key) {
-    if (key == Qt::Key_Home) {
-        m_camera = m_initialCamera;
-        if (m_land) m_land->cameraFromStart();
-    }
-    else if (m_physics && key == Qt::Key_R)
-        m_physics->command("restart", "");
-    else if (m_physics && key == Qt::Key_Space)
-        m_physics->command("pause", "");
-    else if ((m_splats->surface || m_physics) && key == Qt::Key_G)
-        return setSplatOverlay(true, !m_splatPass->geometry);
-    else if (m_splats->surface && m_causticsActive && key == Qt::Key_V)
-        return setSplatOverlay(false, m_splatPass->view.gain == 0);
-    else
-        return false;
-    markCameraMotion();
-    return true;
+bool RayRenderer::splatOverlay(bool geometry) const {
+    return m_splatPass && (geometry ? m_splatPass->geometry : m_splatPass->view.gain > 0);
 }
 
 // Place Gaussians on every matte mesh. This takes seconds, so the result
@@ -1958,7 +1944,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.down = -m_camera.up();
     v.forward = m_camera.forward();
     v.gain = 1;
-    v.meshes = 7; // tells the shaders to compare depths
+    v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
