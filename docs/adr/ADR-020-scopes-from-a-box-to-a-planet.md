@@ -28,6 +28,8 @@ Today one flag, `manyInstances`, decides for the whole scene. It is on for every
 
 ## What is Ray and what is not
 
+At its core Ray is a light scheduler. It has a fixed time for each frame, about 16 ms, and a world in which more is wrong or unknown than that time can put right. So each frame spends its time where the picture gains the most: on what is large on the screen and least certain. Light that was worked out once is kept and used again until something changes. Drawing with rays, triangles or Gaussians is how it pays, and not what it is.
+
 Ray draws the reality it is given. It does not decide what that reality is. There are many ways to simulate erosion, water, weather or plants, and a better one than ours may come at any time. Then Ray draws that one instead, without a change to the renderer.
 
 | Ray, the engine | A generator, outside of it |
