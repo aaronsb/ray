@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
             const auto sky = columns(weather, path, 20000);
             // Not where the path meets another front.
             bool plain = true;
-            for (int i = 0; i < 64; ++i) plain &= std::abs(sky[size_t(i) * 9 + 4].front - i * 25.) < 100 + 8. * i && (i > 50 || sky[size_t(i) * 9 + 4].warm > .5);
+            for (int i = 0; i < 64; ++i) plain &= std::abs(sky[size_t(i) * 9 + 4].front - i * 25.) < 100 + 8. * i && (i > 50 || sky[size_t(i) * 9 + 4].warm > .25);
             if (!plain) continue;
             ++walks;
             std::array<double, 4> sum{}, place{};
@@ -130,6 +130,54 @@ int main(int argc, char** argv) {
         for (size_t k = 0; k < kind.size(); ++k) east[kind[k]] += sides[2 * k].pressure > sides[2 * k + 1].pressure, ++count[kind[k]];
         printf("Near lows, %.0f %% of the warm fronts and %.0f %% of the cold ones lie to the east\n", 100 * east[1] / count[1], 100 * east[0] / count[0]);
         check(east[1] / count[1] > .7 && east[0] / count[0] < .3, "warm fronts lie to the east of a low, and cold ones to the west");
+    }
+
+    // Where one stretch of front ends and another begins, the sky on the cold
+    // side changes too. That border bends with the flow: followed from 250 km to
+    // some 1,100 km from the front, it strays from the straight line.
+    {
+        const auto look = [&](const Vec& p) {
+            std::vector<W::Column> c(5);
+            weather.columns({p, beside(p, 3e4, 0), beside(p, -3e4, 0), beside(p, 0, 3e4), beside(p, 0, -3e4)}, 60000, c.data(), 0);
+            struct { double warm, front, we, wn, fe, fn; } out{c[0].warm, c[0].front, (c[1].warm - c[2].warm) / 60, (c[3].warm - c[4].warm) / 60, (c[1].front - c[2].front) / 60, (c[3].front - c[4].front) / 60};
+            return out;
+        };
+        std::vector<double> strays, widths;
+        std::vector<Vec> begun;
+        for (size_t k = 0; k < all.size(); ++k) {
+            if (std::abs(all[k].warm) > .1 || std::abs(all[k].front - 300) > 60) continue;
+            Vec p = ball[k];
+            bool near = false;
+            for (const Vec& b : begun) near |= dot(b, p) > std::cos(300e3 / Planet::radius);
+            if (near) continue;
+            std::vector<Vec> line{p};
+            double go[2]{}, steep = 0;
+            for (int step = 0; step < 45; ++step) {
+                const auto at = look(p);
+                const double g = std::hypot(at.we, at.wn) + 1e-9;
+                double e = -at.wn / g, n = at.we / g;
+                // Away from the front at first, and then onward.
+                const double sign = step ? e * go[0] + n * go[1] : e * at.fe + n * at.fn;
+                if (sign < 0) e = -e, n = -n;
+                go[0] = e, go[1] = n, steep += g;
+                const double back = std::clamp(-at.warm / g, -20., 20.);
+                p = beside(p, (e * 25 + at.we / g * back) * 1e3, (n * 25 + at.wn / g * back) * 1e3);
+                line.push_back(p);
+                if (look(p).front > 1100 || look(p).front < 200) break;
+            }
+            if (look(p).front < 700) continue;
+            begun.push_back(ball[k]);
+            const Vec side = unit(cross(line.front(), line.back()));
+            double most = 0;
+            for (const Vec& q : line) most = std::max(most, std::abs(dot(q, side)));
+            strays.push_back(most / std::acos(std::min(1., dot(line.front(), line.back())))), widths.push_back(.7 * double(line.size() - 1) / steep); // from -.35 to .35
+        }
+        std::sort(strays.begin(), strays.end()), std::sort(widths.begin(), widths.end());
+        const double middle = strays.empty() ? 0 : strays[strays.size() / 2], wide = widths.empty() ? 0 : widths[widths.size() / 2];
+        printf("%zu borders between stretches of front stray from a straight line by %.0f %% of their length, and are %.0f km wide\n", strays.size(), 100 * middle, wide);
+        check(strays.size() >= 8, "there are borders to follow");
+        check(middle > .1, "borders behind a front bend with the flow");
+        check(wide > 80 && wide < 300, "one air shades into the other over some 100 to 200 km");
     }
 
     // ---- Kinds that do not belong together
@@ -217,6 +265,7 @@ int main(int argc, char** argv) {
         for (double lat : ships) printf("   %4.0f     ", lat);
         printf("\n");
         FILE* table = argc > 2 ? fopen((std::string(argv[2]) + "/zones.csv").c_str(), "w") : nullptr;
+        if (table) fprintf(table, "kind;latitude;percent here, planet without a sea;percent over the ocean seen from ships, September to November, Warren and others 1988 figure 11 d\n");
         for (const auto& z : zones) {
             std::array<double, 11> here{};
             double a = 0, b = 0, aa = 0, bb = 0, ab = 0;

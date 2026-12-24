@@ -82,6 +82,7 @@ struct Weather::Air::Kinds {
     Wave cells;
 
     explicit Kinds(const Air& air);
+    void bend(const Air& air);
     void read(const Air& air, const Vec& up, Four& from, Four& front) const;
 };
 
@@ -167,7 +168,7 @@ Weather::Air::Kinds::Kinds(const Air& air) {
             near = std::sqrt(near) * unit;
             float sum = 0, all = 1e-9f;
             for (auto k = first; k != last; ++k) {
-                const float off = (std::sqrt(away(*k)) * unit - near) / (.05f + .12f * near);
+                const float off = (std::sqrt(away(*k)) * unit - near) / (.05f + .18f * near);
                 if (off < 6) sum += std::exp(-off) * warm[*k], all += std::exp(-off);
             }
             float low = 0, high = 0;
@@ -182,6 +183,50 @@ Weather::Air::Kinds::Kinds(const Air& air) {
             fronts[k] = Four{sides[k] > 0 ? near : -near, sum / all, std::min(low, 1.f), std::min(high, 1.f)};
         }
     });
+    bend(air);
+}
+
+// A front changes its kind at some point along it, and the sky behind would
+// change on a straight line from there. But the wind has carried that air on
+// since then, further in some places than in others. So each place asks what the
+// front was where its air has been, at the same distance from the front.
+void Weather::Air::Kinds::bend(const Air& air) {
+    constexpr int row = side + 2 * spare, steps = 6;
+    constexpr float past = .30f / steps; // of the time that weather.cpp follows the air
+    std::vector<Four> bent = fronts;
+    parallel(6 * row, [&](int line) {
+        for (int first = 0; first < row; first += lanes) {
+            std::array<Vec, lanes> at;
+            bool some = false;
+            for (int k = 0; k < lanes; ++k) {
+                const int i = std::min(first + k, row - 1);
+                at[size_t(k)] = towards(line / row, (i - spare + .5) / side * 2 - 1, (line % row - spare + .5) / side * 2 - 1);
+                const float d = fronts[size_t(line) * row + i][0];
+                some |= d > 0 && d < 2.2f;
+            }
+            if (!some) continue;
+            for (int s = 0; s < steps; ++s) {
+                F3 p;
+                for (int k = 0; k < lanes; ++k) p.x[k] = float(at[size_t(k)][0]), p.y[k] = float(at[size_t(k)][1]), p.z[k] = float(at[size_t(k)][2]);
+                const F3 w = air.flow(p, 0);
+                for (int k = 0; k < lanes; ++k) {
+                    Vec& u = at[size_t(k)];
+                    const Vec e = unit(cross({0, 1, 0}, u)), n = cross(u, e), v{w.x[k], w.y[k], w.z[k]};
+                    const double h = 60 * km;
+                    const auto front = [&](const Vec& p) { return double(Air::read(fronts, side, unit(p))[0]); };
+                    Vec into = e * (front(u + e * h) - front(u - e * h)) + n * (front(u + n * h) - front(u - n * h));
+                    into = into * (1 / std::sqrt(dot(into, into) + 1e-12));
+                    // At the front itself, its own wind has just been asked.
+                    u = unit(u - (v - into * dot(v, into)) * (past * rules::step(.05, .5, front(u))));
+                }
+            }
+            for (int k = 0; k < lanes && first + k < row; ++k) {
+                Four& to = bent[size_t(line) * row + first + k];
+                if (to[0] > 0 && to[0] < 2.2f) to[1] = Air::read(fronts, side, at[size_t(k)])[1];
+            }
+        }
+    });
+    fronts = std::move(bent);
 }
 
 // Both maps at a place. Away from the edges of the cube they share one face and
@@ -239,7 +284,8 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
         const F dx = p.x - float(home[0]), dy = p.y - float(home[1]), dz = p.z - float(home[2]);
         const F away = root(dx * dx + dy * dy + dz * dz), fair = 1 - airy::step(float(120 * km), float(700 * km), away);
         const F d = front + .07f * b0 + .035f * b1;
-        const F mild = airy::step(.36f, .56f, y), cold = airy::step(-.05f, .05f, d), comes = airy::step(-.3f, .3f, warm);
+        warm += (.24f * b0 + .14f * b1) * airy::step(.05f, .40f, d);
+        const F mild = airy::step(.36f, .56f, y), cold = airy::step(-.05f, .05f, d), comes = airy::step(-.35f, .35f, warm);
         F w[states]{};
         const auto put = [&](State s, F much) {
             for (F& x : w) x *= 1 - much;

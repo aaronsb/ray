@@ -185,7 +185,7 @@ def slices(folder):
 
 
 def zones(folder):
-    rows = [line.split(";") for line in (folder / "zones.csv").read_text().split("\n") if line]
+    rows = [line.split(";") for line in (folder / "zones.csv").read_text().split("\n")[1:] if line]
     kinds = list(dict.fromkeys(r[0] for r in rows))
     fig, axes = plt.subplots(2, 3, figsize=(16, 8.5), constrained_layout=True)
     for ax, kind in zip(axes.flat, kinds):
