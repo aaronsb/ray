@@ -25,22 +25,22 @@ def lake(wind, camera, extra=""):
 
 
 def test_order(directory):
-    # A white bank, a black wall behind it, still water and an eye 2.5 m above
-    # it. From the waterline down it shows the bank, then the wall. Flat water
+    # A white bank, a black wall behind it, still water and an eye 1 m above it.
+    # From the waterline down it shows the bank, then the wall. Flat water
     # far away once mirrored more than a degree too high and began with the wall.
-    eye = LEVEL + .13 + 2.5
-    camera = f"(camera (at 1520 {eye} -2650) (target 1520 {eye} -3080))"
-    image = capture(directory, lake(0, camera, WALLS + "(render (focal-length 150))\n"), 60)
-    x, pixel = image.width // 2, 150 / 24 * image.height
+    eye = LEVEL + 1
+    camera = f"(camera (at 1520 {eye} -2880) (target 1520 {eye} -3080))"
+    image = capture(directory, lake(0, camera, WALLS), 60)
+    x, pixel = image.width // 2, 30 / 24 * image.height
     column = [sum(image.getpixel((x, y))) / 3 for y in range(image.height)]
     middle = image.height / 2
-    # Heights over the water as they look 430 m away, for things and images.
-    row = lambda above, away=430: round(middle + pixel * (2.5 - above) / away)
-    bank, image_bank, image_wall = column[row(1.5)], column[row(-1.5)], column[row(-12, 460)]
+    # Heights over the water as they look 200 m away, for things and images.
+    row = lambda above, away=200: round(middle + pixel * (1 - above) / away)
+    bank, image_bank, image_wall = column[row(1.5)], column[row(-1.5)], column[row(-12, 230)]
     print("still water: bank %.0f, its image %.0f, image of the wall behind it %.0f" % (bank, image_bank, image_wall))
     assert bank > 100, "the bank is not where the test expects it"
     assert image_bank > image_wall + 40, "the water at the bank mirrors what lies behind it"
-    rows = [column[y] > (image_bank + image_wall) / 2 for y in range(row(0) + 2, row(-12, 460))]
+    rows = [column[y] > (image_bank + image_wall) / 2 for y in range(row(0) + 2, row(-12, 230))]
     turns = sum(a != b for a, b in zip(rows, rows[1:]))
     assert rows[0] and turns == 1, "bank and wall are out of order in the water"
 
