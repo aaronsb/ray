@@ -6,11 +6,13 @@ import random
 import re
 import shutil
 import tempfile
+import time
 
 from PIL import Image, ImageChops
 
 from images import capture
 from live_splats import Viewer
+from places import planet
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
@@ -42,16 +44,30 @@ def cast(on, off):
     return 100 * sum(g > 40 and g > 1.5 * r and g > 1.5 * b for r, g, b in more) / len(more)
 
 
-PLANET = Path("scenes/planet/continents.scene")
-
-
-def from_space(away):
-    """The planet with continents from so many meters above the start, on its day side."""
-    plants = PLANET.with_name("plants.inc").resolve()
-    scene = re.sub(r"\(viewpoint .*\)\n", "", PLANET.read_text().replace('"plants.inc"', f'"{plants}"'))
-    # Toward the sun and up. The target is the middle of the ball.
-    eye = [away * k for k in (-.295, .869, -.397)]
-    return re.sub(r"\(camera .*\)", "(camera (at %.0f %.0f %.0f) (target 0 -6371000 0))" % tuple(eye), scene)
+def balls(directory, distances):
+    """The planet with continents from so many meters up, looking down on its day side. Yields the pixels of the ball."""
+    with Viewer(planet(directory, "continents")) as viewer:
+        shot = directory / "ball.png"
+        for away in distances:
+            viewer.send("goto", f"1-plates@29.3,28,{away:.0f},0,-90")
+            last, end = None, time.monotonic() + 30
+            while True:  # until the eye has got used to the light
+                time.sleep(1)
+                shot.unlink(missing_ok=True)
+                viewer.send("save-image", str(shot))
+                viewer.wait(shot.exists)
+                time.sleep(.3)
+                with Image.open(shot) as picture:
+                    picture.load()
+                there = float(picture.info["Place"].split(",")[2])
+                assert abs(there / away - 1) < 1e-3, f"the camera is at {there:.0f} m instead of {away:.0f} m"
+                inside = disc(picture.convert("RGB"))
+                now = sum(map(sum, inside)) / len(inside)
+                if last is not None and abs(now - last) < 1:
+                    break
+                assert time.monotonic() < end, "the light does not come to rest"
+                last = now
+            yield away, inside
 
 
 def disc(picture):
@@ -134,8 +150,7 @@ def test_ground_from_space(directory):
     # Rays once ended at 100,000 km, and beyond that the ball lost its seas and
     # its land. From twice as far away it has the same colors.
     seen = []
-    for away in (8.5e7, 1.7e8, 6e8):
-        inside = disc(capture(directory, from_space(away), 200))
+    for away, inside in balls(directory, (8.5e7, 1.7e8, 6e8)):
         mean = [sum(p[k] for p in inside) / len(inside) for k in range(3)]
         seen.append((mean[2] - mean[0]) / sum(mean))
         print("from %.0f km: mean color %.0f %.0f %.0f of %d pixels, blue against red %.3f" % (away / 1000, *mean, len(inside), seen[-1]))
