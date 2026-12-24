@@ -84,7 +84,7 @@ A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_la
 3. **Place.** `LiveLand::place` copies a few finished tiles per frame into fixed slots. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians.
 4. **Draw maps.** `LiveLand::refreshMaps` has a thread draw the shadows of plants, hills and clouds and the leaves over the ground. When the camera has gone far, the origin of the scene moves together with new maps.
 5. **Pick.** `LevelPass::pick` in [splat.cpp](../src/apps/ray/splat.cpp) decides for each plant between triangles and a level of Gaussians, and [world_tree.cpp](../src/apps/ray/world_tree.cpp) builds one ray tree over the instances that rays need. [lamps.cpp](../src/apps/ray/lamps.cpp) writes the tree of lamps.
-6. **Render.** Pass 30 of [ray.comp](../shaders/ray.comp) lights the air, and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, and the splat pass draws over the traced picture. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
+6. **Render.** Pass 30 of [ray.comp](../shaders/ray.comp) lights the air, and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, pass 34 restores the depth of dispersive glass, and the splat pass draws over the traced picture. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
 
 A window that has just opened stops waiting after 0.6 seconds and shows the tiles it has. A run with `--screenshot` waits for all of them in its first frame, and not for tiles that a moving camera needs later.
 
@@ -150,7 +150,10 @@ the IOR offset to both camera and photon shaders. Pass 7 reads the lens
 records as transmitted RGB, front reflection RGB, a 16-bit surface ID and
 two signed displacement bytes. Separate mesh and analytic ID ranges
 prevent a gather from pulling color across an object silhouette.
-This pass and the pupil passes 4–6 are mutually exclusive.
+This pass and the pupil passes 4–6 are mutually exclusive. On a landscape
+the records also hold the depth that Gaussians are compared with. Pass 0
+keeps a copy in the second plane, and pass 34 puts it back after the
+gather. Without storage for that plane, a landscape skips the gather.
 
 The [directional pinhole cache](../shaders/includes/field/optics.glsl)
 occupies an optional tail of binding 13. Flag 2048 enables lookup, and
