@@ -166,6 +166,18 @@ int main() {
     for (const auto reach : {glsl::shaftReach(3000, 40000), glsl::shaftReach(90000, 40000)})
         for (int k = 0; k <= 100; ++k) back = std::max(back, std::abs(double(glsl::shaftWhere(reach, glsl::shaftPlace(reach, k / 100.f))) - k / 100.));
     check(off < 1e-3 && back < 1e-4, "places on a ray and on a line find their way back");
+    // Hills on a stretch of a ray, against many places on it.
+    double hills = 0;
+    for (const float a : {-300.f, -30.f, -1.f, 0.f, 12.f, 400.f})
+        for (const float b : {-500.f, -9.f, 0.f, .05f, 25.f, 900.f}) {
+            double sum = 0;
+            for (int k = 0; k < 20000; ++k) {
+                const double s = std::clamp(.5 + .5 * (a + (b - a) * (k + .5) / 20000) / 13, 0., 1.);
+                sum += s * s * (3 - 2 * s) / 20000;
+            }
+            hills = std::max(hills, std::abs(sum - glsl::meanAbove(a, b, 13)));
+        }
+    check(hills < 1e-3, "the part of a stretch that lies above the shadow of a hill");
     // A step from light to shade against the exponential it stands for.
     double worst = 0;
     for (const float depth : {.01f, .3f, 1.f, 5.f, 40.f})

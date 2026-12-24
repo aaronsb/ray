@@ -14,16 +14,15 @@ const uint airTable = airStart+airMost.x*airMost.y*uint(airSlices/2), skyStart =
 // After the map of the sky, where hills keep the sun away: four grids around
 // the camera, each four times as wide as the last. A cell holds the height
 // that the shadow of the hills reaches. First comes the middle, the size of
-// the finest cell, and 1 if there is anything.
+// the finest cell, and the height of the highest shadow, or 0 if there is none.
 const int hillSide = 256, hillGrids = 4;
 const uint hillStart = skyStart+skyGrid.x*skyGrid.y;
 // Last the running sums of the shade, two cells for each place on a line.
 const uint shaftStart = hillStart+1u+uint(hillSide*hillSide*hillGrids);
-float hillShade(vec3 p, out bool sure) {
+struct HillTop { float height, cell, beyond; }; // beyond: 0 where the map knows it, 1 past its end
+HillTop hillTop(vec2 p) {
     vec4 place = canopy[hillStart];
-    sure = false;
-    if (place.w == 0.) return 1.;
-    vec2 off = p.xz-place.xy;
+    vec2 off = p-place.xy;
     float cell = place.z, reach = max(abs(off.x),abs(off.y));
     int grid = 0;
     while (grid < hillGrids-1 && reach > cell*float(hillSide/2-2)) { cell *= 4.; ++grid; }
@@ -31,12 +30,21 @@ float hillShade(vec3 p, out bool sure) {
     ivec2 c = ivec2(at);
     vec2 f = at-vec2(c);
     uint i = hillStart+1u+uint(grid*hillSide*hillSide+c.y*hillSide+c.x);
-    float top = mix(mix(canopy[i].x,canopy[i+1u].x,f.x),mix(canopy[i+uint(hillSide)].x,canopy[i+uint(hillSide)+1u].x,f.x),f.y);
-    // The edge widens a little with the cells and hides them. Nothing is known
-    // beyond the widest grid.
-    float edge = smoothstep(.40,.49,reach/(cell*float(hillSide)));
-    sure = abs(p.y-top) > 20.+1.5*cell;
-    return mix(smoothstep(-1.-.25*cell,1.+.25*cell,p.y-top),1.,grid == hillGrids-1 ? edge : 0.);
+    HillTop top;
+    top.height = mix(mix(canopy[i].x,canopy[i+1u].x,f.x),mix(canopy[i+uint(hillSide)].x,canopy[i+uint(hillSide)+1u].x,f.x),f.y);
+    top.cell = cell;
+    top.beyond = grid == hillGrids-1 ? smoothstep(.40,.49,reach/(cell*float(hillSide))) : 0.;
+    return top;
+}
+// The edge widens a little with the cells and hides them.
+float hillEdge(float cell) { return 1.+.25*cell; }
+float hillShade(vec3 p, out bool sure) {
+    sure = false;
+    if (canopy[hillStart].w == 0.) return 1.;
+    HillTop top = hillTop(p.xz);
+    float above = p.y-top.height, edge = hillEdge(top.cell);
+    sure = abs(above) > 20.+1.5*top.cell;
+    return mix(smoothstep(-edge,edge,above),1.,top.beyond);
 }
 float hillShade(vec3 p) { bool sure; return hillShade(p,sure); }
 uvec2 airGrid() { return min((uvec2(pc.width,pc.height)+7u)/8u+1u,airMost); }
@@ -244,12 +252,43 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, float lit, inout vec3 left
     left *= through;
     return light;
 }
-// The same between two heights in the shade of clouds and hills.
-vec3 airShaded(vec3 dir, float a, float b, vec3 sun, inout Shaft shaft, inout float height, inout vec3 left) {
-    float to = airHeight(pc.camPos+b*dir), lit = shaftLight(shaft,b,height,to);
-    height = to;
-    vec3 middle = pc.camPos+.5*(a+b)*dir;
-    if (airHeight(middle) < 6000.) lit *= hillShade(middle);
+
+// A ray on its way through the shade of clouds and hills: how high it is, how
+// far over the shadow of the hills, and whether it has left their map.
+struct AirPath { Shaft shaft; float height, y, over; bool past; };
+const float farOver = 1.e5; // over all hills, where nobody has to look
+AirPath airPath(vec3 dir, float from) {
+    AirPath path;
+    vec3 p = pc.camPos+from*dir;
+    path.shaft = shaftAlong(dir,from);
+    path.height = airHeight(p);
+    path.y = p.y;
+    path.over = farOver;
+    path.past = canopy[hillStart].w == 0.;
+    return path;
+}
+// The mean share of the sun that hills leave between two places on the ray.
+float hillsAlong(vec3 dir, float a, float b, inout AirPath path) {
+    if (path.past) return 1.;
+    float y = pc.camPos.y+b*dir.y, low = min(y,path.y), lit = 0.;
+    path.y = y;
+    if (low > canopy[hillStart].w+200.) { path.over = farOver; return 1.; }
+    if (path.over == farOver) path.over = pc.camPos.y+a*dir.y-hillTop(pc.camPos.xz+a*dir.xz).height;
+    // Ridges are narrow, so each step looks at four places.
+    for (int k=1; k<=4; ++k) {
+        vec3 p = pc.camPos+mix(a,b,.25*float(k))*dir;
+        HillTop top = hillTop(p.xz);
+        float over = p.y-top.height;
+        lit += .25*mix(meanAbove(path.over,over,hillEdge(top.cell)),1.,top.beyond);
+        path.over = over;
+        path.past = top.beyond == 1.;
+    }
+    return lit;
+}
+// The light of a stretch of the ray in that shade.
+vec3 airShaded(vec3 dir, float a, float b, vec3 sun, inout AirPath path, inout vec3 left) {
+    float height = airHeight(pc.camPos+b*dir), lit = shaftLight(path.shaft,b,path.height,height)*hillsAlong(dir,a,b,path);
+    path.height = height;
     return airBetween(dir,a,b,sun,lit,left);
 }
 // What the tables give for a sun of 1, in the units of the scene.
@@ -309,12 +348,12 @@ void airBlocks(uint i) {
         uvec2 block = uvec2(i%grid.x,i/grid.x);
         vec2 uv = 8.*vec2(block)/vec2(pc.width,pc.height);
         vec3 dir = getCameraRay(vec2(uv.x,1.-uv.y)).direction;
-        Shaft shaft = shaftAlong(dir,0.);
-        float height = airHeight(pc.camPos), a = 0.;
+        AirPath path = airPath(dir,0.);
+        float a = 0.;
         vec2 kept;
         for (int k=0; k<airSlices; ++k) {
             float b = airPlace(float(k+1)/float(airSlices),span.y);
-            light += airShaded(dir,a,b,sun,shaft,height,left);
+            light += airShaded(dir,a,b,sun,path,left);
             a = b;
             if ((k & 1) == 0) kept = airPack(scale*light);
             else canopy[airStart+(block.y*airMost.x+block.x)*uint(airSlices/2)+uint(k/2)] = vec4(kept,airPack(scale*light));
@@ -364,12 +403,11 @@ vec3 airLight(vec3 dir, float far) {
         if (ground) last = min(last,over/(-level+sqrt(square-over)));
         vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
         const int steps = 24;
-        Shaft shaft = shaftAlong(dir,first);
-        float height = airHeight(pc.camPos+first*dir);
+        AirPath path = airPath(dir,first);
         for (int k=0; k<steps; ++k) {
             float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
             if (ground) { a *= a; b *= b; } // closer steps near the ground
-            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,shaft,height,left);
+            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,path,left);
         }
         return scale*light;
     }

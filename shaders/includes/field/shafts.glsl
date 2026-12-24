@@ -60,6 +60,18 @@ float shadeLight(ShadeSum mean, float from, float to) {
     return clamp(1.-shadeLost(mean.heap,from,to)-shadeLost(mean.sheet,from,to),0.,1.);
 }
 
+// The mean of smoothstep(-edge,edge,x) for x that goes evenly from a to b: how
+// much of a stretch lies above the shadow of a hill.
+float areaAbove(float x, float edge) {
+    float s = clamp(.5+.5*x/edge,0.,1.);
+    return x > edge ? x : 2.*edge*s*s*s*(1.-.5*s);
+}
+float meanAbove(float a, float b, float edge) {
+    if (abs(b-a) > .01*edge) return clamp((areaAbove(b,edge)-areaAbove(a,edge))/(b-a),0.,1.);
+    float s = clamp(.5+.25*(a+b)/edge,0.,1.);
+    return s*s*(3.-2.*s);
+}
+
 // Distances of the samples on a line, in meters across the map. Lines start
 // where the map does, and near an eye above the map the samples lie closer.
 struct ShaftReach { float start, size, even; };
