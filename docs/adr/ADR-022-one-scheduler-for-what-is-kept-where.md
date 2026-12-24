@@ -169,9 +169,10 @@ A rule tuned on one scene can fail another. So every change to the scheduler run
 | Lake, from the shore and from above | Reflections: the same world wanted twice |
 | Crystals | Paths that bend, so what is needed lies outside the view |
 | Tallgrass prairie | Very many thin things at every distance, all moving |
+| Pendant, swinging | Light that is never at rest: each frame moves the diamond, its shadow and its sparks, so nothing remembered near it stays right |
 | Orbit, and the way down | The whole range of sizes, and new pieces faster than they can be made |
 
-For each scene the set keeps the time of a frame, the error against a settled picture after a tenth of a second, one second and ten, and the bytes in use. A change passes when no scene gets worse by more than its noise, or when the record says which one does and why. No scene may have a rule of its own. The prairie and the limits for each scene do not exist yet.
+For each scene the set keeps the time of a frame, the error against a settled picture after a tenth of a second, one second and ten, and the bytes in use. A change passes when no scene gets worse by more than its noise, or when the record says which one does and why. For the pendant, which never settles, the error is taken against a settled picture of the same moment. No scene may have a rule of its own. The prairie and the limits for each scene do not exist yet.
 
 ### Its boundary is plain data
 
