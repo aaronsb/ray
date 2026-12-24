@@ -451,28 +451,21 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     const float size = float(t.size());
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
+    if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine);
     const float near = magnified(n);
-    if (n.kind == Ground) {
-        const float pixel = r.m_camera.filmScale / float(r.m_window->swapChainImageSize().height()); // at a distance of 1
-        const auto d = middle(n) - eye;
-        const bool seen = n.coast && coasts > 0 && (focus.covers(d, n.radius()) || soon.covers(d, n.radius()));
-        return n.away < ground_split::reach(t, n.coast, seen, n.away, near, coasts, pixel, fine) * size;
-    }
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (t.level == 1) return n.away < reach * near;
     return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;
 }
 
-// What counts is the angle of a pixel and not the distance. A long lens, or
-// many lines, ask for finer tiles inside the view. Those outside stay as they
-// are. A tile that nobody asks for any more keeps its place until another
-// needs it, so a glance back costs nothing.
-float RayRenderer::LiveLand::magnified(const QVector3D& d, float radius) const {
-    return lens > 1 && (focus.covers(d, radius) || soon.covers(d, radius)) ? 1 + extra * (lens - 1) : 1;
+// A tile that nobody asks for any more keeps its place until another needs it,
+// so a glance back costs nothing.
+ground_split::View RayRenderer::LiveLand::view() const {
+    return {focus, soon, lens, extra, coasts, r.m_camera.filmScale / float(r.m_window->swapChainImageSize().height())};
 }
+float RayRenderer::LiveLand::magnified(const QVector3D& d, float radius) const { return view().magnified(d, radius); }
 float RayRenderer::LiveLand::magnified(const Node& n) const {
-    if (lens <= 1) return 1;
-    return magnified(middle(n) - eye, n.radius()) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
+    return lens <= 1 ? 1 : view().magnified(middle(n) - eye, n.radius(), n.split && n.split + 1 >= now);
 }
 
 // Forest in the middle of the picture shows single trees from further away. A
@@ -483,6 +476,14 @@ float RayRenderer::LiveLand::closer(const Node& n) const {
     const auto d = middle(n) - eye;
     const float share = (std::max(focus.at(d, n.radius()), soon.at(d, n.radius())) - focus.edge) / (1 - focus.edge);
     return (1 + extra * share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
+}
+
+// Tiles of ground that this frame asks for, and whether one is on its way.
+std::pair<int, bool> RayRenderer::LiveLand::groundAsked() const {
+    std::pair<int, bool> out{0, false};
+    for (const auto& [key, n] : nodes[Ground])
+        if (n->used == now) ++out.first, out.second |= !n->ready;
+    return out;
 }
 
 bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from) const { return planet && ground_split::hidden(tile, from); }
@@ -712,6 +713,8 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     QElapsedTimer begun;
     begun.start();
     bool lacking = false; // a tile found no place
+    const bool picture = first && r.m_capturePending;
+    if (picture) coasts = 0;
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
     for (;;) {
         // Bring what the threads made to the GPU, the nearest first.
@@ -755,6 +758,10 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             printf("land frame %llu full %d reach %.0f extra %.2f coasts %.2f without-slot %d slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, coasts, bare, room[0], room[1], splats * 1e-6);
             for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
         }
+        if (picture && !pending && !full && coasts < 1) {
+            const float more = ground_split::firstShare(coasts, groundAsked().first);
+            if (more > coasts) { coasts = more; continue; }
+        }
         if (!first || !pending || full) break;
         // A window shows coarse land early and refines it. A picture for a
         // file waits for all of it.
@@ -768,10 +775,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     // way back is slow, or tiles would come and go.
     // Coasts give way before all that, since they take the most slots of ground
     // and nothing else can.
-    int asked = 0;
-    bool waits = false;
-    for (auto& [key, n] : nodes[Ground])
-        if (n->used == now) ++asked, waits |= !n->ready;
+    const auto [asked, waits] = groundAsked();
     coasts = ground_split::coastShare(coasts, asked, waits);
     const bool stored = makeRoom() && !lacking;
     extra = stored ? std::min(1.f, extra + .002f) : std::max(0.f, extra - .05f);

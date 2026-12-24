@@ -1,6 +1,11 @@
 // The tiles of ground that a view asks for on a planet with coasts: that they
 // find a slot, that they come to rest, and that a coast looks sharp from orbit.
-// It walks the tiles as LiveLand::visit does, by the same rules, without a card.
+//
+// Which tile splits, what the lens and coasts add, what lies below the horizon
+// and how the share moves all come from ground_split.h, as in the viewer. The
+// walk from tile to tile and the frames are written anew here. So this test
+// cannot see a fault in LiveLand::visit or LiveLand::update, such as a share that
+// is never renewed, nor how long tiles take. RAY_LOG_LAND=1 shows those.
 #include "focus.h"
 #include "ground_split.h"
 #include <array>
@@ -57,19 +62,18 @@ class Tiles {
 struct Walk {
     Tiles& tiles;
     Vec eye;
-    Focus focus;
-    float film, pixel, lens;
-    float share = 1;
+    ground_split::View view;
     int frame = 0, asked = 0, shown = 0;
     bool waits = false;
     float widest = 0; // cell of a coast in the picture, in pixels
     int odd = 0;      // coasts with cells of 4 km beside ground with cells of 8 km
-    std::map<std::array<int64_t, 4>, int> since;
+    std::map<std::array<int64_t, 4>, int> since, split;
+    int delay = 6; // frames until a tile is ready
 
     bool ready(const Tile& t) {
         ++asked;
         const int first = since.try_emplace({t.face, t.level, t.x, t.z}, frame).first->second;
-        if (frame - first >= 6) return true;
+        if (frame - first >= delay) return true;
         waits = true;
         return false;
     }
@@ -79,33 +83,49 @@ struct Walk {
         const float away = ground_split::outside(d, n.axis, n.lo, n.hi).length(), radius = (n.hi - n.lo).length() / 2;
         QVector3D middle = -d;
         for (int k = 0; k < 3; ++k) middle += (n.lo[k] + n.hi[k]) / 2 * n.axis[k];
-        const bool seen = focus.covers(middle, radius);
-        const float near = lens > 1 && seen ? lens : 1;
-        if (t.level && away < ground_split::reach(t, n.coast, seen, away, near, share, pixel) * float(t.size())) {
+        const std::array<int64_t, 4> key{t.face, t.level, t.x, t.z};
+        const auto last = split.find(key);
+        if (view.splits(t, n.coast, middle, radius, away, last != split.end() && last->second + 1 >= frame)) {
             bool all = true;
             for (int i = 0; i < 4; ++i)
                 if (!ground_split::hidden(t.child(i), eye)) all &= ready(t.child(i));
             if (all) {
+                split[key] = frame;
                 for (int i = 0; i < 4; ++i)
                     if (!ground_split::hidden(t.child(i), eye)) visit(t.child(i));
                 return;
             }
         }
         ++shown;
-        if (n.coast && seen) widest = std::max(widest, float(t.cell()) / (away * pixel));
+        if (n.coast && view.sees(middle, radius)) widest = std::max(widest, float(t.cell()) / (away * view.pixel));
         // A tile that split lies up to one and a half times its width closer
         // than the furthest of its four.
         const float wide = float(Tile{0, ground_split::widest, 0, 0}.size());
-        odd += n.coast && t.level < ground_split::widest && away > (ground_split::fine * lens + 1.5f) * wide;
+        odd += n.coast && t.level < ground_split::widest && away > (ground_split::fine * view.lens * 1.1f + 1.5f) * wide;
     }
-    void next() {
+    void look() {
         asked = shown = odd = 0, waits = false, widest = 0;
         for (int face = 0; face < 6; ++face) {
             const Tile whole{face, Planet::levels - 1, 0, 0};
             if (!ground_split::hidden(whole, eye) && ready(whole)) visit(whole);
         }
-        share = ground_split::coastShare(share, asked, waits);
+    }
+    void next() {
+        look();
+        const float before = view.share;
+        view.share = ground_split::coastShare(before, asked, waits);
+        if (waits && view.share > before) hasty = true;
         ++frame;
+    }
+    bool hasty = false; // the share rose while tiles were on their way
+    // The first frame of a picture for a file, as in LiveLand::update.
+    void picture() {
+        delay = 0, view.share = 0;
+        for (look();; look()) {
+            const float more = ground_split::firstShare(view.share, asked);
+            if (more <= view.share) break;
+            view.share = more;
+        }
     }
 };
 
@@ -133,38 +153,64 @@ int main() {
             for (size_t i; (i = next++) < all.size();) {
                 const auto& [look, lens] = all[i];
                 const std::string name = std::string(look->name) + ", " + std::to_string(int(lens.lines)) + " lines, " + std::to_string(int(lens.millimeters)) + " mm";
-                const auto frames = [&](float share, int count, int& peak, float& least, float& most) {
-                    Walk w{tiles, start.toWorld(look->at), {}, 24 / lens.millimeters, 0, 1};
-                    w.pixel = w.film / lens.lines, w.lens = std::max(1.f, 1 / w.pixel / 1500), w.share = share;
-                    const Vec to = start.toWorld(look->to);
-                    w.focus.forward = narrow(unit({to[0] - w.eye[0], to[1] - w.eye[1], to[2] - w.eye[2]}));
-                    w.focus.right = QVector3D::crossProduct(w.focus.forward, narrow(unit(w.eye))).normalized();
-                    w.focus.down = QVector3D::crossProduct(w.focus.forward, w.focus.right);
-                    w.focus.corner = .5f * w.film * std::hypot(1.f, 1833.f / 997);
-                    peak = 0, least = 1, most = 0;
+                Walk first{tiles, start.toWorld(look->at), {}};
+                auto& view = first.view;
+                const float film = 24 / lens.millimeters;
+                view.pixel = film / lens.lines, view.lens = std::max(1.f, 1 / view.pixel / 1500);
+                const Vec to = start.toWorld(look->to);
+                view.focus.forward = narrow(unit({to[0] - first.eye[0], to[1] - first.eye[1], to[2] - first.eye[2]}));
+                view.focus.right = QVector3D::crossProduct(view.focus.forward, narrow(unit(first.eye))).normalized();
+                view.focus.down = QVector3D::crossProduct(view.focus.forward, view.focus.right);
+                view.focus.corner = .5f * film * std::hypot(1.f, 1833.f / 997);
+                view.soon = view.focus;
+                Walk bare = first; // the same without a rule for coasts
+                bare.view.share = 0, bare.delay = 0, bare.look();
+                const int plain = bare.asked;
+                Walk picture = first;
+                picture.picture();
+                int peak = 0;
+                float rest[2]{};
+                for (const int from : {0, 1}) {
+                    Walk w = first;
+                    w.view.share = float(from);
+                    float least = 1, most = 0;
+                    constexpr int count = 1700;
                     for (int f = 0; f < count; ++f) {
                         w.next();
                         peak = std::max(peak, w.asked);
-                        if (f >= count - 300) least = std::min(least, w.share), most = std::max(most, w.share);
+                        if (f >= count - 300) least = std::min(least, w.view.share), most = std::max(most, w.view.share);
                     }
-                    return w;
-                };
-                int peak = 0, plain = 0;
-                float least = 0, most = 0;
-                const Walk w = frames(1, 1100, peak, least, most);
-                Walk bare = w; // the same without a rule for coasts
-                bare.share = 0, bare.next(), plain = bare.asked;
-                char line[256];
-                std::snprintf(line, sizeof line, "%-32s %4d slots without the rule, %4d with it, %4d at most, share %.2f, coast cells up to %.1f pixels", name.c_str(), plain, w.asked, peak, w.share, w.widest);
-                said[i] = line;
-                check(least == most, name + ": tiles come to rest");
-                if (plain <= ground_split::most) check(w.asked <= ground_split::most && peak <= ground_split::room, name + ": every tile finds a slot");
-                else check(w.share == 0, name + ": coasts ask for nothing where there is no room anyway");
-                if (std::string(look->name) == "orbit" && lens.millimeters == 30 && lens.lines < 1200) check(w.share == 1 && w.widest < 2.3f, name + ": coasts have cells of 2 pixels");
-                check(w.odd == 0, name + ": no coast shows mountains that its surroundings hide");
+                    const std::string here = name + (from ? "" : ", from a share of 0");
+                    check(least == most, here + ": tiles come to rest");
+                    check(!w.hasty, here + ": coasts ask for more only when all tiles are there");
+                    if (plain < ground_split::ample - 20) check(from ? true : w.view.share == 1 || w.asked >= ground_split::ample - 20, here + ": coasts come back while there is room");
+                    if (plain <= ground_split::most) check(w.asked <= ground_split::most && peak <= ground_split::room, here + ": every tile finds a slot");
+                    else check(w.view.share == 0, here + ": coasts ask for nothing where there is no room anyway");
+                    if (std::string(look->name) == "orbit" && lens.millimeters == 30 && lens.lines < 1200) check(w.view.share == 1 && w.widest < 2.3f, here + ": coasts have cells of 2 pixels");
+                    check(w.odd == 0, here + ": no coast shows mountains that its surroundings hide");
+                    rest[from] = w.view.share;
+                    if (!from) continue;
+                    char line[256];
+                    std::snprintf(line, sizeof line, "%-32s %4d slots without the rule, %4d with it, %4d at most, share %.2f, or %.2f from 0. A picture %d with %.1f. Coast cells up to %.1f pixels", name.c_str(), plain, w.asked, peak, rest[1], rest[0], picture.asked, picture.view.share, w.widest);
+                    said[i] = line;
+                }
+                if (plain <= ground_split::most) check(picture.asked <= ground_split::room, name + ": every tile of the first picture finds a slot");
+                if (plain < 700 && lens.lines < 1000) check(picture.view.share == 1, name + ": the first picture has its coasts");
             }
         });
     for (auto& t : pool) t.join();
+    // Mountains rise up to 9 km, and show over the horizon from 338 km away.
+    const Vec foot = unit(planet.home());
+    const auto along = [&](double km) {
+        const Vec side = unit(cross(foot, {0, 1, 0}));
+        const double a = km * 1000 / Planet::radius;
+        Vec out;
+        for (int k = 0; k < 3; ++k) out[k] = foot[k] * std::cos(a) + side[k] * std::sin(a);
+        return Planet::under(out, 0);
+    };
+    const Vec eye{foot[0] * (Planet::radius + 2), foot[1] * (Planet::radius + 2), foot[2] * (Planet::radius + 2)};
+    // The sea of trenches and hollows lies lower than height 0, which adds 80 km.
+    check(!ground_split::hidden(along(330), eye) && ground_split::hidden(along(440), eye), "what a summit of 9 km could show is not hidden, and what lies beyond is");
     for (const auto& s : said) printf("%s\n", s.c_str());
     if (failures) return printf("%d failed\n", int(failures)), 1;
     printf("ground split ok\n");

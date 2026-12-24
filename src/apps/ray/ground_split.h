@@ -1,6 +1,7 @@
 #pragma once
 // When a tile of ground gives way to four finer ones, and how much coasts may
 // ask for so that all tiles find a slot. Nothing here needs a renderer.
+#include "focus.h"
 #include "land_frame.h"
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,10 @@ inline float coastShare(float share, int asked, bool waiting) {
     if (asked > most) return std::max(0.f, share - .05f - .005f * float(asked - most));
     return asked < ample && !waiting ? std::min(1.f, share + .002f) : share;
 }
+// The first frame of a picture for a file waits for all of its tiles, and no
+// slot comes free within a frame. So coasts begin with nothing there, and get
+// more each time that all tiles are ready, as long as there is ample room.
+inline float firstShare(float share, int asked) { return asked < ample ? std::min(1.f, share + .1f) : share; }
 
 // Closer than this many times its width, a tile splits. `lens` tells how much
 // closer the picture brings things, and is 1 outside of it.
@@ -62,4 +67,24 @@ inline float reach(const Planet::Tile& tile, bool coast, bool seen, float away, 
     const float own = ground * lens;
     return coast && seen ? std::max(own, ground + share * (coastReach(tile, away, pixel, ground) - ground)) : own;
 }
+
+// What a camera makes of that. Places count from the eye.
+struct View {
+    Focus focus, soon;  // the view, and where it is turning to
+    float lens = 1;     // how much closer the picture brings things than an ordinary one
+    float extra = 1;    // the share of it that there is room for
+    float share = 1;    // of coasts
+    float pixel = 1e-3f; // its width at a distance of 1
+
+    bool sees(const QVector3D& middle, float radius) const { return focus.covers(middle, radius) || soon.covers(middle, radius); }
+    // What counts is the angle of a pixel and not the distance. A long lens, or
+    // many lines, ask for finer tiles inside the view. Those outside stay as
+    // they are. A tile that has just split stays split a little longer.
+    float magnified(const QVector3D& middle, float radius) const { return lens > 1 && sees(middle, radius) ? 1 + extra * (lens - 1) : 1; }
+    float magnified(const QVector3D& middle, float radius, bool held) const { return lens > 1 ? magnified(middle, radius) * (held ? 1.1f : 1.f) : 1; }
+    bool splits(const Planet::Tile& tile, bool coast, const QVector3D& middle, float radius, float away, bool held, float ground = fine) const {
+        const bool seen = coast && share > 0 && sees(middle, radius);
+        return tile.level && away < reach(tile, coast, seen, away, magnified(middle, radius, held), share, pixel, ground) * float(tile.size());
+    }
+};
 } // namespace ground_split

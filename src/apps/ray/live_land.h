@@ -150,6 +150,8 @@ struct RayRenderer::LiveLand {
     Node& want(Kind kind, const Tile& tile, const Node* parent = nullptr);
     void rank(Node& n) const;
     bool splits(Node& n) const;
+    ground_split::View view() const;
+    std::pair<int, bool> groundAsked() const;
     float closer(const Node& n) const;
     float magnified(const QVector3D& d, float radius) const;
     float magnified(const Node& n) const;
