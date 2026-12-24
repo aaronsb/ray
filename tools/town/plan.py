@@ -1,5 +1,5 @@
-"""Where the buildings stand: the streets follow from the lamps of town.inc, and
-houses line them.
+"""Where the buildings stand: the streets follow from the lamps of
+town-streets.inc, and houses line them.
 """
 import re
 from dataclasses import dataclass

@@ -204,7 +204,7 @@ if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
         DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
-    # The houses of its town take a few megabytes more. Its streets follow the
+    # The houses of its town take 28 MB more. Its streets follow the
     # ground, whose heights come from a small program.
     add_executable(town_ground tools/town/ground.cpp)
     target_link_libraries(town_ground PRIVATE ray_land)
@@ -213,7 +213,8 @@ if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
     add_custom_command(OUTPUT ${PLANTS}/town/town-hall.obj
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/generate.py --models ${PLANTS}/town --ground $<TARGET_FILE:town_ground>
-        DEPENDS ${MASONS} town_ground COMMENT "Building the houses of scenes/planet" VERBATIM)
+        DEPENDS ${MASONS} town_ground ${CMAKE_SOURCE_DIR}/scenes/planet/town-streets.inc ${CMAKE_SOURCE_DIR}/scenes/planet/town-floods.inc
+        COMMENT "Building the houses of scenes/planet" VERBATIM)
     add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj ${PLANTS}/town/town-hall.obj)
 else()
     message(WARNING "The build leaves out scenes/planet, since their plants cannot be grown. That takes Python 3 with NumPy, and a source folder that can be written to.")

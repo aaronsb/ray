@@ -213,7 +213,7 @@ class Town:
         self.floods = plan.read_lamps(SCENES / "town-floods.inc")
         self.rooms = plan.read_lamps(SCENES / "town-rooms.inc")
         self.streets = plan.find_streets(self.street_lamps)
-        self.views = [[float(k) for k in m.split()] for m in re.findall(r"\(at ([^)]+)\)", (SCENES / "town-views.inc").read_text())]
+        self.views = [[float(k) for k in m.split()] for name in ("town-views.inc", "town-glass-views.inc") for m in re.findall(r"\(at ([^)]+)\)", (SCENES / name).read_text())]
 
 
 OPEN = "mast", "square-lamp", "uplight"  # posts without a floor
@@ -516,9 +516,10 @@ def plant_faults(town):
     expect("a lamp in the open", "in no building")
     lamp.at = home
     part = check_views
-    town.views[0][1] -= 74
-    expect("a view from the ground", "too close to the ground")
-    town.views[0][1] += 74
+    for k, name in ((0, "of the town"), (-1, "of the glass")):
+        height, town.views[k][1] = town.views[k][1], town.views[k][1] - 74
+        expect(f"a view {name} from below the ground", "too close to the ground")
+        town.views[k][1] = height
     eye = list(town.views[2])
     town.views[2][:] = [float(c) for c in wall.mesh.v[wall.mesh.f[0]].mean(0) @ wall.axes.T + wall.at]
     town.views[2][1] += .1
