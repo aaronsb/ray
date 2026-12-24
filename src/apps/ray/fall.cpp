@@ -188,6 +188,7 @@ struct Fall::Impl {
         bool laid = false;
         uint32_t users = 0;
     };
+    std::shared_ptr<Workers> crew = Workers::ground(); // makes shapes
     std::unordered_map<Solids::Key, Ground> ground;
     uint64_t drops = 0, now = 0;
     double spare = 0;
@@ -297,7 +298,7 @@ struct Fall::Impl {
             auto task = std::make_shared<std::packaged_task<std::vector<Made>()>>([piece = g.piece, bounce = float(own.bounce)] { return shape(*piece, bounce); });
             g.making = task->get_future(), g.wanted = std::make_shared<char>();
             if (own.wait) (*task)();
-            else Workers::ground().add(far, [task, wanted = std::weak_ptr<char>(g.wanted)] { if (!wanted.expired()) (*task)(); });
+            else crew->add(far, [task, wanted = std::weak_ptr<char>(g.wanted)] { if (!wanted.expired()) (*task)(); });
         }
         if (!own.wait && g.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
         for (const auto& made : g.making.get()) {

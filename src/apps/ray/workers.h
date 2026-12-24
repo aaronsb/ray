@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -30,10 +31,18 @@ class Workers {
     }
     int size() const { return count; }
 
-    // For the ground below bodies: what LiveLand leaves free, 4 at most.
-    static Workers& ground() {
-        const int all = std::max(1, int(std::thread::hardware_concurrency()));
-        static Workers workers(std::clamp(all - all * 3 / 4, 1, 4));
+    // For the ground below bodies: what LiveLand leaves free, 4 at most. All who
+    // need it hold it, and its threads end with the last of them. As a static it
+    // would end after tables that its jobs still read.
+    static std::shared_ptr<Workers> ground() {
+        static std::mutex lock;
+        static std::weak_ptr<Workers> shared;
+        std::lock_guard hold(lock);
+        auto workers = shared.lock();
+        if (!workers) {
+            const int all = std::max(1, int(std::thread::hardware_concurrency()));
+            shared = workers = std::make_shared<Workers>(std::clamp(all - all * 3 / 4, 1, 4));
+        }
         return workers;
     }
 

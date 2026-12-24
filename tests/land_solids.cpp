@@ -199,6 +199,12 @@ int main() {
             for (const auto& t : std::filesystem::directory_iterator("/proc/self/task")) n += t.exists();
             return n;
         };
+        // One of them runs before the count. The first thread of a program can
+        // bring another one along, as with the thread checker.
+        const auto crew = Workers::ground();
+        std::promise<void> ran;
+        crew->add(0, [&] { ran.set_value(); });
+        ran.get_future().wait();
         const int before = threads();
         Fall f(solids);
         for (int i = 0; i < 128; ++i) {
@@ -217,7 +223,7 @@ int main() {
         int moving = 0, below = 0;
         for (size_t i = 0; i < f.count(); ++i) moving += !f.body(i).rests, below += clear(*solids, f.body(i).at) > .6;
         printf("128 bodies 3 km apart need %d threads more, and %.1f ms for the longest frame. %d still move after %.0f s\n", most - before, longest, moving, frames / 60.);
-        check(most - before <= Workers::ground().size() && Workers::ground().size() <= 4, "a fixed number of threads makes the ground");
+        check(most - before < crew->size() && crew->size() <= 4, "a fixed number of threads makes the ground");
         check(!moving && !below, "and all bodies come to rest on it");
     }
     // The nearest job comes first.

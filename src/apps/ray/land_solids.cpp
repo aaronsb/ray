@@ -84,6 +84,7 @@ struct Source {
 
 struct LandSolids::Impl {
     std::shared_ptr<const Source> source;
+    std::shared_ptr<Workers> workers = Workers::ground();
     struct Entry { std::shared_future<Made> made; uint64_t used = 0; };
     std::mutex lock;
     std::map<uint64_t, Entry> tiles;
@@ -141,7 +142,7 @@ std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait, doubl
             auto task = std::make_shared<std::packaged_task<Made()>>([source = m.source, tile] { return source->make(tileOf(tile)); });
             e.made = task->get_future().share();
             if (wait) (*task)();
-            else Workers::ground().add(far, [task] { (*task)(); });
+            else m.workers->add(far, [task] { (*task)(); });
             // The least recently used ones are evicted.
             while (m.tiles.size() > 48) {
                 auto oldest = m.tiles.end();
