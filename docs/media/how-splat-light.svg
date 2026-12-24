@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 664" width="1000" height="664" role="img" aria-labelledby="title desc">
+  <title id="title">How a splat gets its sunlight</title>
+  <desc id="desc">A splat looks up the rays cached for its place. Their share is mixed with an estimate from a map of shadows and from its surroundings. If it has few rays or its turn has come, it puts a query in a queue. A later pass sends the rays and caches what they met for the next frame.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; fill:#152e40 }
+      .b { font-weight:600 }
+    </style>
+    <marker id="splat" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#6a42a3"/></marker>
+    <marker id="light" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#8a5208"/></marker>
+    <marker id="ask" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b43d26"/></marker>
+  </defs>
+  <rect width="1000" height="664" rx="14" fill="#f5f7f7"/>
+  <rect x="24" y="48" width="190" height="124" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="119" y="94.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">A splat</text>
+  <text x="119" y="118.12" font-size="18" text-anchor="middle">in this frame, up</text>
+  <text x="119" y="141.16" font-size="18" text-anchor="middle">to 250 m away</text>
+  <rect x="300" y="24" width="420" height="172" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="510" y="58" font-size="20" style="fill:#8a5208" text-anchor="middle" class="b">The cache of sun rays</text>
+  <text x="510" y="88" font-size="18" text-anchor="middle">16.8 million places of 4 bytes</text>
+  <rect x="312" y="106" width="126" height="62" fill="#fff" stroke="#8a5208" stroke-width="1.5"/>
+  <text x="375" y="131" font-size="17" style="fill:#4c6070" text-anchor="middle">20 bits</text>
+  <text x="375" y="156" font-size="18" text-anchor="middle" class="b">who</text>
+  <rect x="441" y="106" width="87" height="62" fill="#fff" stroke="#8a5208" stroke-width="1.5"/>
+  <text x="484.5" y="131" font-size="17" style="fill:#4c6070" text-anchor="middle">4 bits</text>
+  <text x="484.5" y="156" font-size="18" text-anchor="middle" class="b">when</text>
+  <rect x="531" y="106" width="87" height="62" fill="#fff" stroke="#8a5208" stroke-width="1.5"/>
+  <text x="574.5" y="131" font-size="17" style="fill:#4c6070" text-anchor="middle">4 bits</text>
+  <text x="574.5" y="156" font-size="18" text-anchor="middle" class="b">rays</text>
+  <rect x="621" y="106" width="87" height="62" fill="#fff" stroke="#8a5208" stroke-width="1.5"/>
+  <text x="664.5" y="131" font-size="17" style="fill:#4c6070" text-anchor="middle">4 bits</text>
+  <text x="664.5" y="156" font-size="18" text-anchor="middle" class="b">lit</text>
+  <path d="M214 110 299 110" fill="none" stroke="#6a42a3" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#splat)"/>
+  <text x="257" y="99" font-size="18" style="fill:#4c6070" text-anchor="middle">look up</text>
+  <rect x="782" y="48" width="194" height="124" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="879" y="94.56" font-size="20" style="fill:#8a5208" text-anchor="middle" class="b">Its sunlight</text>
+  <text x="879" y="118.12" font-size="18" text-anchor="middle">rays that got</text>
+  <text x="879" y="141.16" font-size="18" text-anchor="middle">through / sent</text>
+  <path d="M720 110 781 110" fill="none" stroke="#8a5208" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#light)"/>
+  <rect x="560" y="258" width="416" height="122" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="768" y="303.56" font-size="20" style="fill:#8a5208" text-anchor="middle" class="b">An estimate, while rays are few</text>
+  <text x="768" y="327.12" font-size="18" text-anchor="middle">a map of the shadows of plants,</text>
+  <text x="768" y="350.16" font-size="18" text-anchor="middle">and the share of the cell around</text>
+  <path d="M879 258 879 173" fill="none" stroke="#8a5208" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#light)"/>
+  <rect x="24" y="258" width="420" height="122" rx="8" fill="#fbe5df" stroke="#b43d26" stroke-width="2"/>
+  <text x="234" y="303.56" font-size="20" style="fill:#b43d26" text-anchor="middle" class="b">A query</text>
+  <text x="234" y="327.12" font-size="18" text-anchor="middle">at once if it has no ray, then every</text>
+  <text x="234" y="350.16" font-size="18" text-anchor="middle">8th frame, later every 128th</text>
+  <path d="M119 172 119 257" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#ask)"/>
+  <rect x="24" y="474" width="280" height="112" rx="8" fill="#fbe5df" stroke="#b43d26" stroke-width="2"/>
+  <text x="164" y="514.56" font-size="20" style="fill:#b43d26" text-anchor="middle" class="b">The queue</text>
+  <text x="164" y="538.12" font-size="18" text-anchor="middle">up to 524,288 rays</text>
+  <text x="164" y="561.16" font-size="18" text-anchor="middle">in one frame</text>
+  <path d="M164 380 164 473" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#ask)"/>
+  <rect x="390" y="474" width="324" height="112" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="552" y="514.56" font-size="20" style="fill:#00706a" text-anchor="middle" class="b">One pass sends them all</text>
+  <text x="552" y="538.12" font-size="18" text-anchor="middle">in groups of 256, each to</text>
+  <text x="552" y="561.16" font-size="18" text-anchor="middle">another point of the sun</text>
+  <path d="M304 530 389 530" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#ask)"/>
+  <path d="M500 474 500 197" fill="none" stroke="#8a5208" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#light)"/>
+  <text x="516" y="430" font-size="18" style="fill:#4c6070">cache the result</text>
+  <text x="516" y="453" font-size="18" style="fill:#4c6070">for the next frame</text>
+  <circle cx="910" cy="462" r="28" fill="#f3b63c" stroke="#8a5208" stroke-width="2"/>
+  <ellipse cx="782" cy="562" rx="28" ry="14" transform="rotate(-20 782 562)" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <path d="M796 549 892 444" fill="none" stroke="#8a5208" stroke-width="2" stroke-linejoin="round" marker-end="url(#light)"/>
+  <path d="M803 557 896 485" fill="none" stroke="#8a5208" stroke-width="2" stroke-linejoin="round" marker-end="url(#light)"/>
+  <text x="976" y="612" font-size="18" style="fill:#4c6070" text-anchor="end">the disk gives soft edges</text>
+  <text x="24" y="640" font-size="19">All splats go on to be drawn. None waits for a ray.</text>
+</svg>

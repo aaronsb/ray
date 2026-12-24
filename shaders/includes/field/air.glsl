@@ -7,7 +7,7 @@ const float airRadius = 6371000., airTop = 100000.;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airSteps = 16, airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
-const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells); // blocks, then the tables, then the map
+const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells+softCells*softCells); // blocks, then the tables, then the map
 const uint airTable = airStart+airMost.x*airMost.y*uint(airSteps), skyStart = airTable+uint(airWide*airHigh+airBounce*airBounce);
 // After the map of the sky, where hills keep the sun away: four grids around
 // the camera, each four times as wide as the last. A cell holds the height
@@ -113,7 +113,7 @@ vec3 airScale(out vec3 sun) {
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
 void adaptEye() {
-    if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
+    if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
