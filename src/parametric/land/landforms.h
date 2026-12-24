@@ -1,0 +1,89 @@
+#pragma once
+#include <array>
+#include <charconv>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace parametric {
+
+// Where the large shape of a planet comes from: continents, floors of oceans,
+// chains of mountains. A source answers for places, and nobody asks how it
+// knows. It may be a formula, a map from a file or a simulation. The planet
+// adds all that is finer than some kilometers by its own rules, and asks a
+// source for four numbers alone.
+struct Landform {
+    double height = 0;    // meters above the level that its coasts are made for
+    double mountains = 0; // 0 for a plain, 1 for a chain of mountains
+    double worn = 0;      // 0 if they are young and sharp, 1 if old and round
+    double detail = 1;    // how much finer ground there is, less on the floor of an ocean
+};
+
+class Landforms {
+  public:
+    using Vec = std::array<double, 3>;
+    // Noise of the planet, about -1 to 1, for the places asked about: the sum of
+    // waves from one length to another, in meters, halved each time, and each
+    // `less` times as high as the one before. Layers from 60 to 79 are for sources.
+    using Noise = std::function<std::vector<double>(int layer, double from, double to, double less)>;
+    virtual ~Landforms() = default;
+    // Directions have length 1. What cells this wide, in meters, cannot show may
+    // be left out. The answer has to be the same whenever a place is asked for,
+    // to the last bit and from any thread, because tiles share their edges.
+    virtual std::vector<Landform> at(const std::vector<Vec>& up, double cell, const Noise& noise) const = 0;
+    // A good place to begin: dry land. Without one, the planet looks for it.
+    virtual std::optional<Vec> start() const { return {}; }
+};
+
+// What moving plates leave behind, worked out without moving them: 9 to 14 of
+// them, each with a direction and most with a continent. The continents reach
+// `edge` kilometers further than they were laid out. platesFor() in planet.h
+// finds the edge for a share of sea. `count` sets the number of plates, from 3
+// to 16, and with 0 the seed draws it.
+std::shared_ptr<const Landforms> plates(int64_t seed, double edge, int count = 0);
+
+// The sources that a scene can name, with their parameters. Whoever reads a
+// scene checks it against this list and needs none of the code behind it.
+struct LandformsKind {
+    struct Parameter { const char* name; double low, high; }; // whole numbers
+    const char* name;
+    double sea; // the share of the surface under water unless the scene sets it, 0 to 1
+    std::vector<Parameter> parameters;
+};
+inline const std::vector<LandformsKind>& landformsKinds() {
+    // 71 % is the share of the Earth. For planets with plates it is a working
+    // assumption, and a scene can set another.
+    static const std::vector<LandformsKind> all{{"noise", 0, {}}, {"plates", .71, {{"count", 3, 16}, {"seed", 0, 1e9}}}};
+    return all;
+}
+
+// A planet as a scene describes it.
+struct PlanetSpec {
+    static constexpr double mostSea = .95; // above that there may be no dry place to start
+    int64_t seed = 1;
+    std::string landforms = "noise";
+    std::map<std::string, double> values; // the parameters that the scene sets
+    double sea = 0;                       // share of the surface under water, 0 to 1
+    // For addresses. Two planets that differ have different names, and a planet
+    // that sets nothing but its seed is called by that.
+    std::string name() const {
+        std::string out = std::to_string(seed);
+        const auto number = [](double v) { // the same in every language of the system
+            char text[512];
+            return std::string(text, std::to_chars(text, text + sizeof text, v, std::chars_format::fixed).ptr);
+        };
+        for (const auto& kind : landformsKinds())
+            if (landforms == kind.name) {
+                if (&kind != &landformsKinds().front()) out += "-" + landforms;
+                for (const auto& [key, value] : values) out += "-" + key + number(value);
+                if (sea != kind.sea) out += "-sea" + number(sea);
+            }
+        return out;
+    }
+};
+
+} // namespace parametric

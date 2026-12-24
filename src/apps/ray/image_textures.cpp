@@ -107,15 +107,19 @@ void RayRenderer::createImageBuffer() {
     if (!features.textureCompressionBC && !(paths.empty() && sets.empty())) qWarning("This device reads no compressed pictures, using the material colors");
     const size_t limit = features.textureCompressionBC ? largest / 4 : 0;
 
-    std::vector<texture::Compressed> pictures{texture::compress({[] {
-        texture::Plane white(1, 1, 3);
-        std::fill(white.data.begin(), white.data.end(), 1.f);
-        return white;
-    }()}, texture::Kind::Color)};
+    // All shaders name the array, and it needs an entry. Every device reads this one.
+    std::vector<texture::Compressed> pictures{{texture::Kind::Plain, 1, 1, {{255, 255, 255, 255}}}};
+    const auto& limits = m_window->physicalDeviceProperties()->limits;
+    // The last limit counts the other bindings too, fewer than 64.
+    const size_t most = std::min({limits.maxPerStageDescriptorSampledImages, limits.maxDescriptorSetSampledImages, std::max(65u, limits.maxPerStageResources) - 64});
     size_t bytes = 0;
-    // Returns 0, the white one, if there is no room.
+    // Returns 0, the white one, if the device cannot take the picture.
     const auto keep = [&](texture::Compressed picture, const QString& name) {
-        if (bytes + picture.bytes() > limit) {
+        if (uint32_t(std::max(picture.width, picture.height)) > limits.maxImageDimension2D) {
+            qWarning("Texture %s is wider or higher than the %u texels this device allows, using the material color", qPrintable(name), limits.maxImageDimension2D);
+            return 0u;
+        }
+        if (bytes + picture.bytes() > limit || pictures.size() >= most) {
             if (limit) qWarning("No room for texture %s, using the material color", qPrintable(name));
             return 0u;
         }
@@ -288,7 +292,7 @@ static VkFormat formatOf(texture::Kind kind) {
         case texture::Kind::Pair: return VK_FORMAT_BC5_UNORM_BLOCK;
         case texture::Kind::Value: return VK_FORMAT_BC4_UNORM_BLOCK;
         case texture::Kind::Pieces: return VK_FORMAT_R8G8_UNORM;
-        case texture::Kind::Palette: return VK_FORMAT_R8G8B8A8_UNORM;
+        case texture::Kind::Plain: return VK_FORMAT_R8G8B8A8_UNORM;
     }
     return VK_FORMAT_UNDEFINED;
 }

@@ -1,0 +1,35 @@
+; Ten small lamps and a few columns. Many shadows cross on the floor and
+; the back wall, which is what the shadow cells of docs/how-it-works.md share.
+(physics off)
+(render (caustics off) (focal-length 32))
+(camera (at 0 3.2 9.6) (target 0 1.5 0))
+(sun (intensity 0) (ambient 0.01))
+(background 0.01 0.01 0.012)
+
+(material plaster (type diffuse) (rgb 0.74 0.73 0.70))
+(material brick (type diffuse) (rgb 0.60 0.22 0.14))
+(material slate (type diffuse) (rgb 0.20 0.30 0.42))
+(material warm (type emissive) (rgb 1 0.72 0.42) (emissive 60))
+(material cool (type emissive) (rgb 0.55 0.75 1) (emissive 60))
+
+(shape (box (at 0 -0.1 0) (half 5 0.1 5)) plaster)
+(shape (box (at 0 2.5 -5.1) (half 5.2 2.6 0.1)) plaster)
+(shape (box (at -5.1 2.5 0) (half 0.1 2.6 5)) brick)
+(shape (box (at 5.1 2.5 0) (half 0.1 2.6 5)) slate)
+
+(shape (cylinder (at -2.6 0 -1.6) (r 0.3) (h 3.2)) plaster)
+(shape (cylinder (at -0.9 0 -2.6) (r 0.3) (h 3.2)) plaster)
+(shape (cylinder (at 0.9 0 -2.6) (r 0.3) (h 3.2)) plaster)
+(shape (cylinder (at 2.6 0 -1.6) (r 0.3) (h 3.2)) plaster)
+(shape (box (at 0 0.45 0.2) (half 0.7 0.45 0.7) (rotate 0 24 0)) plaster)
+
+(shape (sphere (at -4.0 2.9 -3.6) (r 0.09)) warm)
+(shape (sphere (at -1.8 3.6 -3.9) (r 0.09)) cool)
+(shape (sphere (at 0.0 2.7 -3.9) (r 0.09)) warm)
+(shape (sphere (at 1.8 3.6 -3.9) (r 0.09)) cool)
+(shape (sphere (at 4.0 2.9 -3.6) (r 0.09)) warm)
+(shape (sphere (at -3.8 1.9 0.4) (r 0.09)) cool)
+(shape (sphere (at 3.8 1.9 0.4) (r 0.09)) cool)
+(shape (sphere (at -1.6 2.6 1.8) (r 0.09)) warm)
+(shape (sphere (at 1.6 2.6 1.8) (r 0.09)) warm)
+(shape (sphere (at 0.0 3.8 -0.6) (r 0.09)) warm)

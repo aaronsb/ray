@@ -237,6 +237,7 @@ int main(int argc, char* argv[]) {
             inst.functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &offered);
             features.features.textureCompressionBC |= offered.textureCompressionBC;
             features.features.samplerAnisotropy |= offered.samplerAnisotropy;
+            features.features.shaderSampledImageArrayDynamicIndexing |= offered.shaderSampledImageArrayDynamicIndexing;
         });
 
         // Set scene file if specified

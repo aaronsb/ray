@@ -212,8 +212,8 @@ inline void valueBlock(const float* texel, bool negative, uint8_t* out) {
 }
 
 // Normal holds two values from -1 to 1, Pair two and Value one from 0 to 1.
-// Pieces and Palette stay as they are: two bytes a texel, and four.
-enum class Kind { Color, Normal, Pair, Value, Pieces, Palette };
+// Pieces and Plain stay as they are: two bytes a texel, and four.
+enum class Kind { Color, Normal, Pair, Value, Pieces, Plain };
 inline int blockBytes(Kind kind) { return kind == Kind::Value ? 8 : 16; }
 
 // All blocks of one level. Colors arrive in linear light and leave as sRGB.
@@ -368,7 +368,7 @@ inline Pieces pieces(const std::vector<uint8_t>& number, int w, int h, int most 
 inline Compressed palette(std::vector<std::array<float, 3>> colors) {
     std::array<double, 3> mean{};
     for (const auto& c : colors) for (int k = 0; k < 3; ++k) mean[k] += c[k]/colors.size();
-    Compressed out{Kind::Palette, int(colors.size()), 1, {std::vector<uint8_t>(colors.size()*4, 255)}};
+    Compressed out{Kind::Plain, int(colors.size()), 1, {std::vector<uint8_t>(colors.size()*4, 255)}};
     for (size_t i = 0; i < colors.size(); ++i) for (int k = 0; k < 3; ++k)
         out.level[0][4*i + k] = uint8_t(std::clamp(std::lround(128*colors[i][k]/mean[k]), 0l, 255l));
     return out;

@@ -1,7 +1,8 @@
 # What converges in Ray?
 
 For a visual introduction, start with [Rays and splats](rays-and-splats.md)
-or [download the seven-page PDF](rays-and-splats.pdf).
+or [download the seven-page PDF](rays-and-splats.pdf). [How light gathers](how-light-gathers.md)
+gives an overview of all caches of light, also on a land.
 
 ![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-guided.png)
 
