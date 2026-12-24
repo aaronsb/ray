@@ -167,6 +167,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
+    src/apps/ray/residency.cpp
+    src/apps/ray/tile_store.cpp
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
@@ -334,8 +336,17 @@ if(BUILD_TESTING)
     add_executable(planet_test tests/planet.cpp)
     target_link_libraries(planet_test PRIVATE ray_land Threads::Threads)
     add_test(NAME planet COMMAND planet_test)
-    add_executable(tile_pages_test tests/tile_pages.cpp)
-    target_link_libraries(tile_pages_test PRIVATE Qt6::Gui)
+    add_executable(residency_test tests/residency.cpp src/apps/ray/residency.cpp)
+    target_include_directories(residency_test PRIVATE src/apps/ray)
+    target_link_libraries(residency_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME residency COMMAND residency_test)
+    add_executable(tile_store_test tests/tile_store.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
+    target_include_directories(tile_store_test PRIVATE src/apps/ray)
+    target_link_libraries(tile_store_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME tile_store COMMAND tile_store_test)
+    add_executable(residency_time tests/residency_time.cpp src/apps/ray/residency.cpp)
+    add_executable(tile_pages_test tests/tile_pages.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
+    target_link_libraries(tile_pages_test PRIVATE Qt6::Gui Threads::Threads)
     add_test(NAME tile_pages COMMAND tile_pages_test)
     add_executable(clearing_test tests/clearing.cpp)
     target_link_libraries(clearing_test PRIVATE ray_land)

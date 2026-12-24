@@ -1,6 +1,7 @@
 // Lands in many places after flights high above, as a person did who found that
 // the forest never got sharp. Sizes of tiles are those of the planet, seed 1.
 #include "../src/apps/ray/tile_pages.h"
+#include "../src/apps/ray/tile_store.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -10,7 +11,6 @@
 #include <memory>
 #include <map>
 #include <random>
-#include <unordered_map>
 
 namespace {
 // For each level the sizes that 0, 10, 25, 40, 50, 60, 75, 90 and 100 % of 160
@@ -26,60 +26,21 @@ constexpr uint32_t storms[6][9] = {{203, 341, 501, 1194, 2109, 2906, 5123, 8078,
                                  {3237, 4618, 6835, 9108, 9639, 10013, 10802, 11225, 11857}, {3542, 4850, 6798, 8108, 8673, 9069, 9897, 10292, 10970}};
 enum Kind { Forest, Sky, High };
 
-struct Tile : TilePages::Guest { Kind kind; int level; long x, z; uint32_t count; uint64_t split = 0; };
-
-// As it was: a tile lies in one piece, and free room is only added up. It has
-// the same calls as TilePages.
-struct Gaps {
-    std::map<uint32_t, uint32_t> gaps;
-    std::deque<std::array<uint64_t, 3>> freed;
-    void reset(uint32_t, uint32_t count) { gaps = {{0, count / PageLayout::size}}; }
-    uint64_t now = 0;
-    void settle() {
-        for (; !freed.empty() && freed.front()[0] + 5 < now; freed.pop_front()) {
-            auto next = gaps.emplace(uint32_t(freed.front()[1]), uint32_t(freed.front()[2])).first;
-            if (auto after = std::next(next); after != gaps.end() && next->first + next->second == after->first) next->second += after->second, gaps.erase(after);
-            if (next != gaps.begin())
-                if (auto prior = std::prev(next); prior->first + prior->second == next->first) prior->second += next->second, gaps.erase(next);
-        }
-    }
-    bool take(TilePages::Guest& t, uint64_t) {
-        for (auto g = gaps.begin(); g != gaps.end(); ++g) {
-            const auto [first, count] = *g;
-            if (count < t.needs) continue;
-            gaps.erase(g);
-            if (count > t.needs) gaps[first + uint32_t(t.needs)] = count - uint32_t(t.needs);
-            for (uint32_t k = 0; k < t.needs; ++k) t.pages.push_back((first + k) * PageLayout::size);
-            return true;
-        }
-        return false;
-    }
-    void give(TilePages::Guest& t) {
-        if (!t.pages.empty()) freed.push_back({now, t.pages[0] / PageLayout::size, t.pages.size()});
-        t.pages.clear(), t.ready = false;
-    }
-    bool barred(const TilePages::Guest&) const { return false; }
-    size_t room() const {
-        size_t sum = 0;
-        for (auto [first, count] : gaps) sum += count;
-        for (auto& f : freed) sum += f[2];
-        return sum;
-    }
-    int clear(std::vector<TilePages::Guest*> tiles, const std::vector<TilePages::Guest*>& wanted, uint64_t frame, bool) {
-        now = frame, settle();
-        std::sort(tiles.begin(), tiles.end(), [](auto* a, auto* b) { return a->used < b->used; });
-        size_t left = room();
-        for (auto* t : tiles)
-            if (left < TilePages::enough && t->used + 5 < now) left += t->pages.size(), give(*t);
-        return wanted.empty() ? 1 : -1;
-    }
-};
+struct Tile : TileStore::Tile { Kind kind; int level; long x, z; uint32_t count; uint64_t split = 0; };
+TileStore::Setup rooms(uint32_t pages) {
+    TileStore::Setup s;
+    s[TileStore::Pages] = {pages, 4096};
+    return s;
+}
 
 // A flat world with the tiles that LiveLand would ask for.
-template <class Room> struct World {
-    std::unordered_map<uint64_t, std::unique_ptr<Tile>> tiles;
-    Room room;
-    std::vector<Tile*> asked, drawn;
+struct World {
+    TileStore store{rooms(buffer / PageLayout::size), [](TileStore::Tile& t) {
+                        const auto count = static_cast<Tile&>(t).count;
+                        t.needs = uint32_t(std::ceil(count * 1.03 / PageLayout::size)); // with about what the ends of pages waste
+                        t.bytes = count * sizeof(SplatLevels::Splat);
+                    }, 0};
+    std::vector<Tile*> drawn;
     std::vector<uint64_t> read = std::vector<uint64_t>(buffer / PageLayout::size); // the last frame that drew each page
     uint64_t now = 0;
     double x = 0, z = 0, high = 100;
@@ -89,9 +50,10 @@ template <class Room> struct World {
     bool storm = false; // with high clouds everywhere
     size_t given = 0;   // tiles that stay coarse for lack of room
     uint64_t late = 3;  // how many frames before this one may still read
+    uint64_t told = 3;  // and what the store is told about that
     size_t unsafe = 0;  // writes to a page that one of them reads
 
-    World() { room.reset(0, buffer); }
+    World() { store.limit(uint64_t(1) << 40); }
     static uint32_t sizeOf(const Tile& t) {
         std::mt19937_64 r(uint64_t(t.x) * 0x9e3779b97f4a7c15u ^ uint64_t(t.z) * 0xc2b2ae3d27d4eb4fu ^ uint64_t(t.level * 4 + t.kind) << 57);
         const double q = std::uniform_real_distribution<>(0, 1)(r);
@@ -100,16 +62,20 @@ template <class Room> struct World {
         while (k < 7 && at[k + 1] < q) ++k;
         return uint32_t(row[k] + (q - at[k]) / (at[k + 1] - at[k]) * (row[k + 1] - row[k]));
     }
-    std::unique_ptr<Tile>& find(Kind kind, int level, long tx, long tz) { return tiles[uint64_t(kind) << 62 | uint64_t(level) << 56 | uint64_t(tx + (1 << 27)) << 28 | uint64_t(tz + (1 << 27))]; }
-    Tile& want(Kind kind, int level, long tx, long tz) {
-        auto& t = find(kind, level, tx, tz);
+    static uint64_t key(Kind kind, int level, long tx, long tz) { return uint64_t(kind) << 62 | uint64_t(level) << 54 | uint64_t(tx + (1 << 26)) << 27 | uint64_t(tz + (1 << 26)); }
+    Tile& want(Kind kind, int level, long tx, long tz, const Tile* parent = nullptr) {
+        const uint64_t k = key(kind, level, tx, tz);
+        auto* t = static_cast<Tile*>(store.find(k));
         if (!t) {
-            t = std::make_unique<Tile>();
-            t->kind = kind, t->level = level, t->x = tx, t->z = tz, t->count = sizeOf(*t);
-            t->needs = size_t(std::ceil(t->count * 1.03 / PageLayout::size)); // with about what the ends of pages waste
+            auto fresh = std::make_unique<Tile>();
+            fresh->kind = kind, fresh->level = level, fresh->x = tx, fresh->z = tz, fresh->count = sizeOf(*fresh);
+            fresh->pool = TileStore::Pages, fresh->top = !parent;
+            t = static_cast<Tile*>(&store.add(k, std::move(fresh)));
         }
-        t->used = now;
-        if (!t->ready) asked.push_back(t.get());
+        const double size = 128. * double(1L << level), away = std::hypot(double(tx) * size + size / 2 - x, high, double(tz) * size + size / 2 - z);
+        t->urgency = float(size / std::max(.3 * size, away - .7 * size)); // as LiveLand::rank, without the focus
+        t->order = float(level);
+        store.want(*t, parent);
         return *t;
     }
     // As LiveLand::closer and magnified, with half of the detail in the corners.
@@ -131,28 +97,24 @@ template <class Room> struct World {
             bool all = true;
             Tile* child[4];
             for (int i = 0; i < 4; ++i)
-                if (const auto& c = find(t.kind, t.level - 1, 2 * t.x + (i & 1), 2 * t.z + (i >> 1))) all &= !room.barred(*c);
+                if (const auto* c = store.find(key(t.kind, t.level - 1, 2 * t.x + (i & 1), 2 * t.z + (i >> 1)))) all &= !store.barred(*c);
             given += !all;
             const bool asks = all;
-            for (int i = 0; i < 4 && asks; ++i) child[i] = &want(t.kind, t.level - 1, 2 * t.x + (i & 1), 2 * t.z + (i >> 1)), all &= child[i]->ready;
+            for (int i = 0; i < 4 && asks; ++i) child[i] = &want(t.kind, t.level - 1, 2 * t.x + (i & 1), 2 * t.z + (i >> 1), &t), all &= child[i]->ready;
             if (all) { t.split = now; for (auto* c : child) visit(*c); return; }
         }
-        drawn.push_back(&t);
+        drawn.push_back(&t), store.show(t);
     }
     void frame() {
         ++now;
-        auto made = std::move(asked);
-        asked.clear();
-        std::sort(made.begin(), made.end(), [](auto* a, auto* b) { return a->level > b->level; });
-        std::vector<TilePages::Guest*> wanted;
+        store.begin(now, now - std::min(now, told + 1));
+        store.work(100000);
         int put = 0;
-        for (auto* t : made) {
-            if (put == 40) break; // about what 3 ms are good for
-            if (t->ready || room.barred(*t)) continue;
-            if (t->needs && !room.take(*t, now)) { wanted.push_back(t); continue; }
-            t->ready = true, ++put;
-            for (const uint32_t page : t->pages) unsafe += read[page / PageLayout::size] && read[page / PageLayout::size] + late >= now;
-        }
+        store.send([&](TileStore::Tile& t) {
+            ++put;
+            for (const uint32_t page : t.pages) unsafe += read[page] && read[page] + late >= now;
+        }, [&] { return put >= 40; }); // about what 3 ms are good for
+        store.walk();
         given = 0, drawn.clear();
         for (const Kind kind : {Forest, Sky, High}) {
             if (kind == High && !storm) continue;
@@ -160,32 +122,25 @@ template <class Room> struct World {
             const double size = 128. * (1L << top), reach = kind ? 400000 : 120000;
             for (long j = std::lround(std::floor((z - reach) / size)); j <= (z + reach) / size; ++j)
                 for (long i = std::lround(std::floor((x - reach) / size)); i <= (x + reach) / size; ++i)
-                    if (auto& t = want(kind, top, i, j); t.top = true, t.ready) visit(t);
+                    if (auto& t = want(kind, top, i, j); t.ready) visit(t);
         }
-        std::vector<TilePages::Guest*> all;
-        for (auto& [key, t] : tiles) if (t && !t->pages.empty()) all.push_back(t.get());
-        const int way = room.clear(all, wanted, now, extra <= 0);
+        store.ask();
+        const int way = store.balance(extra <= 0);
         extra = way > 0 ? std::min(1.f, extra + .002f) : way < 0 ? std::max(0.f, extra - .05f) : extra;
         for (auto* t : drawn) {
             if (!t->ready || (t->needs && t->pages.size() != t->needs)) printf("a tile in view was dropped\n"), std::exit(1);
             for (const uint32_t page : t->pages) {
-                auto& last = read[page / PageLayout::size];
+                auto& last = read[page];
                 if (last == now) printf("two tiles share a page\n"), std::exit(1);
                 last = now;
             }
         }
-        if (now % 64 == 0)
-            for (auto it = tiles.begin(); it != tiles.end();) {
-                if (it->second && it->second->used + 1200 >= now) { ++it; continue; }
-                if (it->second) room.give(*it->second);
-                it = tiles.erase(it);
-            }
     }
     // Frames until nothing is missing, or -1.
     int settle(int most) {
         for (int k = 0; k < most; ++k) {
             frame();
-            if (k > 1 && std::all_of(asked.begin(), asked.end(), [&](auto* t) { return room.barred(*t); })) return k;
+            if (k > 1 && std::all_of(store.wanted().begin(), store.wanted().end(), [&](auto* t) { return t->ready || store.barred(*t); })) return k;
         }
         return -1;
     }
@@ -205,12 +160,12 @@ template <class Room> struct World {
 
 // Three landings for each of some worlds, every one after a flight that fills the
 // buffer with other tiles.
-template <class Room> int trips(const char* name, int worlds, double lens, bool storm = false) {
+int trips(const char* name, int worlds, double lens, bool storm = false) {
     int worst = 0, stuck = 0, coarse = 0, wrong = 0, changes = 0;
     size_t unsafe = 0;
     double least = 1;
     for (int seed = 1; seed <= worlds; ++seed) {
-        World<Room> w;
+        World w;
         w.storm = storm, w.lens = lens;
         std::mt19937_64 r(200 + uint64_t(seed));
         std::uniform_real_distribution<> u(-1, 1);
@@ -236,9 +191,7 @@ template <class Room> int trips(const char* name, int worlds, double lens, bool 
     }
     printf("%s, lens %.1f: %d landings, %d never settle, the others take up to %d frames. %d keep coarse tiles, %d of them with detail to give (which goes down to %.2f). At rest %d changes. %zu unsafe writes\n",
            name, lens, 3 * worlds, stuck, worst, coarse, wrong, least, changes, unsafe);
-    // Tiles that nobody asks for are forgotten after 1,200 frames, and with them
-    // that they were refused. So with storms a few more fit now and then.
-    return stuck || worst > 60 || changes > (storm ? worlds : 0) || unsafe || wrong || (coarse && !storm);
+    return stuck || worst > 60 || changes || unsafe || wrong || (coarse && !storm);
 }
 
 // Writes tiles into scattered pages with the code of the engine, reads each
@@ -294,21 +247,35 @@ int layout() {
 // 121,705 Gaussians, in a buffer full of small tiles of which every second one
 // is in use.
 int storm() {
-    TilePages room;
-    room.reset(0, buffer);
-    std::deque<TilePages::Guest> tiles;
-    std::vector<TilePages::Guest*> all, four;
-    for (uint64_t k = 0;; ++k) {
-        auto& t = tiles.emplace_back();
-        t.needs = 1 + k % 2, t.ready = true, t.used = k % 4 < 2 ? 100 : 1;
-        if (!room.take(t, 100)) { tiles.pop_back(); break; }
-        all.push_back(&t);
+    TileStore store(rooms(buffer / PageLayout::size), [](TileStore::Tile& t) { t.bytes = 1; }, 0);
+    std::deque<TileStore::Tile*> small;
+    uint64_t now = 0, keys = 0;
+    const auto add = [&](uint32_t needs) {
+        auto t = std::make_unique<TileStore::Tile>();
+        t->needs = needs, t->pool = TileStore::Pages, t->urgency = 1;
+        return &store.add(++keys, std::move(t));
+    };
+    const auto frame = [&](const std::vector<TileStore::Tile*>& all) {
+        ++now;
+        store.begin(now, now - 1), store.work(100000);
+        store.send([](TileStore::Tile&) {}, [] { return false; });
+        store.walk();
+        for (auto* t : all) store.want(*t, nullptr);
+        store.ask();
+        store.balance(true);
+    };
+    std::vector<TileStore::Tile*> all, half;
+    for (uint32_t k = 0, pages = 0; k < 4096; ++k) {
+        const uint32_t needs = k < 4000 ? 23 - k % 2 : 1;
+        if ((pages += needs) > buffer / PageLayout::size) break;
+        all.push_back(add(needs));
+        if (k % 4 < 2) half.push_back(all.back());
     }
-    std::deque<TilePages::Guest> storm(4);
-    for (int i = 0; i < 4; ++i) storm[i].needs = std::array{486, 300, 1, 1}[i], four.push_back(&storm[i]);
-    room.clear(all, four, 100, true);
-    for (auto* t : four)
-        if (t->refused || !room.take(*t, 100)) return printf("no room for a tile of a storm\n"), 1;
+    frame(all), frame(all), frame(half), frame(half);
+    for (const uint32_t needs : {486, 300, 1, 1}) half.push_back(add(needs));
+    for (int k = 0; k < 3; ++k) frame(half);
+    for (auto* t : half)
+        if (!t->ready) return printf("no room for a tile of a storm\n"), 1;
     return 0;
 }
 } // namespace
@@ -316,37 +283,59 @@ int storm() {
 // 40 of 100 pages are free and 60 are wanted. Detail falls first. Then the
 // largest tile that has a coarser one is refused, and no other.
 int refusals() {
-    TilePages room;
-    room.reset(0, 100 * PageLayout::size);
-    TilePages::Guest used, top, large, small;
-    used.needs = 60, top.needs = 30, large.needs = 25, small.needs = 5;
-    top.top = true, used.used = 10;
-    room.take(used, 10);
-    if (room.clear({&used}, {&small, &top, &large}, 10, false) != -1 || top.refused || large.refused || small.refused) return printf("a tile is refused while detail can fall\n"), 1;
-    if (room.clear({&used}, {&small, &top, &large}, 10, true) != -1 || top.refused || !large.refused || small.refused) return printf("the wrong tile is refused\n"), 1;
-    if (!room.barred(large)) return printf("a refused tile is asked for again at once\n"), 1;
-    room.clear({&used}, {}, 11, false);
-    if (room.barred(large)) return printf("a tile is kept out while detail can fall\n"), 1;
-    return used.pages.size() != 60;
+    TileStore store(rooms(100), [](TileStore::Tile& t) { t.bytes = 1; }, 0);
+    uint64_t now = 0;
+    const auto add = [&](uint64_t key, uint32_t needs, bool top) {
+        auto t = std::make_unique<TileStore::Tile>();
+        t->needs = needs, t->pool = TileStore::Pages, t->top = top, t->urgency = 1;
+        return &store.add(key, std::move(t));
+    };
+    auto *used = add(1, 60, false), *top = add(2, 30, true), *large = add(3, 25, false), *small = add(4, 5, false);
+    const auto frame = [&](const std::vector<TileStore::Tile*>& all, bool nothingToGive) {
+        ++now;
+        store.begin(now, now - 1), store.work(9);
+        store.walk();
+        for (auto* t : all) store.want(*t, nullptr);
+        store.ask();
+        return store.balance(nothingToGive);
+    };
+    const auto send = [&] { store.send([](TileStore::Tile&) {}, [] { return false; }); };
+    frame({used}, false), ++now, store.begin(now, now - 1), store.work(9), send();
+    store.walk(), store.want(*used, nullptr), store.ask();
+    if (!used->ready) return printf("a tile is not sent\n"), 1;
+    // Made, but not sent yet.
+    frame({used, small, top, large}, false), ++now, store.begin(now, now - 1), store.work(9);
+    const auto again = [&](bool nothingToGive) {
+        send(); // all three ask, and only some find room
+        store.walk();
+        for (auto* t : {used, small, top, large}) store.want(*t, nullptr);
+        store.ask();
+        return store.balance(nothingToGive);
+    };
+    if (again(false) != -1 || top->refused || large->refused || small->refused) return printf("a tile is refused while detail can fall\n"), 1;
+    ++now, store.begin(now, now - 1);
+    if (again(true) != -1 || top->refused || small->refused || !used->ready) return printf("the wrong tile is refused\n"), 1;
+    if (!large->ready && (!large->refused || !store.barred(*large))) return printf("a refused tile is asked for again at once\n"), 1;
+    store.balance(false);
+    if (store.barred(*large)) return printf("a tile is kept out while detail can fall\n"), 1;
+    return 0;
 }
 
-// The check above has to see a frame that reads for longer than is allowed. A
-// tile last read in frame 0 is dropped in frame 6 and written over in frame 7.
+// The check above has to see a frame that reads for longer than the store is told.
 int lateReader() {
     size_t seen[2];
     for (const int k : {0, 1}) {
-        World<TilePages> w;
-        w.late = TilePages::flight + 1 + k;
+        World w;
+        w.late = w.told + uint64_t(k);
         w.settle(3000);
         for (int step = 0; step < 600; ++step) w.x += 300, w.frame();
         seen[k] = w.unsafe;
     }
-    printf("a reader %d frames late touches %zu pages, one frame later %zu\n", int(TilePages::flight) + 1, seen[0], seen[1]);
+    printf("a reader as late as told touches %zu pages, one frame later %zu\n", seen[0], seen[1]);
     return seen[0] || !seen[1];
 }
 
-int main(int argc, char**) {
-    if (argc > 1) return trips<Gaps>("one piece for each tile, as it was", 2, 1); // any word
-    return layout() || storm() || refusals() || lateReader() || trips<TilePages>("pages", 5, 1) || trips<TilePages>("pages", 5, 1.8) ||
-           trips<TilePages>("pages with storms everywhere, more than fits", 2, 1, true);
+int main() {
+    return layout() || storm() || refusals() || lateReader() || trips("pages", 5, 1) || trips("pages", 5, 1.8) ||
+           trips("pages with storms everywhere, more than fits", 2, 1, true);
 }

@@ -19,7 +19,8 @@ and times. This page is about the program around it and its buffers.
 | Landscape | [land.h](../src/parametric/land/land.h) | Make ground, plants and distant forest of any tile from a seed |
 | Planet | [planet.h](../src/parametric/land/planet.h), [weather.h](../src/parametric/land/weather.h) | The same for a ball as big as the Earth, and its clouds |
 | Climate | [climate.h](../src/parametric/land/climate.h), [world_map.h](../src/parametric/land/world_map.h) | Warmth and rain of a place by a simple rule, or from a file that another tool wrote. The viewer does not use it yet, and [worldmap](../tools/worldmap/README.md) draws it |
-| Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them on threads and bring them to the GPU |
+| Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them and bring them to the GPU |
+| Tiles in memory | [tile_store.h](../src/apps/ray/tile_store.h), [residency.h](../src/apps/ray/residency.h) | Run the threads that make tiles, and decide which tiles stay in video and system memory |
 | Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
 | Commands | [commands.cpp](../src/apps/ray/commands.cpp) | One table of all commands and keys, for the checks, key presses, control labels, help and the [documentation](scene-controls.md#commands-and-keys) |
 | Figures | [stats.h](../src/apps/ray/stats.h), [frame_stats.cpp](../src/apps/ray/frame_stats.cpp) | Collect counts and times, and turn them into text |
@@ -82,12 +83,25 @@ surfaces. The camera still evaluates the full CSG expression.
 
 A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_land.h). It takes tiles from a seed to the screen in these steps. The [planet page](planet.md) describes the result, and [How a land grows](how-land-grows.md) the reasons.
 
-1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest and clouds and splits what would look too coarse from the camera. It puts missing tiles on a list.
+1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest and clouds and splits what would look too coarse from the camera. It asks [TileStore](../src/apps/ray/tile_store.h) for all tiles that the view needs, and the store puts missing ones on a list.
 2. **Make.** Threads take the tile that looks largest. `LiveLand::make` calls [planet.cpp](../src/parametric/land/planet.cpp), or [land.cpp](../src/parametric/land/land.cpp) for a flat `land`, to make the ground and plants. On a planet, [weather.cpp](../src/parametric/land/weather.cpp) gives the clouds. Then [splat_levels.h](../src/apps/ray/splat_levels.h) merges Gaussians into coarser levels.
-3. **Place.** `LiveLand::place` copies a few finished tiles per frame into fixed slots. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians.
+3. **Place.** At the start of the next frame, `TileStore::send` gives finished tiles a place, coarse ones first, for up to 3 ms. `LiveLand::place` copies them there. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians.
 4. **Draw maps.** `LiveLand::refreshMaps` has a thread draw the shadows of plants, hills and clouds and the leaves over the ground. When the camera has gone far, the origin of the scene moves together with new maps.
 5. **Pick.** `LevelPass::pick` in [splat.cpp](../src/apps/ray/splat.cpp) decides for each plant between triangles and a level of Gaussians, and [world_tree.cpp](../src/apps/ray/world_tree.cpp) builds one ray tree over the instances that rays need. [lamps.cpp](../src/apps/ray/lamps.cpp) writes the tree of lamps.
 6. **Render.** Pass 35 of [ray.comp](../shaders/ray.comp) adds up the shade of the clouds along lines from the eye, pass 30 lights the air, pass 33 finds [which shader draws which block](how-it-works.md#three-shaders-share-one-picture), and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, pass 34 restores the depth of dispersive glass, and the splat pass draws over the traced picture. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [shafts.glsl](../shaders/includes/field/shafts.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
+
+### Which tiles stay
+
+[Residency](../src/apps/ray/residency.h) decides that, from keys and numbers alone. [TileStore](../src/apps/ray/tile_store.h) carries it out, and neither knows Qt or Vulkan.
+
+- **Nothing is dropped because time has passed.** When room is needed, tiles that the view does not need go first, those out of use for longest before the others.
+- **Places on the card come in five kinds:** slots for ground, for whole trees, for single clouds and for small plants, and pages of 256 Gaussians. A lack of one never drops another.
+- **What the view needs stays,** and so do the coarsest tiles, which stand in for all others. `RAY_TILE_TRADE=1.5` is a trial: when a kind has no room left, a tile in view gives way to one that looks 1.5 times as large, and the coarser one around it shows instead. It comes back only when the sizes have changed by the square of that.
+- **A place is used again** only when the card has finished the last frame that could read it.
+- **A tile that leaves the card** keeps its copy in system memory. It is made again only when that copy had to go too.
+- **System memory** for tiles is a quarter of what is free on the machine, 8 GB at most. Ray looks about once a second and gives memory back when other programs need it. This is a limit for tiles out of use and not for the whole. Tiles that the view needs are always made and always stay, or a machine with little free memory would show coarser land, and a picture for a file would wait forever. On a planet they take about 1.7 GB when every place on the card is in use. `RAY_LAND_MEMORY` sets the limit in megabytes instead. `--stats` shows both figures.
+
+If the view needs more than fits, detail falls: coasts first, then the extra detail in the middle of the picture, then the reach of whole trees. When the middle has no extra detail left, the largest tiles that wait are refused, and the coarser one around them stays.
 
 A window that has just opened stops waiting after 0.6 seconds and shows the tiles it has. A run with `--screenshot` waits for all of them in its first frame, and not for tiles that a moving camera needs later.
 
