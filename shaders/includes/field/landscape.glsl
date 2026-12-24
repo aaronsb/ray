@@ -49,6 +49,7 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 // The share of the sky that they leave open, with a sphere in place of each.
 float bodySky(vec3 p, vec3 n) {
     float open = 1.;
+    if ((seenMeshes & bodyMeshes) == 0u) return open; // light that is stored
     if (bodyBall.w == 0. || distance(p,bodyBall.xyz) > bodyBall.w+3.) return open;
     for (uint i=bodyRange.x; i<bodyRange.x+bodyRange.y; ++i) {
         MeshInstance inst = meshInstances[i];
@@ -70,6 +71,7 @@ bool mayMeet(vec3 at, float radius, vec3 p, vec3 dir, float far, float off) {
 }
 // The share of such light that they let through.
 float bodyShare(vec3 p, vec3 dir, float far, float off) {
+    if ((seenMeshes & bodyMeshes) == 0u) return 1.;
     if (bodyBall.w == 0. || !mayMeet(bodyBall.xyz,bodyBall.w,p,dir,far,off)) return 1.;
     bool meets = false, moves = false;
     for (uint i=bodyRange.x; i<bodyRange.x+bodyRange.y && !moves; ++i) {
