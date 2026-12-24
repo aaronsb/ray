@@ -146,8 +146,8 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
         // More of them near the tower, where it is thick.
         const double slot = std::fmod(k * .61803398875 + .5, 1.), u = (k + .5) / plates, x = reach * std::pow(u, 1.7), far = x / reach, side = 1.1 * std::log((slot + .03) / (1.03 - slot)) / 1.6;
         const double half = broad * (.42 + 1.1 * std::pow(far, .6)), z = .5 * half * side, edge = std::exp(-.35 * side * side);
-        const double upwind = (random.normal(.10 * tall) - .5 * tall * fades * random.uniform()) * (1 - far), thick = tall * (.045 * std::exp(-3.2 * far) + .010);
-        const double high = tall * (.985 - .05 * std::exp(-3.2 * far) + .008 * random.normal(1));
+        const double upwind = (random.normal(.10 * tall) - .5 * tall * fades * random.uniform()) * (1 - far), flare = std::exp(-std::pow(x / (.55 * tall), 2)), thick = tall * (.045 * std::exp(-3.2 * far) + .010 + .055 * flare);
+        const double high = tall * (.985 - .05 * std::exp(-3.2 * far) - .07 * flare + .008 * random.normal(1));
         const Vec at = foot + along * (.12 * tall + x + upwind) + across * z + s.up * high;
         const float wide = float(tall * (.085 + .05 * far) * size), long_ = float(wide * (1.3 + 4.5 * far));
         const float depth = float((6 * std::exp(-6 * far) + 1.1 * std::pow(1 - far, 1.4)) * edge * s.anvil * spread * (1 - .45 * fades) * std::exp(random.normal(.12 + .7 * far)));
@@ -284,11 +284,14 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
             const double a = random.uniform(-.3, .3), b = random.uniform(-.3, .3), live = random.uniform(), size = random.uniform(.75, 1.2);
             const double i = (k % count + .5 + a) * Planet::cells / count, j = (k / count + .5 + b) * Planet::cells / count;
             const Layer& l = layerAt(i, j, s);
-            if ((l.genus != Weather::Cirrocumulus && l.genus != Weather::Altocumulus) || live > 1.1 * l.cover) continue;
+            if ((l.genus != Weather::Cirrocumulus && l.genus != Weather::Altocumulus) || live > 1.1 * l.cover * rules::step(.05, .16, l.cover)) continue; // none alone
             const Vec u = up(i, j);
             const Spot at = turned(u);
             const float r = float(apart * .30 * size);
-            put(out, u * (Planet::radius + (l.base + l.top) / 2) - origin, {at.along, at.across, at.up}, .8f * r, 1.35f * r, .55f * r, std::min(1.6f, .8f * l.depth), l.substance);
+            // No two alike: each a little turned, longer or rounder, and soft.
+            const double turn = random.normal(.35), longer = std::exp(random.normal(.22));
+            const Vec a1 = at.along * std::cos(turn) + at.across * std::sin(turn), b1 = at.across * std::cos(turn) - at.along * std::sin(turn);
+            put(out, u * (Planet::radius + (l.base + l.top) / 2 + random.normal(.12 * (l.top - l.base))) - origin, {a1, b1, at.up}, float(.92 * r / longer), float(1.6 * r * longer), .6f * r, std::min(1.1f, .6f * l.depth), l.substance);
         }
     }
     return out;

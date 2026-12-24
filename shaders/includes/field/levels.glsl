@@ -103,7 +103,8 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (z < .1) return false;
     vec2 slope = vec2(dot(d,right),dot(d,down))/z, screen = vec2(pc.width,pc.height), at = .5*screen+slope*focal;
-    if (s.material >= 0xffffffc0u && s.material != 0xffffffffu) {
+    bool cloud = s.material >= 0xffffffc0u && s.material != 0xffffffffu;
+    if (cloud) {
         // A wide piece of cloud far beside the view, such as one overhead, has
         // hardly any depth along it. Its flat projection would then smear over
         // the whole picture, so its true angle from the picture decides.
@@ -129,9 +130,10 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.cov *= mix(1.,pickedSharp*pickedSharp,s.spread);
     // The splat covers as many pixels as the pieces in it show. The vertex
     // shader widens it by the same .3 square pixels.
-    vec3 dx = (right-slope.x*forward)*(focal/z), dy = (down-slope.y*forward)*(focal/z);
+    float scale = focal/(cloud ? drawnDepth(s.cov,forward,z,slope,focal,screen) : z);
+    vec3 dx = (right-slope.x*forward)*scale, dy = (down-slope.y*forward)*scale;
     float xx = dot(dx,s.cov*dx)+.3, yy = dot(dy,s.cov*dy)+.3, xy = dot(dx,s.cov*dy);
-    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*(focal/z)*(focal/z);
+    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*scale*scale;
     float cover = shown/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
     s.alpha = mix(min(.99,cover),1.-exp(-cover),s.spread);
     return true;

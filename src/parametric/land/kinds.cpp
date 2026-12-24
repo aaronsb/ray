@@ -346,8 +346,10 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
             want[Cirrocumulus] += f * .05f * from(.8f, .9f) * until(1.1f, 1.3f);
             want[Altocumulus] += f * .12f * from(.6f, .7f) * until(.9f, 1.1f);
             want[Stratus] += f * .40f * until(.25f, .37f);
-            want[Stratocumulus] += f * .10f * from(.4f, .5f) * until(.8f, 1.f);
-            want[Cumulus] += f * .07f * from(.85f, 1.1f);
+            // A flat deck lies below the thick veil. Under the thin one the air
+            // near the ground is still, and heaps begin only further out.
+            want[Stratocumulus] += f * .60f * from(.35f, .45f) * until(.60f, .76f);
+            want[Cumulus] += f * .07f * from(.95f, 1.2f);
         }
         F arms{}, eye{};
         for (const auto& v : a.vortices) {
@@ -468,8 +470,11 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
             auto& l = c.layers;
             const auto set = [&](Sheet at, Genus g, float from, float to) { l[at] = {g, covers[at][k], from, to, earth.depths[g], uint8_t(!look.of.empty() ? 2 : g <= Cirrostratus)}; };
             const Genus high = pick(Upper, {Cirrus, Cirrocumulus, Cirrostratus}), mid = pick(Middle, {Altocumulus, Altostratus, Nimbostratus}), deep = pick(Lower, {Stratocumulus, Stratus, Cumulus});
+            // The sun shines through the thin end of a veil.
+            const float thinner = 1 - .68f * part * rules::step(.62, .92, d[k]);
             const float veil = std::max(.56f * top, climb[k]) * part + .62f * top * (1 - part);
             set(Upper, high, high == Cirrostratus ? veil : .70f * top, high == Cirrostratus ? std::max(veil + 1200, .72f * top) : high == Cirrocumulus ? .70f * top + 300 : .70f * top + 1500);
+            if (high == Cirrostratus) l[Upper].depth *= thinner;
             const float slab = std::clamp(climb[k], 2100.f, .42f * top) * part + .27f * top * (1 - part);
             if (mid == Altocumulus) set(Middle, mid, .30f * top, .30f * top + 450);
             else if (mid == Altostratus) set(Middle, mid, slab, slab + 1800 + 800 * part);
