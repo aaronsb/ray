@@ -1,6 +1,6 @@
-; A mountainside with trees, to roll a ball down. The slope is 21 degrees.
+; A mountainside with trees, to roll a ball down. The slope is 34 degrees.
 ; B throws a ball, then a box, then a teapot. T throws you ahead. F7 walks or
 ; flies, two taps on space start and end flight.
 (include "world.inc")
 (sun (azimuth 275) (elevation 45) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(camera (at -1017 214.53 -1469) (target -1011.55 211.01 -1461.39))
+(camera (at 420 360.9 -2240) (target 427.83 356.55 -2235.55))

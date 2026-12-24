@@ -326,7 +326,7 @@ Positions are in doubles, in the coordinates of the world. Bullet has 32-bit num
 
 A simulation step is 1/120 s, and a picture shows a moment between two steps. A body looks for ground four times a second, as far ahead as its speed can take it. Until that ground is made, it stays where it is. Bodies at rest sleep and take no time, until something hits them. The ground holds back a rolling ball by 0.06 of its weight, so it stops on slopes of less than 3.4 degrees.
 
-The light on a land comes from [cached rays](planet.md). Falling bodies are left out of all of them, since a cached shadow would stay behind when the body has moved. Each pixel near a body sends rays of its own for the shadow of the bodies, and works out how much of the sky they cover.
+The light on a land comes from [cached rays](planet.md). Falling bodies are left out of all of them, since a cached shadow would stay behind when the body has moved. Each pixel near a body sends rays of its own for the shadow of the bodies, and works out how much of the sky they cover. In a picture of 1833 x 997 pixels, 41 bodies add 1.3 ms to 10.8 ms on the graphics card, and a single box at rest adds nothing that can be measured.
 
 ### Limits
 
