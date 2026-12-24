@@ -260,7 +260,16 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
         if (bare) meshMask = 8u;
-        bool blocked = sunBlocked(p,sun);
+        // Few rays spread over the disk of the sun miss a thin part of it, and the
+        // cell would count as dark, or lit, for certain. On a shape the rays only
+        // find out whether there is an edge, so they go around the rim in turn.
+        vec3 to;
+        if (shape) {
+            float angle = 6.2831853*float(tag & 1023u)/1024.+2.3999632*float(rays.x < 12u ? rays.x : pc.fieldFrame & 1023u), off = .97*tan(pc.sunAngularRadius);
+            vec3 u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.)));
+            to = normalize(sun+off*(cos(angle)*u+sin(angle)*cross(sun,u)));
+        } else to = towardSun(sun);
+        bool blocked = sunBlockedAlong(p,to);
         meshMask = all;
         storeSun(slot,tag,rays,blocked);
         storeSun(broadSlot,broadTag,broad,blocked);
