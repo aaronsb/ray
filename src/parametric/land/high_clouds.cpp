@@ -93,8 +93,12 @@ void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Ve
     const std::array<Vec, 3> axes{a, up, cross(a, up)};
     const size_t step = std::max<size_t>(1, m.puffs.size() / most);
     for (size_t k = 0; k < std::min(most, m.puffs.size()); ++k) {
-        // The bodies come first in a model, and then their buds.
-        const auto& p = m.puffs[k < most / 3 ? k : k * step];
+        // The bodies come first in a model, and then their buds. Close by, a few
+        // buds stand for many and are wider. The bodies are narrower, or they
+        // would lie bare between them as smooth balls.
+        const bool body = k < most / 3;
+        const auto& p = m.puffs[body ? k : k * step];
+        const double wide = most < 200 ? 1 : body ? .7 : 1.8;
         Puff q{};
         const Vec at = foot + (axes[0] * p.at[0] + axes[1] * p.at[1] + axes[2] * p.at[2]) * scale;
         for (int i = 0, c = 0; i < 3; ++i) {
@@ -103,10 +107,10 @@ void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Ve
                 double sum = 0;
                 for (int u = 0, n = 0; u < 3; ++u)
                     for (int v = u; v < 3; ++v, ++n) sum += p.shape[n] * (axes[size_t(u)][size_t(i)] * axes[size_t(v)][size_t(j)] + (u == v ? 0 : axes[size_t(v)][size_t(i)] * axes[size_t(u)][size_t(j)]));
-                q.shape[c] = float(sum * scale * scale);
+                q.shape[c] = float(sum * scale * scale * wide * wide);
             }
         }
-        q.area = float(p.area * scale * scale), q.substance = substance, q.heap = true;
+        q.area = float(p.area * scale * scale * wide * wide), q.substance = substance, q.heap = true;
         out.push_back(q);
     }
 }
