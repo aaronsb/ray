@@ -68,6 +68,35 @@ Landforms and geology are apart because the shape is what people will most want 
 
 The primitive shapes are the simplest module and the first to move, since they need no fields at all. The land of today is several modules in one: landforms, geology, plants and weather are taken apart along the fields that they read from each other.
 
+## What a clone should show
+
+The test is not how the folders are called. It is whether somebody can clone Ray and write a program of their own with it. Today nobody can: about 17,000 of 23,500 lines of C++ lie in `src/apps/ray`, renderer, splats and moving land included, and 23 of the 40 files there need Qt. The rest shows when it was made and not what it is for. A scene of a planet, a test of a cube and the first look at a dragon stand side by side.
+
+| Folder | Purpose | May use |
+| --- | --- | --- |
+| `include/ray` | The few classes that other programs use | Nothing below |
+| `engine` | `world` (scopes, places, scene data), `schedule` (what is made, kept and drawn), `render` (Vulkan, with its shaders) | `include/ray` |
+| `modules` | One folder for each: code, content, tests and a page | `include/ray`, and fields of other modules |
+| `patterns` | One folder for each kind of application, see below | Modules and `include/ray` |
+| `app` | Viewer, editor and terminal, with Qt | All of the above, as any other program would |
+| `examples` | Programs of a page or less, built outside of the engine | `include/ray` |
+
+The engine knows no module, pattern or app by name. An example with a module of its own is built as a test, against an installed Ray and not against the source. If that fails, the folders are decoration.
+
+**A pattern is a kind of application that works as it is.** It names the modules it needs, their defaults, how one moves in it, a first scene to open, and the views that the scheduler is tested with. To start something of their own, people copy the pattern that is nearest.
+
+| Pattern | What it is | From today's scenes |
+| --- | --- | --- |
+| Universe | Worlds from a seed, from orbit to a leaf. One walks, flies and goes to addresses | planet, forest, town, lake, orbit |
+| Room | A closed space where all light counts. One looks around | Cornell box, projection room, nave |
+| Table | A few things to touch, with physics | Pendant, gumballs, gems, dragon |
+| Capture | A Gaussian recording to look at, light or bake | Bicycle in the park |
+| Void | No ground, no sun, no up | None yet: a lattice of lamps and mirrors |
+
+Patterns can stand in each other, since each is a scope. The Cornell box in the meadow is a room in a universe, and a pendant in the nave would be a table in a room in a universe. This is where the scopes of this record prove themselves.
+
+**Order.** Nothing moves while branches are open that touch the same files. Then in steps that each leave everything working: scenes into patterns, which moves no code; the plain shapes as the first module; land taken apart into landforms, plants and weather; the renderer freed from Qt's window, which is the hard one; and last `include/ray` with the example. What only an old experiment needs goes to the history, with a line in its record that says where.
+
 ## One measure: the angle
 
 Every rank above is an angle, seen from the place that asks. Meters decide nothing by themselves.
