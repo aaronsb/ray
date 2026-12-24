@@ -54,7 +54,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
 
 4. **Storms are the output of a whole front** (`storms.cpp`). First the front, then lines along it, most of them 70 km ahead in the warm air, with gaps where lift or moisture is weak. Then the cells, 12 to 24 km apart, new ones at the end that faces the wind and old ones behind, since cold air that flows out of an old storm lifts the air beside it. Elsewhere there are loose groups, and clusters in the tropics. Dry lines, where only the moisture differs, are a second border that lifts, left out so far.
 
-5. **Each sheet moves with its own wind,** by one more frame like that of ADR-018: about 1, 1.5 and 2.5 times the wind of the scene. The state moves with the lower sheet, and tiles of the others are made again when they have slid 20 km against it, after some 25 minutes.
+5. **All sheets move with one wind,** that of the scene, as today. A wind for each is left out, see below.
 
 6. **Shapes near, cells far, one Gaussian for what a pixel can show.** All clouds but low cumulus have a quadtree of their own (`high_clouds.cpp`), which does not depend on the weather code and reads layers from any source.
    - *Veils* (cirrostratus, altostratus, nimbostratus, stratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
@@ -65,9 +65,11 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
 
    Near and far tiles hide the same share of the sky, which a test measures, also with a source that is no weather.
 
+   A Gaussian is drawn as a flat ellipse, whose shape is right at its middle. For a wide sheet overhead the middle lies outside the picture, so there the shape is taken at the nearest edge in view (`flatten.glsl`). This holds for all Gaussians, and `tests/wide_splats.py` compares it with the true share along each ray.
+
 7. **One light for all** (`cloudLight`). Light goes through a few rounds of bounces, each time losing what the substance absorbs. Three rules follow from depth and shape:
    - *Thin:* later rounds count for as much as there is to bounce on, 1 - exp(-1.5 depth).
-   - *Wide, flat and thick:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth).
+   - *A thick sheet:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth).
    - *Cumulus and towers* keep the rule they had.
 
    A scene adds a substance as `(substance rust (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so.
@@ -81,9 +83,9 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
    | `fair` | A deck of cumulus from below, from above, and through one |
    | `warm-front` | The edge of the veil across a mirror, later a lake, and thin ice before the sun |
    | `overcast` | A dark base above bright ground |
-   | `thunderstorm` | Towers lit by a low sun |
-   | `fair`, in `weather-storm-line.scene` | A line of storms after sunset: tops glow above a bank in the shadow of the Earth |
-   | `storm` | The whole spiral from orbit, down to the eye |
+   | `thunderstorm` | Towers under their anvils in a low sun |
+   | `thunderstorm`, in `weather-storm-line.scene` | The same line from behind at sunset |
+   | `storm` | Towers of a tropical storm below its shield |
    | `wisps` | High cirrus at sunset, lit from below |
 
 Sources, and what was chosen by eye, are on [a page of figures](../cloud-figures.md).
@@ -103,6 +105,15 @@ Fourteen injected faults, such as warm and cold fronts swapped, each failed thei
 - All clouds cover 60 %, against [66.7 %](https://isccp.giss.nasa.gov/analysis/climanal1.html) on Earth and 50 % in today's sky.
 - A tile of high clouds takes 1 to 3 ms, and 11 ms at the coarsest levels.
 
+## Left out for now
+
+Known limits of what is built. The first three show in pictures.
+
+- **The wall around the eye.** The eye of a tropical storm is a hole in the shield with single towers around it, where a real one has a closed ring.
+- **Rain that one sees fall.** Curtains below a storm are drawn, but nothing falls and nothing gets wet.
+- **Weather that travels.** Lows and fronts stand still in the sky, which drifts as a whole. Each sheet would need its own wind.
+- **Further kinds:** the species of the WMO, fog as a kind, dry lines, the broad rain behind a line of storms.
+
 ## Open questions
 
-- **How much sea?** The rule takes its share around a place, but nothing gives it one yet.
+- **How much sea?** The rule takes its share around a place, but nothing gives it one yet. The same goes for the dew point, which would set the base of cumulus.
