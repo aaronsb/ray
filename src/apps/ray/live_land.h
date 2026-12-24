@@ -3,10 +3,10 @@
 #include "place.h"
 #include "world_tree.h"
 #include "splat_levels.h"
+#include "tile_pages.h"
 #include "../../parametric/land/weather.h"
 #include <atomic>
 #include <condition_variable>
-#include <deque>
 #include <future>
 #include <map>
 #include <mutex>
@@ -36,12 +36,11 @@ struct RayRenderer::LiveLand {
         parametric::Quat turn;
         float scale;
     };
-    struct Node {
+    struct Node : TilePages::Guest {
         Kind kind;
         Tile tile;
         std::atomic<bool> made{false};
         std::atomic<float> urgency{0};    // how large it looks from here, roughly
-        bool ready = false;               // on the GPU
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
         std::vector<parametric::GPUVertex> vertices;
@@ -54,12 +53,13 @@ struct RayRenderer::LiveLand {
         SplatLevels splats;
         LevelAsset asset;                 // its center is in the scene
         QVector3D own;                    // the same center from the origin
-        uint32_t first = UINT32_MAX;      // of its Gaussians in the buffer
-        uint64_t used = 0, stamp = 0;
+        PageLayout layout;                // of its Gaussians
+        uint64_t stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
         float height = 0;                 // about that of its ground, from the tile around it
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
+        uint32_t bits() const { return uint32_t(tile.level) | ((tile.x + tile.z) & 1u) << 5; } // for a view of the tiles, see show.h
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
         float radius() const { return (hi - lo).length() / 2; }
     };
@@ -93,6 +93,7 @@ struct RayRenderer::LiveLand {
     int waiting() const { return pending; }
     int working() const { return making.load(std::memory_order_relaxed); }
     size_t workers() const { return threads.size(); }
+    QVector3D heading() const { return soon.forward; } // where the view is turning to
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
     // Gaussians of a tile move with an instance that no ray meets.
@@ -173,11 +174,10 @@ struct RayRenderer::LiveLand {
     void rebuild(VkCommandBuffer cmd);
 
     SplatLevels::Splat* splatMap = nullptr;
-    std::map<uint32_t, uint32_t> gaps; // free parts of the buffer: first and count
-    struct Freed { uint64_t frame; uint32_t first, count; };
-    std::deque<Freed> freed;
+    TilePages room;    // of that buffer
+    std::vector<TilePages::Guest*> wanted; // that found no place in it in this frame
     bool store(Node& n);
-    bool makeRoom();
+    int makeRoom();
 
     // The maps of canopy and shadow follow the camera.
     std::vector<std::future<void>> maps;

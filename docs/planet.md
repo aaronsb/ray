@@ -4,7 +4,7 @@
 
 The scenes in [scenes/planet](../scenes/planet) share one planet. Its ground, forests and clouds follow from a single number, the seed, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
 
-The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
+[How a land grows](how-land-grows.md) explains the engine behind it. The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
 
 ## Run it
 

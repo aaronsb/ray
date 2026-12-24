@@ -8,7 +8,8 @@ light on surfaces and keeps fine caustics in a separate photon map.
 It can [reuse camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal.
 Ray can [trace back to the lamp](docs/light-field.md#can-the-wall-see-the-lamp) through faceted or smooth glass.
 Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-can-also-lose-detail) whose corners missed the floor. The
-[light field guide](docs/light-field.md) shows what converges as you watch.
+[light field guide](docs/light-field.md) shows what converges as you watch, and
+[How Ray draws a frame](docs/how-it-works.md) follows one picture through the engine.
 
 [![A diamond swaying gently above ruby, emerald and sapphire](docs/media/pendant.gif)](docs/media/pendant-field.png)
 
@@ -97,7 +98,7 @@ and the [amber studio scene](docs/examples/amber-dragon.scene).
 
 Press **F7** to walk. Move with WASD and the mouse, and tap space twice to start or end flight. In flight, W goes where you look, space climbs, and shift is faster. The speed grows with the height.
 
-[A planet as big as the Earth](docs/planet.md) shows how it works and where its limits are.
+[A planet as big as the Earth](docs/planet.md) shows what is there and where its limits are. [How a land grows](docs/how-land-grows.md) explains the engine behind it.
 
 ## Run and capture
 
