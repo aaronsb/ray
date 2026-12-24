@@ -159,7 +159,8 @@ struct RayRenderer::SplatPass {
         view.count = capacity;
         view.gain = 1;
         constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        r.createBuffer(capacity * 128ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
+        // LevelDraw in level_draw.glsl. Six floats and two packed half pairs.
+        r.createBuffer(capacity * 32ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
         r.createBuffer(capacity * 16ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, centers.handle, centers.memory);
         upload(samples, 16, [](char *p) { memset(p, 0, 16); });
         createPipelines();
@@ -1943,7 +1944,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.down = -m_camera.up();
     v.forward = m_camera.forward();
     v.gain = 1;
-    v.meshes = 7; // tells the shaders to compare depths
+    v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);

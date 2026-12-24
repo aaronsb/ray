@@ -1763,6 +1763,16 @@ struct LiveSplat {
 };
 layout(std430,binding=19) buffer LiveCenters { vec4 liveCenter[]; };
 layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
+// bindLiveSplats selects a single representation per dispatch.
+#include "level_draw.glsl"
+layout(std430,binding=20) writeonly buffer LevelDraws { LevelDraw levelDraw[]; };
+
+void storeLevel(uint slot, PlacedLevel s, vec3 rgb, float cloud) {
+    liveCenter[slot] = vec4(s.p,s.alpha);
+    mat3 c = s.cov;
+    levelDraw[slot] = LevelDraw(vec4(c[0][0],c[0][1],c[0][2],c[1][1]), vec2(c[1][2],c[2][2]),
+                                uvec2(packHalf2x16(rgb.rg),packHalf2x16(vec2(rgb.b,cloud))));
+}
 
 // Pass 27 sizes the pass that expands the groups, pass 28 the sorting.
 void sizeLevels(uint i, bool sorting) {
@@ -1884,18 +1894,13 @@ void sampleLight(uint i) {
         // each of their pixels is, or the ground would show between them in a
         // grid. Clouds with a shape of their own stay soft.
         if (meshInstances[surface & 0x7fffffffu].materialId == 0xffffffffu && eyeSet.z == 0.) placed.alpha = 1.-log(max(3.e-4,1.-placed.alpha));
-        liveCenter[slot] = vec4(placed.p,placed.alpha);
-        mat3 c = placed.cov;
-        live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
-        live[slot].face = 0xffffffffu;
         // The side in view is lit, not the middle.
         vec3 seen = placed.p+1.2*sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)))*facingViewer;
         vec3 sunward, any;
         getSunLight(sunward,any);
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
         vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
-        live[slot].rgb[0] = packHalf2x16(rgb.rg);
-        live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,1.)); // soft, so it hides nothing for later frames
+        storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;
     }
     bool stand = levels && material >= standMaterial;
@@ -1933,12 +1938,7 @@ void sampleLight(uint i) {
         // Trees of a stand shade each other, which no ray here can see.
         if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
-        liveCenter[slot] = vec4(placed.p,placed.alpha);
-        mat3 c = placed.cov;
-        live[slot].cov = float[](c[0][0],c[0][1],c[0][2],c[1][1],c[1][2],c[2][2]);
-        live[slot].face = 0xffffffffu;
-        live[slot].rgb[0] = packHalf2x16(rgb.rg);
-        live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,0.));
+        storeLevel(slot,placed,rgb,0.);
         return;
     }
     if (living) {
