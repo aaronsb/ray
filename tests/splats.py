@@ -157,7 +157,7 @@ def test_reflected_layers(folder):
         scene = folder / f"{name}.scene"
         scene.write_text(f"""(splat-set "{name}.ply")
             (material mirror (type metal) (rgb 0.9 0.9 0.9) (roughness 0))
-            (shape (sphere (at 0 0 0) (r 1.2)) mirror)
+            (shape (sphere (at 0 0 0) (r 1.2)) (update-probe on) mirror)
         """)
         render(scene, folder / f"{name}.png", frames=60)
         seen.append(middle(folder / f"{name}.png"))
