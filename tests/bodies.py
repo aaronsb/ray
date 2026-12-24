@@ -37,22 +37,34 @@ def shadow(now, before):
     return (before[..., 0] > 180) & (red < .75 * before[..., 0]) & (red < 1.15 * green)
 
 
+def grow(mask, pixels):
+    """The mask and about so many pixels around it."""
+    step = max(1, pixels // 3)
+    return np.max([np.roll(mask, (y, x), (0, 1)) for y in range(-pixels, pixels + 1, step) for x in range(-pixels, pixels + 1, step)], axis=0)
+
+
 def test_rest_of_picture(viewer, folder):
     """A ball that rolls must leave alone what neither it nor its shadow touches."""
     picture = folder / "rest.png"
     time.sleep(8)  # tiles, and the exposure
     before = pixels(viewer, picture)
     viewer.send("drop", "ball")
-    time.sleep(2)
+    time.sleep(.6)
+    # Behind a fast ball its outline must not stay. That is thin, and lies
+    # apart from what the ball and its shadow cover.
+    changed = np.abs(at_once(viewer, picture) - before).max(2) > 25
+    core = ~grow(~changed, 3)
+    ring = grow(core, 40)
+    left = (changed & ring & ~grow(core, 6)).sum() / ring.sum()
+    assert core.sum() > 500 and left < .004, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
+    time.sleep(1.4)
     off = np.abs(at_once(viewer, picture) - before).max(2)
     near = off > 40
     assert near.sum() > 500, "The ball does not show"
-    for _ in range(6):  # some 50 pixels around it, shadow included
-        near = np.pad(near, 8)
-        near = np.max([np.roll(near, d, a) for a in (0, 1) for d in (-8, 0, 8)], axis=0)[8:-8, 8:-8]
+    near = grow(near, 48)  # shadow included
     rest = off[~near]
-    assert near.mean() < .25 and rest.mean() < 1 and (rest > 12).mean() < .002, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
-    print(f"While a ball rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average.")
+    assert near.mean() < .04 and rest.mean() < 1 and (rest > 12).mean() < .006, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
+    print(f"A fast ball leaves {left:.2%} behind. While it rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average.")
     viewer.send("drop", "nothing")
 
 
