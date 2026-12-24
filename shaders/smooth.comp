@@ -55,27 +55,30 @@ void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q,size))) return;
     if (pass == 0u) {
-        // The history counts its frames in a, below 0 where a body moved.
+        // The history counts its frames in a. That is below 0 where a body
+        // moved, and .5 lower still where it showed here or next to here.
         vec4 now = imageLoad(picture,q), past = texelFetch(last,q,0);
-        bool moves = now.a < .5;
+        bool moves = now.a < .75, shows = false;
         if (share == 1.) past = vec4(now.rgb,0.);
-        float frames = min(abs(past.a)+1.,1./share);
+        float frames = min((past.a < 0. ? floor(-past.a) : past.a)+1.,1./share);
         if (!moves && past.a < 0.) frames = 1.;
         if (moves) {
             vec3 low = now.rgb, high = now.rgb;
             for (int k=0; k<9; ++k) {
-                vec3 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1)).rgb;
-                low = min(low,c), high = max(high,c);
+                vec4 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1));
+                low = min(low,c.rgb), high = max(high,c.rgb);
+                if (c.a < .25) shows = true;
             }
             past.rgb = clamp(past.rgb,low,high);
-            frames = min(frames,4.);
+            // In its shadow, too, nothing of the body may stay.
+            frames = fract(-past.a) > .25 && past.a < 0. && !shows ? 1. : min(frames,4.);
         }
-        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames : frames));
+        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames-(shows ? .5 : 0.) : frames));
         return;
     }
     // Here `last` is what the first pass wrote. Enough frames need no help.
     vec4 made = texelFetch(last,q,0);
-    float help = smoothstep(.08,.3,1./abs(made.a));
+    float help = smoothstep(.08,.3,1./(made.a < 0. ? floor(-made.a) : made.a));
     vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
     imageStore(picture,q,vec4(color,1.));
 }
