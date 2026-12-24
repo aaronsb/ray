@@ -9,7 +9,7 @@
 ./build/worldmap sheet.png --heights earth.map --heights earth.map --climate other.map --name "The Earth by another tool"
 ```
 
-`--seed`, `--scene` and `--heights` each start a world. A scene brings its landforms and its sea along. `--landforms plates` gives the planet continents and floors of oceans, from plates that follow from its seed. `--landforms earth.map` takes the heights from a file, and the planet adds finer detail to them. `--sea` puts a share of Ray's planet under water, and `--save` writes its heights and its sea to a file, so that another tool can work out a climate for it. Heights in that file count from the sea. `--climate`, `--classes`, `--landforms`, `--sea`, `--save`, `--name` and `--note` belong to the world before them. Without `--climate`, the climate comes from the rule in [climate.h](../../src/parametric/land/climate.h). That rule is simple, and it misses the real Earth by up to 9 points of a group's share.
+`--seed`, `--scene` and `--heights` each start a world. A scene brings its landforms and its sea along. `--landforms plates` gives the planet continents and floors of oceans, from plates that follow from its seed. `--landforms earth.map` takes the heights from a file, and the planet adds finer detail to them. `--sea` puts a share of Ray's planet under water. Without it `plates` have 71 %, a file has its sea at height 0, and today's land has none. `--save` writes its heights and its sea to a file, so that another tool can work out a climate for it. Heights in that file count from the sea. `--climate`, `--classes`, `--landforms`, `--sea`, `--save`, `--name` and `--note` belong to the world before them. Without `--climate`, the climate comes from the rule in [climate.h](../../src/parametric/land/climate.h). That rule is simple, and it misses the real Earth by up to 9 points of a group's share.
 
 The shares also go to the output, one a line with tabs between: the world, `group` or `class`, its letters, percent of the land, and words. The line `level` gives the height of a sea that `--sea` made, and `start` a valley to begin in, on land from another source than today's. The line `known` says how much of the land the climate knows. Shares are of that part.
 
@@ -27,7 +27,7 @@ fields height sea warmth swing rain summer
 data
 ```
 
-`size` is the number of cells to the east and to the north, `from` the longitude and latitude of the south-west corner, and `step` the width of a cell in degrees. After the line `data` come 32-bit floats, lowest byte first. Each field is a whole grid, in the order named, with rows from south to north and cells from west to east. A map may cover a part of the world. `unknown` is the value of a cell that is not known, and can be left out. A line may start with `note`, for people.
+`size` is the number of cells to the east and to the north, `from` the longitude and latitude of the south-west corner, and `step` the width of a cell in degrees. After the line `data` come 32-bit floats, lowest byte first. Each field is a whole grid, in the order named, with rows from south to north and cells from west to east. A map may cover a part of the world. Places without a height are left blank on the sheet and do not count as land, but the wind of our rule for the climate takes them for flat land. `step` may be rounded: a map that goes around the world, or from pole to pole, gets the exact step. `unknown` is the value of a cell that is not known, and can be left out. A line may start with `note`, for people.
 
 | Field | What it holds |
 | --- | --- |
@@ -37,7 +37,7 @@ data
 | `swing` | Warmest less coldest month, in degrees |
 | `rain` | What falls in a year, melted, in millimeters |
 | `summer` | The share of the rain in the warmer half of the year |
-| `class` | A number from a table of classes |
+| `class` | A number from a table of classes, 0 or more |
 
 A climate has either the four numbers from `warmth` to `summer`, or `class`. With NumPy, for an array of fields, rows and columns:
 

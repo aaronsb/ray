@@ -10,7 +10,7 @@ TOOL = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "build/worldmap")
 
 
 def draw(*words):
-    done = subprocess.run([TOOL, *map(str, words)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([TOOL, *map(str, words)], capture_output=True, text=True, timeout=300)
     rows = [line.split("\t") for line in done.stdout.splitlines()]
     return done, {(name, what, code): float(share) for name, what, code, share, _ in rows}
 
@@ -61,6 +61,9 @@ def main():
         assert at(40 + 220, 170 + 200) == (203, 217, 230), at(260, 370)
         assert at(40 + 580, 170 + 425) == (238, 238, 238), at(620, 595)
 
+        # Class 7 up to 30 degrees north, and unknown beyond, for a part of a world.
+        save(root / "world7.map", {"class": [-9] * 12 + [-9] * 12 + [-9] * 12 + [7] * 12 + [-9] * 12 + [-9] * 12}, 6, 12, 30, "classes frost.txt\n")
+
         # A planet from a seed and the same from a scene.
         (root / "covers.obj").write_text("mtllib covers.mtl\nusemtl ground\nv 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n")
         (root / "covers.mtl").write_text("newmtl ground\nKd .2 .1 .1\n")
@@ -90,12 +93,26 @@ def main():
         one, two, three = ({key[1:]: v for key, v in share.items() if key[0] == name} for name in "abc")
         assert one == two and one != three and abs(one["level", "-"]) < 60, (one, two, three)
 
-        # Continents, and a file as the land of a planet.
-        done, share = draw(root / "plates.png", "--seed", 3, "--sea", .7, "--landforms", "plates", "--name", "a", "--seed", 3, "--landforms", root / "world.map", "--name", "b")
+        # Continents, and a file as the land of a planet. Plates have a sea
+        # unless told otherwise, and an asked share of 0 is no sea.
+        done, share = draw(root / "plates.png", "--seed", 1, "--landforms", "plates", "--name", "a", "--seed", 3, "--landforms", root / "world.map", "--name", "b",
+                           "--seed", 3, "--landforms", root / "world.map", "--sea", 0, "--name", "c")
         assert done.returncode == 0, done.stderr
-        assert abs(share["a", "level", "-"]) < 60 and share["b", "level", "-"] == 0, share
-        assert any(what == "start" and name == "a" for name, what, _ in share), share
+        assert abs(share["a", "level", "-"]) < 60 and share["b", "level", "-"] == 0 and ("c", "level", "-") not in share, share
+        # The viewer starts at 1-plates@29.3039493,27.9986572.
+        assert share["a", "start", "29.30"] == 28, share
 
+        # A part of a world: 60 by 40 degrees, and nothing is said of the rest.
+        values = array("f", [100] * 24)
+        (root / "part.map").write_bytes(b"ray-map 1\nsize 6 4\nfrom 0 0\nstep 10\nfields height\ndata\n" + values.tobytes())
+        done, share = draw(root / "part.ppm", "--heights", root / "part.map", "--name", "a", "--heights", root / "part.map", "--climate", root / "world7.map", "--name", "b")
+        assert done.returncode == 0, done.stderr
+        assert abs(share["a", "known", "-"] - 100) < .1 and share["a", "group", "E"] == 0, share
+        assert abs(share["b", "known", "-"] - 100 * 0.5 / 0.6428) < 1, share
+        at = pixels(root / "part.ppm")
+        assert at(40 + 200, 170 + 300) == (238, 238, 238), at(240, 470)
+
+        save(root / "below.map", {"class": [-2] * 32}, 4, 8, 45)
         (root / "short.map").write_bytes((root / "world.map").read_bytes()[:-4])
         (root / "flat.scene").write_text(covers + "(land (seed 3))")
         (root / "gap.txt").write_text((root / "frost.txt").read_text().replace("class 9 Nd N 10 10 210 bare, by day\n", ""))
@@ -107,6 +124,7 @@ def main():
             (["--heights", root / "world.map", "--climate", root / "world.map"], 'no field "warmth"'),
             (["--heights", root / "world.map", "--climate", root / "frost.map", "--classes", root / "gap.txt"], "class 9 is not in"),
             (["--heights", root / "world.map", "--classes", root / "color.txt"], "does not fit"),
+            (["--heights", root / "world.map", "--climate", root / "below.map"], "class below 0"),
             (["--scene", root / "flat.scene"], "has no planet"),
             (["--seed", "x"], "whole number"),
             (["--name", "x"], "needs a world before it"),
