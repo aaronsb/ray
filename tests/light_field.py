@@ -36,6 +36,8 @@ def capture(directory, scene, frames, *extra):
     run = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, timeout=180)
     gpu.check(run, dump)
+    # Ray saves once this many frames are done, and the window may have asked for more.
+    drawn = int(re.search(r"^Frames: (\d+)", run.stdout, re.M)[1])
     data = dump.read_bytes()
     jobs, y, z, demand, *tiers = struct.unpack_from("<8I", data)
     assert (jobs, y, z) == (min(192, demand), 1, 1) and demand == sum(tiers)
@@ -115,7 +117,7 @@ def capture(directory, scene, frames, *extra):
         count = 5120
     elif scene == "optics/glass-sphere":
         start, count = QUEUE, PATCHES
-        assert f"caustic history {min(frames,128)}.0 passes" in run.stdout, run.stdout
+        assert f"caustic history {min(drawn,128)}.0 passes" in run.stdout, run.stdout
     elif frames == 10:
         # The direct view must get floor coverage even when the gem requests
         # the same cells through a low-priority refracted path.
@@ -131,9 +133,10 @@ def capture(directory, scene, frames, *extra):
         assert result and int(result[1]) > 0 and int(result[2]) == 0, run.stdout
         print(result[0])
         start, count = QUEUE, PATCHES
-    # Above its two state bits, the last word holds the frame of the last measurement.
+    # Above its two state bits, the last word holds the frame of the last measurement, counted from 0.
     records = [(*r[:7], r[7] & 3) for r in RECORD.iter_unpack(data[start:start + count * RECORD.size])]
-    assert start != QUEUE or max(r[7] >> 2 for r in RECORD.iter_unpack(data[start:start + count * RECORD.size])) <= frames
+    newest = max(r[7] >> 2 for r in RECORD.iter_unpack(data[start:start + count * RECORD.size]))
+    assert start != QUEUE or newest < drawn, f"a record of frame {newest}, though only {drawn} were drawn"
     active = [r for r in records if r[3]]
     assert all(r[3] <= 32 and r[7] <= 2 and all(map(math.isfinite, r)) for r in active)
     if frames > 64:
