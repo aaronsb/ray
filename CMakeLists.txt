@@ -103,7 +103,7 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
 add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp
-    src/parametric/land/world_map.cpp src/parametric/land/standpoint.cpp
+    src/parametric/land/world_map.cpp
     src/parametric/land/plates.cpp)
 target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
@@ -300,10 +300,6 @@ if(BUILD_TESTING)
     add_executable(landforms_test tests/landforms.cpp)
     target_link_libraries(landforms_test PRIVATE ray_land Threads::Threads)
     add_test(NAME landforms COMMAND landforms_test)
-    add_executable(standpoint_test tests/standpoint.cpp)
-    target_link_libraries(standpoint_test PRIVATE ray_land)
-    target_compile_definitions(standpoint_test PRIVATE RAY_LAND="${CMAKE_SOURCE_DIR}/src/parametric/land")
-    add_test(NAME standpoint COMMAND standpoint_test)
     if(Python3_FOUND)
         add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
     endif()
