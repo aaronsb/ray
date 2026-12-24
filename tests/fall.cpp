@@ -217,10 +217,21 @@ int main() {
         for (size_t i = 0; i < Fall::capacity; ++i) g.drop(Kind::Box, {2. * double(i), Fall::box + .01, 1});
         run(g, 6);
         g.unseen = [](const Vec& at) { return at[0] > 199 ? -1 : at[0]; }; // body 100 and after are in view
-        check(g.body(99).rests && g.drop(Kind::Ball, {0, 90, 9}) == 99, "a body at rest and out of view gives way");
+        check(g.body(99).rests && g.drop(Kind::Ball, {300, 90, 9}) == 99, "a body at rest and out of view gives way");
+        g.unseen = [](const Vec& at) { return at[0] > 199 && at[0] < 299 ? -1 : at[0]; }; // the ball that falls is the furthest now
         check(g.drop(Kind::Ball, {0, 91, 9}) == 98, "and then the next furthest, not one that falls");
         g.unseen = [](const Vec&) { return -1.; };
         check(g.drop(Kind::Ball, {0, 92, 9}) == 0 && g.drop(Kind::Ball, {0, 93, 9}) == 1, "with all in view, the oldest does");
+        // What stood on the body that gives way falls. The case is from the review.
+        Fall h(level);
+        h.wait = true;
+        for (size_t i = 0; i < Fall::capacity; ++i) h.drop(Kind::Box, i == 1 ? Vec{0, 3 * Fall::box + .02, 1} : Vec{2. * double(i), Fall::box + .01, 1});
+        run(h, 6);
+        check(h.body(1).rests && h.body(1).at[1] > .85, "a box rests on another one");
+        h.unseen = [](const Vec& at) { return at[0] < 1 && at[1] < .5 ? 1. : -1.; };
+        check(h.drop(Kind::Ball, {500, 9, 9}) == 0, "the lower one gives way");
+        run(h, 4);
+        check(std::abs(h.body(1).at[1] - Fall::box) < .01, "and the upper one falls to the ground");
         check(!f.count() && !f.running(), "and none are left after a sweep");
     }
     // Two balls meet, however far apart they start, also at the radius of a

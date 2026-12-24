@@ -225,7 +225,13 @@ struct Fall::Impl {
     }
     void leave(Item& i) {
         if (i.body) {
-            if (!i.hangs) bodies().RemoveBody(i.body->GetID());
+            if (!i.hangs) {
+                // What rested on it or leaned against it has to wake up.
+                auto around = i.body->GetWorldSpaceBounds();
+                around.ExpandBy(JPH::Vec3::sReplicate(.05f));
+                bodies().RemoveBody(i.body->GetID());
+                bodies().ActivateBodiesInAABox(around, {}, {});
+            }
             bodies().DestroyBody(i.body->GetID());
         }
         hanging.erase(std::remove(hanging.begin(), hanging.end(), uint32_t(&i - items.data())), hanging.end());
