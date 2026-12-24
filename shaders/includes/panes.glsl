@@ -31,10 +31,13 @@ vec3 paneColor(uint instance, uint face, vec3 p, vec3 d, float radius) {
     vec2 at = panePlace(instance,face,p,set.perMeter,perU,perV,n);
     footprint(n,d,radius,across,along);
     vec2 a = vec2(dot(perU,across),dot(perV,across)), b = vec2(dot(perU,along),dot(perV,along));
+    // A picture that fills the pane once ends at its edge, and must not go on
+    // with its other side.
+    vec2 rim = set.perMeter == 1. ? min(vec2(.5),.5*diskWidth*(abs(a)+abs(b))) : vec2(-1.e9);
     for (int i=0; i<7; ++i) {
         float x, y;
         diskPlace(i,x,y);
-        sum += pictureAt(set.color,at+x*a+y*b,diskWidth*a,diskWidth*b).rgb;
+        sum += pictureAt(set.color,clamp(at+x*a+y*b,rim,1.-rim),diskWidth*a,diskWidth*b).rgb;
     }
     return sum/7.;
 }
@@ -86,7 +89,26 @@ vec3 throughPanes(vec3 o, vec3 d, float far, float radius, float cone) {
 
 // The color of sunlight at a point. The disk of the sun blurs a window by as
 // much as the window is far away.
-vec3 sunColorAt(vec3 p, vec3 sun) {
+vec3 sunColorAt(vec3 p, vec3 sun, float visibility) {
     // Bounced light asks for a wide piece, or neighbors would differ by a tint.
-    return throughPanes(p,sun,T_MAX,thisPass == 1u ? .25 : 0.,tan(pc.sunAngularRadius));
+    float radius = thisPass == 1u ? .25 : 0., wide = tan(pc.sunAngularRadius);
+    // In the soft edge of a window, the way to the middle of the sun may pass
+    // beside the pane, while a part of the disk still shines through its rim.
+    // Then the ways to six places near the edge of the disk tell the color.
+    vec3 sum = vec3(0.), u = vec3(0.), v = vec3(0.);
+    float met = 0.;
+    for (int i=0; i<7; ++i) {
+        vec3 way = i == 0 ? sun : normalize(sun+.8*wide*(cos(1.0471976*float(i))*u+sin(1.0471976*float(i))*v));
+        Pane first;
+        vec3 color = throughPanes(p,way,T_MAX,radius,i == 0 ? wide : .3*wide,first);
+        if (i == 0) {
+            if (first.face != noFace || visibility >= 1.) return color;
+            u = normalize(cross(sun,abs(sun.y) < .9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.)));
+            v = cross(sun,u);
+        } else if (first.face != noFace) {
+            sum += color;
+            met += 1.;
+        }
+    }
+    return met > 0. ? sum/met : vec3(1.);
 }

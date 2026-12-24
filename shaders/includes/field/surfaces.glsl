@@ -213,7 +213,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             }
         }
 #endif
-        if (panes) if (visibility > 0.) light *= sunColorAt(origin,dir);
+        if (panes) if (visibility > 0.) light *= sunColorAt(origin,dir,visibility);
         // Leaves keep more blue than they pass on, so they glow yellow-green.
         result = albedo*light*(onRelief(litShare(n,dir),n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
         if (textureSets) if (raised) result += light*visibility*.85*glintRelief(wallRelief,n,dir,-wallSeen);

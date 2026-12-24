@@ -107,8 +107,11 @@ void main() {
         if(panes) {
             // Behind a pane of the traced picture. ray.comp leaves its color and depth.
             vec4 seen=imageLoad(geometry,pixel);
+            // Clouds bring no depth. They count as behind it, unless most of what
+            // is drawn here is known to be nearer.
             float front=uintBitsToFloat(primary[j+3u]);
-            if(front>0. && 2048.*seen.x>front*seen.a) over.rgb*=unpackUnorm4x8(primary[j+1u]).rgb;
+            bool nearer=seen.a>.5*over.a && 2048.*seen.x<=front*seen.a;
+            if(front>0. && !nearer) over.rgb*=unpackUnorm4x8(primary[j+1u]).rgb;
         }
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
         vec4 seen=imageLoad(geometry,pixel);

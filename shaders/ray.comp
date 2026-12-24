@@ -1196,6 +1196,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     Matte pane; // the first one on the way, its solid parts and a faint reflection
     if (panes) pane = Matte(vec3(0.),vec3(0.,1.,0.),vec3(0.),vec3(0.),0u,false,0.);
     bool paneMet = false;
+    vec3 paneLight = vec3(0.); // of its side toward the camera
+    if (panes) paneTint = vec3(1.), paneDepth = 0.;
     bool skySeen = false;
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
@@ -1597,6 +1599,10 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         lampKey = lampTotal > 0u && manyInstances ? pcgHash(end.surface) | 1u : 0u;
 #endif
         vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
+        if (panes) if (i == 2 && end.primary) {
+            paneLight = light;
+            continue;
+        }
         color += light;
         if (i < part) transmitted += light;
     }
@@ -1608,8 +1614,18 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         vec3 seen = skySeen && lights[0].intensity >= .001 ? airSeen(skyDir) : skyLight;
         color += skyWeight*(clouds.rgb + clouds.a*seen - skyLight);
     }
+    if (panes) if (paneDepth > 0.) {
+        // The light of the air and of lamps on the way comes on top below. What
+        // it adds behind a pane takes its color. All of it counts as behind.
+        float far = firstDepth;
+        vec3 added = vec3(0.);
+        if (manyInstances && thisPass == 0u && lampTotal > 0u) added = lampsInView(added,pc.camPos,ray0,far);
+        if (manyInstances && far > 0.) added = throughAir(added,ray0,far);
+        paneLight -= (1.-paneTint)*added;
+    }
     if (manyInstances && thisPass == 0u && lampTotal > 0u) color = lampsInView(color,pc.camPos,ray0,firstDepth);
     if (manyInstances && firstDepth > 0.) color = throughAir(color,ray0,firstDepth);
+    if (panes) color += paneLight;
 
     // Keep invalid paths out of the display.
     if (any(isnan(color)) || any(isinf(color))) {
