@@ -1008,23 +1008,8 @@ bool RayRenderer::setSplatOverlay(bool geometry, bool on) {
     return true;
 }
 
-bool RayRenderer::splatKey(int key) {
-    if (key == Qt::Key_Home) {
-        m_camera = m_initialCamera;
-        if (m_land) m_land->cameraFromStart();
-    }
-    else if (m_physics && key == Qt::Key_R)
-        m_physics->command("restart", "");
-    else if (m_physics && key == Qt::Key_Space)
-        m_physics->command("pause", "");
-    else if ((m_splats->surface || m_physics) && key == Qt::Key_G)
-        return setSplatOverlay(true, !m_splatPass->geometry);
-    else if (m_splats->surface && m_causticsActive && key == Qt::Key_V)
-        return setSplatOverlay(false, m_splatPass->view.gain == 0);
-    else
-        return false;
-    markCameraMotion();
-    return true;
+bool RayRenderer::splatOverlay(bool geometry) const {
+    return m_splatPass && (geometry ? m_splatPass->geometry : m_splatPass->view.gain > 0);
 }
 
 // Place Gaussians on every matte mesh. This takes seconds, so the result
