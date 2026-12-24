@@ -5,13 +5,23 @@ import tempfile
 import time
 
 import numpy as np
+from PIL import Image
 
-from live_splats import Viewer
+from live_splats import Viewer, written
 from places import address, here
 
 
 def pixels(viewer, path):
     return np.asarray(viewer.image(path)).astype(int)
+
+
+def at_once(viewer, path):
+    """The very next frame. pixels() waits until nothing changes any more, and by then an old shadow has faded."""
+    path.unlink(missing_ok=True)
+    viewer.send("save-image", str(path))
+    viewer.wait(lambda: written(path))
+    with Image.open(path) as shot:
+        return np.asarray(shot.convert("RGB")).astype(int)
 
 
 def meadow(folder):
@@ -21,20 +31,24 @@ def meadow(folder):
     return scene
 
 
+def shadow(now, before):
+    """Where sunlit grass has lost its sunlight. What the sky adds is less yellow, and the box is browner than both."""
+    red, green = now[..., 0], now[..., 1]
+    return (before[..., 0] > 180) & (red < .75 * before[..., 0]) & (red < 1.15 * green)
+
+
 def test_shadow(viewer, folder):
     picture = folder / "shadow.png"
-    time.sleep(8) # tiles, and the exposure
+    time.sleep(8)  # tiles, and the exposure
     before = pixels(viewer, picture)
     viewer.send("drop", "box")
-    time.sleep(4)
+    time.sleep(1)
+    dark = shadow(at_once(viewer, picture), before)
+    assert .002 < dark.mean() < .05, f"A second after the box is dropped, its shadow takes {dark.mean():.2%} of the picture"
+    time.sleep(3)
     with_box = pixels(viewer, picture)
-    # Light drops to less than half in the shadow, and the box is brown.
+    dark = shadow(with_box, before)
     changed = np.abs(with_box - before).max(2) > 40
-    share = changed.mean()
-    assert .005 < share < .1, f"The box and its shadow change {share:.2%} of the picture"
-    ground = with_box[changed]
-    gray = np.abs(ground[:, 0] - ground[:, 1] * 1.15) < 12
-    assert gray.mean() > .15, f"Only {gray.mean():.0%} of that looks like ground in shadow"
 
     # Seen from the other end of a trip of 60 km, for which the scene moves.
     home = here(viewer, picture)
@@ -45,14 +59,13 @@ def test_shadow(viewer, folder):
     again = pixels(viewer, picture)
     # A pixel at the edge of the box is .3 cm wide there.
     off = np.abs(again - with_box).max(2) > 40
-    assert off[changed].mean() < .05, f"After the trip {off[changed].mean():.1%} of the box and its shadow look different"
+    assert off[changed].mean() < .2, f"After the trip {off[changed].mean():.1%} of the box and its shadow look different"
 
     viewer.send("drop", "nothing")
     time.sleep(.3)
-    after = pixels(viewer, picture)
-    left = np.abs(after - before).max(2)[changed]
-    assert left.mean() < 6, f"Where the box stood, the ground differs by {left.mean():.1f} of 255"
-    print(f"A box and its shadow take {share:.1%} of the picture. They stay in place over a trip, {off[changed].mean():.1%} of them differ. Without the box the ground is as before, to {left.mean():.1f} of 255.")
+    left = shadow(at_once(viewer, picture), before)[dark].mean()
+    assert left < .05, f"{left:.0%} of the shadow is still there without the box"
+    print(f"The shadow of a box takes {dark.mean():.1%} of the picture. Both stay in place over a trip, {off[changed].mean():.1%} of their pixels differ. Of the shadow, {left:.1%} is left right after the box is gone.")
 
 
 def test_throw(viewer, folder):

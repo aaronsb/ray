@@ -66,7 +66,7 @@ class Viewer:
     def start(self, scene):
         started = scene.with_suffix(".started.png")
         self.send("save-image", str(started))
-        self.wait(started.exists)
+        self.wait(started.exists, 150)  # the first start of a build compiles shaders
 
     def send(self, *command):
         self.run.stdin.write(json.dumps(command) + "\n")
