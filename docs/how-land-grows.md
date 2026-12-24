@@ -1,0 +1,144 @@
+# How a land grows
+
+[A planet as big as the Earth](planet.md) has forests, mountains and clouds, and no file says where any of them are. A single number, the seed, decides what stands where. While you fly, Ray works out what is near, roughly sketches what is far and throws away what lies behind you. This page explains how. It continues [How Ray draws a frame](how-it-works.md).
+
+## Tiles that split
+
+The height of the ground at a place follows from the seed and the place alone, and so do its color and its trees. Any piece of land can therefore be made at any time, without knowing the pieces beside it.
+
+The pieces are square **tiles**. The largest is a sixth of the planet. A tile can split into four, 16 times over, down to 128 m. Each has 64 × 64 cells, so the ground has cells of 2 m at best and of 130 km at worst.
+
+In each frame Ray walks through this tree from the top and checks for each tile whether it would look too coarse from here. Ground splits when the camera is closer than 2.2 times the width of the tile. So detail falls off evenly in all directions, and a tile looks about as large on the screen wherever it is.
+
+Ground, forest and clouds have a tree each, since they need detail at different distances.
+
+| The ridge from the valley | Its tiles |
+| --- | --- |
+| [![Forest around a meadow, with mountains behind it](media/planet-ridge.png)](media/planet-ridge.png) | [![The same view as a checkerboard that gets coarser with distance, green in front, then yellow, red and magenta](media/how-land-tiles.jpg)](media/how-land-tiles.jpg) |
+
+Green tiles are 128 m wide, yellow 256 m, orange 512 m, red 1 km and magenta 2 km. A tree has the color of its tile of forest, which can differ from the color of the ground below it. This view leaves out the clouds, or they would hide the land from high up.
+
+[![The planet from space as a checkerboard of orange, red, yellow and magenta squares](media/how-orbit-tiles.jpg)](media/how-orbit-tiles.jpg)
+
+*From a height of 180 km the smallest tiles are far wider. The colors repeat after seven steps: here yellow is 33 km, orange 66 km, red 131 km and magenta 262 km. Forest has finer tiles than the ground below it, so orange also shows beyond red.*
+
+### Making them in time
+
+In the first landscape, which was flat, a tile took 1 to 7 ms to make on one thread, and all of the about 1,500 tiles of a first view took 3 s ([ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md)). That is far more than a frame has, and one step of the camera can ask for many tiles. So the frame does not make tiles. It puts them in a queue, and threads work through it, three for every four that the processor can run at once, and 24 at most. They take first what fills most of the view.
+
+Finished tiles then wait for the frame to put them in place. It spends up to 3 ms on that. The splats of a tile [go straight onto the card](how-it-works.md#memory-and-a-short-way-into-it). Ground also needs a structure that rays can search, which the card builds in the same frame.
+
+**A tile stays until all four that replace it are there.** A fast camera sees coarse land for a moment and never a hole. A tile that is out of use keeps its place for 1,200 frames unless another needs it, so a look back costs nothing.
+
+A view needs hundreds of tiles of ground and up to 2,000 of forest at once, as [this table](how-it-works.md#how-much-is-in-a-frame) shows. A window opens with what is there after 0.6 seconds and refines the rest.
+
+## From a leaf to a forest
+
+![What stands for a tree: triangles, its own splats, about ten splats, about four, one for a stand of trees, and at last the color of the ground.](media/how-detail.svg)
+
+Up close a tree is a mesh with every leaf. The largest model has 167,000 triangles. When its leaves shrink to about the width of a pixel, splats take over.
+
+Ray makes them once for each of the 35 models. At first each flat piece, such as a leaf, becomes one splat. Then groups of four merge into one, again and again, up to a few that stand for the whole tree. [splat_levels.h](../src/apps/ray/splat_levels.h) sees to it that a merged splat keeps the area of its leaves, their place, how far they spread and the main direction they face. That keeps color and light nearly the same. The groups are cut so that they come out thin where they can, or the limbs of a tree would merge into one round splat.
+
+From 700 m on, a tree is no longer an object of its own. The tile of forest holds about ten splats for each of its trees, and from 1.8 km on about four. From 3.3 km on, one splat stands for all trees on a cell of the ground, which is 16 m wide or more. Tiles from 131 km in width carry the forest only in the color of the ground.
+
+All these distances are for a picture of 1,200 lines through a lens of 30 mm. What counts is the angle of a pixel. A lens of 200 mm brings things closer, so trees keep their detail further out, but only inside the narrow view.
+
+[![White trees in front, then green, yellow and orange ones, red forest behind a meadow and magenta slopes in the distance](media/how-land-detail.jpg)](media/how-land-detail.jpg)
+
+*What stands for each tree on the ridge. White: triangles. Green over yellow to orange: the splats of a model, ever more merged. Red: about ten splats. Magenta: about four. Violet: one for a stand of trees, only on the hill at the left edge. The ground is gray.*
+
+### Which level for which tree
+
+The processor goes through all trees in view and picks a level for each in every frame. The rule is the same for all: a splat may be so many pixels wide and no wider. The only question is how many.
+
+At best a splat is 0.6 pixels wide. If that makes too many, the width grows until they fit. The budget is 2 million in motion. After the camera has rested for 15 frames, it grows bit by bit up to 4 million, as long as a frame takes the card less than 15 ms.
+
+To know what fits, the processor has to know how many of the splats are hidden, and only the card can tell that. So the card reports how many it drew. The processor takes that share for its next estimate.
+
+### Only what shows
+
+In a dense forest most splats are behind others. Drawing them would cost time and change nothing. So the splats are tested in groups of 64 before anything else happens to them.
+
+The test compares depths. The picture is divided into blocks of 8 × 8 pixels, and each block notes how far one can see through its most open pixel. That takes in both what the camera rays have just met and the splats of the last frame. A group further away than that, in all of nine blocks across it, is left out.
+
+Last frame's splats are a little out of date when the camera moves. The test therefore allows some slack, and a group that was left out by mistake comes back in one of the next frames.
+
+| Below the trees | How far each block lets one see |
+| --- | --- |
+| [![Trunks and branches of a forest with spots of sunlight](media/planet-forest.png)](media/planet-forest.png) | [![The same view in blocks from green on near trunks over orange to white gaps](media/how-forest-depth.png)](media/how-forest-depth.png) |
+
+Green is 4 m and blue 16 km. White blocks are open up to the sky. All splats behind a green trunk or an orange crown are left out. From above it helps little: the gaps between the crowns let one see down to the ground nearly everywhere.
+
+This is what the test and the edges of the picture leave over:
+
+<!-- times:groups -->
+
+| Scene | Groups tested | Groups left | Share |
+| --- | ---: | ---: | ---: |
+| [forest](../scenes/planet/forest.scene) | 239,638 | 86,687 | 36 % |
+| [planet](../scenes/planet/planet.scene) | 111,241 | 80,963 | 73 % |
+| [ridge](../scenes/planet/ridge.scene) | 119,084 | 78,972 | 66 % |
+
+*Measured with [explainer.py](../tools/explainer/README.md): AMD Radeon RX 7900 XTX (RADV NAVI31), Mesa 26.3.1-arch1.3, 1833 × 997, commit a8b73d4, 2026-12-24, load 10 to 24 on 32 threads. 2 rounds each, and a cell with two numbers has the least and the most.*
+
+<!-- /times -->
+
+## The focus
+
+When there is not enough detail for the whole picture, Ray reduces detail in the corners first and keeps the middle, where you most likely look.
+
+![A bell curve over the picture, 1 in the middle and one half in the corners. It steers the width of splats, the reach of single trees and the order in which tiles are made.](media/how-focus.svg)
+
+[focus.h](../src/apps/ray/focus.h) describes the share of detail as a Gaussian over the picture, 1 in the middle and 0.5 in the corners. There is no border anywhere, so no line shows. Three choices follow it.
+
+- **Width of splats.** When not all of them fit, a splat may be 1 divided by the share times as wide, so twice as wide in a corner. When everything fits, the whole picture is as fine as it gets.
+- **Reach of single trees.** In the middle, the ten and the four splats of a tree last up to twice as far as in the corners.
+- **Order of tiles.** The threads make first what lies in the focus.
+
+This is called fixed foveated rendering, after the fovea, the small spot in the eye that sees sharply. It is fixed because nothing follows the eye, so Ray assumes that you look at the middle. Usually the resolution falls toward the edges. In Ray the level of detail does.
+
+Tiles need a moment to get ready. So the focus that chooses them runs ahead in a turn. It follows from how fast the view has turned and leads by about 0.3 seconds, though never by more than 20 degrees. What comes into view is often there already.
+
+[![A valley, yellow in the middle and blue in the corners, with white rings and a red cross left of the middle](media/how-focus-turn.jpg)](media/how-focus-turn.jpg)
+
+*A turn to the left at 45 degrees per second. Yellow is full detail and blue is half, with a ring at each tenth. The red cross marks the focus of the tiles, which is already further to the left.*
+
+If the buffer for the splats of tiles gets full, this extra reach shrinks first. Only after that do whole trees reach less far, and never less than 200 m.
+
+The focus is not there to save time. Both ways draw as many splats as the budget allows. With the focus more tiles of forest are in use, because single trees reach further out in the middle, so the same budget goes to where you look.
+
+<!-- times:turn -->
+
+| In a turn of 30 degrees per second | On the card | Splats drawn | Tiles of forest |
+| --- | ---: | ---: | ---: |
+| With the focus | 11.1 to 11.2 ms (load 14, 26) | 1.6 million | 2,064 |
+| The same detail everywhere | 10.4 to 10.8 ms (load 16, 31) | 1.6 million | 1,448 |
+
+*Measured with [explainer.py](../tools/explainer/README.md): AMD Radeon RX 7900 XTX (RADV NAVI31), Mesa 26.3.1-arch1.3, 1833 × 997, commit a8b73d4, 2026-12-24, load 14 to 31 on 32 threads. 2 rounds each, and a cell with two numbers has the least and the most.*
+
+<!-- /times -->
+
+## Rays on a land
+
+Rays search a tree over all things in the scene, and the card builds it anew when something in it changes. It holds the ground in view and the plants near the camera that are drawn as triangles or can cast a shadow into the view. Others are left out. Plants that are drawn as splats stay in it as far as their shadow counts, but carry a mark, so that rays from the camera pass through them.
+
+A mirror may look anywhere, so a scene with metal or glass keeps all plants up to 700 m in the tree. Splats are never in it. That is why a mirror shows no forest beyond that distance.
+
+Where splats already cover a pixel, the ray from the camera stops behind them. It does not look for what nobody can see.
+
+## Air and clouds
+
+The air dims what is behind it and adds light of its own. To add that up for each pixel would take many steps. The light in the air changes slowly from pixel to pixel, though. So Ray follows one ray for each block of 8 × 8 pixels, stores the sum at 16 distances, and every pixel and splat reads between them. Above 15 km the air is a thin layer far below, and there each pixel follows its own ray.
+
+Clouds are splats too. Up to about 50 km away they are copies of 24 models, each of up to 9,000 splats, and beyond that a tile holds one flat splat for each of its cells. A map seen from the sun tells how much cloud the light has crossed. It gives the clouds their shape, the land their shadows and the air its shafts of light. [Sky and clouds](planet.md#sky-and-clouds) shows the result.
+
+## An origin that shifts
+
+A graphics card counts with numbers of 32 bits, which have about seven digits. That is fine for a room. Measured from the center of the Earth, 6,371 km away, seven digits leave steps of half a meter, and everything would shake.
+
+Ray never gives such a number to the card. On the processor, the origin of the scene and the middle of each tile are numbers of 64 bits, which are good to far less than a millimeter there. A tile holds all it has relative to its own middle, and the origin of the scene is never far from the camera. Only the small differences go to the card.
+
+When the camera is 20 km from the origin, or a quarter of its height if that is more, the origin moves. This is called an **origin shift**. The new origin lies below the camera, and up points up again there, since that is another direction at each place of a ball. In the same frame the ground, the plants, the clouds, the camera and the sun get their numbers in the new axes, and new maps of light arrive. The [cache of sun rays](how-light-gathers.md#sunlight-on-a-splat) starts over, because its keys come from positions in the old axes. The picture stays as it is, except that shadows close by start from an estimate again and the shade of single leaves changes. This took 0.2 to 1.2 ms on 23 December 2026, after [ADR-018](adr/ADR-018-a-planet-of-tiles.md).
+
+A scene with shapes, a floor, meshes, point lights or spotlights of its own stays where it is, because a shape cannot turn with it yet.
