@@ -3,11 +3,13 @@ from pathlib import Path
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 
 from PIL import Image, ImageChops
 
 from images import capture
+import gpu
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
@@ -150,8 +152,26 @@ def test_cloud_before_glass(directory):
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
+def test_traced_depth(directory):
+    # The depth buffer drops splats that the comparison in splat_color.frag would
+    # drop too, and no others: under trees, from orbit, and where rays hit nothing.
+    world = MEADOW.with_name("world.inc").resolve()
+    views = {"forest": MEADOW.with_name("forest.scene").read_text().replace('"world.inc"', f'"{world}"'),
+             "orbit": MEADOW.with_name("orbit.scene").read_text().replace('"world.inc"', f'"{world}"')}
+    views["sky"] = re.sub(r"\(camera .*\)", "(camera (at 0 1200 40) (target -30 2200 -120))", views["forest"])
+    for name, text in views.items():
+        scene = directory / f"{name}.scene"
+        scene.write_text(text)
+        run = subprocess.run(["./build/ray", "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
+                             env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        gpu.check(run, directory / f"{name}.png")
+        counts = re.findall(r"Traced depth: (\d+) wrongly dropped in (\d+) frames", run.stdout)
+        print(f"{name}: {counts[-1][0] if counts else 'no'} wrongly dropped in {counts[-1][1] if counts else 'any'} frames")
+        assert counts and int(counts[-1][0]) == 0, "The depth buffer drops splats that show"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass):
+                     test_cloud_before_glass, test_traced_depth):
             test(Path(temp))

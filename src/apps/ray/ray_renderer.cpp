@@ -2914,10 +2914,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 }
 
 void RayRenderer::createPresentPipeline() {
-    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present", false);
+    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present", Draws::Window);
 }
 
-VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats) {
+VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, Draws draws) {
+    const bool splats = draws != Draws::Window && draws != Draws::TracedDepth;
     const auto dir = QCoreApplication::applicationDirPath() + "/shaders/" + name;
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
@@ -2950,8 +2951,11 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth.depthTestEnable = draws == Draws::TracedDepth || draws == Draws::SplatsInFront || draws == Draws::Wrong;
+    depth.depthWriteEnable = draws == Draws::TracedDepth;
+    depth.depthCompareOp = draws == Draws::TracedDepth ? VK_COMPARE_OP_ALWAYS : draws == Draws::Wrong ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL;
     VkPipelineColorBlendAttachmentState attachment{};
-    attachment.colorWriteMask = 0xf;
+    attachment.colorWriteMask = draws == Draws::TracedDepth || draws == Draws::Wrong ? 0 : 0xf;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     if (splats) {
@@ -2962,7 +2966,7 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     }
     const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
-    blend.attachmentCount = splats ? 2 : 1;
+    blend.attachmentCount = draws == Draws::Window ? 1 : 2;
     blend.pAttachments = attachments;
 
     VkGraphicsPipelineCreateInfo info{};
@@ -3440,13 +3444,13 @@ void RayRenderer::createImage(uint32_t width, uint32_t height, VkFormat format,
     m_devFuncs->vkBindImageMemory(dev, image, memory, 0);
 }
 
-VkImageView RayRenderer::createImageView(VkImage image, VkFormat format) {
+VkImageView RayRenderer::createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect) {
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = image;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = format;
-    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.aspectMask = aspect;
     viewInfo.subresourceRange.baseMipLevel = 0;
     viewInfo.subresourceRange.levelCount = 1;
     viewInfo.subresourceRange.baseArrayLayer = 0;

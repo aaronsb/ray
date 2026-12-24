@@ -63,6 +63,8 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    traced_depth_vertex.vert
+    traced_depth_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -258,6 +260,8 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(traced_depth_test tests/traced_depth.cpp)
+    add_test(NAME traced_depth COMMAND traced_depth_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
