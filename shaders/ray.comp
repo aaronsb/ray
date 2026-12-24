@@ -972,8 +972,9 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         EmissiveLight eLight = emissiveLights[i];
         if (isGlowingSphere(i)) continue;
         // The light field leaves out the projector, whose light is always gathered live.
-        // All passes with rays of the camera need it, or their samples come out dark.
-        if (thisPass!=0u && thisPass!=6u && thisPass!=9u && thisPass!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
+        // All passes that follow the view need it, or their samples come out dark:
+        // rough reflections (2), the open lens (6) and smoothing at rest (9) as well.
+        if (thisPass!=0u && thisPass!=2u && thisPass!=6u && thisPass!=9u && thisPass!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
         CSGTransform tr = csgTransforms[eLight.primitiveIndex];
