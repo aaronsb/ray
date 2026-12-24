@@ -1,6 +1,5 @@
 """GPU regression test for places on the planet: goto, the address in a picture, and arriving on foot."""
 import json
-import os
 from pathlib import Path
 import re
 import tempfile
@@ -147,7 +146,7 @@ def test_empty_space(folder):
     """Splats that were in view must leave nothing behind in a view without any."""
     ground, space = ((43.6907387, -10.0435876, 180000, 7.59, pitch) for pitch in (-35, 25))
     path = folder / "space.png"
-    with Viewer(planet(folder, "orbit")) as viewer:
+    with Viewer(planet(folder, "orbit"), RAY_LOG_TITLE="1") as viewer:
         # splats() moves the camera by up to a few meters, so the address is checked before it.
         viewer.send("goto", address(ground))
         check(here(viewer, path), ground, "Over the planet")
@@ -169,7 +168,6 @@ def test_empty_space(folder):
 
 
 if __name__ == "__main__":
-    os.environ["RAY_LOG_TITLE"] = "1"
     with tempfile.TemporaryDirectory() as folder:
         test_goto(Path(folder))
         test_goto_on_foot(Path(folder))
