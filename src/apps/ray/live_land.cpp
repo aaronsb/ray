@@ -723,10 +723,11 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         QElapsedTimer spent;
         spent.start();
         bool full = false;
+        int bare = 0; // tiles of ground among those without room
         for (auto* n : made) {
             if (!first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000)) break; // more while the first view fills in
             n->ready = place(cmd, *n);
-            full |= !n->ready;
+            full |= !n->ready, bare += n->kind == Ground && !n->ready;
         }
         lacking = full;
         for (int k = 0; k < (weather ? kinds : Sky); ++k) {
@@ -751,7 +752,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             for (auto& kind : nodes)
                 for (auto& [key, n] : kind) wait[n->kind][n->tile.level] += !n->ready, splats += n->first == UINT32_MAX ? 0 : n->splats.splats.size();
             for (auto& s : shown) for (auto* n : s) ++tiles[n->kind][n->tile.level];
-            printf("land frame %llu full %d reach %.0f extra %.2f coasts %.2f slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, coasts, room[0], room[1], splats * 1e-6);
+            printf("land frame %llu full %d reach %.0f extra %.2f coasts %.2f without-slot %d slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, coasts, bare, room[0], room[1], splats * 1e-6);
             for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
         }
         if (!first || !pending || full) break;
