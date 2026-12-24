@@ -56,12 +56,14 @@ In between, one goes over into the other with the logarithm of the height. Both 
 
 An address has no roll, so a view from one is level. Where it looks straight up or down, its heading is that of the top of the picture.
 
+**A known limit:** the walker, which moves the camera in flight as well, counts in floats of the scene frame. At a height of 5,000 km two such numbers lie half a meter apart, and at 60,000 km four meters. The camera adds up the steps in doubles, so nothing drifts, but slow motion that far out goes in steps of that size. Nobody can see that against a planet. It will show once something small is close by out there, such as a station or a moon to land on.
+
 ## What exists and what is missing
 
 | Part | State |
 | --- | --- |
 | Body and scene frame | `Planet` and `LandFrame`, for one body |
-| Place and turn of the camera in the frame of the body | `RayCamera`. The walker still counts its steps in floats of the scene frame, and the camera adds them up |
+| Place and turn of the camera in the frame of the body | `RayCamera` |
 | Address, a command to go there, and a display of where one is | `Place` and `Spot`, `goto` and `copy-address`. Pictures carry the address |
 | The body turns, and the sun is a place and not a direction | Missing. A scene gives the direction of its sun |
 | Tiles, clouds, air and light memory store which body they belong to | Missing. Radius and air are constants |
