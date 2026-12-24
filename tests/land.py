@@ -42,6 +42,26 @@ def cast(on, off):
     return 100 * sum(g > 40 and g > 1.5 * r and g > 1.5 * b for r, g, b in more) / len(more)
 
 
+PLANET = Path("scenes/planet/continents.scene")
+
+
+def from_space(away):
+    """The planet with continents from so many meters above the start, on its day side."""
+    plants = PLANET.with_name("plants.inc").resolve()
+    scene = re.sub(r"\(viewpoint .*\)\n", "", PLANET.read_text().replace('"plants.inc"', f'"{plants}"'))
+    # Toward the sun and up. The target is the middle of the ball.
+    eye = [away * k for k in (-.295, .869, -.397)]
+    return re.sub(r"\(camera .*\)", "(camera (at %.0f %.0f %.0f) (target 0 -6371000 0))" % tuple(eye), scene)
+
+
+def disc(picture):
+    """The pixels well inside of the ball, whose middle is that of the picture."""
+    lit = picture.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+    side = min(lit[2] - lit[0], lit[3] - lit[1]) * .6 / 2
+    x, y = picture.width / 2, picture.height / 2
+    return list(picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1))).getdata())
+
+
 def test_shared_picture(directory):
     # Three shaders draw one picture. A block that none of them draws stays
     # black, and one that the wrong one draws loses glass or light.
@@ -108,6 +128,17 @@ def test_far_out(directory):
     print("far out: planet covers %.0f%%, mean %.2f, worst %.1f" % (100 * lit, sum(found) / len(found), found[-1]))
     assert lit > .05, "the planet is not in the picture"
     assert sum(found) / len(found) < 1.5, "the view turns with the distance of its target"
+
+
+def test_exposure_from_space(directory):
+    # Few of the places where the eye measures light once lay on a small ball,
+    # and none on a smaller one, so it got brighter in jumps on the way out.
+    seen = []
+    for away in (6e7, 1.4e8, 2.2e8, 4e8, 9e8):
+        inside = disc(capture(directory, from_space(away), 200))
+        seen.append(sum(sum(p) for p in inside) / 3 / len(inside))
+        print("from %.0f km: mean brightness %.0f of %d pixels" % (away / 1000, seen[-1], len(inside)))
+    assert max(seen) - min(seen) < 16, "the ball changes its brightness with the distance"
 
 
 def test_mesh_under_roof(directory):
@@ -214,6 +245,6 @@ def test_cover_at_edge(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_exposure_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_cover_at_edge):
             test(Path(temp))
