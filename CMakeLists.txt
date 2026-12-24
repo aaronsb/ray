@@ -25,6 +25,28 @@ if(NOT GLSLC)
     message(FATAL_ERROR "glslc not found. Install Vulkan SDK or mesa-vulkan-tools")
 endif()
 
+# The steps of glslc -O never use a number twice, and the main shader needs more
+# of them than SPIR-V has, which crashes glslc. These are the same steps with
+# new numbers in between. The code comes out the same, in less time.
+find_program(SPIRV_OPT spirv-opt HINTS $ENV{VULKAN_SDK}/bin)
+if(NOT SPIRV_OPT)
+    message(WARNING "spirv-opt not found. It comes with the Vulkan SDK or spirv-tools. glslc alone may crash on ray.comp")
+endif()
+set(OPTIMIZE
+    --wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive
+    --eliminate-dead-functions --eliminate-dead-code-aggressive --compact-ids --private-to-local
+    --eliminate-local-single-block --eliminate-local-single-store --eliminate-dead-code-aggressive
+    --scalar-replacement=0 --convert-local-access-chains --eliminate-local-single-block
+    --eliminate-local-single-store --eliminate-dead-code-aggressive --compact-ids --ssa-rewrite
+    --eliminate-dead-code-aggressive --ccp --eliminate-dead-code-aggressive --loop-unroll
+    --eliminate-dead-branches --redundancy-elimination --combine-access-chains --simplify-instructions
+    --compact-ids --scalar-replacement=0 --convert-local-access-chains --eliminate-local-single-block
+    --eliminate-local-single-store --eliminate-dead-code-aggressive --ssa-rewrite
+    --eliminate-dead-code-aggressive --vector-dce --eliminate-dead-inserts --eliminate-dead-branches
+    --simplify-instructions --if-conversion --copy-propagate-arrays --reduce-load-size
+    --eliminate-dead-code-aggressive --merge-blocks --redundancy-elimination --eliminate-dead-branches
+    --merge-blocks --simplify-instructions --compact-ids --strip-debug)
+
 set(SHADER_SOURCE_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_BINARY_DIR ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_BINARY_DIR})
@@ -51,9 +73,14 @@ foreach(SHADER ${SHADERS})
     if(SHADER MATCHES "^splat_")
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
+    set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
+    if(SPIRV_OPT AND SHADER STREQUAL "ray.comp")
+        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}.raw
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+    endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
-        COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}
+        ${COMPILE}
         DEPENDS ${SHADER_SRC} ${SHADER_INCLUDES}
         COMMENT "Compiling ${SHADER}"
     )

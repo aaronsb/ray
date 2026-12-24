@@ -17,7 +17,7 @@ Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-c
 ## Quick start
 
 Build from the repository root. You need a C++17 compiler, CMake 3.20 or newer,
-Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc`, and Bullet.
+Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc` and `spirv-opt` from the Vulkan SDK, and Bullet.
 The renderer needs a graphical session and a Vulkan device with ray queries,
 acceleration structures, deferred host operations and buffer device addresses.
 The shader target is Vulkan 1.2.
