@@ -1,0 +1,13 @@
+; Limestone without joints, for what is cut from one piece: sills, ribs, shafts.
+; The build makes the pictures from the grain of ashlar, into surfaces/stone of the build folder.
+(surface
+  (recipe stone)
+  (grain "../ashlar/grain.png")
+  (tile 2)               ; meters to the next copy, across and up
+  (depth 0.003)          ; meters from black to white in the height
+  (mean 0.655425 0.573144 0.447579)  ; linear color of the whole picture
+  (color "color.png")    ; sRGB
+  (height "height.png")  ; linear, black is deepest
+  (rough "rough.png")    ; linear, 0 polished, 1 dull
+  (license "MIT, as the rest of Ray")
+  (source "Grain from OpenAI's image generation, by Omar. Wear, height and roughness from tools/surfaces/bake.cpp, after Omar's recipe for ashlar."))

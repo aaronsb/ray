@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 #include <array>
+#include <map>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -51,7 +52,7 @@ struct alignas(16) Material {
     float dispersion = .012f; // Half the red-to-blue IOR range, used by glass
     uint32_t baseMap = 0;     // Image that multiplies the albedo, counted from 1. 0 for none
     float through = 0;        // light a thin leaf lets through, against what it reflects
-    float padding = 0;
+    uint32_t surface = 0;     // Texture set, counted from 1. 0 for none
 };
 static_assert(sizeof(Material)==80);
 
@@ -111,6 +112,38 @@ public:
         return uint32_t(it - m_images.begin()) + 1;
     }
     const std::vector<Image>& images() const { return m_images; }
+
+    // A texture set that a material names. files holds the pictures that the
+    // text file of the set lists. Without one, a set "wall" has the pictures
+    // wall-color.png and so on.
+    struct Surface {
+        std::string path;
+        std::map<std::string, std::string> files;
+        std::array<float, 3> mean{.8f, .8f, .8f}; // in linear light, where the picture is missing
+        float repeat = 2;       // meters to the next copy
+        float depth = .012f;    // meters from black to white in the height
+        bool tinted = false;    // the material has a color of its own
+        bool operator==(const Surface& o) const {
+            return path == o.path && files == o.files && repeat == o.repeat && depth == o.depth && tinted == o.tinted;
+        }
+        std::string file(const std::string& map) const {
+            if (const auto it = files.find(map); it != files.end()) return it->second;
+            return path + "-" + map + ".png";
+        }
+    };
+    uint32_t addSurface(const Surface& surface) {
+        auto it = std::find(m_surfaces.begin(), m_surfaces.end(), surface);
+        if (it == m_surfaces.end()) it = m_surfaces.insert(it, surface);
+        return uint32_t(it - m_surfaces.begin()) + 1;
+    }
+    const std::vector<Surface>& surfaces() const { return m_surfaces; }
+    // A material without a color of its own takes the mean of its set, so
+    // that everything that knows no textures sees the right one.
+    void settleColors(const std::vector<std::array<float, 3>>& means) {
+        for (auto& m : m_materials)
+            if (m.surface && m.surface <= means.size() && !m_surfaces.at(m.surface - 1).tinted)
+                m.r = means[m.surface - 1][0], m.g = means[m.surface - 1][1], m.b = means[m.surface - 1][2];
+    }
     bool hasMask(uint32_t material) const {
         const uint32_t image = material < count() ? m_materials[material].baseMap : 0;
         return image && !m_images.at(image - 1).mask.empty();
@@ -121,6 +154,7 @@ public:
 private:
     std::vector<Material> m_materials;
     std::vector<Image> m_images;
+    std::vector<Surface> m_surfaces;
     struct Entry {
         std::string name;
         MaterialFamily family = MaterialFamily::Unspecified;
@@ -158,6 +192,7 @@ inline std::string MaterialLibrary::nameForIndex(uint32_t idx) const {
 inline void MaterialLibrary::clear() {
     m_materials.clear();
     m_images.clear();
+    m_surfaces.clear();
     m_entries.clear();
     m_nameIndex.clear();
 }

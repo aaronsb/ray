@@ -849,8 +849,8 @@ void RayRenderer::createStorageImage() {
 void RayRenderer::createSceneBuffers() {
     // Create CSG, material, and light buffers
     createCSGBuffers();
+    if (!m_field.room) createImageBuffer(); // it finds the mean colors of texture sets
     createMaterialBuffer();
-    if (!m_field.room) createImageBuffer();
     createLightBuffer();
     createEmissiveLightBuffer();
     createGaussianBuffer();
@@ -992,6 +992,7 @@ void RayRenderer::advanceTracks(VkCommandBuffer cmd, double dt) {
     bool onlyLights = true, anything = false;
     if (materials) {
         frame.materials.overrideDispersion(m_dispersionOverride);
+        frame.materials.settleColors(m_surfaceColors);
         const uint32_t emissive = uint32_t(parametric::MaterialType::Emissive);
         for (size_t i = 0; i < frame.materials.count(); ++i) {
             const auto &before = m_materials.materials()[i], &after = frame.materials.materials()[i];
@@ -1407,6 +1408,7 @@ void RayRenderer::createComputePipeline() {
         uint32_t ownMeshes;
         VkBool32 hasLand;
         VkBool32 shapesMove;
+        VkBool32 textureSets;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1424,7 +1426,8 @@ void RayRenderer::createComputePipeline() {
         false,
         m_land ? uint32_t(ownInstances()) : 0,
         bool(m_land),
-        m_scene && m_scene->animated.count("shape")
+        m_scene && m_scene->animated.count("shape"),
+        !m_materials.surfaces().empty()
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1439,7 +1442,8 @@ void RayRenderer::createComputePipeline() {
         {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)},
         {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
-        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)}
+        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
+        {13, offsetof(DisplaySettings, textureSets), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1478,6 +1482,7 @@ void RayRenderer::createComputePipeline() {
                 own.bare = bare;
                 own.shares = shares;
                 own.matteShapes = matteShapes;
+                if (bare && shares) own.textureSets = false; // it only draws the land
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;

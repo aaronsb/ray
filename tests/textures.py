@@ -1,4 +1,4 @@
-"""Vulkan checks for OBJ base-color images. Run from the project root with Pillow."""
+"""Vulkan checks for OBJ base-color images and texture sets. Run from the project root with Pillow."""
 from pathlib import Path
 import struct
 import subprocess
@@ -147,6 +147,84 @@ def test_far(directory):
         print("a fine pattern far away,", name, stat.mean, "wanted", wanted, "grain", max(stat.stddev))
         near(stat.mean, wanted, 3, name)
         assert max(stat.stddev) < 2, "a far pattern shows grain"
+
+
+def srgb(rgb):
+    return [c / 255 / 12.92 if c <= 10 else ((c / 255 + .055) / 1.055) ** 2.4 for c in rgb]
+
+
+def write_set(directory, color=None, height=None, rough=None):
+    for name, image in (("color", color), ("height", height), ("rough", rough)):
+        if image:
+            image.save(directory / f"small-{name}.png")
+
+
+def test_set(directory):
+    # One copy of the quarters covers two units from the origin, on a wall that
+    # faces the camera and on one that faces away and shows in a mirror.
+    quarters = Image.new("RGB", (64, 64))
+    for (right, top), color in COLORS.items():
+        quarters.paste(color, (32 * right, 32 * (1 - top), 32 * right + 32, 32 * (1 - top) + 32))
+    write_set(directory, quarters)
+    mean = [sum(srgb(c)[k] for c in COLORS.values()) / 4 for k in range(3)]
+    wall = "(shape (box (at 0 0 {z}) (half 3 3 0.1)) wall)\n"
+    material = '(material wall (type diffuse) {rgb} (surface "small" (repeat 2)))\n'
+    even = EVEN.replace('(obj-mesh panel "panel.obj")\n', "")
+    mirror = "(camera (at 0 0 1) (target 0 0 0))\n(material mirror (type metal) (rgb 1 1 1) (roughness 0))\n" \
+             "(shape (box (at 0 0 -0.1) (half 0.3 0.3 0.1)) mirror)\n"
+    front = "(camera (at 0 0 4) (target 0 0 0))\n"
+    for name, rgb, view, side, times in (("own colors", "", front + wall.format(z=-.1), 1, 1),
+                                         ("half as bright", "(rgb %f %f %f)" % tuple(m / 2 for m in mean), front + wall.format(z=-.1), 1, .5),
+                                         ("mirror", "", mirror + wall.format(z=3.1), -1, 1)):
+        log = run(directory, even + material.format(rgb=rgb) + view, directory / "set.png")
+        assert "small-height.png" in log and "small-rough.png" in log, "no warning about missing maps"
+        with Image.open(directory / "set.png") as image:
+            frame = image.convert("RGB")
+        for x in (-.8, -.3, .3, .8):
+            for y in (-.8, -.3, .3, .8):
+                # A viewer before the far wall has +x on the left.
+                u, v = side * x / 2 % 1, y / 2 % 1
+                near(pixel(frame, x, y), display(srgb(COLORS[int(u >= .5), int(v >= .5)]), times), 5, (name, x, y))
+    (directory / "small-color.png").unlink()
+    log = run(directory, even + material.format(rgb="(rgb 0.2 0.4 0.6)") + front + wall.format(z=-.1), directory / "set.png")
+    assert "small-color.png" in log, "no warning about a missing color"
+    with Image.open(directory / "set.png") as image:
+        near(pixel(image.convert("RGB"), .1, .2), display((.2, .4, .6), 1), 3, "a missing set")
+    print("texture sets lie where they should, tinted, mirrored and missing")
+
+
+def test_relief(directory):
+    # Ridges along y, one in two units, 0.3 high. The sun stands to the right,
+    # so their right sides are brighter by the angle, near and far.
+    ridge = Image.new("I;16", (64, 64))
+    for x in range(64):
+        for y in range(64):
+            ridge.putpixel((x, y), round(65535 * (1 - abs((x + .5) / 32 - 1))))
+    write_set(directory, Image.new("RGB", (64, 64), (150, 150, 150)), ridge, Image.new("L", (64, 64), 255))
+    scene = """(physics off)
+(background 0 0 0)
+(sun (azimuth 60) (elevation 10) (intensity 1) (ambient 0))
+(render (focal-length 24))
+(material wall (type diffuse) (rgb 0.3 0.3 0.3) (surface "small" (repeat 2) (depth 0.3)))
+(shape (box (at 0 0 -0.1) (half 40 40 0.1)) wall)
+"""
+    run(directory, scene + "(camera (at 0 0 4) (target 0 0 0))\n", directory / "relief.png")
+    with Image.open(directory / "relief.png") as image:
+        frame = image.convert("RGB")
+    left, right = ((pixel(frame, x, .1)[1] / 255) ** 2.2 for x in (.5, 1.5))
+    print("the left side of a ridge %.4f, the right side %.4f" % (left, right))
+    assert 2.6 < right / left < 3.8, "a ridge does not face both ways" # 0.716 to 0.226 without the glint
+    # Ridges as steep but finer than a pixel leave the wall as bright as both
+    # sides together.
+    fine = scene.replace("(half 40 40 0.1)", "(half 900 900 0.1)").replace("(repeat 2) (depth 0.3)", "(repeat 0.2) (depth 0.03)")
+    run(directory, fine + "(camera (at 0 0 900) (target 0 0 0))\n", directory / "far.png")
+    with Image.open(directory / "far.png") as image:
+        frame = image.convert("RGB")
+    w, h = frame.size
+    box = frame.crop((round(w/2 - .1*h), round(h/2 - .1*h), round(w/2 + .1*h), round(h/2 + .1*h)))
+    far, grain = (ImageStat.Stat(box).mean[1] / 255) ** 2.2, ImageStat.Stat(box).stddev[1]
+    print("from far away %.4f, grain %.2f" % (far, grain))
+    assert abs(far / ((left + right) / 2) - 1) < .1 and grain < 2, "ridges change their brightness with distance"
 
 
 def test_missing(directory):
@@ -364,7 +442,7 @@ def test_baked(directory):
 
 if __name__ == "__main__":
     # Each test waits for its own screenshots, so none may see another's.
-    for test in (test_orientation, test_mirror, test_far, test_missing, test_bounce, test_moved, test_buried,
+    for test in (test_orientation, test_mirror, test_far, test_set, test_relief, test_missing, test_bounce, test_moved, test_buried,
                  test_settled_edges, test_cutout, test_baked):
         with tempfile.TemporaryDirectory() as temp:
             test(Path(temp))

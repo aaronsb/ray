@@ -190,6 +190,45 @@ target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
 target_link_libraries(ray PRIVATE ray_physics ray_land)
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
+# Texture sets are content. Where a set brings a recipe and a picture of its
+# grain, tools/surfaces bakes its maps here, 10 to 16 MB each.
+target_compile_definitions(ray_scene INTERFACE RAY_SURFACE_FOLDERS="${CMAKE_BINARY_DIR}/surfaces|${CMAKE_SOURCE_DIR}/content/surfaces")
+file(GLOB SURFACES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/content/surfaces/*/surface.txt)
+if(EXISTS ${CMAKE_SOURCE_DIR}/tools/surfaces/bake.cpp)
+    add_executable(bake_surfaces tools/surfaces/bake.cpp)
+    target_link_libraries(bake_surfaces PRIVATE Qt6::Gui)
+    # The same maps on every machine.
+    target_compile_options(bake_surfaces PRIVATE -ffp-contract=off -fno-fast-math)
+endif()
+add_custom_target(surfaces ALL)
+foreach(SURFACE IN LISTS SURFACES)
+    get_filename_component(FROM ${SURFACE} DIRECTORY)
+    get_filename_component(NAME ${FROM} NAME)
+    file(STRINGS ${SURFACE} RECIPE REGEX "\\(recipe ")
+    if(NOT RECIPE)
+        continue() # it brings its pictures
+    endif()
+    string(REGEX REPLACE ".*\\(recipe ([a-z]+)\\).*" "\\1" RECIPE "${RECIPE}")
+    # Sets may share a grain, as (grain "../ashlar/grain.png").
+    set(GRAIN ${FROM}/grain.png)
+    file(STRINGS ${SURFACE} OTHER REGEX "\\(grain ")
+    if(OTHER)
+        string(REGEX REPLACE ".*\\(grain \"([^\"]+)\"\\).*" "\\1" OTHER "${OTHER}")
+        get_filename_component(GRAIN ${FROM}/${OTHER} ABSOLUTE)
+    endif()
+    if(NOT TARGET bake_surfaces OR NOT EXISTS ${GRAIN})
+        message(WARNING "The build leaves out the texture set ${NAME}, since tools/surfaces or its grain.png is missing. Surfaces that name it get its mean color.")
+        continue()
+    endif()
+    set(TO ${CMAKE_BINARY_DIR}/surfaces/${NAME})
+    add_custom_command(OUTPUT ${TO}/surface.txt
+        COMMAND bake_surfaces ${RECIPE} ${GRAIN} ${TO}
+        COMMAND ${CMAKE_COMMAND} -E copy ${SURFACE} ${TO}/surface.txt
+        DEPENDS bake_surfaces ${SURFACE} ${GRAIN} COMMENT "Baking the texture set ${NAME}" VERBATIM)
+    add_custom_target(surface_${NAME} DEPENDS ${TO}/surface.txt)
+    add_dependencies(surfaces surface_${NAME})
+endforeach()
+
 # The plants of scenes/planet take 90 MB, so a script grows them here.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

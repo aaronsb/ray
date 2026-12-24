@@ -1,10 +1,13 @@
-// The scene's pictures: read, given mip levels, compressed and sent.
+// The scene's pictures: read, given smaller copies, compressed and sent.
 #include "ray_renderer.h"
+#include <QFile>
 #include <QImage>
 #include <QVulkanFunctions>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <optional>
 
 // How solid a surface is at each texel. A mask counts by its alpha if any of
 // it is transparent, else by its brightness.
@@ -24,13 +27,8 @@ static QImage coverage(const QString& path) {
     return transparent ? alpha : gray;
 }
 
-// Colors in linear light. OBJ images follow a plain power of 2.2.
-static texture::Plane linearColors(const QImage& image) {
-    static const auto curve = [] {
-        std::array<float, 256> c;
-        for (int i = 0; i < 256; ++i) c[i] = std::pow(i / 255.f, 2.2f);
-        return c;
-    }();
+// Colors in linear light by this curve.
+static texture::Plane colors(const QImage& image, const std::array<float, 256>& curve) {
     texture::Plane plane(image.width(), image.height(), 3);
     for (int y = 0; y < plane.height; ++y) {
         const uchar* in = image.constScanLine(y);
@@ -40,6 +38,26 @@ static texture::Plane linearColors(const QImage& image) {
     return plane;
 }
 
+// OBJ images follow a plain power of 2.2.
+static texture::Plane linearColors(const QImage& image) {
+    static const auto curve = [] {
+        std::array<float, 256> c;
+        for (int i = 0; i < 256; ++i) c[i] = std::pow(i / 255.f, 2.2f);
+        return c;
+    }();
+    return colors(image, curve);
+}
+
+// Texture sets are sRGB.
+static texture::Plane setColors(const QImage& image) {
+    static const auto curve = [] {
+        std::array<float, 256> c;
+        for (int i = 0; i < 256; ++i) c[i] = texture::fromSRGB(i / 255.f);
+        return c;
+    }();
+    return colors(image, curve);
+}
+
 static texture::Plane shares(const QImage& gray) {
     texture::Plane plane(gray.width(), gray.height(), 1);
     for (int y = 0; y < plane.height; ++y)
@@ -47,10 +65,35 @@ static texture::Plane shares(const QImage& gray) {
     return plane;
 }
 
+static texture::Plane heightsOf(const QImage& image) {
+    texture::Plane plane(image.width(), image.height(), 1);
+    for (int y = 0; y < plane.height; ++y) {
+        const auto* in = reinterpret_cast<const quint16*>(image.constScanLine(y));
+        for (int x = 0; x < plane.width; ++x) *plane.at(x, y) = in[x] / 65535.f;
+    }
+    return plane;
+}
+
+// Colors for pieces: lines of a number, two places and three linear values.
+static std::vector<std::array<float, 3>> readPalette(const QString& path) {
+    std::vector<std::array<float, 3>> colors;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return colors;
+    while (!file.atEnd()) {
+        const auto cell = file.readLine().trimmed().split(',');
+        bool ok[3]{};
+        if (cell.size() < 6) continue;
+        const std::array<float, 3> c{cell[3].toFloat(&ok[0]), cell[4].toFloat(&ok[1]), cell[5].toFloat(&ok[2])};
+        if (ok[0] && ok[1] && ok[2]) colors.push_back(c); // not the head
+    }
+    return colors;
+}
+
 void RayRenderer::createImageBuffer() {
     // The buffer tells which pictures a material uses. The pictures themselves
     // are sampled images, a third of the size they had as plain texels.
     const auto& paths = m_materials.images();
+    const auto& sets = m_materials.surfaces();
     auto* functions = m_window->vulkanInstance()->functions();
     // Leave most of the device's memory to the renderer.
     VkPhysicalDeviceMemoryProperties device;
@@ -61,7 +104,7 @@ void RayRenderer::createImageBuffer() {
             largest = std::max(largest, device.memoryHeaps[i].size);
     VkPhysicalDeviceFeatures features;
     functions->vkGetPhysicalDeviceFeatures(m_window->physicalDevice(), &features);
-    if (!features.textureCompressionBC && !paths.empty()) qWarning("This device reads no compressed pictures, using the material colors");
+    if (!features.textureCompressionBC && !(paths.empty() && sets.empty())) qWarning("This device reads no compressed pictures, using the material colors");
     const size_t limit = features.textureCompressionBC ? largest / 4 : 0;
 
     std::vector<texture::Compressed> pictures{texture::compress({[] {
@@ -81,8 +124,18 @@ void RayRenderer::createImageBuffer() {
         return uint32_t(pictures.size() - 1);
     };
 
-    struct PictureUse { uint32_t color, mask; };
-    std::vector<PictureUse> uses(std::max<size_t>(paths.size(), 1));
+    // Matches image_texture.glsl.
+    struct PictureUse {
+        uint32_t color = 0, mask = 0;
+        float perMeter = 1, tint[3] = {1, 1, 1};
+        uint32_t normal = 0, squares = 0, rest = 0;
+        float allNormal[2] = {}, allSquares[3] = {};
+        uint32_t pieces = 0, palette = 0, colors = 0;
+        float bed = -1, pieceSize = 1;
+        uint32_t spare = 0;
+    };
+    static_assert(sizeof(PictureUse) == 80);
+    std::vector<PictureUse> uses(paths.size() + sets.size() + 1);
     for (size_t i = 0; i < paths.size() && limit; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
         // Drop the image's own alpha, or scaling would turn clear texels black.
@@ -93,20 +146,126 @@ void RayRenderer::createImageBuffer() {
         if (!mask.isNull())
             uses[i].mask = keep(texture::compress({shares(mask)}, texture::Kind::Value), cut);
         if (image.isNull()) continue;
-        // What is cut away does not color the mip levels.
+        // What is cut away does not color the smaller copies.
         texture::Plane weight;
         if (!mask.isNull())
             weight = shares(mask.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
+    // Materials may share the files of a set.
+    std::map<std::pair<std::string, float>, std::pair<uint32_t, std::array<float, 3>>> known;
+    std::map<std::pair<std::string, float>, std::optional<PictureUse>> reliefs;
+    std::map<std::string, std::optional<PictureUse>> numbered;
+    m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
+    for (size_t i = 0; i < sets.size(); ++i) {
+        auto& use = uses[paths.size() + i];
+        const auto [it, fresh] = known.try_emplace(std::pair(sets[i].path, sets[i].depth / sets[i].repeat), 0u, sets[i].mean);
+        auto& [color, mean] = it->second;
+        if (fresh && limit) {
+            const auto name = QString::fromStdString(sets[i].file("color"));
+            const auto image = QImage(name).convertToFormat(QImage::Format_RGBX8888);
+            if (image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(name));
+            else {
+                // Fourth, how much light from all around reaches the place.
+                const auto colors = setColors(image);
+                texture::Plane open, four(colors.width, colors.height, 4);
+                const auto height = QImage(QString::fromStdString(sets[i].file("height"))).convertToFormat(QImage::Format_Grayscale16);
+                if (height.size() == image.size()) open = texture::openness(heightsOf(height), sets[i].depth, sets[i].repeat);
+                for (size_t t = 0; t < size_t(four.width)*four.height; ++t) {
+                    for (int k = 0; k < 3; ++k) four.data[4*t + k] = colors.data[3*t + k];
+                    four.data[4*t + 3] = open.data.empty() ? 1.f : open.data[t];
+                }
+                const auto levels = texture::levels(std::move(four));
+                color = keep(texture::compress(levels, texture::Kind::Color), name);
+                for (int k = 0; k < 3; ++k) mean[k] = std::max(levels.back().data[k], 1e-3f);
+            }
+        }
+        m_surfaceColors[i] = mean;
+        use.color = color;
+        use.perMeter = 1 / sets[i].repeat;
+        for (int k = 0; k < 3 && color; ++k) use.tint[k] = 1 / mean[k];
+
+        if (sets[i].files.count("block")) {
+            auto& own = numbered[sets[i].path];
+            if (!own && limit) {
+                own.emplace();
+                const auto name = QString::fromStdString(sets[i].file("block"));
+                const auto map = QImage(name).convertToFormat(QImage::Format_Grayscale8);
+                const auto colors = readPalette(QString::fromStdString(sets[i].file("palette")));
+                if (map.isNull() || colors.empty()) qWarning("Cannot read %s and its palette, leaving all pieces alike", qPrintable(name));
+                else {
+                    std::vector<uint8_t> number;
+                    for (int y = 0; y < map.height(); ++y) number.insert(number.end(), map.constScanLine(y), map.constScanLine(y) + map.width());
+                    auto found = texture::pieces(number, map.width(), map.height());
+                    own->bed = found.bed;
+                    own->pieceSize = found.size;
+                    own->colors = uint32_t(colors.size());
+                    own->palette = keep(texture::palette(colors), name);
+                    own->pieces = own->palette ? keep(std::move(found.map), name) : 0;
+                }
+            }
+            if (own) {
+                use.pieces = own->pieces; use.palette = own->palette; use.colors = own->colors;
+                use.bed = own->bed; use.pieceSize = own->pieceSize;
+            }
+        }
+
+        // Slopes depend on how large the set is made.
+        auto& raised = reliefs[{sets[i].path, sets[i].depth / sets[i].repeat}];
+        if (!raised && limit) {
+            raised.emplace();
+            const auto read = [&](const char* map, QImage::Format format) {
+                const auto name = QString::fromStdString(sets[i].file(map));
+                const auto image = QImage(name).convertToFormat(format);
+                if (image.isNull()) qWarning("Cannot read texture %s, leaving the surface %s", qPrintable(name), format == QImage::Format_Grayscale16 ? "flat" : "dull");
+                return image;
+            };
+            const auto height = read("height", QImage::Format_Grayscale16);
+            auto rough = read("rough", QImage::Format_Grayscale8);
+            const QSize size = !height.isNull() ? height.size() : rough.size();
+            if (!size.isEmpty()) {
+                texture::Plane heights(size.width(), size.height(), 1), dull(size.width(), size.height(), 1);
+                if (!height.isNull()) heights = heightsOf(height);
+                if (rough.isNull()) std::fill(dull.data.begin(), dull.data.end(), 1.f);
+                else {
+                    if (rough.size() != size)
+                        rough = rough.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+                    dull = shares(rough);
+                }
+                auto relief = texture::relief(heights, sets[i].depth, sets[i].repeat);
+                const auto normal = texture::levels(std::move(relief.normal)), squares = texture::levels(std::move(relief.squares)),
+                           rest = texture::levels(texture::paired(relief.diagonal, dull));
+                const auto name = QString::fromStdString(sets[i].path);
+                const uint32_t kept[3] = {keep(texture::compress(normal, texture::Kind::Normal), name),
+                                          keep(texture::compress(squares, texture::Kind::Pair), name),
+                                          keep(texture::compress(rest, texture::Kind::Pair), name)};
+                if (kept[0] && kept[1] && kept[2]) {
+                    raised->normal = kept[0]; raised->squares = kept[1]; raised->rest = kept[2];
+                    for (int k = 0; k < 2; ++k) {
+                        raised->allNormal[k] = normal.back().data[k];
+                        raised->allSquares[k] = squares.back().data[k];
+                    }
+                    raised->allSquares[2] = rest.back().data[0];
+                }
+            }
+        }
+        if (raised) {
+            use.normal = raised->normal; use.squares = raised->squares; use.rest = raised->rest;
+            std::copy(std::begin(raised->allNormal), std::end(raised->allNormal), use.allNormal);
+            std::copy(std::begin(raised->allSquares), std::end(raised->allSquares), use.allSquares);
+        }
+    }
+    m_materials.settleColors(m_surfaceColors);
     uploadPictures(pictures);
 
-    const VkDeviceSize table = uses.size()*sizeof(uses[0]);
+    const uint32_t head[4] = {uint32_t(paths.size())};
+    const VkDeviceSize table = sizeof(head) + uses.size()*sizeof(uses[0]);
     createBuffer(table, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, m_imageBuffer, m_imageBufferMemory);
     void* data;
     if (m_devFuncs->vkMapMemory(m_window->device(), m_imageBufferMemory, 0, table, 0, &data) != VK_SUCCESS) qFatal("Cannot map textures");
-    memcpy(data, uses.data(), table);
+    memcpy(data, head, sizeof(head));
+    memcpy(static_cast<char*>(data) + sizeof(head), uses.data(), table - sizeof(head));
     m_devFuncs->vkUnmapMemory(m_window->device(), m_imageBufferMemory);
     if (pictures.size() > 1) printf("  Textures:   %zu pictures (%.1f MB)\n", pictures.size() - 1, bytes/1048576.);
 }
@@ -114,7 +273,11 @@ void RayRenderer::createImageBuffer() {
 static VkFormat formatOf(texture::Kind kind) {
     switch (kind) {
         case texture::Kind::Color: return VK_FORMAT_BC7_SRGB_BLOCK;
+        case texture::Kind::Normal: return VK_FORMAT_BC5_SNORM_BLOCK;
+        case texture::Kind::Pair: return VK_FORMAT_BC5_UNORM_BLOCK;
         case texture::Kind::Value: return VK_FORMAT_BC4_UNORM_BLOCK;
+        case texture::Kind::Pieces: return VK_FORMAT_R8G8_UNORM;
+        case texture::Kind::Palette: return VK_FORMAT_R8G8B8A8_UNORM;
     }
     return VK_FORMAT_UNDEFINED;
 }

@@ -9,7 +9,7 @@ struct Material {
     float dispersion;
     uint baseMap; // image that multiplies rgb, counted from 1
     float through; // light a thin leaf lets through, against what it reflects
-    float pad;
+    uint surface;  // texture set, counted from 1
 };
 
 float spectralIOR(Material mat, float band) {

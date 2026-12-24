@@ -29,7 +29,7 @@ const char* goboPatternName(uint32_t pattern) {
 }
 
 void dumpMaterial(const Material& m, size_t idx, const std::string& name, MaterialFamily family,
-                  const std::vector<MaterialLibrary::Image>& images) {
+                  const std::vector<MaterialLibrary::Image>& images, const std::vector<MaterialLibrary::Surface>& surfaces) {
     uint32_t type = m.type;
     std::cout << "  [" << idx << "] ";
     if (!name.empty()) std::cout << "\"" << name << "\" ";
@@ -52,6 +52,10 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name, Materi
         const auto& image = images.at(m.baseMap - 1);
         if (!image.color.empty()) std::cout << " image=" << image.color;
         if (!image.mask.empty()) std::cout << " mask=" << image.mask;
+    }
+    if (m.surface) {
+        const auto& set = surfaces.at(m.surface - 1);
+        std::cout << " surface=" << set.path << " repeat=" << set.repeat << " depth=" << set.depth;
     }
     std::cout << "\n";
 }
@@ -136,12 +140,16 @@ int main(int argc, char* argv[]) {
     auto base = filepath.substr(0, filepath.find_last_of("/\\") + 1);
     std::string diagnostic;
     if (SceneLoader::lint(expressions, data, base, &diagnostic)) {
+        for (const auto& set : data.materials.surfaces())
+            for (const char* map : {"color", "height", "rough"})
+                if (!std::filesystem::exists(set.file(map)))
+                    std::cerr << "  Warning: no texture " << set.file(map) << "\n";
         if (dump) {
             std::cout << "\nMaterials:\n";
             for (size_t i = 0; i < data.materials.materials().size(); i++) {
                 std::string name = data.materials.nameForIndex(static_cast<uint32_t>(i));
                 dumpMaterial(data.materials.materials()[i], i, name, data.materials.family(i),
-                             data.materials.images());
+                             data.materials.images(), data.materials.surfaces());
             }
 
             for (const auto& [name, v] : data.variables) {

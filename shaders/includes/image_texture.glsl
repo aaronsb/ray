@@ -1,7 +1,8 @@
-// Pictures on surfaces: base colors and masks of OBJ meshes. A scene without
-// them compiles this out.
+// Pictures on surfaces: base colors and masks of OBJ meshes, and the texture
+// sets of texture_set.glsl. A scene without them compiles this out.
 #include "footprint.glsl"
 layout(constant_id = 4) const bool imageTextures = false;
+layout(constant_id = 13) const bool textureSets = false;
 
 // Compressed in blocks, with mip levels. The first is white. Neighboring pixels
 // may read different ones. The driver has to be told at each read, or a pixel
@@ -9,14 +10,33 @@ layout(constant_id = 4) const bool imageTextures = false;
 layout(set = 0, binding = 36) uniform texture2D pictures[];
 layout(set = 0, binding = 37) uniform sampler pictureSampler;
 
-// The pictures of an OBJ material: a color and a mask, 0 for none.
-struct PictureUse { uint color, mask; };
+// The pictures of an OBJ material (a color and a mask, 0 for none) or of a
+// set. Matches PictureUse on the CPU.
+struct PictureUse {
+    uint color, mask;
+    float perMeter; // pictures in a row
+    float tint[3];  // one over the mean color
+    // The relief, 0 for none. relief.glsl tells what these hold.
+    uint normal, squares, rest;
+    float allNormal[2], allSquares[3]; // over the whole set
+    // Pieces such as stones, 0 for none, and colors for them.
+    uint pieces, palette, colors;
+    float bed;       // a joint that runs all the way across, or -1
+    float pieceSize; // against the picture
+    uint spare;
+};
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {
+    uint firstSet; // after those of OBJ materials
+    uint spareHead[3];
     PictureUse pictureUse[];
 };
 
 bool hasImage(Material m) {
     return imageTextures && m.type == MAT_DIFFUSE && m.baseMap != 0u;
+}
+
+bool hasSet(Material m) {
+    return textureSets && m.type == MAT_DIFFUSE && m.surface != 0u;
 }
 
 // OBJ places v = 0 at the bottom of the image.
@@ -33,7 +53,7 @@ bool cutAway(uint face, vec2 at) {
     if (!hasImage(m) || pictureUse[m.baseMap-1u].mask == 0u) return false;
     vec2 a = meshVerts[tri.v0].nyzUV.zw, b = meshVerts[tri.v1].nyzUV.zw, c = meshVerts[tri.v2].nyzUV.zw;
     vec2 uv = a + at.x*(b-a) + at.y*(c-a);
-    // Always from the sharpest mip level, or thin leaves would vanish far away.
+    // Always from the sharpest copy, or thin leaves would vanish far away.
     return textureLod(nonuniformEXT(sampler2D(pictures[nonuniformEXT(pictureUse[m.baseMap-1u].mask)],pictureSampler)),vec2(uv.x,-uv.y),0.).r < .5;
 }
 

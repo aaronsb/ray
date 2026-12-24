@@ -596,6 +596,7 @@ private:
     struct Picture { VkImage image; VkImageView view; };
     std::vector<Picture> m_pictures; // the first is white
     std::vector<VkDeviceMemory> m_pictureMemory;
+    std::vector<std::array<float, 3>> m_surfaceColors; // the mean of each texture set
     VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
     // Light buffer

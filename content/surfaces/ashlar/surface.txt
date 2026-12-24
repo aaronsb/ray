@@ -1,0 +1,15 @@
+; Weathered limestone in courses of cut blocks.
+; The build makes the pictures from grain.png, into surfaces/ashlar of the build folder.
+(surface
+  (recipe ashlar)
+  (tile 2)               ; meters to the next copy, across and up
+  (depth 0.012)          ; meters from black to white in the height
+  (mean 0.652368 0.568319 0.442339)  ; linear color of the whole picture
+  (piece-mean 0.663260 0.577640 0.449610)  ; and of each piece without the joints
+  (color "color.png")    ; sRGB
+  (height "height.png")  ; linear, black is deepest
+  (rough "rough.png")    ; linear, 0 polished, 1 dull
+  (block "block.png")    ; the number of each piece, 0 for the joints
+  (palette "palette.csv"); its middle in the picture and a color to choose from
+  (license "MIT, as the rest of Ray")
+  (source "Grain from OpenAI's image generation, in grain.png. Layout, joints, height, roughness and block numbers from a procedural bake by Omar, tools/surfaces/bake.cpp."))

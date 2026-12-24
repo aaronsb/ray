@@ -137,6 +137,51 @@ without partial transparency. Photons that cast caustics still treat the
 surface as whole, and so does the planar mirror in a captured Gaussian
 scene. Ray does not read other maps, such as bump.
 
+### Texture sets on walls
+
+A diffuse material can name a set of pictures that repeats over its surface.
+
+```lisp
+(material limestone (type diffuse) (rgb 0.6 0.5 0.4) (surface "ashlar" (repeat 2)))
+(shape (box (at 0 2 0) (half 6 2 0.3)) limestone)
+```
+
+`"ashlar"` is a folder with a file `surface.txt`, beside the scene or below [content/surfaces](../content/surfaces). The pictures have to continue at their edges.
+
+```lisp
+(surface
+  (tile 2)                           ; meters to the next copy
+  (depth 0.012)                      ; meters from black to white in the height
+  (mean 0.652368 0.568319 0.442339)  ; linear color of the whole picture
+  (color "color.png")                ; sRGB
+  (height "height.png")              ; linear, best with 16 bits, black is deepest
+  (rough "rough.png")                ; linear, 0 for polished and white for dull
+  (license "MIT") (source "..."))
+```
+
+A set with a `recipe` and a picture `grain.png`, or the one of another set named by `grain`, gets its maps from [tools/surfaces](../tools/surfaces/bake.cpp) during the build. Without `surface.txt`, `"wall"` stands for `wall-color.png`, `wall-height.png` and `wall-rough.png` beside the scene.
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `repeat` | from the set, else 2 | Meters from one copy to the next, up and to the side. |
+| `depth` | from the set, else 0.012 | Meters from black to white in the height. A set made larger gets deeper with it. |
+
+`rgb` is the mean color of the wall, and the set varies it. Without `rgb` the wall has the colors of the picture. A missing file prints a warning and leaves the plain color, a flat wall or a dull one.
+
+The height turns the surface toward or away from the light, without moving it. Outlines stay straight, and stones neither cover each other nor cast shadows. Relief that is finer than a pixel does not vanish: the mip levels store how far the normals spread, so a wall under a low sun is as bright from 200 m as from close by. The sun also leaves a glint on the wall, as wide as the roughness and the unseen relief make it. In the shade joints are darker, since less light from all around reaches them. In landscapes the relief also shows by the sky.
+
+Pieces such as stones or tiles need not repeat. `(block "block.png")` in `surface.txt` is a map of their numbers, 0 for the joints, and `(palette "palette.csv")` lists colors, one in a line after a number and two places: `7,0.5,0.2,0.65,0.57,0.44`, in linear light. Each piece then takes one of these colors by its place in the world, divided by the mean of all, so the wall keeps its color. Where a joint runs all the way across the picture, each layer of copies also begins at a different place.
+
+A mesh with texture coordinates uses them as meters, u along the wall and v up. Other meshes and shapes need none. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs coordinates. What moves takes its picture along.
+
+A form of its own applies a set to the materials of OBJ files whose names start with a word. The longest one that fits counts, and the color of the file stays the mean. The name of the mesh may stand before it, as in `(for "cathedral/plaster")`, for this mesh only.
+
+```lisp
+(surface "ashlar" (repeat 2) (for "limestone-wall"))
+```
+
+In this first version only diffuse materials take a set. Light that bounces off such a wall has its mean color. Exported Gaussians have that color too.
+
 ### Smoothing a mesh
 
 Use one `smooth-mesh` per named OBJ or physics casting (`dragon` or

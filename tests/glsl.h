@@ -8,6 +8,7 @@ namespace glsl {
 struct vec3 {
     float x = 0, y = 0, z = 0;
     vec3() = default;
+    explicit vec3(double a) : vec3(a, a, a) {}
     vec3(double a, double b, double c) : x(float(a)), y(float(b)), z(float(c)) {}
 };
 inline vec3 operator+(vec3 a, vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -28,7 +29,13 @@ inline float sqrt(double x) { return float(std::sqrt(x)); }
 inline float exp(double x) { return float(std::exp(x)); }
 inline float pow(double x, double y) { return float(std::pow(x, y)); }
 inline float floor(double x) { return float(std::floor(x)); }
+inline float cos(double x) { return float(std::cos(x)); }
+inline float sin(double x) { return float(std::sin(x)); }
+inline vec3 clamp(vec3 a, vec3 lo, vec3 hi) { return {clamp(a.x, lo.x, hi.x), clamp(a.y, lo.y, hi.y), clamp(a.z, lo.z, hi.z)}; }
+inline vec3 pow(vec3 a, vec3 b) { return {pow(a.x, b.x), pow(a.y, b.y), pow(a.z, b.z)}; }
 inline float atan(double y, double x) { return float(std::atan2(y, x)); }
 #define OUT(T) T&
+#include "../shaders/includes/glass.glsl"
 #include "../shaders/includes/footprint.glsl"
+#include "../shaders/includes/relief.glsl"
 } // namespace glsl

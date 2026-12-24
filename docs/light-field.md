@@ -708,3 +708,7 @@ rough reflection outliers, sharp reflections, color transfer when the walls swap
 and continuous coverage at the tall block’s edge. The optics tests check
 white reflections, two different glass spreads in the same frame and
 projected color separation with 8 and 13 bands.
+
+## Relief without a direction of light
+
+A patch stores how much light arrives, and not from where. So a wall with a [texture set](scene-format.md#texture-sets-on-walls) in the shade of a room can darken its joints, but no edge of a stone catches the light of a window. Storing the direction as well, for example as spherical harmonics of the first order, takes four values for each color where there is one now. The 32 rays that measure a patch know their directions, so they need no more rays, and the sum over neighboring patches stays the same with more numbers. It would give relief to all walls that the sun does not reach. The price is more memory for each patch, more to read in each lookup, and noise in the direction that has to settle too. Nothing of this is built.
