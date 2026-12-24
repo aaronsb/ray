@@ -173,11 +173,13 @@ A gem of diamond, a lake of water and a cloud of ice are described in the same w
 
 The same substance takes part in a scene in three ways, and each one is defined by something else:
 
-| Form | What defines its shape | Water | Limestone |
-| --- | --- | --- | --- |
-| Closed shape | The scene gives it, and it stays | A ball of water, which looks like a ball of glass with the same numbers | A block, a statue |
-| Loose or flowing body | Its amount, gravity and what holds it. Shape is a result | Water in a glass, a wave in a tray | Gravel poured on a heap, with its angle of rest |
-| Surface of a world | A field over the body: height of the ground, level of a liquid | Sea, lake, river | Cliff, scree, beach |
+| Form | Who defines its shape | From what | Water | Limestone |
+| --- | --- | --- | --- | --- |
+| Closed shape | The scene | Shapes and meshes, which stay as they are | A ball of water, which looks like a ball of glass with the same numbers | A block, a statue |
+| Loose or flowing body | The physics module | Its amount, gravity and what holds it. Shape is a result | Water in a glass, a wave in a tray | Gravel poured on a heap, with its angle of rest |
+| Surface of a world | The modules for landforms, climate and water | A field over the body: height of the ground, level of a liquid | Sea, lake, river | Cliff, scree, beach |
+
+These are different scopes and different modules. They share the table of substances and nothing else, and the engine gets the same from each: where a surface is, and which substance lies on either side of it. A form may pass to another, as when a wave of a sea fills a glass, and then the amount has to stay the same.
 
 The thing chooses the form, and the substance limits it: water at rest holds no slope, sand holds one up to its angle of rest, granite holds a wall. Physics applies in the second form, and in the first as a rigid body.
 
