@@ -1,6 +1,6 @@
 # ADR-021: Standing liquid, with small waves as Gaussians of slope
 
-> Working draft. Nothing of it runs in Ray yet. One assumption is tested on the processor.
+> Working draft. The first lake runs on this branch, with points 1, 3, 5 and 6 below. The rest is a plan.
 
 Status: Draft
 Date: 2026-12-23
@@ -29,11 +29,35 @@ This record is about how a liquid looks and moves on a small scale. Why a coast 
 2. **The surroundings come from the scope the liquid is in.** Gravity, wind and the density of the air belong to a room or a body. A scene without any gets plain defaults, so a tray in a box needs no planet.
 3. **Waves have three owners, chosen by the size of a pixel.** Waves much longer than a pixel move the surface. Waves about as long tilt its normal. Shorter ones become a Gaussian of slopes, a mean and a covariance along two axes. What leaves one owner arrives at the next, so the sum of the squares of the slopes stays the same at every distance.
 4. **That Gaussian follows the rule of the splat levels.** ADR-015 merges leaves by mean and covariance. Patches of a liquid merge in the same way, only with slopes in place of positions. A distant lake is then a few numbers for each cell and costs the same in calm and in storm.
-5. **The covariance is the width of the reflection.** It turns the reflected ray into a cone. A narrow one asks for one ray into the scene. A wide one reads the map of the sky and coarse splats, which are already blurred to that width.
+5. **The covariance is the width of the reflection, and the picture is its source.** What a surface mirrors at a slant is mostly in the picture already. It is read from there, blurred by the spread of slopes, and only what the picture cannot hold asks for rays. See "How a lake mirrors".
 6. **Light below the surface is lost with distance,** by the absorption of the substance, on the way down and up again. The ground under a shallow edge stays visible without a separate effect.
 7. **A film has no geometry.** It darkens the ground, makes it smoother and lets the solid show through. A thicker film becomes a puddle when it covers the grain of the ground.
 8. **Foam and spray are splats,** like clouds. They scatter light and have no surface.
 9. **Disturbances are wave packets.** A packet is a Gaussian that carries a short train of waves and travels at the speed the liquid gives it. A dropped ball sends out a ring of them. This is an idea to try, not a plan.
+
+## How a lake mirrors
+
+The camera pass draws the light from below the surface and the glint of the sun, and leaves out what is mirrored. When the splats are drawn and before they are laid over the picture, `shaders/mirror.comp` adds it. All of it is of the same frame, so nothing lags, and no step is left to chance.
+
+1. **Throw.** Each pixel of land, forest and clouds goes to the place where a flat surface would show it, and the nearest one stays. The surface is part of a ball. Three steps of Newton's method find where the light meets it, off by at most 0.04 pixels from 1.5 m to 400 km above it. So the same code serves a pond and an ocean around the planet.
+2. **Fill.** Where the mirrored line leaves the picture at the top or at the sides, one pixel of 16 sends a ray. Over 6 % of the height of the picture the two sources blend.
+3. **Shrink.** Smaller copies follow, each half as wide.
+4. **Gather.** Each pixel of the surface walks outward through what a flat one shows. To see a thing, a facet has to be tilted by its distance from the pixel, divided by the share of the way that lies behind the surface. It hides whatever needs less tilt. So each thing gets the share of the Gaussian between two tilts. A trunk at the shore spreads by almost nothing and meets its image at the waterline, and the sky behind it spreads by the full width.
+
+What is hidden from the eye but not from the surface, and what lies below the lower edge of the picture, is replaced by the mean of the sky. Surfaces seen in a mirror or through a lens with an aperture use the mean facet and the mean of the sky.
+
+## What a generator hands over
+
+Ray draws a body of liquid and does not ask how it came to be there. For each one it needs:
+
+| Data | Meaning |
+| --- | --- |
+| Level | The height of the surface above the ball |
+| Extent | A middle and a radius that no part of the surface exceeds, or the whole ball |
+| Substance | Index of refraction, absorption, scattering, density and surface tension |
+| Wind and fetch | Speed and direction over it, and how far the wind has blown over liquid |
+
+The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a stand-in for a generator, and all of them share one wind and one set of waves. An ocean needs the extent of a whole ball in `hitLake()` and in the choice of the shader for a block. The mirror already works for it.
 
 ## Evidence, 23 December 2026
 
@@ -59,10 +83,28 @@ The numbers of a substance decide the character of its waves. Values for Titan a
 | Water on the Earth | 0.23 m/s | 1.7 cm | 4.0 m/s | 2.0 % |
 | Methane on Titan | 0.12 m/s | 3.3 cm | 1.5 m/s | 1.4 % |
 
+### The first lake
+
+Measured on an RX 7900 XTX at 1833 x 997, with the camera at rest. "Before" is the version in which each pixel sent one ray toward a facet drawn by chance. Times of the same view differ by up to 1.5 ms from run to run.
+
+| View | Whole frame before | Now | The same land without liquid | Grain before | Now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| From the shore | 16.9 ms | 11.6 ms | 11.3 ms | 16.6 | 0.3 |
+| Toward the bed near the shore | 19.8 ms | 12.6 ms | 10.4 ms | 17.6 | 0.2 |
+| Trees at the far shore, 120 mm | 31.9 ms | 15.8 ms | - | 17.1 | 0.2 |
+| From a hill, 190 m up | 14.5 ms | 12.1 ms | 11.5 ms | 12.7 | 0.1 |
+| From 760 m up | 11.5 ms | 10.0 ms | - | 3.6 | 2.0 |
+
+Grain is the mean difference between a pixel and the median of its 3 x 3 neighbors, in steps of 255, over the half of the lake that is farther away. What is left from 760 m up is in the light from below and in the glint, not in the mirror. The mirror pass itself takes 0.25 to 0.56 ms. From the shore 0.3 % of the pixels of the lake send a ray, from the hill 6 %.
+
+Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker from the shore and 7 % brighter from the hill. Neither side is exact: the rays of that reference miss distant forest, and clouds moved between the runs.
+
 ## What stands in the way
 
 - The size and air of the Earth are constants in `planet.h`, `land.h`, `live_land.cpp`, `air_tables.h` and `air.glsl`. Another body needs them as data.
-- The land has no hollows. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
+- The land has no hollows of its own. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
+- What the picture hides stays unknown to the mirror. A tree in the foreground covers a piece of the hill that the lake would still show.
+- Rays meet triangles only. Beside the picture the mirror misses distant forest, which is splats.
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
 - How much slope a wind gives is measured for water on the Earth (Cox and Munk 1954). For other liquids and airs it is a guess.
