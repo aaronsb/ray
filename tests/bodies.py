@@ -71,11 +71,13 @@ def shadow(now, before):
     return (before[..., 0] > 180) & (red < .75 * before[..., 0]) & (red < 1.15 * green)
 
 
-def grow(mask, pixels):
-    """The mask and about so many pixels around it, in a picture 1,000 pixels high. The size of the window depends on the display."""
-    pixels = max(1, round(pixels * len(mask) / 1000))
-    step = max(1, pixels // 3)
-    return np.max([np.roll(mask, (y, x), (0, 1)) for y in range(-pixels, pixels + 1, step) for x in range(-pixels, pixels + 1, step)], axis=0)
+def grow(mask, pixels, least=1):
+    """The mask and about so many pixels around it, in a picture 1,000 pixels high. The size of the window depends on the display.
+    A smooth edge is as wide in a small picture, so what goes around one needs a least number."""
+    pixels = max(least, round(pixels * len(mask) / 1000))
+    half = sorted({*range(0, pixels, max(1, pixels // 3)), pixels})
+    offsets = [-k for k in half[:0:-1]] + half
+    return np.max([np.roll(mask, (y, x), (0, 1)) for y in offsets for x in offsets], axis=0)
 
 
 def test_rest_of_picture(viewer, folder):
@@ -90,7 +92,7 @@ def test_rest_of_picture(viewer, folder):
     changed = np.abs(now - before).max(2) > 25
     core = ~grow(~changed, 3)
     ring = grow(core, 40)
-    left = (changed & ring & ~grow(core, 6)).sum() / ring.sum()
+    left = (changed & ring & ~grow(core, 6, least=4)).sum() / ring.sum()
     assert core.mean() > .0003 and left < .001, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
     now, start, end = ball_beyond(viewer, picture, 9)
     off = np.abs(now - before).max(2)
@@ -123,7 +125,7 @@ def test_trail(viewer, folder):
     for _ in range(8):
         now = red()
         core = ~grow(~now, 3)
-        seen, left = max(seen, core.sum()), max(left, (now & ~grow(core, 9)).sum() if core.any() else 0)
+        seen, left = max(seen, core.sum()), max(left, (now & ~grow(core, 9, least=4)).sum() if core.any() else 0)
     assert seen > .0003 * now.size, "The ball does not show"
     assert left < max(3, 7e-6 * now.size), f"Behind the ball {left} of {now.size} pixels stay red"
     print(f"Behind a ball that passes boxes at most {left} pixels are red.")
