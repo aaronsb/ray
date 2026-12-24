@@ -50,7 +50,11 @@ class Plates : public Landforms {
                 for (const auto& o : all) near = std::min(near, 2 - 2 * dot(p, o.middle));
                 if (near > room) room = near, best.middle = p;
             }
-            best.turn = plus({}, anywhere(), uniform(.5, 1)), best.weight = uniform(0, 1);
+            // One draw in each statement. Compilers differ in the order in which
+            // they work out the arguments of a call.
+            const double speed = uniform(.5, 1);
+            best.turn = plus({}, anywhere(), speed);
+            best.weight = uniform(0, 1);
             all.push_back(best);
         }
         // Two plates of three carry a continent, made of a few round pieces that
@@ -62,8 +66,12 @@ class Plates : public Landforms {
             const Vec way = cross(plate.turn, plate.middle), side = cross(plate.middle, way);
             const double large = uniform(.55, 1.15);
             all[k].weight += 1; // light rock stays up where plates meet
-            for (int i = 0; i < 8; ++i)
-                grow(unit(plus(plus(plate.middle, way, wide * uniform(-.25, .75)), side, wide * uniform(-.8, .8))), large * wide * uniform(.1, .42));
+            for (int i = 0; i < 8; ++i) {
+                const double size = uniform(.1, .42);
+                const double aside = uniform(-.8, .8);
+                const double ahead = uniform(-.25, .75);
+                grow(unit(plus(plus(plate.middle, way, wide * ahead), side, wide * aside)), large * wide * size);
+            }
         }
         for (size_t a = 0; a < all.size(); ++a)
             for (size_t b = a + 1; b < all.size(); ++b) {
