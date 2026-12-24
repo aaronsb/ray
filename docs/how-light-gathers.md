@@ -20,9 +20,9 @@ Such a place is a **patch**. It stands for a cell of 0.24 units on one surface. 
 
 1. A pixel looks up the patches around the point it sees, 25 on a flat face and up to 27 elsewhere. It blends them, near ones more than far ones, along a Gaussian. Patches that belong to another surface or face another way do not count.
 2. If its own patch is missing or still uncertain, the pixel puts it in a queue. Many pixels share a patch, and only the first one of a frame queues it.
-3. At the start of the next frame, up to 192 patches from the queue are measured. Each sends 32 rays into the half of space above it and works out the light where they land.
+3. At the start of the next frame, up to 768 patches from the queue are measured. Each sends 32 rays into the half of space above it and works out the light where they land.
 
-Who gets the 192 places is the task of the scheduler. There are four queues, by priority. Visible holes come first. Then come patches that are uncertain, large on the screen or quickly moving through it. The third queue holds slow refinements, the last one patches that were only seen by way of glass or a mirror. A patch is done when its error is small enough, after 6 to 32 rounds. Then it costs no more rays, and a room at rest needs none.
+Who gets the 768 places is the task of the scheduler. There are four queues, by priority. Visible holes come first. Then come patches that are uncertain, large on the screen or quickly moving through it. The third queue holds slow refinements, the last one patches that were only seen by way of glass or a mirror. A patch is done when its error is small enough, after 6 to 32 rounds. Then it costs no more rays, and a room at rest needs none.
 
 | After 5 frames | After 250 frames | After 600 frames |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ The [guide](light-field.md#shadows-of-many-lamps) lists the exact limits. There 
 
 ## Lamps that move
 
-When a lamp moves, all patches are out of date at once, and at 192 per frame they need a while to catch up. An experiment, switched on with **F5**, turns this around. It does not store how bright a patch is. It stores how bright the patch would be if a white lamp of strength 1 stood at a certain place.
+When a lamp moves, all patches are out of date at once, and at 768 per frame they need a while to catch up. An experiment, switched on with **F5**, turns this around. It does not store how bright a patch is. It stores how bright the patch would be if a white lamp of strength 1 stood at a certain place.
 
 That stays true whatever the lamps do, because light transport is linear. The bounce light of three lamps is the sum of the bounce light of each, times its color and strength. So Ray keeps a **state** for each place where a lamp has been, about every half unit. For a lamp in between it blends up to four states.
 
