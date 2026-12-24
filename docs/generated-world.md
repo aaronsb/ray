@@ -16,7 +16,7 @@ Established names are used as labels wherever they exist. Ray works with the val
 | Clouds | Ten genera of the WMO | [International Cloud Atlas](https://cloudatlas.wmo.int/en/cloud-classification-summary.html) | Names of the cloud models |
 | Plants | Two Latin names | [International Code of Nomenclature](https://www.iapt-taxon.org/nomen/main.php), not read in full | Names of kinds, beside the common name |
 | Stars | Morgan-Keenan | [Review by Maíz Apellániz and others 2024](https://arxiv.org/abs/2410.07301) | A label on a star |
-| Kinds of planets | None that is official | [Systems below](#systems-for-kinds-of-planets) | Names from values, see ADR-024 |
+| Kinds of planets | None that is official | [Systems below](#systems-for-kinds-of-planets) | Our standpoint classification, see ADR-024 |
 
 For soils, the taxonomy of the US Department of Agriculture with its 12 orders is as well established. WRB is proposed because it is international and one open document. The two do not translate one to one. Asteroid classes are made from spectra and not from what an asteroid consists of, so they give a color and not a stuff. No system was looked for in kinds of rock, forest litter or streets.
 
@@ -75,7 +75,7 @@ The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/
 
 **A check without pictures.** On the land of the Earth, [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) find 30.2 % arid, 24.6 % cold, 19.0 % tropical, 13.4 % temperate and 12.8 % polar climates. Measured warmth and rain of the Earth test the names, and our formulas on its real heights and coasts test the field. Our own planet has no sea and need not match. If the check fails, the result is written down and the formulas stay: they are a stand-in, and a climate from a better model comes in as a field.
 
-**Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 has the values of other bodies.
+**Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 extends his idea to such bodies by four questions.
 
 | What it needs | What Ray has |
 | --- | --- |
@@ -160,6 +160,40 @@ Radius, gravity, warmth, day and tilt from [NASA's planetary fact sheets](https:
 
 SpaceEngine's scheme is known here from a summary and was not read at its source.
 
+### What breaks in Ray on other bodies
+
+| Today | Breaks for |
+| --- | --- |
+| The radius of the Earth stands in `planet.h`, `air_tables.h`, `air.glsl` and `live_land.cpp`, the last three on the side of the engine | All other bodies |
+| The air has the mix of the Earth, thins out over 8 km and ends at 100 km | Mars, Titan, Venus. Without air the tables divide by next to nothing |
+| Each place has ground | Giants |
+| Land is hidden below the horizon with room for mountains of 9 km | Small bodies, and Mars |
+| The sun stands still, and is given as it looks from the ground at the start | Any day, any other star |
+| Warmth follows latitude (ADR-023) | A world turned to its star for good, where it follows the angle from the noon point |
+
+## Standpoints
+
+For the table in ADR-024. The first group is our own calculation, on 23 December 2026: light on turning ground, its glow, and heat that goes into the ground and comes back, for a place on the equator at the mean distance from the star.
+
+| Body | Reflects | Thermal inertia, J/m²/K/√s | Day, hours | Coldest and warmest, K | Compare |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Moon | .11 | 55 | 709 | 96, 386 | 95, 390 measured |
+| Ganymede | .35 | 70 | 172 | 85, 148 | 90 to 150 [by Voyager](https://arxiv.org/abs/2310.13982) |
+| Io, with 1.2 W/m² from below | .60 | 70 | 42.5 | 99, 130 | 127 in light and 105 in shadow, in [a model of its eclipse](https://arxiv.org/abs/2009.07729) |
+| Mercury | .07 | 60 | 4,223 | 90, 629 | |
+| Ceres | .034 | 15 | 9.1 | 99, 233 | |
+| 24 Themis | .03 | 20 | 8.4 | 104, 217 | |
+
+- The reflections and inertias are round numbers from memory. The three comparisons are what supports them.
+- **Ice on an asteroid** lasts for billions of years below a little dust where the mean is under about 145 K ([Schörghofer, told here](https://www.jpl.nasa.gov/news/scientists-say-ice-lurks-in-asteroids-cold-heart/)). On 24 Themis the calculation gives 151 K at the equator and 145 at 35 degrees. Two teams [found ice over all of it](https://www.sciencenews.org/article/ice-confirmed-asteroid).
+- **How long air keeps its warmth:** the heat in the air above a square meter, divided by four times its glow over its temperature, at the temperature at which the body glows into space. The Earth: 32 of its days. Mars: .7. Venus: 40. Titan: 730 of its days, about one of its years. At 1 bar on Jupiter it is about 3 of our years, so days leave no trace.
+- **Heat from below:** what a giant gives off, divided by what it takes in, is 2.13 for Jupiter, 2.39 for Saturn, .98 to 1.14 for Uranus and 2.61 for Neptune ([Irwin and others 2025](https://arxiv.org/abs/2502.18971), with older values of 1.67 and 1.78 for the first two). Io takes in about 5 W/m² and gives at least 1.2 from below [near its poles](https://arxiv.org/abs/2602.15261).
+- **Clouds of ammonia** start at about .7 bar on Jupiter and 1.8 on Saturn, by calculation ([Irwin and others 2025](https://doi.org/10.1029/2024JE008622)). The clouds that one sees lie deeper than that. That methane clouds on Uranus and Neptune start near 1.2 bar is from memory.
+- **Titan:** Olcott's limits are shares of Titan's own range, 91.9 to 93.6 K, so they cannot be used elsewhere. Dunes and lakes are in [a review](https://www.annualreviews.org/doi/pdf/10.1146/annurev-earth-060115-012428).
+- **WASP-43 b** has 1,250 °C on the side of day and 600 on that of night, [measured by Webb](https://science.nasa.gov/missions/webb/nasas-webb-maps-weather-on-planet-280-light-years-away/). What its clouds are made of is not known.
+- **Worlds locked to their star:** the three kinds are from [Bisesi and others](https://arxiv.org/abs/2608.25451), read as an abstract.
+- **No star:** .087 W/m² from below, about the Earth's, glows at 35 K.
+
 ## Stars
 
 Temperature, radius and the share of visible light from the table of [Mamajek](https://www.pas.rochester.edu/~emamajek/EEM_dwarf_UBVIJHK_colors_Teff.txt), version of 2022, after Pecaut and Mamajek 2013. The visible light is that of the band V for equal energy, with the Sun as 1. For a black body it is worked out from the sensitivity of the eye. The angle is for a planet that gets as much energy as the Earth.
@@ -178,6 +212,30 @@ Temperature, radius and the share of visible light from the table of [Mamajek](h
 Colors of a black body, linear, with the strongest part as 1: 2,700 K has 1, .42, .10. 3,060 K has 1, .50, .17. 5,770 K has 1, .88, .82. 9,700 K has .63, .71, 1. They were worked out with fitted curves for the CIE observer of 1931.
 
 [Harre and Heller 2021](https://arxiv.org/abs/2101.06254) give colors from computed spectra for 2,300 to 12,000 K. Their color codes write the linear values as if they were meant for a screen. For 2,700 K they print `#ff7e24`, and converted for a screen the same color is 255, 187, 106. Without that step stars look too deep in color.
+
+Three points are often told loosely:
+
+- **The letters stand for lines in the spectrum,** which follow the temperature. Color names are habits. By their spectra there are no yellow stars, and red dwarfs look orange ([Harre and Heller 2021](https://arxiv.org/abs/2101.06254)).
+- **Brown dwarfs are not on the main sequence,** since their cores [do not burn hydrogen](https://science.nasa.gov/mission/webb/science-overview/science-explainers/what-makes-brown-dwarfs-unique).
+- **Most white dwarfs are what is left** when a star like the Sun [blows off its outer layers](https://imagine.gsfc.nasa.gov/science/objects/dwarfs2.html) without an explosion.
+
+### The color of our sun
+
+The sun of `planet.scene` is given at the ground, as 1, .83, .58 at 31 degrees. Dividing by our own air gives 1, .93, .84 above it. A body of 5,772 K gives 1, .88, .82. So the present sun is about right, and nearly white.
+
+### Is a black body good enough?
+
+For color nearly, and for brightness not (table above). At 2,700 K a black body has the linear color 1, .42, .10, and a computed spectrum 1, .50, .14. At 5,200 K the two look alike.
+
+Molecules in cool stars swallow much of the visible light. Day on a planet of an M5 star would be 16 times dimmer than on Earth at the same warmth, and a black body makes it four times too bright. So Ray should take color and brightness from a small table by temperature. A whole spectrum would only pay for prisms and gems.
+
+### Two stars
+
+Their light adds. Each has a direction, a color and a size, so a thing throws two shadows. Where one star is hidden, the shadow has the color of the other. For Ray the second star costs what the first does: 134 MB for the map of tree shadows, maps for hills and clouds, a memory of rays, and time on the threads. A second star that adds less than about 2 % of the light can go without shadows, which is a guess.
+
+### What looks white
+
+An eye takes the light around it as white. A common model, [CIECAM02](https://colour.readthedocs.io/en/v0.3.14/_modules/colour/appearance/ciecam02.html), puts that at 94 % for a surface of 100 candela on a square meter and at 100 % for 1,000, and daylight is brighter. Snow in the light of an M5 star, which is about that of a halogen lamp, would therefore look white after a while and not orange. Ray already adapts to brightness (`adaptEye`). The white should follow in the same way, toward the sum of all light, with a switch for a camera that keeps the white of the Sun, as from space.
 
 ## Bytes
 

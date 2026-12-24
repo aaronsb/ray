@@ -5,7 +5,7 @@
 Status: Draft
 Date: 2026-12-23
 Deciders: @aaron
-Related: [ADR-015](ADR-015-splat-levels-for-distant-copies.md), [ADR-017](ADR-017-land-in-tiles-around-the-camera.md), [ADR-018](ADR-018-a-planet-of-tiles.md), and on their own branches ADR-019 (places in nested frames), ADR-020 (scopes), ADR-021 (liquids), ADR-022 (one scheduler for what is kept where), ADR-024 (kinds of planets and stars)
+Related: [ADR-015](ADR-015-splat-levels-for-distant-copies.md), [ADR-017](ADR-017-land-in-tiles-around-the-camera.md), [ADR-018](ADR-018-a-planet-of-tiles.md), and on their own branches ADR-019 (places in nested frames), ADR-020 (scopes), ADR-021 (liquids), ADR-022 (one scheduler for what is kept where), ADR-024 (worlds classified from where one stands)
 Reversibility: reversible while the seeds of today keep their picture. Costly once scenes carry specs of their own
 
 ## Context
