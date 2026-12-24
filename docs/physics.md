@@ -288,6 +288,52 @@ Set camera to wide, focal-length to 18 and aperture to 0 to inspect
 the plinth and room. The gallery-light control adjusts the ceiling panels
 and room lighting independently of the display lights.
 
+## Bodies on a land
+
+Every scene with a `land` or a `planet` has balls, boxes and teapots to drop, and nothing to set up for it. Open [drop.scene](../scenes/planet/drop.scene), a sloping meadow, or [mountainside.scene](../scenes/planet/mountainside.scene), where a ball rolls down between trees:
+
+```bash
+./build/ray --view --scene scenes/planet/mountainside.scene
+```
+
+- **B** throws a ball from 3 m in front of the camera along the view at 6 m/s, then a box and then a teapot at 2 m/s, and so on. `drop ball` in the terminal chooses one, and `drop nothing` removes all of them.
+- **T** throws you ahead at 12 m/s and up at 9 m/s, and you land on foot. The command is `throw`.
+- **F7** walks. Off a steep edge you fall as fast as any body. Trunks stop you.
+
+These bodies have nothing to do with the `physics` form above, which does not work together with a land.
+
+```lisp
+(bounce 0.7)
+```
+
+`bounce` is the coefficient of restitution of the ground: the share of its speed that a ball keeps when it hits, from 0 to 1. A ball that falls from 5 m rises to 5 m times the square of it. A box has 0.7 times that share and a teapot 0.5 times. Without the form it is 0.4 for bodies, and you land without a bounce. With it, you bounce too.
+
+| Body | Size | Mass |
+| --- | --- | ---: |
+| Ball | 0.25 m radius | 8 kg |
+| Box | 0.6 m edge | 25 kg |
+| Teapot | 0.4 m from its middle to the furthest point | 6 kg |
+
+There is room for 128 bodies. The next one replaces the oldest.
+
+### How it works
+
+[fall.h](../src/apps/ray/fall.h) asks an interface, `Solids`, one question: what is solid near this place, down to this size? [land_solids.cpp](../src/apps/ray/land_solids.cpp) answers for a land with triangles of the ground and a capsule for each trunk. It makes them in threads from the seed, in pieces 32 m wide, and does not depend on the tiles on the screen. So a body also falls where nobody looks. Another module can answer the same question for its own things.
+
+Up close, where the picture draws cells of 2 m, the triangles are the same ones as in the picture. Further away the picture draws larger cells, and a body can seem to lie above or below the ground. At cells of 4 m that is 3 cm in half of all places, and more than 20 cm in one of ten.
+
+Positions are in doubles, in the coordinates of the world. Bullet has 32-bit numbers, so bodies near each other share a simulation that counts from a place among them. A body that gets 1.5 km away from there changes over to another one. The camera and the origin of the scene play no part in this, and a ball takes the same path 6,000 km from the center of the world as at its center.
+
+A simulation step is 1/120 s, and a picture shows a moment between two steps. A body looks for ground four times a second, as far ahead as its speed can take it. Until that ground is made, it stays where it is. Bodies at rest sleep and take no time, until something hits them. The ground holds back a rolling ball by 0.06 of its weight, so it stops on slopes of less than 3.4 degrees.
+
+The light on a land comes from [cached rays](planet.md). Falling bodies are left out of all of them, since a cached shadow would stay behind when the body has moved. Each pixel near a body sends rays of its own for the shadow of the bodies, and works out how much of the sky they cover.
+
+### Limits
+
+- Bodies do not hit meshes and solids that the scene brings itself, nor the walker.
+- Trunks are solid, branches and leaves are not.
+- The light field of solids and meshes that a scene brings itself does not know of bodies, so no shadow of them shows in its indirect light.
+
 ## Projector and prism
 
 In the pendant, **brightness** (96 by default) controls the white light

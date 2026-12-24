@@ -1104,7 +1104,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u);
+        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u);
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -1155,7 +1155,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | (rec.falls ? 32u : 0u) |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -2662,8 +2662,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_land) {
         // Light remembered from before a tile came late is in doubt. Its age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
-        // A thing that moves takes its shadow along.
-        if (m_land->late || m_falls->moved) m_lateFrame = pc.fieldFrame;
+        if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
         if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
     }

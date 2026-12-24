@@ -10,6 +10,7 @@ using namespace land_math;
 
 namespace {
 constexpr const char* names[] = {"ball", "box", "teapot"};
+constexpr double thrown[] = {6, 2, 2}; // m/s, along the view
 void face(Mesh& m, std::initializer_list<Vec3> corners, uint32_t material) {
     const auto base = uint32_t(m.vertices.size());
     for (const auto& p : corners) m.vertices.push_back({p, {}, 0, 0});
@@ -88,10 +89,8 @@ RayRenderer::LiveFall::LiveFall(RayRenderer& renderer, float bounce) : r(rendere
     // there, which nobody takes for plants.
     first = uint32_t(r.m_meshInstances.size());
     MeshInstanceRecord rec{};
-    rec.xform.py = -1e6f, rec.materialId = UINT32_MAX, rec.meshId = meshes[1], rec.ground = true;
+    rec.xform.py = -1e6f, rec.materialId = UINT32_MAX, rec.meshId = meshes[1], rec.ground = true, rec.falls = true;
     r.m_meshInstances.insert(r.m_meshInstances.end(), Fall::capacity, rec);
-    for (const auto& part : qEnvironmentVariable("RAY_DROP").split(',', Qt::SkipEmptyParts))
-        script.emplace(part.section(':', 0, 0).toUInt(), part.section(':', 1).toStdString());
 }
 
 Transform RayRenderer::LiveFall::toScene(const Vec& at, const Quat& turn) const {
@@ -113,8 +112,8 @@ bool RayRenderer::LiveFall::drop(const std::string& what) {
     auto at = QVector3D(eye.x, eye.y, eye.z) + 3 * r.m_camera.forward();
     at.setY(std::max(at.y(), land.height(at.x(), at.z()) + .6f));
     const Vec from = land.frame.toWorld({eye.x, eye.y, eye.z}), to = land.frame.toWorld({eye.x + r.m_camera.forward().x(), eye.y + r.m_camera.forward().y(), eye.z + r.m_camera.forward().z()});
-    // A little push away from the hand.
-    const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), {to[0] - from[0], to[1] - from[1], to[2] - from[2]});
+    const double speed = thrown[kind - names];
+    const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), {speed * (to[0] - from[0]), speed * (to[1] - from[1]), speed * (to[2] - from[2])});
     rests.resize(fall->count());
     rests[n] = false;
     r.m_window->requestUpdate();
@@ -129,30 +128,41 @@ void RayRenderer::LiveFall::clear() {
 }
 
 void RayRenderer::LiveFall::advance(double seconds) {
-    for (auto it = script.begin(); it != script.end() && it->first <= r.m_totalFrames; it = script.erase(it))
-        if (it->second == "throw") r.throwWalker();
-        else drop(it->second);
     if (!fall || !fall->advance(r.m_capturePending ? 1. / 60 : seconds)) return;
     // Its light and its shadow are new in every frame.
     r.markCameraMotion();
 }
 
 void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
-    moved = false;
-    if (!count()) return;
+    // The shaders look for shadows of bodies only close to them.
+    const auto around = [&](const QVector3D& middle, float radius) {
+        struct { float middle[3], radius; uint32_t first, count, none[2]; } to{{middle.x(), middle.y(), middle.z()}, radius, first, count(), {}};
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(to), &to, 8 * 4 + 9 * 16); // see createCanopy
+        shown = count();
+    };
+    if (!count()) {
+        if (shown) around({}, 0);
+        return;
+    }
     const bool elsewhere = placedFor != r.m_land->frame.at;
     placedFor = r.m_land->frame.at;
     uint32_t low = UINT32_MAX, high = 0;
     for (uint32_t i = 0; i < count(); ++i) {
         const auto b = fall->body(i);
         if (rests[i] && b.rests && !elsewhere) continue;
-        moved |= !rests[i];
         rests[i] = b.rests;
         auto& rec = r.m_meshInstances[first + i];
         rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false;
         low = std::min(low, i), high = i;
     }
     if (low == UINT32_MAX) return;
+    QVector3D lowest(1e30f, 1e30f, 1e30f), highest = -lowest;
+    for (uint32_t i = 0; i < count(); ++i) {
+        const auto& t = r.m_meshInstances[first + i].xform;
+        const QVector3D at(t.px, t.py, t.pz);
+        for (int k = 0; k < 3; ++k) lowest[k] = std::min(lowest[k], at[k]), highest[k] = std::max(highest[k], at[k]);
+    }
+    around((lowest + highest) / 2, (highest - lowest).length() / 2 + float(std::sqrt(3) * Fall::box));
     r.moveInstances(cmd, first + low, high - low + 1);
     r.m_treeDirty = true;
 }

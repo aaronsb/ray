@@ -22,7 +22,6 @@ struct RayRenderer::LiveFall {
     RayRenderer& r;
     float bounce;
     uint32_t first = 0; // of the instances
-    bool moved = false; // in this frame
 
   private:
     using Vec = LandFrame::Vec;
@@ -32,9 +31,9 @@ struct RayRenderer::LiveFall {
     std::array<uint32_t, 3> meshes{};
     std::vector<char> rests; // and stand where they stood in the last frame
     Vec placedFor{};         // the frame of the scene then
+    uint32_t shown = 0;      // that the shaders know of
     std::map<Solids::Key, std::shared_ptr<const Solids::Piece>> ground; // of the walker
     const Walker* walks = nullptr;
     Vec walkedFor{};
-    std::multimap<uint32_t, std::string> script; // RAY_DROP, for pictures: 30:ball,60:throw
     parametric::Transform toScene(const Vec& at, const parametric::Quat& turn) const;
 };

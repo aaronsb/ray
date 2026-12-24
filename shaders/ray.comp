@@ -1219,7 +1219,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 reach = t;
             }
 #endif
-            meshMask = bounce == 0 ? 4u : 3u; // splats may stand in for the rest
+            meshMask = bounce == 0 ? 4u : allMeshes; // splats may stand in for the rest
             float meshT;
             vec3 meshN;
             hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,reach,pc.numMeshes,
@@ -1232,7 +1232,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #endif
             }
 
-            meshMask = 3u;
+            meshMask = allMeshes;
 #if FEATURE_CSG
             // CSG object test (interval-based, exact edges)
             float csgT;

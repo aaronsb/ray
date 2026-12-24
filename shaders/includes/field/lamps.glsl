@@ -95,7 +95,8 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
     }
     // Until there are answers, take half, or what the wide cell knows.
     float guess = broad.x > 0u ? float(broad.y)/float(broad.x) : .5, lean = max(0.,3.-.4*float(rays.x));
-    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    float bodies = bodyShare(p,normalize(s.at-p),max(0.,length(s.at-p)-s.radius-.01),.7*s.radius/max(1.e-3,length(s.at-p)));
+    return bodies*(float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }
 
 // About how much light all lamps bring to a place, from a few groups.

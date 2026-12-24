@@ -332,6 +332,8 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   then also roll and change, and the view never comes to rest.
   `(blown 62)` starts the scene as if the wind had blown for 62 seconds,
   which gives other clouds. A second `wind` replaces the first.
+- `(bounce 0.7)` sets how much of its speed a body keeps when it hits the
+  ground of a land, from 0 to 1. See [bodies on a land](physics.md#bodies-on-a-land).
 - `(background 0.1 0.12 0.16)` gives the miss color when sunlight is off.
   Ambient controls the diffuse environment separately.
 - `(light (at 0 4 2) (rgb 1 0.9 0.8) (intensity 6))` creates a point source.

@@ -169,7 +169,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
 
 void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
-    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.m_eyeAdapts ? 0.f : 1.f, r.m_land && r.m_land->weather ? 0.f : 1.f}};
+    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4], bodies[8]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.m_eyeAdapts ? 0.f : 1.f, r.m_land && r.m_land->weather ? 0.f : 1.f}};
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
     if (r.m_land && r.m_land->planet) {
         float x, z;
@@ -489,7 +489,7 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     const int frame = m_window->currentFrame();
     auto* out = t.mapped + size_t(frame) * t.count;
     uint32_t count = t.count;
-    auto mask = [&](uint32_t i) { return (m_meshInstances[i].moves ? 2u : 1u) | (t.asSplats[i] ? 0u : 4u) | (m_meshInstances[i].ground ? 8u : 0u); };
+    auto mask = [&](uint32_t i) { return (m_meshInstances[i].falls ? 16u : m_meshInstances[i].moves ? 2u : 1u) | (t.asSplats[i] ? 0u : 4u) | (m_meshInstances[i].ground ? 8u : 0u); };
     if (m_land) {
         // Only the ground and plants that this view needs.
         count = 0;
