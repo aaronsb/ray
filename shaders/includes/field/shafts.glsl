@@ -13,7 +13,8 @@ const int shaftLines = 1024, shaftSamples = 512;
 const int airSlices = 48;
 const float airKnee = .625, airNear = 60000., airBend = 1.6;
 // Close to the eye steps are short, so a few points in each do, and they know the
-// lower edges of clouds better than sums at eight heights can.
+// lower edges of clouds better than sums at eight heights can. With a low sun more
+// steps do so, see directNow() in air.glsl.
 const int directSteps = 6, directPoints = 4;
 float airPlace(float x, float end) {
     return x < airKnee ? airNear*pow(x/airKnee,airBend) : airNear*pow(x/airKnee,log(end/airNear)/log(1./airKnee));

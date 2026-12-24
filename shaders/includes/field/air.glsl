@@ -162,12 +162,21 @@ ShadeSum shadeAt(Shafts s, vec2 at) {
     here.high = mix(here.high,high,known);
     return here;
 }
+// How many steps read the map directly, from the eye on. With the sun near the
+// horizon a ray may run along the light for 200 km and meet the shade of one
+// cloud after the other, which eight heights cannot tell. Points on the ray can,
+// and it crosses hardly any shadows there. All steps do so below 2 degrees, and
+// the first few from 4 degrees on.
+int directNow() {
+    float high = airMu(pc.camPos,cloudSun.xyz);
+    return directSteps+int(round(float(airSlices-directSteps)*(1.-smoothstep(.035,.07,high))));
+}
 // Pass 35: one group of 256 for each line. Each takes two samples, and all
 // together turn them into running sums.
 shared vec4 lowSums[256], highSums[256];
 shared vec3 sheetSums[256];
 void sumShafts() {
-    if (!cloudy()) return;
+    if (!cloudy() || directNow() == airSlices) return;
     uint line = gl_WorkGroupID.x, lane = gl_LocalInvocationIndex, start = shaftStart+3u*line*uint(shaftSamples+1);
     Shafts s = shaftsNow();
     float angle = s.from+s.turn*float(line);
@@ -283,7 +292,6 @@ const float farOver = 1.e5; // over all hills, where nobody has to look
 AirPath airPath(vec3 dir, float from) {
     AirPath path;
     vec3 p = pc.camPos+from*dir;
-    path.shaft = shaftAlong(dir,from);
     path.height = airHeight(p);
     path.y = p.y;
     path.over = farOver;
@@ -309,20 +317,21 @@ float hillsAlong(vec3 dir, float a, float b, inout AirPath path) {
     return lit;
 }
 // The mean share of the sun between two places, from points on the way.
-float cloudsAt(vec3 dir, float a, float b, vec3 sun) {
+float cloudsAt(vec3 dir, float a, float b, vec3 sun, int points) {
     float lit = 0.;
-    for (int k=0; k<directPoints; ++k) {
-        vec3 p = pc.camPos+mix(a,b,(float(k)+.5)/float(directPoints))*dir;
+    for (int k=0; k<points; ++k) {
+        vec3 p = pc.camPos+mix(a,b,(float(k)+.5)/float(points))*dir;
         CloudAt cloud = cloudToward(p,sun);
         // Clouds shade no air above them.
-        lit += mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known)/float(directPoints);
+        lit += mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known)/float(points);
     }
     return lit;
 }
-// The light of a stretch of the ray in that shade.
-vec3 airShaded(vec3 dir, float a, float b, vec3 sun, bool direct, inout AirPath path, inout vec3 left) {
-    float height = airHeight(pc.camPos+b*dir), lit = shaftLight(path.shaft,b,path.height,height);
-    if (direct && cloudy()) lit = cloudsAt(dir,a,b,sun);
+// The light of a stretch of the ray in that shade, from so many points on it, or
+// from the sums with none.
+vec3 airShaded(vec3 dir, float a, float b, vec3 sun, int points, inout AirPath path, inout vec3 left) {
+    float height = airHeight(pc.camPos+b*dir), lit = 1.;
+    if (cloudy()) lit = points > 0 ? cloudsAt(dir,a,b,sun,points) : shaftLight(path.shaft,b,path.height,height);
     lit *= hillsAlong(dir,a,b,path);
     path.height = height;
     return airBetween(dir,a,b,sun,lit,left);
@@ -386,10 +395,12 @@ void airBlocks(uint i) {
         vec3 dir = getCameraRay(vec2(uv.x,1.-uv.y)).direction;
         AirPath path = airPath(dir,0.);
         float a = 0.;
+        int direct = directNow();
         vec2 kept;
         for (int k=0; k<airSlices; ++k) {
             float b = airPlace(float(k+1)/float(airSlices),span.y);
-            light += airShaded(dir,a,b,sun,k < directSteps,path,left);
+            if (k == direct) path.shaft = shaftAlong(dir,a);
+            light += airShaded(dir,a,b,sun,k < direct ? directPoints : 0,path,left);
             a = b;
             if ((k & 1) == 0) kept = airPack(scale*light);
             else canopy[airStart+(block.y*airMost.x+block.x)*uint(airSlices/2)+uint(k/2)] = vec4(kept,airPack(scale*light));
@@ -440,10 +451,12 @@ vec3 airLight(vec3 dir, float far) {
         vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
         const int steps = 24;
         AirPath path = airPath(dir,first);
+        bool direct = directNow() == airSlices;
+        if (!direct) path.shaft = shaftAlong(dir,first);
         for (int k=0; k<steps; ++k) {
             float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
             if (ground) { a *= a; b *= b; } // closer steps near the ground
-            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,false,path,left);
+            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,direct ? 1 : 0,path,left);
         }
         return scale*light;
     }
