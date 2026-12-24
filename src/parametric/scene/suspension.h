@@ -23,7 +23,7 @@ static_assert(sizeof(Suspension) == 48);
 
 constexpr int suspensionRows = 8;
 
-// What every sky knows. A scene adds others as materials of type suspension.
+// What every sky knows. A scene adds others with (substance name ...).
 // Both rows are chosen by eye. Real drops have a mean cosine near .85, and most
 // of what looks like light sent back comes from many bounces.
 inline const std::array<std::pair<std::string, Suspension>, 2> waterInAir{{

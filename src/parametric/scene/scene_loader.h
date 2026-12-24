@@ -115,7 +115,7 @@ struct SceneData {
     std::string weather;         // by name, for a planet. Empty is the sky of before
     double cloudCover = .6;      // of the whole planet
     std::string cloudsOf;        // one substance for all its clouds, in place of drops and ice
-    std::map<std::string, Suspension> suspensions; // materials with (type suspension)
+    std::map<std::string, Suspension> suspensions; // from (substance name ...)
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -701,6 +701,8 @@ public:
         }
         if (cmd == "material") {
             processMaterial(expr);
+        } else if (cmd == "substance") {
+            processSubstance(expr);
         } else if (cmd == "shape") {
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
@@ -718,7 +720,7 @@ public:
                 else if (key == "cover" && data_.planet) data_.cloudCover = PhysicsScene::number(expr[i][1], .05, .95, "cloud cover");
                 else if (key == "substance" && data_.planet) {
                     data_.cloudsOf = expr[i][1].asSymbol();
-                    if (!data_.suspensions.count(data_.cloudsOf)) throw std::runtime_error("The planet needs a material " + data_.cloudsOf + " with (type suspension) before it");
+                    if (!data_.suspensions.count(data_.cloudsOf)) throw std::runtime_error("The planet needs a (substance " + data_.cloudsOf + " ...) before it");
                 }
                 else throw std::runtime_error("Unknown " + cmd + " property " + key);
             }
@@ -1293,6 +1295,30 @@ public:
         data_.patchInstances.push_back(inst);
     }
 
+    // (substance name (scatter r g b) (absorb r g b) (glow r g b) (ahead g) (back g) (share s))
+    // What a thing is made of, here as small particles in suspension.
+    void processSubstance(const SExp& expr) {
+        if (expr.size() < 2) throw std::runtime_error("substance requires a name");
+        const auto name = PhysicsScene::symbol(expr[1]);
+        if (data_.suspensions.count(name) || std::any_of(waterInAir.begin(), waterInAir.end(), [&](const auto& w) { return w.first == name; })) throw std::runtime_error("Duplicate substance " + name);
+        Suspension of;
+        std::set<std::string> seen;
+        for (size_t i = 2; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            const auto& key = p.head();
+            if (!seen.insert(key).second) throw std::runtime_error("Duplicate " + key + " in " + name);
+            const auto number = [&](size_t j, double lo, double hi) { return float(PhysicsScene::number(p[j], lo, hi, name + " " + key)); };
+            if (key == "scatter" || key == "absorb" || key == "glow") {
+                PhysicsScene::arity(p, 3);
+                for (size_t k = 0; k < 3; ++k) (key == "scatter" ? of.scatter : key == "absorb" ? of.absorb : of.glow)[k] = number(k + 1, 0, 100);
+            } else if (key == "ahead" || key == "back" || key == "share") {
+                PhysicsScene::arity(p, 1);
+                (key == "ahead" ? of.ahead : key == "back" ? of.back : of.share) = key == "share" ? number(1, 0, 1) : number(1, -.95, .95);
+            } else throw std::runtime_error("Unknown property " + key + " of substance " + name);
+        }
+        data_.suspensions[name] = of;
+    }
+
     // (material name (type ...) (albedo r g b) ...)
     void processMaterial(const SExp& expr) {
         if (expr.size() < 2) {
@@ -1306,13 +1332,12 @@ public:
         mat.seed = math_.seed();
         auto family = MaterialFamily::Unspecified;
         std::set<std::string> seen;
-        std::optional<Suspension> suspension;
         for (size_t i = 2; i < expr.size(); ++i) {
             const auto& p = expr[i];
             const auto& key = p.head();
             if (!seen.insert(key).second)
                 throw std::runtime_error("Duplicate " + key + " in " + name);
-            bool triple = key == "scatter" || key == "absorb" || key == "glow" ||
+            bool triple =
                 key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset";
             PhysicsScene::arity(p, triple ? 3 : 1);
             auto scalar = [&](size_t j = 1, double lo = 0, double hi = 1) {
@@ -1327,9 +1352,7 @@ public:
             } else if (key == "family") {
                 family = parseMaterialFamily(PhysicsScene::symbol(p[1]));
             } else if (key == "type") {
-                auto type = PhysicsScene::symbol(p[1]);
-                suspension.reset();
-                if (type == "suspension") suspension.emplace(), type = "diffuse";
+                const auto& type = PhysicsScene::symbol(p[1]);
                 auto it = std::find(materialTypeNames.begin(), materialTypeNames.end(), type);
                 if (it == materialTypeNames.end())
                     throw std::runtime_error("Unknown material type " + type);
@@ -1358,19 +1381,12 @@ public:
                 mat.ior = scalar(1, 1, 100);
             else if (key == "dispersion")
                 mat.dispersion = scalar(1, 0, .1);
-            else if (suspension && (key == "scatter" || key == "absorb" || key == "glow"))
-                for (size_t k = 0; k < 3; ++k) (key == "scatter" ? suspension->scatter : key == "absorb" ? suspension->absorb : suspension->glow)[k] = scalar(k + 1, 0, 100);
-            else if (suspension && (key == "ahead" || key == "back"))
-                (key == "ahead" ? suspension->ahead : suspension->back) = scalar(1, -.95, .95);
-            else if (suspension && key == "share")
-                suspension->share = scalar();
             else if (key == "emissive")
                 mat.emissive = scalar(1, 0, 1e9);
             else
                 throw std::runtime_error("Unknown material property " + key);
         }
 
-        if (suspension) data_.suspensions[name] = *suspension;
         data_.materials.add(name, mat, family);
     }
 

@@ -2,7 +2,7 @@
 ; is a row of numbers, and no code knows its name. Lobes and the red channel:
 ; Chen-Chen and others 2019, arxiv.org/abs/1905.01074. Green and blue: by eye.
 (include "world.inc")
-(material rust (type suspension) (scatter 0.975 0.90 0.78) (absorb 0.025 0.10 0.22) (ahead 0.889) (back 0.094) (share 0.743))
+(substance rust (scatter 0.975 0.90 0.78) (absorb 0.025 0.10 0.22) (ahead 0.889) (back 0.094) (share 0.743))
 (planet (weather warm-front) (substance rust))
 (sun (azimuth 218) (elevation 28) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (camera (at 0 500 900) (target -500 760 250))

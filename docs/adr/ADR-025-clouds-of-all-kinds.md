@@ -70,7 +70,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
    - *Wide, flat and thick:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth).
    - *Cumulus and towers* keep the rule they had.
 
-   A scene adds a substance as `(material rust (type suspension) (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so.
+   A scene adds a substance as `(substance rust (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so.
 
 8. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So cumulus and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up.
 

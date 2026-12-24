@@ -334,7 +334,7 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   the start. Without a name, or with `today`, the sky has one layer of cumulus.
   `cover` is the share of the planet that clouds cover, 0.6 if left out. A second
   `planet` adds to the first, which scenes that share one can use.
-- `(material rust (type suspension) (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
+- `(substance rust (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
   is matter in suspension, such as dust or smoke. `scatter` and `absorb` are what
   each unit of optical depth does to red, green and blue. `ahead` and `back` are
   the mean cosines of the two lobes of a Henyey-Greenstein phase function, `share`
