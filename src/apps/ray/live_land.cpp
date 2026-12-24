@@ -453,7 +453,8 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     const float size = float(t.size());
     // Cells of high clouds are as wide as those of heaps one level up, and the
     // finest tiles have streaks that are too thin to show from further away.
-    if (n.kind == High) return t.level > parametric::HighClouds::finest && n.away < (t.level == parametric::HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
+    using parametric::HighClouds;
+    if (n.kind == High) return t.level > HighClouds::closest && n.away < (t.level == HighClouds::finest ? .6f : t.level == HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
     const float near = magnified(n);

@@ -196,22 +196,27 @@ int main() {
         edge[0] += 1;
         check(off < 1e-9 && std::abs(one.to(0, edge)) < 1e-9, "the surface of a part is where its map puts the ball");
         check(two.at({2.5, 0, 0}).joined <= two.at({2.5, 0, 0}).nearest, "parts grow together where they meet");
-        // Between two equal parts each place keeps the pieces of one of them, and
-        // nothing is kept deep inside.
-        const Skin skin{.3, 0, .1};
-        int kept[3]{};
-        for (int k = 0; k < 4000; ++k) {
-            const Vec p{1 + 3. * (k % 20) / 19, ((k / 20) % 20) * .2 - 2, (k / 400) * .2 - 1};
-            if (two.at(p).joined > 0) continue;
-            ++kept[(needed(two, 0, p, 0, .5, skin) > 0) + (needed(two, 1, p, 0, .5, skin) > 0)];
+        // Bubbles lie on the surface of the whole, none inside, and each small one
+        // sits on a larger one.
+        struct { uint64_t state; double uniform() { state = state * 6364136223846793005u + 1442695040888963407u; return double(state >> 40) / double(1 << 24); } } random{7};
+        const std::vector<Vec> middles{{1, 0, 0}, {4, 0, 0}};
+        const auto bubbles = cover(two, middles, {ball, ball}, .4, 1, 3, random);
+        double deepest = 0, highest = 0, most = 0;
+        size_t many[3]{};
+        for (size_t k = 0; k < bubbles.size(); ++k) {
+            const auto& b = bubbles[k];
+            ++many[b.level];
+            deepest = std::min(deepest, two.at(b.at).joined + .8 * b.reach), highest = std::max(highest, two.at(b.at).joined);
+            if (!b.level) continue;
+            double nearest = 1e9;
+            for (const auto& o : bubbles)
+                if (o.level == b.level - 1) nearest = std::min(nearest, std::sqrt(std::pow(o.at[0] - b.at[0], 2) + std::pow(o.at[1] - b.at[1], 2) + std::pow(o.at[2] - b.at[2], 2)) / o.reach);
+            most = std::max(most, nearest);
         }
-        printf("Of places inside two parts %d have no piece, %d those of one, %d those of both\n", kept[0], kept[1], kept[2]);
-        check(kept[1] > 100 && kept[0] > 100 && kept[2] < kept[1] / 20, "overlapping parts share the space");
-        check(needed(two, 0, {40, 0, 0}, 0, .5, skin) < 1e-6, "nothing sticks out");
-        float shape[6]{2, .3f, -.2f, 1, .1f, .5f}, turned[6];
-        turnShape(ball, shape, turned);
-        const auto volume = [](const float* s) { return s[0] * (double(s[3]) * s[5] - double(s[4]) * s[4]) - s[1] * (double(s[1]) * s[5] - double(s[4]) * s[2]) + s[2] * (double(s[1]) * s[4] - double(s[3]) * s[2]); };
-        check(std::abs(volume(turned) / volume(shape) / std::pow(determinant(ball), 2) - 1) < 1e-4, "a covariance follows the map of its part");
+        printf("%zu bubbles on two parts, with %zu and %zu on them, at %.2f to %.2f from the surface\n", many[0], many[1], many[2], deepest, highest);
+        check(many[0] > 40 && many[1] > 3 * many[0] && many[2] > 3 * many[1], "bubbles have bubbles on them");
+        check(deepest > -.3 && highest < 1, "bubbles lie at the surface");
+        check(most < 1, "none hangs free");
     }
     {
         const Tile t = Planet::under(Planet::start, 8);

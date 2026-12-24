@@ -3,13 +3,14 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <unordered_map>
 #include <vector>
 
-// Things composed of ready-made Gaussians. A few large parts give the outline.
+// Things composed of Gaussians on two levels. A few large parts give the outline.
 // Each part is the unit ball under a linear map, so it may be stretched, turned
-// and sheared, and it is filled with the small Gaussians of a model under the
-// same map. One distance function over all parts then says which of the small
-// ones are needed.
+// and sheared. One distance function over all parts joins them, and small pieces
+// lie where it says that the surface of the whole is.
 namespace parametric::compose {
 using Vec = std::array<double, 3>;
 using Map = std::array<Vec, 3>; // the columns: where x, y and z go
@@ -33,13 +34,6 @@ inline Map inverse(const Map& m) {
         }
     return out;
 }
-// A covariance S under a map A is A S A^T. It is kept as xx, xy, xz, yy, yz, zz.
-inline void turnShape(const Map& a, const float* from, float* to) {
-    const Map s{Vec{from[0], from[1], from[2]}, Vec{from[1], from[3], from[4]}, Vec{from[2], from[4], from[5]}}, half = chain(a, s);
-    for (int i = 0, n = 0; i < 3; ++i)
-        for (int j = i; j < 3; ++j) to[n++] = float(half[0][i] * a[0][j] + half[1][i] * a[1][j] + half[2][i] * a[2][j]);
-}
-
 // Negative inside, in the units of the parts.
 class Outline {
   public:
@@ -71,19 +65,87 @@ class Outline {
     double soft;
 };
 
-// How much of a small Gaussian of one part is needed: 0 where another part is
-// nearer or the outline lies far above it, less where it sticks out. chance is a
-// number from 0 to 1 of its own, which makes the borders soft. size is how far it
-// reaches. deep is how thick a skin has to be so that nobody sees through.
-struct Skin { double deep, blend, out; };
-inline double needed(const Outline& outline, size_t part, const Vec& p, double size, double chance, const Skin& skin) {
-    const double own = outline.to(part, p);
-    const auto [joined, nearest] = outline.at(p);
-    if (own - nearest > skin.blend * chance) return 0;
-    if (joined < -(skin.deep * (.8 + .4 * chance) + size)) return 0;
-    // A large piece near the surface would stand out like a ball, without the
-    // small ones that belong on it.
-    const double over = std::max(0., own + 2 * size - .4 * skin.out) / skin.out;
-    return std::exp(-over * over);
+// Bubbles all over the joined surface of the parts, and smaller ones on them,
+// and so on, like the head of a cauliflower. Each sits on a larger one, so none
+// hangs free, and where parts overlap only the surface of the whole has any: what
+// lies inside of another part is left out. from is the reach of the largest, as
+// a share of the thinnest way through a part.
+struct Bubble { Vec at; double reach; size_t part; int level; };
+// Bubbles of one size, by place.
+class Grid {
+  public:
+    Grid(const std::vector<Bubble>& all, size_t first, size_t last) {
+        for (size_t k = first; k < last; ++k) cell = std::max(cell, all[k].reach);
+        for (size_t k = first; k < last; ++k) places[key(at(all[k].at, 0), at(all[k].at, 1), at(all[k].at, 2))].push_back(uint32_t(k));
+    }
+    // Whether a place lies deep inside one of them, but for one.
+    bool hides(const std::vector<Bubble>& all, const Vec& p, size_t but) const {
+        for (int64_t x = at(p, 0) - 1; x <= at(p, 0) + 1; ++x)
+            for (int64_t y = at(p, 1) - 1; y <= at(p, 1) + 1; ++y)
+                for (int64_t z = at(p, 2) - 1; z <= at(p, 2) + 1; ++z) {
+                    const auto found = places.find(key(x, y, z));
+                    if (found == places.end()) continue;
+                    for (uint32_t k : found->second) {
+                        const Bubble& o = all[k];
+                        const double a = p[0] - o.at[0], b = p[1] - o.at[1], c = p[2] - o.at[2];
+                        if (k != but && a * a + b * b + c * c < .55 * o.reach * o.reach) return true;
+                    }
+                }
+        return false;
+    }
+
+  private:
+    int64_t at(const Vec& p, int k) const { return int64_t(std::floor(p[size_t(k)] / cell)); }
+    static uint64_t key(int64_t x, int64_t y, int64_t z) { return uint64_t(x + (1 << 20)) << 42 | uint64_t(y + (1 << 20)) << 21 | uint64_t(z + (1 << 20)); }
+    double cell = 1e-9;
+    std::unordered_map<uint64_t, std::vector<uint32_t>> places;
+};
+template <class Random>
+std::vector<Bubble> cover(const Outline& outline, const std::vector<Vec>& middles, const std::vector<Map>& balls, double from, double most, int levels, Random& random) {
+    std::vector<Bubble> out;
+    const auto length = [](const Vec& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+    for (size_t part = 0; part < balls.size(); ++part) {
+        const Map& ball = balls[part];
+        const double a = length(ball[0]), b = length(ball[1]), c = length(ball[2]), size = std::min(most, from * std::min({a, b, c}));
+        const double steep = std::max({a * b, a * c, b * c});
+        // Even over the ball is not even over the part, so more are tried and
+        // those kept that make it so.
+        const Map back = inverse(ball);
+        const double whole = std::abs(determinant(ball));
+        const int tries = int(2.6 * 4 * M_PI * steep / (M_PI * size * size));
+        for (int k = 0; k < tries; ++k) {
+            const double y = 1 - (2 * k + 1.) / tries, r = std::sqrt(1 - y * y), turn = k * M_PI * (3 - std::sqrt(5.)) + .6 * random.uniform();
+            const Vec u{r * std::cos(turn), y, r * std::sin(turn)};
+            Vec up; // the way out, and how much the surface is stretched there
+            for (int i = 0; i < 3; ++i) up[i] = back[i][0] * u[0] + back[i][1] * u[1] + back[i][2] * u[2];
+            const double much = length(up), reach = size * (.62 + .6 * random.uniform()), chance = random.uniform();
+            if (chance * steep > much * whole) continue;
+            Vec at = times(ball, u);
+            for (int i = 0; i < 3; ++i) at[i] += middles[part][i] - up[i] / much * .45 * reach;
+            if (outline.to(part, at) - outline.at(at).nearest > .25 * reach) continue;
+            out.push_back({at, reach, part, 0});
+        }
+    }
+    // Those deep inside another would not show. A grid for each level finds it.
+    std::vector<Grid> grids;
+    size_t first = 0;
+    for (int level = 1; level < levels; ++level) {
+        const size_t last = out.size();
+        grids.emplace_back(out, first, last);
+        for (size_t p = first; p < last; ++p) {
+            const Bubble parent = out[p];
+            const int tries = level == 1 ? 15 : level == 2 ? 12 : 10;
+            for (int k = 0; k < tries; ++k) {
+                const double y = 1 - (2 * k + 1.) / tries, r = std::sqrt(1 - y * y), turn = 2.399963 * k + 6.283185 * random.uniform(), far = parent.reach * (.78 + .2 * random.uniform()), reach = parent.reach * (.34 + .2 * random.uniform());
+                const Vec at{parent.at[0] + far * r * std::cos(turn), parent.at[1] + far * y, parent.at[2] + far * r * std::sin(turn)};
+                if (outline.at(at).joined < -.6 * reach) continue;
+                bool inside = false;
+                for (const Grid& g : grids) inside = inside || g.hides(out, at, p);
+                if (!inside) out.push_back({at, reach, parent.part, level});
+            }
+        }
+        first = last;
+    }
+    return out;
 }
 } // namespace parametric::compose

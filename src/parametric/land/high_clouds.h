@@ -26,7 +26,8 @@ class HighClouds {
     // the next level on there is one flat Gaussian for each cell and layer.
     // Thunderstorms stand where the source says. From tiles of 524 km on, two
     // Gaussians stand for one.
-    static constexpr int finest = 8, lastStorm = 11;
+    // Close to a storm, tiles of 16 km show it finer, and the sheets as they are.
+    static constexpr int closest = 7, finest = 8, lastStorm = 11;
 
     explicit HighClouds(Source source) : source(std::move(source)) {}
     // Relative to the origin of the tile, as Weather::deck().
@@ -34,6 +35,7 @@ class HighClouds {
 
   private:
     Source source;
+    std::vector<Puff> sheets(const Tile& tile) const;
     void raise(const Tile& tile, const Weather::Thunderstorm& storm, std::vector<Puff>& out) const;
     void stamp(std::vector<Puff>& out, const Weather::Model& model, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, uint8_t substance) const;
     void bank(const Tile& tile, const Weather::Thunderstorm& storm, std::vector<Puff>& out) const;

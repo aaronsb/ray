@@ -247,7 +247,7 @@ Vec Weather::Air::beforeStorms() const {
 
 std::vector<Thunderstorm> Weather::storms(const Tile& t) const {
     std::vector<Thunderstorm> out;
-    if (!kinds() || t.level < 8) return out;
+    if (!kinds() || t.level < 7) return out;
     const auto& storms = air->storms();
     const auto from = [&](const Tile& home) {
         const auto found = storms.homes.find(keyOf(home));
