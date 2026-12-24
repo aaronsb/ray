@@ -1,276 +1,6 @@
-#include "weather.h"
-#include "rules.h"
-#include <atomic>
-#include <thread>
+#include "air.h"
 
 namespace parametric {
-using namespace rules;
-namespace {
-using Vec = Planet::Vec;
-using Small = Planet::Small;
-using Tile = Planet::Tile;
-
-Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
-Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
-double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
-Vec unit(const Vec& a) { return a * (1 / std::sqrt(dot(a, a))); }
-Vec wide(const Small& a) { return {a[0], a[1], a[2]}; }
-Small small3(const Vec& a) { return {float(a[0]), float(a[1]), float(a[2])}; }
-
-// Work for several threads. Each piece writes to a place of its own.
-template <class Work> void parallel(int count, const Work& work) {
-    std::atomic<int> next{0};
-    std::vector<std::thread> pool;
-    const auto run = [&] { for (int i; (i = next++) < count;) work(i); };
-    for (int k = std::min({16, count, int(std::thread::hardware_concurrency()) / 2}); k > 1; --k) pool.emplace_back(run);
-    run();
-    for (auto& t : pool) t.join();
-}
-
-// ---- Faces of the cube, as in planet.cpp
-
-constexpr struct Face { int n, x, z; double sn, sx, sz; } faces[6] = {
-    {0, 2, 1, 1, -1, -1}, {0, 2, 1, -1, 1, -1}, {1, 0, 2, 1, 1, 1}, {1, 0, 2, -1, 1, -1}, {2, 0, 1, 1, 1, -1}, {2, 0, 1, -1, -1, -1}};
-
-// The direction of a place on a face, from -1 to 1 between its sides.
-Vec towards(int face, double x, double z) {
-    const Face& a = faces[face];
-    Vec up;
-    up[a.n] = a.sn, up[a.x] = a.sx * std::tan(x * (M_PI / 4)), up[a.z] = a.sz * std::tan(z * (M_PI / 4));
-    return unit(up);
-}
-
-// The same for a direction that may lie beyond the sides.
-std::array<double, 2> on(int face, const Vec& up) {
-    const Face& a = faces[face];
-    const double n = a.sn * up[a.n];
-    return {std::atan(a.sx * up[a.x] / n) * (4 / M_PI), std::atan(a.sz * up[a.z] / n) * (4 / M_PI)};
-}
-// How a place on the ball moves for one step across a face, in meters.
-std::array<Vec, 2> edges(int face, double x, double z) {
-    const Face& a = faces[face];
-    const double p = std::tan(x * (M_PI / 4)), q = std::tan(z * (M_PI / 4)), r = std::sqrt(1 + p * p + q * q);
-    const Vec up = towards(face, x, z);
-    std::array<Vec, 2> out{};
-    out[0][a.x] = a.sx * (1 + p * p) * (M_PI / 4), out[1][a.z] = a.sz * (1 + q * q) * (M_PI / 4);
-    for (Vec& e : out) e = (e - up * dot(e, up)) * (Planet::radius / r);
-    return out;
-}
-
-// ---- Noise for 16 places at a time
-
-constexpr int lanes = 16;
-typedef float F __attribute__((vector_size(4 * lanes)));
-typedef int32_t I __attribute__((vector_size(4 * lanes)));
-typedef uint32_t U __attribute__((vector_size(4 * lanes)));
-struct F3 { F x, y, z; };
-
-F least(F a, F b) { return a < b ? a : b; }
-F most(F a, F b) { return a > b ? a : b; }
-F size(F a) { return a < 0 ? -a : a; }
-F clip(F a, float lo, float hi) { return least(most(a, F{} + lo), F{} + hi); }
-F step(float a, float b, F x) {
-    const F t = clip((x - a) / (b - a), 0, 1);
-    return t * t * (3 - 2 * t);
-}
-F root(F a) {
-    for (int k = 0; k < lanes; ++k) a[k] = std::sqrt(a[k]);
-    return a;
-}
-// 1 at 0, a half near .64, and hardly anything from 3 on.
-F bump(F t) {
-    t = 1 / (1 + t * t);
-    return t * t;
-}
-bool any(F a) {
-    bool out = false;
-    for (int k = 0; k < lanes; ++k) out |= a[k] != 0;
-    return out;
-}
-F dot(const F3& a, const F3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-I below(F a) { // floor
-    const I cut = __builtin_convertvector(a, I);
-    return cut + (__builtin_convertvector(cut, F) > a); // true is -1
-}
-F real(I a) { return __builtin_convertvector(a, F); }
-// The share of a bell curve below x.
-F share(F x) {
-    const F a = size(x) * float(M_SQRT1_2);
-    F t = 1 + a * (.278393f + a * (.230389f + a * (.000972f + a * .078108f)));
-    t = 1 / (t * t), t = .5f * t * t;
-    return x > 0 ? 1 - t : t;
-}
-
-U mix(U h) {
-    h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
-    h = (h ^ (h >> 12)) * 0x297A2D39u;
-    return h ^ (h >> 15);
-}
-constexpr uint32_t p1 = 0x9E3779B1u, p2 = 0x85EBCA77u, p3 = 0xC2B2AE3Du;
-
-// One band of noise in three dimensions with waves of about the length given,
-// a mean of 0 and a spread of 1. The ball cuts through it. Each band is turned
-// some way of its own, or its lattice would show where the ball runs along it.
-class Wave {
-  public:
-    double wave;
-    Wave() = default;
-    Wave(int64_t seed, double wave, int layer) : wave(wave) {
-        Random random{tupleHash({seed, int64_t(wave), layer, 51})};
-        const Vec a = unit({random.normal(1), random.normal(1), random.normal(1)});
-        const Vec b = unit(cross(a, unit({random.normal(1), random.normal(1), random.normal(1)})));
-        const Vec rows[3] = {a, b, cross(a, b)};
-        for (int i = 0; i < 3; ++i) {
-            for (int j = 0; j < 3; ++j) turn[i][j] = float(rows[i][j] * 2 / wave * Planet::radius);
-            shift[i] = float(random.uniform(0, 1000));
-        }
-        key = uint32_t(mixed(random.state));
-    }
-    // Gradients at the corners of cubes, as by Perlin.
-    F operator()(const F3& p) const {
-        F f[3];
-        U at[3];
-        place(p, f, at);
-        F sum[8];
-        for (int c = 0; c < 8; ++c) {
-            const I h = I(mix((at[0] + (c & 1)) * p1 ^ (at[1] + (c >> 1 & 1)) * p2 ^ (at[2] + (c >> 2)) * p3 ^ key));
-            const F gx = real(h << 22 >> 22), gy = real(h << 12 >> 22), gz = real(h << 2 >> 22);
-            sum[c] = gx * (f[0] - float(c & 1)) + gy * (f[1] - float(c >> 1 & 1)) + gz * (f[2] - float(c >> 2));
-        }
-        for (F& t : f) t = t * t * t * (t * (t * 6 - 15) + 10);
-        for (int c = 0; c < 4; ++c) sum[c] = sum[2 * c] + (sum[2 * c + 1] - sum[2 * c]) * f[0];
-        for (int c = 0; c < 2; ++c) sum[c] = sum[2 * c] + (sum[2 * c + 1] - sum[2 * c]) * f[1];
-        return (sum[0] + (sum[1] - sum[0]) * f[2]) * (4.7f / 512);
-    }
-    // Distance from the nearest of points strewn at random, one for each cube:
-    // low in the middle of a cell, high along its rim.
-    F cells(const F3& p) const {
-        F f[3];
-        U at[3];
-        place(p, f, at);
-        F nearest = F{} + 9;
-        for (int c = 0; c < 27; ++c) {
-            const int i = c % 3 - 1, j = c / 3 % 3 - 1, k = c / 9 - 1;
-            const I h = I(mix((at[0] + i) * p1 ^ (at[1] + j) * p2 ^ (at[2] + k) * p3 ^ key) >> 2);
-            const F x = real(h & 1023) * (1 / 1024.f) + float(i) - f[0], y = real(h >> 10 & 1023) * (1 / 1024.f) + float(j) - f[1], z = real(h >> 20) * (1 / 1024.f) + float(k) - f[2];
-            nearest = least(nearest, x * x + y * y + z * z);
-        }
-        return (root(nearest) - .554f) * (1 / .188f);
-    }
-
-  private:
-    float turn[3][3], shift[3];
-    uint32_t key;
-    void place(const F3& p, F* f, U* at) const {
-        for (int i = 0; i < 3; ++i) {
-            const F q = turn[i][0] * p.x + turn[i][1] * p.y + turn[i][2] * p.z + shift[i];
-            const I c = below(q);
-            f[i] = q - real(c), at[i] = U(c);
-        }
-    }
-};
-
-// ---- The flow
-
-constexpr double km = 1000 / Planet::radius;
-constexpr float softness = .5f; // of a cell in a field of cloud, in cells
-constexpr float clear = .012f;  // cover that is not worth a Gaussian
-
-
-// Air that turns around a center. Its speed is greatest at the core and ends
-// at the reach.
-struct Vortex {
-    Vec center;
-    double core, reach, turns, drift; // turns at the center and drift to the east, for the whole time
-    enum Kind { Low, Small, High, Storm } kind;
-    // The center when a share of the time is still to come.
-    Vec before(double share) const {
-        const double a = -drift * share * M_PI / 180, c = std::cos(a), s = std::sin(a);
-        return {center[0] * c + center[2] * s, center[1], center[2] * c - center[0] * s};
-    }
-};
-
-std::vector<Vortex> vorticesOf(int64_t seed) {
-    std::vector<Vortex> out;
-    Random random{tupleHash({seed, 52})};
-    const Vec home = unit(Planet::start);
-    const auto add = [&](double lat, double lon, double away, Vortex v) {
-        const double y = std::sin(lat * M_PI / 180), r = std::sqrt(1 - y * y);
-        v.center = {r * std::cos(lon * M_PI / 180), y, r * std::sin(lon * M_PI / 180)};
-        if (dot(v.center, home) < std::cos(away * km)) out.push_back(v);
-    };
-    for (int s : {1, -1}) {
-        // Seen from above, lows turn against the clock in the north.
-        const int lows = 7 + int(random.uniform(0, 2));
-        const double first = random.uniform(0, 360);
-        for (int k = 0; k < lows; ++k)
-            add(s * random.uniform(46, 60), first + (k + random.uniform(-.33, .33)) * 360 / lows, 1500,
-                {{}, random.uniform(190, 330) * km, random.uniform(1500, 2400) * km, s * random.uniform(1., 1.9), random.uniform(6, 20), Vortex::Low});
-        for (int k = 0; k < 6; ++k)
-            add(s * random.uniform(32, 74), random.uniform(0, 360), 900,
-                {{}, random.uniform(60, 130) * km, random.uniform(450, 900) * km, s * random.uniform(.5, 1.2), random.uniform(0, 16), Vortex::Small});
-        for (int k = 0; k < 6; ++k)
-            add(s * random.uniform(24, 36), (k + random.uniform(-.3, .3)) * 60, 0,
-                {{}, random.uniform(500, 900) * km, random.uniform(1800, 2600) * km, -s * random.uniform(.12, .3), 0, Vortex::High});
-        for (int k = 0; k < 2; ++k)
-            add(s * random.uniform(12, 23), random.uniform(0, 360), 2000,
-                {{}, random.uniform(55, 90) * km, random.uniform(700, 1100) * km, s * random.uniform(2, 3), random.uniform(-12, -6), Vortex::Storm});
-    }
-    return out;
-}
-
-} // namespace
-
-// All that is worked out in advance.
-struct Weather::Air {
-    int64_t seed;
-    Planet planet;
-    std::vector<Vortex> vortices;
-    std::vector<Wave> eddies, streaks, puffs, tones;
-    std::vector<Small> lows; // where they started
-    std::array<Wave, 2> comb, rolls;
-    Wave bases;
-    Small street;
-
-    // For each place on a map of the ball: where its air came from, and how
-    // much narrower things have become on the way. Each face of the cube has
-    // a sheet that reaches over its edges, and there the sheets blend.
-    static constexpr int side = 384, spare = 4, row = side + 2 * spare;
-    static constexpr int steps = 40; // back in time
-    struct Now { float x, y, z, spin; };
-    std::vector<Now> then;
-    typedef float Four __attribute__((vector_size(16)));
-    std::vector<Four> map;
-    // Cover of cells of level 13 up, each the mean of those below it.
-    struct Mean { float cover, thick; };
-    static constexpr int firstMean = 13;
-    std::array<std::vector<Mean>, Planet::levels - firstMean> means;
-
-    explicit Air(int64_t seed);
-    void stir();
-    void narrowness();
-    void average();
-    Four from(const Vec& up) const;
-    struct Sky { F cover, thick; };
-    Sky sky(const F3& p, const F3& from, F narrow, float cell) const;
-    F3 flow(const F3& p, int time) const;
-    // The turn in degrees that lays the x of a model along the wind.
-    double wind(int face, const Vec& up) const;
-    // Height of the bases above the ball, where no mountain lifts them.
-    double base(const Vec& up) const;
-    static Mean mean(float a, float ta, float b, float tb, float c, float tc, float d, float td) {
-        const float sum = a + b + c + d + 1e-9f;
-        return {sum / 4, (a * ta + b * tb + c * tc + d * td + 1e-9f * 500) / sum};
-    }
-    Mean mean(int level, int face, double x, double z) const;
-    struct Placed { int tile, face; uint32_t model; double x, z; Vec up; float scale, turn; };
-    std::vector<Placed> placed(const std::vector<Tile>& tiles) const;
-    void paint(const Tile& tile, std::vector<float>& cover, std::vector<float>& thick) const;
-    // The same for any number of places.
-    void sky(const std::vector<Vec>& up, double cell, float* cover, float* thick) const;
-};
 
 Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(seed)) {
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
@@ -359,7 +89,8 @@ void Weather::Air::narrowness() {
             }
 }
 
-Weather::Air::Four Weather::Air::from(const Vec& up) const {
+Weather::Air::Four Weather::Air::read(const std::vector<Four>& map, int side, const Vec& up) {
+    const int row = side + 2 * spare;
     Four sum{};
     float all = 0;
     for (int f = 0; f < 6; ++f) {
@@ -415,6 +146,16 @@ Weather::Air::Mean Weather::Air::mean(int level, int face, double x, double z) c
     return means[level - firstMean][(size_t(face) * n + at(z)) * n + at(x)];
 }
 
+// Where cold air met warm air. Every low has grown on that line.
+F Weather::Air::cold(const F3& q, F t1) const {
+    F line = .70f + .05f * t1, all = F{} + 1;
+    for (const auto& v : lows) {
+        const F x = q.x - v[0], y = q.y - v[1], z = q.z - v[2], near = 4 * bump((x * x + y * y + z * z) * float(1 / (1300 * km * 1300 * km)));
+        line += near * (std::abs(v[1]) - .035f), all += near;
+    }
+    return size(q.y) - line / all;
+}
+
 // ---- Cover
 
 // The sum of many waves is close to a bell curve, and the sky is covered where
@@ -435,13 +176,7 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
     const F fair = 1 - step(float(120 * km), float(1000 * km), away * (1 + .5f * blur * step(float(80 * km), float(400 * km), away)));
     const F strong = 1 - fair;
     const F rain = bump((p.y - .07f - .05f * t0) / .12f), dry = bump((size(p.y) - .40f - .04f * t0) / .15f);
-    // Where cold air met warm air. Every low has grown on that line.
-    F line = .70f + .05f * t1, all = F{} + 1;
-    for (const auto& v : lows) {
-        const F x = q.x - v[0], y = q.y - v[1], z = q.z - v[2], near = 4 * bump((x * x + y * y + z * z) * float(1 / (1300 * km * 1300 * km)));
-        line += near * (std::abs(v[1]) - .035f), all += near;
-    }
-    const F front = bump((size(q.y) - line / all) / (.042f * (1 + .4f * clip(t2, -2, 2))));
+    const F front = bump(cold(q, t1) / (.042f * (1 + .4f * clip(t2, -2, 2))));
     F level = -.03f + .75f * rain - .9f * dry + 1.7f * front - 1.1f * bump(away / float(1600 * km));
     const F loose = clip(.55f + .4f * t3 + .3f * rain - .8f * front, .05, 1); // how much it breaks into cells
     const F soft = (.9f - .52f * loose) * strong + .4f * fair;
