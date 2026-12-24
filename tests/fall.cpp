@@ -406,7 +406,7 @@ int main() {
             return std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; });
         };
         const auto widest = [](const BodyGroups& g) { return (*std::max_element(g.ball, g.ball + g.groups, [](const auto& a, const auto& b) { return a[3] < b[3]; }))[3]; };
-        BodyGroups::Places heaps, spread, many;
+        std::vector<std::array<float, 3>> heaps, spread, many;
         for (int i = 0; i < 80; ++i) heaps.push_back({(i % 2 ? 1000.f : 0.f) + .6f * float(i % 5), .6f * float(i / 20), .6f * float(i % 4)});
         const BodyGroups two(heaps, 5, .5f), none;
         check(two.groups == 2 && two.first == 5 && two.count == 80 && two.end[0] == 40 && fits(two, heaps, .5f) && widest(two) < 5, "two heaps far apart are two small groups");
@@ -418,10 +418,17 @@ int main() {
                 const BodyGroups g(at, 5, .5f);
                 check(g.groups <= 3 && fits(g, at, .5f) && widest(g) < 5, "a body between two heaps does not join them");
             }
+        // Seven balls left on a walk, and then the two heaps. Found by the review.
+        std::vector<std::array<float, 3>> walk;
+        for (int i = 0; i < 7; ++i) walk.push_back({60.f * float(i), 0, 200});
+        walk.insert(walk.end(), heaps.begin(), heaps.end());
+        const BodyGroups after(walk, 5, .5f);
+        for (uint32_t k = 0, i = 0; k < after.groups; i = after.end[k++]) check(after.end[k] - i <= 40 && (after.end[k] - i < 40 || after.ball[k][3] < 5), "each heap keeps a small group of its own");
+        check(after.groups == BodyGroups::most && fits(after, walk, .5f) && widest(after) < 40, "and of the balls neighbors share one");
         // Twelve heaps in a row, 100 m apart. Four pairs have to share a group.
         for (int i = 0; i < 128; ++i) many.push_back({100.f * float(i % 12) + .6f * float(i % 5), 0, .6f * float(i % 4)});
         const BodyGroups row(many, 5, .5f);
-        check(row.groups <= BodyGroups::most && fits(row, many, .5f) && widest(row) < 70, "of more than eight heaps neighbors share a group");
+        check(row.groups <= BodyGroups::most && fits(row, many, .5f) && widest(row) < 60, "of more than eight heaps neighbors share a group");
         for (int i = 0; i < 128; ++i) spread.push_back({37.f * float(i % 12), 0, 41.f * float(i / 12)});
         const BodyGroups far(spread, 5, .5f);
         const auto began = std::chrono::steady_clock::now();
