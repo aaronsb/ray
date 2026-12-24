@@ -846,6 +846,7 @@ bool RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
         if (n.slot < 0 || !store(n)) return false;
         n.asset.center = frameOf(n).toScene(n.origin) + frameOf(n).turned(wide(n.own));
         r.m_meshInstances[anchor(n)].xform = placed(n, frameOf(n));
+        r.m_meshInstances[anchor(n)].tile = n.bits();
         r.moveInstances(cmd, anchor(n), 1);
         return true;
     }
@@ -879,6 +880,7 @@ bool RayRenderer::LiveLand::place(VkCommandBuffer cmd, Node& n) {
     }
     auto& rec = r.m_meshInstances[groundBase(n)];
     rec.xform = placed(n, frame);
+    rec.tile = n.bits();
     r.moveInstances(cmd, groundBase(n), 1);
     rebuilt.push_back(&n);
     return true;
@@ -905,6 +907,7 @@ void RayRenderer::LiveLand::plant(VkCommandBuffer cmd, uint32_t base, const Node
         const auto& p = n.plants[from + i];
         rec.meshId = models[p.model];
         rec.xform = placed(n, p, frame);
+        rec.tile = n.bits();
     }
     if (count) r.moveInstances(cmd, base, count);
 }
