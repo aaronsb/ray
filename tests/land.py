@@ -129,7 +129,29 @@ def test_mesh_under_roof(directory):
     assert high < 8, "a mesh under a roof is lit as if it stood outdoors"
 
 
+def test_cloud_before_glass(directory):
+    # Glass that splits colors goes through one more pass than clear glass. It
+    # has to keep its depth there, or it shows through clouds in front of it.
+    source = Path("scenes/planet/crystals.scene")
+    shutil.copy(source.with_name("shard.obj"), directory)
+    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    scene = re.sub(r"\(viewpoint .*\)\n", "", scene)
+    # Above the clouds, with one of them in front of two of the three crystals.
+    scene = re.sub(r"\(camera .*\)", "(camera (at -1476 3300 -1116) (target 1650 400 60))", scene)
+    scene += "(wind (speed 0) (azimuth 115))\n"
+    assert "(dispersion 0.03)" in scene and "(instance shard" in scene
+    clear, split, bare = (capture(directory, s, 200) for s in (
+        scene.replace("(dispersion 0.03)", "(dispersion 0)"), scene.replace("(dispersion 0.03)", "(dispersion 0.0001)"),
+        re.sub(r"\(instance shard .*\)\n", "", scene)))
+    found, seen = blocks(clear, split), blocks(clear, bare)
+    print("cloud before glass: worst block %.1f, with and without crystals %.1f" % (found[-1], seen[-1]))
+    # The third crystal stands beside the cloud and changes the picture by 6.
+    assert seen[-1] > 3, "no crystal is in the picture"
+    assert found[-1] < 3, "glass that splits colors shows through a cloud"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof):
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
+                     test_cloud_before_glass):
             test(Path(temp))
