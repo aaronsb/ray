@@ -715,13 +715,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 if (root.ready) visit(root);
             }
         }
-        wantGrass();
-        store->ask([&](TileStore::Tile& t) {
-            if (t.small >= 0) plantSmall(cmd, node(t));
-            node(t).stamp = ++stamps;
-        });
-        for (auto* n : shown[Forest])
-            if (n->stale) plantAll(cmd, *n);
+        store->ask();
         // Everything is there before the first picture.
         pending = 0;
         for (const auto* n : store->wanted()) pending += !n->ready && !store->barred(*n);
@@ -752,6 +746,13 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->wait();
     }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
+    wantGrass();
+    store->askGrass([&](TileStore::Tile& t) {
+        if (t.small >= 0) plantSmall(cmd, node(t));
+        node(t).stamp = ++stamps;
+    });
+    for (auto* n : shown[Forest])
+        if (n->stale) plantAll(cmd, *n);
     // When there is too much of everything, the focus gives way first. If the
     // Gaussians still do not fit, some tiles stay coarse. If places for whole
     // trees run out, fewer of them show, though some always do. The way back is
@@ -792,9 +793,11 @@ bool RayRenderer::LiveLand::lacking() const { return store->left(TileStore::Grou
 
 // Grass and ferns only show close by.
 void RayRenderer::LiveLand::wantGrass() {
+    float turn = 1e6f; // they get their slots in the order of the walk, so the same view has the same ones
     for (auto* n : shown[Forest]) {
+        --turn;
         if (n->tile.level || n->plants.size() <= n->trees) continue;
-        if (n->away < smallReach * magnified(*n) + (n->small < 0 ? 0 : 60)) store->wantGrass(*n, 1 / (1 + n->away));
+        if (n->away < smallReach * magnified(*n) + (n->small < 0 ? 0 : 60)) store->wantGrass(*n, trade > 0 ? 1 / (1 + n->away) : turn);
         else if (n->small >= 0) store->mow(*n), n->stamp = ++stamps;
     }
 }

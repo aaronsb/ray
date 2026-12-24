@@ -199,13 +199,11 @@ bool TileStore::want(Tile& t, const Tile* parent) {
     return true;
 }
 
-void TileStore::tell() {
+void TileStore::ask() {
     wants.clear();
     for (const auto* t : asked)
         wants.push_back({t->key, t->at, t->parent, t->order, t->pool, guess(*t), 1,
                          (t->shown ? Residency::Shown : 0u) | (t->top ? Residency::Held : 0u) | (t->always ? Residency::Root : 0u)});
-    // The key of a level that no tile has.
-    for (const auto& [t, urgency] : grass) wants.push_back({t->key | uint64_t(31) << 54, t->grass, {}, urgency, Grass, 0, 1, Residency::Copy});
     table->want(wants.data(), wants.size());
     size_t kept = 0;
     for (size_t k = 0; k < asked.size(); ++k) {
@@ -217,12 +215,22 @@ void TileStore::tell() {
         named[t->at.index()] = t;
         asked[kept++] = t;
     }
-    for (size_t k = 0; k < grass.size(); ++k)
-        if (auto& at = grass[k].first->grass = wants[asked.size() + k].at) named[at.index()] = grass[k].first;
     asked.resize(kept);
     demand = {};
     for (const auto* t : asked)
         if (t->made) demand[t->pool] += t->needs;
+    orders.clear();
+    table->plan(0, ~0u, orders, 4096);
+    follow([](Tile&) {});
+}
+
+void TileStore::tellGrass() {
+    wants.clear();
+    // The key of a level that no tile has.
+    for (const auto& [t, urgency] : grass) wants.push_back({t->key | uint64_t(31) << 54, t->grass, {}, urgency, Grass, 0, 1, Residency::Copy});
+    table->want(wants.data(), wants.size());
+    for (size_t k = 0; k < grass.size(); ++k)
+        if (auto& at = grass[k].first->grass = wants[k].at) named[at.index()] = grass[k].first;
 }
 
 void TileStore::mow(Tile& t) {

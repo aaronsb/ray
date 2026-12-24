@@ -72,7 +72,7 @@ class TileStore {
         } while (follow(put) && !enough());
     }
     // Before each walk through the trees. A frame can have several.
-    void walk() { ++round, asked.clear(), grass.clear(); }
+    void walk() { ++round, asked.clear(); }
     // The tile that is known by this key, or null.
     Tile* find(uint64_t key) const { const auto it = tiles.find(key); return it == tiles.end() ? nullptr : it->second.get(); }
     Tile& add(uint64_t key, std::unique_ptr<Tile> tile);
@@ -82,15 +82,18 @@ class TileStore {
     // Its small plants show too.
     void wantGrass(Tile& t, float urgency) { grass.push_back({&t, urgency}); }
     void mow(Tile& t); // and now they do not
-    // Tells the table what the walk asked for, and starts what is missing. Calls
-    // put(tile) for each that gets its small plants, or loses them.
-    template <class Put> void ask(Put&& put) {
-        tell();
+    // Tells the table what the walk asked for, and starts what is missing.
+    void ask();
+    // After the last walk of a frame. Calls put(tile) for each tile that gets its
+    // small plants, or loses them.
+    template <class Put> void askGrass(Put&& put) {
+        tellGrass();
         orders.clear();
-        table->plan(64, ~0u, orders, 4096, 1u << Grass);
+        table->plan(64, 0, orders, 512, 1u << Grass);
         for (const auto& [t, urgency] : grass) // another tile may have got the place
             if (t->small >= 0 && table->state(t->grass) != Residency::State::Video) t->small = -1, put(*t);
         follow(put);
+        grass.clear();
     }
 
     // ---- When too much is wanted
@@ -157,7 +160,7 @@ class TileStore {
     void carry(const Residency::Order& o);
     void flush();
     void finish();
-    void tell();
+    void tellGrass();
     void discard(std::unique_ptr<Tile> t);
     void run();
     Tile* best(); // of the line, with the lock

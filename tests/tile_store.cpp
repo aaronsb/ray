@@ -80,7 +80,7 @@ struct World {
         store.walk(), shown.clear();
         for (int face = 0; face < 6; ++face)
             if (auto& n = want({face, Planet::levels - 1, 0, 0}, nullptr); n.ready) visit(n);
-        store.ask([](TileStore::Tile&) {});
+        store.ask();
         for (const auto* n : shown) check(written[size_t(n->slot)] == n->key, "the slot of a shown tile holds another one");
         if (now % 7 == 0 && !reader.valid())
             reader = std::async(std::launch::async, [list = std::vector<const Node*>(shown.begin(), shown.end())] {

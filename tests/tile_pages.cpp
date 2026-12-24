@@ -124,7 +124,7 @@ struct World {
                 for (long i = std::lround(std::floor((x - reach) / size)); i <= (x + reach) / size; ++i)
                     if (auto& t = want(kind, top, i, j); t.ready) visit(t);
         }
-        store.ask([](TileStore::Tile&) {});
+        store.ask();
         const int way = store.balance(extra <= 0);
         extra = way > 0 ? std::min(1.f, extra + .002f) : way < 0 ? std::max(0.f, extra - .05f) : extra;
         for (auto* t : drawn) {
@@ -261,7 +261,7 @@ int storm() {
         store.send([](TileStore::Tile&) {}, [] { return false; });
         store.walk();
         for (auto* t : all) store.want(*t, nullptr);
-        store.ask([](TileStore::Tile&) {});
+        store.ask();
         store.balance(true);
     };
     std::vector<TileStore::Tile*> all, half;
@@ -296,12 +296,12 @@ int refusals() {
         store.begin(now, now - 1), store.work(9);
         store.walk();
         for (auto* t : all) store.want(*t, nullptr);
-        store.ask([](TileStore::Tile&) {});
+        store.ask();
         return store.balance(nothingToGive);
     };
     const auto send = [&] { store.send([](TileStore::Tile&) {}, [] { return false; }); };
     frame({used}, false), ++now, store.begin(now, now - 1), store.work(9), send();
-    store.walk(), store.want(*used, nullptr), store.ask([](TileStore::Tile&) {});
+    store.walk(), store.want(*used, nullptr), store.ask();
     if (!used->ready) return printf("a tile is not sent\n"), 1;
     // Made, but not sent yet.
     frame({used, small, top, large}, false), ++now, store.begin(now, now - 1), store.work(9);
@@ -309,7 +309,7 @@ int refusals() {
         send(); // all three ask, and only some find room
         store.walk();
         for (auto* t : {used, small, top, large}) store.want(*t, nullptr);
-        store.ask([](TileStore::Tile&) {});
+        store.ask();
         return store.balance(nothingToGive);
     };
     if (again(false) != -1 || top->refused || large->refused || small->refused) return printf("a tile is refused while detail can fall\n"), 1;
