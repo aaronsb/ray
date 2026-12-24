@@ -5,7 +5,7 @@ import re
 import shutil
 import tempfile
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops
 
 from images import capture
 
@@ -129,25 +129,7 @@ def test_mesh_under_roof(directory):
     assert high < 8, "a mesh under a roof is lit as if it stood outdoors"
 
 
-def test_far_end_of_a_hall(directory):
-    # The end of a long hall is as dark as its walls close by. It was lit by the
-    # open sky from 60 m on. The hall floats above the meadow, and all its light
-    # comes in by a slit along one side, away from the sun.
-    slabs = {"floor": (800, 419.85, -130, 60, .15, 4.3), "ceiling": (800, 428.15, -130, 60, .15, 4.3), "wall": (800, 424, -134.15, 60, 4, .15),
-             "low": (800, 422.7, -125.85, 60, 2.7, .15), "high": (800, 427, -125.85, 60, 1, .15), "end": (740.15, 424, -130, .15, 4, 4), "back": (859.85, 424, -130, .15, 4, 4)}
-    hall = "".join("(shape (box (at %g %g %g) (half %g %g %g)) plain)\n" % s for s in slabs.values())
-    scene = f'(include "{MEADOW.with_name("world.inc").resolve()}")\n(sun (azimuth 180) (elevation 40) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.000025))\n' \
-            f"(wind (speed 0) (azimuth 115))\n(material plain (type diffuse) (rgb 0.6 0.6 0.6))\n{hall}(camera (at 855 424 -130) (target 740 424 -130))\n"
-    seen = capture(directory, scene, 240).convert("L")
-    w, h = seen.size
-    mean = lambda x: ImageStat.Stat(seen.crop((int(x - .03 * h), int(.47 * h), int(x + .03 * h), int(.53 * h)))).mean[0]
-    far, near = mean(w / 2), mean(w / 2 + .25 * h)  # the wall to the right, 20 m away
-    print("a hall of 120 m: its end %.0f, the wall beside the camera %.0f" % (far, near))
-    assert near > 20, "the hall is too dark to tell"
-    assert far < 1.3 * near + 10, "the end of a hall is lit as if it had no roof"
-
-
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof, test_far_end_of_a_hall):
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof):
             test(Path(temp))

@@ -278,34 +278,6 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
 
-// How much a place on a shape lies under a roof, from 0 to 1. Rays to all sides
-// tell, kept in the same table as those to the sun. Ground and plants count as
-// open, since the light from there is part of landscapeLight(). Without an answer
-// yet, a surface in view counts as open, and one that light bounces off as
-// roofed, since its path can go on.
-const uint roofRay = 0xffffffffu; // in place of a lamp
-float roofed(vec3 p, vec3 n, uint surface, bool primary) {
-    float wide = max(.5,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height));
-    uint tag;
-    uvec2 rays;
-    uint slot = sunSlot(cellKey(p,n,surface,int(ceil(log2(wide)))),vec3(3.,0.,0.),tag,rays);
-    uint chance = pcgHash((gl_GlobalInvocationID.x ^ gl_GlobalInvocationID.y*4099u) ^ pcgHash(pc.fieldFrame+77u));
-    if ((chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
-        uint k = atomicAdd(sunAsked,1u);
-        if (k < sunBudget) sunRequest[k] = SunRequest(float[](p.x,p.y,p.z),slot,tag,roofRay,noSlot,packSnorm4x8(vec4(n,0.)));
-    }
-    return rays.x == 0u ? (primary ? 0. : 1.) : 1.-smoothstep(.2,.45,float(rays.y)/float(rays.x));
-}
-bool roofBlocked(vec3 p, vec3 n) {
-    float z = 2.*rand()-1., angle = 6.2831853*rand(), t;
-    vec3 dir = normalize(n+.999*vec3(sqrt(max(0.,1.-z*z))*vec2(cos(angle),sin(angle)),z)), normal;
-    uint mesh, instance, face;
-    int mat;
-    p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
-    if (hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat)) return true;
-    return hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh,instance,face) && !ofLand(0x80000000u | instance);
-}
-
 // Pass 31 sends the rays, pass 32 sizes it.
 //
 // It also goes through a part of the table in every frame, all of it in 128,
@@ -326,7 +298,7 @@ void sendSun(uint i) {
     vec3 sun, color, p = vec3(a.at[0],a.at[1],a.at[2]);
     getSunLight(sun,color);
     rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
-    bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : a.lamp == roofRay ? roofBlocked(p,normalize(unpackSnorm4x8(a.broadTag).xyz)) : lampBlocked(p,a.lamp-1u);
+    bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : lampBlocked(p,a.lamp-1u);
     uint word = sunSeen[a.slot];
     storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
     if (a.broadSlot == noSlot) return;
