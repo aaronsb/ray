@@ -124,9 +124,11 @@ across the view. The pixel positions stay fixed.
    order. Projected size, estimated error and displacement between camera
    poses determine how often an unfinished visible patch gets another turn.
    A camera translation generally moves nearby surfaces farther in pixels.
-3. **Measure on the next frame.** An indirect dispatch consumes up to 192
-   requests. A general batch traces 32 stratified cosine-weighted directions
-   for one diffuse bounce. Analytic surfaces, the floor and fixed meshes
+3. **Measure on the next frame.** An indirect dispatch consumes up to 768
+   requests, eight in each workgroup. A general batch traces 32 stratified
+   cosine-weighted directions for one diffuse bounce, so eight batches fill
+   the 256 lanes of a group. The projection room takes 256 directions for a
+   patch and up to 192 patches in a frame. Analytic surfaces, the floor and fixed meshes
    contribute. A miss contributes ambient light. Every mesh can receive the
    result. In a scene with physics the bounce ray and its shadow test skip
    all meshes. Elsewhere they skip only a mesh that a track, a command or
