@@ -1983,7 +1983,7 @@ void main() {
     if (thisPass == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 1u || thisPass == 21u || thisPass == 23u) { updateSurface(); return; }
-    if (thisPass >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass >= 15u && thisPass != 34u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 
