@@ -1,0 +1,194 @@
+// Things that fall on ground with a known answer, near the middle of the world
+// and thousands of kilometers away from it.
+#include "../src/apps/ray/fall.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <map>
+
+using Vec = Solids::Vec;
+using Kind = Fall::Kind;
+static int failures = 0;
+static void check(bool ok, const char* what) {
+    if (!ok) ++failures, printf("FAILED: %s\n", what);
+}
+static double gap(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+
+// Ground that rises to the east, in pieces 32 m wide with triangles of 2 m, as
+// land has them. `at` is a place on it. There may be a post in every piece.
+struct Ramp : Solids {
+    Vec at{};
+    double rise = 0; // meters for each meter
+    float post = 0;
+    mutable bool late = false; // pieces are not made yet
+    mutable int made = 0;
+    double height(double x) const { return at[1] + rise * (x - at[0]); }
+    static constexpr double wide = 32;
+    void near(const Vec& p, double reach, double, std::vector<Key>& out) const override {
+        const auto cell = [&](double x, int k) { return int64_t(std::floor((x - at[size_t(k)]) / wide)) + (int64_t(1) << 30); };
+        for (int64_t i = cell(p[0] - reach, 0); i <= cell(p[0] + reach, 0); ++i)
+            for (int64_t j = cell(p[2] - reach, 2); j <= cell(p[2] + reach, 2); ++j) out.push_back(uint64_t(i) << 32 | uint64_t(j));
+    }
+    std::shared_ptr<const Piece> piece(Key key, bool wait) const override {
+        if (late && !wait) return nullptr;
+        ++made;
+        auto p = std::make_shared<Piece>();
+        const double x = at[0] + (double(key >> 32) - (1 << 30)) * wide, z = at[2] + (double(key & 0xffffffffu) - (1 << 30)) * wide;
+        p->origin = {x, height(x), z};
+        const auto corner = [&](int i, int j) { return std::array<float, 3>{2.f * float(i), float(rise * 2 * i), 2.f * float(j)}; };
+        for (int j = 0; j < 16; ++j)
+            for (int i = 0; i < 16; ++i)
+                for (const auto& [a, b] : {std::pair{0, 0}, {1, 1}, {1, 0}, {0, 0}, {0, 1}, {1, 1}}) p->corners.push_back(corner(i + a, j + b));
+        if (post > 0) p->posts.push_back({{16, float(16 * rise) - .5f, 16}, {16, float(16 * rise) + 8, 16}, post});
+        return p;
+    }
+    Vec gravity(const Vec&) const override { return {0, -9.81, 0}; }
+};
+static void run(Fall& f, double seconds) { for (int k = 0; k < int(std::lround(seconds * 60)); ++k) f.advance(1. / 60); }
+
+int main() {
+    // The middle of the world, and places on a ball as big as the Earth.
+    const Vec places[] = {{0, 0, 0}, {-803315, 4401634, 4535646}, {4900000, -1200000, -3900000}};
+    double rolled[3]{}, bounced[3]{};
+    for (int k = 0; k < 3; ++k) {
+        auto ramp = std::make_shared<Ramp>();
+        ramp->at = places[k];
+        const auto on = [&](double x, double above) { return Vec{ramp->at[0] + x, ramp->height(ramp->at[0] + x) + above, ramp->at[2] + 7.3}; };
+
+        // Down a slope of 1 in 5: a full ball turns 2/7 of what it gains into spin.
+        ramp->rise = .2;
+        const double turn = std::atan(.2), a = 9.81 * (std::sin(turn) - Fall::rolls * std::cos(turn)) / 1.4;
+        {
+            Fall f(ramp);
+            f.wait = true;
+            const auto start = on(5.7, Fall::ball / std::cos(turn) + .001);
+            f.drop(Kind::Ball, start);
+            run(f, .5);
+            const auto from = f.body(0);
+            const double speed = gap(from.velocity, {});
+            run(f, 5);
+            const auto now = f.body(0);
+            rolled[k] = gap(now.at, from.at);
+            const double wanted = speed * 5 + .5 * a * 25;
+            if (!k) printf("A ball rolls %.2f m down in 5 s, and %.2f by calculation. Its speed is %.2f m/s, and %.2f\n", rolled[k], wanted, gap(now.velocity, {}), speed + 5 * a);
+            check(std::abs(rolled[k] / wanted - 1) < .03, "a ball rolls down a slope as fast as it should");
+            check(std::abs(now.at[1] - ramp->height(now.at[0]) - Fall::ball / std::cos(turn)) < .02, "and stays on it");
+            check(std::abs(now.at[2] - from.at[2]) < .15, "and keeps its way over the edges of triangles");
+            check(from.at[0] > ramp->at[0] && now.at[0] < ramp->at[0], "from one piece of ground to the next");
+        }
+        // On a slope, a box stays where its friction holds it.
+        {
+            Fall f(ramp);
+            f.wait = true;
+            const auto start = on(9.1, 2);
+            f.drop(Kind::Box, start), f.drop(Kind::Teapot, on(13.1, 2));
+            run(f, 8);
+            for (int i = 0; i < 2; ++i) check(f.body(size_t(i)).rests, "a box and a teapot come to rest on a slope");
+            check(!f.running() && !f.advance(1. / 60), "and then nothing is left to do");
+            const double above = (f.body(0).at[1] - ramp->height(f.body(0).at[0])) * std::cos(turn);
+            check(std::abs(above - Fall::box) < .012, "a box lies on its side and does not sink in");
+        }
+        // Flat ground: how high things bounce, and that they rest on it.
+        ramp->rise = 0;
+        {
+            Fall f(ramp);
+            f.wait = true, f.bounce = .7;
+            f.drop(Kind::Ball, on(3.3, 5 + Fall::ball));
+            double top = 0;
+            bool hit = false;
+            for (int i = 0; i < 180; ++i) {
+                f.advance(1. / 60);
+                const auto b = f.body(0);
+                hit |= b.velocity[1] > .5;
+                if (hit) top = std::max(top, b.at[1] - ramp->at[1] - Fall::ball);
+            }
+            bounced[k] = top;
+            if (!k) printf("From 5 m it bounces to %.2f m, and %.2f by calculation\n", top, 5 * .49);
+            check(std::abs(top - 5 * .49) < .12, "a ball bounces as high as the ground lets it");
+            const auto t = f.touches();
+            const double hard = 8 * 1.7 * std::sqrt(2 * 9.81 * 5);
+            check(!t.empty() && t[0].body == 0 && t[0].other == Fall::ground && std::abs(t[0].hard / hard - 1) < .05, "and tells how hard it hit");
+            check(!t.empty() && std::abs(t[0].at[0] - ramp->at[0] - 3.3) < .05 && std::abs(t[0].at[1] - ramp->at[1]) < .05, "and where");
+            check(f.touches().empty(), "once");
+            run(f, 20);
+            const auto b = f.body(0);
+            check(b.rests && std::abs(b.at[1] - ramp->at[1] - Fall::ball) < .01, "a ball rests on flat ground and does not sink in");
+        }
+        // Against a trunk.
+        ramp->post = .3f;
+        {
+            Fall f(ramp);
+            f.wait = true;
+            f.drop(Kind::Ball, {ramp->at[0] + 10, ramp->at[1] + Fall::ball, ramp->at[2] + 16}, {6, 0, 0});
+            double far = 0, back = 0;
+            for (int i = 0; i < 120; ++i) f.advance(1. / 60), far = std::max(far, f.body(0).at[0] - ramp->at[0]), back = std::min(back, f.body(0).velocity[0]);
+            check(far < 16 - .3 - Fall::ball + .03 && far > 15 && back < -.5, "a ball comes back from a trunk");
+        }
+        // As fast as a stone from high up, onto thin triangles.
+        ramp->post = 0;
+        {
+            Fall f(ramp);
+            f.wait = true, f.bounce = 0;
+            for (int i = 0; i < 3; ++i) f.drop(Kind(i), on(2.2 + 3 * i, 30), {0, -90, 0});
+            run(f, 10);
+            for (int i = 0; i < 3; ++i) check(f.body(size_t(i)).at[1] > ramp->at[1] + .1 && f.body(size_t(i)).at[1] < ramp->at[1] + 1, "nothing falls through the ground");
+        }
+    }
+    printf("Thousands of kilometers away it rolls %.4f and %.4f m further, and bounces %.4f and %.4f m higher\n", rolled[1] - rolled[0], rolled[2] - rolled[0], bounced[1] - bounced[0], bounced[2] - bounced[0]);
+    for (int k = 1; k < 3; ++k) check(std::abs(rolled[k] - rolled[0]) < .02 && std::abs(bounced[k] - bounced[0]) < .01, "all of it is the same far from the middle of the world");
+
+    // Ground that takes its time.
+    auto flat = std::make_shared<Ramp>();
+    {
+        Fall f(flat);
+        flat->late = true;
+        f.drop(Kind::Ball, {1, 3, 1});
+        run(f, 2);
+        check(f.running() && f.body(0).at[1] == 3, "a body waits for its ground");
+        flat->late = false;
+        run(f, 8);
+        check(std::abs(f.body(0).at[1] - Fall::ball) < .01, "and then falls on it");
+    }
+    // Far apart, bodies do not share a lot, and one that goes far gets another
+    // without a jump.
+    {
+        Fall f(flat);
+        f.wait = true, f.bounce = 0;
+        f.drop(Kind::Ball, {0, 1, 0}), f.drop(Kind::Ball, {5e6, 1, 0}), f.drop(Kind::Box, {1, 1, 0});
+        run(f, 10);
+        for (size_t i = 0; i < 3; ++i) check(f.body(i).rests, "bodies rest wherever they are");
+        const size_t fast = f.drop(Kind::Ball, {0, 300, 0}, {400, 0, 0});
+        double worst = 0;
+        f.advance(1. / 60); // what is shown is a step behind
+        Vec last = f.body(fast).at;
+        for (int i = 0; i < 450; ++i) {
+            f.advance(1. / 60);
+            const auto b = f.body(fast);
+            worst = std::max(worst, std::abs(gap(b.at, last) - gap(b.velocity, {}) / 60)), last = b.at;
+        }
+        check(last[0] > 2500 && worst < .02, "a body that flies far does not jump on its way");
+    }
+    // The first give way when there are too many, and a hundred cost little.
+    {
+        auto wavy = std::make_shared<Ramp>();
+        wavy->rise = .1;
+        Fall f(wavy);
+        f.wait = true;
+        for (int i = 0; i < 100; ++i) f.drop(Kind(i % 3), {3. * (i % 10), 8 + .3 * i, 3. * (i / 10)});
+        run(f, 1);
+        double sum = 0, most = 0;
+        for (int i = 0; i < 300; ++i) {
+            const auto from = std::chrono::steady_clock::now();
+            f.advance(1. / 60);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            sum += ms / 300, most = std::max(most, ms);
+        }
+        printf("100 bodies in motion take %.2f ms of a frame at 60 frames per second, %.2f at most\n", sum, most);
+        for (int i = 0; i < 40; ++i) f.drop(Kind::Ball, {0, 50. + i, 0});
+        check(f.count() == Fall::capacity, "there is room for so many");
+        f.clear();
+        check(!f.count() && !f.running(), "and none are left after a sweep");
+    }
+    if (failures) return printf("%d failed\n", failures), 1;
+    printf("fall ok\n");
+}

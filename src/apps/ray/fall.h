@@ -1,0 +1,79 @@
+#pragma once
+#include "../../parametric/transform.h"
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+// What is solid, for things that move among it. Land answers with its ground and
+// its trunks, a scene with its shapes. Who asks does not know whom it asks.
+//
+// World coordinates are meters in doubles. They may be those of a planet, so
+// that up is another direction at every place.
+class Solids {
+  public:
+    using Vec = std::array<double, 3>;
+    using Key = uint64_t;
+    struct Piece {
+        Vec origin{};                             // of the numbers below, along the axes of the world
+        std::vector<std::array<float, 3>> corners; // three for each triangle, seen from outside against the clock
+        struct Post { std::array<float, 3> foot, top; float radius; }; // round at both ends
+        std::vector<Post> posts;
+    };
+    virtual ~Solids() = default;
+    // The pieces within reach of a place. What is much smaller than `size` may
+    // be left out of them.
+    virtual void near(const Vec& at, double reach, double size, std::vector<Key>& out) const = 0;
+    // One of them, or nothing if it is still being made and nobody waits.
+    virtual std::shared_ptr<const Piece> piece(Key key, bool wait) const = 0;
+    virtual Vec gravity(const Vec& at) const = 0; // m/s2
+};
+
+// Things that fall, bounce, roll and come to rest. A body gets the ground
+// around it from a source, and not from what a screen shows. Bodies far from
+// each other are worked out apart, each lot around a place of its own, so that
+// numbers stay small and nothing depends on where the camera or a scene is.
+class Fall {
+  public:
+    using Vec = Solids::Vec;
+    enum class Kind : uint8_t { Ball, Box, Teapot };
+    static constexpr size_t capacity = 128; // the oldest gives way
+    static constexpr double rolls = .06; // how much its weight holds back a ball that rolls on soft ground
+    static constexpr double ball = .25, box = .3, teapot = .4; // radius, half of an edge, and from the middle to the furthest point
+
+    // `corners` are of the teapot, whose middle is at 0.
+    explicit Fall(std::shared_ptr<const Solids> solids, std::vector<std::array<float, 3>> corners = {});
+    ~Fall();
+    double bounce = .4;  // how much of its speed a ball keeps when it hits the ground
+    bool wait = false;   // for ground that is not made yet. Otherwise a body hangs in the air until then
+
+    size_t drop(Kind kind, const Vec& at, const Vec& velocity = {}, const Vec& spin = {}); // its number
+    void clear();
+    // Goes on by some time and returns whether anything has moved.
+    bool advance(double seconds);
+    bool running() const; // or else all is at rest
+
+    struct Body {
+        Kind kind;
+        Vec at;               // of its middle
+        parametric::Quat turn; // from its own axes to those of the world
+        Vec velocity;
+        bool rests;
+    };
+    size_t count() const;
+    Body body(size_t number) const; // between two steps, for the time that has passed
+
+    // What has touched what since the last call, the hardest first, for
+    // whoever wants to ring, splash or wear something down.
+    static constexpr size_t ground = SIZE_MAX;
+    struct Touch {
+        size_t body, other; // or `ground`
+        Vec at;
+        double hard;        // kg m/s
+    };
+    std::vector<Touch> touches();
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
