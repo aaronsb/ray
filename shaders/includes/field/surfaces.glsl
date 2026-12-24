@@ -33,7 +33,7 @@ bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
 // sky light. Shapes keep patches as in a room, because they can have a roof,
 // up to where a patch is 5 pixels wide: 60 m through a lens of 30 mm.
 #define patchesReach (.2*patchSize*float(pc.height)/cam.prevCamPos.w)
-float fieldSure = 0.; // how sure the last result is, 0 to 1
+float fieldSure = 0.; // how well the last answer was known, 0 to 1
 
 vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #ifndef ROOM_FIELD

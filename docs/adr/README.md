@@ -30,7 +30,7 @@ The repository has no record numbered 007.
 
 ## Terms
 
-Records, pages and comments use the established term where there is one. Some of our own words stay as names in code and scenes, or because they are plainer. Screen-space error, portal, potentially visible set, substance and fragments belong to records that are still in preparation.
+Records, pages and comments use the established term where there is one. Some of our own words stay as names in code and scenes, or because they are plainer. Screen-space error, portal, potentially visible set, substance and fragments belong to records that are still in preparation. The column "Do not write" applies to new and edited text. Older passages stay as they are.
 
 | Established term | Meaning here | Do not write |
 | --- | --- | --- |

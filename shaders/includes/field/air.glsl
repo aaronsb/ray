@@ -114,7 +114,7 @@ vec3 airScale(out vec3 sun) {
 bool lampLit(); // lamps.glsl
 void adaptEye() {
     if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
-    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
+    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the eye closes earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
