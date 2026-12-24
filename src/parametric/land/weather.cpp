@@ -200,22 +200,33 @@ std::vector<Vortex> vorticesOf(int64_t seed, const Vec& home) {
         v.center = {r * std::cos(lon * M_PI / 180), y, r * std::sin(lon * M_PI / 180)};
         if (dot(v.center, home) < std::cos(away * km)) out.push_back(v);
     };
+    // One draw in each statement: C++ leaves open in which order the arguments of
+    // a call are worked out, and compilers differ.
+    const auto draw = [&](double least, double most) { return random.uniform(least, most); };
     for (int s : {1, -1}) {
         // Seen from above, lows turn against the clock in the north.
         const int lows = 7 + int(random.uniform(0, 2));
         const double first = random.uniform(0, 360);
-        for (int k = 0; k < lows; ++k)
-            add(s * random.uniform(46, 60), first + (k + random.uniform(-.33, .33)) * 360 / lows, 1500,
-                {{}, random.uniform(190, 330) * km, random.uniform(1500, 2400) * km, s * random.uniform(1., 1.9), random.uniform(6, 20), Vortex::Low});
-        for (int k = 0; k < 6; ++k)
-            add(s * random.uniform(32, 74), random.uniform(0, 360), 900,
-                {{}, random.uniform(60, 130) * km, random.uniform(450, 900) * km, s * random.uniform(.5, 1.2), random.uniform(0, 16), Vortex::Small});
-        for (int k = 0; k < 6; ++k)
-            add(s * random.uniform(24, 36), (k + random.uniform(-.3, .3)) * 60, 0,
-                {{}, random.uniform(500, 900) * km, random.uniform(1800, 2600) * km, -s * random.uniform(.12, .3), 0, Vortex::High});
-        for (int k = 0; k < 2; ++k)
-            add(s * random.uniform(12, 23), random.uniform(0, 360), 2000,
-                {{}, random.uniform(55, 90) * km, random.uniform(700, 1100) * km, s * random.uniform(2, 3), random.uniform(-12, -6), Vortex::Storm});
+        for (int k = 0; k < lows; ++k) {
+            const Vortex v{{}, draw(190, 330) * km, draw(1500, 2400) * km, s * draw(1., 1.9), draw(6, 20), Vortex::Low}; // braces have an order
+            const double lon = first + (k + draw(-.33, .33)) * 360 / lows, lat = s * draw(46, 60);
+            add(lat, lon, 1500, v);
+        }
+        for (int k = 0; k < 6; ++k) {
+            const Vortex v{{}, draw(60, 130) * km, draw(450, 900) * km, s * draw(.5, 1.2), draw(0, 16), Vortex::Small};
+            const double lon = draw(0, 360), lat = s * draw(32, 74);
+            add(lat, lon, 900, v);
+        }
+        for (int k = 0; k < 6; ++k) {
+            const Vortex v{{}, draw(500, 900) * km, draw(1800, 2600) * km, -s * draw(.12, .3), 0, Vortex::High};
+            const double lon = (k + draw(-.3, .3)) * 60, lat = s * draw(24, 36);
+            add(lat, lon, 0, v);
+        }
+        for (int k = 0; k < 2; ++k) {
+            const Vortex v{{}, draw(55, 90) * km, draw(700, 1100) * km, s * draw(2, 3), draw(-12, -6), Vortex::Storm};
+            const double lon = draw(0, 360), lat = s * draw(12, 23);
+            add(lat, lon, 2000, v);
+        }
     }
     return out;
 }
@@ -564,7 +575,8 @@ Weather::Model grow(int index, Footprint& foot) {
         const double size = std::min(wide * random.uniform(.17, .27), (flat ? .8 : .62) * top);
         for (double y = .55 * size; y < top;) {
             const double now = size * (.85 + .45 * y / std::max(top, 1.)) * std::sqrt(std::max(.12, 1 - std::pow(y / top, 3)));
-            add(x + y * .22 + random.normal(.12 * now), y, z + random.normal(.12 * now), now);
+            const double toZ = random.normal(.12 * now), toX = random.normal(.12 * now); // in this order with every compiler
+            add(x + y * .22 + toX, y, z + toZ, now);
             y += .62 * now;
         }
     }

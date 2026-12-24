@@ -165,11 +165,6 @@ int main(int argc, char** argv) {
     if (lines.size() != reference.size()) ++failures, printf("FAILED: %zu lines and not %zu\n", lines.size(), reference.size());
     for (size_t i = 0; i < std::min(lines.size(), reference.size()); ++i) {
         const auto &is = lines[i], &was = reference[i];
-#ifdef __clang__
-        // The weather draws several random numbers within one call, and Clang
-        // does that in another order than GCC.
-        if (is.key.find("-clouds") != is.key.npos) continue;
-#endif
         bool good = is.key == was.key && is.values.size() == was.values.size();
         for (size_t k = 0; good && k < is.values.size(); ++k) good = std::abs(is.values[k] - was.values[k]) <= 1e-3 + 1e-6 * std::abs(was.values[k]);
         if (good) continue;
