@@ -63,6 +63,7 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    blend_probe_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -158,6 +159,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/blend_rounding.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp

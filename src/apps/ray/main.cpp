@@ -1,7 +1,6 @@
 // Ray's Bouncy Castle - GPU Path Tracer
 // Scene-driven ray tracing with CSG primitives and Bezier patches
 
-#include <QVulkanFunctions>
 #include <QApplication>
 #include <QVulkanInstance>
 #include <QLoggingCategory>
@@ -227,10 +226,6 @@ int main(int argc, char* argv[]) {
             acceleration.pNext = &address;
             queries.pNext = &acceleration;
             features.pNext = &queries;
-            // Only what is named here is on.
-            VkPhysicalDeviceFeatures can{};
-            window.vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &can);
-            features.features.shaderStorageImageReadWithoutFormat = can.shaderStorageImageReadWithoutFormat; // splat_resolve.comp
         });
 
         // Set scene file if specified
