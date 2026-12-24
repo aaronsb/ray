@@ -117,7 +117,7 @@ The card runs faster when it has more to do, some 1,800 MHz in place of 1,450, w
 
 The limit of 2 ms does not hold for the tropical storm and for `storm-front`. All of the difference is in the draw, and most of that is cloud nobody sees: in the tropical storm a pixel gets some 170 to 220 layers, and about 45 would do. Drawing from front to back and skipping closed pixels is work of its own.
 
-An attempt to let clouds hide what lies behind them by the depth of the last frame, as forest does, was measured and is not part of this. It saves .7 to 1.2 ms at the storm front, but costs .7 ms in today's sky, and in a fast turn dark holes open where a cloud uncovers something.
+An attempt to let clouds hide what lies behind them by the depth of the last frame, as forest does, was measured and is not part of this. It saves .7 to 1.2 ms at the storm front, but costs .7 ms in today's sky, and in a fast turn dark holes open where a cloud uncovers something. The last frame knows what was closed from where the camera stood then. When it turns by three degrees within a frame, an outline moves by over a hundred pixels, and what comes out behind it was not drawn, since it was hidden a frame ago.
 
 Memory on the card stays the same, 5,220 MiB in both skies.
 
