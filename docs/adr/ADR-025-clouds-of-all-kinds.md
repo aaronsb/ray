@@ -97,7 +97,8 @@ At 1920 x 1200 on the 7900 XTX: 2 ms more per frame than today in the worst sky,
 Fourteen injected faults, such as warm and cold fronts swapped, each failed their check in `tests/kinds.cpp`.
 
 - In the middle latitudes 98 % of the storms stand within 250 km of a front or in a group of three.
-- On all 27 straight paths into the cold air, nimbostratus, altostratus, cirrostratus and cirrus follow each other, about 210, 560, 810 and 1,160 km from the front.
+- On all 21 straight paths into the cold air, nimbostratus, altostratus, cirrostratus and cirrus follow each other, about 220, 530, 800 and 1,110 km from the front.
+- Of the fronts to the east of a low, 68 % are warm in the north and 81 % in the south, and of those toward the equator and the west 31 and 13 %. An earlier form of this check passed for a sky mirrored from east to west, since its own compass was mirrored too. The test now compares its east with the way the planet turns.
 - The share of the sky of each kind lies within 25 % of what satellites find over land, and over sea when all is sea.
 - All clouds cover 60 %, against [66.7 %](https://isccp.giss.nasa.gov/analysis/climanal1.html) on Earth and 50 % in today's sky.
 - A tile of high clouds takes 1 to 3 ms, and 11 ms at the coarsest levels.

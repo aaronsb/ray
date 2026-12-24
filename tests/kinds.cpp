@@ -346,6 +346,11 @@ int main(int argc, char** argv) {
             check(here > .72 * s.ocean && here < 1.3 * s.ocean, "the sea has the clouds that satellites find there");
         }
         printf("\n");
+        // Ships saw many years, and one sky is one day. So the mean is that of
+        // five skies.
+        const auto spots = spread(48000);
+        std::vector<std::vector<W::Column>> days;
+        for (int seed = 1; seed <= 5; ++seed) days.push_back(columns(W(seed, {"fair", .6}), spots, 4000));
         printf("By latitude, percent here (over the ocean, by ships):\n             ");
         for (double lat : ships) printf("   %4.0f     ", lat);
         printf("\n");
@@ -357,10 +362,11 @@ int main(int argc, char** argv) {
             printf("  %-11s", z.name);
             for (size_t i = 0; i < 11; ++i) {
                 double n = 0;
-                for (size_t k = 0; k < all.size(); ++k) {
-                    if (std::abs(std::asin(ball[k][1]) * 180 / M_PI - ships[i]) > (i > 3 && i < 7 ? 3 : 6)) continue;
-                    ++n;
-                    for (auto g : z.kinds) here[i] += 100 * cover(all[k], g);
+                for (size_t k = 0; k < spots.size(); ++k) {
+                    if (std::abs(std::asin(spots[k][1]) * 180 / M_PI - ships[i]) > (i > 3 && i < 7 ? 3 : 6)) continue;
+                    n += double(days.size());
+                    for (const auto& day : days)
+                        for (auto g : z.kinds) here[i] += 100 * cover(day[k], g);
                 }
                 here[i] /= n;
                 printf(" %4.1f (%4.1f)", here[i], z.amount[i]);

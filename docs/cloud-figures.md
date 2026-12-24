@@ -18,7 +18,7 @@ The numbers behind the clouds of the planet, for [ADR-025](adr/ADR-025-clouds-of
 
 ## Over the sea
 
-The rule for kinds takes the share of sea around a place. With sea everywhere it gives, in percent and against the satellites of Li and others: high clouds 28 (27), altostratus 9 (10), altocumulus 9 (10), stratus and stratocumulus 36 (34), cumulus 16 (13), nimbostratus 5 (6), cumulonimbus 1 (1).
+The rule for kinds takes the share of sea around a place. With sea everywhere it gives, in percent and against the satellites of Li and others: high clouds 28 (27), altostratus 8 (10), altocumulus 9 (10), stratus and stratocumulus 36 (34), cumulus 16 (13), nimbostratus 5 (6), cumulonimbus 1 (1).
 
 ## Substances
 
@@ -30,4 +30,4 @@ The rule for kinds takes the share of sea around a place. With sea everywhere it
 
 ## By latitude
 
-By latitude the test compares with ships on the ocean, September to November, read off a figure by eye. Two gaps stay on purpose. Stratus and stratocumulus at 60 degrees south cover 15 % against 62, since they are clouds of the sea. High clouds at the equator cover 45 % against 12, since ships only see what lower clouds leave open, and satellites find up to [70 %](https://espo.nasa.gov/oib/node/16300) there.
+By latitude the test compares with ships on the ocean, September to November, read off a figure by eye. The test takes the mean of five skies. Two gaps stay on purpose. Stratus and stratocumulus at 60 degrees south cover 13 % against 62, since they are clouds of the sea. High clouds at the equator cover 37 % against 12, since ships only see what lower clouds leave open, and satellites find up to [70 %](https://espo.nasa.gov/oib/node/16300) there.

@@ -32,7 +32,7 @@ constexpr float amounts[Weather::states][Weather::genera] = {
     /* w front */ {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     /* sector  */ {.16f, .020f, .08f, .18f, .12f, 0, .17f, .08f, .07f, .012f},
     /* c front */ {.20f, 0, .35f, .10f, .45f, .25f, .25f, 0, .05f, .22f},
-    /* showers */ {.08f, .005f, .03f, .10f, .05f, 0, .22f, 0, .17f, .010f},
+    /* showers */ {.08f, .005f, .03f, .13f, .12f, 0, .22f, 0, .17f, .010f},
     /* low     */ {.15f, 0, .40f, .06f, .30f, .58f, .15f, .20f, 0, .012f},
     /* storm   */ {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 };
@@ -315,7 +315,8 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
         };
         put(High, F{} + 1);
         put(Trades, 1 - airy::step(.36f, .46f, y));
-        put(Tropics, clip(1.25f * bump((p.y - .07f - .05f * t0) / .16f), 0, 1));
+        // The rain belt lies some degrees north of the equator, as on Earth.
+        put(Tropics, clip(1.25f * bump((p.y - .10f - .05f * t0) / .14f), 0, 1));
         put(High, (1 - mild) * airy::step(.45f, .75f, high));
         put(Polar, airy::step(.84f, .93f, y));
         put(Showers, mild * (1 - comes) * cold * (1 - airy::step(1.3f, 1.9f, d)));
@@ -383,6 +384,9 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
         // ---- The sheets
         const auto thin = 1 - airy::step(.30f, .95f, y);
         const F tropopause = earth.pole + (earth.tropics - earth.pole) * thin, climb = most(d, F{}) * (1e6f * earth.slope), slant = w[WarmFront] / (w[WarmFront] + w[ColdFront] + w[Low] + .05f);
+        // Storms rise until the air above is warmer than they are. That level lies
+        // higher in the warm air before a front than behind it.
+        const F ceiling = .97f * tropopause + 1500 * mild * airy::step(0, .06f, -d) * (1 - airy::step(.4f, .9f, -d));
         // Heaps start at one level, as in Air::base(), and end below one lid.
         F level = 1450 + airy::step(float(100 * km), float(1000 * km), away) * clip(250 + 330 * a.bases(p), -250, 750);
         if (!kinds.drops.empty())
@@ -473,7 +477,7 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
             if (deep == Stratus) set(Lower, deep, 450, 850);
             else if (deep == Stratocumulus) set(Lower, deep, base, base + 450);
             else set(Lower, deep, base, base + lid[k]);
-            set(Towers, Cumulonimbus, base, .93f * top);
+            set(Towers, Cumulonimbus, base, ceiling[k]);
             // Rain clouds fill the air from near the ground up, and leave room
             // for nothing but shreds of stratus. Towers leave none at all.
             const float rain = mid == Nimbostratus ? 1 - l[Middle].cover : 1, dry = 1 - l[Towers].cover;
@@ -510,7 +514,7 @@ Vec Weather::Air::example(State state, float front) const {
         if (state == High) good *= std::max(0.f, c.pressure);
         if (state == WarmSector) good *= std::exp(-std::pow((c.front + 350) / 150, 2));
         if (state == Showers) good *= std::exp(-std::pow((c.front - 600) / 200, 2)) * std::max(0.f, -c.warm);
-        if (state == Trades || state == Tropics || state == Polar) good *= std::exp(-std::pow((std::abs(up[k][1] - (state == Tropics ? .07 : 0)) - (state == Trades ? .3 : state == Polar ? .96 : 0)) / .03, 2));
+        if (state == Trades || state == Tropics || state == Polar) good *= std::exp(-std::pow((std::abs(up[k][1] - (state == Tropics ? .10 : 0)) - (state == Trades ? .3 : state == Polar ? .96 : 0)) / .03, 2));
         if (state == Storm)
             for (const auto& v : vortices)
                 if (v.kind == Vortex::Storm) good = std::max(good, 2 * std::exp(-std::pow((std::sqrt(dot(up[k] - v.center, up[k] - v.center)) / km - 160) / 40, 2)));
