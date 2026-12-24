@@ -129,10 +129,11 @@ across the view. The pixel positions stay fixed.
    requests, eight in each workgroup. A general batch traces 32 stratified
    cosine-weighted directions for one diffuse bounce, so eight batches fill
    the 256 lanes of a group. The projection room takes 256 directions for a
-   patch and up to 192 patches in a frame. With one patch in a group, 224 of
-   its lanes wait for the other 32. In a church with 42,000 patches in view,
-   eight in a group raised the batches of a patch after 20 seconds from 3 to
-   17, in the same time for each frame.
+   patch and up to 192 patches in a frame. In the general field, a group with
+   a single patch would leave 224 lanes waiting for the other 32. In a church
+   with 42,000 patches in view, [eight in a group](media/packed-patches.jpg)
+   raised the batches of a patch after 20 seconds from 3 to 17, in the same
+   time for each frame.
    Analytic surfaces, the floor and fixed meshes contribute. A miss
    contributes ambient light. Every mesh can receive the result.
    In a scene with physics the bounce ray and its shadow test skip
