@@ -10,7 +10,7 @@ namespace {
 // The ground bends down with distance from the middle, as on the Earth.
 double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
 constexpr uint32_t standMaterial = 0xffffff00u, suspended = 0xffffffc0u, heap = 16; // as in field/clouds.glsl
-constexpr int cloudSide = 2048; // cloudCells of field/clouds.glsl
+constexpr int cloudSide = 2048, softSide = 256; // cloudCells and softCells of field/clouds.glsl
 constexpr int topStand = 9; // from here on up, the color of the ground stands for forest
 using Land = parametric::Land;
 using Planet = parametric::Planet;
@@ -1202,6 +1202,9 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     memcpy(to, &head, 16);
     // Beyond the map there is as much light as on it, on average.
     std::vector<std::array<double, 3>> sums(strips);
+    // A coarse level of the heaps, for light that has wandered about inside them.
+    constexpr int coarse = side / softSide;
+    std::vector<std::vector<std::array<double, 3>>> parts(strips);
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
@@ -1220,6 +1223,15 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                             auto& c = into[size_t(j - first) * side + i];
                             c.amount += t, c.place += double(t) * d.place, c.square += double(t) * (double(d.place) * d.place + d.far);
                         }
+                }
+            auto& soft = parts[strip];
+            soft.resize(size_t(softSide) * softSide);
+            for (int j = first; j < last; ++j)
+                for (int i = 0; i < side; ++i) {
+                    const auto& c = cells[size_t(j - first) * side + i];
+                    if (c.amount <= 1e-4f) continue;
+                    auto& s = soft[size_t(j / coarse) * softSide + i / coarse];
+                    s[0] += c.amount, s[1] += c.place, s[2] += c.square;
                 }
             auto& sum = sums[strip];
             std::vector<std::array<float, 4>> row(side);
@@ -1252,6 +1264,27 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     double sum[3]{};
     for (const auto& part : sums)
         for (int k = 0; k < 3; ++k) sum[k] += part[k];
+    std::vector<std::array<double, 3>> soft(size_t(softSide) * softSide), wide(soft.size());
+    for (const auto& part : parts)
+        for (size_t c = 0; c < soft.size(); ++c)
+            for (int k = 0; k < 3; ++k) soft[c][k] += part[c][k] / (coarse * coarse);
+    // Spread by one of its cells, along both sides.
+    for (const int step : {1, softSide}) {
+        constexpr double share[5] = {1 / 16., 4 / 16., 6 / 16., 4 / 16., 1 / 16.};
+        for (int c = 0; c < softSide * softSide; ++c) {
+            const int at = step == 1 ? c % softSide : c / softSide;
+            wide[c] = {};
+            for (int d = -2; d <= 2; ++d)
+                if (at + d >= 0 && at + d < softSide)
+                    for (int k = 0; k < 3; ++k) wide[c][k] += share[d + 2] * soft[c + d * step][k];
+        }
+        soft.swap(wide);
+    }
+    std::vector<std::array<float, 4>> level(soft.size());
+    for (size_t c = 0; c < soft.size(); ++c)
+        if (const auto& [amount, place, square] = soft[c]; amount > 1e-4)
+            level[c] = {float(amount), float(place / amount), float(std::sqrt(std::max(2500., square / amount - std::pow(place / amount, 2)))), 0};
+    memcpy(to + 16 + size_t(side) * side * 16, level.data(), level.size() * 16);
     const float means[2] = {sum[0] > 0 ? float(-std::log(sum[1] / sum[0])) : 0, float(sum[2] / (double(side) * side))};
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
 }
@@ -1260,7 +1293,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
 void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     auto& tree = *r.m_worldTree;
     constexpr VkDeviceSize cells = VkDeviceSize(WorldTree::canopySide) * WorldTree::canopySide * 16;
-    constexpr VkDeviceSize cloudStart = WorldTree::shadeBytes + 16 + cells + WorldTree::hillBytes, cloudBytes = 16 + VkDeviceSize(cloudSide) * cloudSide * 16;
+    constexpr VkDeviceSize cloudStart = WorldTree::shadeBytes + 16 + cells + WorldTree::hillBytes, cloudBytes = 16 + (VkDeviceSize(cloudSide) * cloudSide + softSide * softSide) * 16;
     if (!spare) {
         r.createBuffer(cloudStart + (weather ? cloudBytes : 0), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, spare, spareMemory);

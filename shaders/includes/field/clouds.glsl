@@ -14,7 +14,7 @@ bool isCloud(uint material) { return (material & 0xffffffe0u) == 0xffffffc0u; }
 bool isHeap(uint material) { return (material & 16u) != 0u; }
 uint rowOf(uint material) { return min(material & 15u,7u); }
 const uint standMaterial = 0xffffff00u; // distant forest, plus its color
-const int cloudCells = 2048;
+const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
 const float cloudTop = 2600.; // over the base
 
 vec3 airGain(vec3 p, vec3 sun);
@@ -70,6 +70,32 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     return a;
 }
 
+// Light that has bounced for long inside a heap comes from all around, and the
+// further in the wider. So the depth is that of the coarse level there, and
+// near the lit surface that of the fine one, which keeps edges crisp. The coarse
+// level knows heaps alone.
+void widen(vec3 p, inout CloudAt cloud) {
+    float cell = cloudPlace.z*float(cloudCells/softCells), near = 1.-smoothstep(500.,1500.,cell);
+    if (near <= 0.) return; // from high up its cells are wider than clouds
+    p.xz -= vec2(standColor[1].w,standColor[2].w);
+    vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = clamp((vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cell-.5,vec2(0.),vec2(float(softCells)-1.001));
+    ivec2 c = ivec2(at);
+    vec2 f = at-vec2(c);
+    float place = dot(p,sun), above = 0., whole = 0.;
+    for (int k=0; k<4; ++k) {
+        ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
+        vec4 heap = canopy[canopyCells*canopyCells+cloudCells*cloudCells+q.y*softCells+q.x];
+        vec2 w = mix(1.-f,f,vec2(o));
+        if (heap.x <= 0.) continue;
+        whole += w.x*w.y*heap.x;
+        above += w.x*w.y*heap.x/(1.+exp(clamp(1.7*(place-heap.y)/heap.z,-40.,40.)));
+    }
+    float inside = near*smoothstep(.2,3.,above), own = cloud.above-cloud.lid;
+    cloud.whole = cloud.lid+mix(cloud.whole-cloud.lid,whole,inside);
+    cloud.above = cloud.lid+mix(own,above,inside);
+}
+
 // How a puff has moved with the wind. It also rolls around its place on the
 // bubble it sits on, small ones faster, and thins out and thickens again as
 // droplets form. breath is how thick it is now.
@@ -114,6 +140,7 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     getSunLight(sun,color);
     color *= airGain(p,sun);
     CloudAt cloud = cloudToward(p,sun);
+    if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
     float tilt = dot(dir,up), c = dot(dir,sun);
     own *= 1.6*abs(tilt); // straight down, with what its neighbors add
