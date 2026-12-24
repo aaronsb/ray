@@ -236,7 +236,7 @@ void Weather::Air::sky(const std::vector<Vec>& up, double cell, float* cover, fl
         columns(up, cell, all.data(), 1 << Lower);
         for (size_t k = 0; k < up.size(); ++k) {
             const Layer& l = all[k].layers[Lower];
-            cover[k] = l.cover;
+            cover[k] = l.genus == Stratus ? 0 : l.cover; // HighClouds draws sheets
             if (thick) thick[k] = l.genus == Cumulus ? .45f * (l.top - l.base) : l.top - l.base; // the mean height of a heap
         }
         return;

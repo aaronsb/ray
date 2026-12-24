@@ -31,7 +31,7 @@ float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
 // line would show from high up, unless there are no clouds beyond it.
-struct CloudAt { float above, density, spread, known, whole, veil; }; // whole: the depth of all of it along the light, veil: how dense the sheets are
+struct CloudAt { float above, density, spread, known, whole, veil, lid; }; // whole: the depth of all of it along the light, veil: how dense the sheets are, lid: the part of above that is sheets
 CloudAt cloudToward(vec3 p, vec3 sun) {
     p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
     sun = cloudSun.xyz; // of the map, since the sun may have moved on a little
@@ -40,7 +40,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     ivec2 c = ivec2(floor(at));
     vec2 f = at-vec2(c);
     float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., all = 0.;
-    CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.);
+    CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
     vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
     a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
     if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return a;
@@ -52,7 +52,9 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         if (sheet != 0u) {
             float amount = (exp2(float(sheet >> 22)/64.)-1.)/8., high = float(sheet >> 12 & 1023u)*20., wide = max(20.,(exp2(float(sheet & 4095u)/120.)-1.)*100.);
             float t = (height-high)/(max(.06,sun.y)*wide);
-            a.above += w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
+            float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
+            a.above += lid;
+            a.lid += lid;
             a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))/(2.5066*wide);
             a.whole += w.x*w.y*amount;
         }
@@ -116,6 +118,10 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, uint row) {
     float many = 1.-exp(-1.5*whole), slab = level*smoothstep(4.,9.,whole);
     float all = mix(1.,min(1.,thick*thick/max(1.,cloud.spread*cloud.spread)),cloud.known);
     if (thick > 0.) above = mix(above,min(above,1.),all*(1.-slab)*smoothstep(0.,.4,-c));
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+    // From above all clouds one sees the lit top of a flat layer, however much
+    // lies below it. The map only knows the middle of all layers together.
+    if (level > 0. && eyeSet.w > 0.) above = mix(above,min(above,1.),level*smoothstep(0.,.25,-dot(dir,up))*smoothstep(9000.,16000.,airHeight(pc.camPos)));
     vec3 sum = vec3(0.), left = kept, seen = lost*above;
     float back = lobe(b.w,c), g = a.w, part = 1., depth = 1.;
     for (int i=0; i<5; ++i) {
@@ -129,22 +135,28 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, uint row) {
     // what its particles leave of it (van de Hulst).
     vec3 like = sqrt((1.-kept)/max(vec3(1.e-4),1.-kept*a.w)), throws = (1.-like)*(1.-.139*like)/(1.+1.17*like);
     vec3 far = 1.4*clamp(.5-.7*c,0.,1.)*many*exp(-.28*seen)*throws;
-    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
-    float deep = 0., through = 1.;
+    float deep = 0., through = 1., high = max(0.,dot(sun,up));
     if (slab > 0.) {
         // Two streams: the share of light that a layer lets through.
         float k = .75*(1.-a.w);
         deep = smoothstep(.3,.7,above/max(.01,whole));
         through = 1./(1.+k*above);
         vec3 worn = exp(-sqrt(3.*max(vec3(0.),(1.-kept)*(1.-kept*a.w)))*above);
-        far = mix(far,3.1*max(.05,dot(sun,up))*mix((1.-1./(1.+k*whole))*throws*through,through*worn,deep),slab);
+        far = mix(far,3.1*max(.05,high)*mix((1.-1./(1.+k*whole))*throws*through,through*worn,deep),slab);
     }
     // Blue from the sky above, dimmer near the base, and some light from below.
     float rise = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-cloudPlace.w)/900.,0.,1.);
     vec3 day = vec3(1.), tint = mix(kept,throws,many);
     if (standColor[4].w > 0.) day = airDay(airMu(p,sun))/airDay(standColor[4].w);
     float open = mix(mix(.42,1.05,rise),mix(1.05,.25+.8*through,deep),slab);
-    return .135*color*(sum+far) + tint*(day*pc.skyAmbient*vec3(.62,.80,1.08)*open + .035*color*vec3(1.,.9,.65)*(1.-rise)+.22*lampGlow(p)) + e.rgb;
+    vec3 around = day*pc.skyAmbient*vec3(.62,.80,1.08)*open + .035*color*vec3(1.,.9,.65)*(1.-rise);
+    // Below a sheet that is not its own, a heap gets the light that the sheet
+    // lets through in place of the sky, and the ground has less to send back.
+    if (cloud.lid > 0. && level < 1.) {
+        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+.11*lid);
+        around = mix(around,around*less+.9*open*high*less*color,1.-exp(-lid));
+    }
+    return .135*color*(sum+far) + tint*(around+.22*lampGlow(p)) + e.rgb;
 }
 
 // The clouds along a ray that left the scene: their light, and the share of

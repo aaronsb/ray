@@ -46,7 +46,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
         for (uint8_t k = 0; k < Weather::substances; ++k) rows[k] = r.suspensionRow(weather->substance(k));
         heaps = rows[look.of.empty() ? 0 : 2];
         if (weather->kinds())
-            high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out, ~(1u << Weather::Lower)); },
+            high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
                                                         [this](const Vec& up) { return weather->along(up); }, seed});
         frame = next = start = sky = nextSky = Frame::above(Planet::start);
         // The wind of the scene at the start turns the whole sky.
@@ -1114,9 +1114,12 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                         return d.x() * d.x() * g.shape[0] + d.y() * d.y() * g.shape[3] + d.z() * d.z() * g.shape[5] +
                                2 * (d.x() * d.y() * g.shape[1] + d.x() * d.z() * g.shape[2] + d.y() * d.z() * g.shape[4]);
                     };
-                    const float wide = std::max(std::sqrt((along(lu) + along(lv)) / 2), .5f * head.cell);
+                    const bool sheet = (g.material & ~15u) == suspended;
+                    // Cells of a sheet lie side by side, so the wider way counts,
+                    // or their grid would show.
+                    const float wide = std::max(std::sqrt(sheet ? std::max(along(lu), along(lv)) : (along(lu) + along(lv)) / 2), .5f * head.cell);
                     drops[strip].push_back({(bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f, wide / head.cell,
-                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), (g.material & ~15u) == suspended});
+                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), sheet});
                 }
             }
         }));

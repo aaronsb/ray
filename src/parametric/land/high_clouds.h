@@ -4,7 +4,7 @@
 
 namespace parametric {
 
-// Gaussians for all clouds above the heaps, for tiles of a quadtree of their
+// Gaussians for all clouds but the low heaps, for tiles of a quadtree of their
 // own. It knows nothing of weather: it asks a source which layers lie over some
 // places and which way the wind blows, and shapes what it gets. Ray's own
 // Weather is one such source.
@@ -30,7 +30,7 @@ class HighClouds {
     // Relative to the origin of the tile, as Weather::deck().
     std::vector<Puff> tile(const Tile& tile) const;
 
-    struct Storm { Vec up; float base, top, turn; uint32_t model; uint8_t substance; };
+    struct Storm { Vec up; float base, top, turn; uint32_t model; uint8_t substance; float anvil; };
     std::vector<Storm> storms(const Tile& tile) const; // that begin in a tile up to lastStorm
 
   private:

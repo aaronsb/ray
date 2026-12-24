@@ -47,7 +47,7 @@ constexpr struct {
     float slope = 1 / 150.f;            // of a warm front
     // Optical depths. The limits of ISCCP are 3.6 and 23, and within them these
     // are choices.
-    float depths[Weather::genera] = {.8f, 1, 4, 3, 12, 20, 9, 12, 15, 90};
+    float depths[Weather::genera] = {.8f, 1, 2.5f, 3, 12, 20, 9, 12, 15, 90};
 } earth;
 
 // How far out on a bell curve a share of it lies, from a table.
