@@ -52,7 +52,10 @@ struct Waves {
         const double first = std::log(.6 * kp), last = std::log(20 * km), end = std::log(2 * M_PI / .04); // waves of 4 cm and more get drawn
         double all = 0;
         for (int i = 0; i < 2000; ++i) all += curvature(std::exp(first + (i + .5) * (last - first) / 2000)) * (last - first) / 2000;
-        const double scale = (.003 + 5.12e-3 * u) / all;
+        // Cox and Munk measured from 1 m/s on. Air that hardly moves raises no
+        // ripples at all, and the surface is a mirror.
+        const double blows = std::clamp((std::hypot(windX, windZ) - .5) / 2, 0., 1.);
+        const double scale = (.003 + 5.12e-3 * u) * blows * blows * (3 - 2 * blows) / all;
         for (int i = 0; i < 1000; ++i) {
             const double k = std::exp(end + (i + .5) * (last - end) / 1000), part = scale * curvature(k) * (last - end) / 1000, d = spread(k);
             alongRest += part * (.5 + .25 * d), acrossRest += part * (.5 - .25 * d);
