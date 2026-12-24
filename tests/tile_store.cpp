@@ -3,10 +3,12 @@
 // is shown, as the maps of light do. Meant for the thread sanitizer as well.
 #include "land_frame.h"
 #include "tile_store.h"
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <mutex>
 #include <numeric>
 
 using parametric::Planet;
@@ -136,8 +138,64 @@ static void early() {
     check(c->ready && store.delay() > before && store.delay() < 2, "and follows it slowly");
 }
 
+// Early tiles leave half of the threads free, for tiles that a view needs.
+static void half() {
+    TileStore::Setup s;
+    s[TileStore::Ground] = {100};
+    std::mutex lock;
+    std::condition_variable change;
+    std::vector<uint64_t> begun;
+    bool open = false; // no tile gets done before
+    TileStore store(s, [&](TileStore::Tile& t) {
+        std::unique_lock hold(lock);
+        begun.push_back(t.key), change.notify_all();
+        change.wait(hold, [&] { return open; });
+        t.needs = 1, t.bytes = 100;
+    }, 4);
+    store.limit(100000000); // so that all early tiles get into the line at once
+    const auto begins = [&](uint64_t key, size_t count) {
+        std::unique_lock hold(lock);
+        return change.wait_for(hold, std::chrono::seconds(20), [&] { return begun.size() >= count && (!key || begun.back() == key); });
+    };
+    std::vector<TileStore::Tile*> soon, wanted;
+    const auto add = [&](uint64_t key) {
+        auto t = std::make_unique<TileStore::Tile>();
+        t->urgency = t->order = float(key);
+        return &store.add(key, std::move(t));
+    };
+    uint64_t now = 0;
+    const auto frame = [&] {
+        ++now;
+        store.begin(now, now - 1);
+        store.send([](TileStore::Tile&) {}, [] { return false; });
+        store.walk();
+        for (auto* t : wanted) store.want(*t, nullptr);
+        for (auto* t : soon) store.wantEarly(*t);
+        store.ask();
+    };
+    for (uint64_t key = 1; key <= 8; ++key) soon.push_back(add(key));
+    frame();
+    check(begins(0, 2), "threads begin early tiles");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    {
+        std::lock_guard hold(lock);
+        check(begun.size() == 2, "early tiles take at most half of the threads");
+    }
+    wanted.push_back(add(9)), frame();
+    check(begins(9, 3), "a wanted tile does not wait for early ones");
+    wanted.push_back(soon[0]), frame(); // it waits in the line, and nothing else is new
+    check(begins(1, 4), "an early tile that a view needs now is begun at once");
+    {
+        std::lock_guard hold(lock);
+        open = true;
+    }
+    change.notify_all();
+    const auto ready = [&] { return wanted[0]->ready && std::all_of(soon.begin(), soon.end(), [](auto* t) { return t->ready; }); };
+    for (int k = 0; !ready(); ++k) check(k < 5000, "all early tiles are made in the end"), frame(), store.wait();
+}
+
 int main() {
-    early();
+    early(), half();
     World w;
     const Vec home = unit(w.planet.home()), side = unit(cross(home, {0, 1, 0}));
     const auto fly = [&](double angle) {

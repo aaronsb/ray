@@ -23,7 +23,7 @@ uint64_t available() {
 }
 } // namespace
 
-TileStore::TileStore(const Setup& s, std::function<void(Tile&)> how, int count) : setup(s), make(std::move(how)), named(entries), places(entries) {
+TileStore::TileStore(const Setup& s, std::function<void(Tile&)> how, int count) : setup(s), make(std::move(how)), named(entries), places(entries), farsighted(std::max(1, count / 2)) {
     clear();
     for (int i = 0; i < count; ++i) threads.emplace_back([this] { run(); });
 }
@@ -71,6 +71,12 @@ bool TileStore::resize(Pool p, uint32_t units) {
 
 // ---- Threads
 
+bool TileStore::due() const {
+    if (line.empty()) return false;
+    return foresight < farsighted ||
+           std::any_of(line.begin(), line.end(), [](auto* t) { return !t->early.load(std::memory_order_relaxed); });
+}
+
 TileStore::Tile* TileStore::best() {
     // What fills most of the view comes first.
     const auto it = std::max_element(line.begin(), line.end(), [](auto* a, auto* b) {
@@ -86,10 +92,12 @@ TileStore::Tile* TileStore::best() {
 void TileStore::run() {
     std::unique_lock hold(lock);
     for (;;) {
-        wake.wait(hold, [this] { return stop || !line.empty() || !trash.empty() || trim; });
+        wake.wait(hold, [this] { return stop || due() || !trash.empty() || trim; });
         if (stop) return;
-        if (trash.empty() && !line.empty()) {
+        if (trash.empty() && due()) {
             auto* t = best();
+            const bool early = t->early.load(std::memory_order_relaxed);
+            foresight += early;
             making.fetch_add(1, std::memory_order_relaxed);
             hold.unlock();
             make(*t);
@@ -97,6 +105,8 @@ void TileStore::run() {
             making.fetch_sub(1, std::memory_order_relaxed);
             finished.push_back(t);
             done.notify_all();
+            foresight -= early;
+            if (early) wake.notify_one();
             continue;
         }
         // To free a tile can take as long as to send one, so no frame waits for it.
@@ -196,6 +206,7 @@ TileStore::Tile& TileStore::add(uint64_t key, std::unique_ptr<Tile> tile) {
 bool TileStore::want(Tile& t, const Tile* parent) {
     if (t.round == round && !t.early.load(std::memory_order_relaxed)) return false;
     t.round = round, t.used = now, t.shown = false;
+    hurry |= t.early.load(std::memory_order_relaxed) && t.busy;
     t.early.store(false, std::memory_order_relaxed);
     if (!t.since && !t.made) t.since = now;
     t.parent = parent ? parent->at : Residency::Handle{};
@@ -237,6 +248,10 @@ void TileStore::ask() {
     orders.clear();
     table->plan(0, ~0u, orders, 4096);
     follow([](Tile&) {});
+    if (std::exchange(hurry, false)) {
+        std::lock_guard hold(lock);
+        wake.notify_all();
+    }
 }
 
 void TileStore::tellGrass() {

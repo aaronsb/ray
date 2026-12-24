@@ -102,6 +102,9 @@ faults = [
     ("17 early tiles count toward the demand", [("    for (const auto* t : asked)\n        if (t->made) demand[t->pool] += t->needs;", "    for (auto* list : {&asked, &early})\n        for (const auto* t : *list)\n            if (t->made) demand[t->pool] += t->needs;")], "store"),
     ("18 threads make an early tile first", [("return x != y ? x : a->urgency", "return a->urgency"), ("        const bool x = a->early.load(std::memory_order_relaxed), y = b->early.load(std::memory_order_relaxed);\n", "")], "store"),
     ("19 a picture waits for early tiles", [("    early.push_back(&t);\n    return true;", "    early.push_back(&t), asked.push_back(&t);\n    return true;")], "store"),
+    ("20 early tiles take all threads", [("foresight < farsighted ||", "true ||")], "store"),
+    ("21 no thread hears that a tile is wanted now", [("std::exchange(hurry, false)", "false")], "store"),
+    ("22 early tiles count on when they are done", [("            foresight -= early;\n", "")], "store"),
 ]
 
 qt = subprocess.run(["pkg-config", "--cflags", "Qt6Gui"], capture_output=True, text=True).stdout.split()

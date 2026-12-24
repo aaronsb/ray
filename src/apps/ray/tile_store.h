@@ -51,8 +51,9 @@ class TileStore {
         bool busy = false;                // threads have it, or it waits in their line
     };
 
-    // `make` runs on the threads, for different tiles at a time. Without threads
-    // the owner calls work.
+    // `make` runs on the threads, for different tiles at a time. At most half of
+    // them make early tiles, so that one that a view needs never waits for all.
+    // Without threads the owner calls work.
     TileStore(const Setup& setup, std::function<void(Tile&)> make, int threads);
     ~TileStore();
     // Forgets all tiles, and waits for those that are being made. No frame may
@@ -176,7 +177,8 @@ class TileStore {
     void tellGrass();
     void discard(std::unique_ptr<Tile> t);
     void run();
-    Tile* best(); // of the line, with the lock
+    bool due() const; // whether the line has a tile that may be begun, with the lock
+    Tile* best();     // of the line, with the lock
     void learn(const Tile& t);
     uint32_t guess(const Tile& t) const;
     static size_t sort(uint64_t key) { return size_t(key >> 54 & 31) | size_t(key >> 62) << 5; } // its kind and level
@@ -199,7 +201,7 @@ class TileStore {
     std::array<int64_t, Residency::pools> demand{};
     std::unordered_map<uint64_t, uint32_t> before;
     int64_t open = 0;
-    bool least = false, pinned = false;
+    bool least = false, pinned = false, hurry = false; // hurry: a tile in the line is not early any more
     float trading = 0, late = 0;
     uint64_t now = 0, round = 0, allowed = 0, fixed = 0;
     uint64_t earlier = 0; // bytes held 64 frames ago
@@ -210,5 +212,7 @@ class TileStore {
     std::condition_variable wake, done;
     std::vector<Tile*> line, finished;
     std::vector<std::unique_ptr<Tile>> trash;
+    int foresight = 0;           // threads that make an early tile
+    const int farsighted;        // so many may do so at a time
     bool stop = false, trim = false;
 };
