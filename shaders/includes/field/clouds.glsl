@@ -50,6 +50,9 @@ vec3 sheetIn(ivec2 q, float number) {
     return bits == 0u ? vec3(0.) : vec3((exp2(float(bits >> 22)/64.)-1.)/8.,float(bits >> 12 & 1023u)*20.,max(20.,(exp2(float(bits & 4095u)/120.)-1.)*100.));
 }
 
+// How far a place lies above the middle of a sheet, in its spreads along the light.
+float sheetSteps(vec3 sheet, float height) { return (height-sheet.y)/(max(.06,cloudSun.y)*sheet.z); }
+
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
 // line would show from high up, unless there are no clouds beyond it.
@@ -72,7 +75,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         vec2 w = mix(1.-f,f,vec2(o));
         vec3 sheet = sheetIn(q,cell.w); // depth, height and spread
         if (sheet.x > 0.) {
-            float t = (height-sheet.y)/(max(.06,sun.y)*sheet.z);
+            float t = sheetSteps(sheet,height);
             float lid = w.x*w.y*sheet.x/(1.+exp(clamp(1.7*t,-40.,40.)));
             a.above += lid;
             a.lid += lid;
@@ -149,7 +152,7 @@ float cloudShade(vec3 p) {
         vec2 away = at-vec2(q);
         vec3 sheet = sheetIn(q,cell.w);
         float above = 0.;
-        if (sheet.x > 0.) above += sheet.x/(1.+exp(clamp(1.7*(height-sheet.y)/(max(.06,sun.y)*sheet.z),-40.,40.)));
+        if (sheet.x > 0.) above += sheet.x/(1.+exp(clamp(1.7*sheetSteps(sheet,height),-40.,40.)));
         if (cell.x > 0.) above += cell.x/(1.+exp(min(40.,1.7*(place-cell.y)/cell.z)));
         share += cellWeight(away.x)*cellWeight(away.y)*exp(-.7*above);
     }
