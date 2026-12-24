@@ -14,7 +14,7 @@ layout(std430,binding=0) readonly buffer Centers { vec4 center[]; };
 #define SORT_ACCESS readonly // only the sort pass writes
 #endif
 layout(std430,binding=2) SORT_ACCESS buffer Sort {
-    uvec4 draw[16]; // near ones first, see rasterSplats in splat.cpp
+    uvec4 draw[16]; // batches from near to far, see rasterSplats in splat.cpp
     uvec4 drawn;    // all of them together
     uint bins[65536];
     uint indices[]; // depth keys followed by the sorted point IDs

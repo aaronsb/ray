@@ -29,9 +29,10 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
-    // Without batches the list is drawn from its far end, for cards that keep half floats.
+    // The list begins with the farthest. Batches walk it from its end, so that
+    // pieces at equal depth keep their order. Cards that keep half floats draw it as it is.
     uint batch = view.pass & 255u, batches = view.pass >> 8;
-    uint id = indices[view.count+(batches == 0u ? drawn.x-1u-gl_InstanceIndex : drawn.x*batch/batches+gl_InstanceIndex)];
+    uint id = indices[view.count+(batches == 0u ? gl_InstanceIndex : drawn.x-1u-drawn.x*batch/batches-gl_InstanceIndex)];
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
     float z = dot(view.forward,d);
