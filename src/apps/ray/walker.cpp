@@ -346,6 +346,13 @@ void Walker::start(const Vec3& eye) {
     w.grounds = w.leap = false;
 }
 
+bool Walker::startAbove(const Vec3& eye, float ground) {
+    setFloor(ground);
+    fly(eye.y - ground > 30);
+    start(eye);
+    return impl->flies;
+}
+
 void Walker::jump() { impl->leap = true; }
 
 bool Walker::step(double seconds, const Input& in, float azimuth, float elevation) {

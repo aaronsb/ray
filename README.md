@@ -17,7 +17,7 @@ Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-c
 ## Quick start
 
 Build from the repository root. You need a C++17 compiler, CMake 3.20 or newer,
-Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc`, and Bullet.
+Qt 6 Core, Gui and Widgets, Vulkan headers and loader, `glslc` and `spirv-opt` from the Vulkan SDK, and Bullet.
 The renderer needs a graphical session and a Vulkan device with ray queries,
 acceleration structures, deferred host operations and buffer device addresses.
 The shader target is Vulkan 1.2.
@@ -90,6 +90,7 @@ and the [amber studio scene](docs/examples/amber-dragon.scene).
 | [tour](scenes/planet/tour.scene) | From among the trees to 400 km and back in a minute |
 | [village](scenes/planet/village.scene), [field](scenes/planet/field.scene), [town](scenes/planet/town.scene), [snow](scenes/planet/snow.scene) | Lamps at night, up to 1,856 of them |
 | [spheres](scenes/planet/spheres.scene) | A mirror, a glass ball and a lamp in the woods |
+| [crystals](scenes/planet/crystals.scene) | Clear crystals up to 700 m tall in the valley |
 | [cornell-meadow](scenes/planet/cornell-meadow.scene) | A Cornell box with a hole in its roof, in a mountain meadow |
 
 Press **F7** to walk. Move with WASD and the mouse, and tap space twice to start or end flight. In flight, W goes where you look, space climbs, and shift is faster. The speed grows with the height.
@@ -133,6 +134,7 @@ ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/live_splats.py
 python3 tests/lamp_shadows.py
+python3 tests/places.py
 python3 tests/images.py
 python3 tests/splats.py
 python3 tests/textures.py
