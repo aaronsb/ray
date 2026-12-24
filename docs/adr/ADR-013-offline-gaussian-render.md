@@ -16,7 +16,7 @@ Ray can already export a Gaussian PLY. The camera discovers surface points, then
 - The export stores 8-bit display color, so light cannot be accumulated, separated or changed afterward.
 - The light it samples comes from interactive mode, with one diffuse bounce, clamped bright samples, moving meshes left out of the bounce and a fixed stopping point. More time does not remove these limits.
 
-Interactive mode must answer immediately. Producing a Gaussian dataset can take minutes or hours. One set of limits cannot serve both.
+Interactive mode must respond immediately. Producing a Gaussian dataset can take minutes or hours. One set of limits cannot serve both.
 
 ## Proposed decision
 
@@ -45,7 +45,7 @@ The same work queue can serve both modes. Offline it ranks Gaussians by remainin
 
 ### Splat assets
 
-The operator proposes going past whole scenes: ship objects as reusable assets. An asset would hold three parts.
+The proposal can go past whole scenes: ship objects as reusable assets. An asset would hold three parts.
 
 - **Gaussians** for the look, in the object's own space. Copies share them and differ only in their transform.
 - **A volume**, such as a distance field or a simplified mesh. Physics collides with it, and light rays use it for shadows and bounce, so nothing has to trace the Gaussians.
@@ -55,7 +55,7 @@ A whole-scene bake stores finished light, and that light is wrong as soon as an 
 
 The purpose is larger scenes that keep ray-traced light: rays meet the volumes, and the eye sees the Gaussians. A tree grown from an L-system is a good first asset. It is costly as geometry, its leaves are masked cards, and one bake can serve a forest. Selecting a part with a distance field could also hand that part to physics, so a branch could sway or break off.
 
-Timings of 22 December 2026 on a Radeon RX 7900 XTX, 800 × 600 with an orbiting camera, show where this can pay off:
+Timings of 22 December 2026 on a Radeon RX 7900 XTX, 800 × 600 with an orbiting camera, show where this can help:
 
 | Scene | Time per frame |
 | --- | ---: |
@@ -64,7 +64,7 @@ Timings of 22 December 2026 on a Radeon RX 7900 XTX, 800 × 600 with an orbiting
 | 1.1 million Gaussians | 9.4 ms |
 | 3.1 million Gaussians | 22.5 ms |
 
-Copies of solid meshes are already cheap to trace, so Gaussians do not win by default. They have to win by detail: a distant copy must shrink to a few hundred Gaussians, which a mesh with masked leaves cannot do gracefully. Coarser versions of each asset are therefore part of the design. Ray also tests mesh instances one after another. Putting them in one ray tracing hierarchy would help large scenes with or without Gaussians.
+Copies of solid meshes are already cheap to trace, so Gaussians are not faster by default. Their advantage has to come from levels of detail: a distant copy must shrink to a few hundred Gaussians, which a mesh with masked leaves cannot do gracefully. Coarser versions of each asset are therefore part of the design. Ray also tests mesh instances one after another. Putting them in one ray tracing hierarchy would help large scenes with or without Gaussians.
 
 #### First test, 22 December 2026
 
@@ -127,7 +127,7 @@ The second experiment uses the glass spheres and cube of [caustics-box](../../sc
 
 Longer renders keep improving, with most of the gain in the first 1,024 passes. Interactive mode stops at 128. Finer cells lose light because the photon table drops a cell when both of its slots are taken, and the lit floor needs about 3.9 of 4.2 million slots at 0.005. Depositing on the Gaussians would remove the table.
 
-A 200 million photon hint also shows where detail is needed. In a CPU study of the same floor, 16,384 patches placed by photon contrast lost 2.9% of the light's detail, against 3.2% for 65,536 evenly spaced patches.
+A pass of 200 million photons also shows where detail is needed. In a CPU study of the same floor, 16,384 patches placed by photon contrast lost 2.9% of the light's detail, against 3.2% for 65,536 evenly spaced patches.
 
 ### Placement by detail, 22 December 2026
 

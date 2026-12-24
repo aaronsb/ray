@@ -32,7 +32,7 @@ Ray projects its existing colors for the camera, a mirror or a local probe.
 The live collectors continue to refine native lighting. A capture keeps its
 original coefficients until you [export a new dataset](splats/round-trip.md).
 
-This page is about rooms and single objects. A landscape is too large for these measurements, so its ground and plants use maps of their shadows and [remembered rays to the sun and to lamps](planet.md#light). Solids and meshes that a scene brings to a land keep the patches described here.
+This page is about rooms and single objects. A landscape is too large for these measurements, so its ground and plants use maps of their shadows and [cached rays to the sun and to lamps](planet.md#light). Solids and meshes that a scene brings to a land keep the patches described here.
 
 ## Try it in the viewer
 
@@ -154,10 +154,10 @@ Traced for every pixel, a glowing sphere needs four shadow rays, or 16 in the so
 
 1. **Find a cell.** A cell is a small cube of space for surfaces facing one way. It spans 8 to 16 pixels at any distance, and there is room for 262,144 of them. Cells outside the view stay for 1,200 frames without costing any rays.
 2. **Test the lamps.** Before a frame is drawn, each cell in view sends one ray to every lamp, from a point that a pixel just shaded. A lamp that stands still is tested 64 times and then once every 16 frames, until it or a shape moves.
-3. **Ask the neighbors.** A cell joins its findings with those of the cells around it. If all of them saw a lamp, or none did, the pixels trust that.
-4. **Trace the edges.** Where the findings differ, a shadow edge is near. Those lamps share up to 16 rays per pixel, spread by how much light each one could add. The limit holds for any number of lamps.
+3. **Merge with the neighbors.** A cell joins its results with those of the cells around it. If all of them saw a lamp, or none did, the pixels use that result.
+4. **Trace the edges.** Where the results differ, a shadow edge is near. Those lamps share up to 16 rays per pixel, spread by how much light each one could add. The limit holds for any number of lamps.
 
-Each pixel still works out its own light from the shape and distance of the lamp. Only the question of what the lamp can see is shared, so textures and outlines stay sharp. Point lights use the same path. The sun, spotlights and glowing panels do not. The first 32 lamps have cells, and later ones go straight to step 4.
+Each pixel still works out its own light from the shape and distance of the lamp. Only the visibility of the lamp is shared, so textures and outlines stay sharp. Point lights use the same path. The sun, spotlights and glowing panels do not. The first 32 lamps have cells, and later ones go straight to step 4.
 
 A shadow thinner than a cell can be missing until a test ray meets it. Soft edges show slightly more grain than with full tracing. Press **F4** to compare the two. Exports and `--screenshot` always trace every lamp for every pixel, while **Ctrl+Shift+P** saves the view as shown. The title of a separate viewer window counts the cells in use.
 
