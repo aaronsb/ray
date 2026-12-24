@@ -96,26 +96,34 @@ void HighClouds::raise(const Tile& t, const Storm& s, std::vector<Puff>& out) co
         q.area = float(p.area * scale * scale), q.substance = s.substance, q.heap = true;
         out.push_back(q);
     }
-    // At the top the air can rise no further. It spreads, most of all downwind,
-    // and thins out to ice.
+    // At the top the air can rise no further and spreads. The anvil is some 2 km
+    // thick over the tower, reaches little upwind, and thins out for 40 to 110 km
+    // downwind into fibers of ice.
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 63})};
-    const double reach = 2.4 * tall;
-    const int plates = t.level == finest ? 320 : t.level < lastStorm ? 90 : 24;
-    const double size = std::sqrt(320. / plates);
+    const double reach = tall * (4.5 + 7 * random.uniform()), broad = .85 * tall;
+    const int plates = t.level == finest ? 520 : t.level < lastStorm ? 130 : 30;
+    const double size = std::sqrt(520. / plates);
+    const uint8_t thinned = s.substance == 0 ? 1 : s.substance; // drops freeze
     for (int k = 0; k < plates; ++k) {
-        const double r = std::sqrt((k + .5) / plates), a = k * M_PI * (3 - std::sqrt(5.)) + random.normal(.1);
-        // An egg with its blunt end upwind.
-        const double x = reach * (.36 + .62 * r * std::cos(a)), z = reach * r * std::sin(a) * (.26 + .10 * r * std::cos(a));
-        const double thin = std::min(1., std::hypot(x, z) / reach), high = tall * (.90 + .025 * thin + .008 * random.normal(1));
-        const Vec at = foot + along * x + across * z + s.up * high;
-        const float wide = float(.060 * tall * size), depth = float(5 * std::exp(-3.2 * thin) + .30 * (1.1 - r));
-        put(out, at, {along, across, s.up}, 1.7f * wide, wide, float(tall * (.030 - .018 * thin)), depth, s.substance == 0 && thin > .3 ? uint8_t(1) : s.substance);
+        // More of them near the tower, where it is thick.
+        const double slot = std::fmod(k * .61803398875 + .5, 1.), u = (k + .5) / plates, x = reach * std::pow(u, 1.7), far = x / reach, side = 1.1 * std::log((slot + .03) / (1.03 - slot)) / 1.6;
+        const double half = broad * (.42 + 1.1 * std::pow(far, .6)), z = .5 * half * side, edge = std::exp(-.35 * side * side);
+        const double upwind = random.normal(.10 * tall) * (1 - far), thick = tall * (.045 * std::exp(-3.2 * far) + .010);
+        const double high = tall * (.985 - .05 * std::exp(-3.2 * far) + .008 * random.normal(1));
+        const Vec at = foot + along * (.12 * tall + x + upwind) + across * z + s.up * high;
+        const float wide = float(tall * (.085 + .05 * far) * size), long_ = float(wide * (1.3 + 4.5 * far));
+        const float depth = float((6 * std::exp(-6 * far) + 1.1 * std::pow(1 - far, 1.4)) * edge * std::exp(random.normal(.12 + .7 * far)));
+        put(out, at, {along, across, s.up}, long_, wide, float(thick), depth, thinned);
     }
-    // Rain hides what lies behind it.
-    for (int k = 0; k < (t.level < lastStorm ? 14 : 3); ++k) {
-        const double x = random.normal(.10 * tall), z = random.normal(.08 * tall);
-        const float half = .5f * s.base;
-        put(out, foot + along * x + across * z - s.up * (.45 * s.base), {along, across, s.up}, float(.07 * tall), float(.06 * tall), half, .5f, s.substance);
+    // Rain hangs from the whole base and fades on its way down.
+    const int curtains = t.level == finest ? 46 : t.level < lastStorm ? 12 : 3;
+    for (int k = 0; k < curtains; ++k) {
+        const double r = std::sqrt((k + .5) / curtains), a = 2.399963 * k, x = tall * (-.02 + .36 * r * std::cos(a)), z = tall * .27 * r * std::sin(a), strong = std::exp(random.normal(.5)) * (1.15 - .7 * r);
+        for (int part = 0; part < 3; ++part) {
+            const double down = s.base * (.12 + .27 * part);
+            const float wide = float(tall * .050 * std::sqrt(46. / curtains));
+            put(out, foot + along * (x - .12 * down) + across * z - s.up * down, {along, across, s.up}, wide, wide, float(.17 * s.base), float(strong * (part == 0 ? .30 : part == 1 ? .19 : .08)), s.substance);
+        }
     }
 }
 
