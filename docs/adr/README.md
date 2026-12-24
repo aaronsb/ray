@@ -25,7 +25,7 @@ For today’s implementation see [architecture](../architecture.md),
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
 | [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
 | [019 · Places in nested frames](ADR-019-places-in-nested-frames.md) | Working draft. How a spot on a planet gets an address, and how more bodies could fit in later. |
-| [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. Built, with first pictures. The limits on time have not been checked yet. |
+| [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. Built and measured. Storms cost more than the limit until hidden pieces are skipped. |
 
 The repository has no record numbered 007.
 

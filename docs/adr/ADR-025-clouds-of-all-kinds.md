@@ -1,6 +1,6 @@
 # ADR-025: Clouds of all kinds, in sheets that follow the weather
 
-> Working draft. All but point 5 is built and tested on the processor. The first pictures from the graphics card led to repairs of the light, and the limits have not been checked yet.
+> Working draft with measurements. All but point 5 is built. The storm views cost more than the limit below, see Cost.
 
 Status: Draft
 Date: 2026-12-23
@@ -102,7 +102,26 @@ Sources, and what was chosen by eye, are on [a page of figures](../cloud-figures
 
 At 1920 x 1200 on the 7900 XTX: 2 ms more per frame than today in the worst sky, 15 % more Gaussians in the usual ones, no more video memory than today's buffers, and 1.5 times today's time for a tile. Cumulus looks as today, within noise.
 
-## Evidence, 23 December 2026
+## Cost, 24 December 2026
+
+Radeon RX 7900 XTX, 1833 x 997 pixels, Gaussians fixed at .60 pixels, two runs of each sky in turns with one camera, median frame time on the card.
+
+| View | New sky | `today` | More, as measured | More, at one clock | Gaussians |
+| --- | --- | --- | --- | --- | --- |
+| Tropical storm | 10.3 ms | 8.3 ms | 1.9 | 4.5 | 2.00 M, 40 % more |
+| `storm-front` | 9.3 ms | 7.1 ms | 2.2 to 2.3 | 2.0 to 2.2 | 1.20 M, 58 % more |
+| Near a line of storms | 7.9 ms | 6.6 ms | 1.3 | .9 to 1.0 | .71 M, 31 % more |
+| `fair` | 10.9 ms | 10.1 ms | .5 to .8 | 1.0 to 1.5 | 2.58 M, 18 % more |
+
+The card runs faster when it has more to do, some 1,800 MHz in place of 1,450, which hides part of the cost of the tropical storm. The column for one clock scales by the pass that lights the air, whose work hardly depends on the clouds, so it is an estimate.
+
+The limit of 2 ms does not hold for the tropical storm and for `storm-front`. All of the difference is in the draw, and most of that is cloud nobody sees: in the tropical storm a pixel gets some 170 to 220 layers, and about 45 would do. Drawing from front to back and skipping closed pixels is work of its own.
+
+An attempt to let clouds hide what lies behind them by the depth of the last frame, as forest does, was measured and is not part of this. It saves .7 to 1.2 ms at the storm front, but costs .7 ms in today's sky, and in a fast turn dark holes open where a cloud uncovers something.
+
+Memory on the card stays the same, 5,220 MiB in both skies.
+
+## Evidence, 24 December 2026
 
 Fourteen injected faults, such as warm and cold fronts swapped, each failed their check in `tests/kinds.cpp`.
 
@@ -116,11 +135,14 @@ Fourteen injected faults, such as warm and cold fronts swapped, each failed thei
 
 ## Left out for now
 
-Known limits of what is built. The first three show in pictures.
+Known limits of what is built. All but the last show in pictures.
 
 - **The wall around the eye.** The eye of a tropical storm is a hole in the shield with single towers around it, where a real one has a closed ring.
 - **Rain that one sees fall.** Curtains below a storm are drawn, but nothing falls and nothing gets wet.
 - **Weather that travels.** Lows and fronts stand still in the sky, which drifts as a whole. Each sheet would need its own wind.
+- **Rain on high ground.** Where rain or a low sheet reaches the ground, stripes show, most likely since each wide Gaussian is cut off at the depth of its middle.
+- **Storms at the edge of the shadow map.** The map of the clouds' shadows reaches 50 km to each side of the light. Low sun and a storm beyond that make a tower as bright as its anvil. With 80 km it is dark, as it should be, but a wider map has coarser cells.
+- **Very close up** the bubbles of a storm are large and soft.
 - **Further kinds:** the species of the WMO, fog as a kind, dry lines, the broad rain behind a line of storms.
 
 ## Open questions
