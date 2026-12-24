@@ -80,6 +80,12 @@ int main() {
         for (int i = 0; i < 100; ++i) room.step(6, refresh, false, 0);
         check(room.now == 4 * million, "a few slow frames change nothing");
     }
+    { // The desktop or another program takes the GPU for some frames, again and again.
+        SplatRoom room{4 * million, 4 * million, 7};
+        const float late[] = {22, 20, 14, 15, 8, 6, 6, 6, 6, 6, 11, 14, 14, 16, 12, 14};
+        for (int i = 0; i < 2000; ++i) room.step(i % 60 < 16 ? late[i % 60] : 7, refresh, false, 0);
+        check(room.now == 4 * million, "nor do those that another program slows down");
+    }
     { // Times of the old view say nothing about the new one.
         SplatRoom room{4 * million};
         room.step(1, refresh, true, 0);
