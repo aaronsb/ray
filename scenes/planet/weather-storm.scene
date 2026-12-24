@@ -1,6 +1,6 @@
-; A tropical storm with its eye, from 600 km up.
-; One of six skies that are hard to draw, see docs/adr/ADR-025.
+; A tropical storm with its eye, from 450 km up.
+; One of seven skies that are hard to draw, see docs/adr/ADR-025.
 (include "world.inc")
 (planet (weather storm))
 (sun (azimuth 218) (elevation 35) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(camera (at 0 600000 500000) (target 0 0 0))
+(camera (at 22000 450000 150000) (target 22000 0 -171000))

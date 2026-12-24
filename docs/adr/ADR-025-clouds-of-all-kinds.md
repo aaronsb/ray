@@ -58,7 +58,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Heights and d
    - *Veils* (cirrostratus, altostratus, nimbostratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
    - *Cirrus*: tufts of 9 to 17 fibers that fall out of a small head and trail behind it, grown in tiles of 33 km. Wider tiles show flat cells.
    - *Altocumulus, cirrocumulus*: rolls and grains side by side, 340 and 210 m apart. They should look [1 to 5 degrees and below 1 degree wide](https://cloudatlas.wmo.int/en/clouds-genera-altocumulus.html).
-   - *Cumulonimbus*: three models of 9,000 Gaussians with an anvil and rain, at fixed places up to tiles of 262 km, with fewer Gaussians further away.
+   - *Cumulonimbus*: families of 3 to 8 on one bank of low cloud, since cold air that flows out of an old storm lifts the warm air beside it. The seed gives places and ages, and the age gives height, anvil, rain, and how much of a tower has turned from drops with a hard edge to soft ice.
    - *Cumulus, stratocumulus, stratus*: the models of today, scaled to their layer.
 
    Near and far tiles hide the same share of the sky, which a test measures, also with a source that is no weather.
@@ -72,14 +72,15 @@ A gas giant is meant to use the same list, with haze for a bottom. Heights and d
 
 7. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus at 2 km and a cirrus at 9 km spreads the shade over the clear air between them. So heaps and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. A ray of sunlight crosses both in the same cell, so there is no second look-up.
 
-8. **A scene asks for weather by name,** `(planet (weather warm-front))`. The sky is turned until the best example is above the start, and `(weather today)`, or no name, keeps the present sky. `(cover .6)` sets how much of the planet clouds cover. Six scenes look for faults of the renderer:
+8. **A scene asks for weather by name,** `(planet (weather warm-front))`. The sky is turned until the best example is above the start, and `(weather today)`, or no name, keeps the present sky. `(cover .6)` sets how much of the planet clouds cover. Seven scenes look for faults of the renderer:
 
    | Name | View that is hard to draw |
    | --- | --- |
    | `fair` | A deck of cumulus from just below and just above, and a flight through one |
    | `warm-front` | The edge of the veil across a mirror, later a lake, and thin ice before the sun |
    | `overcast` | A dark base above bright ground |
-   | `thunderstorm` | A tower lit from the side at sunset |
+   | `thunderstorm` | Towers lit by a low sun |
+   | the same, `weather-storm-line.scene` | After sunset: tops glow, and their bank lies in the shadow of the Earth |
    | `storm` | The whole spiral from orbit, down to the eye |
    | `wisps` | High cirrus at sunset, lit from below |
 

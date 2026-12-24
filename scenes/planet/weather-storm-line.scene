@@ -1,0 +1,7 @@
+; A line of thunderstorms after sunset, 40 to 85 km away. The sun still lights
+; the tops, and the bank of low cloud lies in the shadow of the Earth.
+; One of seven skies that are hard to draw, see docs/adr/ADR-025.
+(include "world.inc")
+(planet (weather thunderstorm))
+(sun (azimuth -116) (elevation -3) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at -179680.06 -2443 -82218) (target -178752.95 -2327 -81851.6))
