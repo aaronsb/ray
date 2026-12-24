@@ -10,7 +10,7 @@ Reversibility: reversible, today's sky stays in the code, the same to the last b
 
 ## What a cloud is
 
-A cloud is matter in suspension: small particles held in a carrier. Drops in air, ice, dust, smoke and ash are the same thing to Ray, and a haze in a nave is one as well. Four things describe it, and all are data:
+A cloud is matter in suspension: small particles held in a carrier. Drops, ice, dust, smoke and ash are the same thing to Ray, and so is haze in a nave. Four things describe it, and all are data:
 
 - **A substance,** a row of numbers: light scattered and absorbed for each unit of depth in three colors, a lobe forward and one back with their mix, and light of its own.
 - **How much,** as an optical depth.
@@ -25,7 +25,7 @@ The planet has cumulus everywhere. Real kinds come in company: cirrus announces 
 
 ## What a generator hands over
 
-Ray draws the clouds it is given. Which clouds stand where is the answer of a generator, and ours, points 1 to 4, is a simple stand-in with just enough weather for every kind of sky.
+Which clouds stand where is the answer of a generator. Ours, points 1 to 4, is a simple stand-in with just enough weather for every kind of sky.
 
 For any place and width of cell it hands over **a list of layers**, of any length. Each has a kind, which selects its shapes, the name of its substance, the share of the sky it covers, base and top in meters, an optical depth, and later its wind. The engine, points 5 to 7, asks for nothing else.
 
@@ -55,22 +55,22 @@ A gas giant is meant to use the same list, with haze for a bottom. Heights and d
 4. **Each sheet moves with its own wind,** by one more frame like that of ADR-018: about 1, 1.5 and 2.5 times the wind of the scene. The state moves with the lower sheet, and tiles of the others are made again when they have slid 20 km against it, after some 25 minutes.
 
 5. **Shapes near, cells far, one Gaussian for what a pixel can show.** Clouds above the heaps have a quadtree of their own (`high_clouds.cpp`), which knows no weather and asks any source for its layers.
-   - *Veils* (cirrostratus, altostratus, nimbostratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
+   - *Veils* (cirrostratus, altostratus, nimbostratus, stratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
    - *Cirrus*: tufts of 9 to 17 fibers that fall out of a small head and trail behind it, grown in tiles of 33 km. Wider tiles show flat cells.
    - *Altocumulus, cirrocumulus*: rolls and grains side by side, 340 and 210 m apart. They should look [1 to 5 degrees and below 1 degree wide](https://cloudatlas.wmo.int/en/clouds-genera-altocumulus.html).
    - *Cumulonimbus*: families of 3 to 8 on one bank of low cloud, since cold air that flows out of an old storm lifts the warm air beside it. The seed gives places and ages, and the age gives height, anvil, rain, and how much of a tower has turned from drops with a hard edge to soft ice.
-   - *Cumulus, stratocumulus, stratus*: the models of today, scaled to their layer.
+   - *Cumulus, stratocumulus*: the models of today, scaled to their layer.
 
    Near and far tiles hide the same share of the sky, which a test measures, also with a source that is no weather.
 
-6. **One light for all** (`cloudLight`). Light goes through a few rounds of bounces, each time losing what the substance absorbs. Three rules follow from depth and shape alone:
+6. **One light for all** (`cloudLight`). Light goes through a few rounds of bounces, each time losing what the substance absorbs. Three rules follow from depth and shape:
    - *Thin:* later rounds count for as much as there is to bounce on, 1 - exp(-1.5 depth). Before, thin cloud was too bright.
    - *Wide, flat and thick:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth). Before, rain clouds were lit from 900 m above their base on.
    - *A heap* keeps the rule it had.
 
-   A scene adds a substance as `(material rust (type suspension) (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so with rows from publications. Halos are later work.
+   A scene adds a substance as `(material rust (type suspension) (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so. Halos are later work.
 
-7. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus at 2 km and a cirrus at 9 km spreads the shade over the clear air between them. So heaps and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. A ray of sunlight crosses both in the same cell, so there is no second look-up.
+7. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So heaps and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up.
 
 8. **A scene asks for weather by name,** `(planet (weather warm-front))`. The sky is turned until the best example is above the start, and `(weather today)`, or no name, keeps the present sky. `(cover .6)` sets how much of the planet clouds cover. Seven scenes look for faults of the renderer:
 
@@ -88,7 +88,7 @@ Sources, and what was chosen by eye, are on [a page of figures](../cloud-figures
 
 ## Limits
 
-Set before the first picture, at 1920 x 1200 on the 7900 XTX: 2 ms more per frame than today in the worst sky, 15 % more Gaussians in the usual ones, no more video memory than today's buffers, and 1.5 times today's time for a tile. Heaps of water look as today, within noise.
+At 1920 x 1200 on the 7900 XTX: 2 ms more per frame than today in the worst sky, 15 % more Gaussians in the usual ones, no more video memory than today's buffers, and 1.5 times today's time for a tile. Heaps of water look as today, within noise.
 
 ## Evidence, 23 December 2026
 

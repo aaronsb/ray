@@ -140,6 +140,48 @@ int main() {
             }
         printf("%zu storms in a tile of 262 km, %zu in the 64 tiles below it, %zu the same\n", far, near, same);
         check(far > 5 && near == far && same == far, "storms do not depend on the level");
+
+        // Storms are nearly never lonely, and those side by side differ in age.
+        std::vector<HighClouds::Storm> many;
+        for (int k = 0; k < 25; ++k) {
+            const Tile t = Planet::under(beside(unit(Planet::start), (k % 5 - 2) * 2.6e5, (k / 5 - 2) * 2.6e5), 11);
+            for (const auto& s : h.storms(t))
+                if (std::none_of(many.begin(), many.end(), [&](const auto& o) { return o.up == s.up; })) many.push_back(s);
+        }
+        size_t lonely = 0;
+        double young = 0, old = 0, youngs = 0, olds = 0, step = 0;
+        for (const auto& s : many) {
+            double nearest = 1e9, other = 0;
+            for (const auto& o : many) {
+                const double d = std::acos(std::min(1., dot(o.up, s.up))) * Planet::radius;
+                if (o.up != s.up && d < nearest) nearest = d, other = std::abs(o.age - s.age);
+            }
+            lonely += nearest > 45e3, step += other;
+            (s.age < .3 ? young : old) += s.top - s.base, (s.age < .3 ? youngs : olds) += 1;
+            check(s.age >= 0 && s.age <= 1 && s.top > s.base + 1500, "a storm has an age and a height");
+        }
+        printf("%zu storms, %zu of them alone, neighbors %.2f apart in age; young ones %.1f km tall and older ones %.1f\n", many.size(), lonely, step / double(many.size()), young / youngs / 1000, old / olds / 1000);
+        check(double(lonely) < .05 * double(many.size()), "storms stand in families");
+        check(step > .08 * double(many.size()) && old / olds > 1.4 * young / youngs, "neighbors differ in age, and age gives the height");
+
+        // The older and the higher, the more of it is ice. Below them lies a bank.
+        double ice[2]{}, all2[2]{}, bank = 0;
+        for (const auto& s : many) {
+            const Tile t = Planet::under(s.up, 11);
+            const Vec o = t.origin();
+            for (const auto& p : h.tile(t)) {
+                if (!p.heap) continue;
+                const Vec at{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
+                const double r = std::sqrt(dot(at, at)), away = std::acos(std::min(1., dot(at, s.up) / r)) * Planet::radius;
+                if (away > 9000) continue;
+                const double height = (r - Planet::radius - s.base) / (s.top - s.base);
+                if (height < .15) bank += 1. / double(many.size());
+                if (height > .3) ice[s.age > .75] += p.substance == 1, all2[s.age > .75] += 1;
+            }
+            if (&s - many.data() > 40) break;
+        }
+        printf("Of the pieces above the bank %.0f %% are ice in storms before their end, and %.0f %% in fading ones\n", 100 * ice[0] / all2[0], 100 * ice[1] / all2[1]);
+        check(ice[1] / all2[1] > 1.3 * ice[0] / all2[0], "clouds freeze as they age");
     }
     {
         const Tile t = Planet::under(Planet::start, 8);
