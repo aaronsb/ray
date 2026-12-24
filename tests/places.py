@@ -6,6 +6,7 @@ import time
 
 from PIL import Image
 
+import gpu
 from live_splats import Viewer
 
 FIELDS = ("latitude", "longitude", "height", "heading", "pitch")
@@ -26,8 +27,7 @@ def told(viewer, *commands):
 
 def read(viewer, path):
     """The address in a picture that is on its way."""
-    viewer.wait(path.exists)
-    time.sleep(.3)
+    viewer.wait(lambda: gpu.written(path))
     with Image.open(path) as shot:
         shot.load()
         body, numbers = shot.info["Place"].split("@")

@@ -7,6 +7,7 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 
+import gpu
 from live_splats import Viewer, difference, write_room
 
 DARK = "(physics off) (sun (intensity 0) (ambient 0)) (background 0 0 0) (render (caustics off) (focal-length 20))\n"
@@ -15,8 +16,7 @@ DARK = "(physics off) (sun (intensity 0) (ambient 0)) (background 0 0 0) (render
 def shot(viewer, path):
     path.unlink(missing_ok=True)
     viewer.send("save-image", str(path))
-    viewer.wait(path.exists)
-    time.sleep(.1)
+    viewer.wait(lambda: gpu.written(path))
     with Image.open(path) as image:
         return image.convert("RGB")
 

@@ -79,8 +79,7 @@ class Viewer:
             time.sleep(.25)
             path.unlink(missing_ok=True)
             self.send("save-image", str(path))
-            self.wait(path.exists)
-            time.sleep(.1)
+            self.wait(lambda: gpu.written(path))
             with Image.open(path) as shot:
                 shot = shot.convert("RGB")
             if last is not None and difference(last, shot) < .05:
@@ -222,8 +221,7 @@ def test_moving_mesh_keeps_bounce_light(folder):
         for viewer, name in ((first, "still"), (second, "spinning")):
             path = folder / f"{name}.png"
             viewer.send("save-image", str(path))
-            viewer.wait(path.exists)
-            time.sleep(.3)
+            viewer.wait(lambda: gpu.written(path))
             with Image.open(path) as shot:
                 width, height = shot.size
                 shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
