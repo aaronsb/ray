@@ -1,4 +1,5 @@
 #include "land_solids.h"
+#include "workers.h"
 #include <algorithm>
 #include <future>
 #include <map>
@@ -18,15 +19,11 @@ uint64_t keyOf(const Tile& t, int piece) { return uint64_t(t.face) << 58 | uint6
 Tile tileOf(uint64_t key) { return {int(key >> 58), int(key >> 52 & 63), int64_t(key >> 28 & 0xffffff), int64_t(key >> 4 & 0xffffff)}; }
 
 struct Made { std::array<std::shared_ptr<const Solids::Piece>, parts * parts> pieces; };
-} // namespace
 
-struct LandSolids::Impl {
+// What pieces are made from. Threads share it, and may outlive who asked.
+struct Source {
     Land land;
     std::optional<Planet> planet;
-    struct Entry { std::shared_future<Made> made; uint64_t used = 0; };
-    mutable std::mutex lock;
-    mutable std::map<uint64_t, Entry> tiles;
-    mutable uint64_t now = 0;
 
     Made make(const Tile& t) const {
         std::vector<QVector3D> point;
@@ -64,7 +61,7 @@ struct LandSolids::Impl {
         }
         Made out;
         for (int k = 0; k < parts * parts; ++k) {
-            auto piece = std::make_shared<Piece>();
+            auto piece = std::make_shared<Solids::Piece>();
             piece->origin = origin;
             const auto add = [&](const QVector3D& p) { piece->corners.push_back({p.x(), p.y(), p.z()}); };
             for (int j = k / parts * part; j < (k / parts + 1) * part; ++j)
@@ -83,9 +80,18 @@ struct LandSolids::Impl {
         return out;
     }
 };
+} // namespace
 
-LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet) : impl(std::make_unique<Impl>()) { impl->land = land, impl->planet = planet; }
-LandSolids::~LandSolids() = default; // waits for what is still being made
+struct LandSolids::Impl {
+    std::shared_ptr<const Source> source;
+    struct Entry { std::shared_future<Made> made; uint64_t used = 0; };
+    std::mutex lock;
+    std::map<uint64_t, Entry> tiles;
+    uint64_t now = 0;
+};
+
+LandSolids::LandSolids(const Land& land, const std::optional<Planet>& planet) : impl(std::make_unique<Impl>()) { impl->source = std::make_shared<Source>(Source{land, planet}); }
+LandSolids::~LandSolids() = default;
 
 void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>& out) const {
     const int level = std::clamp(int(std::floor(std::log2(std::max(size, 1e-3) / 2))), 0, 5);
@@ -99,7 +105,7 @@ void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>
     // the faces of a planet.
     const int n = int(std::ceil(reach / (.4 * piece)));
     Vec east{1, 0, 0}, south{0, 0, 1};
-    if (impl->planet) {
+    if (impl->source->planet) {
         const double r = length(at);
         const Vec up{at[0] / r, at[1] / r, at[2] / r}, away = std::abs(up[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0};
         east = {away[1] * up[2] - away[2] * up[1], away[2] * up[0] - away[0] * up[2], away[0] * up[1] - away[1] * up[0]};
@@ -111,7 +117,7 @@ void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>
         for (int i = -n; i <= n; ++i) {
             Vec p;
             for (size_t k = 0; k < 3; ++k) p[k] = at[k] + reach * (east[k] * i + south[k] * j) / n;
-            if (impl->planet) {
+            if (impl->source->planet) {
                 const Tile t = Planet::under(p, level);
                 const auto [x, z] = Planet::within(p, t);
                 add(t, x, z);
@@ -124,7 +130,7 @@ void LandSolids::near(const Vec& at, double reach, double size, std::vector<Key>
         }
 }
 
-std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait) const {
+std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait, double far) const {
     auto& m = *impl;
     const uint64_t tile = key & ~uint64_t(15);
     std::shared_future<Made> made;
@@ -132,7 +138,10 @@ std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait) const
         std::lock_guard hold(m.lock);
         auto& e = m.tiles[tile];
         if (!e.made.valid()) {
-            e.made = std::async(std::launch::async, [&m, tile] { return m.make(tileOf(tile)); }).share();
+            auto task = std::make_shared<std::packaged_task<Made()>>([source = m.source, tile] { return source->make(tileOf(tile)); });
+            e.made = task->get_future().share();
+            if (wait) (*task)();
+            else Workers::ground().add(far, [task] { (*task)(); });
             // The least recently used ones are evicted.
             while (m.tiles.size() > 48) {
                 auto oldest = m.tiles.end();
@@ -151,7 +160,7 @@ std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait) const
 }
 
 Vec LandSolids::gravity(const Vec& at) const {
-    if (!impl->planet) return {0, -pull, 0};
+    if (!impl->source->planet) return {0, -pull, 0};
     const double r = length(at);
     return {-pull * at[0] / r, -pull * at[1] / r, -pull * at[2] / r};
 }

@@ -2,10 +2,14 @@
 // picture shows, wherever it is.
 #include "../src/apps/ray/land_solids.h"
 #include "../src/apps/ray/land_frame.h"
+#include "../src/apps/ray/workers.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <future>
+#include <string>
 
 using parametric::Land;
 using parametric::Planet;
@@ -32,7 +36,7 @@ static double clear(const Solids& solids, const Vec& at) {
     solids.near(at, 2, .3, keys);
     double least = 1e9;
     for (const auto key : keys) {
-        const auto piece = solids.piece(key, true);
+        const auto piece = solids.piece(key, true, 0);
         const V p(float(at[0] - piece->origin[0]), float(at[1] - piece->origin[1]), float(at[2] - piece->origin[2]));
         const auto corner = [&](size_t i) { return V(piece->corners[i][0], piece->corners[i][1], piece->corners[i][2]); };
         for (size_t i = 0; i < piece->corners.size(); i += 3) {
@@ -63,7 +67,7 @@ int main() {
     check(!keys.empty() && keys.size() <= 4, "few pieces lie within some meters");
     size_t shared = 0, corners = 0, trunks = 0;
     for (const auto key : keys) {
-        const auto p = solids->piece(key, true);
+        const auto p = solids->piece(key, true, 0);
         if (p->origin != ground.origin) continue;
         check(p->corners.size() == 16 * 16 * 6, "a piece has 16 x 16 cells");
         // Each cell is cut along the more level of its two ways across.
@@ -92,7 +96,7 @@ int main() {
     size_t wanted = 0;
     for (const auto& p : planet->plants(ground)) wanted += Land::models()[p.model].trunk > 0;
     for (const auto key : keys)
-        if (const auto p = solids->piece(key, true); p->origin == ground.origin)
+        if (const auto p = solids->piece(key, true, 0); p->origin == ground.origin)
             for (const auto& post : p->posts) ++trunks, check(post.radius > .03 && post.radius < .7, "trunks are as thick as trunks");
     printf("%zu trunks on the tile of the start\n", trunks);
     check(trunks == wanted && trunks > 20, "every tree has a trunk, and once");
@@ -184,6 +188,51 @@ int main() {
         printf("When the frame of the scene moves by 20 km, a rolling ball is at most %.4f m off its way\n", most);
         check(size(f.body(0).velocity) > .5 || size({last[0], last[1], last[2]}) > 3, "the ball has rolled");
         check(most < .02, "and does not jump with the frame of the scene");
+    }
+
+    // 128 bodies, each 3 km from the next, want ground at once. A few threads
+    // make it, and all bodies come to rest. Down a long slope a box tumbles for
+    // some minutes.
+    {
+        const auto threads = [] {
+            int n = 0;
+            for (const auto& t : std::filesystem::directory_iterator("/proc/self/task")) n += t.exists();
+            return n;
+        };
+        const int before = threads();
+        Fall f(solids);
+        for (int i = 0; i < 128; ++i) {
+            const Vec at = beside(*planet, Planet::start, 3000. * (i % 12 - 6), 3000. * (i / 12 - 5));
+            f.drop(i % 2 ? Kind::Box : Kind::Teapot, raised(at, 2));
+        }
+        int most = 0, frames = 0;
+        double longest = 0;
+        for (; f.running() && frames < 60 * 400; ++frames) {
+            const auto from = std::chrono::steady_clock::now();
+            f.advance(1. / 60);
+            longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+            if (frames < 600) most = std::max(most, threads());
+            std::this_thread::sleep_for(std::chrono::microseconds(frames < 600 ? 2000 : 200)); // threads need real time
+        }
+        int moving = 0, below = 0;
+        for (size_t i = 0; i < f.count(); ++i) moving += !f.body(i).rests, below += clear(*solids, f.body(i).at) > .6;
+        printf("128 bodies 3 km apart need %d threads more, and %.1f ms for the longest frame. %d still move after %.0f s\n", most - before, longest, moving, frames / 60.);
+        check(most - before <= Workers::ground().size() && Workers::ground().size() <= 4, "a fixed number of threads makes the ground");
+        check(!moving && !below, "and all bodies come to rest on it");
+    }
+    // The nearest job comes first.
+    {
+        Workers one(1);
+        std::mutex lock;
+        std::string order;
+        lock.lock();
+        one.add(0, [&] { std::lock_guard hold(lock); });
+        for (const char c : {'5', '2', '4', '1', '3', '6'}) one.add(c - '0', [&, c] { std::lock_guard hold(lock); order += c; });
+        std::promise<void> last;
+        one.add(9, [&] { last.set_value(); });
+        lock.unlock();
+        last.get_future().wait();
+        check(order == "123456", "the nearest ground is made first");
     }
 
     // How far the ground of the next coarser tiles lies from this, for what

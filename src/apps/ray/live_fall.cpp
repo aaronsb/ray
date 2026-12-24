@@ -143,6 +143,9 @@ void RayRenderer::LiveFall::advance(double seconds) {
     // The view does not start anew. Only pixels where a body or its shadow
     // moves do, see bodyMoves in field/landscape.glsl.
     if (!running()) return;
+    Vec3 eye;
+    r.m_camera.getPosition(eye.x, eye.y, eye.z);
+    fall->viewer = r.m_land->frame.toWorld({eye.x, eye.y, eye.z});
     fall->advance(r.m_capturePending ? 1. / 60 : seconds);
     r.m_window->requestUpdate();
     // The pixels of the last one that comes to rest still have to settle.
@@ -195,7 +198,7 @@ bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reac
     bool all = true;
     for (const auto key : keys) {
         if (ground.count(key)) continue;
-        if (const auto piece = solids->piece(key, false)) walker.addGround(key, *piece, toScene(piece->origin, {})), ground.emplace(key, piece);
+        if (const auto piece = solids->piece(key, false, 0)) walker.addGround(key, *piece, toScene(piece->origin, {})), ground.emplace(key, piece);
         else all = false;
     }
     for (auto it = ground.begin(); it != ground.end();)

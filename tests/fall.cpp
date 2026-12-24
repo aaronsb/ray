@@ -32,7 +32,7 @@ struct Ramp : Solids {
         for (int64_t i = cell(p[0] - reach, 0); i <= cell(p[0] + reach, 0); ++i)
             for (int64_t j = cell(p[2] - reach, 2); j <= cell(p[2] + reach, 2); ++j) out.push_back(uint64_t(i) << 32 | uint64_t(j));
     }
-    std::shared_ptr<const Piece> piece(Key key, bool wait) const override {
+    std::shared_ptr<const Piece> piece(Key key, bool wait, double) const override {
         if (late && !wait && at[0] + (double(key >> 32) - (1 << 30)) * wide >= from) return nullptr;
         ++made;
         auto p = std::make_shared<Piece>();
@@ -51,7 +51,7 @@ struct Ramp : Solids {
 // Nothing at all.
 struct Space : Solids {
     void near(const Vec&, double, double, std::vector<Key>&) const override {}
-    std::shared_ptr<const Piece> piece(Key, bool) const override { return nullptr; }
+    std::shared_ptr<const Piece> piece(Key, bool, double) const override { return nullptr; }
     Vec gravity(const Vec&) const override { return {}; }
 };
 static void run(Fall& f, double seconds) { for (int k = 0; k < int(std::lround(seconds * 60)); ++k) f.advance(1. / 60); }

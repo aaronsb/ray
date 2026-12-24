@@ -27,8 +27,9 @@ class Solids {
     // The pieces within reach of a place. Details much smaller than `size` may
     // be missing from them.
     virtual void near(const Vec& at, double reach, double size, std::vector<Key>& out) const = 0;
-    // One of them, or nothing if it is still being made and nobody waits.
-    virtual std::shared_ptr<const Piece> piece(Key key, bool wait) const = 0;
+    // One of them, or nothing if it is still being made and nobody waits. Of
+    // several, the one that is the least far away is made first.
+    virtual std::shared_ptr<const Piece> piece(Key key, bool wait, double far) const = 0;
     virtual Vec gravity(const Vec& at) const = 0; // m/s2
 };
 
@@ -51,6 +52,7 @@ class Fall {
     int threads = 1;     // with the one that calls, 8 at most
     bool wait = false;   // for ground that is not made yet. Otherwise a body hangs in the air until then
 
+    Vec viewer{}; // ground below the bodies nearest to it is made first
     // How far from the viewer a place out of view is, or below 0 in view. When
     // there is no room for a new body, the furthest one at rest and out of view
     // gives way, or else the oldest.

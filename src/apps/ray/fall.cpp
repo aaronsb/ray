@@ -1,5 +1,6 @@
 #include "fall.h"
 #include "jolt_contact.h"
+#include "workers.h"
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
@@ -183,6 +184,7 @@ struct Fall::Impl {
         std::vector<JPH::BodyID> bodies;
         std::shared_ptr<const Solids::Piece> piece;
         std::future<std::vector<Made>> making; // beside the steps
+        std::shared_ptr<char> wanted;          // as long as this is here
         bool laid = false;
         uint32_t users = 0;
     };
@@ -288,10 +290,15 @@ struct Fall::Impl {
     }
     // Whether a piece is in place. Its shape takes .3 ms, so a thread makes it,
     // unless somebody waits.
-    bool lay(Ground& g, Solids::Key key) {
+    bool lay(Ground& g, Solids::Key key, double far) {
         if (g.laid) return true;
-        if (!g.piece && !(g.piece = solids->piece(key, own.wait))) return false;
-        if (!g.making.valid()) g.making = std::async(own.wait ? std::launch::deferred : std::launch::async, [piece = g.piece, bounce = float(own.bounce)] { return shape(*piece, bounce); });
+        if (!g.piece && !(g.piece = solids->piece(key, own.wait, far))) return false;
+        if (!g.making.valid()) {
+            auto task = std::make_shared<std::packaged_task<std::vector<Made>()>>([piece = g.piece, bounce = float(own.bounce)] { return shape(*piece, bounce); });
+            g.making = task->get_future(), g.wanted = std::make_shared<char>();
+            if (own.wait) (*task)();
+            else Workers::ground().add(far, [task, wanted = std::weak_ptr<char>(g.wanted)] { if (!wanted.expired()) (*task)(); });
+        }
         if (!own.wait && g.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
         for (const auto& made : g.making.get()) {
             JPH::BodyCreationSettings s(made.shape, in(g.piece->origin), JPH::Quat::sIdentity(), JPH::EMotionType::Static, still);
@@ -313,10 +320,11 @@ struct Fall::Impl {
         keys.clear();
         solids->near(next, 2 * radius + 1 + speed * ahead / 2 + 5 * ahead * ahead, radius, keys);
         bool all = true, enough = true;
+        const double far = length(at - own.viewer);
         for (const auto key : keys) {
             auto& g = ground[key];
             ++g.users;
-            all &= lay(g, key);
+            all &= lay(g, key, far);
         }
         if (!all) {
             // It goes on as long as what is missing is out of reach.

@@ -23,7 +23,7 @@ class LandSolids : public Solids {
     LandSolids(const parametric::Land& land, const std::optional<parametric::Planet>& planet);
     ~LandSolids() override;
     void near(const Vec& at, double reach, double size, std::vector<Key>& out) const override;
-    std::shared_ptr<const Piece> piece(Key key, bool wait) const override;
+    std::shared_ptr<const Piece> piece(Key key, bool wait, double far) const override;
     Vec gravity(const Vec& at) const override;
 
   private:
