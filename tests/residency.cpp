@@ -62,34 +62,33 @@ static void rules() {
         s.frame(e), check(s.gave(What::Forget, 1) && s.gave(What::Make, 5), "system memory drops the oldest");
         s.frame(a), check(a[0].at.version && s.gave(What::Forget, 2), "a tile that comes back is a new one");
     }
-    { // Among wanted tiles rank decides, and only when it differs clearly.
+    { // Rank decides who is served first. A wanted tile gives way to none.
         Small s(setup(16, 0, {{{2}}}, 1000));
-        W w{wish(1, 4), wish(2, 8), wish(3, 4.5f)};
+        W w{wish(1, 4), wish(2, 8), wish(3, 4.5f)}, v{wish(1, 4), wish(2, 8)};
         for (int k = 0; k < 4; ++k) s.frame(w);
         check(s.t.state(w[0].at) == State::System && s.t.state(w[2].at) == State::Video, "the lowest rank waits");
-        w[0].rank = 5;
-        for (int k = 0; k < 4; ++k) s.frame(w), check(s.orders.empty(), "tiles of about the same rank do not take turns");
-        w[0].rank = 6;
-        s.frame(w, 3), check(s.orders.empty() && s.t.state(w[2].at) == State::Leaving, "a tile that a frame may read keeps its place");
-        s.frame(w, 3), s.frame(w, 3);
-        check(!s.count(What::Send), "also in the frames after it");
-        s.frame(w, 3), check(s.gave(What::Leave, 3) && s.gave(What::Send, 1), "and then gives it to the one of higher rank");
+        w[0].rank = 1000;
+        for (int k = 0; k < 4; ++k) s.frame(w), check(s.orders.empty(), "and goes on waiting, whatever its rank, as long as the others are wanted");
+        v[0].at = w[0].at, v[1].at = w[1].at;
+        s.frame(v, 3), check(s.orders.empty() && s.t.state(w[2].at) == State::Leaving, "a tile that a frame may read keeps its place");
+        s.frame(v, 3), check(!s.count(What::Send), "also in the frame after it");
+        s.frame(v, 3), check(s.gave(What::Leave, 3) && s.gave(What::Send, 1), "and then gives it to the one that waits");
     }
-    { // Roots and parents of what is shown stay, whatever their rank.
+    { // Roots stay when nobody asks for them.
         Small s(setup(16, 0, {{{3}}}, 300));
-        W w{wish(1, 0, 100, Residency::Root), wish(2, 0), wish(3, 1)};
-        for (int k = 0; k < 3; ++k) {
-            w[2].flags = Residency::Shown, w[1].parent = w[0].at, w[2].parent = w[1].at;
-            s.frame(w);
-        }
-        check(s.t.state(w[1].at) == State::Video, "all three fit");
-        w.push_back(wish(4, 100)), w[3].flags = 0;
-        s.frame(w), s.frame(w);
-        check(s.t.state(w[0].at) == State::Video && s.t.state(w[1].at) == State::Video && s.t.state(w[2].at) == State::Leaving, "the shown tile goes, and not those above it");
-        check(s.t.totals().system == 400, "all that is wanted is made, also beyond the limit");
-        W far{wish(5, 1), wish(6, 1), wish(7, 1)};
+        W w{wish(1, 0, 100, Residency::Root), wish(2, 0), wish(3, 1)}, far{wish(5, 1), wish(6, 1), wish(7, 1)};
+        for (int k = 0; k < 2; ++k) s.frame(w);
         for (int k = 0; k < 5; ++k) s.frame(far);
-        check(s.t.state(w[0].at) == State::Video, "a root stays when nobody asks for it");
+        check(s.t.state(w[0].at) == State::Video && s.t.state(w[1].at) == State::Stale, "a root stays, and the others go");
+    }
+    { // With next to no memory, all that is wanted is made and sent. Nothing more is kept.
+        Small s(setup(200, 0, {{{100}}}, 1));
+        W w, v;
+        for (uint64_t k = 1; k <= 60; ++k) w.push_back(wish(k, float(k))), v.push_back(wish(100 + k, float(k)));
+        for (int k = 0; k < 4; ++k) s.frame(w);
+        check(std::all_of(w.begin(), w.end(), [&](auto& x) { return s.t.state(x.at) == State::Video; }), "the limit holds back no wanted tile");
+        for (int k = 0; k < 6; ++k) s.frame(v);
+        check(std::all_of(v.begin(), v.end(), [&](auto& x) { return s.t.state(x.at) == State::Video; }) && s.t.totals().system == 6000, "and those out of use are gone");
     }
     { // An old handle is noticed, also one of another table.
         Small s(setup(4, 7, {{{10}}}, 1000)), other(setup(4, 8, {{{10}}}, 1000));

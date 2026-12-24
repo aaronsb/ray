@@ -159,7 +159,6 @@ struct RayRenderer::LiveLand {
     void plantAll(VkCommandBuffer cmd, Node& n);
     void wantGrass();
     bool lacking() const;
-    static int64_t rooms(TileStore::Pool pool);
     void plant(VkCommandBuffer cmd, uint32_t base, const Node& n, uint32_t from, uint32_t count);
     parametric::Transform placed(const Node& n, const Plant& p, const Frame& in) const;
     parametric::Transform placed(const Node& n, const Frame& in) const;

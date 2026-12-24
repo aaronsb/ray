@@ -408,13 +408,8 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         found = &store->add(key, std::move(fresh));
     }
     Node& n = node(*found);
-    // Where there is plenty of room, the rank of a tile that is there is of no use.
-    if (store->want(n, parent) && (!n.ready || store->left(n.pool) < rooms(n.pool) / 64)) rank(n);
+    if (store->want(n, parent) && !n.ready) rank(n);
     return n;
-}
-
-int64_t RayRenderer::LiveLand::rooms(TileStore::Pool pool) {
-    return pool == TileStore::Ground ? groundSlots : pool == TileStore::Trees ? treeSlots : pool == TileStore::Clouds ? skySlots : tilePages;
 }
 
 void RayRenderer::LiveLand::rank(Node& n) const {
@@ -713,7 +708,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         }
         wantGrass();
         store->ask([&](TileStore::Tile& t) {
-            if (t.small >= 0) plantSmall(cmd, node(t));
+            plantSmall(cmd, node(t));
             node(t).stamp = ++stamps;
         });
         for (auto* n : shown[Forest])

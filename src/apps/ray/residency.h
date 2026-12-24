@@ -8,12 +8,14 @@
 // tile, starts no thread, reads no clock and allocates only when it is made.
 //
 // Nothing is dropped because time has passed. When room is needed, tiles that
-// nobody wants go first, those out of use for longest before the others. Then a
-// wanted one may go, lowest rank first, for one that counts clearly more. Roots
-// and parents of what is shown stay. A place in video memory is free again when
-// the card has finished the last frame that could read or write it. System memory
-// only limits what is kept for later. A wanted tile is made in any case, or the
-// view could never be complete.
+// nobody wants go, those out of use for longest before the others. A place in
+// video memory is free again when the card has finished the last frame that could
+// read or write it.
+//
+// The limit on system memory counts for tiles out of use only, and is no limit of
+// the whole. A wanted tile is made in any case. Else a machine with little free
+// memory would show coarser land, and a picture for a file would wait forever for
+// its last tiles. The pools bound what the wanted ones take, see TileStore.
 //
 // A frame goes like this:
 //   begin
@@ -149,8 +151,6 @@ class Residency {
     struct Amount { uint64_t units = 0, tiles = 0; };
     struct Pool {
         Idle idle;
-        std::vector<Turn> wanted;      // of its tiles, the lowest rank first
-        bool listed = false;
         uint64_t tooMuch = 0;          // so many units could not be found in this call
         Limit most;
         Amount used, leaving, claimed; // claimed by tiles that wait until a frame is done
@@ -182,7 +182,7 @@ class Residency {
     void release();
     void forget(uint32_t i);
     void freeEntry(uint32_t i);
-    bool pick(Pool& from, Amount need, float rank);
+    bool pick(Pool& from, Amount need);
     Room videoRoom(const Entry& e);
     void dropVideo(uint32_t i);
     void makeRoom(uint64_t bytes);

@@ -113,20 +113,26 @@ int main() {
             w.shown.clear(), w.store.clear(), w.now = 0;
         }
     }
-    int waited = 0;
-    for (; !w.settled() || waited < 3; w.frame())
-        if (++waited == 5000) {
-            const auto& all = w.store.wanted();
-            printf("%zu tiles are wanted, %td of them not there, and %llu bytes held\n", all.size(), std::count_if(all.begin(), all.end(), [](auto* t) { return !t->ready; }), (unsigned long long)w.store.held());
-            fail("a camera at rest gets all of its tiles");
-        }
+    const auto settle = [&] {
+        int waited = 0;
+        for (; !w.settled() || waited < 3; w.frame())
+            if (++waited == 5000) {
+                const auto& all = w.store.wanted();
+                printf("%zu tiles are wanted, %td of them not there, and %llu bytes held\n", all.size(), std::count_if(all.begin(), all.end(), [](auto* t) { return !t->ready; }), (unsigned long long)w.store.held());
+                fail("a camera at rest gets all of its tiles");
+            }
+    };
+    settle();
     const size_t wanted = w.store.wanted().size();
     check(most <= 190000000, "tiles hold more than allowed");
     check(w.store.started > 600, "the test makes few tiles");
-    // Another program needs memory.
-    w.store.limit(wanted * 283000 + 1000);
+    // Other programs take all memory. What is wanted stays, and is made elsewhere too.
+    w.store.limit(1);
     for (int k = 0; k < 20; ++k) w.frame();
-    check(w.settled() && w.store.held() <= wanted * 283000 + 1000 && w.store.count() <= wanted + 6, "with less memory only wanted tiles stay, and all of those");
+    check(w.settled() && w.store.count() <= wanted + 6 && w.store.held() <= (wanted + 6) * 283000, "without memory to spare only wanted tiles stay, and all of those");
+    fly(-1), settle();
+    for (int k = 0; k < 20; ++k) w.frame();
+    check(w.settled() && w.store.held() <= (w.store.wanted().size() + 6) * 283000, "without memory to spare all tiles of another place are made");
     if (w.reader.valid()) w.reader.wait();
     printf("%llu tiles made, %llu of them again, at most %.0f MB, %zu wanted at rest\ntile store ok\n", (unsigned long long)w.store.started, (unsigned long long)w.store.again, double(most) * 1e-6, wanted);
 }

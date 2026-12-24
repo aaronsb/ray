@@ -2,13 +2,9 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstring>
-#include <functional>
 
 namespace {
 constexpr uint64_t lastFrame = (uint64_t(1) << 31) - 1;
-// A wanted tile gives way only to one that counts this much more. Else two
-// tiles of about the same rank would take turns.
-constexpr float clearly = 1.25f;
 uint32_t bits(float rank) { // in the same order as the numbers, none of which is negative
     uint32_t out;
     std::memcpy(&out, &rank, sizeof out);
@@ -23,10 +19,7 @@ Residency::Residency(const Setup& s) : number(s.number), systemMost(s.system), e
     buckets.assign(size, none);
     for (auto* list : {&unused, &touched, &before, &empties, &picked}) list->reserve(s.entries);
     asking.reserve(s.entries);
-    for (uint32_t p = 0; p < pools; ++p) {
-        pool[p].most = s.video[p];
-        if (s.video[p].units) pool[p].wanted.reserve(s.entries);
-    }
+    for (uint32_t p = 0; p < pools; ++p) pool[p].most = s.video[p];
     for (uint32_t i = s.entries; i--;) entries[i].version = std::max(1u, s.first), unused.push_back(i);
 }
 
@@ -70,7 +63,7 @@ void Residency::plan(uint32_t sends, uint32_t makes, std::vector<Order>& orders,
     out = &orders, most = orders.size() + room;
     settle();
     release();
-    for (auto& p : pool) p.listed = false, p.claimed = {}, p.tooMuch = ~uint64_t(0);
+    for (auto& p : pool) p.claimed = {}, p.tooMuch = ~uint64_t(0);
     // What nobody wants, and what holds nothing, only takes an entry.
     while (!empties.empty() && orders.size() + 3 <= most) {
         const uint32_t i = empties.back();
@@ -280,41 +273,16 @@ void Residency::makeRoom(uint64_t bytes) {
     while ((unused.size() < missing || system + bytes > systemMost) && resting.first != none && out->size() + 3 <= most) drop(resting.first);
 }
 
-// Picks tiles of a pool that hold `need` together: those out of use, then wanted
-// ones of a rank clearly below. False if there are not enough, and then none is
-// dropped.
-bool Residency::pick(Pool& from, Amount need, float rank) {
+// Picks tiles out of use that hold `need` together. False if there are not
+// enough in the pool, and then none is dropped.
+bool Residency::pick(Pool& from, Amount need) {
     picked.clear();
-    const auto enough = [&] { return !need.units && !need.tiles; };
-    const auto fits = [&] { return out->size() + 2 * picked.size() + 3 <= most; };
-    const auto take = [&](uint32_t i) {
-        const uint64_t own = entries[i].units;
-        need.units -= std::min(need.units, own), need.tiles -= std::min<uint64_t>(need.tiles, own > 0);
-        picked.push_back(i);
-    };
-    for (uint32_t i = from.idle.first; !enough() && fits() && i != none; i = entries[i].idle[1].after)
-        if (entries[i].units) take(i);
-    if (!enough() && !from.listed) {
-        from.wanted.clear();
-        const auto own = uint8_t(&from - pool.data());
-        for (const uint32_t i : touched) {
-            const auto& e = entries[i];
-            if (e.used == asked && e.state == State::Video && e.pool == own && e.units && !e.held && !e.root) from.wanted.push_back({bits(e.rank), i});
+    for (uint32_t i = from.idle.first; i != none && (need.units || need.tiles) && out->size() + 2 * picked.size() + 3 <= most; i = entries[i].idle[1].after)
+        if (const uint64_t own = entries[i].units) {
+            need.units -= std::min(need.units, own), need.tiles -= std::min<uint64_t>(need.tiles, 1);
+            picked.push_back(i);
         }
-        std::make_heap(from.wanted.begin(), from.wanted.end(), std::greater<>());
-        from.listed = true;
-    }
-    const size_t idle = picked.size();
-    while (!enough() && fits() && !from.wanted.empty()) {
-        const uint32_t i = from.wanted.front().place;
-        if (rank <= entries[i].rank * clearly) break;
-        std::pop_heap(from.wanted.begin(), from.wanted.end(), std::greater<>());
-        from.wanted.pop_back();
-        take(i);
-    }
-    if (enough()) return true;
-    for (size_t k = idle; k < picked.size(); ++k) from.wanted.push_back({bits(entries[picked[k]].rank), picked[k]}), std::push_heap(from.wanted.begin(), from.wanted.end(), std::greater<>());
-    return false;
+    return !need.units && !need.tiles;
 }
 
 Residency::Room Residency::videoRoom(const Entry& e) {
@@ -324,7 +292,7 @@ Residency::Room Residency::videoRoom(const Entry& e) {
     if (taken.units > p.most.units || taken.tiles > p.most.tiles) {
         // Those that ask later have a lower rank and find no more than this one.
         if (e.units > p.most.units || e.units >= p.tooMuch) return Room::No;
-        if (!pick(p, {taken.units - std::min<uint64_t>(taken.units, p.most.units), taken.tiles - std::min<uint64_t>(taken.tiles, p.most.tiles)}, e.rank)) {
+        if (!pick(p, {taken.units - std::min<uint64_t>(taken.units, p.most.units), taken.tiles - std::min<uint64_t>(taken.tiles, p.most.tiles)})) {
             p.tooMuch = e.units;
             return Room::No;
         }

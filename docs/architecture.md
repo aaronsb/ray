@@ -96,10 +96,10 @@ A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_la
 
 - **Nothing is dropped because time has passed.** When room is needed, tiles that the view does not need go first, those out of use for longest before the others.
 - **Places on the card come in five kinds:** slots for ground, for whole trees, for single clouds and for small plants, and pages of 256 Gaussians. A lack of one never drops another.
-- **When a kind has no room left,** a tile may take the place of one in view that looks clearly smaller, by a factor of 1.25. The coarser tile around that one shows instead. Tiles that others need as a fallback stay, and so do the coarsest.
+- **What the view needs stays,** and so do the coarsest tiles, which stand in for all others.
 - **A place is used again** only when the card has finished the last frame that could read it.
 - **A tile that leaves the card** keeps its copy in system memory. It is made again only when that copy had to go too.
-- **System memory** for tiles is a quarter of what is free on the machine, 8 GB at most. Ray looks about once a second and gives memory back when other programs need it. Tiles that the view needs stay in any case, even when they take more than that. `RAY_LAND_MEMORY` sets the limit in megabytes instead. `--stats` shows both figures.
+- **System memory** for tiles is a quarter of what is free on the machine, 8 GB at most. Ray looks about once a second and gives memory back when other programs need it. This is a limit for tiles out of use and not for the whole. Tiles that the view needs are always made and always stay, or a machine with little free memory would show coarser land, and a picture for a file would wait forever. On a planet they take about 1.7 GB when every place on the card is in use. `RAY_LAND_MEMORY` sets the limit in megabytes instead. `--stats` shows both figures.
 
 If the view needs more than fits, detail falls: coasts first, then the extra detail in the middle of the picture, then the reach of whole trees. When the middle has no extra detail left, the largest tiles that wait are refused, and the coarser one around them stays.
 

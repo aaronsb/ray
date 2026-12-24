@@ -82,13 +82,11 @@ class TileStore {
     void wantGrass(Tile& t, float urgency) { grass.push_back({&t, urgency}); }
     void mow(Tile& t); // and now they do not
     // Tells the table what the walk asked for, and starts what is missing. Calls
-    // put(tile) for each that gets its small plants, or loses them.
+    // put(tile) for each that gets its small plants.
     template <class Put> void ask(Put&& put) {
         tell();
         orders.clear();
         table->plan(64, ~0u, orders, 4096, 1u << Grass);
-        for (const auto& [t, urgency] : grass) // one that counts more may have taken the place
-            if (t->small >= 0 && table->state(t->grass) != Residency::State::Video) t->small = -1, put(*t);
         follow(put);
     }
 
@@ -110,8 +108,11 @@ class TileStore {
     // ---- Memory
 
     // By default a quarter of what is free on this machine, at most 8 GB. What
-    // tiles hold counts as free, or they would crowd themselves out. Those that
-    // are wanted stay in any case.
+    // tiles hold counts as free, or they would crowd themselves out. This is for
+    // tiles out of use, and no limit of the whole. Those that are wanted are made and
+    // stay in any case. For a planet they take about 1.7 GB when every place on the
+    // card is in use: 24 million Gaussians of 56 bytes, 1,536 tiles of ground with
+    // 164 KB each, and little for trees. Tiles that wait for a place come on top.
     void limit(uint64_t bytes) { table->limit(fixed = allowed = bytes); }
     static uint64_t share(uint64_t available, uint64_t held) { return std::min(most, (available + held) / 4); }
     static constexpr uint64_t most = 8'000'000'000;
