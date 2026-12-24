@@ -290,7 +290,7 @@ for adjusting a live lens.
 
 `walk` sets the eye height of the [walking camera](scene-controls.md#walk-through-a-scene)
 above the floor, in scene units. The default is 1.6, which suits a scene in
-meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
+meters. A building scaled by 0.4 needs 0.64. Walking speed, jump, step height
 and body width grow with it.
 
 ```lisp
@@ -323,8 +323,8 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 `clear` keeps the plants of a `land` or a `planet` off a place, such as a
 street. The box is the lowest x and z, then the highest, in coordinates of the
-scene, and it is as high as the world. `margin` makes it wider on all sides and
-is 0 without one. No tree and no small plant has its foot in there, though a
+scene, and it has no limit in height. `margin` makes it wider on all sides and
+is 0 without one. No tree and no small plant stands in there, though a
 crown or a tuft can lean over the edge. Forest in the distance leaves out the
 same places. Repeat the form for more boxes. They may overlap, and thousands
 are fine. Other plants, and the ground itself, stay as they were.

@@ -151,7 +151,7 @@ struct Walker::Impl {
         normal = hit.m_hitNormalWorld.normalized();
         return true;
     }
-    // Move, and spend what a surface stops on sliding along it.
+    // Move, and turn what a surface stops into sliding along it.
     btVector3 slide(btVector3 from, const btVector3& move, bool level) const {
         btVector3 left = move, normal, corner(0, 0, 0);
         for (int i = 0; i < 4; ++i) {
@@ -344,6 +344,13 @@ void Walker::start(const Vec3& eye) {
     w.spare = w.rise = 0;
     w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
+}
+
+bool Walker::startAbove(const Vec3& eye, float ground) {
+    setFloor(ground);
+    fly(eye.y - ground > 30);
+    start(eye);
+    return impl->flies;
 }
 
 void Walker::jump() { impl->leap = true; }

@@ -637,6 +637,10 @@ void RayRenderer::startNextFrame() {
         m_reportedOrbit = orbit;
         emit static_cast<RayWindow*>(m_window)->orbitChanged(orbit[0], orbit[1], orbit[2], orbit[3], orbit[4]);
     }
+    if (const auto here = place(); here && !(here == m_reportedPlace)) {
+        m_reportedPlace = here;
+        emit static_cast<RayWindow*>(m_window)->placeChanged();
+    }
     m_lastFrameTime = now;
     const auto frame = m_window->currentFrame();
     if (m_stats) noteFrame(interval);
@@ -690,6 +694,7 @@ void RayRenderer::startNextFrame() {
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     const auto recording = m_frameTimer.nsecsElapsed();
     recordComputeCommands(cmdBuf);
+    m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
 
     m_frameIndex++;
     m_totalFrames++;
@@ -2651,7 +2656,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
     if (m_land) {
-        // Light remembered from before a tile came late is in doubt. Its age
+        // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
         if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
@@ -3739,6 +3744,8 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    // The camera may have moved on since the frame in the picture.
+    if (m_recordedPlace && !ply) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
     return ply ? exported : image.save(filename);
 }
 
@@ -3865,7 +3872,7 @@ bool RayRenderer::viewpoint(const std::string& name) {
 
 bool RayRenderer::setExposure(float stops, bool adapts) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
-    // An eye that adapts reads its own picture, and a white one tells it little.
+    // Automatic exposure reads its own picture, and a white one tells it little.
     m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();
@@ -3873,44 +3880,75 @@ bool RayRenderer::setExposure(float stops, bool adapts) {
     return true;
 }
 
-bool RayRenderer::fieldKey(int key) {
-    if (!m_viewpoints.empty() && key == Qt::Key_Home) return viewpoint("home");
-    for (const auto& [name, preset] : m_viewpoints)
-        if (key == Qt::Key_A + preset.key - 'a') return viewpoint(name);
-    if (m_splatPass && splatKey(key)) return true;
-    // Physics scenes own their unmodified keys. Do not steal a binding.
-    if (m_physics && key != Qt::Key_BracketLeft && key != Qt::Key_BracketRight && key != Qt::Key_F10 && key != Qt::Key_F4 && key != Qt::Key_F5 && key != Qt::Key_F6 && key != Qt::Key_F8 && key != Qt::Key_F9) return false;
-    if (key == Qt::Key_BracketLeft || key == Qt::Key_BracketRight) return setExposure(m_exposure + (key == Qt::Key_BracketRight ? .5f : -.5f), m_eyeAdapts);
-    if (key == Qt::Key_F10) return setExposure(m_exposure, !m_eyeAdapts);
-    if (key == Qt::Key_F4) return cacheShadows(!m_cacheShadows);
-    if (key == Qt::Key_F5) return rememberLight(!m_memoryPass);
-    if (key == Qt::Key_F6) return showSplats(!m_showSplats);
-    if (key == Qt::Key_F9) {
-        m_field.bounce = !m_field.bounce;
-        m_field.coverage = m_field.flux = false;
-    } else if (key == Qt::Key_F8 || key == Qt::Key_G) {
-        m_field.bounce = false;
-        m_field.coverage = !m_field.coverage;
-        m_field.flux = false;
-    } else if (key == Qt::Key_C) {
+// What there is, for the keys and commands that apply.
+commands::Here RayRenderer::here() const {
+    commands::Here h;
+    h.exporting = exporting(), h.walking = m_walking, h.viewpoints = !m_viewpoints.empty();
+    h.land = bool(m_land), h.planet = m_land && m_land->planet, h.landscape = m_worldTree && m_lights.haze() > 0, h.levels = bool(m_worldTree) && !m_splatPass;
+    h.room = m_field.room, h.physics = bool(m_physics), h.tracks = hasTracks();
+    h.lampMemory = m_memoryPass || canRememberLight();
+    h.capture = bool(m_splatPass), h.surface = m_splatPass && m_splats->surface, h.addedCaustics = m_causticsActive;
+    const auto add = [&](const QString& key, const QString& what) {
+        static const QStringList walk{"W", "A", "S", "D", "Space"};
+        if (!m_walking || !walk.contains(key)) h.own.push_back({key, what});
+    };
+    for (const auto& [name, preset] : m_viewpoints) add(QString(QChar(preset.key)).toUpper(), QString::fromStdString(name));
+    if (m_physics)
+        for (const auto& hook : m_physics->scene().hooks) {
+            if (hook.event != "key") continue;
+            const auto key = hook.key == "space" ? QString("Space") : QString::fromStdString(hook.key).toUpper();
+            if (commands::pressed(QKeySequence(key), h)) continue; // Ray's own comes first
+            QStringList what;
+            for (const auto& c : hook.commands) what.append(QString::fromStdString(c.name.empty() ? c.op : c.op + " " + c.name));
+            add(key, what.join(", "));
+        }
+    return h;
+}
+
+// The arguments with which a command would change nothing.
+QJsonArray RayRenderer::setting(const QString& command) const {
+    if (command == "walk") return {m_walking};
+    if (command == "exposure") return {m_exposure, m_eyeAdapts};
+    if (command == "shadow-cache") return {m_cacheShadows};
+    if (command == "light-memory") return {bool(m_memoryPass)};
+    if (command == "show-splats") return {m_showSplats};
+    if (command == "splat-geometry" || command == "splat-caustics") return {splatOverlay(command == "splat-geometry")};
+    if (command == "field-coverage") return {m_field.coverage};
+    if (command == "indirect-light") return {m_field.bounce};
+    if (command == "room-caustics") return {m_field.flux};
+    if (command == "room-polish") return {m_field.polished};
+    if (command == "room-shift") return {m_field.shifted};
+    return {};
+}
+
+// Views of the light field, one at a time, and the parts of the projection room.
+bool RayRenderer::fieldCommand(const QString& name, bool on) {
+    if (name.startsWith("room-") && !m_field.room) return false;
+    if (name == "clear-field") {
         m_field.clear = true;
-    } else if (m_field.room && key == Qt::Key_Home) {
-        m_camera = m_initialCamera;
-        if (m_land) m_land->cameraFromStart();
-    } else if (m_field.room && key == Qt::Key_R) {
-        m_field.polished = !m_field.polished;
-    } else if (m_field.room && key == Qt::Key_M) {
-        m_field.shifted = !m_field.shifted;
-        m_field.relight = true;
-    } else if (m_field.room && key == Qt::Key_V) {
-        m_field.bounce = false;
-        m_field.flux = !m_field.flux;
-        m_field.coverage = false;
-    } else
-        return false;
-    m_frameIndex = 0;
-    m_window->requestUpdate();
+    } else if (name == "room-polish") {
+        m_field.polished = on;
+    } else if (name == "room-shift") {
+        m_field.relight |= m_field.shifted != on;
+        m_field.shifted = on;
+    } else {
+        auto& view = name == "field-coverage" ? m_field.coverage : name == "indirect-light" ? m_field.bounce : m_field.flux;
+        if (on) m_field.coverage = m_field.bounce = m_field.flux = false;
+        view = on;
+    }
+    markCameraMotion();
     return true;
+}
+
+bool RayRenderer::fieldKey(int key) {
+    const auto& run = static_cast<RayWindow*>(m_window)->command;
+    if (!run) return false;
+    for (const auto& [name, preset] : m_viewpoints)
+        if (key == Qt::Key_A + preset.key - 'a') return run({"viewpoint", QString::fromStdString(name)});
+    const auto press = commands::pressed(QKeySequence(key), here());
+    if (!press || !press.command->example) return false;
+    const auto args = commands::pressArguments(press, setting(press.command->name));
+    return !args.isEmpty() && run(args);
 }
 
 void RayWindow::keyReleaseEvent(QKeyEvent* event) {
@@ -3919,12 +3957,8 @@ void RayWindow::keyReleaseEvent(QKeyEvent* event) {
 
 void RayWindow::keyPressEvent(QKeyEvent* event) {
     if (walking() && walkKey(event, true)) return;
-    if (event->key() == Qt::Key_F7 && event->modifiers() == Qt::NoModifier) {
-        if (!event->isAutoRepeat()) setWalking(!walking());
-        return;
-    }
-    if (event->key() == Qt::Key_Escape && walking()) {
-        setWalking(false);
+    if (event->key() == Qt::Key_Escape && walking()) { // also with Shift held to run
+        if (command) command({"walk", false});
         return;
     }
     if (m_renderer && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat() &&

@@ -159,7 +159,8 @@ struct RayRenderer::SplatPass {
         view.count = capacity;
         view.gain = 1;
         constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        r.createBuffer(capacity * 128ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
+        // LevelDraw in level_draw.glsl. Six floats and two packed half pairs.
+        r.createBuffer(capacity * 32ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
         r.createBuffer(capacity * 16ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, centers.handle, centers.memory);
         upload(samples, 16, [](char *p) { memset(p, 0, 16); });
         createPipelines();
@@ -712,11 +713,11 @@ struct RayRenderer::LevelPass {
         r.m_frameMoved = false;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
-        if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the opening of the eye takes a moment too
+        if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
         // It stops where a frame would take longer than 1/60 s on the GPU, and
-        // gives some back above that.
+        // draws fewer splats again above that.
         const float half = .5f * capacity, spent = r.m_shownGpuMs;
-        if (jumped) room = half, share = std::max(share, .7f); // what shows now is anyone's guess
+        if (jumped) room = half, share = std::max(share, .7f); // nothing is known about the new view
         else if (!resting) room = std::max(half, .95f * room);
         else if (resting > 15 && room < capacity && spent < 15) room = std::min(float(capacity), 1.02f * room), settling = std::max(settling, blend);
         else if (resting > 15 && room > half && spent > 18) room = std::max(half, .98f * room), settling = std::max(settling, blend);
@@ -1007,23 +1008,8 @@ bool RayRenderer::setSplatOverlay(bool geometry, bool on) {
     return true;
 }
 
-bool RayRenderer::splatKey(int key) {
-    if (key == Qt::Key_Home) {
-        m_camera = m_initialCamera;
-        if (m_land) m_land->cameraFromStart();
-    }
-    else if (m_physics && key == Qt::Key_R)
-        m_physics->command("restart", "");
-    else if (m_physics && key == Qt::Key_Space)
-        m_physics->command("pause", "");
-    else if ((m_splats->surface || m_physics) && key == Qt::Key_G)
-        return setSplatOverlay(true, !m_splatPass->geometry);
-    else if (m_splats->surface && m_causticsActive && key == Qt::Key_V)
-        return setSplatOverlay(false, m_splatPass->view.gain == 0);
-    else
-        return false;
-    markCameraMotion();
-    return true;
+bool RayRenderer::splatOverlay(bool geometry) const {
+    return m_splatPass && (geometry ? m_splatPass->geometry : m_splatPass->view.gain > 0);
 }
 
 // Place Gaussians on every matte mesh. This takes seconds, so the result
@@ -1878,7 +1864,7 @@ void RayRenderer::levelStats(stats::Figures &to) const {
     if (m_land) to.treePlants = m_worldTree->near.size();
 }
 
-// Sends the rays that pixels or splats asked for in this frame. Pass 32 sizes
+// Sends the rays that pixels or splats queued in this frame. Pass 32 sizes
 // pass 31, and then the queue is empty again.
 void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats) {
     auto vk = m_devFuncs;
@@ -1897,7 +1883,7 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
     barrier(compute, write, compute, read | write);
     start(32);
-    vk->vkCmdDispatch(cmd, 1 + (1 << 24) / 128 / 256, 1, 1); // and forgets old answers, see sizeSun
+    vk->vkCmdDispatch(cmd, 1 + (1 << 24) / 128 / 256, 1, 1); // and drops old results, see sizeSun
     barrier(compute, write, compute | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | transfer, read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
     if (m_stats) {
         const VkBufferCopy asked{12, raysAsked(m_window->currentFrame()) + (splats ? 4 : 0), 4};
@@ -1916,7 +1902,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &v = p.view.view;
     auto vk = m_devFuncs;
     if (!p.count) {
-        if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also forgets old answers
+        if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
         return;
     }
     static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
@@ -1958,7 +1944,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.down = -m_camera.up();
     v.forward = m_camera.forward();
     v.gain = 1;
-    v.meshes = 7; // tells the shaders to compare depths
+    v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);

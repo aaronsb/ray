@@ -1,4 +1,5 @@
 #pragma once
+#include "spot.h"
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,7 @@ struct Figures {
     std::optional<uint64_t> vram, vramBudget, ram; // bytes
     std::optional<double> cpu; // 100 is one core
     std::optional<uint64_t> threads;
+    std::optional<Spot> spot; // on a planet
 };
 
 // What the renderer notes for each frame, until somebody takes it.
@@ -63,17 +65,4 @@ std::vector<std::string> layout(const Figures& f, int width, bool color);
 // Draws lines from the cursor down, wipes what is below, and goes back up.
 // The cursor rests on the first line, so the next drawing covers this one.
 std::string redraw(const std::vector<std::string>& lines);
-
-// Standard output, as a log or as a display that stays in place.
-class Terminal {
-  public:
-    explicit Terminal(bool live);
-    ~Terminal();
-    Terminal(const Terminal&) = delete;
-    Terminal& operator=(const Terminal&) = delete;
-    void show(const Figures& f);
-
-  private:
-    bool live;
-};
 } // namespace stats

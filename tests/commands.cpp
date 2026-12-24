@@ -1,0 +1,350 @@
+// The table of commands: it accepts what the program always accepted, keys mean
+// one thing at a time, typed lines become commands, and the document agrees.
+//   commands_test docs/scene-controls.md           compares
+//   commands_test docs/scene-controls.md --write   puts the tables in
+#include "../src/apps/ray/commands.h"
+#include "../src/apps/ray/scene_files.h"
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <random>
+#include <set>
+using namespace commands;
+
+#define CHECK(expr)                                                              \
+    do {                                                                         \
+        if (!(expr)) return fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr), 1; \
+    } while (0)
+
+namespace {
+// How commands were checked before there was a table, word for word. Scripts
+// rely on it, so what it knows stays as it is. Do not extend it.
+bool accepted(const QJsonArray& args) {
+    if (args.isEmpty() || !args[0].isString()) return false;
+    const auto op = args[0].toString();
+    if (op == "set") return args.size() == 3 && args[1].isString() && args[2].isDouble();
+    if (op == "reload") return args.size() == 1;
+    if (op == "call" || op == "spawn" || op == "emit" || op == "repeat") {
+        if (args.size() != 2 || !args[1].isString())
+            return false;
+    } else if (op == "pause-tracks" || op == "restart-tracks" || op == "screenshot" || op == "clear" || op == "pause" || op == "restart" || op == "reset") {
+        if (args.size() != 1)
+            return false;
+    } else if (op == "save-image" || op == "export-ply") {
+        if (args.size() == 4 && op == "export-ply") {
+            if (args[2].toInt() < 2 || args[2].toInt() > 64 ||
+                args[3].toInt() < 1 || args[3].toInt() > 4096) return false;
+        } else if (args.size() != 2) return false;
+        if (!args[1].toString().endsWith(op == "save-image" ? ".png" : ".ply", Qt::CaseInsensitive))
+            return false;
+    } else if (op == "cancel-export") {
+        if (args.size() != 1) return false;
+    } else if (op == "viewpoint") {
+        if (args.size() != 2 || args[1].toString().isEmpty()) return false;
+    } else if (op == "seek-tracks") {
+        if (args.size() != 2 || !(args[1].toDouble(-1) >= 0 && args[1].toDouble() < 1e9)) return false;
+    } else if (op == "splat-count") {
+        if (args.size() != 2 || args[1].toInt() < 1000 || args[1].toInt() > 4000000) return false;
+    } else if (op == "level-pixels") {
+        if (args.size() < 3 || args.size() > 6 || args[1].toDouble() < 0 || !(args[2].toDouble() > 0)) return false;
+        if (args.size() == 6 && !(args[5].toDouble() > 0 && args[5].toDouble() <= 1)) return false;
+    } else if (op == "exposure") {
+        if (args.size() < 2 || args.size() > 3 || !args[1].isDouble() || !(std::abs(args[1].toDouble()) <= 10) || (args.size() == 3 && !args[2].isBool())) return false;
+    } else if (op == "splat-size") {
+        if (args.size() != 2 || !(args[1].toDouble() >= .05 && args[1].toDouble() <= 1)) return false;
+    } else if (op == "walk" || op == "splat-geometry" || op == "splat-caustics" || op == "show-splats" || op == "light-memory" || op == "shadow-cache" || op == "splat-levels") {
+        if (args.size() != 2 || !args[1].isBool()) return false;
+    } else if (op == "fly") {
+        if (args.size() != 1) return false;
+    } else if (op == "stride") {
+        if (args.size() != 5 || !args[4].isBool()) return false;
+        for (int i = 1; i < 4; ++i)
+            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1) return false;
+    } else if (op == "antialias") {
+        if (args.size() != 2 || !args[1].isBool()) return false;
+        return true;
+    } else if (op == "orbit" || op == "distance" || op == "turn") {
+        if (args.size() != 2 || !args[1].isDouble())
+            return false;
+        const double value = args[1].toDouble();
+        if (!std::isfinite(value) || (op == "orbit" || op == "turn" ? std::abs(value) > 360 : value < .001 || value > 1e6))
+            return false;
+    } else if (op == "select") {
+        if (args.size() != 2 || args[1].toInt(-2) < -1)
+            return false;
+    } else if (op == "move" || op == "impulse" || op == "target") {
+        if (op != "target" && (args.size() != 5 || args[1].toInt(-1) < 0))
+            return false;
+        if (op == "target" && args.size() != 4)
+            return false;
+        for (int i = args.size() - 3; i < args.size(); i++)
+            if (!args[i].isDouble() || std::abs(args[i].toDouble()) > 1e8) // a planet from far away
+                return false;
+    } else
+        return false;
+    return true;
+}
+const char* const before[] = {"set", "reload", "call", "spawn", "emit", "repeat", "pause-tracks", "restart-tracks", "screenshot", "clear", "pause", "restart", "reset", "save-image", "export-ply", "cancel-export",
+                              "viewpoint", "seek-tracks", "splat-count", "level-pixels", "exposure", "splat-size", "walk", "splat-geometry", "splat-caustics", "show-splats", "light-memory", "shadow-cache",
+                              "splat-levels", "fly", "stride", "antialias", "orbit", "distance", "turn", "select", "move", "impulse", "target", "mode", "", "Walk"};
+
+std::string show(const QJsonArray& args) { return QJsonDocument(args).toJson(QJsonDocument::Compact).toStdString(); }
+bool typedAs(const char* line, const QJsonArray& args) {
+    const auto got = parse(line);
+    if (got.error.isEmpty() && got.args == args) return true;
+    fprintf(stderr, "%s became %s %s\n", line, show(got.args).c_str(), qPrintable(got.error));
+    return false;
+}
+bool refusedWith(const char* line, const char* part) {
+    const auto got = parse(line);
+    if (got.args.isEmpty() && got.error.contains(part) && !got.error.contains('\n')) return true;
+    fprintf(stderr, "%s: %s\n", line, qPrintable(got.error));
+    return false;
+}
+QJsonArray press(const char* key, const Here& here, const QJsonArray& now = {}) {
+    const auto p = pressed(QKeySequence(key), here);
+    return p ? pressArguments(p, now) : QJsonArray();
+}
+
+constexpr char begins[] = "<!-- The table in src/apps/ray/commands.cpp writes this part. -->\n", ends[] = "<!-- End of that part. -->\n";
+int document(const QString& path, bool write) {
+    QFile file(path);
+    CHECK(file.open(QIODevice::ReadOnly));
+    auto text = QString::fromUtf8(file.readAll());
+    file.close();
+    const auto start = text.indexOf(begins), end = text.indexOf(ends);
+    CHECK(start >= 0 && end > start);
+    const auto from = start + qsizetype(qstrlen(begins));
+    const auto there = text.mid(from, end - from).split('\n'), wanted = ("\n" + markdown() + "\n").split('\n');
+    if (write) {
+        text.replace(from, end - from, wanted.join('\n'));
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(text.toUtf8()) > 0);
+        return 0;
+    }
+    int wrong = 0;
+    for (const auto& line : wanted)
+        if (!there.contains(line)) fprintf(stderr, "Missing in %s:\n  %s\n", qPrintable(path), qPrintable(line)), ++wrong;
+    for (const auto& line : there)
+        if (!wanted.contains(line)) fprintf(stderr, "Not in the table of commands:\n  %s\n", qPrintable(line)), ++wrong;
+    if (wrong || there != wanted) return fprintf(stderr, "Run commands_test %s --write\n", qPrintable(path)), 1;
+    return 0;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 2) return document(argv[1], true);
+
+    // Accepted and refused as ever. All short forms of these values, then long
+    // ones by chance, made of values that some command takes.
+    {
+        const QJsonArray values{QJsonValue(), true, false, "", "x", "a.png", "B.PNG", "a.ply", "b.Ply", ".png", -1e9, -1e8, -361, -360, -11, -10, -2, -1, -.5, 0, 1e-300, .001, .0009, .05, .049, .5, 1, 1.5, 2, 10, 10.01, 12,
+                                64, 65, 360, 361, 999, 1000, 4096, 4097, 4e6, 4000001, 1e6, 1000001, 1e8, 1.1e8, 999999999.5, 1e9, 3e9, 1e300, QJsonArray{1}, QJsonObject{}};
+        const QJsonArray likely{true, "a.ply", -1, 0, .5, 1, 2, 64, 1e9};
+        size_t yes = 0, no = 0;
+        const auto same = [&](const QJsonArray& args) {
+            const bool ever = accepted(args), now = refusal(args).isEmpty();
+            ++(ever ? yes : no);
+            if (ever != now) fprintf(stderr, "%s was %s\n", show(args).c_str(), ever ? "accepted" : "refused");
+            return ever == now;
+        };
+        std::map<QString, size_t> taken;
+        for (const char* name : before) {
+            CHECK(same({name}));
+            for (const auto& a : values) {
+                CHECK(same({name, a}));
+                for (const auto& b : values) {
+                    CHECK(same({name, a, b}));
+                    for (const auto& c : likely) CHECK(same({name, a, b, c}));
+                }
+            }
+        }
+        std::mt19937 luck(1);
+        for (int i = 0; i < 1000000; ++i) {
+            QJsonArray args{before[luck() % std::size(before)]};
+            for (size_t n = 3 + luck() % 4; n; --n) args.append(luck() % 4 ? likely[int(luck() % size_t(likely.size()))] : values[int(luck() % size_t(values.size()))]);
+            CHECK(same(args));
+            if (accepted(args)) ++taken[args[0].toString()];
+        }
+        for (const char* name : {"stride", "move", "impulse", "level-pixels", "export-ply", "target"}) CHECK(taken[name] > 10);
+        CHECK(yes > 1000 && no > 1000);
+        CHECK(!refusal({}).isEmpty() && !refusal({1}).isEmpty() && !refusal({"open"}).isEmpty());
+    }
+
+    // Addresses are checked like any other value, and the answer says what is wrong.
+    {
+        const QString valley = "1@43.6907387,-10.0435876,500.06,7.59,-5.67";
+        for (const QString& good : {valley, QString("43.7,-10.04,500"), QString("1@-90,360,1e6"), QString(" +1, 2 ,3;time=5")}) CHECK(refusal({"goto", good}).isEmpty());
+        CHECK(typedAs(("goto " + valley).toUtf8(), {"goto", valley}) && typedAs("goto '43.7, -10.04, 500'", {"goto", "43.7, -10.04, 500"}));
+        CHECK(refusedWith("goto 43.7,-10.04", "needs latitude, longitude and height") && refusedWith("goto 91,0,0", "Latitude goes from -90 to 90"));
+        CHECK(refusedWith("goto 0,0,x", "\"x\" is not a number") && refusedWith("goto 0,0,0,0,91", "Pitch goes from") && refusedWith("goto 1@1,2,3;!time=5", "time"));
+        CHECK(refusedWith("goto", "goto needs more: goto ADDRESS") && refusedWith("goto \"\"", "is not a number") && refusedWith("goto 1 2 3", "no more than 1 value"));
+        CHECK(!refusal({"goto", 5}).isEmpty() && !refusal({"goto", QJsonValue()}).isEmpty() && !refusal({"goto", QJsonArray{43.7, -10, 500}}).isEmpty());
+        Here h;
+        CHECK(noEffect({"goto", valley}, h) == "goto works only on a planet.");
+    }
+
+    // Only Developer controls could set the lens before.
+    for (const QJsonArray& good : {QJsonArray{"lens", 35, 6, .05}, {"lens", 5, .001, 0}, {"lens", 500, 1e6, 100}}) CHECK(refusal(good).isEmpty());
+    for (const QJsonArray& bad : {QJsonArray{"lens"}, {"lens", 35, 6}, {"lens", 35, 6, 0, 0}, {"lens", 4.9, 6, 0}, {"lens", 35, 0, 0}, {"lens", 35, 6, -1}, {"lens", 35, 6, true}, {"lens", "35", 6, 0}}) CHECK(!refusal(bad).isEmpty());
+
+    // The table itself.
+    {
+        std::set<QString> names;
+        for (const auto& c : table()) {
+            CHECK(names.insert(c.name).second && *c.label && QString(c.help).endsWith('.'));
+            CHECK(c.example || !c.keys.empty()); // otherwise nobody can use it
+            if (!c.example) continue;
+            const auto [args, error] = parse(c.example);
+            CHECK(error.isEmpty() && args[0] == c.name);
+            for (const auto& k : c.keys) {
+                CHECK(k.held || !QKeySequence(k.key).isEmpty());
+                // What a key sends would also be accepted when typed.
+                if (k.held) continue;
+                QJsonArray now;
+                for (const auto& a : c.arguments) now.append(a.type == Type::Switch ? QJsonValue(true) : a.type == Type::Word ? QJsonValue("x") : QJsonValue(a.most));
+                const auto sent = pressArguments({&c, &k}, now);
+                CHECK(refusal(sent).isEmpty());
+            }
+        }
+        // In any scene a key means one thing.
+        for (int bits = 0; bits < 1 << 14; ++bits) {
+            const auto on = [&](int i) { return bool(bits >> i & 1); };
+            Here h;
+            h.editor = on(0), h.walking = on(1), h.viewpoints = on(2), h.land = on(3), h.landscape = on(4), h.levels = on(5), h.room = on(6), h.physics = on(7), h.tracks = on(8), h.lampMemory = on(9);
+            h.capture = on(10), h.surface = on(11), h.addedCaustics = on(12), h.planet = on(13);
+            if ((h.room && h.capture) || (h.surface && !h.capture)) continue; // there is no such scene
+            std::map<QString, int> uses;
+            for (const auto& c : table())
+                for (const auto& k : c.keys)
+                    if (!k.held && (!c.where || c.where->here(h)) && (!k.where || k.where->here(h))) CHECK(++uses[QKeySequence(k.key).toString()] == 1);
+        }
+    }
+
+    // Keys do what they did.
+    {
+        const Here plain;
+        Here walking, room, park, bench, dispenser, land, ball;
+        ball.land = ball.landscape = ball.planet = true;
+        CHECK(press("F3", ball) == QJsonArray{"copy-address"} && press("F3", plain).isEmpty() && press("F3", land).isEmpty());
+        walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
+        park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
+        CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));
+        CHECK((press("Esc", walking, {true}) == QJsonArray{"walk", false}) && press("Esc", plain) == QJsonArray{"quit"});
+        CHECK((press("[", land, {0, true}) == QJsonArray{"exposure", -.5, true}) && (press("]", land, {9.8, false}) == QJsonArray{"exposure", 10, false}));
+        CHECK((press("F10", land, {1.5, true}) == QJsonArray{"exposure", 1.5, false}) && press("F10", plain).isEmpty());
+        CHECK((press("G", plain, {false}) == QJsonArray{"field-coverage", true}) && (press("G", bench, {true}) == QJsonArray{"splat-geometry", false}));
+        CHECK(press("G", dispenser).isEmpty() && press("C", dispenser).isEmpty() && press("Space", dispenser).isEmpty() && press("R", dispenser).isEmpty());
+        CHECK(press("C", plain) == QJsonArray{"clear-field"} && press("R", park) == QJsonArray{"restart"} && press("Space", park) == QJsonArray{"pause"});
+        CHECK((press("V", bench, {false}) == QJsonArray{"splat-caustics", true}) && press("V", park).isEmpty() && (press("V", room, {false}) == QJsonArray{"room-caustics", true}));
+        CHECK((press("Home", room) == QJsonArray{"viewpoint", "home"}) && press("Home", plain).isEmpty());
+        CHECK(press("F8", dispenser, {}).isEmpty()); // nobody knows yet whether it is on
+        for (const char* key : {"F4", "F5", "F6", "F8", "F9"}) {
+            Here lamps;
+            lamps.lampMemory = true;
+            CHECK(press(key, lamps, {true})[1] == false);
+        }
+        CHECK(shortcuts("command-line").contains(QKeySequence(Qt::CTRL | Qt::Key_Return)) && shortcuts("command-line").contains(QKeySequence(Qt::CTRL | Qt::Key_Enter)));
+        CHECK(title("walk") == "Walk through the scene (F7)" && title("exposure", 1) == "Automatic exposure (F10)" && title("exposure", 0) == "Exposure in stops");
+        CHECK(tooltip("exposure", 0).endsWith(" Keys [ and ]."));
+    }
+
+    // Typed lines.
+    CHECK(typedAs("exposure -1", {"exposure", -1}) && typedAs("  exposure +1.5   off ", {"exposure", 1.5, false}));
+    CHECK(typedAs("walk on", {"walk", true}) && typedAs("walk FALSE", {"walk", false}) && typedAs("fly", {"fly"}));
+    CHECK(typedAs("save-image view.png", {"save-image", "view.png"}) && typedAs("save-image \"my view.png\"", {"save-image", "my view.png"}));
+    CHECK(typedAs("save-image 'a \"b\".png'", {"save-image", "a \"b\".png"}) && typedAs("splat-count 3e6", {"splat-count", 3000000}));
+    CHECK(typedAs("call 7", {"call", "7"}) && typedAs("set radius 1.2", {"set", "radius", 1.2}));
+    CHECK(parse("").args.isEmpty() && parse("  ").error.isEmpty());
+    CHECK(refusedWith("exposure", "exposure needs more: exposure STOPS [ADAPTS]") && refusedWith("exposure 11", "STOPS must be a number from -10 to 10."));
+    CHECK(refusedWith("exposure bright", "STOPS must be") && refusedWith("exposure nan", "STOPS must be") && refusedWith("exposure 0 1", "ADAPTS must be on or off"));
+    CHECK(refusedWith("walk", "walk needs more: walk on/off") && refusedWith("walk maybe", "The value must be on or off.") && refusedWith("walk on off", "no more than 1 value") && refusedWith("fly high", "takes no values"));
+    CHECK(refusedWith("save-image view.jpg", "ends in .png") && refusedWith("export-ply a.ply 24", "FRAMES") && refusedWith("save-image \"a.png", "quote"));
+    CHECK(refusedWith("splat-count 1000.5", "a whole number from 1000 to 4000000") && refusedWith("splat-size 0", "from 0.05 to 1"));
+    CHECK(refusedWith("expsure 1", "Did you mean exposure?") && refusedWith("wlak on", "Did you mean walk?") && refusedWith("zzzzzz", "help lists them"));
+    CHECK(refusedWith("save", "Ctrl+S"));
+
+    // Tab
+    CHECK(complete("exp").first == "expo" && complete("exp").second.empty() && complete("expo").second == (std::vector<std::string>{"exposure", "export-ply"}));
+    CHECK(complete("expos").first == "exposure " && complete("spl").first == "splat-" && complete("spl").second.empty());
+    CHECK(complete("help expos").first == "help exposure" && complete("hel").first == "help " && complete("walk o").first == "walk o" && complete("zz").first == "zz");
+
+    // Why something had no effect
+    {
+        Here h;
+        CHECK(noEffect({"exposure", 1}, h) == "exposure works only in a landscape." && noEffect({"viewpoint", "wide"}, h).contains("nothing named wide"));
+        CHECK(noEffect({"save-image", "/no/a.png"}, h) == "Could not write /no/a.png.");
+        h.exporting = true;
+        CHECK(noEffect({"walk", true}, h).contains("cancel-export"));
+    }
+
+    // Help
+    {
+        std::vector<QString> asked;
+        const auto run = [&](const QString& line) { return asked.push_back(line), line == "bad" ? QString("No.") : QString(); };
+        CHECK(help("help", 200).split('\n').size() < 14); // a line for each group
+        CHECK(answer("  ", 80, run).isEmpty() && answer("help", 80, run).contains("exposure") && asked.empty());
+        CHECK(answer("help exposure", 80, run).contains("STOPS is a number from -10 to 10.") && answer("help exposre", 80, run).contains("Did you mean exposure?"));
+        CHECK(answer("help exposure", 80, run).contains("Key F10: automatic exposure.\n") && asked.empty());
+        CHECK(answer(" fly ", 80, run).isEmpty() && asked.back() == "fly" && answer("bad", 80, run) == "No.\n");
+        // What the help says about values is what the checks do.
+        const auto exports = help("help export-ply", 300);
+        CHECK(exports.contains("export-ply FILE [VIEWS FRAMES]\n") && exports.contains("VIEWS and FRAMES may be left out, but only together.") && !exports.contains(", and may be left out"));
+        CHECK(!refusal({"export-ply", "a.ply", 24}).isEmpty() && refusal({"export-ply", "a.ply", 24, 64}).isEmpty() && refusal({"export-ply", "a.ply"}).isEmpty());
+        CHECK(help("help seek-tracks", 300).contains("SECONDS is a number from 0 to less than 1000000000.") && !refusal({"seek-tracks", 1e9}).isEmpty());
+        CHECK(help("help level-pixels", 300).contains("[MARGIN] [SHARP] [EDGE]") && help("help turn", 300).contains("from -360 to 360."));
+        const auto all = everything(80);
+        for (const auto& c : table()) {
+            CHECK(all.contains(c.example ? usage(c) : QString(c.label)));
+            for (const auto& k : c.keys) CHECK(all.contains(QString("Key %1:").arg(k.key)));
+        }
+        for (int width : {40, 80, 100})
+            for (const auto& text : {everything(width), help("help", width), help("help exposure", width)})
+                for (const auto& line : text.split('\n')) CHECK(line.size() <= width || !line.trimmed().contains(' ') || line.startsWith("  export-ply") || line.startsWith("  level-pixels") || line.startsWith("  stride"));
+    }
+
+    // The block of keys
+    {
+        Here h;
+        h.physics = true, h.own = {{"Space", "call batch"}, {"C", "clear"}};
+        size_t most = 0;
+        for (int width : {1, 20, 40, 80, 120, 200})
+            for (int height = 0; height < 30; ++height)
+                for (bool color : {false, true}) {
+                    const auto lines = keyBlock(h, width, height, color);
+                    CHECK(int(lines.size()) <= height);
+                    for (const auto& l : lines) CHECK(color || l.size() <= size_t(width));
+                    most = std::max(most, lines.size());
+                }
+        const auto text = [](const Here& h, int height) {
+            std::string all;
+            for (const auto& l : keyBlock(h, 80, height, false)) all += l + "\n";
+            return all;
+        };
+        CHECK(text(h, 30).find("Space call batch") != std::string::npos && text(h, 30).find("clear field") == std::string::npos);
+        CHECK(text(h, 30).find("Esc quit") != std::string::npos && text(h, 3).find("Esc quit") == std::string::npos && !text(h, 3).empty());
+        h.own.push_back({"H", QString::fromUtf8("h\u00f6he \u5c71\n.")});
+        CHECK(text(h, 30).find("H h?he ??.") != std::string::npos);
+        for (const char c : text(h, 30)) CHECK(c == '\n' || (c >= ' ' && c <= '~'));
+        h.walking = true;
+        CHECK(text(h, 30).rfind("walking  W A S D or arrows walk", 0) == 0 && text(h, 30).find("Esc stop walking") != std::string::npos && text(h, 30).find("Esc quit") == std::string::npos);
+        CHECK(keyLine({}).contains("F4 shared shadows, ") && keyLine({}).count('\n') == 2);
+    }
+
+    // A scene by name
+    {
+        const QDir root(QStringLiteral(RAY_SCENE_DIR));
+        const auto pendant = root.absoluteFilePath("physics/pendant.scene");
+        for (const char* name : {"pendant", "pendant.scene", "physics/pendant", "physics/pendant.scene", "Pendant"}) CHECK(findScene(name, root).file == pendant);
+        CHECK(findScene(pendant, root).file == pendant);
+        const auto wrong = findScene("pendnat", root), none = findScene("qqqqqqqqqq", root);
+        CHECK(wrong.file.isEmpty() && wrong.problem.contains("Did you mean pendant") && none.file.isEmpty() && none.problem.contains("cornell"));
+        CHECK(findScene("gumbal", root).problem.contains("gumballs or gumballs-outdoors"));
+        CHECK(findScene("teapot-patches", root).file.isEmpty()); // only data
+    }
+
+    CHECK(argc > 1);
+    return document(argv[1], false);
+}
