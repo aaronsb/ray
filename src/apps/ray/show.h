@@ -11,7 +11,8 @@
 //
 // All but shadows, patches and bounce are about a land. In a room, tiles, detail
 // and rays paint everything gray, blocks paints it red, and depth and focus change
-// nothing. Shadows only paints a room with two lamps or more.
+// nothing. Shadows is about a room with a glowing ball or a point light. Panels
+// are not counted, so a room with panels alone comes out green.
 //
 // blocks   Which shader drew each block of 16 x 16 pixels. Green: the small one,
 //          for land without shapes. Orange: the one for matte shapes and

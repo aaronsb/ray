@@ -287,7 +287,7 @@ RAY_SHOW=detail ./build/ray --view --scene scenes/planet/ridge.scene
 | `detail` | Land | What stands for a plant | White: triangles. Green to orange: its splats, ever more merged. Red: about ten splats. Magenta: about four. Violet to blue: one for a stand of trees |
 | `tiles` | Land | How wide the tile is that a thing belongs to | Green 128 m, yellow 256 m, orange 512 m, red 1 km, magenta 2 km, violet 4 km, blue 8 km, then again from green |
 | `rays` | Land | How many rays to the sun are cached for a place | Red: none. Orange: 1 to 3. Yellow: 4 to 11. Green: 12 to 15. White: one more in this frame. Blue: a map is used instead |
-| `shadows` | Room with two lamps or more | How much of the light has a known shadow | Green: all. Red: this pixel sends rays |
+| `shadows` | Room with a glowing ball or a point light. Panels are not counted | How much of the light has a known shadow | Green: all. Red: this pixel sends rays |
 | `depth` | Land | How far one can see into the splats | Green: 4 m, through red and violet to blue: 16 km. White: up to the sky |
 | `focus` | Land | The share of detail | Yellow: all. Blue: half. A red cross shows where the focus of the tiles is |
 | `patches` | Both | The state of the patches of bounce light, as **F8** | Blue: none. Amber: refining. Green: settled. Pink: out of samples |
