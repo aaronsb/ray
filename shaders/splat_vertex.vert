@@ -2,6 +2,8 @@
 #include "splat.glsl"
 struct Splat { vec4 xx; vec2 yy; uint surfaceId; float confidence; uint sh[24]; };
 layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
+#include "level_draw.glsl"
+layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
 layout(location=1) flat out vec4 color;
@@ -33,11 +35,23 @@ void main() {
     vec2 slope = vec2(dot(d,view.right),dot(d,view.down))/z;
     vec3 dx = (view.right-slope.x*view.forward)*(view.focal/z);
     vec3 dy = (view.down-slope.y*view.forward)*(view.focal/z);
-    vec4 a = shape[id].xx;
-    vec2 b = shape[id].yy;
+    // A PLY scene can have seven meshes. Use a dedicated sentinel for
+    // the compact buffer, never a mesh count that a scene can produce.
+    bool levels = view.meshes == 0xffffffffu;
+    vec4 a;
+    vec2 b;
+    bool live;
+    if (levels) {
+        a = levelDraw[id].xx;
+        b = levelDraw[id].yy;
+        live = true;
+    } else {
+        a = shape[id].xx;
+        b = shape[id].yy;
+        live = shape[id].surfaceId == 0xffffffffu;
+    }
     mat3 cov = mat3(a.xyz,vec3(a.y,a.w,b.x),vec3(a.z,b.xy));
     // A Gaussian placed on this scene carries one color, lit this frame.
-    bool live = shape[id].surfaceId == 0xffffffffu;
     if (live) cov *= view.gain*view.gain;
     float xx=max(0.,dot(dx,cov*dx))+.3;
     float yy=max(0.,dot(dy,cov*dy))+.3;
@@ -51,10 +65,13 @@ void main() {
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
     gl_Position=vec4(2.*(slope*view.focal+offset)/vec2(view.width,view.height),0,1);
     if (live) {
-        vec2 last = unpackHalf2x16(shape[id].sh[1]);
-        color=vec4(unpackHalf2x16(shape[id].sh[0]),last.x,p.w);
+        uvec2 rgb;
+        if (levels) rgb = levelDraw[id].rgb;
+        else rgb = uvec2(shape[id].sh[0],shape[id].sh[1]);
+        vec2 last = unpackHalf2x16(rgb.y);
+        color=vec4(unpackHalf2x16(rgb.x),last.x,p.w);
         // Below -1.5 pixels compare depths, below -2.5 it is a cloud.
-        surface=vec3(view.meshes == 7u ? z : min(z,60000.),view.meshes == 7u ? -2.-last.y : 0.,view.width);
+        surface=vec3(levels ? z : min(z,60000.),levels ? -2.-last.y : 0.,view.width);
         return;
     }
     color=vec4(radiance(id,normalize(mat3(view.x,view.y,view.z)*d)),p.w);

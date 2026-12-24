@@ -44,9 +44,9 @@ A landscape is a scene of 32 or more mesh instances without physics or caustics,
 | --- | --- | --- |
 | Planet | Ground, forest and clouds from a seed, on a ball with the size and air of the Earth, which are fixed. There is no ocean, lake, river or puddle, and no climate. Physics and meshes moved by tracks are refused. | [Planet](../scenes/planet/planet.scene), [tour to 400 km](../scenes/planet/tour.scene) |
 | Splat levels | Plants change from triangles to ever fewer Gaussians with distance, without a fade. The middle of the picture keeps more detail. Mirrors and glass show triangles only, so distant trees are missing there. | [Ridge](../scenes/planet/ridge.scene), [spheres](../scenes/planet/spheres.scene) |
-| Landscape light | Remembered rays to the sun nearby, maps of the shadows of plants, hills and clouds further away. Light from tree to tree and slope to slope is estimated. | [Forest](../scenes/planet/forest.scene), [snow at noon](../scenes/planet/noon.scene) |
+| Landscape light | Cached rays to the sun nearby, maps of the shadows of plants, hills and clouds further away. Light from tree to tree and slope to slope is estimated. | [Forest](../scenes/planet/forest.scene), [snow at noon](../scenes/planet/noon.scene) |
 | Lamps | Up to 4,096 sources with light in lumens, beams and shadows. Those close together merge with distance. Lit ground gives light back, trees do not. Lamps light clouds from below, and leave the haze dark. Needs `haze` on the sun. | [Town](../scenes/planet/town.scene), [village](../scenes/planet/village.scene) |
-| Exposure | An eye that adapts to the last frame, or a fixed exposure, with a correction in stops. Only with `haze`. | [Snow at night](../scenes/planet/snow.scene) |
+| Exposure | Automatic exposure from the last frame, or a fixed one, with a correction in stops. Only with `haze`. | [Snow at night](../scenes/planet/snow.scene) |
 | Walking and flying | Walk on the ground or fly at a speed that grows with the height, out into space. Trees do not stop you. A scene with solids, meshes, a floor, point lights or spotlights of its own stays at the start, and far from it up is wrong. | [Forest](../scenes/planet/forest.scene), [keys](scene-controls.md#walk-through-a-scene) |
 
 ## Diagnose an image

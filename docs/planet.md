@@ -30,7 +30,7 @@ The planet starts in a wooded valley at 43.7 degrees north. Open land lies to th
 
 ## Land in tiles
 
-The ball is a cube blown up to a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from the seed and its place alone, and tiles of the same size agree on the points along their shared edge.
+The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from the seed and its place alone, and tiles of the same size agree on the points along their shared edge.
 
 [live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
 
@@ -46,7 +46,7 @@ Eight kinds of trees grow here, from Douglas fir to aspen, each in three or four
 
 A leaf far away is smaller than a pixel, and a ray would hit or miss it by chance. So Ray draws distant plants as Gaussians: soft, see-through ellipsoids. Each merges several leaves and keeps their area, place, spread and main direction.
 
-| Distance | What stands for a tree |
+| Distance | How a tree is drawn |
 | --- | --- |
 | Up to 700 m | The whole model. It is drawn as triangles until its leaves are about a pixel wide, then as ever fewer Gaussians |
 | Up to 1.8 km | About ten Gaussians |
@@ -68,7 +68,7 @@ The air reaches up to 100 km. Molecules scatter blue light, haze near the ground
 
 The [light field](light-field.md) of a room stores light in patches of 0.24 units, far too small for a landscape. Only solids and meshes that a scene brings itself use them, near the camera. For ground and plants Ray uses maps, and it remembers rays.
 
-- **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray remembers the answers from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
+- **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray caches the results from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
 - **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Beyond that, the shade inside a forest is a guess. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
 - **Sky.** A map of the leaves over the ground tells how much of the sky a place sees. Light that trees and slopes pass on to each other is estimated and not traced.
 - **Leaves.** They pass on a part of the sunlight that falls on their far side.
@@ -81,9 +81,9 @@ The [light field](light-field.md) of a room stores light in patches of 0.24 unit
 
 The ground sends part of the light back. A thread follows it from one piece of ground to the next and leaves soft sources where it lands. Lamps also light the clouds from below.
 
-### An eye that adapts
+### Automatic exposure
 
-The picture opens up below a dense forest and closes in the glare of snow, as an eye does. It reads the last frame for that, and it closes faster than it opens. Without lamps it opens up to 7 times as far as in ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It closes to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#camera-and-inspection).
+The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
 
 ### Glass and mirrors
 
@@ -101,7 +101,7 @@ Once the camera has been still for 15 frames, the number of Gaussians grows bit 
 
 ## Controls
 
-Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#camera-and-inspection) and the [figures of `--stats`](scene-controls.md#watch-the-performance), which count the tiles still missing.
+Press **F7** to walk. If the camera is more than 30 m above the ground, you start in flight. Flight gets faster with the height, or a trip to orbit would take hours. [Workspace and controls](scene-controls.md#walk-through-a-scene) lists the keys, the [exposure](scene-controls.md#commands-and-keys) and the [figures in the terminal](scene-controls.md#the-terminal), which count the tiles still missing. Every view has an [address](scene-controls.md#places-on-a-planet) that you can copy with **F3** and go back to.
 
 ## How the build grows the plants
 
@@ -127,8 +127,8 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Decision records
 
-- [ADR-015](adr/ADR-015-splat-levels-for-distant-copies.md) merges leaves into Gaussians and spends detail in the middle of the view.
-- [ADR-016](adr/ADR-016-good-enough-now-exact-later.md) remembers answers about light and estimates new ones.
+- [ADR-015](adr/ADR-015-splat-levels-for-distant-copies.md) merges leaves into Gaussians and puts more detail in the middle of the view.
+- [ADR-016](adr/ADR-016-good-enough-now-exact-later.md) caches light and visibility and estimates what is not cached yet.
 - [ADR-017](adr/ADR-017-land-in-tiles-around-the-camera.md) makes land in tiles around the camera.
 - [ADR-018](adr/ADR-018-a-planet-of-tiles.md) turns the tiles into a planet, with times for each camera path on a Radeon RX 7900 XTX.
 
