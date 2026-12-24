@@ -161,7 +161,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | F3 | Copy address | `copy-address` | On a planet |
 | [ | Darker | `exposure` | In a landscape |
 | ] | Brighter | `exposure` | In a landscape |
-| F10 | Eyes adapt | `exposure` | In a landscape |
+| F10 | Automatic exposure | `exposure` | In a landscape |
 | F4 | Shared shadows | `shadow-cache` | Outside the projection room |
 | F5 | Light memory | `light-memory` | With glowing spheres and no physics |
 | F8 | Field coverage | `field-coverage` | Everywhere |
@@ -210,14 +210,14 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `target X Y Z` | `["target",0,1,0]` | Set the point that the camera looks at and circles. X, Y and Z are numbers from -100000000 to 100000000. |
 | `goto ADDRESS` | `["goto","1@43.6907387,-10.0435876,500.06,7.59,-5.67"]` | Go to a place on the planet and look the same way as there. An address is PLANET@LATITUDE,LONGITUDE,HEIGHT,HEADING,PITCH. North, east and up are positive, HEADING is clockwise from north, and all angles are in degrees. HEIGHT is in meters above the zero level of the planet, not above its ground. HEADING and PITCH may be left out, and PLANET@ too on planet 1. An orbit ends, and all tracks pause unless you walk. Works only on a planet. |
 | `copy-address` | `["copy-address"]` | Put the address of the camera on the clipboard, for goto, and write it into the terminal. Works only on a planet. |
-| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the eye adapts to the light. While the eye adapts, more than 4 stops count as 4. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
+| `exposure STOPS [ADAPTS]` | `["exposure",-1]` | Correct the brightness in stops, and say whether the exposure adapts to the light. While it adapts, more than 4 stops count as 4. Works only in a landscape. STOPS is a number from -10 to 10. ADAPTS is on or off, and may be left out. |
 | `lens FOCAL FOCUS APERTURE` | `["lens",35,6,0.05]` | Set the focal length in millimeters, and the focus distance and the width of the aperture in scene units. An aperture of 0 keeps everything sharp. FOCAL is a number from 5 to 500. FOCUS is a number from 0.001 to 1000000. APERTURE is a number from 0 to 100. |
 | `antialias on/off` | `["antialias",false]` | Refine high-contrast edges and divergent glass paths while the pinhole camera and scene are still. |
 | `shadow-cache on/off` | `["shadow-cache",true]` | Test each lamp from small pieces of surface and trace only near shadow edges. Without it every lamp is traced for every pixel. Exports always do that. Works only outside the projection room. |
 | `light-memory on/off` | `["light-memory",true]` | Keep the bounce light a lamp causes from each place it has been, and blend it as lamps move. Works only with glowing spheres and no physics. |
 | `field-coverage on/off` | `["field-coverage",true]` | Color where indirect light is missing, refining or settled. |
 | `indirect-light on/off` | `["indirect-light",true]` | Show indirect light alone, six times as strong as it is. |
-| `clear-field` | `["clear-field"]` | Forget all measured light and measure again. |
+| `clear-field` | `["clear-field"]` | Clear all measured light and measure again. |
 | `room-caustics on/off` | `["room-caustics",true]` | Show the caustics and nothing else. Works only in the projection room. |
 | `room-polish on/off` | `["room-polish",true]` | Make the metal sphere smooth, or rough again. Works only in the projection room. |
 | `room-shift on/off` | `["room-shift",true]` | Move the glass sphere, or put it back. Works only in the projection room. |

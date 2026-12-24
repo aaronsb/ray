@@ -47,7 +47,7 @@ constexpr double blend = 1.5;
 // may come from three dimensions.
 constexpr double deepest = 1 << 20, widest = blend * deepest / 2;
 
-// How much a face has to say in a band, before the squares are made to sum to
+// The weight of a face in a band, before the squares are made to sum to
 // 1, from how far a place is within its borders, over the radius.
 double weightOf(double wave, double a, double b) {
     const double far = blend * wave / Planet::radius;
@@ -183,7 +183,7 @@ class Stripes {
         kx.resize(px.size()), kz.resize(px.size());
     }
     void aim(size_t pivot, double dx, double dz) { kx[pivot] = float(-dz * turn), kz[pivot] = float(dx * turn); }
-    // Adds what the pivots around (x, z) say, for crests along the unit vector
+    // Adds the waves of the pivots around (x, z), for crests along the unit vector
     // (dx, dz) at this place, or else as they are aimed. Then it comes with
     // the way across the crests: what cos and sin of each are multiplied with.
     template <bool aimed> void add(double x, double z, double dx, double dz, double weight, Sum& out) const {
@@ -420,7 +420,7 @@ class Sheet {
         }
         up.push_back(s.up), east.push_back(s.east(0));
     }
-    // Calls back for each place and each face that has a say there, with where
+    // Calls back for each place and each face that has a weight there, with where
     // the place is on its chart, and with its share. The shares sum to 1.
     template <class Each> void onFaces(double wave, const Each& each) {
         const auto& weights = weightsOf(wave);
@@ -439,7 +439,7 @@ class Sheet {
     std::array<View, 6> views;
     using Weights = std::array<std::vector<double>, 6>;
     std::vector<std::pair<double, Weights>> known; // by wave, since many layers share one
-    // Empty for a face that has nothing to say.
+    // Empty for a face without weight at all places.
     const Weights& weightsOf(double wave) {
         for (const auto& [w, list] : known)
             if (w == wave) return list;
@@ -631,7 +631,7 @@ class Drainage {
     Drainage(const Sheet& at, double cell, const Landforms* forms) {
         if (shown(range, cell) <= 0) return;
         Sheet narrow(at.seed), wide(at.seed);
-        // The pivots of an octave want to know all wider ones, so the finest
+        // The pivots of an octave need the result of all wider ones, so the finest
         // come first.
         size_t finer[most]; // how many pivots have a use for an octave
         for (int o = most; o-- > 0;)
@@ -708,7 +708,7 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea) {
         at.stripes<true>(range, drainage.ranges, bend, cosine, sine);
         for (size_t k = 0; k < count; ++k) y[k] += 640 * seen * c[k];
     }
-    // How much an octave has to say, or else what it fades to: 1 on crests
+    // The weight of an octave, or else what it fades to: 1 on crests
     // and -1 on floors.
     for (size_t k = 0; k < count; ++k) {
         const auto& l = land[k];
@@ -831,7 +831,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             for (int i = 0; i < Regions::fields; ++i) wide[k][i] = (h.land[a][i] + h.land[a + 1][i] + h.land[a + row][i] + h.land[a + row + 1][i]) / 4;
         }
     const auto near = bandsOf(middle, c, 14, 1 << 14, 1 << 13, .8);
-    // How much of a band the middle of a cell can tell. Chance has the rest.
+    // The share of a band that the middle of a cell can show. The rest is random.
     double known[3], chance[3];
     std::vector<double> bands[3];
     for (int b = 0; b < 3; ++b) {
@@ -865,7 +865,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
         const double region = wide[k][Regions::open] + .26 * near[k];
         const double y = (h.y[a] + h.y[a + 1] + h.y[b] + h.y[b + 1]) / 4, steep = std::sqrt(dot(slope, slope)), fields = 400 + 130 * region;
         if (samples == 1) {
-            // Borders are frayed, not drawn with a pen.
+            // Borders are irregular, not smooth lines.
             const Vec& q = middle.up[k];
             Random own{mixed(uint64_t(int64_t(q[0] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[1] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[2] * 0x1p40)) ^ 11)))};
             const double fray = 2.45 * (own.uniform() + own.uniform() - 1), spot = own.uniform(-.12, .12);
@@ -916,7 +916,7 @@ class Patches {
         area.fill({1e30, -1e30, 1e30, -1e30});
         std::array<double, 6> far; // the most that the tile is inside of a face
         far.fill(-1e30);
-        const double size = tile.size(), spare = 10 + size / 50; // a tile is bent in the eyes of its neighbor
+        const double size = tile.size(), spare = 10 + size / 50; // a tile is bent on the chart of its neighbor
         for (int k = 0; k < 9; ++k) {
             const Spot s(direction(tile.face, tile.west() + k % 3 * size / 2, tile.north() + k / 3 * size / 2));
             for (int i = 0; i < s.count; ++i) {
@@ -926,7 +926,7 @@ class Patches {
             }
         }
         for (double wave : {256., 64.}) {
-            // Chance stands in for patches smaller than a cell, as in Land.
+            // Random values replace patches smaller than a cell, as in Land.
             if (wave < cell) continue;
             for (int f = 0; f < 6; ++f) {
                 const auto& a = area[f];

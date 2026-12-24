@@ -2656,7 +2656,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
     if (m_land) {
-        // Light remembered from before a tile came late is in doubt. Its age
+        // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
         if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
@@ -2747,7 +2747,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     const bool projectLens = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
     // Like defocus, the aa gather needs a complete neighborhood from one pose.
     const bool fringe = !m_field.room && m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture == 0 &&
-        !m_field.coverage && !m_field.bounce && hasDispersiveGlass();
+        !m_field.coverage && !m_field.bounce && hasDispersiveGlass() && (!m_levelPass || m_aaStorage); // see pass 34
     if (aa || fringe || projectLens) {
         if (aa) pc.fieldFlags |= 1024u;
         if (aa || fringe) pc.fieldFlags |= 256u;
@@ -2848,6 +2848,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                 pc.fieldFlags &= ~16384u;
             }
             post(7); // combine transmission, dispersion and front reflection
+            if (m_levelPass && !aa) post(34); // splats need the depth of glass again
         }
         if (optics) post(10); // publish after all readers finish
         if (depthPass) {
@@ -3872,7 +3873,7 @@ bool RayRenderer::viewpoint(const std::string& name) {
 
 bool RayRenderer::setExposure(float stops, bool adapts) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
-    // An eye that adapts reads its own picture, and a white one tells it little.
+    // Automatic exposure reads its own picture, and a white one tells it little.
     m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();

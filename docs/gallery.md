@@ -225,7 +225,7 @@ Press **F7** to walk through the forest or to fly over the snow. From orbit, the
 
 [![Pools of light from hundreds of street lamps around a floodlit field, with lit trees at the edge](media/planet-town.png)](media/planet-town.png)
 
-[The town](../scenes/planet/town.scene) is made of 1,856 lamps and no houses. Look at the edge of the forest, where the lamps light the trees from the side. Press **F10** to hold the eye at ordinary daylight, and nearly all of it goes dark.
+[The town](../scenes/planet/town.scene) is made of 1,856 lamps and no houses. Look at the edge of the forest, where the lamps light the trees from the side. Press **F10** to fix the exposure at ordinary daylight, and nearly all of it goes dark.
 
 ## Capture notes
 

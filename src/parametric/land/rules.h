@@ -243,7 +243,7 @@ inline double crowded(double patch) { return clip(.8 + .8 * patch, .03, 1); }
 // falls away from the equator, where the sun reaches it less.
 struct Site { double tall, lie, shade; };
 
-// How much each species likes a place, as a running sum.
+// How well a place suits each species, as a running sum.
 template <class Patch> std::array<double, kinds> likes(const Patch& patch, const Site& site, Random& random) {
     const double wet = clip(.95 - 1.1 * site.lie + .25 * patch(wetness, random) + .7 * site.shade, 0, 1);
     std::array<double, kinds> out;

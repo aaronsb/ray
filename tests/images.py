@@ -1,5 +1,6 @@
 """Vulkan image checks for focus, reflections and diffuse bounce. Run from the project root with Pillow."""
 from pathlib import Path
+import math
 import re
 import subprocess
 import tempfile
@@ -240,6 +241,45 @@ def test_material_dispersion(directory):
     assert max(left) - min(left) < .1 and min(right[0], right[2]) > right[1] + .5
 
 
+def test_light_lost_at_faces(directory):
+    # A clear mesh pane in even light. The first face sends F back to the eye,
+    # the second keeps F inside: F + (1-F)^2 of the light arrives. F goes by the
+    # angle outside the glass at both faces, so a slanted pane tells which is used.
+    # At 85 degrees more than half is reflected, and the rest still has to get out.
+    # Faces with corners of their own stay flat. Shared ones would be shaded as if round.
+    corners = [(x, y, z) for z in (-.02, .02) for y in (-1, 1) for x in (-3, 3)]
+    faces = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
+    (directory / "pane.obj").write_text("".join("v %g %g %g\n" % corners[k] for f in faces for k in f) +
+                                        "".join("f %d %d %d %d\n" % tuple(range(k, k + 4)) for k in range(1, 25, 4)))
+    scene = """
+    (physics off)
+    (camera (at 0 0 5) (target 0 0 0))
+    (render (caustics off) (aperture 0) (focal-length 30))
+    (sun (intensity 0) (ambient 0))
+    (material even (type emissive) (rgb 1 1 1) (emissive LIGHT))
+    (material clear (type glass) (rgb 1 1 1) (ior 2.4) (dispersion 0))
+    (shape (box (at 0 0 -9) (half 20 20 0.1)) even)
+    (shape (box (at 0 0 9) (half 20 20 0.1)) even)
+    (shape (box (at -9 0 0) (half 0.1 20 20)) even)
+    (shape (box (at 9 0 0) (half 0.1 20 20)) even)
+    PANE
+    """
+
+    def middle(level, pane=""):
+        frame = capture(directory, scene.replace("LIGHT", f"{level:.4f}").replace("PANE", pane), 24)
+        return ImageStat.Stat(region(frame, (390, 280, 410, 320)).convert("L")).mean[0]
+
+    full = middle(.5)
+    for slant in (0, 75, 85):
+        base = ((2.4 - 1) / (2.4 + 1)) ** 2
+        facing = base + (1 - base) * (1 - math.cos(math.radians(slant))) ** 5
+        expected = middle(.5 * (facing + (1 - facing) ** 2))
+        pane = middle(.5, f'(obj-mesh pane "pane.obj") (instance pane (at 0 0 0) (rotate 0 {slant} 0) clear)')
+        print(f"even light, through a pane at {slant} degrees, expected", full, pane, expected)
+        assert full - expected > 4, "the test cannot tell the two apart"
+        assert abs(pane - expected) < 2, "a pane passes on the wrong share of light"
+
+
 def test_projected_spectrum(directory):
     scene = Path("scenes/optics/gem-spectrum.scene").read_text()
     scene = scene.replace('"../lib/', '"' + str(Path("scenes/lib").resolve()) + '/')
@@ -355,6 +395,7 @@ if __name__ == "__main__":
         test_settled_glass(Path(temp))
         test_fringe(Path(temp))
         test_material_dispersion(Path(temp))
+        test_light_lost_at_faces(Path(temp))
         test_projected_spectrum(Path(temp))
         test_rotated_caustic(Path(temp))
         test_rotated_receiver(Path(temp))

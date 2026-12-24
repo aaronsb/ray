@@ -292,7 +292,7 @@ inline Bounced follow(const std::vector<Lamp>& lamps, const Cast& cast, float da
             if (bright(soft.light) > 0) hits.push_back(soft);
         }
         if (lands > 0) back /= lands;
-        // Near ones melt together until few enough are left.
+        // Near ones are merged until few enough are left.
         std::vector<Lamp> few;
         const std::function<void(Lamp*, Lamp*, int)> melt = [&](Lamp* a, Lamp* b, int left) {
             if (a == b) return;
