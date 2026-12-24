@@ -40,7 +40,7 @@ vec3 through(vec2 pixel) { return forward+((pixel.x-.5*float(width))*right+(pixe
 vec2 film(vec3 to) { return .5*vec2(width,height)+vec2(dot(to,right),dot(to,down))*focal/max(1.e-3,dot(to,forward)); }
 float lakeFar(uvec2 pixel) { return uintBitsToFloat(lakeWords[pixel.y*width+pixel.x]); }
 
-// displayRGB in ray.comp without how far the eye opens, and the way back.
+// displayRGB in ray.comp without the exposure, and the way back.
 vec3 display(vec3 c) {
     float peak = max(c.r,max(c.g,c.b));
     if (lakePressed != 0u && peak > .75) c *= (.75+.25*(peak-.75)/(peak-.5))/peak;

@@ -29,7 +29,7 @@ bool hitLevel(vec3 o, vec3 d, float level, out float t) {
 // here what it knows of each pixel with a lake in it. Everything is in units of
 // the display before its curve, so that nights fit in half floats too.
 layout(std430, binding=36) buffer LakePicture {
-    float lakeOpen;   // how far the eye opens
+    float lakeExposure; // that displayRGB multiplies by
     uint lakePressed; // whether displayRGB presses bright light together
     uint lakesSeen;   // a bit for each lake
     uint lakeSpare;

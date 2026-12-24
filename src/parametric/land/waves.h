@@ -20,8 +20,8 @@ struct Liquid {
 // their squares count. The spectrum is that of Elfouhaily et al., 1997, for a
 // surface as wide as the wind has blown over, and its total slope that of Cox
 // and Munk, 1954. Both were measured on the sea of the Earth, so for other
-// liquids and other air this is a guess. How the waves are chosen follows the
-// research for "beach", a coast in three.js by Aaron Bockelie.
+// liquids and other air this is a guess. How the waves are chosen comes from an
+// unpublished model of a coast in three.js.
 struct Waves {
     struct One { double kx, kz, slope, speed, phase; }; // slope is the greatest one, speed in radians per second
     std::vector<One> list;

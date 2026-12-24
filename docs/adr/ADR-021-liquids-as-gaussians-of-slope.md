@@ -20,16 +20,16 @@ This record is about how a liquid looks and moves on a small scale. Why a coast 
 
 | Form | What moves | What is drawn |
 | --- | --- | --- |
-| In a cup or tray | A surface held by walls, which tilts, sloshes and answers to bodies in it | A closed volume like glass, with rays bent on the way in and out |
+| In a cup or tray | A surface held by walls, which tilts, sloshes and reacts to bodies in it | A closed volume like glass, with rays bent on the way in and out |
 | Film | Nothing, or it dries | A change to the solid below it |
 | Puddle, lake | Small waves from the wind on a level surface | A surface with ground below it |
 | Ocean | Waves from the wind over a level that the whole body shares | The same surface in tiles, from the shore to orbit |
 
    The scene names the form, or a hollow and a level imply it. Names in code, scenes and docs use the form (lake, ocean, puddle) or the name of the material.
 2. **The surroundings come from the scope the liquid is in.** Gravity, wind and the density of the air belong to a room or a body. A scene without any gets plain defaults, so a tray in a box needs no planet.
-3. **Waves have three owners, chosen by the size of a pixel.** Waves much longer than a pixel move the surface. Waves about as long tilt its normal. Shorter ones become a Gaussian of slopes, a mean and a covariance along two axes. What leaves one owner arrives at the next, so the sum of the squares of the slopes stays the same at every distance.
+3. **Waves have three representations, chosen by the size of a pixel:** displacement, normals and a distribution of slopes. Waves much longer than a pixel move the surface. Waves about as long tilt its normal. Shorter ones become a Gaussian of slopes, a mean and a covariance along two axes. This is a slope distribution as in microfacet models. What one representation drops, the next one takes up, so the sum of the squares of the slopes stays the same at every distance.
 4. **That Gaussian follows the rule of the splat levels.** ADR-015 merges leaves by mean and covariance. Patches of a liquid merge in the same way, only with slopes in place of positions. A distant lake is then a few numbers for each cell and costs the same in calm and in storm.
-5. **The covariance is the width of the reflection, and the picture is its source.** What a surface mirrors at a slant is mostly in the picture already. It is read from there, blurred by the spread of slopes, and only what the picture cannot hold asks for rays. See "How a lake mirrors".
+5. **The covariance is the width of the reflection, and the picture is its source.** What a surface mirrors at a slant is mostly in the picture already. It is read from there, blurred by the spread of slopes, and only what the picture cannot hold needs rays. See "How a lake mirrors".
 6. **Light below the surface is lost with distance,** by the absorption of the substance, on the way down and up again. The ground under a shallow edge stays visible without a separate effect.
 7. **A film has no geometry.** It darkens the ground, makes it smoother and lets the solid show through. A thicker film becomes a puddle when it covers the grain of the ground.
 8. **Foam and spray are splats,** like clouds. They scatter light and have no surface.
@@ -57,11 +57,11 @@ Ray draws a body of liquid and does not ask how it came to be there. For each on
 | Substance | Index of refraction, absorption, scattering, density and surface tension |
 | Wind and fetch | Speed and direction over it, and how far the wind has blown over liquid |
 
-The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a stand-in for a generator, and all of them share one wind and one set of waves. An ocean needs the extent of a whole ball in `hitLake()` and in the choice of the shader for a block. The mirror already works for it.
+The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a placeholder for a generator, and all of them share one wind and one set of waves. An ocean needs the extent of a whole ball in `hitLake()` and in the choice of the shader for a block. The mirror already works for it.
 
 ## Evidence, 23 December 2026
 
-`tools/liquid/slope.py` compares, for 160 pixels each, the light of 1,600 small facets with that of one Gaussian. The formulas of its waves come from "beach", a coast in three.js by Aaron Bockelie, which is not published. The camera is 1.7 m above a sea like the Earth's, under a sky that brightens toward the horizon with a low sun. The column "mean slope" shows what happens when waves smaller than a pixel are simply dropped.
+`tools/liquid/slope.py` compares, for 160 pixels each, the light of 1,600 small facets with that of one Gaussian. The formulas of its waves come from an unpublished model of a coast in three.js. The camera is 1.7 m above a sea like the Earth's, under a sky that brightens toward the horizon with a low sun. The column "mean slope" shows what happens when waves smaller than a pixel are simply dropped.
 
 | Wind | Distance | Error of the mean light, mean slope only | With the Gaussian | Spread between pixels, with the Gaussian |
 | ---: | ---: | ---: | ---: | ---: |
@@ -78,7 +78,7 @@ The shore and the depth are not among them. They follow from the ground, which r
 
 The numbers of a substance decide the character of its waves. Values for Titan are rounded from memory and have to be checked against sources before a scene uses them.
 
-| Liquid | Slowest wave | Its length | Speed of a wave of 10 m | Reflection seen from straight above |
+| Liquid | Slowest wave (minimum phase speed) | Its length | Speed of a wave of 10 m | Reflection seen from straight above |
 | --- | ---: | ---: | ---: | ---: |
 | Water on the Earth | 0.23 m/s | 1.7 cm | 4.0 m/s | 2.0 % |
 | Methane on Titan | 0.12 m/s | 3.3 cm | 1.5 m/s | 1.4 % |
@@ -111,7 +111,7 @@ Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker fro
 
 ## Experiments, in order
 
-1. One lake in a hollow of the first valley: level surface, reflection, absorption, small waves as a Gaussian. Limit: 2 ms of GPU time on the 7900 XTX, no seam between the three owners while the camera rises from 2 m to 2 km, and unchanged pictures without the lake.
+1. One lake in a hollow of the first valley: level surface, reflection, absorption, small waves as a Gaussian. Limit: 2 ms of GPU time on the 7900 XTX, no seam between the three representations while the camera rises from 2 m to 2 km, and unchanged pictures without the lake.
 2. The same material in a cup in a Cornell box, without any land. This is the other way of simulating, and it shows whether one material can serve both.
 3. The same lake with the numbers of methane, and air as data.
 4. A film on rock, then puddles.
@@ -119,7 +119,7 @@ Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker fro
 
 ## Alternatives
 
-- **Waves from a Fourier transform on a grid** (Tessendorf) give a rich near view. They repeat with the size of the grid and still need point 3 at a distance. They can become the owner of the middle waves later.
+- **Waves from a Fourier transform on a grid** (Tessendorf) give a rich near view. They repeat with the size of the grid and still need point 3 at a distance. They can represent the middle waves later.
 - **A simulated fluid** is exact for splashes in a tray and far too much for a lake.
 - **Normal maps that scroll** are cheap, slide instead of travel, and turn a distant lake into a mirror.
 

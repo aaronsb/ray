@@ -1859,7 +1859,7 @@ void leaveLake(ivec2 pixel, vec3 color) {
         // Whoever comes first writes the same.
         vec3 sun = vec3(0.,1.,0.), any = vec3(0.);
         bool shines = getSunLight(sun,any);
-        lakeOpen = open;
+        lakeExposure = open;
         lakePressed = lights[0].intensity > 0. ? 1u : 0u;
         lakeSun = vec4(sun,shines ? pc.sunAngularRadius : 0.);
         atomicOr(lakesSeen,1u<<lakeIs);
@@ -1889,7 +1889,7 @@ bool rayFromLake(ivec2 pixel, inout Ray ray) {
 
 // Leaves what that ray found for its block of pixels.
 void leaveLook(ivec2 pixel, vec3 eyeRay, vec3 color) {
-    vec3 c = min(lakeOpen*throughAir(color,eyeRay,lakeFar),vec3(65000.));
+    vec3 c = min(lakeExposure*throughAir(color,eyeRay,lakeFar),vec3(65000.));
     uint to = lakeBlockAt(uvec2(pixel)/4u,uvec2(pc.width,pc.height));
     lakeWords[to] = packHalf2x16(c.rg);
     lakeWords[to+1u] = packHalf2x16(vec2(c.b,1.));
