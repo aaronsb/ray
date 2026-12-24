@@ -889,6 +889,23 @@ int main(int argc, char** argv) {
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90) (blown 62))", breeze) && breeze.windBlown == 62);
         CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90) (blown -1))", breeze));
         CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (color 1))", breeze));
+        parametric::SceneData shore, colored, dry;
+        const std::string pond = around + " (material water (type liquid) (ior 1.333) (absorb 0.395 0.085 0.0565) (scatter 0.28 0.28 0.205) (ahead 0.924)";
+        CHECK(parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) water)" + still, shore) && shore.lakes.size() == 1);
+        const auto& water = shore.liquids.at("water");
+        CHECK(std::abs(water.backward() - .017f) < 1e-4f && std::abs(water.loss(1) - .09f) < .001f);
+        const std::array<float, 3> endless{.004f, .018f, .020f};
+        for (int k = 0; k < 3; ++k) CHECK(std::abs(water.endless()[k] / endless[k] - 1) < .02f);
+        CHECK(parametric::SceneLoader::loadString(pond + " (deep 0.1 0.2 0.3)) (lake (at 0 -900) (r 200) water)" + still, colored) && colored.liquids.at("water").endless()[1] == .2f);
+        CHECK(!parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) stone)" + still, dry));
+        // Still air leaves a mirror, and wind makes slopes as Cox and Munk found them.
+        const auto slopes = [](double wind) {
+            const parametric::Waves w(wind, 0, 900, 9.81, {});
+            double sum = w.alongRest + w.acrossRest;
+            for (const auto& one : w.list) sum += .5 * one.slope * one.slope;
+            return sum;
+        };
+        CHECK(slopes(0) == 0 && std::abs(slopes(5) / (.003 + 5.12e-3 * 5) - 1) < .05);
         CHECK(!loads(base + still + " (land (seed 3))"));
         CHECK(!loads("(land (seed 3))" + still));
         CHECK(!loads("(track r (key 0 1) (key 2 3)) " + base + still + " (instance covers (at $r 2 3) file-materials)"));

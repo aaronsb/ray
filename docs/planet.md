@@ -91,6 +91,10 @@ The exposure rises below a dense forest and falls in the glare of snow, as an ey
 
 Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scene](../scenes/planet/spheres.scene). Their rays meet triangles and no Gaussians, so a reflection shows trees up to about 700 m away and the ground without them beyond that.
 
+### Lakes
+
+[lake.scene](../scenes/planet/lake.scene) puts a lake into the valley. Its surface mirrors land, distant forest and clouds from the picture itself, blurred by the slopes of the waves. Without wind it is a mirror. Light that goes in is lost with the depth, so the bed shows near the shore, and deeper water takes on a color of its own. The [scene format](scene-format.md#lakes) lists the properties of a lake and its liquid, and [ADR-021](adr/ADR-021-liquids-as-gaussians-of-slope.md) tells how it is drawn.
+
 ## Detail where the camera looks
 
 Ray draws up to 2 million Gaussians while the camera moves. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
@@ -112,7 +116,8 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 ## Limits
 
 - **One kind of planet.** The size and the air of the Earth are fixed in the code. A scene chooses the seed, the sun, the haze and the wind.
-- **No ocean, lake, river or puddle.** The lowest land lies a few meters above the zero level.
+- **No ocean, river or puddle, and lakes only where a scene puts them.** The lowest land lies a few meters above the zero level.
+- **A lake is drawn from above only.** From below its surface Ray shows no sky and no total reflection.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics.** The loader refuses a planet together with physics.
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.

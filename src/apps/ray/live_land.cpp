@@ -1244,8 +1244,9 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     for (size_t i = 0; i < lakes.size(); ++i) {
         const auto& lake = lakes[i];
         const auto at = frame.toScene(lake.middle);
-        const float words[] = {at.x(), at.y(), at.z(), lake.reach, lake.liquid.absorb[0], lake.liquid.absorb[1], lake.liquid.absorb[2], lake.ior,
-                               lake.liquid.deep[0], lake.liquid.deep[1], lake.liquid.deep[2], lake.level};
+        const auto deep = lake.liquid.endless();
+        const float words[] = {at.x(), at.y(), at.z(), lake.reach, lake.liquid.loss(0), lake.liquid.loss(1), lake.liquid.loss(2), lake.ior,
+                               deep[0], deep[1], deep[2], lake.level};
         std::copy(std::begin(words), std::end(words), out.begin() + 8 + 12 * i);
     }
     float* to = out.data() + 8 + 12 * 8;

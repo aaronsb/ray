@@ -3,16 +3,42 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <random>
 #include <vector>
 
 namespace parametric {
 
-// What a liquid is made of, apart from its index of refraction.
+// What a liquid is made of, apart from its index of refraction. A suspension in
+// air has numbers of the same names, there for each unit of optical depth and
+// here per meter, for red, green and blue.
 struct Liquid {
-    std::array<float, 3> absorb{.35f, .06f, .03f}; // share of the light lost per meter, for red, green and blue
-    std::array<float, 3> deep{.004f, .02f, .025f}; // the color of a depth without end, as of a matte surface
-    float density = 1000, tension = .0728f;           // kg/m^3 and N/m
+    std::array<float, 3> absorb{.395f, .085f, .0565f}; // light lost for good
+    std::array<float, 3> scatter{.28f, .28f, .205f};    // light that particles in it send another way
+    float ahead = .924f;                               // the mean cosine of that way, here of Petzold's average particles
+    float density = 1000, tension = .0728f;            // kg/m^3 and N/m
+    std::optional<std::array<float, 3>> deep;          // the color of endless depth, if a scene wants another
+
+    // The share that goes back, for the phase function of Henyey and Greenstein.
+    // It gives .0170 for .924, where Petzold measured .0183.
+    float backward() const {
+        const float g = ahead;
+        return std::abs(g) < 1e-3f ? .5f : (1 - g * g) / (2 * g) * (1 / std::sqrt(1 + g * g) - 1 / (1 + g));
+    }
+    // The light of the day that comes back from endless depth is .33 of what is
+    // scattered back over what is absorbed (Morel and Prieur, 1977). That holds
+    // while little is scattered back. The bound at 1 for murky liquids is ours.
+    std::array<float, 3> endless() const {
+        if (deep) return *deep;
+        std::array<float, 3> out;
+        for (int k = 0; k < 3; ++k) {
+            const float r = .33f * backward() * scatter[k] / std::max(1e-6f, absorb[k]);
+            out[k] = r / (1 + r);
+        }
+        return out;
+    }
+    // Of light from all around, per meter. What goes on ahead is not lost.
+    float loss(int k) const { return absorb[k] + backward() * scatter[k]; }
 };
 
 // Small waves that the wind makes on a level surface, as a sum of straight

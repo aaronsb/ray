@@ -1324,7 +1324,7 @@ public:
             if (!seen.insert(key).second)
                 throw std::runtime_error("Duplicate " + key + " in " + name);
             bool triple =
-                key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset" || key == "absorb" || key == "deep";
+                key == "rgb" || key == "albedo" || key == "rgb2" || key == "color2" || key == "offset" || key == "absorb" || key == "scatter" || key == "deep";
             PhysicsScene::arity(p, triple ? 3 : 1);
             auto scalar = [&](size_t j = 1, double lo = 0, double hi = 1) {
                 return float(PhysicsScene::number(p[j], lo, hi, name + " " + key));
@@ -1370,8 +1370,13 @@ public:
                 mat.ior = scalar(1, 1, 100);
             else if (key == "dispersion")
                 mat.dispersion = scalar(1, 0, .1);
-            else if (liquid && (key == "absorb" || key == "deep"))
-                for (size_t k = 0; k < 3; ++k) (key == "absorb" ? liquid->absorb : liquid->deep)[k] = scalar(k + 1, 0, key == "absorb" ? 1000 : 1);
+            else if (liquid && (key == "absorb" || key == "scatter" || key == "deep")) {
+                std::array<float, 3> of;
+                for (size_t k = 0; k < 3; ++k) of[k] = scalar(k + 1, 0, key == "deep" ? 1 : 1000);
+                if (key == "deep") liquid->deep = of;
+                else (key == "absorb" ? liquid->absorb : liquid->scatter) = of;
+            } else if (liquid && key == "ahead")
+                liquid->ahead = scalar(1, -.95, .99);
             else if (liquid && key == "density")
                 liquid->density = scalar(1, 1, 30000);
             else if (liquid && key == "tension")

@@ -30,7 +30,7 @@ This record is about how a liquid looks and moves on a small scale. Why a coast 
 3. **Waves have three representations, chosen by the size of a pixel:** displacement, normals and a distribution of slopes. Waves much longer than a pixel move the surface. Waves about as long tilt its normal. Shorter ones become a Gaussian of slopes, a mean and a covariance along two axes. This is a slope distribution as in microfacet models. What one representation drops, the next one takes up, so the sum of the squares of the slopes stays the same at every distance.
 4. **That Gaussian follows the rule of the splat levels.** ADR-015 merges leaves by mean and covariance. Patches of a liquid merge in the same way, only with slopes in place of positions. A distant lake is then a few numbers for each cell and costs the same in calm and in storm.
 5. **The covariance is the width of the reflection, and the picture is its source.** What a surface mirrors at a slant is mostly in the picture already. It is read from there, blurred by the spread of slopes, and only what the picture cannot hold needs rays. See "How a lake mirrors".
-6. **Light below the surface is lost with distance,** by the absorption of the substance, on the way down and up again. The ground under a shallow edge stays visible without a separate effect.
+6. **Light below the surface is lost with distance,** by the absorption of the substance and by what its particles scatter back, on the way down and up again. The ground under a shallow edge stays visible without a separate effect. The color of endless depth follows from the same numbers: 0.33 times the light scattered back over the light absorbed (Morel and Prieur 1977). That holds while little is scattered back.
 7. **A film has no geometry.** It darkens the ground, makes it smoother and lets the solid show through. A thicker film becomes a puddle when it covers the grain of the ground.
 8. **Foam and spray are splats,** like clouds. They scatter light and have no surface.
 9. **Disturbances are wave packets.** A packet is a Gaussian that carries a short train of waves and travels at the speed the liquid gives it. A dropped ball sends out a ring of them. This is an idea to try, not a plan.
@@ -54,7 +54,7 @@ Ray draws a body of liquid and does not ask how it came to be there. For each on
 | --- | --- |
 | Level | The height of the surface above the ball |
 | Extent | A middle and a radius that no part of the surface exceeds, or the whole ball |
-| Substance | Index of refraction, absorption, scattering, density and surface tension |
+| Substance | Index of refraction, absorption and scattering per meter, the mean cosine of the scattered light, density and surface tension |
 | Wind and fetch | Speed and direction over it, and how far the wind has blown over liquid |
 
 The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a placeholder for a generator, and all of them share one wind and one set of waves. A radius of 0 stands for the whole ball. In a test the level of the first lake went all around the planet, seen from the shore, from hills and from 180 km up, at 7 to 11 ms for a frame.
@@ -114,7 +114,7 @@ Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker fro
 - Rays meet triangles only. Beside the picture the mirror misses distant forest, which is splats.
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
-- How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. So is how the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s.
+- How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. How the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s, is a curve of our own. A measured one would need the slopes of ripples on a sheltered lake against the wind right above it, from calm to about 3 m/s, together with the length of water the wind has blown over.
 
 ## Experiments, in order
 
@@ -132,4 +132,4 @@ Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker fro
 
 ## Sources
 
-Cox and Munk 1954 (slopes from sun glitter); Elfouhaily et al. 1997 (spectrum of short waves); Bruneton, Neyret and Holzschuch 2010 (waves move from geometry to normals to reflection by their size in the picture); Olano and Baker 2010 (slopes as mean and covariance in textures); Jeschke and Wojtan 2017 (wave packets).
+Cox and Munk 1954 (slopes from sun glitter); Elfouhaily et al. 1997 (spectrum of short waves); Bruneton, Neyret and Holzschuch 2010 (waves move from geometry to normals to reflection by their size in the picture); Olano and Baker 2010 (slopes as mean and covariance in textures); Jeschke and Wojtan 2017 (wave packets); Morel and Prieur 1977 (reflectance from absorption and backscattering, corrections below 5 %); [Ocean Optics Web Book](https://oceanopticsbook.info/view/scattering/level-2) (the mean cosine 0.924 and the share 0.0183 of Petzold's average particles).
