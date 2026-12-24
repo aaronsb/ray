@@ -247,7 +247,7 @@ int main(int argc, char** argv) {
             CHECK(press(key, lamps, {true})[1] == false);
         }
         CHECK(shortcuts("command-line").contains(QKeySequence(Qt::CTRL | Qt::Key_Return)) && shortcuts("command-line").contains(QKeySequence(Qt::CTRL | Qt::Key_Enter)));
-        CHECK(title("walk") == "Walk through the scene (F7)" && title("exposure", 1) == "Eyes adapt to the light (F10)" && title("exposure", 0) == "Exposure in stops");
+        CHECK(title("walk") == "Walk through the scene (F7)" && title("exposure", 1) == "Automatic exposure (F10)" && title("exposure", 0) == "Exposure in stops");
         CHECK(tooltip("exposure", 0).endsWith(" Keys [ and ]."));
     }
 
@@ -287,7 +287,7 @@ int main(int argc, char** argv) {
         CHECK(help("help", 200).split('\n').size() < 14); // a line for each group
         CHECK(answer("  ", 80, run).isEmpty() && answer("help", 80, run).contains("exposure") && asked.empty());
         CHECK(answer("help exposure", 80, run).contains("STOPS is a number from -10 to 10.") && answer("help exposre", 80, run).contains("Did you mean exposure?"));
-        CHECK(answer("help exposure", 80, run).contains("Key F10: eyes adapt.\n") && asked.empty());
+        CHECK(answer("help exposure", 80, run).contains("Key F10: automatic exposure.\n") && asked.empty());
         CHECK(answer(" fly ", 80, run).isEmpty() && asked.back() == "fly" && answer("bad", 80, run) == "No.\n");
         // What the help says about values is what the checks do.
         const auto exports = help("help export-ply", 300);
