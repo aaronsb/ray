@@ -1485,7 +1485,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 throughput *= 1.-F;
                 if (hitInstance < 32768u)
                     glassOwner = 0x8000u | hitInstance;
-            } else if (F > .5) {
+            } else if (entering && F > .5) { // on the way out a flat pane would never let go of it
                 reflectOnly = true;
             }
 #endif

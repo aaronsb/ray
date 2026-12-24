@@ -245,8 +245,9 @@ def test_light_lost_at_faces(directory):
     # A clear mesh pane in even light. The first face sends F back to the eye,
     # the second keeps F inside: F + (1-F)^2 of the light arrives. F goes by the
     # angle outside the glass at both faces, so a slanted pane tells which is used.
+    # At 85 degrees more than half is reflected, and the rest still has to get out.
     # Faces with corners of their own stay flat. Shared ones would be shaded as if round.
-    corners = [(x, y, z) for z in (-.02, .02) for y in (-1, 1) for x in (-1, 1)]
+    corners = [(x, y, z) for z in (-.02, .02) for y in (-1, 1) for x in (-3, 3)]
     faces = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
     (directory / "pane.obj").write_text("".join("v %g %g %g\n" % corners[k] for f in faces for k in f) +
                                         "".join("f %d %d %d %d\n" % tuple(range(k, k + 4)) for k in range(1, 25, 4)))
@@ -269,7 +270,7 @@ def test_light_lost_at_faces(directory):
         return ImageStat.Stat(region(frame, (390, 280, 410, 320)).convert("L")).mean[0]
 
     full = middle(.5)
-    for slant in (0, 75):
+    for slant in (0, 75, 85):
         base = ((2.4 - 1) / (2.4 + 1)) ** 2
         facing = base + (1 - base) * (1 - math.cos(math.radians(slant))) ** 5
         expected = middle(.5 * (facing + (1 - facing) ** 2))
