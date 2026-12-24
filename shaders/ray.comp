@@ -971,7 +971,9 @@ vec3 sampleEmissiveLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
     for (uint i = 0; i < lampCount; i++) {
         EmissiveLight eLight = emissiveLights[i];
         if (isGlowingSphere(i)) continue;
-        if (thisPass!=0u && thisPass!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
+        // The light field leaves out the projector, whose light is always gathered live.
+        // All passes with rays of the camera need it, or their samples come out dark.
+        if (thisPass!=0u && thisPass!=6u && thisPass!=9u && thisPass!=17u && eLight.primitiveIndex==cam.sourcePrimitive) continue;
 
         CSGPrimitive primitive = csgPrimitives[eLight.primitiveIndex];
         CSGTransform tr = csgTransforms[eLight.primitiveIndex];
