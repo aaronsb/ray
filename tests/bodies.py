@@ -49,6 +49,7 @@ def test_rest_of_picture(viewer, folder):
     time.sleep(8)  # tiles, and the exposure
     before = pixels(viewer, picture)
     viewer.send("drop", "ball")
+    dropped = time.monotonic()
     time.sleep(.6)
     # Behind a fast ball its outline must not stay. That is thin, and lies
     # apart from what the ball and its shadow cover.
@@ -57,10 +58,11 @@ def test_rest_of_picture(viewer, folder):
     ring = grow(core, 40)
     left = (changed & ring & ~grow(core, 6)).sum() / ring.sum()
     assert core.sum() > 500 and left < .001, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
-    time.sleep(1.4)
+    # The pictures take a while on a busy machine, and the ball rolls away.
+    time.sleep(max(0, dropped + 2 - time.monotonic()))
     off = np.abs(at_once(viewer, picture) - before).max(2)
     near = off > 40
-    assert near.sum() > 500, "The ball does not show"
+    assert near.sum() > 500, f"The ball does not show, only {near.sum()} pixels change {time.monotonic() - dropped:.1f} s after it is dropped"
     near = grow(near, 48)  # shadow included
     rest = off[~near]
     assert near.mean() < .04 and rest.mean() < .85, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"

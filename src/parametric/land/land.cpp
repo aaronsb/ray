@@ -156,6 +156,17 @@ std::vector<float> Land::grid(double west, double north, double cell, int n) con
     return {y.begin(), y.end()};
 }
 
+// The boxes of the clearing that reach into a tile.
+Clearing::Near Land::clear(const Tile& tile) const {
+    if (!clearing) return {};
+    const double half = tile.size() / 2;
+    return clearing->around(tile.west() + half, tile.north() + half, half + 1);
+}
+static std::array<std::array<double, 2>, 4> corners(const Land::Tile& t, int i, int j) {
+    const double c = t.cell(), x = t.west() + i * c, z = t.north() + j * c;
+    return {{{x, z}, {x + c, z}, {x, z + c}, {x + c, z + c}}};
+}
+
 Land::Ground Land::ground(const Tile& tile, bool trees) const {
     // One more point on each side gives slopes that both neighbors agree on.
     constexpr int n = cells + 1, row = n + 2;
@@ -176,6 +187,12 @@ Land::Ground Land::ground(const Tile& tile, bool trees) const {
             auto& kind = out.cover[size_t(j) * cells + i];
             if (forested(kind) && (trees || Valley(x + (i + .5) * c, z + (j + .5) * c).river())) kind = Soil;
         }
+    // From afar the ground has the color of its forest. In a clearing it is
+    // soil, as it is close by.
+    if (const auto around = clear(tile); !trees && around)
+        for (int j = 0; j < cells; ++j)
+            for (int i = 0; i < cells; ++i)
+                if (auto& kind = out.cover[size_t(j) * cells + i]; forested(kind) && Remains(*around, corners(tile, i, j)).share < .5) kind = Soil;
     return out;
 }
 
@@ -188,6 +205,7 @@ std::vector<Land::Tree> Land::trees(const Tile& tile) const {
     const auto y = heights(west - c, north - c, c, row, c);
     const auto kind = covers(seed, &y[row + 1], row, west, north, c, n);
     const Patches patch(seed, {west, west + tile.size(), north, north + tile.size()}, 0);
+    const auto around = clear(tile);
     std::vector<Tree> out;
     const int span = 1 << tile.level;
     for (int tz = 0; tz < span; ++tz)
@@ -213,7 +231,8 @@ std::vector<Land::Tree> Land::trees(const Tile& tile) const {
                 bool& full = taken[variant][size_t(int(b / room(variant))) * 60 + size_t(int(a / room(variant)))];
                 if (full) continue;
                 full = true;
-                out.push_back({uint32_t(firstOf[s] + variant), x, z, random.uniform(.88, 1.12), random.uniform(0, 360)});
+                const Tree tree{uint32_t(firstOf[s] + variant), x, z, random.uniform(.88, 1.12), random.uniform(0, 360)};
+                if (!around || !around->holds(x, z)) out.push_back(tree); // asked last, so nothing changes for the others
             }
         }
     return out;
@@ -231,6 +250,7 @@ std::vector<Land::Plant> Land::plants(const Ground& ground) const {
     const double west = tile.west(), north = tile.north(), size = tile.size();
     const Band::Area area{west, west + size, north, north + size};
     const Band wide(seed, 256, 20 + closeness, area), mid(seed, 64, 20 + closeness, area);
+    const auto around = clear(tile);
     Random random{tupleHash({seed, tile.face, tile.level, tile.x, tile.z, 8})};
     for (int k = 0; k < int(undergrowth * size * size); ++k) {
         const double a = random.uniform(0, size), b = random.uniform(0, size), x = west + a, z = north + b;
@@ -239,7 +259,8 @@ std::vector<Land::Plant> Land::plants(const Ground& ground) const {
         if (!forested(cover) && !open) continue;
         const double shade = .55 * wide(x, z) + .4 * mid(x, z) + random.normal(.4);
         const auto [model, scale] = pickSprout(shade, open, random);
-        add(model, x, z, scale, random.uniform(0, 360));
+        const double turn = random.uniform(0, 360);
+        if (!around || !around->holds(x, z)) add(model, x, z, scale, turn);
     }
     return out;
 }
@@ -263,6 +284,7 @@ std::vector<Land::Gaussian> Land::forest(const Ground& ground) const {
     // A stand is what trees() would grow around it, on average.
     const double c = tile.cell(), west = tile.west(), north = tile.north();
     const Patches patch(seed, {west, west + tile.size(), north, north + tile.size()}, c);
+    const auto around = clear(tile);
     const int samples = c > 32 ? 4 : 1; // wide stands hold many patches
     Random random{tupleHash({seed, tile.face, tile.level, tile.x, tile.z, 9})};
     for (int j = 0; j < cells; ++j)
@@ -285,9 +307,19 @@ std::vector<Land::Gaussian> Land::forest(const Ground& ground) const {
             const auto [area, high, color] = standOf(grown, c, random);
             const double wide = .46 * .46 * c * c, tall = .24 * .24 * high * high;
             // A stand leans with its slope, or it would stick out of the hill.
-            out.push_back({{float(x), float(y + .52 * high), float(z)},
-                           {float(wide), float(wide * dx), 0, float(tall + wide * (dx * dx + dz * dz)), float(wide * dz), float(wide)},
-                           float(area / samples * c * c), float(color + 1)});
+            const auto stand = [&, area = area, high = high, color = color](double x, double z, double y, double along, double across, double share) {
+                out.push_back({{float(x), float(y + .52 * high), float(z)},
+                               {float(wide * along), float(wide * along * dx), 0, float(tall + wide * (along * (dx * dx) + across * (dz * dz))), float(wide * across * dz), float(wide * across)},
+                               float(area / samples * c * c * share), float(color + 1)});
+            };
+            const auto left = !around ? Remains() : Remains(*around, corners(tile, i, j));
+            if (left.whole) stand(x, z, y, 1, 1, 1);
+            // A whole cell has a spread of 1/12, and stands reach a little further.
+            for (int k = 0; k < left.count; ++k) {
+                const auto& p = left.part[k];
+                const double a = west + (i + p.s) * c, b = north + (j + p.t) * c;
+                stand(a, b, ground.at(a, b), 12 * p.ss, 12 * p.tt, p.share);
+            }
         }
     return out;
 }

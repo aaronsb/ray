@@ -38,11 +38,11 @@ struct RayRenderer::WorldTree {
     std::vector<std::array<std::vector<SplatLevels::Splat>, 2>> sketches; // about 10 Gaussians, and about 4
     void learnPlants();
     static constexpr int canopySide = 512, shadeSide = 4096; // as in field/landscape.glsl
+    static constexpr VkDeviceSize bodiesStart = 8 * 4 + 9 * 16 + parametric::suspensionRows * sizeof(parametric::Suspension);
+    static constexpr VkDeviceSize canopyHead = bodiesStart + sizeof(BodyGroups); // what comes before the cells of the canopy
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
     VkDeviceSize hillStart = 0; // in the buffer of the canopy
-    // The header of that buffer, see createCanopy.
-    static constexpr VkDeviceSize bodiesStart = 8 * 4 + 9 * 16, cellsStart = bodiesStart + sizeof(BodyGroups);
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
     // Besides the plants, Gaussians of trees that are already in their places.
     // valid is how far from its middle the map knows all trees, 0 for all over.

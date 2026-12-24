@@ -102,7 +102,12 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp)
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp
+    src/parametric/land/kinds.cpp
+    src/parametric/land/high_clouds.cpp
+    src/parametric/land/storms.cpp
+    src/parametric/land/world_map.cpp
+    src/parametric/land/plates.cpp)
 target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
@@ -181,6 +186,11 @@ add_executable(scenecheck
 
 target_link_libraries(scenecheck PRIVATE ray_scene Qt6::Core)
 
+# worldmap - the standpoint classification map of a planet, as a picture
+add_executable(worldmap tools/worldmap/worldmap.cpp)
+target_link_libraries(worldmap PRIVATE ray_land Qt6::Gui Threads::Threads)
+target_compile_definitions(worldmap PRIVATE RAY_CLASSES="${CMAKE_SOURCE_DIR}/tools/worldmap/koppen.txt")
+
 if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
 endif()
@@ -243,9 +253,22 @@ if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
         DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
-    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj)
+    # The houses of its town take 28 MB more. The files that say where they
+    # stand lie beside them. The streets follow the ground, whose heights come
+    # from a small program.
+    set(TOWN ${PLANTS}/town)
+    add_executable(town_ground tools/town/ground.cpp)
+    target_link_libraries(town_ground PRIVATE ray_land)
+    file(GLOB MASONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/town/*.py)
+    list(FILTER MASONS EXCLUDE REGEX "/(check|pictures)[.]py$")
+    add_custom_command(OUTPUT ${TOWN}/town-hall.obj ${TOWN}/town-built.inc ${TOWN}/town-land.inc ${TOWN}/town-rooms.inc ${TOWN}/town-glass.inc ${TOWN}/town-views.inc ${TOWN}/town-glass-views.inc
+        COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/generate.py ${TOWN} --ground $<TARGET_FILE:town_ground>
+        DEPENDS ${MASONS} town_ground ${CMAKE_SOURCE_DIR}/scenes/planet/town-streets.inc ${CMAKE_SOURCE_DIR}/scenes/planet/town-floods.inc
+        COMMENT "Building the houses of scenes/planet" VERBATIM)
+    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj ${TOWN}/town-built.inc)
 else()
-    message(WARNING "The build leaves out scenes/planet, since their plants cannot be grown. That takes Python 3 with NumPy, and a source folder that can be written to.")
+    message(WARNING "The build leaves out all scenes in scenes/planet, since it cannot grow their plants or build their town. That takes Python 3 with NumPy, and a source folder that can be written to.")
 endif()
 
 include(CTest)
@@ -303,9 +326,32 @@ if(BUILD_TESTING)
     add_executable(lamps_test tests/lamps.cpp)
     target_link_libraries(lamps_test PRIVATE ray_scene)
     add_test(NAME lamps COMMAND lamps_test)
+    # Once with a rounding after each step and once with fused ones, as a driver may do it.
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("-ffp-contract=off" RAY_HAS_CONTRACT)
+    check_cxx_compiler_flag("-mfma" RAY_HAS_FMA)
+    add_executable(axis_rays_test tests/axis_rays.cpp)
+    target_compile_options(axis_rays_test PRIVATE $<$<BOOL:${RAY_HAS_CONTRACT}>:-ffp-contract=off>)
+    add_test(NAME axis_rays COMMAND axis_rays_test)
+    if(RAY_HAS_CONTRACT AND RAY_HAS_FMA)
+        add_executable(axis_rays_fused_test tests/axis_rays.cpp)
+        target_compile_options(axis_rays_fused_test PRIVATE -mfma -ffp-contract=fast)
+        add_test(NAME axis_rays_fused COMMAND axis_rays_fused_test)
+        set_tests_properties(axis_rays_fused PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+    add_executable(ground_split_test tests/ground_split.cpp)
+    target_include_directories(ground_split_test PRIVATE src/apps/ray)
+    target_link_libraries(ground_split_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME ground_split COMMAND ground_split_test)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(show_test tests/show.cpp)
+    target_link_libraries(show_test PRIVATE Qt6::Core)
+    add_test(NAME show COMMAND show_test ${CMAKE_SOURCE_DIR}/shaders/includes/show.glsl)
+    add_executable(projected_area_test tests/projected_area.cpp)
+    target_link_libraries(projected_area_test PRIVATE Qt6::Gui)
+    add_test(NAME projected_area COMMAND projected_area_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
@@ -329,9 +375,40 @@ if(BUILD_TESTING)
     add_executable(planet_test tests/planet.cpp)
     target_link_libraries(planet_test PRIVATE ray_land Threads::Threads)
     add_test(NAME planet COMMAND planet_test)
+    add_executable(tile_pages_test tests/tile_pages.cpp)
+    target_link_libraries(tile_pages_test PRIVATE Qt6::Gui)
+    add_test(NAME tile_pages COMMAND tile_pages_test)
+    add_executable(clearing_test tests/clearing.cpp)
+    target_link_libraries(clearing_test PRIVATE ray_land)
+    add_test(NAME clearing COMMAND clearing_test)
     add_executable(weather_test tests/weather.cpp)
     target_link_libraries(weather_test PRIVATE ray_land Threads::Threads)
     add_test(NAME weather COMMAND weather_test)
+    if(TARGET planet_models)
+        add_test(NAME town COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/check.py --ground $<TARGET_FILE:town_ground> --faults)
+    endif()
+    add_executable(climate_test tests/climate.cpp)
+    target_link_libraries(climate_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME climate COMMAND climate_test)
+    add_executable(sea_test tests/sea.cpp)
+    target_link_libraries(sea_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME sea COMMAND sea_test)
+    add_executable(reference_test tests/reference.cpp)
+    target_link_libraries(reference_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME reference COMMAND reference_test)
+    add_executable(landforms_test tests/landforms.cpp)
+    target_link_libraries(landforms_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME landforms COMMAND landforms_test)
+    if(Python3_FOUND)
+        add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
+    endif()
+    add_executable(kinds_test tests/kinds.cpp)
+    target_link_libraries(kinds_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME kinds COMMAND kinds_test)
+    add_executable(high_clouds_test tests/high_clouds.cpp)
+    target_link_libraries(high_clouds_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME high_clouds COMMAND high_clouds_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

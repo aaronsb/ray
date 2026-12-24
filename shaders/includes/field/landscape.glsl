@@ -4,7 +4,8 @@ layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
     vec4 standColor[8]; // of distant forest, and in w the exposure, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
-    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, and 1 when the map of clouds holds all there are
+    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, 1 when the map of clouds holds all there are, and for sheets above the cumulus 1, plus the row of their substance, plus 16 times that of the cumulus
+    vec4 suspension[24]; // three for each of 8 substances, see clouds.glsl
     uvec4 bodyRange; // of bodies that fall: the first of their instances, how many, and in how many groups
     vec4 bodyBall[8]; // around each group: middle and radius
     uint bodyEnd[8];  // of each group in bodyOrder
@@ -262,12 +263,17 @@ uint cellKey(vec3 p, vec3 n, uint surface, int level) {
 // be drawn by other splats, and these start with the rays stored for their place.
 uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))))); }
 
+vec3 rayHue(uint rays, bool asks) { return rays == 0u ? showRamp[3] : asks ? vec3(1.) : showRamp[rays < 4u ? 2 : rays < 12u ? 1 : 0]; }
+
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
     // From afar the map of shadows is as good, and it costs no ray.
     float mapped = treeShade(p,sun);
-    if (length(p-pc.camPos) > 250.) return mapped;
+    if (length(p-pc.camPos) > 250.) {
+        if (show == showRays) showHue = showRamp[6];
+        return mapped;
+    }
     uint tag;
     uvec2 rays;
     uint slot = sunSlot(splat,sun,tag,rays), broadTag;
@@ -276,7 +282,9 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     // One ray at once, more over the next frames, and then one now and again,
     // since the piece that is lit depends on the side in view.
     uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
-    if (rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
+    bool asks = rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u;
+    if (show == showRays) showHue = rayHue(rays.x,asks);
+    if (asks) {
         uint n = atomicAdd(sunAsked,1u);
         if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,broadSlot,broadTag);
     }
@@ -288,7 +296,7 @@ float askSun(uint splat, vec3 p, vec3 sun) {
 // The share of the sun for a surface that a camera ray met. A cell in the
 // world, about as wide as a pixel, collects rays from frame to frame, so an
 // edge stays where it is while the camera moves. Until it has enough of its
-// own, it is blended with a cell four times as wide, which fills much sooner.
+// own, it is blended with a cell two or four times as wide, which fills sooner.
 float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it is the
     // fallback until there are enough of them. It holds no roofs, so shapes
@@ -299,6 +307,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
+    if (show == showRays) showHue = showRamp[6];
     if (!land && far == 1.) return mapped;
     bool bare = far == 1. || (land && !shape && mapped < 0. && away > 1000.);
     if (bare) {
@@ -314,14 +323,27 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     }
     if (bare) surface = pcgHash(~surface);
     float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
-    int level = int(ceil(log2(wide)));
+    float size = log2(wide);
+    int level = int(ceil(size)), broadLevel = level+2;
+    // Except for shapes on a land, a change of level must not show as a ring
+    // around a walker. Each coarse cell gives way to finer ones at a distance of
+    // its own. When the camera comes closer, the wide cell has collected rays
+    // before, as itself or as a fine one. When it moves away, the wide or the
+    // fine one has.
+    if (!shape) {
+        uint own = cellKey(p,n,surface,int(ceil(size-.5))+1) >> 8;
+        level = int(ceil(size+.35*(float(own)/16777216.-.5)));
+        broadLevel = (level+2) & ~1;
+    }
     uint tag, broadTag;
     uvec2 rays, broad;
     uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
-    uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
+    uint broadSlot = sunSlot(cellKey(p,n,surface,broadLevel),sun,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
     // Where the wide cell knows enough, the rest can come a little later.
-    if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
+    bool sends = (chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u;
+    if (show == showRays) showHue = rayHue(rays.x,sends);
+    if (sends) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
         if (bare) meshMask = 8u;
@@ -338,7 +360,10 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // The wide cell counts as four rays at first and not at all in the end.
     float lean = max(0.,4.-.4*float(rays.x));
     float guess = float(broad.y)/float(max(1u,broad.x));
-    if (mapped >= 0. || bare) guess = mix(guess,(bare ? 1. : mapped)*hillShade(p),4./(4.+float(broad.x)));
+    // The map is coarse. It gives way to the wide cell in the same manner, or a
+    // new fine cell would start with a share of it and stand out.
+    float coarse = max(0.,4.-.35*float(broad.x));
+    if (mapped >= 0. || bare) guess = mix(guess,(bare ? 1. : mapped)*hillShade(p),coarse/(coarse+float(broad.x)));
     float seen = (float(rays.y)+lean*guess)/(float(rays.x)+lean);
     return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
@@ -497,6 +522,8 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         all += share;
     }
     color /= max(1.e-6,all);
+    // A sea is even. live_land.cpp marks its corners.
+    if (max(corner[0].z,max(corner[1].z,corner[2].z)) < .5) return color;
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
     float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
     // Rock has little color of its own, and snow is much brighter.

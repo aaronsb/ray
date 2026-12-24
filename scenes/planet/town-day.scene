@@ -1,0 +1,8 @@
+; The town of town-built.scene in the afternoon, without lamps. The sun shines
+; through the rose window into the nave. The keys are the same.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(sun (azimuth 280) (elevation 36) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(include "models/town/town-built.inc")
+(include "models/town/town-land.inc")
+(include "models/town/town-views.inc")

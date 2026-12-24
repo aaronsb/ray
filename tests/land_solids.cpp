@@ -266,6 +266,24 @@ int main() {
         const double above = b.at[1] - high(b.at[0], b.at[2]);
         check(above > Fall::box - .2 && above < 3 * Fall::box, "a box lies on the flat land");
     }
+    // A sea is as solid as it looks. Nothing sinks to the ground below it.
+    {
+        const std::optional<Planet> wet(std::in_place, 1, .5);
+        Vec at{};
+        for (int k = 0; k < 1000 && at == Vec{}; ++k) {
+            const double y = 1 - (2 * k + 1.) / 1000, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+            const Vec up{r * std::cos(a), y, r * std::sin(a)};
+            if (wet->seaLevel() - wet->height(up, 2) > 50) at = raised(up, Planet::radius + wet->seaLevel() - 1);
+        }
+        check(at != Vec{}, "a planet that is half under water has a deep place");
+        Fall f(std::make_shared<LandSolids>(land, wet));
+        f.wait = true;
+        f.drop(Kind::Ball, raised(at, 2), {});
+        run(f, 5);
+        const double over = size(f.body(0).at) - Planet::radius - wet->seaLevel();
+        printf("On the sea a ball lies %.3f m above its level\n", over);
+        check(std::abs(over - Fall::ball) < .02, "a ball comes to rest on the sea");
+    }
     if (failures) return printf("%d failed\n", failures), 1;
     printf("land solids ok\n");
 }

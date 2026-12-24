@@ -59,7 +59,7 @@ On a planet the line `place` says where the camera is: latitude and longitude in
 
 A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
 
-Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
+`RAY_SHOW` paints [what the renderer decided](how-it-works.md#look-inside-yourself) over the picture. Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
 
 ## Preview the root scene
 
@@ -257,7 +257,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 
 ## Places on a planet
 
-Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the number of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. A PNG that Ray saves on a planet carries the address in its text field `Place`.
+Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the name of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. The name is the seed, such as `1`, and more if the scene says more of its planet, such as `3-plates-count12-sea0.6`, see [continents and seas](landforms.md#what-a-scene-can-say). A PNG that Ray saves on a planet carries the address in its text field `Place`.
 
 `goto` ends an orbit. It also pauses all tracks, as a camera path would pull the view back, but not while you walk. If you walk, you arrive in flight more than 30 m above the ground, and on foot below that. A scene with things of its own, such as spheres, stays at its start, so there `goto` reaches 50 km and no more. An address below the ground is accepted, with a warning.
 

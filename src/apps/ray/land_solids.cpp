@@ -38,7 +38,7 @@ struct Source {
         };
         QVector3D up(0, 1, 0);
         if (planet) {
-            const auto g = planet->ground(t, true);
+            const auto g = planet->surface(t, true); // with the sea, on which things stand, too
             origin = g.origin;
             for (const auto& p : g.point) point.push_back({p[0], p[1], p[2]});
             up = QVector3D(float(origin[0] / length(origin)), float(origin[1] / length(origin)), float(origin[2] / length(origin)));

@@ -1,6 +1,8 @@
 #pragma once
+#include "clearing.h"
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace parametric {
@@ -67,7 +69,8 @@ class Land {
     struct Gaussian { float at[3], shape[6], area, kind; };
     static const std::array<std::array<float, 3>, 8> forestColors;
 
-    explicit Land(int64_t seed = 1) : seed(seed) {}
+    // Plants stay out of a clearing. Without one, nothing changes.
+    explicit Land(int64_t seed = 1, std::shared_ptr<const Clearing> clearing = {}) : seed(seed), clearing(std::move(clearing)) {}
 
     // Height with the detail that a mesh of such cells can show.
     double height(double x, double z, double cell) const;
@@ -83,6 +86,8 @@ class Land {
 
   private:
     int64_t seed;
+    std::shared_ptr<const Clearing> clearing;
+    Clearing::Near clear(const Tile& tile) const;
     struct Tree { uint32_t model; double x, z, scale, turn; };
     std::vector<double> heights(double x, double z, double step, int n, double cell) const;
     std::vector<Tree> trees(const Tile& tile) const;

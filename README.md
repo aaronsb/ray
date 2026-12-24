@@ -8,7 +8,8 @@ light on surfaces and keeps fine caustics in a separate photon map.
 It can [reuse camera paths](docs/light-field.md#directional-camera-paths) through glass and off polished metal.
 Ray can [trace back to the lamp](docs/light-field.md#can-the-wall-see-the-lamp) through faceted or smooth glass.
 Under sunlight it also [samples inside triangles](docs/dragon.md#why-the-floor-can-also-lose-detail) whose corners missed the floor. The
-[light field guide](docs/light-field.md) shows what converges as you watch.
+[light field guide](docs/light-field.md) shows what converges as you watch, and
+[How Ray draws a frame](docs/how-it-works.md) follows one picture through the engine.
 
 [![A diamond swaying gently above ruby, emerald and sapphire](docs/media/pendant.gif)](docs/media/pendant-field.png)
 
@@ -88,15 +89,18 @@ and the [amber studio scene](docs/examples/amber-dragon.scene).
 | [planet](scenes/planet/planet.scene) | Above the valley where the planet starts |
 | [forest](scenes/planet/forest.scene), [ridge](scenes/planet/ridge.scene) | Under the trees, and across them to the eastern range |
 | [noon](scenes/planet/noon.scene), [orbit](scenes/planet/orbit.scene) | Snow below a high sun, and a height of 180 km |
+| [continents](scenes/planet/continents.scene) | Another planet, with [continents, a sea and coasts](docs/landforms.md) |
 | [tour](scenes/planet/tour.scene) | From among the trees to 400 km and back in a minute |
 | [village](scenes/planet/village.scene), [field](scenes/planet/field.scene), [town](scenes/planet/town.scene), [snow](scenes/planet/snow.scene) | Lamps at night, up to 1,856 of them |
+| [town-built](scenes/planet/town-built.scene), [town-day](scenes/planet/town-day.scene) | The same town with houses and a cathedral to walk into, at night and in the afternoon |
+| [town-glass](scenes/planet/town-glass.scene) | Inside the cathedral, with a pane in each window |
 | [spheres](scenes/planet/spheres.scene) | A mirror, a glass ball and a lamp in the woods |
 | [crystals](scenes/planet/crystals.scene) | Clear crystals up to 700 m tall in the valley |
 | [cornell-meadow](scenes/planet/cornell-meadow.scene) | A Cornell box with a hole in its roof, in a mountain meadow |
 
 Press **F7** to walk. Move with WASD and the mouse, and tap space twice to start or end flight. In flight, W goes where you look, space climbs, and shift is faster. The speed grows with the height.
 
-[A planet as big as the Earth](docs/planet.md) shows how it works and where its limits are.
+[A planet as big as the Earth](docs/planet.md) shows what is there and where its limits are. [How a land grows](docs/how-land-grows.md) explains the engine behind it.
 
 ## Run and capture
 
@@ -139,6 +143,7 @@ python3 tests/places.py
 python3 tests/bodies.py
 python3 tests/images.py
 python3 tests/splats.py
+python3 tests/wide_splats.py
 python3 tests/textures.py
 ```
 
