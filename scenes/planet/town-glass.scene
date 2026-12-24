@@ -1,7 +1,7 @@
 ; The cathedral of town-built.scene with a pane in each window, late in the
 ; afternoon. The sun shines through the west rose on the floor of the nave and on
-; two pillars, once a cloud has gone by after about 100 s. RAY_SKY_START=300 skips
-; it. Keys: Home, K the rose from the crossing, N its light on the floor,
+; two pillars.
+; Keys: Home, K the rose from the crossing, N its light on the floor,
 ; O a pillar in that light, B the front.
 ; F7 walks or flies, two taps on space start and end flight.
 (include "world.inc")
@@ -9,4 +9,6 @@
 (include "town-built.inc")
 (include "town-land.inc")
 (include "town-glass.inc")
+; A cloud covers the sun at the start, and has gone by after 300 s.
+(wind (speed 9) (azimuth 115) (blown 300))
 (include "town-glass-views.inc")
