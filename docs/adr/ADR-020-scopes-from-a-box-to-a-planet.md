@@ -42,6 +42,18 @@ The land, the weather and the climate in this repository are such generators. Th
 
 Two tests keep this honest. One is a generator of something that is no world, without ground, sun or up. The other is a height map of a real place from a file, made by tools that know nothing of Ray. Both have to work through the same interface as our own land.
 
+## Entities come in modules
+
+What a world is made of comes in modules that can be loaded or left out: geology, vegetation, gases and clouds, liquids, structures, and abstract things such as spheres, gems and teapots. A new idea is a new module, and the engine does not change for it.
+
+1. **A module answers the engine's two questions** for its own things: what lies in this box down to this size, and what light is around it. It brings its models, surfaces and specs along.
+2. **Modules do not know each other by name.** Vegetation needs the slope and the soil, clouds need the relief, a house needs level ground. So a module publishes fields (height, slope, soil, moisture, what is taken) and states which fields it reads. The order in which modules answer follows from that. Vegetation without a geology module stands on whatever offers a height, a teapot for example.
+3. **A field that nobody publishes has a plain default,** so that every module works alone and can be tested alone.
+4. **The engine stays the judge of cost.** A module says what an answer costs. How much of it is made, kept and drawn is decided for all modules by the same rank.
+5. **Folders first, plugins later.** The first step is a folder and an interface for each module in this repository, built with Ray. Loading a module that was built elsewhere needs an interface of plain data that stays stable, and comes once three modules use it without trouble.
+
+The primitive shapes are the simplest module and the first to move, since they need no fields at all. The land of today is several modules in one: heights, plants and weather are taken apart along the fields that they read from each other.
+
 ## One measure: the angle
 
 Every rank above is an angle, seen from the place that asks. Meters decide nothing by themselves.
