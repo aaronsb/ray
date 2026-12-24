@@ -758,11 +758,14 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             printf("land frame %llu full %d reach %.0f extra %.2f coasts %.2f without-slot %d slots %d %d splats %.2f million\n", (unsigned long long)now, full, reach, extra, coasts, bare, room[0], room[1], splats * 1e-6);
             for (int k = 0; k < kinds; ++k, printf("\n")) for (int l = 0; l < (planet ? Planet::levels : Land::levels); ++l) printf(" %d+%d", tiles[k][l], wait[k][l]);
         }
-        if (picture && !pending && !full && coasts < 1) {
-            const float more = ground_split::firstShare(coasts, groundAsked().first);
+        // A picture first gets all of its ground, also when the buffer for
+        // Gaussians is full. Ground that finds no slot will not find one later.
+        const auto [asked, waits] = groundAsked();
+        if (picture && !waits) {
+            const float more = ground_split::firstShare(coasts, asked);
             if (more > coasts) { coasts = more; continue; }
         }
-        if (!first || !pending || full) break;
+        if (!first || !pending || (full && (!picture || !waits || bare))) break;
         // A window shows coarse land early and refines it. A picture for a
         // file waits for all of it.
         if (!r.m_capturePending && begun.elapsed() > early && !shown[Ground].empty()) break;
