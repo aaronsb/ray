@@ -1156,6 +1156,16 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
 
 float cameraReach = 0.; // where the splats of the last frame close the view, 0 for never
 float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
+#ifdef LAKES
+// A lake that the camera sees itself. What it mirrors is not in the color of
+// the path then, but comes later, from mirror.comp.
+bool lakePixel = false, lakeApart = false, lakeAsked = false;
+LakeSide lakeSeen;
+uint lakeIs = 0u;
+float lakeFar = 0.;
+vec3 lakeAny = vec3(0.), lakeAhead = vec3(0.); // what it mirrors: the mean of the sky, and what one ray found
+float lakeNear = 0.; // one over the way of the light from there to the eye
+#endif
 // A matte surface at the end of a path, still to be lit.
 struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
 
@@ -1186,6 +1196,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     bool below = false, mirrored = false; // the surface of a lake, and on the way back from it
     vec3 mirrorFrom = vec3(0.), mirrorDir = vec3(0.,1.,0.);
     float mirrorFar = 0.;
+    lakeApart = lakeAsked = false;
+    lakeFar = lakeNear = 0.;
+    lakeAny = lakeAhead = vec3(0.);
 #endif
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
@@ -1328,6 +1341,20 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 if (bounce == 0) {
                     reflection = Ray(from,side.mirror);
                     reflectionWeight = side.share;
+                    // Without splats or with a wide lens there is no picture to
+                    // mirror, and each pixel follows its mean facet.
+                    lakeApart = thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && cam.projector.w == 0.;
+                    if (lakeApart) {
+                        lakeSeen = side;
+                        lakeIs = lakeMet;
+                        lakeFar = lakeT;
+                        lakeAny = lakeSky();
+                        // One pixel of 16 looks up what a flat lake mirrors, if
+                        // the picture may not hold it.
+                        lakeAsked = lakePixel && lakeAsks(ray.direction,side.up);
+                        reflection.direction = reflect(ray.direction,side.up);
+                        if (!lakeAsked) reflectionWeight = 0.;
+                    }
                     throughput *= 1.-side.share;
                     ray = Ray(p+.01*side.up,refract(ray.direction,side.normal,1./lakes[lakeMet].loss.w));
                     below = true;
@@ -1360,7 +1387,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 skySeen = bounce == 0;
                 skyLight = escapedRadiance(ray.direction, receiver);
 #ifdef LAKES
-                if (mirrored) skyLight = lakeSky();
+                // The sun is in the glint.
+                if (mirrored) skyLight = lakeApart ? airSky(ray.direction) : lakeSky();
 #endif
                 color += throughput * skyLight;
                 terminated = true;
@@ -1632,6 +1660,28 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         vec3 seen = skySeen && lights[0].intensity >= .001 ? airSeen(skyDir) : skyLight;
         color += skyWeight*(clouds.rgb + clouds.a*seen - skyLight);
     }
+#ifdef LAKES
+    if (lakeApart) {
+        // A lamp before the lake covers all of it. One that is narrower than a
+        // pixel adds its light.
+        float before = firstDepth;
+        vec3 lamps = lampTotal > 0u ? lampsInView(vec3(0.),pc.camPos,ray0,firstDepth) : vec3(0.);
+        if (firstDepth != before) { lakeApart = false; return throughAir(lamps,ray0,firstDepth); }
+        if (mirrored) lakeAhead = (color-transmitted)/lakeSeen.share;
+        vec3 under = mirrored ? transmitted : color;
+        // The air before the lake takes a part of any light and adds its own.
+        // The picture has that in it already, over the same length of way, so
+        // the share that is mirrored must not get it a second time.
+        vec3 dark = throughAir(vec3(0.),ray0,firstDepth), keeps = throughAir(vec3(1.),ray0,firstDepth)-dark;
+        lakeAny = lakeAny*keeps+dark;
+        lakeAhead = lakeAhead*keeps+dark;
+        lakeNear = mirrorFar > 0. ? 1./(mirrorFar+firstDepth) : 0.;
+        color = (under+lamps)*keeps+(1.-lakeSeen.share)*dark;
+        if (any(isnan(lakeAhead)) || any(isinf(lakeAhead))) lakeAhead = lakeAny;
+        if (any(isnan(color)) || any(isinf(color))) color = vec3(0.);
+        return color;
+    }
+#endif
     if (manyInstances && thisPass == 0u && lampTotal > 0u) color = lampsInView(color,pc.camPos,ray0,firstDepth);
     if (manyInstances && firstDepth > 0.) color = throughAir(color,ray0,firstDepth);
 
@@ -1784,6 +1834,37 @@ vec3 displayRGB(vec3 color) {
     // Gamma correction for display
     return pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
 }
+
+#ifdef LAKES
+// Leaves what mirror.comp needs to finish this pixel.
+void leaveLake(ivec2 pixel, vec3 color) {
+    uvec2 size = uvec2(pc.width,pc.height), at = uvec2(pixel);
+    float open = manyInstances && canopyPlace.w > 0. && standColor[0].w > 0. ? standColor[0].w : 1.;
+    if ((lakesSeen & (1u<<lakeIs)) == 0u) {
+        // Whoever comes first writes the same.
+        vec3 sun = vec3(0.,1.,0.), any = vec3(0.);
+        bool shines = getSunLight(sun,any);
+        lakeOpen = open;
+        lakePressed = lights[0].intensity > 0. ? 1u : 0u;
+        lakeSun = vec4(sun,shines ? pc.sunAngularRadius : 0.);
+        atomicOr(lakesSeen,1u<<lakeIs);
+    }
+    lakeWords[at.y*size.x+at.x] = floatBitsToUint(lakeFar);
+    uint to = lakeRecordAt(at,size);
+    vec3 c = min(open*color,vec3(65000.));
+    lakeWords[to] = packHalf2x16(c.rg);
+    lakeWords[to+1u] = packHalf2x16(vec2(c.b,lakeSeen.share));
+    lakeWords[to+2u] = packHalf2x16(lakeSeen.slope);
+    lakeWords[to+3u] = packHalf2x16(lakeSeen.wide);
+    lakeWords[to+4u] = packLight(open*lakeAny);
+    if (!lakeAsked) return;
+    c = min(open*lakeAhead,vec3(65000.));
+    to = lakeBlockAt(at/4u,size);
+    lakeWords[to] = packHalf2x16(c.rg);
+    lakeWords[to+1u] = packHalf2x16(vec2(c.b,1.));
+    lakeWords[to+2u] = floatBitsToUint(lakeNear);
+}
+#endif
 
 void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
     vec3 displayColor = displayRGB(color);
@@ -2238,6 +2319,9 @@ void main() {
         if (activeJob) chief = glossRay(job,glossWeight);
         else samples = 0; // still participate in the workgroup reduction
     }
+#ifdef LAKES
+    lakePixel = all(equal(pixel & 3,ivec2(1,2)));
+#endif
     float weightSum = 0.;
     int endSample = pupil ? sampleIndex + int(activePupil) : samples;
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= levelPixels()) {
@@ -2307,6 +2391,9 @@ void main() {
         storeProjection(pixel,color);
         return;
     }
+#ifdef LAKES
+    if (lakeApart) leaveLake(pixel,color);
+#endif
     stageOptical(color);
     if (fringing()) {
         if (glassOwner != 0u || antialiasing()) {

@@ -11,3 +11,41 @@ layout(std430, binding=35) readonly buffer Liquids {
     Lake lakes[8];
     vec4 waves[];     // the wave vector, the greatest slope, and the phase of now
 };
+
+// What a flat lake would show at the pixels of this frame is put together by
+// mirror.comp, after the splats are drawn. Until then the camera pass leaves
+// here what it knows of each pixel with a lake in it. Everything is in units of
+// the display before its curve, so that nights fit in half floats too.
+layout(std430, binding=36) buffer LakePicture {
+    float lakeOpen;   // how far the eye opens
+    uint lakePressed; // whether displayRGB presses bright light together
+    uint lakesSeen;   // a bit for each lake
+    uint lakeSpare;
+    vec4 lakeSun;     // toward the sun, and how wide it is
+    // Then in one go: the distance to the lake for each pixel, 0 for none, three
+    // words for each block of 4 x 4 pixels, and five for each pixel.
+    uint lakeWords[];
+};
+const uint lakeRecord = 5u;
+uvec2 lakeBlocks(uvec2 size) { return (size+3u)/4u; }
+uint lakeBlockAt(uvec2 block, uvec2 size) { return size.x*size.y+3u*(block.y*lakeBlocks(size).x+block.x); }
+uint lakeRecordAt(uvec2 pixel, uvec2 size) {
+    uvec2 blocks = lakeBlocks(size);
+    return size.x*size.y+3u*blocks.x*blocks.y+lakeRecord*(pixel.y*size.x+pixel.x);
+}
+
+// How sure it is that the picture shows what a lake mirrors there. Toward the
+// upper edge and the sides, rays take over. Things near the lower edge are
+// mirrored below it.
+float inPicture(vec2 pixel, vec2 size) {
+    return smoothstep(0.,.06*size.y,min(min(pixel.x,size.x-pixel.x),pixel.y));
+}
+
+// Where a facet of this slope sends a ray.
+vec3 facetMirror(vec2 slope, vec3 up, vec3 d) {
+    vec3 facet = normalize(up-vec3(slope.x,0.,slope.y));
+    if (dot(facet,d) > -.01) facet = normalize(facet-2.*(dot(facet,d)+.01)*d);
+    vec3 to = reflect(d,facet);
+    float rise = dot(to,up);
+    return rise < .003 ? normalize(to+(.006-2.*rise)*up) : to; // it would meet another wave and go up from there
+}

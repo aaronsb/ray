@@ -246,6 +246,7 @@ void RayRenderer::initSwapChainResources() {
 void RayRenderer::releaseSwapChainResources() {
     releaseSplatPassImages();
     m_smooth.reset();
+    releaseLakePicture();
     VkDevice dev = m_window->device();
 
     if (m_lensBuffer) {
@@ -1225,7 +1226,7 @@ void RayRenderer::createDescriptorSet() {
     std::array<VkDescriptorPoolSize, 3> poolSizes{};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 33};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 34};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1327,6 +1328,11 @@ void RayRenderer::createDescriptorSet() {
         extraWrite.dstBinding = 35;
         extraWrite.pBufferInfo = &lakes;
         m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
+        if (m_land && !m_land->lakes.empty() && !m_lakePicture) createLakePicture();
+        const VkDescriptorBufferInfo lakePicture{m_lakePicture ? m_lakePicture : m_lakeBuffer, 0, VK_WHOLE_SIZE};
+        extraWrite.dstBinding = 36;
+        extraWrite.pBufferInfo = &lakePicture;
+        m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         bindLiveSplats();
         bindLightMemory();
         bindShadowCache();
@@ -1342,9 +1348,9 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 36> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 37> bindings{};
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u, 35u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u, 35u, 36u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[17] = {17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[16] = {16, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -2790,6 +2796,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         if (m_land && !m_land->lakes.empty()) {
             const auto words = m_land->lakeWords();
             updateStorage(m_devFuncs, cmdBuf, m_lakeBuffer, words.size() * 4, words.data());
+            clearLakePicture(cmdBuf);
         }
         // Light the air before the pixels that look through it.
         RayPushConstants air = pc;

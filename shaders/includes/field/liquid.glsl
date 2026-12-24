@@ -41,19 +41,13 @@ vec2 lakeSlope(vec2 at, vec2 view, float across, float along, out vec3 rest) {
     return slope;
 }
 
-struct LakeSide { vec3 up, normal, mirror; float share; vec3 glint; };
+// slope is the mean of the facets in a pixel, and wide is their spread along
+// the view and across it.
+struct LakeSide { vec3 up, normal, mirror; float share; vec3 glint; vec2 slope, wide; };
 
 // What lakeSky() needs to know of the facets of the last reflection.
 vec3 facetsUp = vec3(0.,1.,0.), facetsSeen = vec3(0.,-1.,0.);
 vec2 facetsMean = vec2(0.), facetsAlong = vec2(0.);
-
-vec3 facetMirror(vec2 slope, vec3 up, vec3 d) {
-    vec3 facet = normalize(up-vec3(slope.x,0.,slope.y));
-    if (dot(facet,d) > -.01) facet = normalize(facet-2.*(dot(facet,d)+.01)*d);
-    vec3 to = reflect(d,facet);
-    float rise = dot(to,up);
-    return rise < .003 ? normalize(to+(.006-2.*rise)*up) : to; // it would meet another wave and go up from there
-}
 
 // The sky in all facets that a pixel cannot show. Seen at a slant they spread
 // a reflection up and down much more than to the sides.
@@ -63,8 +57,8 @@ vec3 lakeSky() {
 }
 
 // What the surface does to a ray: the normal for the light that goes in, the
-// direction of one reflected ray, drawn from the spread of slopes, the share
-// that is reflected, and the sun in all facets that a pixel cannot show.
+// direction in which the mean facet reflects it, the share that is reflected,
+// and the sun in all facets that a pixel cannot show.
 LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     LakeSide o;
     o.up = normalize(p+vec3(0.,airRadius,0.));
@@ -81,17 +75,13 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     r0 *= r0;
     float facing = clamp(-dot(o.normal,d),0.,1.);
     o.share = r0+(1.-r0)*pow(1.-facing,5.*exp(-2.69*wide))/(1.+22.7*pow(wide,1.5));
-    // One facet by chance.
-    float a = sqrt(max(1.e-9,rest.x)), b = rest.z/a, c = sqrt(max(0.,rest.y-b*b));
-    float far = min(2.2,sqrt(-2.*log(max(1.e-6,1.-rand())))), turn = 6.2831853*rand();
-    // Most of the blur comes from the sky, which lakeSky() takes from several
-    // facets. A ray to all of their spread would only add grain to the shores.
-    vec2 g = .4*far*vec2(cos(turn),sin(turn));
     facetsUp = o.up;
     facetsSeen = d;
     facetsMean = slope;
     facetsAlong = wide*view;
-    o.mirror = facetMirror(slope+vec2(a*g.x,b*g.x+c*g.y),o.up,d);
+    o.mirror = facetMirror(slope,o.up,d);
+    o.slope = slope;
+    o.wide = vec2(wide,sqrt(max(0.,rest.x*view.y*view.y+rest.y*view.x*view.x-2.*rest.z*view.x*view.y)));
     // The sun, by the share of facets that send it here.
     o.glint = vec3(0.);
     vec3 sun, color;
@@ -118,4 +108,30 @@ vec3 airBetween(vec3 color, vec3 from, vec3 dir, float far) {
     vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
     vec3 stays = exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y));
     return color*stays+airSky(normalize(vec3(dir.x,max(dir.y,.02),dir.z)))*(1.-stays);
+}
+
+// The pixel in which the camera sees a direction, far outside if it is behind.
+vec2 lakeFilm(vec3 dir) {
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.))), up = cross(right,forward);
+    float z = dot(dir,forward);
+    if (z < 1.e-3) return vec2(-1.e6);
+    return .5*vec2(pc.width,pc.height)+vec2(dot(dir,right),-dot(dir,up))/z*float(pc.height)/cam.prevCamPos.w;
+}
+
+// Whether what a flat lake mirrors here may lie outside the picture. All of it
+// lies on the line between this pixel and the end of the mirrored ray, so the
+// two ends decide.
+bool lakeAsks(vec3 d, vec3 up) {
+    vec2 size = vec2(pc.width,pc.height);
+    return min(inPicture(lakeFilm(d),size),inPicture(lakeFilm(reflect(d,up)),size)) < 1.;
+}
+
+// Three numbers in one word, with one exponent for all.
+uint packLight(vec3 c) {
+    c = clamp(c,vec3(0.),vec3(65408.));
+    float most = max(c.r,max(c.g,c.b)), e = clamp(floor(log2(max(most,1.e-9)))+1.,-15.,16.);
+    float unit = exp2(e-9.);
+    if (floor(most/unit+.5) > 511.) { unit *= 2.; e += 1.; }
+    uvec3 m = uvec3(floor(c/unit+.5));
+    return m.r | m.g<<9 | m.b<<18 | uint(e+15.)<<27;
 }

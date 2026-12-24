@@ -36,6 +36,7 @@ set(SHADERS
     splat_color.frag
     splat_resolve.comp
     smooth.comp
+    mirror.comp
     room.comp
     caustics.comp
     present_vertex.vert
@@ -147,6 +148,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
+    src/apps/ray/mirror.cpp
     src/apps/ray/stats.cpp
     src/apps/ray/frame_stats.cpp
 )

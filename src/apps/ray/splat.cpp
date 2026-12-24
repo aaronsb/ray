@@ -1918,6 +1918,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto vk = m_devFuncs;
     if (!p.count) {
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also forgets old answers
+        mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, false);
         return;
     }
     static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
@@ -1963,6 +1964,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
+    mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, true);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7;
