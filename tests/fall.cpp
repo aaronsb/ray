@@ -273,6 +273,52 @@ int main() {
         for (size_t i = 0; i < f.count(); ++i) below += f.body(i).at[1] < ridge->height(f.body(i).at[0]);
         check(!below, "nothing falls through between two pieces of ground");
     }
+    // Fast and many, so that some of them look for ground only every .25 s.
+    {
+        auto level = std::make_shared<Ramp>();
+        Fall f(level);
+        f.wait = true;
+        for (int i = 0; i < 60; ++i) f.drop(Kind::Ball, {0, Fall::ball + .001, 1.5 * i}, {15. + 2 * i, 0, 0}, {0, 0, -(15. + 2 * i) / Fall::ball});
+        double low = 1, high = 0;
+        for (int i = 0; i < 180; ++i) {
+            f.advance(1. / 60);
+            for (size_t k = 0; k < f.count(); ++k) low = std::min(low, f.body(k).at[1]), high = std::max(high, f.body(k).at[1]);
+        }
+        check(low > Fall::ball - .01, "fast balls have their ground in time");
+        check(high < Fall::ball + .5, "and stay close to it");
+    }
+    // A picture may come between two steps, and shows bodies between them.
+    {
+        Fall f(std::make_shared<Space>());
+        f.drop(Kind::Ball, {0, 0, 0}, {6, 0, 0});
+        f.advance(1. / 60);
+        double worst = 0, last = 0;
+        for (int i = 0; i < 150; ++i) {
+            f.advance(1. / 75);
+            const double at = f.body(0).at[0];
+            if (i > 1) worst = std::max(worst, std::abs(at - last - 6. / 75));
+            last = at;
+        }
+        check(worst < 1e-3, "a body moves evenly at 75 pictures a second");
+    }
+    // A body lands in the same place when the first one is on the other side of
+    // the planet.
+    {
+        Vec landed[2];
+        for (int k = 0; k < 2; ++k) {
+            auto slope = std::make_shared<Ramp>();
+            slope->at = {6371000, 3000, 2000000}, slope->rise = .1;
+            Fall f(slope);
+            f.wait = true;
+            if (k) f.drop(Kind::Box, {-6371000, 3000, -2000000});
+            const size_t n = f.drop(Kind::Ball, {6371005.3, 3004, 2000007.1}, {1, 0, 2});
+            run(f, 5);
+            landed[k] = f.body(n).at;
+        }
+        check(gap(landed[0], landed[1]) < 1e-3, "a body lands in the same place wherever the first one is");
+        // Floats are half a meter apart here.
+        check(landed[0][0] != double(float(landed[0][0])) && landed[0][2] != double(float(landed[0][2])), "and its place is not rounded to floats");
+    }
     // Threads and numbers for surfaces do not change the result.
     {
         Vec first[3]{};
