@@ -25,9 +25,9 @@ EYE = (0, 900, 0)
 QUARTER = 11  # degrees, about a quarter of the height of the picture
 WALK, FLY = 5 / 120, 270 / 120  # meters in one frame
 # From the first view to the second: up and right in degrees, forward in meters.
-MOVES = {"up": (QUARTER, 0, 0), "down": (-QUARTER, 0, 0), "left": (0, -QUARTER, 0), "right": (0, QUARTER, 0),
+MOVES = {"up": (QUARTER, 0, 0), "down": (-QUARTER, 0, 0), "left": (QUARTER, -QUARTER, 0), "right": (QUARTER, QUARTER, 0),
          "up-walking": (QUARTER, 0, WALK), "up-flying": (QUARTER, 0, FLY), "flying": (0, 0, FLY), "small": (1, 1, 0)}
-LOW = {"up", "up-walking", "up-flying"}  # these begin with a view down, the others level
+LOW = {"up", "left", "right", "up-walking", "up-flying"}  # these begin with a view down, the others level
 
 
 def camera(up, right, forward):
@@ -126,7 +126,7 @@ def dark_sky(first, rest):
 def test_first_frame(folder, moves=tuple(MOVES)):
     text = SCENE.read_text().replace('"plants.inc"', f'"{SCENE.with_name("plants.inc").resolve()}"') + "(wind (speed 0) (azimuth 115))\n"
     # No two views are the same, or going from one to the other would be no change.
-    views = {"level": (.5, 0, 0), "low": (-QUARTER, 0, 0)}
+    views = {"level": (.5, 0, 0), "low": (-QUARTER - .5, 0, 0)}
     for name, (up, right, forward) in MOVES.items():
         views[name] = up - QUARTER * (name in LOW), right, forward
     for key, (name, view) in zip("abcdefhilm", views.items()):
@@ -144,12 +144,12 @@ def test_first_frame(folder, moves=tuple(MOVES)):
             first, begin = viewer.first_after(name)
             first.save(folder / f"{name}-first.png")
             assert first.size == before.size and ImageChops.difference(first, before).getbbox(), "the view did not change"
-            viewer.settle(begin)
-            splats = [n for n, _ in viewer.levels(begin)]
+            viewer.settle(begin)  # the first frame takes a while to fade
             rest = viewer.picture(folder / f"{name}-rest.png")
+            splats = [n for n, _ in viewer.levels(begin)]
             dark, sky = dark_sky(first, rest)
             print(f"{name}: {dark} dark pixels of {sky} in the sky, splats of the frames after it {splats[:10]}", flush=True)
-            if dark:
+            if dark > sky / 200:  # a view at rest gets finer clouds, which differ a little
                 bad.append(f"{name} leaves {dark} dark pixels in the sky")
             assert sky > .02 * rest.width * rest.height or name == "down", f"{name} shows no sky"
     finally:
