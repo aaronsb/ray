@@ -502,7 +502,7 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t plants = 0;              // of those instances, single plants
-    bool closes = false;              // the last picture holds splats that camera rays need not look behind
+    bool closes = true;               // the depths may stop camera rays, also those of a new buffer, which holds anything
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
     float room = capacity / 2;        // what the splats in view may come to
