@@ -109,14 +109,17 @@ uint meshMask = 3u;
 
 // The same through one hardware tree over all instances. Scenes with many
 // copies need it, since the loop below visits every one.
-bool hitWorldTree(vec3 ro, vec3 rd, float tMin, float tMax,
+bool hitWorldTree(vec3 ro, vec3 rd, float tMin, float tMax, bool occlusionOnly,
                   out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance, out uint hitFace) {
     uint mask = meshMask;
 #ifdef SKIP_MOVING
     if (SKIP_MOVING) mask = 1u;
 #endif
     rayQueryEXT query;
-    rayQueryInitializeEXT(query, worldTree, gl_RayFlagsNoneEXT, mask, ro, tMin, rd, tMax);
+    // A binary visibility query can stop at the first accepted blocker.
+    // Candidates still go through the same cutout test as a closest hit.
+    uint flags = occlusionOnly ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT;
+    rayQueryInitializeEXT(query, worldTree, flags, mask, ro, tMin, rd, tMax);
     while (rayQueryProceedEXT(query)) {
         // Only triangles that may have holes arrive here.
         MeshInstance inst = meshInstances[rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)];
@@ -128,6 +131,7 @@ bool hitWorldTree(vec3 ro, vec3 rd, float tMin, float tMax,
         rayQueryConfirmIntersectionEXT(query);
     }
     if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return false;
+    if (occlusionOnly) return true;
     hitT = rayQueryGetIntersectionTEXT(query, true);
     hitInstance = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true);
     MeshInstance inst = meshInstances[hitInstance];
@@ -152,7 +156,7 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
                   out float hitT, out vec3 hitN, out uint hitMatId, out uint hitInstance, out uint hitFace) {
     if (numMeshes == 0u) return false;
 #ifdef MESH_WORLD_TREE
-    if (manyInstances) return hitWorldTree(ro,rd,tMin,tMax,hitT,hitN,hitMatId,hitInstance,hitFace);
+    if (manyInstances) return hitWorldTree(ro,rd,tMin,tMax,false,hitT,hitN,hitMatId,hitInstance,hitFace);
 #endif
 
     bool hit = false;

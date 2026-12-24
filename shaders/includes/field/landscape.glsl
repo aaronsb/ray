@@ -123,10 +123,9 @@ bool lampBlocked(vec3 p, uint i); // lamps.glsl
 bool sunBlockedAlong(vec3 p, vec3 dir) {
     vec3 normal;
     float t;
-    uint mesh;
     int mat;
     p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));
-    return hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat) || hitMeshes(Ray(p,dir),EPSILON,T_MAX,t,normal,mesh);
+    return hitCSG(p,dir,EPSILON,T_MAX,t,normal,mat) || meshBlocks(Ray(p,dir),EPSILON,T_MAX);
 }
 bool sunBlocked(vec3 p, vec3 sun) { return sunBlockedAlong(p,towardSun(sun)); }
 

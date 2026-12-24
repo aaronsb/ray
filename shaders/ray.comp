@@ -649,6 +649,18 @@ bool hitMeshes(Ray r, float tMin, float tMax,
     return hitMeshes(r,tMin,tMax,hitT,hitN,hitMatId,instance,face);
 }
 
+// Only for callers asking a yes/no question. Pass 2 records the exact
+// segment up to the nearest hit for later cache invalidation.
+bool meshBlocks(Ray r, float tMin, float tMax) {
+    float t;
+    vec3 normal;
+    uint material, instance, face;
+    if (thisPass == 2u || !manyInstances)
+        return hitMeshes(r,tMin,tMax,t,normal,material);
+    return meshAssets && pc.numMeshes != 0u &&
+           hitWorldTree(r.origin,r.direction,tMin,tMax,true,t,normal,material,instance,face);
+}
+
 #include "projector.glsl"
 #include "image_texture.glsl"
 // AREA LIGHT SAMPLING IMPLEMENTATION
@@ -664,12 +676,7 @@ bool sightKnown = false; // whether the shadow cache knows this point
 // stand in the way of a point light.
 bool inShadowAreaLight(vec3 origin, vec3 dir, float maxDist, bool throughGlow) {
     // Test against mesh instances
-    float shadowT;
-    vec3 shadowN;
-    uint shadowId;
-    if (hitMeshes(Ray(origin, dir), EPSILON, maxDist, shadowT, shadowN, shadowId)) {
-        return true;
-    }
+    if (meshBlocks(Ray(origin, dir), EPSILON, maxDist)) return true;
 
 #if FEATURE_CSG
     // Test against CSG objects
@@ -1065,12 +1072,7 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
         bool inShadow = false;
 
 #if FEATURE_SHADOWS
-        float shadowT;
-        vec3 shadowN;
-        uint shadowId;
-        if (hitMeshes(Ray(shadowOrigin, lightDir), EPSILON, dist - EPSILON * 2.0, shadowT, shadowN, shadowId)) {
-            inShadow = true;
-        }
+        inShadow = meshBlocks(Ray(shadowOrigin, lightDir), EPSILON, dist - EPSILON * 2.0);
 #if FEATURE_CSG
         if (!inShadow) {
             int shadowMat;
