@@ -276,7 +276,7 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     b.setFriction(.8f), b.setRestitution(btScalar(f.bouncy[size_t(kind)]));
     if (kind != Kind::Ball) b.setDamping(.01f, .05f);
     b.setCcdMotionThreshold(btScalar(.5 * f.across[size_t(kind)])), b.setCcdSweptSphereRadius(btScalar(.5 * f.across[size_t(kind)]));
-    b.setSleepingThresholds(.05f, .1f);
+    b.setSleepingThresholds(.05f, .25f); // m/s and 1/s, where a ball that rolls at the one turns at .2
     b.setFlags(b.getFlags() | BT_DISABLE_WORLD_GRAVITY);
     f.settle(i, at, btTransform::getIdentity());
     // It stands up straight at first.

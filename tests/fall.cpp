@@ -205,6 +205,19 @@ int main() {
         f.clear();
         check(!f.count() && !f.running(), "and none are left after a sweep");
     }
+    // A pile that leans on a gentle slope comes to rest, balls and all.
+    {
+        auto gentle = std::make_shared<Ramp>();
+        gentle->rise = .02;
+        Fall f(gentle);
+        f.wait = true;
+        for (int i = 0; i < 60; ++i) f.drop(Kind(i % 3), {.9 * (i % 8), 2 + .02 * i, .9 * (i / 8)});
+        run(f, 25);
+        int awake = 0;
+        for (size_t i = 0; i < f.count(); ++i) awake += !f.body(i).rests;
+        printf("%d of 60 bodies still move after 25 s\n", awake);
+        check(awake == 0, "a pile comes to rest");
+    }
     if (failures) return printf("%d failed\n", failures), 1;
     printf("fall ok\n");
 }
