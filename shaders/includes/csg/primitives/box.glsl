@@ -5,7 +5,10 @@
 // center: box center
 // halfExtents: half-size in each dimension
 Interval rayBox(vec3 ro, vec3 rd, vec3 center, vec3 halfExtents) {
-    vec3 m = 1.0 / rd;
+    // A ray along an axis has a zero in its direction. Below, infinity minus
+    // infinity would then give NaN, and the ray would meet boxes that it
+    // misses. The sum rounds back to every direction that is not next to zero.
+    vec3 m = 1.0 / (rd + 1e-20);
     vec3 n = m * (ro - center);
     vec3 k = abs(m) * halfExtents;
 
