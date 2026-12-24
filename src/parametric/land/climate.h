@@ -50,7 +50,14 @@ class Climate {
     struct Place {
         double warmth = 0, swing = 0; // mean of the year, and warmest less coldest month, in degrees Celsius
         double rain = 0, summer = .5; // mm in a year, and the share of it in the warmer half
+        double sea = 0;               // the share of large water around it
         bool north = true, water = true;
+        // How many degrees the dew point near the ground lies below the
+        // warmth, as a mean over the day in the warmer half of the year. 0 is
+        // fog. Drops form about 125 m up for each degree. A guess from how much
+        // rain there is against what the warmth can take up: 4 at sea, about 5
+        // where it is wet and 20 in a desert.
+        double spread() const;
         Year year() const;
         bool known() const { return std::isfinite(warmth + swing + rain + summer); } // a file may not know
         Koppen kind() const { return water && known() ? classOf(year()) : Koppen::None; }

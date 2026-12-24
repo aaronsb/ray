@@ -176,6 +176,7 @@ ClimateAt climateFrom(std::shared_ptr<const WorldMap> map) {
         out.warmth = map->read("warmth", up), out.swing = map->read("swing", up), out.rain = map->read("rain", up), out.summer = map->read("summer", up);
         // Its warmth is that of its own ground, which can be lower than ours.
         if (map->has("height")) out.warmth -= Climate::lapse * (std::max(0., height) - std::max(0., map->read("height", up)));
+        if (map->has("sea")) out.sea = map->read("sea", up);
         out.north = up[1] >= 0;
         return out;
     };

@@ -179,6 +179,11 @@ int main() {
     check(coast.rain > 1.4 * inside.rain, "the inside of a continent is drier than its coast");
     check(coast.swing + 10 < inside.swing, "its winters are harder");
     check(ocean.rain > coast.rain && ocean.swing < coast.swing, "the sea is wetter and milder than its coast");
+    // The dew point is close to the warmth at sea, and far below it in a desert.
+    Climate::Place desert, forest;
+    desert.warmth = 24, desert.rain = 60, forest.warmth = 12, forest.rain = 1100;
+    check(std::abs(ocean.spread() - 4) < .01 && forest.spread() > 3 && forest.spread() < 8 && desert.spread() > 15 && desert.spread() < 25, "the dew point follows from rain and sea");
+    check(coast.spread() < inside.spread(), "and lies lower inland");
     // The west wind of the middle latitudes makes the west coast the mild one.
     check(coast.swing + 5 < flat.at(place(48, 89)).swing, "the wind brings the sea to the west coast");
     check(flat.at(place(8, 89)).rain > flat.at(place(8, 1)).rain, "the trade wind brings rain to the east coast");

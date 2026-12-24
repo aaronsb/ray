@@ -66,6 +66,11 @@ Year Climate::Place::year() const {
     return out;
 }
 
+double Climate::Place::spread() const {
+    const double takes = std::max(100., 20 * (warmth + 14)); // mm, the limit of an arid climate for rain in summer
+    return sea * 4 + (1 - sea) * (4 + 18 * std::exp(-1.5 * rain / takes));
+}
+
 Climate::Place Climate::at(const Vec& up, double height) const {
     const double y = std::clamp(up[1], -1., 1.), lat = std::asin(y), lon = std::atan2(-up[2], up[0]), around = std::cos(lat);
     // The air sinks where it has come as far toward the pole as the turning of
@@ -78,7 +83,7 @@ Climate::Place Climate::at(const Vec& up, double height) const {
     // land it has crossed. Over a sea it fills up again.
     constexpr int steps = 18;
     constexpr double first = 50 * km, wider = 1.25;
-    double wet = 0, hard = 0;
+    double wet = 0, hard = 0, here = 0;
     for (const int side : {-1, 1}) {
         double full = world.inland, land = 1, before = 0, falls = 0;
         for (int k = steps; k >= 0; --k) {
@@ -90,6 +95,7 @@ Climate::Place Climate::at(const Vec& up, double height) const {
             falls = full * std::max(0., 1 + dries / way * (1 - std::exp(-rise / thick)));
             full *= std::exp(-std::max(0., rise) / thick);
             full += (sea + (1 - sea) * world.inland - full) * (1 - std::exp(-way / dries));
+            here = sea;
             land = sea * land * std::exp(-way / dries) + (1 - sea) * (1 - (1 - land) * std::exp(-way / hardens));
             before = high;
         }
@@ -98,7 +104,7 @@ Climate::Place Climate::at(const Vec& up, double height) const {
     }
 
     Place out;
-    out.north = lat >= 0, out.water = std::string_view(world.falls.name) == "water";
+    out.sea = here, out.north = lat >= 0, out.water = std::string_view(world.falls.name) == "water";
     // Warmth after North, Cahalan and Coakley 1981, and the swing from the
     // measure of Conrad 1946, which is 0 at sea and 100 in the east of Siberia.
     out.warmth = world.mean - world.contrast * (1.5 * y * y - .5) - lapse * std::max(0., height);
