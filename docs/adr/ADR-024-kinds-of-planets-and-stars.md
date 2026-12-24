@@ -63,14 +63,14 @@ All of this but the Earth's classes comes out of one function that knows no body
 ### Where it is weak
 
 - **The Earth is no evidence.** Köppen's classes come out unchanged because they are taken over.
-- **Giants.** Heat from below tells Neptune from Uranus. Jupiter and Saturn differ only by where 1 bar lies in the clouds. At half a bar both are inside, so that hangs on the level chosen.
+- **Giants.** Heat from below tells Neptune from Uranus. Jupiter and Saturn differ only by where 1 bar lies in the clouds.
 - **Ice** is wrong three times. 24 Themis is reported to have it all over, and Ganymede's caps reach further, since particles from outside spread the frost. What brings ice up or carries it around is not among the questions.
 - **Titan's poles stay dry,** because wet or dry needs to know where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
 - **The Moon and Mercury** get the same name. Only the ground may tell them apart to the eye.
 
 ### Who did this before
 
-Local climates of other bodies have been classified after Köppen: [Mars by Hargitai](https://planetologia.elte.hu/mcdd/climatemaps.html), by warmth and frost, and [Titan by Olcott 2024](https://earth.yale.edu/sites/default/files/2025-07/Olcott%20-%20Titan%E2%80%99s%20Hydrologic%20Cycle%20Thesis%202024.pdf), in eight regions by warmth, rain and season. A blog on made-up worlds has [one for climates with life](https://worldbuildingpasta.blogspot.com/2025/03/beyond-koppen-geiger-climate.html). Each fits one body, or worlds with plants. A short search found nobody who asks the same questions of all bodies and names a world by the shares, and no other use of "standpoint classification". That proves nothing. *Standpoint theory* in the social sciences is about something else.
+Local climates of other bodies have been classified after Köppen: [Mars by Hargitai](https://planetologia.elte.hu/mcdd/climatemaps.html), by warmth and frost, and [Titan by Olcott 2024](https://earth.yale.edu/sites/default/files/2025-07/Olcott%20-%20Titan%E2%80%99s%20Hydrologic%20Cycle%20Thesis%202024.pdf), in eight regions by warmth, rain and season. A blog on made-up worlds has [one for climates with life](https://worldbuildingpasta.blogspot.com/2025/03/beyond-koppen-geiger-climate.html). Each fits one body, or worlds with plants. A short search found nobody who asks the same questions of all bodies and names a world by the shares, and no other use of "standpoint classification". That proves nothing.
 
 ### The values of a body
 
