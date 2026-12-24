@@ -737,6 +737,17 @@ void RayRenderer::startNextFrame() {
         }
         return;
     }
+    // For tests/turned_view.py: the first frame of each new view, before any other follows.
+    static const QString firstFrames = qEnvironmentVariable("RAY_SAVE_FIRST");
+    static RayCamera saved;
+    if (!firstFrames.isEmpty() && !(m_camera == saved)) {
+        saved = m_camera;
+        QTimer::singleShot(0, m_window, [this] {
+            saveScreenshot(firstFrames);
+            m_window->requestUpdate();
+        });
+        return;
+    }
     // Allow four stagger phases and a fifth sweep to reclaim unseen slots.
     // Always complete the first full-resolution sweep, even on a short timer.
     const bool photons = photonsPending();
@@ -2659,6 +2670,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
+    if (levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ})) pc.fieldFlags |= 1048576u;
     if (m_land) {
         // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.

@@ -1,0 +1,169 @@
+"""Vulkan check that nothing of the last view shows in the first frame after a turn.
+
+Run it from the project root with Pillow. A folder as argument keeps the pictures,
+and names after it choose among the moves.
+"""
+from pathlib import Path
+import contextlib
+import json
+import math
+import os
+import pty
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from PIL import Image, ImageChops, ImageFilter
+
+import gpu
+
+SCENE = Path("scenes/planet/continents.scene")
+EYE = (0, 900, 0)
+QUARTER = 11  # degrees, about a quarter of the height of the picture
+WALK, FLY = 5 / 120, 270 / 120  # meters in one frame
+# From the first view to the second: up and right in degrees, forward in meters.
+MOVES = {"up": (QUARTER, 0, 0), "down": (-QUARTER, 0, 0), "left": (0, -QUARTER, 0), "right": (0, QUARTER, 0),
+         "up-walking": (QUARTER, 0, WALK), "up-flying": (QUARTER, 0, FLY), "flying": (0, 0, FLY), "small": (1, 1, 0)}
+LOW = {"up", "up-walking", "up-flying"}  # these begin with a view down, the others level
+
+
+def camera(up, right, forward):
+    a, b = math.radians(up), math.radians(right)
+    way = math.cos(a) * math.sin(b), math.sin(a), -math.cos(a) * math.cos(b)
+    eye = EYE[0], EYE[1], EYE[2] - forward
+    return "(at {} {} {}) (target {} {} {})".format(*eye, *(e + 1000 * w for e, w in zip(eye, way)))
+
+
+class Viewer:
+    """Ray in its own window. A terminal takes its log, so each line comes at once."""
+
+    def __init__(self, scene, first):
+        self.first = first
+        ours, its = pty.openpty()
+        self.lines = []
+        self.run = subprocess.Popen(["./build/ray", "--view", "--control-stdin", "--stats", "off", "--scene", str(scene)],
+                                    env=gpu.environment(RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1", RAY_SAVE_FIRST=str(first)), stdin=subprocess.PIPE, stdout=its, stderr=its, text=True)
+        os.close(its)
+        threading.Thread(target=self.read, args=(ours,), daemon=True).start()
+
+    def read(self, log):
+        try:
+            with open(log, errors="replace") as lines:
+                for line in lines:
+                    self.lines.append(line)
+        except OSError:  # the end of a terminal
+            pass
+
+    def send(self, *command):
+        self.run.stdin.write(json.dumps(command) + "\n")
+        self.run.stdin.flush()
+
+    def wait(self, ready, seconds=30):
+        end = time.monotonic() + seconds
+        while not ready():
+            assert self.run.poll() is None, "Ray stopped:\n" + "".join(self.lines[-20:])
+            assert time.monotonic() < end, "nothing happened:\n" + "".join(self.lines[-5:])
+            time.sleep(.0005)
+
+    def levels(self, start=0):
+        """Splats drawn some frames ago, and groups asked for, of each frame since a line of the log."""
+        return [(int(m[1]), int(m[2])) for line in self.lines[start:] if (m := re.match(r"levels used \S+ splats (\d+) groups \d+ tested (\d+)", line))]
+
+    def frames(self, start):
+        return sum(line.startswith("frame ") for line in self.lines[start:])
+
+    def settle(self, start):
+        """Until the last frames since a line of the log ask for the same groups, or no more come.
+
+        Tiles may still be on their way before."""
+        seen, since = 0, time.monotonic()
+        def rests():
+            nonlocal seen, since
+            groups = [g for _, g in self.levels(start)]
+            if len(groups) != seen:
+                seen, since = len(groups), time.monotonic()
+            time.sleep(.02)
+            return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3)
+        self.wait(rests, 200)
+
+    def save(self, path):
+        path.unlink(missing_ok=True)
+        self.send("save-image", str(path))
+        self.wait(path.exists)
+
+    def picture(self, path):
+        self.save(path)
+        return self.load(path)
+
+    def load(self, path):
+        """The file is there before all of it is."""
+        for _ in range(100):
+            with contextlib.suppress(OSError), Image.open(path) as shot:
+                return shot.convert("RGB")
+            time.sleep(.1)
+        raise AssertionError(f"{path} was never whole")
+
+    def first_after(self, name):
+        """Jump to a view. Returns its first frame, and where it begins in the log."""
+        start = len(self.lines)
+        self.first.unlink(missing_ok=True)
+        self.send("viewpoint", name)
+        self.wait(self.first.exists)
+        return self.load(self.first), start
+
+
+def dark_sky(first, rest):
+    """Pixels of the sky that are darker by more than 40 in the first frame."""
+    gray = rest.convert("L")
+    sky = gray.filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v > 100))
+    darker = ImageChops.subtract(gray, first.convert("L")).point(lambda v: 255 * (v > 40))
+    return ImageChops.multiply(sky, darker).histogram()[255], sky.histogram()[255]
+
+
+def test_first_frame(folder, moves=tuple(MOVES)):
+    text = SCENE.read_text().replace('"plants.inc"', f'"{SCENE.with_name("plants.inc").resolve()}"') + "(wind (speed 0) (azimuth 115))\n"
+    # No two views are the same, or going from one to the other would be no change.
+    views = {"level": (.5, 0, 0), "low": (-QUARTER, 0, 0)}
+    for name, (up, right, forward) in MOVES.items():
+        views[name] = up - QUARTER * (name in LOW), right, forward
+    for key, (name, view) in zip("abcdefhilm", views.items()):
+        text += f"(viewpoint {name} {camera(*view)} (focal-length 30) (key {key}))\n"
+    scene = folder / "turned.scene"
+    scene.write_text(text)
+    viewer, bad = Viewer(scene, folder / "first.png"), []
+    try:
+        viewer.wait(lambda: viewer.frames(0) > 10, 300)  # a new build compiles its shaders first
+        viewer.send("exposure", 0, False)
+        for name in moves:
+            _, start = viewer.first_after("low" if name in LOW else "level")
+            viewer.settle(start)
+            before = viewer.picture(folder / f"{name}-before.png")
+            first, begin = viewer.first_after(name)
+            first.save(folder / f"{name}-first.png")
+            assert first.size == before.size and ImageChops.difference(first, before).getbbox(), "the view did not change"
+            viewer.settle(begin)
+            splats = [n for n, _ in viewer.levels(begin)]
+            rest = viewer.picture(folder / f"{name}-rest.png")
+            dark, sky = dark_sky(first, rest)
+            print(f"{name}: {dark} dark pixels of {sky} in the sky, splats of the frames after it {splats[:10]}", flush=True)
+            if dark:
+                bad.append(f"{name} leaves {dark} dark pixels in the sky")
+            assert sky > .02 * rest.width * rest.height or name == "down", f"{name} shows no sky"
+    finally:
+        viewer.run.terminate()
+        viewer.run.wait(20)
+        (folder / "log.txt").write_text("".join(viewer.lines))
+    assert not bad, "; ".join(bad)
+    assert not gpu.reports("".join(viewer.lines))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        test_first_frame(Path(sys.argv[1]), sys.argv[2:] or tuple(MOVES))
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            test_first_frame(Path(directory))
+    print("ok test_first_frame")
