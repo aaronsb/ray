@@ -54,7 +54,7 @@ class LampGround {
             const auto world = start.toWorld({p[0], p[1], p[2]});
             const auto t = Planet::under(world, level);
             auto it = round.find({t.face, level, t.x, t.z});
-            if (it == round.end()) it = round.emplace(std::array<int64_t, 4>{t.face, level, t.x, t.z}, planet->ground(t)).first;
+            if (it == round.end()) it = round.emplace(std::array<int64_t, 4>{t.face, level, t.x, t.z}, planet->surface(t)).first;
             const auto& g = it->second;
             const auto [x, z] = Planet::within(world, t);
             if (hit) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "land.h"
 #include "landforms.h"
+#include <algorithm>
 
 namespace parametric {
 
@@ -51,8 +52,9 @@ class Planet {
     // sides about 150 m high. Fields lie 1 to 3 km to the east, and behind
     // them a range with snow rises to 2900 m, 6 km away and more.
     static constexpr Vec start{-803315, 4401634, 4535646};
-    // That place without a source of landforms. With one, the start it names,
-    // or else the floor of a dry valley with a ridge beside it. Looking for one
+    // That place without a source of landforms, unless it is under water. With
+    // a source, the start it names, or else the floor of a dry valley with a
+    // ridge beside it. If there is none, the highest of some places. Looking
     // takes about a second.
     Vec home() const;
 
@@ -110,7 +112,12 @@ class Planet {
     // mesh of such cells can show.
     double height(const Vec& place, double cell) const;
     // With `trees`, forest shows its soil, because whole trees stand on it.
-    Ground ground(const Tile& tile, bool trees = false) const;
+    Ground ground(const Tile& tile, bool trees = false) const { return groundOf(tile, trees, false); }
+    // The same as seen from above: where the sea covers the ground, its level
+    // surface, in a color that tells how deep it is. Without a sea there is no
+    // difference to the last bit.
+    Ground surface(const Tile& tile, bool trees = false) const { return groundOf(tile, trees, true); }
+    double surface(const Vec& place, double cell) const { return std::max(height(place, cell), level); }
     // The trees of a tile of level 0 to 2, at most Land::mostTrees for each of
     // level 0, then the small plants if it is one of level 0. All levels give
     // the same trees, standing on the ground given.
@@ -123,12 +130,16 @@ class Planet {
     int64_t seed;
     double level = none;
     std::shared_ptr<const Landforms> forms;
+    Ground groundOf(const Tile& tile, bool trees, bool filled) const;
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };
 
 // Plates whose continents leave this share of the ball under water, with coasts
 // near height 0.
-std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea);
+std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int count = 0);
+
+// The planet that a scene describes.
+Planet planetOf(const PlanetSpec& spec);
 
 } // namespace parametric

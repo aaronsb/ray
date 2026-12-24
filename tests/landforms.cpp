@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 
 using namespace parametric;
@@ -119,6 +120,69 @@ int main() {
         }
     });
     check(across > 50, "also from one face to the next");
+
+    // The planet as a scene describes it.
+    const auto described = [](int64_t seed, const char* landforms, std::map<std::string, double> values, double sea) {
+        PlanetSpec spec;
+        spec.seed = seed, spec.landforms = landforms, spec.values = std::move(values), spec.sea = sea;
+        return spec;
+    };
+    const auto sameTiles = [&](const Planet& a, const Planet& b) {
+        std::atomic<bool> same{true};
+        parallel(68, [&](int k) {
+            const auto t = Planet::under(spread(k, 68), k % 17);
+            const auto p = a.ground(t), q = b.surface(t);
+            if (p.height != q.height || p.point != q.point || p.normal != q.normal || p.cover != q.cover || p.color != q.color) same = false;
+        });
+        return bool(same);
+    };
+    const Planet plain = planetOf({});
+    check(plain.home() == Planet::start && plain.seaLevel() == Planet::none, "a planet that names no landforms starts where it always did, without a sea");
+    check(sameTiles(Planet(1), plain), "and has the same tiles to the last bit, also seen from above");
+    check(sameTiles(Planet(7), planetOf(described(7, "noise", {}, 0))), "as has one that names those landforms");
+    check(PlanetSpec{}.name() == "1" && described(3, "plates", {}, .71).name() == "3-plates" && described(3, "plates", {{"count", 12}}, .6).name() == "3-plates-count12-sea0.6", "addresses tell planets apart");
+    // From few plates to many, and from little water to much. 6,000 places tell
+    // a share to about .6 points, and the level comes from others.
+    for (const auto& [count, seed, share] : {std::tuple{3, 5, .71}, {16, 6, .71}, {0, 8, .2}, {0, 9, .95}}) {
+        const Planet p = planetOf(described(seed, "plates", count ? std::map<std::string, double>{{"count", count}} : std::map<std::string, double>{}, share));
+        std::atomic<int> wet{0};
+        parallel(6000, [&](int k) { wet += p.water(spread(k, 6000), 32, false).wet(); });
+        const Vec home = p.home();
+        const double dry = size(home) - Planet::radius - p.seaLevel();
+        printf("Seed %d with %d plates: %.1f %% under water for %.0f %%, start %.0f m above the sea\n", seed, count, wet / 60., 100 * share, dry);
+        check(std::abs(wet / 6000. - share) < .015, "the share of the sea is right to 1.5 points");
+        check(dry > 1.9 && std::abs(dry + p.seaLevel() - p.height(home, 2)) < .01, "and the start is dry");
+    }
+    check(size(Planet(1, .8).home()) - Planet::radius > Planet(1, .8).seaLevel() + 1.9, "also where the usual start is under water");
+    check(sameTiles(Planet(1, 0, platesFor(4, .71)), Planet(1, 0, platesFor(4, .71, 0))) && !sameTiles(Planet(1, 0, platesFor(4, .71, 5)), Planet(1, 0, platesFor(4, .71, 6))), "the number of plates counts");
+    const Planet other = planetOf(described(1, "plates", {{"seed", 4}}, .71));
+    check(std::abs(other.height(spread(3, 9), 65536) - Planet(4, .71, platesFor(4, .71)).height(spread(3, 9), 65536)) < 900 && sameTiles(planetOf(described(1, "plates", {{"seed", 1}}, 0)), Planet(1, 0, platesFor(1, 0))), "plates can have a seed of their own");
+
+    // The sea as it shows: level, blue, and with the ground as it is elsewhere.
+    std::atomic<int> covered{0}, open{0};
+    parallel(340, [&](int k) {
+        const auto t = Planet::under(spread(k, 340), k % 17);
+        const auto bed = planet.ground(t), top = planet.surface(t);
+        const float level = float(planet.seaLevel());
+        for (int j = 0; j <= n; ++j)
+            for (int i = 0; i <= n; ++i) {
+                const size_t a = size_t(j) * (n + 1) + i;
+                if (bed.height[a] > level) {
+                    check(top.height[a] == bed.height[a] && top.point[a] == bed.point[a], "dry ground stays as it is");
+                    ++open;
+                    continue;
+                }
+                ++covered;
+                const Vec at{top.origin[0] + top.point[a][0], top.origin[1] + top.point[a][1], top.origin[2] + top.point[a][2]};
+                check(top.height[a] == level && std::abs(size(at) - Planet::radius - level) < .05 * (1 << std::max(0, k % 17 - 5)) + .01, "the sea is level");
+                if (i < n && j < n && std::max({bed.height[a], bed.height[a + 1], bed.height[a + n + 1], bed.height[a + n + 2]}) < level - 40) {
+                    const auto& c = top.color[size_t(j) * n + i];
+                    check(c[2] > 2 * c[0] && c[2] > c[1], "and blue where it is deep");
+                }
+            }
+    });
+    check(covered > 100000 && open > 100000, "both were looked at");
+    check(planet.surface(spread(0, 1), 32) >= planet.seaLevel(), "a place has the height of the sea at least");
 
     // Another source, made up here. The planet asks it and no other.
     struct Cone : Landforms {

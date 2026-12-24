@@ -39,12 +39,18 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers)
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<uint32_t>& meshes, uint32_t covers)
     : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
     if (ball) {
-        planet.emplace(seed), weather.emplace(seed);
-        body = std::to_string(seed);
-        frame = next = start = sky = nextSky = Frame::above(Planet::start);
+        QElapsedTimer spent;
+        spent.start();
+        planet.emplace(planetOf(*ball));
+        const Vec home = planet->home();
+        const double made = spent.nsecsElapsed() * 1e-9;
+        weather.emplace(seed, *planet, home);
+        body = ball->name();
+        frame = next = start = sky = nextSky = Frame::above(home);
+        if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("planet %s made in %.2f s, its weather in %.2f s\n", body.c_str(), made, spent.nsecsElapsed() * 1e-9 - made);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});
@@ -184,7 +190,7 @@ float RayRenderer::LiveLand::height(float x, float z) const {
     if (!planet) return float(land.height(x, z, 2) - bend(x, z));
     // The ball at this place, then the hill on it.
     const double down = bend(x, z);
-    return float(planet->height(frame.toWorld({x, float(-down), z}), 2) - down);
+    return float(planet->surface(frame.toWorld({x, float(-down), z}), 2) - down);
 }
 
 // ---- Threads
@@ -269,7 +275,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
     std::optional<Planet::Ground> piece;
     const double west = flat(t).west(), north = flat(t).north(); // of the flat land
     if (planet) {
-        piece = planet->ground(t, trees);
+        piece = planet->surface(t, trees);
         n.origin = piece->origin;
         for (const auto& p : piece->point) point.push_back(narrow(p));
         for (const auto& u : piece->normal) normal.push_back(narrow(u));
@@ -308,7 +314,10 @@ void RayRenderer::LiveLand::make(Node& n) const {
                     const size_t cell = size_t(b) * Land::cells + a;
                     for (int c = 0; c < 3; ++c) sum[c] += color.empty() ? Land::coverColors[cover[cell]][c] : color[cell][c];
                 }
-            uint32_t packed = 0x3f000000u; // never the bits of a number that is none
+            // Never the bits of a number that is none. As a number it is .5 to
+            // 2, or below .5 for a corner on the sea, which groundColor leaves
+            // plain.
+            uint32_t packed = piece && piece->height[k] == float(planet->seaLevel()) ? 0x3e000000u : 0x3f000000u;
             for (int c = 0; c < 3; ++c) packed |= uint32_t(std::lround(255 * std::sqrt(std::min(1.f, sum[c] / count)))) << 8 * c;
             float bits;
             memcpy(&bits, &packed, 4);
@@ -597,7 +606,7 @@ std::optional<Place> RayRenderer::LiveLand::place() const {
 std::optional<Spot> RayRenderer::LiveLand::spot() const {
     const auto here = place();
     if (!here) return {};
-    return Spot{here->latitude, here->longitude, here->height, here->height - planet->height(unit(camera()), 2)};
+    return Spot{here->latitude, here->longitude, here->height, here->height - planet->surface(unit(camera()), 2)};
 }
 
 bool RayRenderer::LiveLand::go(const Place& to, std::string* remark) {
@@ -609,8 +618,9 @@ bool RayRenderer::LiveLand::go(const Place& to, std::string* remark) {
     if (to.body != body) return no("This planet is not the one in the address.");
     const Vec at = to.world(), off{at[0] - start.at[0], at[1] - start.at[1], at[2] - start.at[2]};
     if (!movable() && dot(off, off) > 5e4 * 5e4) return no("Things in this scene stay at its start, so places more than 50 km from there are out of reach.");
-    const double deep = planet->height(unit(at), 2) - to.height;
-    if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
+    const double ground = planet->height(unit(at), 2), deep = std::max(ground, planet->seaLevel()) - to.height;
+    if (remark && deep > .05 && ground < planet->seaLevel()) *remark = "This address is " + Spot::length(deep) + " below the surface of the sea, so the view is from under it.";
+    else if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
     going = to;
     return true;
 }

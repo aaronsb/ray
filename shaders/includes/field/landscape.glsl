@@ -417,6 +417,8 @@ vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout
         all += share;
     }
     color /= max(1.e-6,all);
+    // A sea is even. live_land.cpp marks its corners.
+    if (max(corner[0].z,max(corner[1].z,corner[2].z)) < .5) return color;
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
     float level = dot(n,up), gray = max(color.r,max(color.g,color.b));
     // Rock has little color of its own, and snow is much brighter.

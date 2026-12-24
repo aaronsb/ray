@@ -34,7 +34,10 @@ class Weather {
     using Cloud = Planet::Plant;
     static constexpr int mostClouds = 48, cloudLevel = 6, firstDeck = 7;
 
-    explicit Weather(int64_t seed = 1);
+    explicit Weather(int64_t seed = 1) : Weather(seed, Planet(seed), Planet::start) {}
+    // Over the ground and the sea of this planet, with fair weather around a
+    // place, which is where a visitor starts.
+    Weather(int64_t seed, const Planet& planet, const Vec& fair);
 
     // Share of the sky that clouds cover around a place, 0 to 1, with the
     // detail that such a cell can show. The cell is in nominal meters.

@@ -23,7 +23,7 @@ double over(double a, double b, double round) {
 
 class Plates : public Landforms {
   public:
-    Plates(int64_t seed, double edge) : grown(edge) {
+    Plates(int64_t seed, double edge, int plates) : grown(edge) {
         uint64_t state = mixed(uint64_t(seed) * 0x9E3779B97F4A7C15u + 77);
         const auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * double((state = mixed(state + 0x9E3779B97F4A7C15u)) >> 11) * 0x1p-53; };
         // A round piece of a continent. How far a place is inside of it, near
@@ -39,7 +39,7 @@ class Plates : public Landforms {
             const double y = uniform(-1, 1), a = uniform(0, 2 * M_PI), r = std::sqrt(1 - y * y);
             return Vec{r * std::cos(a), y, r * std::sin(a)};
         };
-        const int count = 9 + int(uniform(0, 6));
+        const int drawn = 9 + int(uniform(0, 6)), count = plates ? std::clamp(plates, 3, 16) : drawn;
         for (int k = 0; k < count; ++k) {
             // The one of some places that is furthest from the others.
             Plate best;
@@ -227,6 +227,6 @@ class Plates : public Landforms {
 };
 } // namespace
 
-std::shared_ptr<const Landforms> plates(int64_t seed, double edge) { return std::make_shared<Plates>(seed, edge); }
+std::shared_ptr<const Landforms> plates(int64_t seed, double edge, int count) { return std::make_shared<Plates>(seed, edge, count); }
 
 } // namespace parametric

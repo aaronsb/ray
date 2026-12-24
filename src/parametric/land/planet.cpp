@@ -1064,7 +1064,7 @@ Planet::Planet(int64_t seed, double sea, std::shared_ptr<const Landforms> forms)
     level = sea < 1 ? mix(y[low], y[low + 1], at - low) : y.back() + 2000; // above all summits
 }
 
-std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea) {
+std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int plateCount) {
     constexpr int count = 4000;
     Sheet places(seed);
     for (int k = 0; k < count; ++k) {
@@ -1074,16 +1074,23 @@ std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea) {
     double low = -2500, high = 4500;
     for (int step = 0; step < 12; ++step) {
         const double edge = (low + high) / 2;
-        const auto land = plates(seed, edge)->at(places.up, 4096, [&](int layer, double from, double to, double less) { return bandsOf(places, 4096, layer, from, to, less); });
+        const auto land = plates(seed, edge, plateCount)->at(places.up, 4096, [&](int layer, double from, double to, double less) { return bandsOf(places, 4096, layer, from, to, less); });
         const auto wet = std::count_if(land.begin(), land.end(), [](const Landform& l) { return l.height < 0; });
         (double(wet) < sea * count ? high : low) = edge;
     }
-    return plates(seed, (low + high) / 2);
+    return plates(seed, (low + high) / 2, plateCount);
+}
+
+Planet planetOf(const PlanetSpec& spec) {
+    const auto value = [&](const char* key, double otherwise) { const auto it = spec.values.find(key); return it == spec.values.end() ? otherwise : it->second; };
+    std::shared_ptr<const Landforms> forms;
+    if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
+    return Planet(spec.seed, spec.sea, std::move(forms));
 }
 
 Vec Planet::home() const {
-    if (!forms) return start;
-    if (const auto named = forms->start()) return unit(*named) * (radius + height(*named, 2));
+    if (!forms && (level == none || height(start, 2) > level + 2)) return start;
+    if (const auto named = forms ? forms->start() : std::nullopt) return unit(*named) * (radius + height(*named, 2));
     const double sea = std::max(level, -20000.);
     // Rough land first, at a height and a latitude that are kind to a visitor.
     struct Place { Vec up; double score; };
@@ -1141,6 +1148,14 @@ Vec Planet::home() const {
         here.score += 3 * std::min(sides, 200.);
         if (here.score > best.score) best = here;
     }
+    if (best.score < 0 || height(best.up, 2) < sea + 2) {
+        double top = -1e9;
+        for (int k = 0; k < count; ++k) {
+            const double y = 1 - (2 * k + 1.) / count, r = std::sqrt(1 - y * y), turn = k * M_PI * (3 - std::sqrt(5.));
+            const Vec up{r * std::cos(turn), y, r * std::sin(turn)};
+            if (const double here = height(up, 8); here > top) top = here, best.up = up;
+        }
+    }
     return best.up * (radius + height(best.up, 2));
 }
 
@@ -1194,14 +1209,34 @@ Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
     return out;
 }
 
-Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
+namespace {
+// What comes back out of water of a depth in meters, as a share of the light in
+// red, green and blue: a pale green over a shallow floor and a dark blue where
+// the floor no longer shows. Chosen by eye for a sea without reflections.
+Small waterColor(double depth) {
+    const double floor = std::exp(-depth / 12);
+    return small3(Vec{.018, .050, .095} * (1 - floor) + Vec{.10, .20, .18} * floor);
+}
+} // namespace
+
+Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const {
     // One more point on each side gives normals that all neighbors agree on.
     constexpr int n = row, wider = n + 2;
     Sheet at(seed, tile, tile.x * cells - 1, tile.z * cells - 1, wider, false);
     const Regions regions(at, tile.cell(), forms.get());
-    const auto h = heightsOf(at, regions, tile.cell(), level);
+    auto h = heightsOf(at, regions, tile.cell(), level);
     std::vector<Vec> p(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
+    Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
+    auto covers = coversOf(middle, regions, p.data(), h, wider);
+    if (filled && level != none) {
+        for (size_t k = 0; k < covers.color.size(); ++k) {
+            const size_t a = k / cells * wider + k % cells + wider + 1;
+            if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = waterColor(depth);
+        }
+        for (size_t k = 0; k < p.size(); ++k)
+            if (h.y[k] < level) h.y[k] = level, p[k] = at.up[k] * (radius + level);
+    }
     Ground out{tile, tile.origin(), 1e30f, -1e30f, {}, {}, {}, {}, {}};
     // Points keep to a grid that all tiles of the level share, fine enough for
     // it and coarse enough for a float to hold them without rounding again.
@@ -1216,8 +1251,6 @@ Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
             out.height.push_back(float(h.y[k]));
             out.low = std::min(out.low, out.height.back()), out.high = std::max(out.high, out.height.back());
         }
-    Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
-    auto covers = coversOf(middle, regions, p.data(), h, wider);
     out.cover = std::move(covers.kind), out.color = std::move(covers.color);
     if (trees)
         for (size_t k = 0; k < out.cover.size(); ++k)
