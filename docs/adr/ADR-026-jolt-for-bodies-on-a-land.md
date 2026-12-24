@@ -6,7 +6,7 @@ Status: Draft
 Date: 2026-12-24
 Deciders: @aaron
 Related: [ADR-018](ADR-018-a-planet-of-tiles.md), [ADR-019](ADR-019-places-in-nested-frames.md)
-Reversibility: reversible, since only `fall.cpp` includes the engine
+Reversibility: reversible, since only `fall.cpp` and `jolt_contact.*` include the engine
 
 ## Context
 
