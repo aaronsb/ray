@@ -14,9 +14,9 @@ from solids import (Model, arch, area, box, circle, column, extrude, lathe, lay,
 # keep one name everywhere: limestone, plaster, roof-tile and cobbles. After a dash,
 # plaster and roof tiles have their color, as a file has one color for each name.
 # Limestone and footings tell masonry with joints, the wall, from a single stone,
-# such as a sill, a column or a step. The slabs of a floor have a pattern of their
-# own.
-COLORS = {"limestone-wall": (.56, .52, .44), "limestone-stone": (.56, .52, .44), "limestone-floor": (.56, .52, .44), "cobbles": (.30, .29, .27),
+# such as a sill, a column or a step. A pier is built of large blocks, and the
+# slabs of a floor have a pattern of their own.
+COLORS = {"limestone-wall": (.56, .52, .44), "limestone-stone": (.56, .52, .44), "limestone-pier": (.56, .52, .44), "limestone-floor": (.56, .52, .44), "cobbles": (.30, .29, .27),
           "plaster-white": (.72, .69, .62), "plaster-ochre": (.66, .50, .28), "plaster-rose": (.62, .40, .32), "plaster-green": (.42, .47, .36),
           "roof-tile-red": (.42, .16, .09), "roof-tile-brown": (.28, .15, .09), "slate": (.13, .15, .18),
           "footing-wall": (.34, .32, .29), "footing-stone": (.34, .32, .29), "flagstones": (.30, .29, .27), "concrete": (.46, .46, .44), "terracotta": (.42, .16, .09),

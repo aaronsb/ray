@@ -27,7 +27,7 @@ HIGH, RISE = 14.5, 7.                # the same for the nave
 TOP, RIDGE = 22.6, 31.6
 # Walls have joints between their blocks. Sills, columns, ribs, steps and tracery
 # are single stones.
-WALLS, STONE, WEB, ROOF = "limestone-wall", "limestone-stone", "plaster-white", "slate"
+WALLS, STONE, PIERS, WEB, ROOF = "limestone-wall", "limestone-stone", "limestone-pier", "plaster-white", "slate"
 
 
 # ---- Plates in the axes of the church
@@ -193,7 +193,8 @@ def aisle(m, p0, count):
         m.add(STONE, block(AISLE + WALL - .05, 2.7, c - BAY / 2, AISLE + WALL + .12, 2.95, c + BAY / 2))
     for k in range(count + 1):
         p = p0 + k * BAY
-        m.add(STONE, at(pier(LOW), PIER, p), at(shaft(LOW + .9, HIGH), FACE + .02, p), at(shaft(.7, LOW, .16), AISLE - .02, p))
+        m.add(PIERS, at(pier(LOW), PIER, p))
+        m.add(STONE, at(shaft(LOW + .9, HIGH), FACE + .02, p), at(shaft(.7, LOW, .16), AISLE - .02, p))
         m.add(STONE, at(arch_rib(half, LOW, LOW_RISE, .5, .34, 6), mid, p), at(arch_rib(FACE + .1, HIGH, RISE, .55, .42), 0, p))
         if 0 < k < count or (k == count and p0 > CROSS):
             # A pillar beyond the aisle holds the high vault with an arch.
@@ -409,7 +410,7 @@ def cathedral():
     arch_ = np.array([(CROSS, HIGH)] + [tuple(a) for a in arch(4.9, RISE - .25, 9) + ((CROSS + CHOIR) / 2, HIGH)] + [(CHOIR, HIGH), (CHOIR, TOP), (CROSS, TOP)])
     right.add(WALLS, along(arch_, FACE))
     for p in (CROSS, CHOIR):
-        right.add(STONE, at(pier(HIGH, 1.25), PIER, p))
+        right.add(PIERS, at(pier(HIGH, 1.25), PIER, p))
     # Solids on the axis were added with the right side. Take them once.
     for name, v, f, uv in right.solids:
         middle = abs(v[:, 0].min() + v[:, 0].max()) < 1e-6
