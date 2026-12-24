@@ -467,6 +467,7 @@ private:
     void smoothEdges(VkCommandBuffer cmd);
     struct MirrorPass;
     std::shared_ptr<MirrorPass> m_mirror;
+    VkPipeline m_lakeLooks = VK_NULL_HANDLE; // sends the rays that lakes need beside the picture
     void createLakePicture();
     void releaseLakePicture();
     void clearLakePicture(VkCommandBuffer cmd);

@@ -32,6 +32,7 @@ layout(push_constant) uniform Push {
 };
 const float airRadius = 6371000.; // as in field/air.glsl
 const float one = 65536.;
+const float reach = 2.5; // how many times their spread the slopes of a pixel are looked at
 
 uvec2 cellGrid() { return (uvec2(width,height)+1u)/2u; }
 uint cellAt(uvec2 c) { return 5u*(c.y*cellGrid().x+c.x); }
@@ -53,37 +54,55 @@ vec3 linear(vec3 shown) {
 }
 
 // Where lake i shows what lies along `way`, z times as far, or at the sky for
-// 0. `way` goes through a pixel and is 1 long along the view. The lake bends
-// with the planet, so the level is taken where the light meets it.
+// 0. `way` goes through a pixel and is 1 long along the view. The surface is
+// part of a ball, from a pond to an ocean around the planet. The light meets it
+// at an angle t from the eye, seen from the middle of the ball, where it comes
+// and goes at the same slant. Newton's steps find t. All lengths are heights
+// above the surface and shares of the radius, as 32 bits need it.
 bool shownAt(uint i, vec3 way, float z, out vec2 pixel, out float near) {
     pixel = vec2(0.);
     near = 0.;
-    vec3 middle = lakes[i].place.xyz, n = normalize(middle+vec3(0.,airRadius,0.)), c = middle, to = vec3(0.);
-    float level = lakes[i].glow.w, first = 0.;
-    for (int k=0; k<2; ++k) {
-        float high = dot(eye-c,n), share = 0.;
-        if (high <= 0.) return false;
-        if (z > 0.) {
-            float over = high+z*dot(way,n);
-            if (over <= 0.) return false;
-            to = z*way-2.*over*n;
-            share = high/(high+over);
-        } else {
-            float up = dot(way,n);
-            if (up <= 1.e-4) return false;
-            to = way-2.*up*n;
-            share = high/up;
-        }
-        first = share*length(to);
-        vec3 p = eye+share*to;
-        if (distance(p,middle) > 2.*lakes[i].place.w) break; // not on the lake
-        n = normalize(p+vec3(0.,airRadius,0.));
-        c = p-n*.5*(2.*airRadius*(p.y-level)+dot(p,p)-level*level)/airRadius;
+    float level = lakes[i].glow.w, r = airRadius+level;
+    float high = (2.*airRadius*(eye.y-level)+dot(eye,eye)-level*level)/(length(eye+vec3(0.,airRadius,0.))+r), a = high/r;
+    if (high <= 0.) return false;
+    vec3 over = normalize(eye+vec3(0.,airRadius,0.)), to = z > 0. ? z*way : normalize(way);
+    float rise = dot(to,over), out_ = length(to-rise*over), t = 0., most = atan(sqrt(a*(2.+a))), least = 0., b = 0., full = 0.;
+    vec3 ahead = (to-rise*over)/max(1.e-9,out_);
+    if (z > 0.) {
+        float up = high+rise; // of the thing, along the line through the eye
+        b = (up*(2.*r+up)+out_*out_)/(sqrt((r+up)*(r+up)+out_*out_)+r)/r;
+        if (b <= 0.) return false;
+        full = atan(out_,r+up);
+        least = max(0.,full-atan(sqrt(b*(2.+b))));
+        most = min(most,full);
+        if (least > most) return false; // behind the curve of the ball
+        t = clamp(full*a/(a+b),least,most);
+    } else {
+        full = atan(out_,rise);
+        t = rise > 0. ? min(a*out_/rise,.9*most) : .9*most;
     }
+    for (int k=0; k<3; ++k) {
+        float f = 0., slope = 1., u = full-t, st = sin(t), half_ = sin(.5*t);
+        if (z > 0.) {
+            float halfU = sin(.5*u), below = a-2.*(1.+a)*half_*half_, above = b-2.*(1.+b)*halfU*halfU;
+            float p = (1.+a)*st, q = (1.+b)*sin(u);
+            f = p*above-q*below;
+            slope = (1.+a)*cos(t)*above+(1.+b)*cos(u)*below+2.*p*q;
+        } else {
+            f = a*sin(t-u)+2.*cos(1.5*t-full)*half_;
+            slope = 2.*(1.+a)*cos(t-u)-cos(u);
+        }
+        t = clamp(t-f/max(1.e-12,slope),least,most);
+    }
+    if (z <= 0. && full-t > 1.5707) return false; // the ball hides it from there
+    float turn = sin(.5*t);
+    vec3 down_ = r*sin(t)*ahead-(high+2.*r*turn*turn)*over; // from the eye to the surface
+    float first = length(down_);
+    if (z > 0.) near = 1./(first+distance(to,down_));
+    to = down_;
     if (dot(to,forward) <= 1.e-3) return false;
     pixel = film(to);
     if (any(lessThan(pixel,vec2(0.))) || any(greaterThanEqual(pixel,vec2(width,height)))) return false;
-    if (z > 0.) near = 1./length(to);
     // With several lakes each keeps to its own pixels.
     if (bitCount(lakesSeen) > 1) {
         float there = lakeFar(uvec2(pixel));
@@ -113,6 +132,8 @@ void throwPixel(uvec2 q) {
         vec2 pixel = vec2(0.);
         float near = 0.;
         if (!shownAt(i,way,z,pixel,near)) continue;
+        // On this side of the lake.
+        if (z > 0. && z*length(way)*uintBitsToFloat(lakeShore[256u*uint(pixel.x)/width]) < 1.) continue;
         uint to = cellAt(uvec2(pixel)/2u);
         if (pass == 1u) {
             atomicMax(cells[to],floatBitsToUint(near)+1u);
@@ -181,15 +202,83 @@ void halve(ivec2 c) {
 
 vec3 seen, up;       // the ray through a pixel, and away from the planet
 float far;           // the way to the lake
-// The way to look at a flat lake to see what a facet of this slope shows.
-vec3 asFlat(vec2 slope) { return reflect(facetMirror(slope,up,seen),up); }
-// Where that is in the picture, for a thing that the light reaches `beyond` of
-// its way behind the lake.
-vec2 shownFrom(vec3 flat_, float beyond) { return film(mix(seen,flat_,beyond))/vec2(2u*cellGrid()); }
-float beyondAt(vec2 at, float lod) {
+// Where to look at a flat lake to see what a facet of this slope shows of the
+// sky. Of a thing that the light reaches after a share of its way behind the
+// lake, it shows what lies that share of the way to there.
+vec2 lookAt(vec2 slope) { return film(reflect(facetMirror(slope,up,seen),up))/vec2(2u*cellGrid()); }
+
+// What a flat lake shows there, and that share of the way.
+vec4 sampleFlat(vec2 at, float lod, out float beyond) {
+    vec4 light = textureLod(mirror,at,lod);
     vec2 near = textureLod(away,at,lod).rg;
-    if (near.g < .05) near = textureLod(away,at,lod+3.).rg;
-    return near.g > 1.e-3 ? clamp(1.-far*near.r/near.g/64.,0.,1.) : 1.;
+    if (light.a < .05) { light = textureLod(mirror,at,lod+3.); near = textureLod(away,at,lod+3.).rg; }
+    beyond = near.g > 1.e-3 ? 1.-far*near.r/near.g/64. : 1.;
+    return vec4(light.rgb/max(1.e-4,light.a),smoothstep(0.,.2,light.a));
+}
+
+// The share of facets that are tilted less than x times the spread.
+float below(float x) {
+    float y = .5*x*x, e = sqrt(max(0.,1.-exp(-y*(1.2732+.147*y)/(1.+.147*y))));
+    return .5+(x < 0. ? -.5 : .5)*e;
+}
+
+// Gathers the light that the facets of a pixel mirror. They are tilted along
+// the view by a Gaussian with this mean and spread. Outward from the pixel, a
+// flat lake shows one thing after another. To see a thing, a facet has to be
+// tilted by its distance from the pixel over its share of the way. It hides
+// what takes less than that. So each thing gets the share of the Gaussian
+// between two tilts, without a choice that could flip between pixels. Facets
+// that would mirror something below the horizon meet another wave, and count as
+// if they were tilted up by as much.
+vec4 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, vec3 any) {
+    float mean = dot(slope,view), across = dot(slope,side), low = asin(clamp(-dot(seen,up),0.,1.)), own = 1.;
+    vec2 here = film(seen)/vec2(2u*cellGrid()), cell = vec2(cellGrid());
+    vec4 first = sampleFlat(here,0.,own), sum = vec4(0.);
+    own = clamp(own,1.e-4,1.);
+    for (int way=0; way<2; ++way) {
+        bool rises = way == 0;
+        int count = rises ? 14 : 6;
+        float most = max(1.e-5,rises ? max(mean+reach*spread,reach*spread-mean-low) : min(.5*low,reach*spread-mean));
+        float least = max(0.,(rises ? mean : -mean)-reach*spread), end = rises ? 9. : .5*low;
+        float tilt = 0., gone = 0., before = own;
+        float done = rises ? below(-mean/spread)-below((-low-mean)/spread) : below((-low-mean)/spread)-below(-mean/spread);
+        vec4 last = first;
+        vec2 from = here;
+        for (int k=1; k<=count; ++k) {
+            // Close together near the pixel, where the shore may be.
+            float x = float(k)/float(count), off = most*x*x*x;
+            if (least > .3*most) {
+                x = min(1.,.25*float(k));
+                off = k <= 4 ? least*x*x*x : mix(least,most,float(k-4)/float(max(1,count-4)));
+            }
+            vec2 at = lookAt((rises ? off : -off)*view+across*before*side);
+            float beyond = 1.;
+            vec4 light = sampleFlat(at,log2(max(1.,max(.7*length((at-from)*cell),broad*before))),beyond);
+            // Below the picture there is no more to see. High up it is mostly sky.
+            float out_ = smoothstep(.94,1.,at.y);
+            light = mix(light,vec4(any,1.),out_);
+            beyond = mix(beyond,1.,out_);
+            // What is nearer than this place in the lake cannot show here.
+            if (beyond < -.02) { light = last; beyond = before; }
+            beyond = clamp(beyond,1.e-4,1.);
+            // One gives way to the other halfway between them, seen as from the nearer.
+            float turn = min(max(tilt,.5*(gone+off)/min(beyond,before)),end);
+            float next = k == count ? end : min(max(turn,off/beyond),end);
+            for (int part=0; part<2; ++part) {
+                float to = part == 0 ? turn : next;
+                float all = rises ? below((to-mean)/spread)-below((-to-low-mean)/spread) : below((to-low-mean)/spread)-below((-to-mean)/spread);
+                vec4 lit = part == 0 ? last : light;
+                sum += max(0.,all-done)*vec4(lit.rgb*lit.a,lit.a);
+                done = all;
+            }
+            tilt = next;
+            gone = off;
+            before = beyond;
+            last = light;
+            from = at;
+        }
+    }
+    return sum;
 }
 
 void show(uvec2 q) {
@@ -203,33 +292,13 @@ void show(uvec2 q) {
     seen = normalize(through(vec2(q)+.5));
     up = normalize(eye+far*seen+vec3(0.,airRadius,0.));
     vec2 view = normalize(seen.xz+vec2(1.e-6,0.)), side = vec2(-view.y,view.x), cell = vec2(cellGrid());
-    // How far the thing in the middle is behind the lake, which decides where
-    // the middle is.
-    vec3 middle = asFlat(slope);
-    float beyond = beyondAt(shownFrom(middle,0.),0.);
-    beyond = beyondAt(shownFrom(middle,beyond),1.);
-    const float offs[5] = float[](0.,-.68,.68,-1.55,1.55), shares[5] = float[](.28,.235,.235,.125,.125);
-    vec4 sum = vec4(0.);
-    for (int k=0; k<5; ++k) {
-        vec2 at = slope+offs[k]*wide.x*view;
-        vec3 here = asFlat(at), above = asFlat(at+.38*wide.x*view), below = asFlat(at-.38*wide.x*view), beside = asFlat(at+wide.y*side);
-        vec2 to = shownFrom(here,beyond), tall = shownFrom(above,beyond)-shownFrom(below,beyond), broad = 2.*(shownFrom(beside,beyond)-to);
-        float lod = max(0.,log2(max(1.e-3,max(length(broad*cell),.25*length(tall*cell)))));
-        float own = beyondAt(to,lod);
-        to = shownFrom(here,own);
-        tall = shownFrom(above,own)-shownFrom(below,own);
-        broad = 2.*(shownFrom(beside,own)-to);
-        // The sampler takes up to 16 samples along the longer side.
-        sum += shares[k]*textureGrad(mirror,to,tall,broad);
-    }
-    // Places that things before them hide from the eye, but not from the lake.
-    float sure = smoothstep(0.,.25,sum.a);
-    if (sure < 1.) {
-        vec4 around = textureLod(mirror,shownFrom(middle,beyond),4.);
-        float good = smoothstep(0.,.25,around.a);
-        any = mix(any,around.rgb/max(1.e-4,around.a),good);
-    }
-    vec3 light = mix(any,sum.rgb/max(1.e-4,sum.a),sure);
+    // Seen at a slant the facets spread the picture up and down much more than
+    // to the sides. That is left to the smaller copies.
+    float broad = 2.*length((lookAt(slope+wide.y*side)-lookAt(slope))*cell);
+    vec4 sum = gather(slope,view,side,max(1.e-3,wide.x),broad,any);
+    // For places that things before them hide from the eye, but not from the
+    // lake, the sky has to do.
+    vec3 light = mix(any,sum.rgb/max(1.e-4,sum.a),smoothstep(0.,.3,sum.a));
     imageStore(picture,ivec2(q),vec4(display(under+last.y*light),1.));
 }
 

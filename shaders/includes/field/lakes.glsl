@@ -12,6 +12,18 @@ layout(std430, binding=35) readonly buffer Liquids {
     vec4 waves[];     // the wave vector, the greatest slope, and the phase of now
 };
 
+// Where a ray from above meets a level on the planet: the distance to a ball
+// that wide, without its radius squared, which would leave nothing of the
+// meters.
+bool hitLevel(vec3 o, vec3 d, float level, out float t) {
+    const float radius = 6371000.; // airRadius
+    float high = 2.*radius*(o.y-level)+dot(o,o)-level*level, down = -dot(o,d)-radius*d.y, square = down*down-high;
+    t = 0.;
+    if (high <= 0. || down <= 0. || square <= 0.) return false;
+    t = high/(down+sqrt(square));
+    return true;
+}
+
 // What a flat lake would show at the pixels of this frame is put together by
 // mirror.comp, after the splats are drawn. Until then the camera pass leaves
 // here what it knows of each pixel with a lake in it. Everything is in units of
@@ -22,6 +34,9 @@ layout(std430, binding=36) buffer LakePicture {
     uint lakesSeen;   // a bit for each lake
     uint lakeSpare;
     vec4 lakeSun;     // toward the sun, and how wide it is
+    // One over the distance of the nearest lake in each of 256 columns of the
+    // picture, as bits. What is nearer than that shows in no lake.
+    uint lakeShore[256];
     // Then in one go: the distance to the lake for each pixel, 0 for none, three
     // words for each block of 4 x 4 pixels, and five for each pixel.
     uint lakeWords[];

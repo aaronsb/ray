@@ -73,11 +73,6 @@ struct RayRenderer::MirrorPass {
         si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         si.maxLod = float(levels);
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        // The window turns on all features that the device has.
-        VkPhysicalDeviceFeatures features{};
-        r.m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(r.m_window->physicalDevice(), &features);
-        si.anisotropyEnable = features.samplerAnisotropy;
-        si.maxAnisotropy = std::min(16.f, r.m_window->physicalDeviceProperties()->limits.maxSamplerAnisotropy);
         check(vk->vkCreateSampler(device, &si, nullptr, &sampler));
 
         const VkDescriptorType image = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -205,7 +200,7 @@ struct RayRenderer::MirrorPass {
 // Bytes of LakePicture in lakes.glsl, and those of them that each frame clears.
 static std::pair<VkDeviceSize, VkDeviceSize> lakePictureBytes(QSize size) {
     const VkDeviceSize pixels = VkDeviceSize(size.width()) * size.height(), blocks = VkDeviceSize((size.width() + 3) / 4) * ((size.height() + 3) / 4);
-    const VkDeviceSize cleared = 32 + 4 * (pixels + 3 * blocks);
+    const VkDeviceSize cleared = 32 + 4 * 256 + 4 * (pixels + 3 * blocks);
     return {cleared + 4 * 5 * pixels, cleared};
 }
 

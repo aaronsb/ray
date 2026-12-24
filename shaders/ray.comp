@@ -40,8 +40,13 @@ layout(constant_id = 9) const bool matteShapes = false;
 const bool matteOnly = bare || matteShapes;
 #ifdef LAKES
 const int matteBounces = 3; // into a lake, and to what it mirrors
+// Looks up what lakes mirror outside of the picture, and nothing else: one ray
+// for each block of 4 x 4 pixels.
+layout(constant_id = 13) const bool lakeLooks = false;
+#define startBounce (lakeLooks ? 1 : 0)
 #else
 const int matteBounces = 0;
+#define startBounce 0
 #endif
 layout(constant_id = 10) const uint ownMeshes = 0u; // of the scene itself, before those of the land
 layout(constant_id = 11) const bool hasLand = false; // not just many meshes
@@ -618,7 +623,15 @@ int nearsShapes(ivec2 block) {
             vec4 place = lakes[i].place;
             // The surface bends down by as much toward its shore.
             vec3 half_ = vec3(place.w,1.+place.w*place.w/12742000.,place.w);
-            if (most == 0 && nearsBox(place.xyz-half_,place.xyz+half_,pc.camPos,d,1.1*spread,sun) == 2) most = 1;
+            if (most != 0 || nearsBox(place.xyz-half_,place.xyz+half_,pc.camPos,d,1.1*spread,sun) != 2) continue;
+            most = 1;
+            // It is round. Where the block meets its level well below the
+            // horizon, all of it lies this far around the middle.
+            float t = 0.;
+            if (!hitLevel(pc.camPos,d,lakes[i].glow.w,t)) continue;
+            vec3 p = pc.camPos+t*d;
+            float slant = -dot(d,normalize(p+vec3(0.,6371000.,0.)));
+            if (slant > 8.*spread && distance(p,place.xyz) > place.w+2.*spread*t/slant) most = 0;
         }
 #endif
     for (uint i=0u; i<ownMeshes; ++i) {
@@ -1159,12 +1172,12 @@ float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 #ifdef LAKES
 // A lake that the camera sees itself. What it mirrors is not in the color of
 // the path then, but comes later, from mirror.comp.
-bool lakePixel = false, lakeApart = false, lakeAsked = false;
+bool lakeApart = false;
 LakeSide lakeSeen;
 uint lakeIs = 0u;
 float lakeFar = 0.;
-vec3 lakeAny = vec3(0.), lakeAhead = vec3(0.); // what it mirrors: the mean of the sky, and what one ray found
-float lakeNear = 0.; // one over the way of the light from there to the eye
+vec3 lakeAny = vec3(0.); // the mean of the sky in it
+float lakeAhead = 0.; // how far a mirrored ray went, 0 for the sky
 #endif
 // A matte surface at the end of a path, still to be lit.
 struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
@@ -1196,13 +1209,20 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     bool below = false, mirrored = false; // the surface of a lake, and on the way back from it
     vec3 mirrorFrom = vec3(0.), mirrorDir = vec3(0.,1.,0.);
     float mirrorFar = 0.;
-    lakeApart = lakeAsked = false;
-    lakeFar = lakeNear = 0.;
-    lakeAny = lakeAhead = vec3(0.);
+    lakeApart = false;
+    lakeAny = vec3(0.);
+    lakeAhead = 0.;
+    if (lakeLooks) {
+        // The ray starts on the lake, that far from the eye.
+        firstDepth = lakeFar;
+        mirrored = true;
+        mirrorFrom = ray.origin;
+        mirrorDir = ray.direction;
+    } else lakeFar = 0.;
 #endif
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
-    for (int bounce = 0; bounce <= (matteOnly ? matteBounces : MAX_BOUNCES); bounce++) {
+    for (int bounce = startBounce; bounce <= (matteOnly ? matteBounces : MAX_BOUNCES); bounce++) {
         if (bounce == MAX_BOUNCES) {
             if (reflectionWeight == 0.) break;
             if (!terminated) color += throughput * escapedRadiance(ray.direction, receiver);
@@ -1349,11 +1369,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                         lakeIs = lakeMet;
                         lakeFar = lakeT;
                         lakeAny = lakeSky();
-                        // One pixel of 16 looks up what a flat lake mirrors, if
-                        // the picture may not hold it.
-                        lakeAsked = lakePixel && lakeAsks(ray.direction,side.up);
-                        reflection.direction = reflect(ray.direction,side.up);
-                        if (!lakeAsked) reflectionWeight = 0.;
+                        reflectionWeight = 0.;
                     }
                     throughput *= 1.-side.share;
                     ray = Ray(p+.01*side.up,refract(ray.direction,side.normal,1./lakes[lakeMet].loss.w));
@@ -1388,7 +1404,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 skyLight = escapedRadiance(ray.direction, receiver);
 #ifdef LAKES
                 // The sun is in the glint.
-                if (mirrored) skyLight = lakeApart ? airSky(ray.direction) : lakeSky();
+                if (mirrored) skyLight = lakeLooks ? airSky(ray.direction) : lakeSky();
 #endif
                 color += throughput * skyLight;
                 terminated = true;
@@ -1647,7 +1663,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #endif
         vec3 light = end.weight * shadeDiffuse(end.p,end.n,end.albedo,end.surface,end.primary);
 #ifdef LAKES
-        if (mirrored && i == 1) light = end.weight*airBetween(light/max(end.weight,vec3(1.e-6)),mirrorFrom,mirrorDir,mirrorFar);
+        if (mirrored && i == part) light = end.weight*airBetween(light/max(end.weight,vec3(1.e-6)),mirrorFrom,mirrorDir,mirrorFar);
 #endif
         color += light;
         if (i < part) transmitted += light;
@@ -1661,23 +1677,22 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         color += skyWeight*(clouds.rgb + clouds.a*seen - skyLight);
     }
 #ifdef LAKES
+    if (lakeLooks) {
+        lakeAhead = mirrorFar;
+        return color;
+    }
     if (lakeApart) {
         // A lamp before the lake covers all of it. One that is narrower than a
         // pixel adds its light.
         float before = firstDepth;
         vec3 lamps = lampTotal > 0u ? lampsInView(vec3(0.),pc.camPos,ray0,firstDepth) : vec3(0.);
         if (firstDepth != before) { lakeApart = false; return throughAir(lamps,ray0,firstDepth); }
-        if (mirrored) lakeAhead = (color-transmitted)/lakeSeen.share;
-        vec3 under = mirrored ? transmitted : color;
         // The air before the lake takes a part of any light and adds its own.
         // The picture has that in it already, over the same length of way, so
         // the share that is mirrored must not get it a second time.
         vec3 dark = throughAir(vec3(0.),ray0,firstDepth), keeps = throughAir(vec3(1.),ray0,firstDepth)-dark;
         lakeAny = lakeAny*keeps+dark;
-        lakeAhead = lakeAhead*keeps+dark;
-        lakeNear = mirrorFar > 0. ? 1./(mirrorFar+firstDepth) : 0.;
-        color = (under+lamps)*keeps+(1.-lakeSeen.share)*dark;
-        if (any(isnan(lakeAhead)) || any(isinf(lakeAhead))) lakeAhead = lakeAny;
+        color = (color+lamps)*keeps+(1.-lakeSeen.share)*dark;
         if (any(isnan(color)) || any(isinf(color))) color = vec3(0.);
         return color;
     }
@@ -1850,6 +1865,8 @@ void leaveLake(ivec2 pixel, vec3 color) {
         atomicOr(lakesSeen,1u<<lakeIs);
     }
     lakeWords[at.y*size.x+at.x] = floatBitsToUint(lakeFar);
+    uint column = 256u*at.x/size.x, near = floatBitsToUint(1./lakeFar);
+    if (near > lakeShore[column]) atomicMax(lakeShore[column],near);
     uint to = lakeRecordAt(at,size);
     vec3 c = min(open*color,vec3(65000.));
     lakeWords[to] = packHalf2x16(c.rg);
@@ -1857,12 +1874,26 @@ void leaveLake(ivec2 pixel, vec3 color) {
     lakeWords[to+2u] = packHalf2x16(lakeSeen.slope);
     lakeWords[to+3u] = packHalf2x16(lakeSeen.wide);
     lakeWords[to+4u] = packLight(open*lakeAny);
-    if (!lakeAsked) return;
-    c = min(open*lakeAhead,vec3(65000.));
-    to = lakeBlockAt(at/4u,size);
+}
+
+// The ray that a flat lake mirrors in this pixel, if there is one and the
+// picture may not hold what it meets.
+bool rayFromLake(ivec2 pixel, inout Ray ray) {
+    lakeFar = uintBitsToFloat(lakeWords[uint(pixel.y)*pc.width+uint(pixel.x)]);
+    if (lakeFar <= 0.) return false;
+    vec3 p = ray.origin+lakeFar*ray.direction, up = normalize(p+vec3(0.,airRadius,0.));
+    if (!lakeAsks(ray.direction,up)) return false;
+    ray = Ray(p+.02*up,reflect(ray.direction,up));
+    return true;
+}
+
+// Leaves what that ray found for its block of pixels.
+void leaveLook(ivec2 pixel, vec3 eyeRay, vec3 color) {
+    vec3 c = min(lakeOpen*throughAir(color,eyeRay,lakeFar),vec3(65000.));
+    uint to = lakeBlockAt(uvec2(pixel)/4u,uvec2(pc.width,pc.height));
     lakeWords[to] = packHalf2x16(c.rg);
     lakeWords[to+1u] = packHalf2x16(vec2(c.b,1.));
-    lakeWords[to+2u] = floatBitsToUint(lakeNear);
+    lakeWords[to+2u] = floatBitsToUint(lakeAhead > 0. ? 1./(lakeAhead+lakeFar) : 0.);
 }
 #endif
 
@@ -2209,8 +2240,16 @@ void main() {
     }
     ivec2 pixel = ivec2(cell * pc.pixelStride);
     if (glossy) pixel = ivec2(0);
+#ifdef LAKES
+    if (lakeLooks) pixel = 4*ivec2(gl_GlobalInvocationID.xy)+ivec2(1,2);
+#endif
 #ifndef ROOM_FIELD
+#ifdef LAKES
+    // Bare land with a lake in it.
+    if (shares && thisPass == 0u && blockMeets[blockOf(pixel)] != (matteOnly ? 1u : 2u)) return;
+#else
     if (shares && thisPass == 0u && blockMeets[blockOf(pixel)] != (bare ? 0u : matteShapes ? 1u : 2u)) return;
+#endif
 #endif
     bool pupil = thisPass == 6u;
     bool activePupil = false;
@@ -2261,6 +2300,10 @@ void main() {
     uv.y = 1.0 - uv.y;
 
     Ray chief = getCameraRay(uv);
+#ifdef LAKES
+    vec3 eyeRay = chief.direction;
+    if (lakeLooks && !rayFromLake(pixel,chief)) return;
+#endif
     if (thisPass == 11u) {
         // The lens scratch plane is free after compositing. Record primary
         // geometry once for the splat depth test and optional PLY capture.
@@ -2319,9 +2362,6 @@ void main() {
         if (activeJob) chief = glossRay(job,glossWeight);
         else samples = 0; // still participate in the workgroup reduction
     }
-#ifdef LAKES
-    lakePixel = all(equal(pixel & 3,ivec2(1,2)));
-#endif
     float weightSum = 0.;
     int endSample = pupil ? sampleIndex + int(activePupil) : samples;
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= levelPixels()) {
@@ -2359,6 +2399,9 @@ void main() {
         color += weight * radiance;
         weightSum += weight;
     }
+#ifdef LAKES
+    if (lakeLooks) { leaveLook(pixel,eyeRay,color); return; }
+#endif
     // Splat levels need to know how far each camera ray came.
     // A preview paints several pixels with one ray, so all of them get its depth.
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u)

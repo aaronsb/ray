@@ -7,13 +7,8 @@ bool hitLake(vec3 o, vec3 d, float far, out float t) {
     t = far;
     bool hit = false;
     for (uint i=0u; i<lakeCount; ++i) {
-        // The distance to a ball that wide, without its radius squared, which
-        // would leave nothing of the meters. Only from above.
-        float level = lakes[i].glow.w, high = 2.*airRadius*(o.y-level)+dot(o,o)-level*level, down = -dot(o,d)-airRadius*d.y;
-        if (high <= 0. || down <= 0.) continue;
-        float square = down*down-high;
-        if (square <= 0.) continue;
-        float s = high/(down+sqrt(square));
+        float s = 0.;
+        if (!hitLevel(o,d,lakes[i].glow.w,s)) continue;
         if (s >= t || distance(o+s*d,lakes[i].place.xyz) > lakes[i].place.w) continue;
         t = s;
         lakeMet = i;
