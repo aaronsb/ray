@@ -42,6 +42,26 @@ def cast(on, off):
     return 100 * sum(g > 40 and g > 1.5 * r and g > 1.5 * b for r, g, b in more) / len(more)
 
 
+PLANET = Path("scenes/planet/continents.scene")
+
+
+def from_space(away):
+    """The planet with continents from so many meters above the start, on its day side."""
+    plants = PLANET.with_name("plants.inc").resolve()
+    scene = re.sub(r"\(viewpoint .*\)\n", "", PLANET.read_text().replace('"plants.inc"', f'"{plants}"'))
+    # Toward the sun and up. The target is the middle of the ball.
+    eye = [away * k for k in (-.295, .869, -.397)]
+    return re.sub(r"\(camera .*\)", "(camera (at %.0f %.0f %.0f) (target 0 -6371000 0))" % tuple(eye), scene)
+
+
+def disc(picture):
+    """The pixels well inside of the ball, whose middle is that of the picture."""
+    lit = picture.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+    side = min(lit[2] - lit[0], lit[3] - lit[1]) * .6 / 2
+    x, y = picture.width / 2, picture.height / 2
+    return list(picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1))).getdata())
+
+
 def test_shared_picture(directory):
     # Three shaders draw one picture. A block that none of them draws stays
     # black, and one that the wrong one draws loses glass or light.
@@ -108,6 +128,19 @@ def test_far_out(directory):
     print("far out: planet covers %.0f%%, mean %.2f, worst %.1f" % (100 * lit, sum(found) / len(found), found[-1]))
     assert lit > .05, "the planet is not in the picture"
     assert sum(found) / len(found) < 1.5, "the view turns with the distance of its target"
+
+
+def test_ground_from_space(directory):
+    # Rays once ended at 100,000 km, and beyond that the ball lost its seas and
+    # its land. From twice as far away it has the same colors.
+    seen = []
+    for away in (8.5e7, 1.7e8, 6e8):
+        inside = disc(capture(directory, from_space(away), 200))
+        mean = [sum(p[k] for p in inside) / len(inside) for k in range(3)]
+        seen.append((mean[2] - mean[0]) / sum(mean))
+        print("from %.0f km: mean color %.0f %.0f %.0f of %d pixels, blue against red %.3f" % (away / 1000, *mean, len(inside), seen[-1]))
+    assert seen[0] > .02, "the picture has no sea to look for"
+    assert abs(seen[1] - seen[0]) < .02 and abs(seen[2] - seen[0]) < .03, "the ground loses its color with the distance"
 
 
 def test_mesh_under_roof(directory):
@@ -214,6 +247,6 @@ def test_cover_at_edge(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_cover_at_edge):
             test(Path(temp))
