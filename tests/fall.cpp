@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <thread>
 
 using Vec = Solids::Vec;
 using Kind = Fall::Kind;
@@ -22,6 +23,7 @@ struct Ramp : Solids {
     float post = 0;
     bool mixed = false; // a number for the surface of each triangle
     mutable bool late = false; // pieces are not made yet
+    mutable double from = -1e9; // or only those from this x on
     mutable int made = 0;
     double height(double x) const { return at[1] + rise * (x - at[0]); }
     static constexpr double wide = 32;
@@ -31,7 +33,7 @@ struct Ramp : Solids {
             for (int64_t j = cell(p[2] - reach, 2); j <= cell(p[2] + reach, 2); ++j) out.push_back(uint64_t(i) << 32 | uint64_t(j));
     }
     std::shared_ptr<const Piece> piece(Key key, bool wait) const override {
-        if (late && !wait) return nullptr;
+        if (late && !wait && at[0] + (double(key >> 32) - (1 << 30)) * wide >= from) return nullptr;
         ++made;
         auto p = std::make_shared<Piece>();
         const double x = at[0] + (double(key >> 32) - (1 << 30)) * wide, z = at[2] + (double(key & 0xffffffffu) - (1 << 30)) * wide;
@@ -170,8 +172,35 @@ int main() {
         run(f, 2);
         check(f.running() && f.body(0).at[1] == 3, "a body waits for its ground");
         flat->late = false;
-        run(f, 8);
+        for (int i = 0; i < 480; ++i) std::this_thread::sleep_for(std::chrono::microseconds(500)), f.advance(1. / 60); // threads make its shape
         check(std::abs(f.body(0).at[1] - Fall::ball) < .01, "and then falls on it");
+    }
+    // Ground that comes a little late, but in time, holds nobody up.
+    {
+        auto level = std::make_shared<Ramp>();
+        level->late = true, level->from = 32;
+        Fall f(level);
+        f.drop(Kind::Ball, {20, Fall::ball + .001, 5}, {10, 0, 0}, {0, 0, -10 / Fall::ball});
+        const auto on = [&](double seconds) { // with time for the threads
+            double least = 1;
+            for (int i = 0; i < int(seconds * 60); ++i) {
+                const double x = f.body(0).at[0];
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                f.advance(1. / 60), least = std::min(least, f.body(0).at[0] - x);
+            }
+            return least;
+        };
+        on(.2);
+        check(on(.75) > .15, "a body does not wait for ground that it does not reach yet");
+        level->late = false;
+        check(on(1) > .14 && f.body(0).at[0] > 38 && f.body(0).at[1] > Fall::ball - .01, "and rolls on over it");
+        level->late = true, level->from = 64;
+        on(6);
+        check(f.running() && f.body(0).at[0] < 64 + Fall::ball && f.body(0).at[1] > Fall::ball - .01, "but it stops where there is none");
+        const double speed = f.body(0).velocity[0];
+        level->late = false;
+        on(1);
+        check(speed > 7 && f.body(0).at[0] > 69 && f.body(0).velocity[0] > speed - .6, "and goes on as fast as before when it comes");
     }
     // Bodies rest wherever they are, and one that flies far does not jump.
     {

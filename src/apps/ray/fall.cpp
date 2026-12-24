@@ -20,13 +20,15 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <unordered_map>
 
 namespace {
 using Vec = Solids::Vec;
 using parametric::Quat;
 constexpr double tick = 1. / 120;
-constexpr double ahead = .25; // s, for which a body has its ground
+constexpr double ahead = .25; // s, for which a body wants its ground
+constexpr uint64_t soon = 4;  // steps, for which it cannot do without
 
 Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -169,14 +171,18 @@ struct Fall::Impl {
         JPH::Vec3 speed, pull; // at the start of the step, and gravity
         uint64_t stepped = 0; // the last step in which it was awake
         bool hangs = false; // there is no ground yet
+        JPH::Vec3 kept, spin; // speeds meanwhile, since Jolt forgets those of a body that it does not have
         uint64_t due = 0;   // the step at which it looks for ground again
         uint64_t born = 0;  // counts the drops
         std::vector<Solids::Key> stands; // the ground that it keeps
     };
     std::vector<Item> items;
     std::vector<uint32_t> hanging;
+    struct Made { JPH::ShapeRefC shape; bool mixed; };
     struct Ground {
         std::vector<JPH::BodyID> bodies;
+        std::shared_ptr<const Solids::Piece> piece;
+        std::future<std::vector<Made>> making; // beside the steps
         bool laid = false;
         uint32_t users = 0;
     };
@@ -255,68 +261,89 @@ struct Fall::Impl {
         return size_t(std::min_element(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.born < b.born; }) - items.begin());
     }
 
-    void lay(Ground& g, const Solids::Piece& p) {
-        const auto add = [&](const JPH::Shape* shape, bool mixed) {
-            JPH::BodyCreationSettings s(shape, in(p.origin), JPH::Quat::sIdentity(), JPH::EMotionType::Static, still);
-            s.mFriction = .8f, s.mRestitution = float(own.bounce);
-            // Contacts of different surfaces must not become one.
-            s.mUseManifoldReduction = !mixed;
-            if (auto* body = bodies().CreateBody(s)) bodies().AddBody(body->GetID(), JPH::EActivation::DontActivate), g.bodies.push_back(body->GetID());
-        };
+    static std::vector<Made> shape(const Solids::Piece& p, float bounce) {
+        std::vector<Made> out;
         if (!p.corners.empty()) {
             JPH::TriangleList triangles;
             triangles.reserve(p.corners.size() / 3);
             JPH::PhysicsMaterialList materials;
             const bool mixed = p.surface.size() == p.corners.size() / 3;
             // All of them behave alike so far.
-            if (mixed) materials.resize(1u + *std::max_element(p.surface.begin(), p.surface.end()), contact::material({.8f, float(own.bounce), float(rolls)}));
+            if (mixed) materials.resize(1u + *std::max_element(p.surface.begin(), p.surface.end()), contact::material({.8f, bounce, float(rolls)}));
             const auto corner = [&](size_t i) { return JPH::Float3(p.corners[i][0], p.corners[i][1], p.corners[i][2]); };
             const auto open = borders(p);
             for (size_t i = 0; i + 2 < p.corners.size(); i += 3) triangles.emplace_back(corner(i), corner(i + 1), corner(i + 2), mixed ? p.surface[i / 3] : 0u, open[i / 3]);
             JPH::MeshShapeSettings settings(std::move(triangles), std::move(materials));
             settings.mPerTriangleUserData = true;
-            const auto made = settings.Create();
-            if (made.IsValid()) add(made.Get(), mixed);
+            if (const auto made = settings.Create(); made.IsValid()) out.push_back({made.Get(), mixed});
         }
-        if (p.posts.empty()) return;
+        if (p.posts.empty()) return out;
         JPH::StaticCompoundShapeSettings all;
         for (const auto& post : p.posts) {
             const JPH::Vec3 foot = narrow(post.foot), top = narrow(post.top), along = top - foot;
             all.AddShape((foot + top) / 2, JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), along.Normalized()), new JPH::CapsuleShape(along.Length() / 2, post.radius));
         }
-        if (const auto made = all.Create(); made.IsValid()) add(made.Get(), false);
+        if (const auto made = all.Create(); made.IsValid()) out.push_back({made.Get(), false});
+        return out;
     }
-    std::vector<Solids::Key> keys;
+    // Whether a piece is in place. Its shape takes .3 ms, so a thread makes it,
+    // unless somebody waits.
+    bool lay(Ground& g, Solids::Key key) {
+        if (g.laid) return true;
+        if (!g.piece && !(g.piece = solids->piece(key, own.wait))) return false;
+        if (!g.making.valid()) g.making = std::async(own.wait ? std::launch::deferred : std::launch::async, [piece = g.piece, bounce = float(own.bounce)] { return shape(*piece, bounce); });
+        if (!own.wait && g.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        for (const auto& made : g.making.get()) {
+            JPH::BodyCreationSettings s(made.shape, in(g.piece->origin), JPH::Quat::sIdentity(), JPH::EMotionType::Static, still);
+            s.mFriction = .8f, s.mRestitution = float(own.bounce);
+            // Contacts of different surfaces must not become one.
+            s.mUseManifoldReduction = !made.mixed;
+            if (auto* body = bodies().CreateBody(s)) bodies().AddBody(body->GetID(), JPH::EActivation::DontActivate), g.bodies.push_back(body->GetID());
+        }
+        g.piece = nullptr;
+        return g.laid = true;
+    }
+    std::vector<Solids::Key> keys, urgent;
     // Brings the ground that a body can reach before it looks again.
     void look(uint32_t number) {
         auto& i = items[number];
-        const auto v = i.body->GetLinearVelocity();
+        const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
         const Vec at = place(i), next = at + Vec{v.GetX(), v.GetY(), v.GetZ()} * (ahead / 2);
-        const double radius = across[size_t(i.kind)];
+        const double radius = across[size_t(i.kind)], speed = v.Length();
         keys.clear();
-        solids->near(next, 2 * radius + 1 + v.Length() * ahead / 2 + 5 * ahead * ahead, radius, keys);
-        bool all = true;
+        solids->near(next, 2 * radius + 1 + speed * ahead / 2 + 5 * ahead * ahead, radius, keys);
+        bool all = true, enough = true;
         for (const auto key : keys) {
             auto& g = ground[key];
             ++g.users;
-            if (g.laid) continue;
-            if (const auto piece = solids->piece(key, own.wait)) lay(g, *piece), g.laid = true;
-            else all = false;
+            all &= lay(g, key);
+        }
+        if (!all) {
+            // It goes on as long as what is missing is out of reach.
+            constexpr double time = 2 * soon * tick;
+            urgent.clear();
+            solids->near(at, 2 * radius + .1 + speed * time + 5 * time * time, radius, urgent);
+            for (const auto key : urgent) {
+                const auto it = ground.find(key);
+                enough &= it != ground.end() && it->second.laid;
+            }
         }
         i.stands.swap(keys);
         for (const auto key : keys) release(key);
-        if (all && i.hangs) {
+        if (enough && i.hangs) {
             bodies().AddBody(i.body->GetID(), JPH::EActivation::Activate);
+            i.body->SetLinearVelocity(i.kept), i.body->SetAngularVelocity(i.spin);
             hanging.erase(std::find(hanging.begin(), hanging.end(), number));
-        } else if (!all && !i.hangs) {
+        } else if (!enough && !i.hangs) {
+            i.kept = v, i.spin = i.body->GetAngularVelocity();
             bodies().RemoveBody(i.body->GetID());
             hanging.push_back(number);
         }
-        i.hangs = !all;
+        i.hangs = !enough;
         i.pull = narrow(solids->gravity(at));
         // Not all at once, when many were dropped together.
         constexpr uint64_t wait = uint64_t(ahead / tick);
-        i.due = now + (all ? wait / 2 + number % (wait / 2) : 4);
+        i.due = now + (all ? wait / 2 + number % (wait / 2) : soon);
     }
 
     void step() {
@@ -333,7 +360,7 @@ struct Fall::Impl {
             auto& i = items[k];
             if (now >= i.due) look(k);
             i.before = i.body->GetPosition(), i.turned = i.body->GetRotation(), i.speed = i.body->GetLinearVelocity(), i.stepped = now;
-            i.body->AddForce(i.pull * float(mass[size_t(i.kind)]));
+            if (!i.hangs) i.body->AddForce(i.pull * float(mass[size_t(i.kind)]));
         }
         if (awake.empty()) return;
         if (const int want = std::clamp(own.threads, 1, 8) - 1; !jobs || want != workers) {
@@ -410,9 +437,9 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     s.mMotionQuality = JPH::EMotionQuality::LinearCast;
     s.mEnhancedInternalEdgeRemoval = true;
     s.mUserData = number + 1;
-    s.mLinearVelocity = narrow(velocity), s.mAngularVelocity = narrow(spin);
     i.body = f.bodies().CreateBody(s);
     i.before = i.body->GetPosition(), i.turned = i.body->GetRotation();
+    i.kept = narrow(velocity), i.spin = narrow(spin);
     i.hangs = true, i.due = 0;
     f.hanging.push_back(uint32_t(number));
     return number;
@@ -433,7 +460,7 @@ Fall::Body Fall::body(size_t number) const {
     const float part = float(impl->spare / tick);
     const auto at = i.before + (i.body->GetPosition() - i.before) * part;
     const auto q = i.turned.SLERP(i.body->GetRotation(), part);
-    const auto v = i.body->GetLinearVelocity();
+    const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
     return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive()};
 }
 

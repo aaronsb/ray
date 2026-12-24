@@ -40,7 +40,7 @@ A step is 1/120 s. The first table is Omar's benchmark with balls on level groun
 - **One slower case:** with 1 awake body among 128, a step takes 2.4 µs longer than with Bullet. That is accepted, since a frame has 16,700 µs.
 - **Doubles:** 4,096 awake bodies take 4 to 6 % longer than with a build in floats. With 128 there is no difference beyond the noise. Load 47.
 - **Threads:** eight took 1,307 µs for 4,096 bodies, on a machine without free cores. This says little about a quiet one.
-- **On the planet:** 100 bodies dropped in a heap take 0.10 to 0.21 ms of a frame at 60 frames per second on average. 99 % of the frames stay below 0.63 ms, and the longest took 4.2 ms, at a load of 37.
+- **On the planet:** 100 bodies dropped in a heap take 0.06 to 0.13 ms of a frame at 60 frames per second on average. 99 % of the frames stay below 0.42 ms, and the longest took 1.0 ms, at a load of 9. Threads make the collision shapes of the ground, which take 0.3 ms for a piece.
 
 | Check | Bullet | Jolt |
 | --- | --- | --- |
