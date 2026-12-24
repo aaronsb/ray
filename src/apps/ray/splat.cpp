@@ -41,7 +41,7 @@ struct View {
     QVector4D plane;
 };
 static_assert(sizeof(View) == 128);
-constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr auto wholeFormat = VK_FORMAT_R16G16B16A16_UNORM, halfFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // see splat_range.glsl
 constexpr uint32_t histogramBytes = (4 + 65536) * 4;
 constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
@@ -315,7 +315,7 @@ struct RayRenderer::SplatPass {
         VkAttachmentReference refs[2]{};
         for (uint32_t i = 0; i < 2; i++) {
             auto &t = targets[i];
-            t.format = format;
+            t.format = i || r.halfSplats() ? halfFormat : wholeFormat; // depths need the range of floats
             t.samples = VK_SAMPLE_COUNT_1_BIT;
             t.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             t.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -372,6 +372,7 @@ struct RayRenderer::SplatPass {
             if (&layer == &layers[2] && mirror == UINT32_MAX)
                 continue;
             bool local = &layer >= &layers[3];
+            const auto format = &layer == &layers[1] || &layer == &layers[4] || r.halfSplats() ? halfFormat : wholeFormat;
             if (local && r.m_field.probes.table.empty()) continue;
             constexpr auto side = LightField::ProbeSchedule::side;
             r.createImage(local ? side : view.width, local ? side : view.height, format,
@@ -793,6 +794,20 @@ void RayRenderer::releaseSplatPassImages() {
     for (auto &pass : {m_splatPass, m_livePass})
         if (pass) pass->releaseImages();
     if (m_levelPass) m_levelPass->view.releaseImages();
+}
+
+// Whole numbers blend thin layers exactly, but not every card has to be able to
+// blend them with 16 bits or to store them. The others keep half floats.
+bool RayRenderer::halfSplats() const {
+    static const bool half = [this] {
+        VkFormatProperties can;
+        m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFormatProperties(m_window->physicalDevice(), wholeFormat, &can);
+        constexpr auto needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+        const bool cannot = (can.optimalTilingFeatures & needed) != needed;
+        if (cannot) printf("Splats: this card cannot blend 16 bits per channel in whole numbers, so they stay in half floats\n");
+        return cannot || qEnvironmentVariableIsSet("RAY_SPLAT_HALF"); // to try it on a card that can
+    }();
+    return half;
 }
 
 void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer target) {

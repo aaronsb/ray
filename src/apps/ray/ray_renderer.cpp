@@ -1400,6 +1400,7 @@ void RayRenderer::createComputePipeline() {
         uint32_t ownMeshes;
         VkBool32 hasLand;
         VkBool32 shapesMove;
+        VkBool32 halfSplats;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1417,7 +1418,8 @@ void RayRenderer::createComputePipeline() {
         false,
         m_land ? uint32_t(ownInstances()) : 0,
         bool(m_land),
-        m_scene && m_scene->animated.count("shape")
+        m_scene && m_scene->animated.count("shape"),
+        halfSplats()
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1432,7 +1434,8 @@ void RayRenderer::createComputePipeline() {
         {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)},
         {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
-        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)}
+        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
+        {21, offsetof(DisplaySettings, halfSplats), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;

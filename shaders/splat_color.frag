@@ -5,6 +5,7 @@ layout(location=2) flat in vec3 surface;
 layout(location=0) out vec4 rgb;
 layout(location=1) out vec4 geometry;
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
+#include "splat_range.glsl"
 void main() {
     if (surface.y < -1.5) {
         // Levels mix with traced surfaces, so each pixel compares depths.
@@ -15,7 +16,7 @@ void main() {
     float a = exp(-.5*dot(uv,uv));
     a = min(.99,color.a > 1. ? 1.-exp(-(color.a-1.)*a) : color.a*a);
     if (a<1./255.) discard;
-    rgb = vec4(color.rgb,a);
+    rgb = vec4(color.rgb/colorRange,a);
     // The image holds half floats, which end at 65504, so far land counts in
     // units of 2 km. splat_resolve.comp turns them back.
     float unit = surface.y < -1.5 ? 1./2048. : 1.;
