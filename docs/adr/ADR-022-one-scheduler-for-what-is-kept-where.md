@@ -178,9 +178,33 @@ For each scene the set keeps the time of a frame, the error against a settled pi
 
 The scheduler follows the model of imprecise computation (summed up in [Bettati, 1992](https://people.engr.tamu.edu/bettati/Papers/rtss92.pdf)): a task has a mandatory part, which gives an acceptable result, and an optional part, which refines it and can be cut short. Almost all work in Ray is optional in this sense. A stale shadow lowers the quality of one frame, and a later frame corrects it. These deadlines are soft.
 
-Some work has a hard deadline, because a missed step loses state: a body that misses its contact with the ground falls through it. Such work gets a reserved share of the frame, outside of the priorities. The share is small, it has a name in the budget, and it covers only simulation steps near a contact and the ground they need. Drawing the body is optional work like any other.
+Some work has a hard deadline, because a missed step loses state: a body that misses its contact with the ground falls through it, or has to stop in the air. Such work gets a reserved share of the frame, outside of the priorities. The share is small, it has a name in the budget, and it covers only simulation steps near a contact and the ground they need. Drawing the body is optional work like any other. [Physics as a class of work](#physics-as-a-class-of-work) says which bodies need it.
 
 Every kind of work, whatever module it comes from, reports three numbers for a piece: its cost, the screen-space error without it, and its deadline. The error is measured in pixels and in steps of brightness, so that light, land and moving bodies can be compared. The selection is a knapsack problem: the frame time is the capacity, and each piece has a cost and a benefit. [Funkhouser and Séquin, 1993](https://www.cs.princeton.edu/~funk/sig93.pdf) state it so for levels of detail and solve it approximately, since the exact solution is too expensive.
+
+### Physics as a class of work
+
+Measured, on `explore/drop`: 100 bodies in motion take .3 ms of a frame. `Fall` there splits bodies that are far apart into groups with a simulation each, and steps all of them on time, 120 times a second. Everything else below is expected and not built.
+
+**Deadlines.** A group with a body that is in view, throws a shadow into it or is near the camera has a hard deadline in each frame. Any other group may be simulated later. It carries the time up to which it has been simulated. Its deadline is the earliest moment at which it could be seen or touched, less the time that catching up takes. It follows from bounds on the motion of the group, the camera and other groups. Two groups have to reach the same time before they can touch. Bodies at rest need no steps.
+
+**Catching up has a limit.** Ten minutes are 72,000 steps, or 11 seconds of one thread for 100 bodies in motion, if .3 ms are two steps. So delayed groups are stepped in the background, and their lag is bounded. If the camera jumps, a group can miss its deadline. It then appears in its last state and continues from there.
+
+**A batch is self-contained.** It holds the state of the group, the time span and the keys of the ground pieces, which are made from the seed. The result is the new state and the contacts. So a batch can run on any thread, and later on another machine, which makes the same ground from the same keys. Each group then has one owner whose result counts. Others predict the motion between updates, which is called [dead reckoning](https://sigsim.acm.org/conf/mskr/Courseware/Fujimoto/Slides/FujimotoSlides-19-DeadReckoning.pdf), and the owner sends a correction when the error passes a threshold. A machine that applies its own input at once goes back to the last confirmed state and repeats the inputs since then ([Bernier 2001](https://www.gamedevs.org/uploads/latency-compensation-in-client-server-protocols.pdf)). Bullet is not assumed to give the same result on two machines.
+
+**Importance is a policy for each body.** It decides when a budget is short:
+
+| Importance | Example | When memory is short | When time is short |
+| --- | --- | --- | --- |
+| Transient | A splinter, a spark | Removed, the oldest out of view first | Fewer steps, or removed |
+| Persistent | A dropped ball or box | Its state is written back to system memory and loaded when its place is near | Simulated later |
+| Essential | A body that the scene or the player depends on | Always kept | On time |
+
+Today the 129th body replaces the oldest, whatever it is.
+
+**Prediction.** Physics gives a swept bound for each body: the volume that it can cover in the next moments. It goes to the scheduler as a request with a deadline, for ground to collide with, for tiles to draw, and for light and shadow along the path. `Fall` does the first today, for .25 seconds ahead. A body whose ground is not ready stops in the air until it is.
+
+**Traffic.** A transform takes 64 bytes, so 10,000 bodies are 640 KB a frame, or 26 µs at the assumed 25 GB/s. The processor writes them directly into video memory. Results of a simulation on the card go into cached system memory, since the processor reads video memory slowly, and arrive two or three frames late (see [both directions](#both-directions)).
 
 ### Aggregation
 
@@ -285,7 +309,7 @@ Copies by region come first.
 6. **Light of a scope that is left.** The first new kind.
 7. **Pages of textures,** when baked sets arrive. A page of 128 x 128 texels takes 64 KB at 4 bytes, and a color image of 4096 x 4096 has 1,024 of them in its finest level. A coarser mip level is the fallback. Two things are new: the card has to report which pages its rays wanted, since the processor cannot work that out, and it needs a small table that leads from a page to its place. Files on disk then become a tier of their own.
 
-These stay as they are: today's textures, models of plants, the tables for sun and lamps, the buffers for the Gaussians of one frame, physics and pictures. They have a fixed size or no better place to be. The scheduler only counts them.
+These stay as they are: today's textures, models of plants, the tables for sun and lamps, the buffers for the Gaussians of one frame, the buffers of physics and pictures. They have a fixed size or no better place to be. The scheduler only counts them.
 
 There is no general allocator and no thread of its own in this proposal. Made tiles are not kept on disk, until a start from a known place is too slow.
 
@@ -303,6 +327,7 @@ Each has its limit set beforehand. GPU times are medians of 600 frames at 1833 x
 8. **Only the blocks that changed.** The map of tree shadows gets a fixed grid of 1.2 m and blocks of 32 x 32 that lie together. Full and changed blocks are sent, and blocks that became empty are filled. In the flight at 150 m/s a refresh sends at most 10 MB in place of 134. Pictures may differ by .2 of 255 on average from the same grid sent whole, which finds missing blocks, and the copy takes at most .3 ms on the card. The same build copies the whole map in 100, 300, 1,000, 3,000 and 10,000 regions, which gives the line at which the whole is cheaper. With a sun that moves the gain is a factor of three to four and not eighteen.
 9. **Light that waits.** Leave a lit room for 60 seconds, fill the table with other places, and return. The first frame differs from the settled one by at most .2 of 255 over blocks of 20 pixels, which is what a tour of Sponza reached with a larger table (ADR-014). A room of 8 x 8 x 4 m has about 4,400 patches of .24 m, 284 KB with their places. To measure them again takes 2.3 seconds or more, at 192 patches a frame and at least six turns for each. To copy them back takes about 11 µs.
 10. **Error estimates that calibrate themselves.** The priority rests on an estimated error, with a factor for each kind of work that was chosen by eye. When a piece is refined, the refined value stands beside the estimate, so the true error is known at no extra cost. Correct the factor of that kind by a small step in each frame, as a feedback controller would. Low estimates are then refined less often and could never be corrected, so a small share of the pieces is sampled at random, regardless of priority. First test: the focus, whose benefit is unclear: in a turn of the camera a first repeated measurement gives 9.2 ms with it and 8.9 without. Passed when no scene of the fixed set gets worse and at least one gets better without a factor set by hand, and when the factors converge and do not oscillate.
+11. **Physics later.** 1,000 bodies in 20 groups, 18 of them out of view, roll on a slope. The delayed groups may take as long as they need, up to their deadline. When the camera turns to them, each is at the present time in the first frame that shows it, and each body lies within 1 cm of the run without delay on the same machine. The main thread spends at most a third of the time that it takes with all groups on time. `Fall` holds 128 bodies today, so its limit has to go first.
 
 ## Consequences
 
