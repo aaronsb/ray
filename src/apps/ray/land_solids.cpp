@@ -133,7 +133,7 @@ std::shared_ptr<const Solids::Piece> LandSolids::piece(Key key, bool wait) const
         auto& e = m.tiles[tile];
         if (!e.made.valid()) {
             e.made = std::async(std::launch::async, [&m, tile] { return m.make(tileOf(tile)); }).share();
-            // Those that nobody asked for in a while give way.
+            // The least recently used ones are evicted.
             while (m.tiles.size() > 48) {
                 auto oldest = m.tiles.end();
                 for (auto it = m.tiles.begin(); it != m.tiles.end(); ++it)

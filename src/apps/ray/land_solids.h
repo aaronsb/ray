@@ -7,7 +7,7 @@
 
 // Whether the cell of ground between four corners is cut from its second to
 // its third corner, which is so where that way is the more level one. A crest
-// that crosses the cuts would look like a saw. The picture and all that falls
+// that crosses the cuts would show as a zigzag. The picture and all that falls
 // go by this, so that they agree where the ground is.
 inline bool cutOther(const QVector3D& a, const QVector3D& b, const QVector3D& c, const QVector3D& d, const QVector3D& up) {
     const auto rise = [&](const QVector3D& p, const QVector3D& q) { return std::abs(QVector3D::dotProduct(p - q, up)); };

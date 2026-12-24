@@ -5,8 +5,9 @@
 #include <memory>
 #include <vector>
 
-// What is solid, for things that move among it. Land answers with its ground and
-// its trunks, a scene with its shapes. Who asks does not know whom it asks.
+// The solid surfaces around a place, for bodies that move there. A land returns
+// its ground and trunks, a scene could return its shapes. The caller does not
+// depend on which of them it is.
 //
 // World coordinates are meters in doubles. They may be those of a planet, so
 // that up is another direction at every place.
@@ -21,8 +22,8 @@ class Solids {
         std::vector<Post> posts;
     };
     virtual ~Solids() = default;
-    // The pieces within reach of a place. What is much smaller than `size` may
-    // be left out of them.
+    // The pieces within reach of a place. Details much smaller than `size` may
+    // be missing from them.
     virtual void near(const Vec& at, double reach, double size, std::vector<Key>& out) const = 0;
     // One of them, or nothing if it is still being made and nobody waits.
     virtual std::shared_ptr<const Piece> piece(Key key, bool wait) const = 0;

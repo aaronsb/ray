@@ -3,9 +3,9 @@
 #include "land_solids.h"
 #include <map>
 
-// Things that fall on a land, in the picture. Fall works out where they are.
-// This asks it once a frame and puts them there. Without any, it costs three
-// small meshes.
+// Falling bodies on a land, in the picture. Fall simulates them. This reads
+// their positions once per frame and moves their instances. Without bodies it
+// costs memory for three small meshes, and no time.
 struct RayRenderer::LiveFall {
     LiveFall(RayRenderer& renderer, float bounce);
     // Puts a thing in front of the camera: ball, box or teapot.

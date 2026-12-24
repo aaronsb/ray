@@ -194,7 +194,7 @@ bool RayRenderer::drop(const std::string& what) {
     return m_falls->drop(what.empty() ? names[m_dropped++ % std::size(names)] : what);
 }
 
-// Up and ahead, as from a sling.
+// Up at 9 m/s and ahead at 12 m/s.
 bool RayRenderer::throwWalker() {
     if (!m_land || exporting() || (!m_walking && !setWalking(true))) return false;
     if (m_flying) toggleFlight();

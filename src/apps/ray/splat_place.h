@@ -111,7 +111,7 @@ struct SplatPlacement {
         return spacing;
     }
 
-    // Spend the budget where the light changes, much as an image codec keeps
+    // Put the budget where the light changes, much as an image codec keeps
     // detail only in the blocks that have it. Box faces start as coarse
     // patches. The patch whose four quarters differ most, weighted by area,
     // splits first. `shade` returns the display color at each point.

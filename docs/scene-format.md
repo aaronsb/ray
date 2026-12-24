@@ -290,7 +290,7 @@ for adjusting a live lens.
 
 `walk` sets the eye height of the [walking camera](scene-controls.md#walk-through-a-scene)
 above the floor, in scene units. The default is 1.6, which suits a scene in
-meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
+meters. A building scaled by 0.4 needs 0.64. Walking speed, jump, step height
 and body width grow with it.
 
 ```lisp

@@ -1,7 +1,7 @@
 // The lamps of a landscape. Each has a fixed amount of light and fades with the
 // square of the distance, without an end. What a lamp adds to the light that a
-// place has already decides how often a ray asks for its shadow. The answers
-// share the table of remembered sun rays.
+// place has already decides how often a ray tests its shadow. The results
+// share the table of cached sun rays.
 //
 // Lamps close together are merged into one with the light of all, and those
 // again, as splats are. Light from a source is how bright it looks times how
@@ -14,7 +14,7 @@ struct Lamp {
     vec3 light;  // over the square of the distance, averaged over all directions
     float focus; // of the beam, 0 for all around
     vec3 aim;
-    uint own;    // tells its answers apart
+    uint own;    // tells its cached rays apart
     float reach; // from the middle to the furthest lamp of a group, 0 for a single one
     uint next;
     uint kind;   // 1 for lit ground, 2 for a glowing shape, and from 4 up the frame when it moved, plus 1
@@ -26,9 +26,9 @@ layout(std430, binding=33) readonly buffer Lamps {
 };
 bool lampLit() { return lampTotal > 0u; }
 bool soft(Lamp s) { return (s.kind & 1u) != 0u; }
-uint lampKey = 0u;       // of the splat or the surface that asks, 0 for nobody
+uint lampKey = 0u;       // of the splat or the surface that is lit, 0 for none
 bool lampSplat = false;
-float lampFootprint = 1.; // pixels that the asking splat covers, at most 1
+float lampFootprint = 1.; // pixels that this splat covers, at most 1
 
 // A beam is a Gaussian on the sphere of directions. Its mean is 1, so focus
 // moves light and makes none. A little spills to all sides.
@@ -60,8 +60,8 @@ bool lampBlocked(vec3 p, uint i) {
 
 // The part of the lamp that a place sees, from its rays so far. worth is the
 // light of the lamp in steps that an eye can tell apart here. It also decides
-// how large a piece of the world shares an answer: a lamp that matters has
-// shadows as fine as a pixel, and a faint one needs few answers, which come
+// how large a piece of the world shares a result: a lamp that matters has
+// shadows as fine as a pixel, and a faint one needs few rays, which come
 // soon and outlast a look elsewhere. No edge is finer than the half shadow
 // that the size of the lamp draws behind something a little away.
 float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
@@ -85,7 +85,7 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
         if (worth > 1.) broadSlot = sunSlot(cellKey(p,n,surface,level+2),which,moved,broadTag,broad);
     }
     // One ray soon, more over the next frames, and then one now and again. All
-    // pixels of a cell together ask for about two in a frame.
+    // pixels of a cell together queue about two in a frame.
     float often = rays.x == 0u ? 1. : rays.x < 12u ? (moves(moved) ? .5 : .25) : 1./64.;
     float share = own ? lampFootprint : min(1.,2.*pixel*pixel/exp2(2.*float(level)));
     float dice = float(pcgHash(tag ^ pcgHash(pc.fieldFrame ^ i*0x9e3779b9u ^ pcgHash(floatBitsToUint(p.x) ^ floatBitsToUint(p.z)))))/4294967296.;
@@ -93,7 +93,7 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
         uint k = atomicAdd(sunAsked,1u);
         if (k < sunBudget) sunRequest[k] = SunRequest(float[](p.x,p.y,p.z),slot,tag,i+1u,broadSlot,broadTag);
     }
-    // Until there are answers, take half, or what the wide cell knows.
+    // Until there are rays, take half, or the share of the wide cell.
     float guess = broad.x > 0u ? float(broad.y)/float(broad.x) : .5, lean = max(0.,3.-.4*float(rays.x));
     float bodies = bodyShare(p,normalize(s.at-p),max(0.,length(s.at-p)-s.radius-.01),.7*s.radius/max(1.e-3,length(s.at-p)));
     return bodies*(float(rays.y)+lean*guess)/(float(rays.x)+lean);
