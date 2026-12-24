@@ -64,6 +64,8 @@ Landforms and geology are apart because the shape is what people will most want 
 4. **The engine stays the judge of cost.** A module says what an answer costs. How much of it is made, kept and drawn is decided for all modules by the same rank.
 5. **Folders first, plugins later.** The first step is a folder and an interface for each module in this repository, built with Ray. Loading a module that was built elsewhere needs an interface of plain data that stays stable, and comes once three modules use it without trouble.
 
+6. **A module lists its parameters,** each with a name, a unit, a range, a default and a line on what it means in the world: how thick a liquid is, how much of the sky is covered, what the trees are made of. The scene sets them, and the panel shows them as controls without code of its own. A world is then a short text file with modules and their settings, and other settings make another world: a planet of rock candy with lakes of syrup needs no new code. Settings about cost and quality belong to the engine and not to a module.
+
 The primitive shapes are the simplest module and the first to move, since they need no fields at all. The land of today is several modules in one: landforms, geology, plants and weather are taken apart along the fields that they read from each other.
 
 ## One measure: the angle
