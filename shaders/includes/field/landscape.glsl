@@ -46,6 +46,9 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 // result includes them. Each pixel near them computes here how much of its
 // light they block.
 //
+// Whether a body in motion shows here, or takes light from here. Such a pixel
+// cannot be averaged with its past, see smooth.comp.
+bool bodyMoves = false;
 // The share of the sky that they leave open, with a sphere in place of each.
 float bodySky(vec3 p, vec3 n) {
     float open = 1.;
@@ -54,7 +57,10 @@ float bodySky(vec3 p, vec3 n) {
         MeshInstance inst = meshInstances[i];
         vec3 d = vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)-p;
         float r = meshBounds[inst.meshId].high.y, far = dot(d,d);
-        if (far < 100.*r*r) open *= 1.-max(0.,dot(n,d))/sqrt(far)*min(1.,r*r/far);
+        if (far >= 100.*r*r) continue;
+        float taken = max(0.,dot(n,d))/sqrt(far)*min(1.,r*r/far);
+        open *= 1.-taken;
+        if (taken > .02 && (inst.flags & 64u) != 0u) bodyMoves = true;
     }
     return open;
 }
@@ -68,12 +74,14 @@ bool mayMeet(vec3 at, float radius, vec3 p, vec3 dir, float far, float off) {
 // The share of such light that they let through.
 float bodyShare(vec3 p, vec3 dir, float far, float off) {
     if (bodyBall.w == 0. || !mayMeet(bodyBall.xyz,bodyBall.w,p,dir,far,off)) return 1.;
-    uint k = 0u;
-    for (; k<bodyRange.y; ++k) {
-        MeshInstance inst = meshInstances[bodyRange.x+k];
-        if (mayMeet(vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w),length(meshBounds[inst.meshId].high),p,dir,far,off)) break;
+    bool meets = false, moves = false;
+    for (uint i=bodyRange.x; i<bodyRange.x+bodyRange.y && !moves; ++i) {
+        MeshInstance inst = meshInstances[i];
+        if (!mayMeet(vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w),length(meshBounds[inst.meshId].high),p,dir,far,off)) continue;
+        meets = true;
+        moves = (inst.flags & 64u) != 0u;
     }
-    if (k == bodyRange.y) return 1.;
+    if (!meets) return 1.;
     const int n = 4;
     uint all = meshMask, own = pcgHash(gl_GlobalInvocationID.x ^ pcgHash(gl_GlobalInvocationID.y ^ pcgHash(pc.fieldFrame)));
     float turn = 6.2831853*float(own & 65535u)/65536., shift = float(own >> 16)/65536., lit = 0., t;
@@ -86,6 +94,7 @@ float bodyShare(vec3 p, vec3 dir, float far, float off) {
         if (!hitMeshes(Ray(p,normalize(dir+wide*(cos(angle)*u+sin(angle)*v))),EPSILON,far,t,normal,mesh)) ++lit;
     }
     meshMask = all;
+    if (moves && lit < float(n)) bodyMoves = true;
     return lit/float(n);
 }
 bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 32u) != 0u; }

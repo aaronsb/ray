@@ -103,7 +103,8 @@ void main() {
     }
     if(view.pass==7u) {
         vec4 over=imageLoad(splat,pixel);
-        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
+        vec4 behind=imageLoad(displayImage,pixel); // and in a whether nothing moves there, for smooth.comp
+        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*behind.rgb,behind.a));
         vec4 seen=imageLoad(geometry,pixel);
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // How deep this pixel lets one see. What lies behind is not drawn in

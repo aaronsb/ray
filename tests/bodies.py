@@ -37,6 +37,25 @@ def shadow(now, before):
     return (before[..., 0] > 180) & (red < .75 * before[..., 0]) & (red < 1.15 * green)
 
 
+def test_rest_of_picture(viewer, folder):
+    """A ball that rolls must leave alone what neither it nor its shadow touches."""
+    picture = folder / "rest.png"
+    time.sleep(8)  # tiles, and the exposure
+    before = pixels(viewer, picture)
+    viewer.send("drop", "ball")
+    time.sleep(2)
+    off = np.abs(at_once(viewer, picture) - before).max(2)
+    near = off > 40
+    assert near.sum() > 500, "The ball does not show"
+    for _ in range(6):  # some 50 pixels around it, shadow included
+        near = np.pad(near, 8)
+        near = np.max([np.roll(near, d, a) for a in (0, 1) for d in (-8, 0, 8)], axis=0)[8:-8, 8:-8]
+    rest = off[~near]
+    assert near.mean() < .25 and rest.mean() < 1 and (rest > 12).mean() < .002, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
+    print(f"While a ball rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average.")
+    viewer.send("drop", "nothing")
+
+
 def test_shadow(viewer, folder):
     picture = folder / "shadow.png"
     time.sleep(8)  # tiles, and the exposure
@@ -91,5 +110,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
         with Viewer(meadow(folder)) as viewer:
+            test_rest_of_picture(viewer, folder)
             test_shadow(viewer, folder)
             test_throw(viewer, folder)

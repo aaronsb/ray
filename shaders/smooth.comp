@@ -2,6 +2,10 @@
 // The last pass over a landscape. While the camera rests, frames that are a
 // fraction of a pixel apart add up. The first frames, and all of a moving
 // view, get their edges smoothed instead (after Lottes, "FXAA", 2009).
+//
+// Where a body moves, or did in the last frame, only few frames add up. The
+// past is held within the colors around the pixel, so that neither the body nor
+// its shadow leaves a trail. The rest of the picture goes on.
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=0) uniform image2D picture;
 layout(binding=1) uniform sampler2D last;
@@ -51,12 +55,26 @@ void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q,size))) return;
     if (pass == 0u) {
-        vec3 now = imageLoad(picture,q).rgb;
-        imageStore(next,q,vec4(share < 1. ? mix(texelFetch(last,q,0).rgb,now,share) : now,1.));
+        // The history counts its frames in a, below 0 where a body moved.
+        vec4 now = imageLoad(picture,q), past = texelFetch(last,q,0);
+        bool moves = now.a < .5;
+        if (share == 1.) past = vec4(now.rgb,0.);
+        float frames = min(abs(past.a)+1.,1./share);
+        if (moves || past.a < 0.) {
+            vec3 low = now.rgb, high = now.rgb;
+            for (int k=0; k<9; ++k) {
+                vec3 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1)).rgb;
+                low = min(low,c), high = max(high,c);
+            }
+            past.rgb = clamp(past.rgb,low,high);
+            frames = min(frames,4.);
+        }
+        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames : frames));
         return;
     }
     // Here `last` is what the first pass wrote. Enough frames need no help.
-    float help = smoothstep(.08,.3,share);
-    vec3 color = help > 0. ? mix(texelFetch(last,q,0).rgb,smoothEdge(q),help) : texelFetch(last,q,0).rgb;
+    vec4 made = texelFetch(last,q,0);
+    float help = smoothstep(.08,.3,1./abs(made.a));
+    vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
     imageStore(picture,q,vec4(color,1.));
 }

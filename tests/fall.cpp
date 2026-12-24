@@ -202,7 +202,18 @@ int main() {
         printf("100 bodies in motion take %.2f ms of a frame at 60 frames per second, %.2f at most\n", sum, most);
         for (int i = 0; i < 40; ++i) f.drop(Kind::Ball, {0, 50. + i, 0});
         check(f.count() == Fall::capacity, "there is room for so many");
+        // The 129th body takes the place of the furthest one that rests out of view.
         f.clear();
+        auto level = std::make_shared<Ramp>();
+        Fall g(level);
+        g.wait = true;
+        for (size_t i = 0; i < Fall::capacity; ++i) g.drop(Kind::Box, {2. * double(i), Fall::box + .01, 1});
+        run(g, 6);
+        g.unseen = [](const Vec& at) { return at[0] > 199 ? -1 : at[0]; }; // body 100 and after are in view
+        check(g.body(99).rests && g.drop(Kind::Ball, {0, 90, 9}) == 99, "a body at rest and out of view gives way");
+        check(g.drop(Kind::Ball, {0, 91, 9}) == 98, "and then the next furthest, not one that falls");
+        g.unseen = [](const Vec&) { return -1.; };
+        check(g.drop(Kind::Ball, {0, 92, 9}) == 0 && g.drop(Kind::Ball, {0, 93, 9}) == 1, "with all in view, the oldest does");
         check(!f.count() && !f.running(), "and none are left after a sweep");
     }
     // A pile that leans on a gentle slope comes to rest, balls and all.

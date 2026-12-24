@@ -539,6 +539,7 @@ private:
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
         bool falls = false; // a body on a land, see live_fall.h
+        bool awake = false; // and in motion
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;

@@ -112,6 +112,15 @@ bool RayRenderer::LiveFall::drop(const std::string& what) {
     auto at = QVector3D(eye.x, eye.y, eye.z) + 3 * r.m_camera.forward();
     at.setY(std::max(at.y(), land.height(at.x(), at.z()) + .6f));
     const Vec from = land.frame.toWorld({eye.x, eye.y, eye.z}), to = land.frame.toWorld({eye.x + r.m_camera.forward().x(), eye.y + r.m_camera.forward().y(), eye.z + r.m_camera.forward().z()});
+    // How wide the view is, from its middle to a corner.
+    const auto size = r.m_window->swapChainImageSize();
+    const double corner = std::atan(.5 * r.m_camera.filmScale * std::hypot(1., double(size.width()) / size.height()));
+    fall->unseen = [from, ahead = Vec{to[0] - from[0], to[1] - from[1], to[2] - from[2]}, corner](const Vec& at) {
+        const Vec d{at[0] - from[0], at[1] - from[1], at[2] - from[2]};
+        const double far = std::sqrt(dot(d, d));
+        if (far < 1 || std::acos(std::clamp(dot(d, ahead) / far, -1., 1.)) < corner + 1 / far) return -1.;
+        return far;
+    };
     const double speed = thrown[kind - names];
     const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), {speed * (to[0] - from[0]), speed * (to[1] - from[1]), speed * (to[2] - from[2])});
     rests.resize(fall->count());
@@ -128,9 +137,9 @@ void RayRenderer::LiveFall::clear() {
 }
 
 void RayRenderer::LiveFall::advance(double seconds) {
-    if (!fall || !fall->advance(r.m_capturePending ? 1. / 60 : seconds)) return;
-    // Its light and its shadow are new in every frame.
-    r.markCameraMotion();
+    // The view does not start anew. Only pixels where a body or its shadow
+    // moves do, see bodyMoves in field/landscape.glsl.
+    if (fall && fall->advance(r.m_capturePending ? 1. / 60 : seconds)) r.m_window->requestUpdate();
 }
 
 void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
@@ -152,7 +161,7 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
         if (rests[i] && b.rests && !elsewhere) continue;
         rests[i] = b.rests;
         auto& rec = r.m_meshInstances[first + i];
-        rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false;
+        rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false, rec.awake = !b.rests;
         low = std::min(low, i), high = i;
     }
     if (low == UINT32_MAX) return;

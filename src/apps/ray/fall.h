@@ -2,6 +2,7 @@
 #include "../../parametric/transform.h"
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -38,7 +39,7 @@ class Fall {
   public:
     using Vec = Solids::Vec;
     enum class Kind : uint8_t { Ball, Box, Teapot };
-    static constexpr size_t capacity = 128; // the oldest gives way
+    static constexpr size_t capacity = 128;
     static constexpr double rolls = .06; // how much its weight holds back a ball that rolls on soft ground
     static constexpr double ball = .25, box = .3, teapot = .4; // radius, half of an edge, and from the middle to the furthest point
 
@@ -47,6 +48,11 @@ class Fall {
     ~Fall();
     double bounce = .4;  // how much of its speed a ball keeps when it hits the ground
     bool wait = false;   // for ground that is not made yet. Otherwise a body hangs in the air until then
+
+    // How far from the viewer a place out of view is, or below 0 in view. When
+    // there is no room for a new body, the furthest one at rest and out of view
+    // gives way, or else the oldest.
+    std::function<double(const Vec& at)> unseen;
 
     size_t drop(Kind kind, const Vec& at, const Vec& velocity = {}, const Vec& spin = {}); // its number
     void clear();

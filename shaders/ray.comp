@@ -1297,6 +1297,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         vec3 hitPoint = ray.origin + t * ray.direction;
 
         receiver = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
+#ifndef ROOM_FIELD
+        if (hasLand && hitMesh && (meshInstances[hitInstance].flags & 64u) != 0u) bodyMoves = true;
+#endif
         if (bounce == 0) {
             frontReceiver = receiver;
             firstDepth = t;
@@ -1700,9 +1703,14 @@ vec3 displayRGB(vec3 color) {
 
 void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
     vec3 displayColor = displayRGB(color);
+    float still = 1.;
+#ifndef ROOM_FIELD
+    // smooth.comp reads this and sets it back to 1.
+    if (hasLand && bodyMoves && (pc.fieldFlags & 524288u) != 0u) still = 0.;
+#endif
     for (int y = 0; y < extent.y; ++y)
         for (int x = 0; x < extent.x; ++x)
-            imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, 1.0));
+            imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, still));
 }
 
 vec3 probeVector(LensPixel word) {

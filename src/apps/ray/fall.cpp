@@ -113,9 +113,10 @@ struct Fall::Impl {
         btTransform before; // one step ago
         bool hangs = false; // there is no ground yet
         uint64_t due = 0;   // the step at which it looks for ground again
+        uint64_t born = 0;  // counts the drops
     };
     std::vector<Item> items;
-    size_t first = 0; // the oldest, once there is no more room
+    uint64_t drops = 0;
     std::vector<std::unique_ptr<Lot>> lots;
     uint64_t now = 0;
     double spare = 0;
@@ -145,11 +146,21 @@ struct Fall::Impl {
     ~Impl() { clear(); }
     void clear() {
         for (auto& i : items) leave(i);
-        items.clear(), lots.clear(), touched.clear(), first = 0;
+        items.clear(), lots.clear(), touched.clear();
     }
     void leave(Item& i) {
         if (i.lot && !i.hangs) i.lot->world.removeRigidBody(i.body.get());
         i.lot = nullptr;
+    }
+    size_t yields() const {
+        size_t best = 0;
+        double far = -1;
+        for (size_t k = 0; own.unseen && k < items.size(); ++k) {
+            if (items[k].hangs || items[k].body->isActive()) continue;
+            if (const double d = own.unseen(place(items[k])); d >= 0 && d > far) far = d, best = k;
+        }
+        if (far >= 0) return best;
+        return size_t(std::min_element(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.born < b.born; }) - items.begin());
     }
     Vec place(const Item& i) const { return i.lot->out(i.body->getWorldTransform().getOrigin()); }
 
@@ -263,10 +274,10 @@ size_t Fall::count() const { return impl->items.size(); }
 size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin) {
     auto& f = *impl;
     size_t number = f.items.size();
-    if (number == capacity) number = f.first, f.first = (f.first + 1) % capacity, f.leave(f.items[number]);
+    if (number == capacity) number = f.yields(), f.leave(f.items[number]);
     else f.items.emplace_back();
     auto& i = f.items[number];
-    i.kind = kind;
+    i.kind = kind, i.born = ++f.drops;
     auto* shape = f.shapes[size_t(kind)].get();
     btVector3 inertia;
     shape->calculateLocalInertia(btScalar(f.mass[size_t(kind)]), inertia);
