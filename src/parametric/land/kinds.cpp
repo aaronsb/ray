@@ -36,8 +36,15 @@ constexpr float amounts[Weather::states][Weather::genera] = {
     /* low     */ {.15f, 0, .40f, .06f, .30f, .58f, .15f, .20f, 0, .012f},
     /* storm   */ {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 };
-// The limits of ISCCP are 3.6 and 23. Within them these are choices.
-constexpr float depths[Weather::genera] = {.8f, 1, 4, 3, 12, 45, 9, 12, 15, 90};
+// What belongs to the Earth and would differ on another body. The jets and the
+// vortices are in weather.cpp and air.h, and the radius is that of the planet.
+constexpr struct {
+    float pole = 8000, tropics = 18000; // height in meters where weather ends
+    float slope = 1 / 150.f;            // of a warm front
+    // Optical depths. The limits of ISCCP are 3.6 and 23, and within them these
+    // are choices.
+    float depths[Weather::genera] = {.8f, 1, 4, 3, 12, 20, 9, 12, 15, 90};
+} earth;
 
 // How far out on a bell curve a share of it lies, from a table.
 F beyond(F share) {
@@ -60,8 +67,6 @@ F beyond(F share) {
     return out;
 }
 F over(F low, F high, F t) { return low + (high - low) * t; }
-
-constexpr float slope = 1 / 150.f; // of a warm front
 } // namespace
 
 struct Weather::Air::Kinds {
@@ -301,7 +306,7 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
         }
         // ---- The sheets
         const auto thin = 1 - airy::step(.30f, .95f, y);
-        const F tropopause = 8000 + 10000 * thin, climb = most(d, F{}) * (1e6f * slope), slant = w[WarmFront] / (w[WarmFront] + w[ColdFront] + w[Low] + .05f);
+        const F tropopause = earth.pole + (earth.tropics - earth.pole) * thin, climb = most(d, F{}) * (1e6f * earth.slope), slant = w[WarmFront] / (w[WarmFront] + w[ColdFront] + w[Low] + .05f);
         // Heaps start at one level, as in Air::base(), and end below one lid.
         const F level = 1450 + airy::step(float(100 * km), float(1000 * km), away) * clip(250 + 330 * a.bases(p), -250, 750);
         const F lid = 900 * w[High] + 1300 * w[Trades] + 2400 * w[Tropics] + 700 * w[Polar] + 900 * w[WarmFront] + 1600 * w[WarmSector] + 2000 * w[ColdFront] + 2100 * w[Showers] + 1200 * w[Low] + 2200 * w[Storm];
@@ -379,7 +384,7 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
             };
             const float top = tropopause[k], base = level[k], part = slant[k];
             auto& l = c.layers;
-            const auto set = [&](Sheet at, Genus g, float from, float to) { l[at] = {g, covers[at][k], from, to, depths[g]}; };
+            const auto set = [&](Sheet at, Genus g, float from, float to) { l[at] = {g, covers[at][k], from, to, earth.depths[g]}; };
             const Genus high = pick(Upper, {Cirrus, Cirrocumulus, Cirrostratus}), mid = pick(Middle, {Altocumulus, Altostratus, Nimbostratus}), deep = pick(Lower, {Stratocumulus, Stratus, Cumulus});
             const float veil = std::max(.56f * top, climb[k]) * part + .62f * top * (1 - part);
             set(Upper, high, high == Cirrostratus ? veil : .70f * top, high == Cirrostratus ? std::max(veil + 1200, .72f * top) : high == Cirrocumulus ? .70f * top + 300 : .70f * top + 1500);

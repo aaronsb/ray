@@ -61,7 +61,8 @@ class Weather {
     static constexpr int states = 10;
     static const char* name(State state);
 
-    // A sheet of clouds, or the towers that pass through all sheets.
+    // What a generator hands to whoever draws: a list of layers for a place.
+    // Here they are three sheets of clouds, and the towers through all of them.
     struct Layer {
         Genus genus;
         float cover;      // of the sky, 0 to 1

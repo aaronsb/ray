@@ -19,7 +19,7 @@ static void check(bool ok, const char* what) {
 static void parallel(size_t count, const std::function<void(size_t)>& work) {
     std::atomic<size_t> next{0};
     std::vector<std::thread> pool;
-    for (int k = 0; k < 12; ++k)
+    for (int k = 0; k < 8; ++k)
         pool.emplace_back([&] { for (size_t i; (i = next++) < count;) work(i); });
     for (auto& t : pool) t.join();
 }
