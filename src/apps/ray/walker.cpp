@@ -72,6 +72,10 @@ struct Walker::Impl {
     double spare = 0;
     bool leap = false; // a jump was asked for since the last tick
     float shownY = 0;
+    btVector3 lastAt{0, 0, 0}; // both before the last step
+    float lastY = 0;
+    void settle() { lastAt = at, lastY = shownY; }
+    btVector3 speed{0, 0, 0}; // ahead, to the right and up, in meters a second
     bool floats = false, flies = false;
 
     explicit Impl(float eyeHeight) : scale(eyeMeters / eyeHeight) {
@@ -342,6 +346,8 @@ void Walker::start(const Vec3& eye) {
     // A path camera often runs lower than a person's eyes. Stand up there.
     if (drop >= 0 && drop < eyeMeters) w.at.setY(w.at.y() + eyeMeters - drop + skin);
     w.spare = w.rise = 0;
+    w.speed.setZero();
+    w.settle();
     w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
 }
@@ -367,33 +373,65 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
     const btVector3 level = way(ways.level), ahead = way(ways.ahead), side = way(ways.side), over = way(ways.over);
     const btVector3 before = w.at;
     const float shown = w.shownY;
+    // Which way a key leads follows the view at once. How fast it goes there
+    // fades in and out, in the same way at any number of pictures a second.
+    // Gives the mean over some seconds.
+    const auto fade = [&](float seconds, bool flight) {
+        btVector3 to(in.forward, in.right, flight ? in.up : 0);
+        if (to.length2() > 1) to.normalize();
+        to *= in.run ? runSpeed : walkSpeed;
+        const float time = flight ? ease : ease * easeOnFoot, left = time > 0 ? std::exp(-seconds / time) : 0;
+        const btVector3 mean = to + (w.speed - to) * (time / seconds * (1 - left));
+        w.speed = to + (w.speed - to) * left;
+        if (to.isZero() && w.speed.length2() < 1e-4f) w.speed.setZero();
+        return mean;
+    };
     // A long pause must not turn into a long jump.
-    w.spare += std::min(seconds, .1);
-    while (w.spare >= tick) {
-        w.spare -= tick;
-        btVector3 move = in.forward * level + in.right * side;
-        if (w.floats) move = in.forward * ahead + in.right * side + in.up * over;
-        if (move.length2() > 1) move.normalize();
-        w.advance(move * (tick * pace * (w.floats ? haste : 1) * (in.run ? runSpeed : walkSpeed)), in.jump || w.leap);
-        w.leap = false;
-        // Ease the eyes over steps, which lift the body at once.
-        w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
-        if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
-    }
-    return in.forward || in.right || in.jump || w.leap || (w.floats && in.up) || !(w.floats || w.grounds) ||
-           (w.at - before).length2() > 1e-8f || w.shownY != shown;
+    seconds = std::min(seconds, .1);
+    if (w.flies && seconds > 0) {
+        // Nothing falls or climbs in flight, so one step does for a picture,
+        // and it is as long as the picture.
+        const auto v = fade(float(seconds), true);
+        const float lift = (w.shownY - w.eyeY()) * std::exp(-18 * float(seconds));
+        w.advance((v.x() * ahead + v.y() * side + v.z() * over) * (float(seconds) * pace * haste), false);
+        w.shownY = w.eyeY() + (std::abs(lift) < 1e-3f ? 0 : lift);
+        w.spare = 0, w.leap = false;
+        w.settle();
+    } else
+        for (w.spare += seconds; w.spare >= tick;) {
+            w.spare -= tick;
+            w.settle();
+            const auto v = fade(tick, w.floats);
+            const btVector3 move = w.floats ? v.x() * ahead + v.y() * side + v.z() * over : v.x() * level + v.y() * side;
+            w.advance(move * (tick * pace * (w.floats ? haste : 1)), in.jump || w.leap);
+            w.leap = false;
+            // Ease the eyes over steps, which lift the body at once.
+            w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
+            if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
+        }
+    return in.forward || in.right || in.jump || w.leap || (w.floats && in.up) || !(w.floats || w.grounds) || !w.speed.isZero() ||
+           (w.at - before).length2() > 1e-8f || (w.at - w.lastAt).length2() > 1e-8f || w.shownY != shown || w.shownY != w.lastY;
 }
 
+// Steps on foot have a fixed length and pictures have not. The eyes are between
+// the last two steps, as far as the time since then goes. Otherwise one picture
+// would show one step and the next one two.
 Vec3 Walker::eye() const {
-    const auto p = impl->at / impl->scale;
-    return {p.x(), impl->shownY / impl->scale, p.z()};
+    const auto& w = *impl;
+    const float part = w.flies ? 1 : float(w.spare / tick);
+    const auto p = (w.lastAt + (w.at - w.lastAt) * part) / w.scale;
+    return {p.x(), (w.lastY + (w.shownY - w.lastY) * part) / w.scale, p.z()};
 }
 void Walker::shift(const Vec3& eye) {
     auto& w = *impl;
-    const btVector3 to = w.scale * btVector3(eye.x, eye.y, eye.z);
-    w.at = {to.x(), w.at.y() + to.y() - w.shownY, to.z()};
-    w.shownY = to.y();
+    const auto now = this->eye();
+    const btVector3 by = w.scale * btVector3(eye.x - now.x, eye.y - now.y, eye.z - now.z);
+    w.at += by, w.lastAt += by;
+    w.shownY += by.y(), w.lastY += by.y();
 }
-void Walker::fly(bool on) { impl->flies = on; }
+void Walker::fly(bool on) {
+    impl->flies = on;
+    impl->spare = 0, impl->settle();
+}
 bool Walker::grounded() const { return impl->grounds; }
 bool Walker::floating() const { return impl->floats; }

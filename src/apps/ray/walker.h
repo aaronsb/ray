@@ -49,6 +49,10 @@ class Walker {
     bool floating() const;
     float pace = 1; // multiplies the walking speed
     float haste = 1; // and this the speed of flight
+    // In flight, the seconds after which the speed is two thirds of the way to
+    // what the keys ask for. 0 starts and stops at once.
+    float ease = .05f;
+    static constexpr float easeOnFoot = .4f; // on foot, this share of it
 
   private:
     struct Impl;

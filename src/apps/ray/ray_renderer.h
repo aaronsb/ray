@@ -263,6 +263,9 @@ private:
     void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
+    float m_mouseEase = 0;                // seconds, as Walker::ease; 0 turns the view at once
+    float m_turnLeft = 0, m_turnDown = 0; // what the mouse still asks for
+    void turnOn(float share);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
     void advanceTracks(VkCommandBuffer cmd, double dt);
 

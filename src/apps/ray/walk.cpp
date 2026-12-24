@@ -74,6 +74,9 @@ void RayRenderer::startWalker() {
 
 void RayRenderer::buildWalker() {
     m_walker = std::make_unique<Walker>(m_walkHeight);
+    // Milliseconds, to try out how smooth the keys and the mouse should be.
+    if (qEnvironmentVariableIsSet("RAY_KEY_EASE")) m_walker->ease = qEnvironmentVariable("RAY_KEY_EASE").toFloat() / 1000;
+    if (qEnvironmentVariableIsSet("RAY_MOUSE_EASE")) m_mouseEase = qEnvironmentVariable("RAY_MOUSE_EASE").toFloat() / 1000;
     m_walkerInstances = 0;
     std::map<std::pair<uint32_t, bool>, size_t> meshes;
     auto collider = [&](uint32_t id, bool ownMaterials) {
@@ -114,7 +117,9 @@ void RayRenderer::moveWalkerScenery() {
 
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
-    if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere();
+    if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere(), m_turnLeft = m_turnDown = 0;
+    const bool turns = m_turnLeft || m_turnDown;
+    if (turns) turnOn(m_mouseEase > 0 ? 1 - std::exp(-float(std::min(seconds, .1)) / m_mouseEase) : 1), markCameraMotion();
     moveWalkerScenery();
     // Tiles have no colliders. The ground below the walker will do, and one
     // can walk through trees.
@@ -127,6 +132,7 @@ void RayRenderer::advanceWalk(double seconds) {
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
     m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)});
+    m_walkBusy |= turns;
     const auto to = m_walker->eye();
     const QVector3D eye(to.x, to.y, to.z);
     const bool planet = m_camera.frame();
@@ -135,7 +141,7 @@ void RayRenderer::advanceWalk(double seconds) {
     const auto by = eye - (planet ? m_walkEye : m_camera.position());
     const float moved = std::max({std::abs(by.x()), std::abs(by.y()), std::abs(by.z())});
     // Rounding must not restart the refinement of a still view.
-    if (moved > 1e-5f * std::max(1.f, m_camera.distance()) + (planet ? 2e-7f * eye.length() : 0)) {
+    if (moved > (planet ? 2e-7f * eye.length() : 1e-5f * std::max(1.f, m_camera.distance()))) {
         if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye;
         else m_camera.standAt(eye);
         markCameraMotion();
@@ -145,14 +151,23 @@ void RayRenderer::advanceWalk(double seconds) {
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     if (exporting() || m_capturePending || m_bakeView) return;
-    if (m_camera.frame()) m_camera.look(dAzimuth, dElevation);
+    m_turnLeft += dAzimuth, m_turnDown += dElevation;
+    if (m_mouseEase <= 0) turnOn(1);
+    markCameraMotion();
+}
+
+// Turns the view by a share of what the mouse still asks for.
+void RayRenderer::turnOn(float share) {
+    if (std::hypot(m_turnLeft, m_turnDown) < 1e-5f) share = 1;
+    const float left = m_turnLeft * share, down = m_turnDown * share;
+    m_turnLeft -= left, m_turnDown -= down;
+    if (m_camera.frame()) m_camera.look(left, down);
     else {
         const auto eye = m_walker->eye();
-        m_camera.rotate(dAzimuth, dElevation);
+        m_camera.rotate(left, down);
         m_camera.standAt({eye.x, eye.y, eye.z});
     }
     m_walkCamera = m_camera;
-    markCameraMotion();
 }
 
 void RayRenderer::setWalkInput(const Walker::Input& input) {
