@@ -231,20 +231,23 @@ SpaceEngine's scheme is known here from a summary and was not read at its source
 
 ## Standpoints
 
-For the table in ADR-024. The first group is our own calculation, on 23 December 2026: light on turning ground, its glow, and heat that goes into the ground and comes back, for a place on the equator at the mean distance from the star.
+For the table in ADR-024. `standpoint.h` on `explore/sea` works the answers out, and its test holds the values of thirteen bodies. Without air it follows light on turning ground, its glow, and heat that goes into the ground and comes back, for a place on the equator at the mean distance from the star:
 
 | Body | Reflects | Thermal inertia, J/m²/K/√s | Day, hours | Coldest and warmest, K | Compare |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Moon | .11 | 55 | 709 | 96, 386 | 95, 390 measured |
 | Ganymede | .35 | 70 | 172 | 85, 148 | 90 to 150 [by Voyager](https://arxiv.org/abs/2310.13982) |
-| Io, with 1.2 W/m² from below | .60 | 70 | 42.5 | 99, 130 | 127 in light and 105 in shadow, in [a model of its eclipse](https://arxiv.org/abs/2009.07729) |
+| Io, with 1.2 W/m² from below | .60 | 70 | 42.5 | 94, 126 | 127 in light and 105 in shadow, in [a model of its eclipse](https://arxiv.org/abs/2009.07729) |
 | Mercury | .07 | 60 | 4,223 | 90, 629 | |
 | Ceres | .034 | 15 | 9.1 | 99, 233 | |
 | 24 Themis | .03 | 20 | 8.4 | 104, 217 | |
 
 - The reflections and inertias are round numbers from memory. The three comparisons are what supports them.
-- **Holes without sun** at the poles of the Moon go down to [25 K](https://www.diviner.ucla.edu/science), with next to no swing. They are a class of their own, bare and without heat from a star.
-- **Mars** has frost of carbon dioxide down to about 50 degrees of latitude in winter, where it freezes at about 148 K ([a review of 2024](https://link.springer.com/article/10.1007/s11214-024-01128-4), read as a search result). That is up to 23 % of the ground.
+- **Holes without sun** at the poles of the Moon go down to [25 K](https://www.diviner.ucla.edu/science), with next to no swing. The code gives 24 K, from the .018 W/m² that come from below. They are a class of their own.
+- **Mars** has frost of carbon dioxide down to about 50 degrees of latitude in winter, where it freezes at about 148 K ([a review of 2024](https://link.springer.com/article/10.1007/s11214-024-01128-4), read as a search result). That is up to 23 % of the ground. The code has it beyond 37 degrees, on 40 %.
+- **How the code decides what falls.** Without much air, a substance settles as frost where the ground gets colder than its vapor allows. With air it falls where the air is at least a third full of it, which is a guess. It is dry if the light that reaches the ground could lift more than falls. Ice in the ground shows where less than a meter of it is lost in a billion years.
+- **Titan** gets .07 mm of rain a day in Olcott's model. That is about 11 kg on a square meter in one of our years, less than the 17 kg that the light could lift even at the poles. That number rests on a guess, that .5 W/m² reach the ground on average. The poles are wet because the air carries methane there and the ground lets it run there.
+- **From memory, and to be checked:** the shares and heats of the vapors, the share of light that reaches the ground of Titan, the wind of WASP-43 b, its light and its size.
 - **Dunes on Titan** cover 17 % of it, mostly within 30 degrees of the equator ([Lopes and others 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7271969), read as a search result).
 - **Ice on an asteroid** lasts for billions of years below a little dust where the mean is under about 145 K ([Schörghofer, told here](https://www.jpl.nasa.gov/news/scientists-say-ice-lurks-in-asteroids-cold-heart/)). On 24 Themis the calculation gives 151 K at the equator and 145 at 35 degrees. Two teams [found ice over all of it](https://www.sciencenews.org/article/ice-confirmed-asteroid).
 - **How long air keeps its warmth:** the heat in the air above a square meter, divided by four times its glow over its temperature, at the temperature at which the body glows into space. The Earth: 32 of its days. Mars: .7. Venus: 40. Titan: 730 of its days, about one of its years. At 1 bar on Jupiter it is about 3 of our years, so days leave no trace.

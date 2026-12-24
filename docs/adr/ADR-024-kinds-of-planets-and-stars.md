@@ -1,6 +1,6 @@
 # ADR-024: Worlds classified from where one stands, and stars
 
-> Working draft from research, and all of it is later work. Ray has one planet, the Earth in size and air, and one sun. No GPU was used. Values, calculations and sources are on [a page of figures](../generated-world.md#standpoints).
+> Working draft. The four questions exist as code on `explore/sea` and nothing draws from them. Ray has one planet, the Earth in size and air, and one sun. Values, calculations and sources are on [a page of figures](../generated-world.md#standpoints).
 
 Status: Draft
 Date: 2026-12-23
@@ -44,30 +44,29 @@ The limits of 10, 50 and three are ours, and pictures have to confirm them. What
 
 | Body | What falls | Swing | Air evens | Heat | Standpoints |
 | --- | --- | --- | --- | --- | --- |
-| 24 Themis, an icy asteroid | Frost of water, barely | 104 to 217 K by day | No | Star | Two: bare up to about 35 degrees, frost beyond |
+| 24 Themis, an icy asteroid | Nothing, but it is made of ice | 104 to 217 K by day | No | Star | Bare, with frost only around the poles |
 | Moon | Nothing | 96 to 386 K by day | No | Star | One, but for dark holes at the poles |
-| Ganymede | Frost of water | 85 to 148 K by day | No | Star | Two: bare dark ice, and frost toward the poles |
-| Io | Frost of sulfur dioxide | 99 to 130 K by day | No | Star, and below at volcanoes | Two, and distance to a volcano tells more than latitude |
-| Mars | Frost of carbon dioxide and water | Strong, by day | No | Star | Thirteen in [an atlas](https://phys.org/news/2021-03-pocket-mars-atlas-red-planet.pdf) |
+| Ganymede | Frost of water | 85 to 148 K by day | No | Star | Bare dark ice, and frost beyond 69 degrees. Really beyond 40 |
+| Io | Frost of sulfur dioxide | 94 to 126 K by day | No | Star, and below at volcanoes | Two, and distance to a volcano tells more than latitude |
+| Mars | Frost of water, and of carbon dioxide beyond 37 degrees. Really beyond 50 | Strong, by day | No | Star | Three. [An atlas](https://phys.org/news/2021-03-pocket-mars-atlas-red-planet.pdf) has thirteen |
 | Earth | Water | By day in the tropics, by year elsewhere | Yes | Star | The 30 of Köppen and Geiger, and the sea |
-| Titan | Methane | A few degrees, by year | Yes | Star | Dry with dunes near the equator, wet with lakes toward the poles |
+| Titan | Methane | A few degrees, by year | Yes | Star | Dry everywhere. Really wet with lakes toward the poles |
 | Venus | Nothing that reaches the ground | Even | Yes | Star | One |
-| Jupiter, at 1 bar | Nothing, below the clouds of ammonia | Even | Yes | Both | Not worked out by latitude |
+| Jupiter, at 1 bar | Nothing, below the clouds of ammonia | Even | Yes | Both | One |
 | Saturn, at 1 bar | Ammonia, inside its clouds | Even | Yes | Both | As above |
 | Uranus, at 1 bar | Methane, near its clouds | Even | Yes | Star | As above |
 | Neptune, at 1 bar | Methane, near its clouds | Even | Yes | Both | As above |
-| WASP-43 b, a hot Jupiter | Clouds, probably of rock, at night | By place: 1,520 K on the side of day, 870 K on that of night | No | Star | Two: a glowing side, and a dark one under cloud |
+| WASP-43 b, a hot Jupiter | Clouds, probably of rock, at night | By place: 1,970 K below the star, 930 K on the side of night. Measured, 1,520 and 870 K as means of a side | No | Star | Two: a glowing side, and a dark one under cloud |
 
-The swings of bodies without air are our own calculation. For the Moon 95 to 390 K are measured. The rest comes from [the literature](../generated-world.md#standpoints).
+All of this but the Earth's classes comes out of one function that knows no body by name ([values and sources](../generated-world.md#standpoints)). "Really" marks where it differs from what is known. For the Moon 95 to 390 K are measured.
 
 ### Where it is weak
 
 - **The Earth is no evidence.** Köppen's classes come out unchanged because they are taken over.
 - **Giants.** Heat from below tells Neptune from Uranus. Jupiter and Saturn differ only by where 1 bar lies in the clouds. At half a bar both are inside, so that hangs on the level chosen.
-- **24 Themis** is reported to have ice all over, and our two classes say otherwise. What brings up new ice is not among the questions.
-- **The Moon and Mercury** get the same name. What tells them apart to the eye, if anything, is the ground and not the climate.
-- **Worlds locked to their star** have no day and no year. "By place" covers them.
-- **Worlds of one class** work, such as Venus, or a planet without a star: bare, even, warmed from below, at 35 K with the Earth's heat and no air.
+- **Ice** is wrong three times. 24 Themis is reported to have it all over, and Ganymede's caps reach further, since particles from outside spread the frost. What brings ice up or carries it around is not among the questions.
+- **Titan's poles stay dry,** because wet or dry needs to know where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
+- **The Moon and Mercury** get the same name. Only the ground may tell them apart to the eye.
 
 ### Who did this before
 
@@ -105,7 +104,7 @@ The classes of Morgan and Keenan are used everywhere ([review by Maíz Apelláni
 
 Limits set beforehand:
 
-1. One function without the name of a body gives the classes in the table above from values alone, for the six bodies that the page has a calculation for, and for the giants.
+1. One function without the name of a body gives the classes of all bodies in the table from values alone. **Tried:** nine of twelve agree with what is known. Titan, Ganymede and 24 Themis do not.
 2. All 30 classes of Köppen and Geiger come out as in ADR-023 when the substance is water. Exchanging its freezing and boiling points for those of methane changes no line of code.
 3. The sun of `planet.scene` is replaced by 5,772 K, 1 solar radius and the distance of the Earth. The picture of the valley changes by at most 3 of 255 on average.
 4. The valley gets the radius and the air of Mars. Its horizon from 1.8 m lies at 3.5 km, the sky without dust is black, and no table fails.
