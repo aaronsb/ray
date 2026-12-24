@@ -1165,7 +1165,7 @@ float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 // How much a ray widens in a meter, for one pixel of the picture. A preview
 // paints several pixels with one ray.
 float pixelCone() { return cam.prevCamPos.w*float(pc.pixelStride)/float(pc.height); }
-float lobe = 0.; // the same for one of the rays that a rough metal sends out
+float metalCone = 0.; // the same for one of the rays that a rough metal sends out
 // A matte surface at the end of a path, still to be lit.
 struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
 
@@ -1187,7 +1187,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     vec3 redDirection = ray.direction;
     // The width of the ray where it sets out, and how much it widens in a
     // meter. A curved mirror widens it more, which nothing here follows.
-    float width = distance(pc.camPos,ray.origin)*pixelCone(), cone = pixelCone()+lobe, reflectionWidth = 0.;
+    float width = distance(pc.camPos,ray.origin)*pixelCone(), cone = pixelCone()+metalCone, reflectionWidth = 0.;
     // Light both ends in one place. The compiler copies the light code into
     // every call and runs out of IDs with several.
     Matte ends[2];
@@ -1212,7 +1212,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             part = 1;
             ray = reflection;
             width = reflectionWidth;
-            cone = pixelCone()+lobe;
+            cone = pixelCone()+metalCone;
             receiver = frontReceiver;
             throughput = vec3(reflectionWeight);
             reflectionWeight = 0.;
@@ -2217,7 +2217,7 @@ void main() {
     if (glossy) {
         if (activeJob) {
             chief = glossRay(job,glossWeight);
-            lobe = gi.targets[job].roughness*gi.targets[job].roughness;
+            metalCone = gi.targets[job].roughness*gi.targets[job].roughness;
         }
         else samples = 0; // still participate in the workgroup reduction
     }
