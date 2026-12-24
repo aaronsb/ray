@@ -11,7 +11,7 @@ namespace parametric {
 // What a liquid is made of, apart from its index of refraction.
 struct Liquid {
     std::array<float, 3> absorb{.35f, .06f, .03f}; // share of the light lost per meter, for red, green and blue
-    std::array<float, 3> scatter{.004f, .02f, .025f}; // the color of a depth without end, as of a matte surface
+    std::array<float, 3> deep{.004f, .02f, .025f}; // the color of a depth without end, as of a matte surface
     float density = 1000, tension = .0728f;           // kg/m^3 and N/m
 };
 

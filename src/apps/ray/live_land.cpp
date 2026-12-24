@@ -1237,7 +1237,7 @@ std::vector<float> RayRenderer::LiveLand::lakeWords() const {
         const auto& lake = lakes[i];
         const auto at = frame.toScene(lake.middle);
         const float words[] = {at.x(), at.y(), at.z(), lake.reach, lake.liquid.absorb[0], lake.liquid.absorb[1], lake.liquid.absorb[2], lake.ior,
-                               lake.liquid.scatter[0], lake.liquid.scatter[1], lake.liquid.scatter[2], lake.level};
+                               lake.liquid.deep[0], lake.liquid.deep[1], lake.liquid.deep[2], lake.level};
         std::copy(std::begin(words), std::end(words), out.begin() + 8 + 12 * i);
     }
     float* to = out.data() + 8 + 12 * 8;
