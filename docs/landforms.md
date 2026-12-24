@@ -1,0 +1,79 @@
+# Continents and seas on a planet
+
+[continents.scene](../scenes/planet/continents.scene) opens a planet with continents, ocean floors and coasts. It starts in a valley on dry land.
+
+```sh
+./build/ray --view --scene scenes/planet/continents.scene
+```
+
+**K** goes to a coast at eye height, **O** to an orbit, and **Home** back to the start. **F7** walks or flies, as on the [other planets](planet.md#controls).
+
+## What a scene can say
+
+```lisp
+(planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71))
+```
+
+| Word | Range | Without it |
+| --- | --- | --- |
+| `seed` of the planet | Whole number from 0 to 1,000,000,000 | Required |
+| `landforms` | `noise` or `plates` | `noise`, the land of the other scenes |
+| `count` of plates | Whole number from 3 to 16 | The seed of the plates gives 9 to 14 |
+| `seed` of plates | Whole number from 0 to 1,000,000,000 | The seed of the planet |
+| `sea`, the share of the surface under water | 0 to 0.95 | 0.71 with `plates` and 0 with `noise` |
+
+The 0.71 is the share of the Earth. For planets with plates it is a working assumption, set in `landformsKinds()` in [landforms.h](../src/parametric/land/landforms.h). A planet that sets only its seed keeps its ground, plants and clouds to the last bit.
+
+A value out of range stops the scene with a message such as `Line 7: count of plates takes a whole number from 3 to 16, not 40`. If the line is in an included file, the message starts with the name of that file.
+
+An [address](scene-controls.md#places-on-a-planet) names the planet with all that differs from the defaults, for example `3-plates-count12-sea0.6@43.7,-10.04,500`. So an address from one planet does not open on another with the same seed.
+
+## Where the parts are
+
+- **The source of landforms** answers one question: for a place, its height above the level of the coasts in meters, how mountainous it is, how worn, and how much fine detail it has, the last three from 0 to 1. [plates.cpp](../src/parametric/land/plates.cpp) is one source. The planet asks through the class `Landforms` and does not know what is behind it.
+- **The planet** adds everything finer than a few kilometers, finds the level of the sea for the share, and finds the start. `planetOf()` makes it from the description in the scene.
+- **The viewer** gets that description and asks for tiles. It contains no word about plates.
+
+To add a source, add a line to `landformsKinds()` with its parameters and make it in `planetOf()`. The loader reads names, parameters and ranges from that list.
+
+## The start
+
+`Planet::home()` looks for the floor of a valley outside of the tropics and the polar circles, with a ridge near by. If there is none, it takes dry land about 200 m above the sea. A source can also name its own start. The fair weather of the sky moves to that place.
+
+## The sea
+
+The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. There are no waves, no reflections and nothing to see below the surface, and the walker walks on it.
+
+The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
+
+## Climate
+
+The rule in [climate.h](../src/parametric/land/climate.h) works out warmth and rain for the [map of climates](../tools/worldmap/README.md). Nothing in the viewer reads it, so forest grows at every latitude.
+
+Judged by the share of arid land, the first version of the rule was too dry near the equator and too wet from 30 degrees on. These are two causes.
+
+- **Near the equator the rain was too low,** 735 mm a year on land from 0 to 10 degrees where 1,859 mm are measured. That version knew only wind along a circle of latitude, so air dried out over land at every latitude alike.
+- **From 30 degrees on the rain is not too high.** From 40 to 50 degrees it is 570 mm where 632 are measured. With the measured rain in its place, still only 11 % of that land comes out arid and not 43 %. What remains is warmth, because by the definition of Köppen cold land needs less rain. The rule gives London 2 degrees Celsius and Moscow -1, which is 6 to 9 degrees too cold. If all land were 6 degrees warmer, 30 % would be arid from 40 to 50 degrees and not 15 %. A measured map of warmth would settle how much of the rest it explains. The curve of warmth is unchanged.
+
+The second version adds one mechanism, the vapor that the Hadley cells carry along the meridian, after [Siler, Roe and Armour 2018](https://doi.org/10.1175/JCLI-D-18-0081.1), equations 2 and 4 to 9, with their constants. The cells bring rain to a belt of about 7 degrees on both sides of the equator and take vapor away from there to about 30 degrees. No number was fitted to the map of climates.
+
+Arid land in percent, on the heights and coasts of the Earth in cells of half a degree, both hemispheres together. Measured is the map of [Beck and others 2018](https://doi.org/10.1038/sdata.2018.214):
+
+| Latitude, degrees | Measured | First version | With Hadley cells |
+| --- | ---: | ---: | ---: |
+| 0 to 10 | 10 | 62 | 21 |
+| 10 to 20 | 45 | 75 | 88 |
+| 20 to 30 | 68 | 80 | 88 |
+| 30 to 40 | 53 | 41 | 44 |
+| 40 to 50 | 43 | 15 | 15 |
+| 50 to 60 | 7 | 2 | 2 |
+
+| Share of the land, % | Tropical | Arid | Temperate | Cold | Polar | Same group as measured |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) | 19.0 | 30.2 | 13.4 | 24.6 | 12.8 | |
+| First version | 5.8 | 39.9 | 8.9 | 24.3 | 21.2 | 57 % |
+| With Hadley cells | 10.7 | 37.8 | 6.5 | 24.0 | 21.0 | 62 % |
+
+**The belts from 10 to 30 degrees got worse.** The published cells are a mean of the year. On the Earth the wet belt moves toward the summer hemisphere and brings monsoons to land that the mean leaves dry. On top of that the curve of warmth is steeper near the equator than the measured one, so the cells come out too strong: 2,900 mm a year at the equator itself. The rule caps this at the rain over the sea.
+
+On planets with plates the tropical share grows from 8 to 10 % of the land to 14 to 17 % (seeds 1 to 3, 71 % sea), and the arid share falls by 2 to 5 points. A planet without a sea keeps its climate, because the cells carry the vapor of seas.

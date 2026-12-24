@@ -82,6 +82,14 @@ def main():
         one, two = ({key[1:]: v for key, v in share.items() if key[0] == name} for name in "ab")
         assert one == two and one != other, (one, two)
 
+        # What a scene says of its planet.
+        (root / "plates.scene").write_text(covers + "(planet (seed 3) (landforms plates (count 5) (seed 7)) (sea 0.6))")
+        (root / "more.scene").write_text(covers + "(planet (seed 3) (landforms plates (count 14) (seed 7)) (sea 0.6))")
+        done, share = draw(root / "plates.png", "--scene", root / "plates.scene", "--name", "a", "--scene", root / "plates.scene", "--name", "b", "--scene", root / "more.scene", "--name", "c")
+        assert done.returncode == 0, done.stderr
+        one, two, three = ({key[1:]: v for key, v in share.items() if key[0] == name} for name in "abc")
+        assert one == two and one != three and abs(one["level", "-"]) < 60, (one, two, three)
+
         # Continents, and a file as the land of a planet.
         done, share = draw(root / "plates.png", "--seed", 3, "--sea", .7, "--landforms", "plates", "--name", "a", "--seed", 3, "--landforms", root / "world.map", "--name", "b")
         assert done.returncode == 0, done.stderr

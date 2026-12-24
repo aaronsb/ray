@@ -85,6 +85,7 @@ struct World {
     std::optional<int64_t> seed;
     double sea = 0;
     std::string forms;
+    std::map<std::string, double> values; // parameters of the landforms
     std::string from; // where the heights come from
     std::string climateFile, tableFile, saveFile;
     std::shared_ptr<const Table> table;
@@ -100,10 +101,10 @@ Climate::Vec placeOf(double lat, double lon) { return {std::cos(lat) * std::cos(
 
 void World::look() {
     if (seed) {
-        const auto source = forms.empty() ? nullptr : forms == "plates" ? platesFor(*seed, sea) : landformsFrom(std::make_shared<WorldMap>(forms));
-        if (!forms.empty() && forms != "plates" && sea == 0) sea = -1;
-        const Planet planet(*seed, sea, source);
-        if (source) {
+        const bool plates = forms == "plates";
+        if (!forms.empty() && !plates && sea == 0) sea = -1;
+        const Planet planet = plates ? planetOf({*seed, forms, values, sea}) : Planet(*seed, sea, forms.empty() ? nullptr : landformsFrom(std::make_shared<WorldMap>(forms)));
+        if (!forms.empty()) {
             const auto at = planet.home();
             const double r = std::hypot(at[0], at[1], at[2]);
             std::printf("%s\tstart\t%.2f\t%.2f\tdegrees north and east\n", name.toUtf8().constData(), std::asin(at[1] / r) / degree, std::atan2(-at[2], at[0]) / degree);
@@ -383,6 +384,8 @@ int run(const std::vector<std::string>& words) {
                 std::fflush(stdout), dup2(out, 1), close(out);
                 if (!good) throw std::runtime_error(value + " cannot be read");
                 if (!scene.planet || !scene.land) throw std::runtime_error(value + " has no planet. Its scene needs (planet (seed n))");
+                const auto& spec = scene.planetSpec;
+                w.sea = spec.sea, w.forms = spec.landforms == landformsKinds().front().name ? "" : spec.landforms, w.values = spec.values;
                 w.seed = scene.land, w.from = "seed " + std::to_string(*scene.land), w.name = QString::fromStdString(file(value));
             } else {
                 w.ground = worldFrom(std::make_shared<WorldMap>(value)), w.from = file(value), w.name = QString::fromStdString(w.from);
@@ -395,7 +398,7 @@ int run(const std::vector<std::string>& words) {
         else if (key == "--classes") w.tableFile = value;
         else if (key == "--landforms") {
             if (!w.seed) throw std::runtime_error("--landforms is for --seed and --scene. A file has its own");
-            w.forms = value;
+            w.forms = value, w.values.clear();
         } else if (key == "--sea" || key == "--save") {
             if (!w.seed) throw std::runtime_error(key + " is for --seed and --scene. A file brings its own sea");
             if (key == "--save") w.saveFile = value;

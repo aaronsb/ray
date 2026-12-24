@@ -317,6 +317,12 @@ floor, point lights or spotlights of its own. The option `--planet` writes
 such a scene as `folder/planet.scene`.
 Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
+```lisp
+(planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71))
+```
+
+This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`

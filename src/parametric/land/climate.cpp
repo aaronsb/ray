@@ -28,6 +28,31 @@ double read(const double (&row)[10], double lat) {
     return row[k] + (at - k) * (row[k + 1] - row[k]);
 }
 
+// The vapor that the Hadley cells carry along the meridian, after Siler, Roe
+// and Armour 2018, equations 2 and 4 to 9, with their numbers. The air near the
+// ground flows toward the equator, rises there and drops its water, so the cells
+// bring rain to a belt around the equator and take vapor away from the two belts
+// beside it. x is the sine of the latitude. The result is in kilograms for each
+// second across the whole circle of latitude, positive to the north.
+double carriedAt(double x, double mean, double contrast) {
+    constexpr double pressure = 1e5, gravity = 9.81, diffusion = 1.16e6, heat = 1004, lift = 2.5e6, reach = .3, upper = 1.06;
+    const auto warmth = [&](double x) { return mean - contrast * (1.5 * x * x - .5); };
+    // At 80 % humidity. The curve of Bolton 1980 for the pressure of vapor in Pa.
+    const auto vapor = [&](double x) {
+        const double t = warmth(x), full = 611.2 * std::exp(17.67 * t / (t + 243.5));
+        return .8 * .622 * full / (pressure - .378 * full);
+    };
+    const auto energy = [&](double x) { return heat * (warmth(x) + 273.15) + lift * vapor(x); };
+    constexpr double e = 1e-3;
+    const double all = -2 * M_PI * pressure / gravity * diffusion * (1 - x * x) * (energy(x + e) - energy(x - e)) / (2 * e);
+    return -std::exp(-x * x / (reach * reach)) * all / (upper * energy(0) - energy(x)) * vapor(x);
+}
+// What of it falls, in mm a year. Below 0 where the cells take vapor away.
+double broughtAt(double x, double mean, double contrast) {
+    constexpr double e = 1e-3, year = 3.156e7;
+    return -(carriedAt(x + e, mean, contrast) - carriedAt(x - e, mean, contrast)) / (2 * e) / (2 * M_PI * Planet::radius * Planet::radius) * year;
+}
+
 } // namespace
 
 const char* nameOf(Koppen kind) { return names[size_t(kind)]; }
@@ -79,27 +104,45 @@ Climate::Place Climate::at(const Vec& up, double height) const {
     const double belt = std::min(M_PI / 2, std::abs(lat) * 24 / world.day), y2 = std::pow(std::sin(belt), 2);
     const double west = .5 * std::erfc(-rules::jetOf(y2) / (gusts * M_SQRT2)); // the share of time that the wind blows from there
 
-    // Along the wind, from far away to here, how wet the air is and how much
-    // land it has crossed. Over a sea it fills up again.
+    // What lies along the wind, from far away to here.
     constexpr int steps = 18;
     constexpr double first = 50 * km, wider = 1.25;
-    double wet = 0, hard = 0, here = 0;
-    for (const int side : {-1, 1}) {
-        double full = world.inland, land = 1, before = 0, falls = 0;
+    struct Stop { double sea, high; };
+    std::array<std::array<Stop, steps + 1>, 2> stops;
+    double wet = 0, hard = 0, here = 0, seas = 0, length = 0;
+    for (int s = 0; s < 2; ++s)
         for (int k = steps; k >= 0; --k) {
             const double way = first * std::pow(wider, k), away = (way - first) / (wider - 1); // from the stop before, and to here
-            const double there = lon + side * away / (Planet::radius * std::max(around, .05));
+            const double there = lon + (s ? 1 : -1) * away / (Planet::radius * std::max(around, .05));
             const Vec p{around * std::cos(there), y, -around * std::sin(there)};
-            const double sea = world.sea ? world.sea(p, way / 2) : 0, high = std::max(0., world.height(p, way / 2)), rise = k < steps ? high - before : 0;
+            stops[s][k] = {world.sea ? world.sea(p, way / 2) : 0, std::max(0., world.height(p, way / 2))};
+            seas += way * stops[s][k].sea, length += way;
+        }
+
+    // How wet the air is far from a sea, against that above one: what rose from
+    // the land, and what the Hadley cells bring or take. They carry the vapor of
+    // the seas on other latitudes. The share of sea on this one stands for those.
+    double inland = world.inland;
+    if (seas > 0 && std::string_view(world.falls.name) == "water")
+        inland = std::clamp(inland + seas / length * broughtAt(std::sin(belt), world.mean, world.contrast) / read(rainOver, belt / degree), 0., 1.);
+
+    // How wet the air gets on its way, and how much land it has crossed. Over a
+    // sea it fills up again.
+    for (int s = 0; s < 2; ++s) {
+        double full = inland, land = 1, before = 0, falls = 0;
+        for (int k = steps; k >= 0; --k) {
+            const double way = first * std::pow(wider, k);
+            const auto [sea, high] = stops[s][k];
+            const double rise = k < steps ? high - before : 0;
             // Air that rises gets cold and drops its vapor, and sinking air none.
             falls = full * std::max(0., 1 + dries / way * (1 - std::exp(-rise / thick)));
             full *= std::exp(-std::max(0., rise) / thick);
-            full += (sea + (1 - sea) * world.inland - full) * (1 - std::exp(-way / dries));
+            full += (sea + (1 - sea) * inland - full) * (1 - std::exp(-way / dries));
             here = sea;
             land = sea * land * std::exp(-way / dries) + (1 - sea) * (1 - (1 - land) * std::exp(-way / hardens));
             before = high;
         }
-        const double share = side < 0 ? west : 1 - west;
+        const double share = s ? 1 - west : west;
         wet += share * falls, hard += share * land;
     }
 

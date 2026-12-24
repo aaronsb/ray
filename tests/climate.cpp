@@ -184,6 +184,12 @@ int main() {
     desert.warmth = 24, desert.rain = 60, forest.warmth = 12, forest.rain = 1100;
     check(std::abs(ocean.spread() - 4) < .01 && forest.spread() > 3 && forest.spread() < 8 && desert.spread() > 15 && desert.spread() < 25, "the dew point follows from rain and sea");
     check(coast.spread() < inside.spread(), "and lies lower inland");
+    // Near the equator the Hadley cells bring vapor to all land, and in the belt
+    // beside it they take it away. Outside of the tropics they do next to nothing.
+    const auto kept = [&](double lat) { return flat.at(place(lat, 75)).rain / flat.at(place(lat, -100)).rain; };
+    check(kept(0) > .95 && kept(-3) > .95, "land at the equator is as wet as the sea there");
+    check(kept(18) < .1 && kept(-18) < .1, "at 18 degrees the inside of a continent is a desert");
+    check(std::abs(kept(48) - .4) < .02, "and at 48 degrees it gets 40 % of the rain over the sea");
     // The west wind of the middle latitudes makes the west coast the mild one.
     check(coast.swing + 5 < flat.at(place(48, 89)).swing, "the wind brings the sea to the west coast");
     check(flat.at(place(8, 89)).rain > flat.at(place(8, 1)).rain, "the trade wind brings rain to the east coast");

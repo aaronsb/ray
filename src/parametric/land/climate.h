@@ -18,10 +18,11 @@ const char* nameOf(Koppen kind);
 
 // The climate of a place on a ball, as a function of place alone. This is a
 // simple stand-in on the side of the generator: curves over latitude, and one
-// look along the wind for water and mountains. A map made by a real model of
-// the air can take its place. With the heights and coasts of the Earth it makes
-// 6 % of the land tropical where 19 % are, 40 % arid where 30 are, and 21 %
-// polar where 13 are.
+// look along the wind for water and mountains, and the vapor that the Hadley
+// cells carry toward the equator. A map made by a real model of the air can
+// take its place. With the heights and coasts of the Earth it makes 11 % of the
+// land tropical where 19 % are, 38 % arid where 30 are, and 21 % polar where 13
+// are.
 // at() is const and keeps nothing, so any thread may ask, if height and sea may
 // be asked by any thread.
 class Climate {
@@ -43,7 +44,8 @@ class Climate {
         double day = 24;                 // hours. Belts of wind and rain widen with it
         // How wet the air stays far from any sea, as a share of the air above
         // one. On Earth 40 % of the rain on land rose from land (van der Ent
-        // and others 2010).
+        // and others 2010). Where there are seas, the Hadley cells add to that
+        // near the equator and take from it in the belts beside.
         double inland = .4;
         Substance falls;
     };
