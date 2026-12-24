@@ -55,8 +55,11 @@ What a world is made of comes in modules that can be loaded or left out. A new i
 | Vegetation | Plants and what they shed | Slope, soil, moisture, warmth, what is taken |
 | Structures | Houses, roads, lamps | Shape of the ground, what is taken |
 | Abstract things | Spheres, gems, teapots, solids cut from each other | Nothing |
+| Physics | How things move, fall, bounce and rest | What is solid here, gravity, wind, liquids |
 
 Landforms and geology are apart because the shape is what people will most want to replace, by a height map of a real place or by somebody's simulation of plates and erosion, while the rock and all that grows on it stay. Two modules may read from each other, as these two do. Then one of them answers first with a coarse value that does not need the other.
+
+Physics is a module of a second kind. The others say what is there, and physics says what happens to it. It asks for what is solid near a body, at the size and speed of that body, and gets it from whoever publishes it: land, houses, trunks or a teapot. It gives back where things are now and what touched what, which others can use, such as wear on a path or rings on a lake. Without it the world stands still and everything else works. Bullet is one way to do it. Something simpler for leaves and hail, or a better solver, can take its place or work beside it.
 
 1. **A module answers the engine's two questions** for its own things: what lies in this box down to this size, and what light is around it. It brings its models, surfaces and specs along.
 2. **Modules do not know each other by name.** Vegetation needs the slope and the soil, clouds need the relief, a house needs level ground. So a module publishes fields (height, slope, soil, moisture, what is taken) and states which fields it reads. The order in which modules answer follows from that. Vegetation without a geology module stands on whatever offers a height, a teapot for example.
