@@ -71,6 +71,8 @@ const std::vector<Command>& table() {
          {held("W A S D or arrows", "walk", &onFoot), held("Shift", "run", &onFoot), held("Space", "jump or rise", &onFoot)}, &onFoot},
         {"fly", "view", "Fly", "Start or end flight.",
          {}, "fly", {held("Space twice", "fly or land", &overLand)}, &overLand},
+        {"keys", "view", "Hold keys", "Hold the keys for walking, for a flight from a script.", {number("FORWARD", -1, 1), number("RIGHT", -1, 1), number("UP", -1, 1)}, "keys 1 0 0"},
+        {"look", "view", "Look", "Turn the view as the mouse does while walking.", {number("LEFT", -360, 360), number("DOWN", -360, 360)}, "look 5 0"},
         {"turn", "view", "Turn", "Turn the camera on the spot, in degrees to the left.", {number("DEGREES", -360, 360)}, "turn 90"},
         {"orbit", "view", "Orbit speed", "Circle the target at so many degrees per second.",
          {number("SPEED", -360, 360)}, "orbit -20", {}, nullptr, "Negative speed reverses direction. Zero stops the orbit."},

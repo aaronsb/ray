@@ -319,6 +319,16 @@ int main(int argc, char* argv[]) {
                 renderer->setOrbitSpeed(args[1].toDouble());
                 return true;
             }
+            if (args[0] == "keys") { // holds them, for a flight from a script
+                Walker::Input in;
+                in.forward = args[1].toDouble(), in.right = args[2].toDouble(), in.up = args[3].toDouble();
+                renderer->setWalkInput(in);
+                return true;
+            }
+            if (args[0] == "look") { // as the mouse does, degrees to the left and down
+                renderer->turnHead(float(args[1].toDouble() * M_PI / 180), float(args[2].toDouble() * M_PI / 180));
+                return true;
+            }
             if (args[0] == "turn") { // degrees to the left, on the spot
                 renderer->turn(float(args[1].toDouble()));
                 return true;
