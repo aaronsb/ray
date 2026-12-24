@@ -58,6 +58,11 @@ def ball_beyond(viewer, picture, far):
     return now, before, bodies(viewer)[-1]
 
 
+def disk_radius(far, lines):
+    """Of a ball so far away, in pixels. The lens is 30 mm for 24 mm of height."""
+    return .25 / far * 30 / 24 * lines
+
+
 def meadow(folder):
     scene = folder / "meadow.scene"
     # Clouds that stand still, so that pictures can be compared.
@@ -97,14 +102,24 @@ def test_rest_of_picture(viewer, folder):
     now, start, end = ball_beyond(viewer, picture, 9)
     off = np.abs(now - before).max(2)
     near = off > 40
-    # Half of the disk that it covers at least. The lens is 30 mm for 24 mm of height.
-    disk = math.pi * (.25 / end.far * 30 / 24 * len(near)) ** 2
+    disk = math.pi * disk_radius(end.far, len(near)) ** 2 # half of it at least
     assert near.sum() > disk / 2, f"The ball does not show. Only {near.sum()} pixels change, and it covers about {disk:.0f}. Before: {start}, after: {end}"
     near = grow(near, 48)  # shadow included
     rest = off[~near]
     assert near.mean() < .04 and rest.mean() < .85, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
     print(f"A fast ball leaves {left:.2%} behind. While it rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average. It was {start.far:.1f} to {end.far:.1f} m away, {start.age:.1f} to {end.age:.1f} s after its drop.")
     viewer.send("drop", "nothing")
+
+
+def beside_disk(mask, radius):
+    """How many pixels lie outside the disk of that radius that holds the most of them."""
+    y, x = np.nonzero(mask)
+    middle, step, least = (np.median(y), np.median(x)), max(1, radius / 8), len(y)
+    for _ in range(3):
+        places = [(middle[0] + i * step, middle[1] + j * step) for i in range(-8, 9) for j in range(-8, 9)]
+        counts = [int(((y - py) ** 2 + (x - px) ** 2 > radius ** 2).sum()) for py, px in places]
+        least, middle, step = min(counts), places[int(np.argmin(counts))], step / 3
+    return least
 
 
 def test_trail(viewer, folder):
@@ -121,14 +136,23 @@ def test_trail(viewer, folder):
 
     assert red().sum() == 0, "Something is red before the ball comes"
     viewer.send("drop", "ball")
-    seen, left = 0, 0
-    for _ in range(8):
+    seen, worst = 0, 0
+    for k in range(12):
+        start = bodies(viewer)[-1]
         now = red()
-        core = ~grow(~now, 3)
-        seen, left = max(seen, core.sum()), max(left, (now & ~grow(core, 9, least=4)).sum() if core.any() else 0)
-    assert seen > .0003 * now.size, "The ball does not show"
-    assert left < max(3, 7e-6 * now.size), f"Behind the ball {left} of {now.size} pixels stay red"
-    print(f"Behind a ball that passes boxes at most {left} pixels are red.")
+        end = bodies(viewer)[-1]
+        # All red has to lie on the ball, as large as it is at the nearer place.
+        radius = disk_radius(min(start.far, end.far), len(now))
+        left = beside_disk(now, 1.06 * radius + 2) if now.any() else 0
+        seen = max(seen, now.sum() / (math.pi * radius ** 2))
+        if left > worst:
+            worst = left
+            shutil.copy(picture, folder / "trail-worst.png")
+        if end.rests:
+            break
+    assert seen > .2, f"The ball does not show, at most {seen:.0%} of it"
+    assert worst < max(3, 7e-6 * now.size), f"Beside the ball {worst} of {now.size} pixels stay red"
+    print(f"Beside a ball that passes boxes at most {worst} pixels are red.")
     viewer.send("drop", "nothing")
 
 
