@@ -1,12 +1,14 @@
 # Continents and seas on a planet
 
+[![A coast from 300 m up: grassland with single trees on the right, and on the left a sea that goes from pale green at the shore to dark blue](media/continents-coast.png)](media/continents-coast.png)
+
 [continents.scene](../scenes/planet/continents.scene) opens a planet with continents, ocean floors and coasts. It starts in a valley on dry land.
 
 ```sh
 ./build/ray --view --scene scenes/planet/continents.scene
 ```
 
-**K** goes to a coast at eye height, **O** to an orbit, and **Home** back to the start. **F7** walks or flies, as on the [other planets](planet.md#controls).
+**K** goes to a coast at eye height, 1,700 km away, **O** to a height of 5,000 km, and **Home** back to the start. **F7** walks or flies, as on the [other planets](planet.md#controls).
 
 ## What a scene can say
 
@@ -45,6 +47,23 @@ To add a source, add a line to `landformsKinds()` with its parameters and make i
 The sea is a level surface at one height above the ball. Its color goes from pale green to dark blue with depth, by a factor of e for each 12 m. The colors were chosen by eye. There are no waves, no reflections and nothing to see below the surface, and the walker walks on it.
 
 The surface is part of the tiles of ground. Where the ground lies below the sea, `Planet::surface()` lifts it to that level, and `Planet::ground()` still gives the ground itself.
+
+## What it costs
+
+Measured on 23 December 2026 on a Ryzen 9 with 32 threads and a Radeon RX 7900 XTX, 1833 × 997 pixels, while other programs kept the processor busy at a load of 7 to 14. Seed 1, two runs each in the order today's planet, plates, plates, today's planet. A figure is the median of six readings in one run. The heights are those above the start.
+
+| GPU time of a frame, ms | Today's planet | With plates and sea |
+| --- | ---: | ---: |
+| 900 m | 9.9 and 10.0 | 10.7 and 10.1 |
+| 20 km | 9.8 and 11.6 | 11.3 and 11.6 |
+| 5,000 km | 8.2 and 7.8 | 7.8 and 7.3 |
+| The coast of the scene, at eye height | | 16.0 and 15.1 |
+
+The two runs of one planet differ by up to 1.8 ms, more than the two planets do, so no difference shows. The coast has no counterpart on today's planet.
+
+The start takes about 0.7 s longer. The plates, the level of the sea and the search for a start take 0.65 to 0.76 s together, and today's planet needs next to nothing for them. The ground of a tile takes 3.5 ms with plates and 3.8 ms without, on one thread.
+
+**From orbit the coasts are blurred.** At 5,000 km only 37 tiles of ground are shown, with cells some 30 to 65 km wide. With `RAY_GROUND_FINE=8` in the environment there were 354 from the orbit of the scene, the coasts were sharp, and a frame took 9.1 ms and not 7.0. At 400 km the same setting asks for more tiles than there is room for, so it is no default.
 
 ## Climate
 
