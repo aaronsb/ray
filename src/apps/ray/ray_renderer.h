@@ -31,6 +31,7 @@
 #include "../../parametric/lights/lights.h"
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
+#include "even_time.h"
 #include "ray_camera.h"
 
 using parametric::CSGScene;
@@ -263,6 +264,7 @@ private:
     void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
+    EvenTime m_walkTime;
     float m_mouseEase = 0;                // seconds, as Walker::ease; 0 turns the view at once
     float m_turnLeft = 0, m_turnDown = 0; // what the mouse still asks for
     void turnOn(float share);

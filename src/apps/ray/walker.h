@@ -51,8 +51,8 @@ class Walker {
     float haste = 1; // and this the speed of flight
     // In flight, the seconds after which the speed is two thirds of the way to
     // what the keys ask for. 0 starts and stops at once.
-    float ease = .05f;
-    static constexpr float easeOnFoot = .4f; // on foot, this share of it
+    float ease = .16f;
+    static constexpr float easeToStop = .6f, easeOnFoot = .3f; // shares of it, to get slower and on foot
 
   private:
     struct Impl;
