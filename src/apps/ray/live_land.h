@@ -70,7 +70,7 @@ struct RayRenderer::LiveLand {
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
 
     // Lays out the slots as meshes and instances. Before the buffers are made.
-    LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& models, uint32_t covers);
+    LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<parametric::Clearing::Box>& clearing, const std::vector<uint32_t>& models, uint32_t covers);
     ~LiveLand();
     void createBuffers();
     void releaseBuffers(); // tiles go too, and come back with the next frame

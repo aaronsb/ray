@@ -39,12 +39,14 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers)
-    : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<parametric::Clearing::Box>& clearing, const std::vector<uint32_t>& meshes, uint32_t covers)
+    : r(renderer), land(seed, ball || clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing)), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
     if (ball) {
-        planet.emplace(seed), weather.emplace(seed);
         body = std::to_string(seed);
         frame = next = start = sky = nextSky = Frame::above(Planet::start);
+        // Boxes stay where they are when the scene moves along.
+        planet.emplace(seed, clearing.empty() ? nullptr : std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2]));
+        weather.emplace(seed);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
         const Vec toward = start.toWorld({r.m_wind[0], 0, r.m_wind[1]});

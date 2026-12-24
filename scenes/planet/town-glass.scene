@@ -1,0 +1,14 @@
+; The cathedral of town-built.scene with a pane in each window, late in the
+; afternoon. The sun shines through the west rose on the floor of the nave and on
+; two pillars.
+; Keys: Home, K the rose from the crossing, N its light on the floor,
+; O a pillar in that light, B the front.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(sun (azimuth 276) (elevation 30) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(include "models/town/town-built.inc")
+(include "models/town/town-land.inc")
+(include "models/town/town-glass.inc")
+; A cloud covers the sun at the start, and has gone by after 300 s.
+(wind (speed 9) (azimuth 115) (blown 300))
+(include "models/town/town-glass-views.inc")

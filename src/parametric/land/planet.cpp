@@ -990,6 +990,32 @@ double Planet::height(const Vec& place, double cell) const {
     return heightsOf(at, Regions(at, cell), cell).y[0];
 }
 
+// The boxes of the clearing that reach into a tile. Tiles are squares with a half
+// diagonal of .71 of their size, but skewed ones near a corner of the cube reach
+// up to .974. Up leans away from that of the scene, and so do mountains.
+Clearing::Near Planet::clear(const Tile& tile) const {
+    if (!clearing) return {};
+    const Vec o = tile.origin();
+    const auto [x, z] = clearing->place(o);
+    return clearing->around(o, tile.size() + 10 + 5000 * std::hypot(x, z) / radius);
+}
+
+// The corners of a cell in x and z of the scene.
+static std::array<std::array<double, 2>, 4> corners(const Clearing& clearing, const Planet::Ground& g, int i, int j) {
+    constexpr int row = Planet::cells + 1;
+    const Small* a = &g.point[size_t(j) * row + i];
+    const auto at = [&](const Small& p) { return clearing.place(wide(p) + g.origin); };
+    return {at(a[0]), at(a[1]), at(a[row]), at(a[row + 1])};
+}
+// And what it lies in, a little wider, from two of them.
+static Clearing::Box about(const Clearing& clearing, const Planet::Ground& g, int i, int j) {
+    constexpr int row = Planet::cells + 1;
+    const Small* a = &g.point[size_t(j) * row + i];
+    const auto p = clearing.place(wide(a[0]) + g.origin), q = clearing.place(wide(a[row + 1]) + g.origin);
+    const double x = (p[0] + q[0]) / 2, z = (p[1] + q[1]) / 2, r = .75 * std::hypot(p[0] - q[0], p[1] - q[1]);
+    return {x - r, z - r, x + r, z + r};
+}
+
 Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
     // One more point on each side gives normals that all neighbors agree on.
     constexpr int n = row, wider = n + 2;
@@ -1018,6 +1044,18 @@ Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
     if (trees)
         for (size_t k = 0; k < out.cover.size(); ++k)
             if (forested(out.cover[k])) out.color[k] = Land::coverColors[out.cover[k] = Land::Soil];
+    // From afar the ground has the color of its forest. In a clearing it is
+    // soil, as it is close by.
+    if (const auto around = clear(tile); !trees && around)
+        for (int j = 0; j < cells; ++j)
+            for (int i = 0; i < cells; ++i) {
+                const size_t k = size_t(j) * cells + i;
+                if (!forested(out.cover[k]) || !around->near(about(*clearing, out, i, j))) continue;
+                const Remains left(*around, corners(*clearing, out, i, j));
+                if (left.whole) continue;
+                for (int c = 0; c < 3; ++c) out.color[k][c] = float(mix(Land::coverColors[Land::Soil][c], out.color[k][c], left.share));
+                out.cut.emplace_back(int(k), left);
+            }
     return out;
 }
 
@@ -1054,6 +1092,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     std::vector<Tree> out;
     if (std::none_of(kind.begin(), kind.end(), forested)) return out;
     const Patches patches(seed, tile, 0);
+    const auto around = clear(tile);
     const double west = tile.west(), north = tile.north();
     for (int tz = 0; tz < span; ++tz)
         for (int tx = 0; tx < span; ++tx) {
@@ -1081,7 +1120,10 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
                 bool& full = taken[variant][size_t(int(b * stretch.z / room(variant))) * rooms + size_t(int(a * stretch.x / room(variant)))];
                 if (full) continue;
                 full = true, --left;
-                out.push_back({uint32_t(firstOf[s] + variant), x, z, random.uniform(.88, 1.12), random.uniform(0, 360)});
+                const Tree tree{uint32_t(firstOf[s] + variant), x, z, random.uniform(.88, 1.12), random.uniform(0, 360)};
+                // Asked last, and at a height that all levels share, so nothing
+                // changes for the others and all levels agree.
+                if (!around || !around->holds(clearing->place(spot.up * (radius + mix(h.y))))) out.push_back(tree);
             }
         }
     return out;
@@ -1098,6 +1140,7 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
     };
     for (const auto& t : trees(tile)) add(t.model, t.x, t.z, t.scale, t.turn);
     if (tile.level) return out;
+    const auto around = clear(tile);
     const Patches patches(seed, tile, 0);
     Random random{tupleHash({seed, tile.face, tile.level, tile.x, tile.z, 8})};
     for (int k = 0; k < int(undergrowth * size * size * Stretch(west + size / 2, north + size / 2).area); ++k) {
@@ -1108,7 +1151,8 @@ std::vector<Planet::Plant> Planet::plants(const Ground& ground) const {
         const Spot spot(direction(tile.face, west + a, north + b));
         const double shade = patches.at(spot)(closeness, random) + random.normal(.4);
         const auto [model, scale] = pickSprout(shade, open, random);
-        add(model, west + a, north + b, scale, random.uniform(0, 360));
+        const double turn = random.uniform(0, 360);
+        if (!around || !around->holds(clearing->place(ground.at(a, b) + ground.origin))) add(model, west + a, north + b, scale, turn);
     }
     return out;
 }
@@ -1140,6 +1184,7 @@ std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
     // A stand is what trees() would grow around it, on average.
     if (std::none_of(ground.cover.begin(), ground.cover.end(), forested)) return out;
     const Patches patches(seed, tile, c);
+    auto cut = ground.cut.begin();
     const int samples = c > 32 ? 4 : 1; // wide stands hold many patches
     Random random{tupleHash({seed, tile.face, tile.level, tile.x, tile.z, 9})};
     for (int j = 0; j < cells; ++j)
@@ -1161,10 +1206,20 @@ std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
                 for (int m = 0; m < treeModels; ++m) grown[m] += more[m];
             }
             const auto [sum, high, color] = standOf(grown, std::sqrt(area), random);
-            std::array<double, 6> low;
-            for (int k = 0, u = 0; u < 3; ++u)
-                for (int v = u; v < 3; ++v) low[k++] = .46 * .46 * (e[u] * e[v] + f[u] * f[v]);
-            add(ground.at(x, z) + spot.up * (.52 * high), spot.up, .24 * .24 * high * high, low, sum / samples * area, color);
+            const auto stand = [&, sum = sum, high = high, color = color](double x, double z, double along, double across, double share) {
+                std::array<double, 6> low;
+                for (int k = 0, u = 0; u < 3; ++u)
+                    for (int v = u; v < 3; ++v) low[k++] = .46 * .46 * (along * (e[u] * e[v]) + across * (f[u] * f[v]));
+                add(ground.at(x, z) + spot.up * (.52 * high), spot.up, .24 * .24 * high * high, low, sum / samples * area * share, color);
+            };
+            while (cut != ground.cut.end() && cut->first < j * cells + i) ++cut;
+            const auto left = cut != ground.cut.end() && cut->first == j * cells + i ? cut->second : Remains();
+            if (left.whole) stand(x, z, 1, 1, 1);
+            // A whole cell has a spread of 1/12, and stands reach a little further.
+            for (int k = 0; k < left.count; ++k) {
+                const auto& p = left.part[k];
+                stand((i + p.s) * c, (j + p.t) * c, 12 * p.ss, 12 * p.tt, p.share);
+            }
         }
     return out;
 }
