@@ -295,6 +295,11 @@ struct Weather::Air {
     const Kinds& kinds() const;
     mutable std::once_flag once;
     mutable std::shared_ptr<const Kinds> made;
+    struct Storms; // storms.cpp
+    const Storms& storms() const;
+    double towers(const Vec& up) const; // the share of cumulonimbus that the weather wants
+    mutable std::once_flag stormy;
+    mutable std::shared_ptr<const Storms> gathered;
     // The same for any number of places.
     void sky(const std::vector<Vec>& up, double cell, float* cover, float* thick) const;
 };

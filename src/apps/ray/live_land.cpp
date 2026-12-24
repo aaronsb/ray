@@ -47,7 +47,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
         heaps = rows[look.of.empty() ? 0 : 2];
         if (weather->kinds())
             high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
-                                                        [this](const Vec& up) { return weather->along(up); }, seed});
+                                                        [this](const Vec& up) { return weather->along(up); }, [this](const Tile& t) { return weather->storms(t); }, seed});
         frame = next = start = sky = nextSky = Frame::above(Planet::start);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);

@@ -80,19 +80,19 @@ int main() {
         const Vec place = at(20, 40);
         for (W::Genus g : {W::Cirrus, W::Cirrocumulus, W::Cirrostratus, W::Altocumulus, W::Altostratus})
             for (float cover : {.2f, .5f, .9f}) {
-                const HighClouds high({layers(g, cover, 2), wind, 3});
+                const HighClouds high({layers(g, cover, 2), wind, {}, 3});
                 const double want = cover * (1 - std::exp(-2.)), near = seen(high, place, 30e3, 8), far = seen(high, place, 30e3, 9);
                 printf("%-13s cover %.1f hides %.3f close by and %.3f far away, wanted %.3f\n", W::name(g), cover, near, far, want);
                 check(std::abs(near - want) < .07 && std::abs(far - want) < .03, "a layer hides what its source says");
             }
-        const HighClouds none({layers(W::Cirrus, 0, 1), wind, 3});
+        const HighClouds none({layers(W::Cirrus, 0, 1), wind, {}, 3});
         check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
     }
 
     // ---- Our own weather, near and far
     const W weather(1, {"fair", .6});
     const HighClouds high({[&](const std::vector<Vec>& up, double cell, W::Column* out) { weather.columns(up, cell, out, ~(1u << W::Lower)); },
-                           [&](const Vec& up) { return weather.along(up); }, 1});
+                           [&](const Vec& up) { return weather.along(up); }, [&](const Tile& t) { return weather.storms(t); }, 1});
     {
         double mean[4]{}, off[4]{};
         int regions = 0;
@@ -128,13 +128,13 @@ int main() {
     // ---- Storms stand where they stood, in tiles of any level
     {
         const W front(1, {"thunderstorm", .6});
-        const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { front.columns(up, cell, out); }, [&](const Vec& up) { return front.along(up); }, 1});
+        const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { front.columns(up, cell, out); }, [&](const Vec& up) { return front.along(up); }, [&](const Tile& t) { return front.storms(t); }, 1});
         size_t near = 0, far = 0, same = 0;
         const Tile wide = Planet::under(Planet::start, 11);
-        const auto all = h.storms(wide);
+        const auto all = front.storms(wide);
         far = all.size();
         for (int k = 0; k < 64; ++k)
-            for (const auto& s : h.storms({wide.face, 8, wide.x * 8 + k % 8, wide.z * 8 + k / 8})) {
+            for (const auto& s : front.storms({wide.face, 8, wide.x * 8 + k % 8, wide.z * 8 + k / 8})) {
                 ++near;
                 for (const auto& o : all) same += o.up == s.up && o.model == s.model && o.top == s.top;
             }
@@ -142,10 +142,10 @@ int main() {
         check(far > 5 && near == far && same == far, "storms do not depend on the level");
 
         // Storms are nearly never lonely, and those side by side differ in age.
-        std::vector<HighClouds::Storm> many;
+        std::vector<W::Thunderstorm> many;
         for (int k = 0; k < 25; ++k) {
             const Tile t = Planet::under(beside(unit(Planet::start), (k % 5 - 2) * 2.6e5, (k / 5 - 2) * 2.6e5), 11);
-            for (const auto& s : h.storms(t))
+            for (const auto& s : front.storms(t))
                 if (std::none_of(many.begin(), many.end(), [&](const auto& o) { return o.up == s.up; })) many.push_back(s);
         }
         size_t lonely = 0;

@@ -517,6 +517,18 @@ Vec Weather::Air::example(State state, float front) const {
     return up[best];
 }
 
+double Weather::Air::towers(const Vec& up) const {
+    // The mean around a place, since single towers are smaller than its cells.
+    const Vec e = unit(cross(up, std::abs(up[1]) < .999 ? Vec{0, 1, 0} : Vec{1, 0, 0})), f = cross(up, e);
+    std::vector<Vec> near;
+    for (int k = 0; k < lanes; ++k) near.push_back(unit(up + (e * (k % 4 - 1.5) + f * (k / 4 - 1.5)) * (35 * km)));
+    Column c[lanes];
+    columns(near, 60000, c, 1 << Towers);
+    double sum = 0;
+    for (const Column& x : c) sum += x.layers[Towers].cover / lanes;
+    return sum;
+}
+
 // ---- Weather by name
 
 namespace {

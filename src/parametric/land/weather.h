@@ -109,6 +109,21 @@ class Weather {
     };
     // Sheets that are not asked for, by their bits, are left clear.
     void columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted = 15) const;
+    // Thunderstorms, which stand on their own and not in a sheet. They come in
+    // families, see storms.cpp. The age is 0 for one that begins, about .5 for one
+    // in full growth, and 1 for one that fades.
+    struct Thunderstorm {
+        Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
+        float base, top, turn, age; // the turn is in degrees, from the wind
+        uint32_t model;   // of towers()
+        uint8_t substance;
+        float anvil;      // of its size alone, where a sheet is there already
+        bool line;        // one of a line along a front
+    };
+    // Those that stand in a tile of level 8 up. All are worked out at the first
+    // call, for the whole planet, so all tiles agree.
+    std::vector<Thunderstorm> storms(const Tile& tile) const;
+
     // Where on the ball such weather shows best, to look at it.
     Vec example(State state) const;
     // The way the wind goes at a place, along the ground, of length 1.

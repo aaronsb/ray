@@ -135,14 +135,21 @@ def region(folder, name, title, km):
     state, layers = load(folder / f"{name}.bin", 600, 600)
     xs = ((np.arange(600) + .5) / 300 - 1) * km
     ys = -xs
+    listed = folder / f"{name}-storms.csv"
+    storms = np.array([[float(v) for v in line.split(";")] for line in listed.read_text().split("\n") if line]) if listed.exists() else np.empty(0)
     fig, axes = plt.subplots(2, 2, figsize=(17, 18.6))
     fig.subplots_adjust(left=.05, right=.99, top=.95, bottom=.06, wspace=.1, hspace=.17)
     for ax, sheet, kinds in zip(axes.flat, ["All kinds, those that hide the most on top"] + SHEETS, [range(10), range(3), range(3, 6), range(6, 10)]):
-        ax.imshow(picture(layers, kinds), extent=[-km, km, -km, km], interpolation="nearest")
+        # Storms stand on their own, so their share of the sky is left out.
+        ax.imshow(picture(layers, [g for g in kinds if g != 9 or not storms.size]), extent=[-km, km, -km, km], interpolation="nearest")
         fronts(ax, state, xs, ys, km * .11, km * .028)
         if len(kinds) == 10:
             centers(ax, state, xs, ys, 151)
         names(ax, layers, kinds, xs, ys, 9)
+        if len(kinds) != 3 and storms.size:
+            # Young storms are small rings, old ones wide and filled.
+            ax.scatter(storms[:, 0], storms[:, 1], 5 + 22 * storms[:, 2], c=[(.1, .1, .1, a) for a in storms[:, 2]], edgecolors=INK, linewidths=.7, zorder=6)
+            ax.plot([], [], "o", color=INK, label="thunderstorm")
         ax.plot(0, 0, "+", color=INK, ms=14, mew=2, zorder=8)
         ax.set_xlim(-km, km), ax.set_ylim(-km, km)
         ax.set_title(sheet, loc="left", weight="bold")

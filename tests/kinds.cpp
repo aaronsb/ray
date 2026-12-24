@@ -448,6 +448,16 @@ int main(int argc, char** argv) {
             for (int j = 0; j < 600; ++j)
                 for (int i = 0; i < 600; ++i) up.push_back(beside(from, ((i + .5) / 300 - 1) * wide, (1 - (j + .5) / 300) * wide));
             write(to + "/" + name + ".bin", weather, up, 2 * wide / 600);
+            // Storms, in km to the east and north.
+            const W all(1, {"fair", .6});
+            const Vec e = unit(cross(from, {0, 1, 0})), n = cross(e, from);
+            FILE* f = fopen((to + "/" + name + "-storms.csv").c_str(), "w");
+            for (int face = 0; face < 6; ++face)
+                for (const auto& s : all.storms({face, Planet::levels - 1, 0, 0})) {
+                    const double x = dot(s.up, e) * Planet::radius / 1000, y = dot(s.up, n) * Planet::radius / 1000;
+                    if (dot(s.up, from) > 0 && std::max(std::abs(x), std::abs(y)) < wide / 1000) fprintf(f, "%.1f;%.1f;%.2f;%d\n", x, y, s.age, int(s.line));
+                }
+            fclose(f);
         };
         region("start", unit(Planet::start), 2000e3), region("start-near", unit(Planet::start), 100e3);
         FILE* places = fopen((to + "/places.csv").c_str(), "w");

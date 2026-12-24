@@ -1,6 +1,5 @@
 #include "high_clouds.h"
 #include "air.h"
-#include <tuple>
 
 namespace parametric {
 namespace {
@@ -43,73 +42,12 @@ void put(std::vector<Puff>& out, const Vec& at, const std::array<Vec, 3>& axes, 
 } // namespace
 
 namespace {
-constexpr int homeLevel = 10, familiesEach = 3; // tiles of 131 km in which families begin
-constexpr double longest = 85e3;                // from the middle of a family to its last storm
 Vec aside(const Vec& up, const Vec& way, double far) { return unit(up + way * (far / Planet::radius)); }
-}
-
-// The storms of one family, or none if the weather has no towers there.
-std::vector<HighClouds::Storm> HighClouds::family(const Tile& home, int which) const {
-    Random random{tupleHash({source.seed, home.face, home.x, home.z, which, 62})};
-    const double n = double(home.count()) / 2, live = random.uniform();
-    const Vec middle = towards(home.face, (double(home.x) + random.uniform()) / n - 1, (double(home.z) + random.uniform()) / n - 1);
-    std::vector<Column> all(1);
-    source.layers({middle}, 60000, all.data());
-    const int count = 3 + int(5.999 * random.uniform());
-    // Each hides some 150 square km with its bank.
-    const double hides = count * 1.5e8, room = std::pow(128. * (1 << homeLevel), 2) / familiesEach;
-    if (live * hides > all[0].layers[Weather::Towers].cover * room) return {};
-    const Vec wind = source.wind(middle), across = cross(middle, wind);
-    // The line lies across the wind, more or less, and the old end is downwind.
-    const double lean = random.normal(.45), gap = random.uniform(10e3, 2 * longest / std::max(5, count - 1));
-    const Vec line = across * std::cos(lean) + wind * std::sin(lean);
-    std::vector<Vec> up;
-    std::vector<double> ages;
-    const double oldest = random.uniform(.75, 1.05);
-    for (int k = 0; k < count; ++k) {
-        const double age = std::clamp(oldest * (1 - double(k) / (count - 1)) + random.normal(.12), .06, 1.);
-        const double at = std::clamp((k - (count - 1) / 2.) * gap * random.uniform(.85, 1.15), -longest, longest);
-        up.push_back(aside(aside(middle, line, at), wind, random.normal(2500) + 14e3 * std::max(0., age - .5)));
-        ages.push_back(age);
-    }
-    all.resize(up.size());
-    source.layers(up, 20000, all.data());
-    std::vector<Storm> out;
-    for (size_t k = 0; k < up.size(); ++k) {
-        const Layer& l = all[k].layers[Weather::Towers];
-        // They grow to their full height and stay there.
-        const float grown = float(std::clamp(.30 + 1.45 * ages[k], .34, 1.) * random.uniform(.88, 1));
-        out.push_back({up[k], up[std::min(k + 1, up.size() - 1)], l.base, l.base + grown * (l.top - l.base), float(random.normal(9)), float(ages[k]), uint32_t(2.999 * random.uniform()), l.substance,
-                       float(1 - .8 * all[k].layers[Weather::Upper].cover)});
-    }
-    return out;
-}
-
-std::vector<HighClouds::Storm> HighClouds::storms(const Tile& t) const {
-    std::vector<Storm> out;
-    if (t.level < finest || t.level > lastStorm) return out;
-    // Families that begin so near that one of them may stand here.
-    const Vec middle = unit(t.origin()), e = unit(cross(middle, std::abs(middle[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0})), f = cross(middle, e);
-    const double reach = .85 * t.size() + longest + 45e3;
-    const int steps = int(std::ceil(2 * reach / 60e3));
-    std::vector<Tile> homes;
-    for (int k = 0; k <= steps; ++k)
-        for (int i = 0; i <= steps; ++i) {
-            const Tile h = Planet::under(aside(aside(middle, e, (2. * i / steps - 1) * reach), f, (2. * k / steps - 1) * reach), homeLevel);
-            if (std::find(homes.begin(), homes.end(), h) == homes.end()) homes.push_back(h);
-        }
-    // In the same order whoever asks.
-    std::sort(homes.begin(), homes.end(), [](const Tile& a, const Tile& b) { return std::tie(a.face, a.x, a.z) < std::tie(b.face, b.x, b.z); });
-    for (const Tile& h : homes)
-        for (int which = 0; which < familiesEach; ++which)
-            for (const Storm& s : family(h, which))
-                if (Planet::under(s.up, t.level) == t) out.push_back(s);
-    return out;
 }
 
 // The low, dark and uneven cloud on which a family stands, from one storm to
 // the next.
-void HighClouds::bank(const Tile& t, const Storm& s, std::vector<Puff>& out) const {
+void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, std::vector<Puff>& out) const {
     const Vec origin = t.origin(), way = s.next - s.up, up = s.up;
     const double length = std::sqrt(dot(way, way)) * Planet::radius;
     const Vec along = length > 1 ? unit(way - up * dot(way, up)) : source.wind(up), across = cross(up, along);
@@ -137,7 +75,7 @@ void HighClouds::bank(const Tile& t, const Storm& s, std::vector<Puff>& out) con
     }
 }
 
-void HighClouds::raise(const Tile& t, const Storm& s, std::vector<Puff>& out) const {
+void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vector<Puff>& out) const {
     const auto& model = Weather::towers()[s.model];
     const Vec along0 = source.wind(s.up), side = cross(s.up, along0), origin = t.origin();
     const double turn = s.turn * M_PI / 180, tall = s.top - s.base, scale = tall / model.tall;
@@ -235,7 +173,7 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
             const float wide = float(std::sqrt(std::sqrt(dot(e, e) * dot(f, f))) * step / half);
             e = unit(e), f = unit(f - e * dot(e, f));
             for (int s = 0; s < Weather::sheets; ++s) {
-                if (s == Weather::Towers && t.level <= lastStorm) continue;
+                if (s == Weather::Towers && source.storms) continue; // they stand on their own
                 float depth = 0, base = 0, top = 0, cover = 0, deep = 0, best = 0;
                 uint8_t substance = 0;
                 for (int b = 0; b < each; ++b)
@@ -248,12 +186,25 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
                     }
                 if (depth < .015f * float(each * each)) continue;
                 base /= depth, top /= depth, deep /= depth, depth = depthOf(depth / float(each * each), cover / float(each * each), deep);
-                const Vec at = u * (Planet::radius + (base + top) / 2) - origin;
-                put(out, at, {e, f, u}, .56f * wide, .56f * wide, .29f * (top - base), depth / (6.2831853f * .56f * .56f), substance);
+                // A shift and a turn of its own, or the grid would show.
+                Random own{tupleHash({source.seed, t.face, (t.x * n + i), (t.z * n + j), t.level * 8 + s, 66})};
+                const double turn = own.uniform(0, M_PI);
+                const Vec x = e * std::cos(turn) + f * std::sin(turn), z = f * std::cos(turn) - e * std::sin(turn);
+                const Vec at = u * (Planet::radius + (base + top) / 2 + .10 * (top - base) * own.normal(1)) - origin + e * (own.uniform(-.22, .22) * wide) + f * (own.uniform(-.22, .22) * wide);
+                put(out, at, {x, z, u}, .66f * wide, .475f * wide, .29f * (top - base), depth / (6.2831853f * .66f * .475f), substance);
             }
         }
-    if (t.level <= lastStorm)
-        for (const auto& s : storms(t)) bank(t, s, out), raise(t, s, out);
+    if (source.storms)
+        for (const auto& s : source.storms(t)) {
+            if (t.level <= lastStorm) {
+                bank(t, s, out), raise(t, s, out);
+                continue;
+            }
+            const Vec wind = source.wind(s.up), across = cross(s.up, wind), foot = s.up * (Planet::radius + s.base) - origin;
+            const double tall = s.top - s.base, spread = rules::step(.30, .85, s.age) * s.anvil;
+            put(out, foot + s.up * (.35 * tall), {wind, across, s.up}, 6500, 5500, float(.25 * tall), 4, s.substance);
+            if (spread > .05) put(out, foot + wind * (3 * tall) + s.up * (.95 * tall), {wind, across, s.up}, float(2.6 * tall * spread + 4000), float(1.1 * tall), float(.03 * tall), float(1.6 * spread), s.substance == 0 ? uint8_t(1) : s.substance);
+        }
     if (!near) return out;
 
     // ---- Streaks and rolls

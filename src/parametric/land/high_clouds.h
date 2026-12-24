@@ -15,6 +15,7 @@ class HighClouds {
     struct Source {
         std::function<void(const std::vector<Vec>& up, double cell, Weather::Column* out)> layers;
         std::function<Vec(const Vec& up)> wind; // of length 1, along the ground
+        std::function<std::vector<Weather::Thunderstorm>(const Tile& tile)> storms = {}; // that stand in a tile, if there are any
         int64_t seed = 1;
     };
     // Heaps roll, and stand below the sheets in the light of the sun. The
@@ -23,32 +24,18 @@ class HighClouds {
 
     // The finest tiles are 33 km wide and show single streaks and rolls. From
     // the next level on there is one flat Gaussian for each cell and layer.
-    // Thunderstorms keep their shape up to tiles of 262 km.
+    // Thunderstorms stand where the source says. From tiles of 524 km on, two
+    // Gaussians stand for one.
     static constexpr int finest = 8, lastStorm = 11;
 
     explicit HighClouds(Source source) : source(std::move(source)) {}
     // Relative to the origin of the tile, as Weather::deck().
     std::vector<Puff> tile(const Tile& tile) const;
 
-    // Thunderstorms come in families: a line of 3 to 8, some 10 to 30 km apart,
-    // on one bank of low cloud. Cold air that flows out of an old storm lifts
-    // the warm air beside it, so young ones stand next to old ones. The age is 0
-    // for one that begins, about .5 for one in full growth, and 1 for one that
-    // fades.
-    struct Storm {
-        Vec up, next; // its place, and that of the neighbor to which its bank reaches
-        float base, top, turn, age;
-        uint32_t model;
-        uint8_t substance;
-        float anvil; // of its size alone, where others and a sheet are near
-    };
-    std::vector<Storm> storms(const Tile& tile) const; // that stand in a tile up to lastStorm
-
   private:
     Source source;
-    std::vector<Storm> family(const Tile& home, int which) const;
-    void raise(const Tile& tile, const Storm& storm, std::vector<Puff>& out) const;
-    void bank(const Tile& tile, const Storm& storm, std::vector<Puff>& out) const;
+    void raise(const Tile& tile, const Weather::Thunderstorm& storm, std::vector<Puff>& out) const;
+    void bank(const Tile& tile, const Weather::Thunderstorm& storm, std::vector<Puff>& out) const;
 };
 
 } // namespace parametric
