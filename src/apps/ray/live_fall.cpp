@@ -121,6 +121,8 @@ bool RayRenderer::LiveFall::drop(const std::string& what) {
         if (far < 1 || std::acos(std::clamp(dot(d, ahead) / far, -1., 1.)) < corner + 1 / far) return -1.;
         return far;
     };
+    // A body that gives way is gone at once, and does not fade.
+    if (fall->count() == Fall::capacity) r.markCameraMotion();
     const double speed = thrown[kind - names];
     const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), {speed * (to[0] - from[0]), speed * (to[1] - from[1]), speed * (to[2] - from[2])});
     rests.resize(fall->count());
@@ -134,12 +136,17 @@ void RayRenderer::LiveFall::clear() {
     rests.clear();
     r.m_treeDirty = true;
     r.markCameraMotion();
+    r.settleLevels();
 }
 
 void RayRenderer::LiveFall::advance(double seconds) {
     // The view does not start anew. Only pixels where a body or its shadow
     // moves do, see bodyMoves in field/landscape.glsl.
-    if (fall && fall->advance(r.m_capturePending ? 1. / 60 : seconds)) r.m_window->requestUpdate();
+    if (!running()) return;
+    fall->advance(r.m_capturePending ? 1. / 60 : seconds);
+    r.m_window->requestUpdate();
+    // The pixels of the last one that comes to rest still have to settle.
+    if (!running()) r.settleLevels();
 }
 
 void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {

@@ -46,9 +46,6 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 // result includes them. Each pixel near them computes here how much of its
 // light they block.
 //
-// Whether a body in motion shows here, or takes light from here. Such a pixel
-// cannot be averaged with its past, see smooth.comp.
-bool bodyMoves = false;
 // The share of the sky that they leave open, with a sphere in place of each.
 float bodySky(vec3 p, vec3 n) {
     float open = 1.;
@@ -82,6 +79,9 @@ float bodyShare(vec3 p, vec3 dir, float far, float off) {
         moves = (inst.flags & 64u) != 0u;
     }
     if (!meets) return 1.;
+    // The place decides and not the rays, which would change from frame to
+    // frame at the soft edge of a shadow.
+    if (moves) bodyMoves = true;
     const int n = 4;
     uint all = meshMask, own = pcgHash(gl_GlobalInvocationID.x ^ pcgHash(gl_GlobalInvocationID.y ^ pcgHash(pc.fieldFrame)));
     float turn = 6.2831853*float(own & 65535u)/65536., shift = float(own >> 16)/65536., lit = 0., t;
@@ -94,7 +94,6 @@ float bodyShare(vec3 p, vec3 dir, float far, float off) {
         if (!hitMeshes(Ray(p,normalize(dir+wide*(cos(angle)*u+sin(angle)*v))),EPSILON,far,t,normal,mesh)) ++lit;
     }
     meshMask = all;
-    if (moves && lit < float(n)) bodyMoves = true;
     return lit/float(n);
 }
 bool ofBody(uint surface) { return (surface & 0x80000000u) != 0u && (meshInstances[surface & 0x7fffffffu].flags & 32u) != 0u; }

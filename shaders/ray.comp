@@ -239,6 +239,9 @@ bool getSunLight(out vec3 direction, out vec3 color) {
 // ============================================================================
 const float PI = 3.14159265359;
 const float EPSILON = 0.0001;
+// Whether a body in motion shows in this pixel, or takes light from it. Such a
+// pixel cannot be averaged with its past, see smooth.comp.
+bool bodyMoves = false;
 const float T_MAX = manyInstances ? 1.0e8 : 1000.0; // a planet from space
 
 // ============================================================================
@@ -1705,12 +1708,20 @@ void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
     vec3 displayColor = displayRGB(color);
     float still = 1.;
 #ifndef ROOM_FIELD
-    // smooth.comp reads this and sets it back to 1.
-    if (hasLand && bodyMoves && (pc.fieldFlags & 524288u) != 0u) still = 0.;
+    // smooth.comp reads this and sets it back to 1. Later passes for the same
+    // pixel keep what an earlier one found.
+    if (hasLand && (pc.fieldFlags & 524288u) != 0u) still = bodyMoves ? 0. : imageLoad(outputImage,pixel).a;
 #endif
     for (int y = 0; y < extent.y; ++y)
         for (int x = 0; x < extent.x; ++x)
             imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, still));
+}
+
+// For a pixel whose color a later pass brings.
+void markMoving(ivec2 pixel) {
+#ifndef ROOM_FIELD
+    if (hasLand && bodyMoves && (pc.fieldFlags & 524288u) != 0u) imageStore(outputImage,pixel,vec4(0.));
+#endif
 }
 
 vec3 probeVector(LensPixel word) {
@@ -2224,23 +2235,26 @@ void main() {
         // Reduce the linear, weighted pupil samples before display. Invalid
         // tail lanes still rendezvous here, but only the first lane writes.
         uint lane = gl_LocalInvocationIndex;
-        terms[lane] = vec4(color,weightSum);
+        terms[lane] = vec4(color,bodyMoves ? -weightSum : weightSum);
         barrier();
         if (!activePupil || sampleIndex != 0) return;
         for (uint i=1u; i<cam.lensSamples; ++i) {
             color += terms[lane+i].rgb;
-            weightSum += terms[lane+i].a;
+            weightSum += abs(terms[lane+i].a);
+            if (terms[lane+i].a < 0.) bodyMoves = true;
         }
     }
     color /= weightSum;
 
     if (projecting()) {
+        markMoving(pixel);
         storeProjection(pixel,color);
         return;
     }
     stageOptical(color);
     if (fringing()) {
         if (glassOwner != 0u || antialiasing()) {
+            markMoving(pixel);
             storeCenter(pixel,color,right,up);
             return;
         }
