@@ -830,6 +830,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
         }
         const double relief = (h.relief[a] + h.relief[b + 1]) / 2, soft = softness(y, wide[k][Regions::old]);
         const double more = std::sqrt(std::max(0., steeper[0] + soft * soft * steeper[1])) * relief, rise = 12 + higher * relief;
+        const double above = y - h.shore[a];
         double sum[3]{};
         for (int s = 0; s < samples; ++s) {
             double tone[3];
@@ -837,7 +838,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             // Some places are even and some rough.
             const double rough = random.uniform(0, 1.7) * more, a = steep + normal(rough), b = normal(rough);
             const auto kind = coverAt(y + normal(rise), std::sqrt(a * a + b * b), tone[0] + .5 * region, tone[1], tone[2], fields);
-            const auto shown = y - h.shore[a] < 1.1 ? shoreAt(y - h.shore[a]) : kind;
+            const auto shown = above < 1.1 ? shoreAt(above) : kind;
             if (!s) out.kind[k] = shown;
             for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[shown][i];
         }
