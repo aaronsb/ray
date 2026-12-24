@@ -19,45 +19,64 @@ float airWhere(float t, float end) {
     return min(1.,airKnee*pow(max(t,1.e-3)/airNear,t < airNear ? 1./airBend : log(1./airKnee)/log(end/airNear)));
 }
 
-// Shade as numbers that add up: how much of the sun is gone below the cloud,
-// and times that, the height where half of it is gone and how softly it ends.
-// Heaps and the sheets over them stay apart.
-struct ShadeSum { vec3 heap, sheet; };
+// Shade as numbers that add up: the share of the sun that is gone at eight
+// heights over the base of the clouds. A ray between two of them gets a mix, and
+// above all clouds nothing is gone. No single height would do, since in one
+// step of a ray near and far clouds shade it, which stand far apart along the
+// light. low has the lower four heights. A sheet over the heaps is thin and lies
+// at nearly one height, so it has numbers of its own: what is gone below it, and
+// that times the height where half of it is gone and how softly it ends.
+struct ShadeSum { vec4 low, high; vec3 sheet; };
+const vec4 shadeLow = vec4(-300.,300.,750.,1200.), shadeHigh = vec4(1700.,2500.,5500.,11000.);
 
-// Light falls by exp(-depth*s), where s goes from 0 above a cloud to 1 below
-// it. In a deep cloud nearly all is gone close to its top. This gives the
-// middle and the width of a step from light to shade that fits, for a middle
-// of 0 and a width of 1.
+// What is gone below a cloud of some depth whose middle lies `under` a height
+// by so many times its spread: exp(-depth*s), where s goes from 1 to 0.
+vec4 shadeGone(float depth, vec4 under) { return 1.-exp(-depth/(1.+exp(min(vec4(40.),1.7*under)))); }
+
+// The same for a sheet as one step from light to shade. In a deep one nearly all
+// is gone close to its top. This gives the middle and the width of a step that
+// fits, for a middle of 0 and a width of 1.
 vec2 shadeEdge(float depth) {
     float all = 1.-exp(-depth);
     float quarter = -log(1.-.25*all)/depth, half_ = -log(1.-.5*all)/depth, most = -log(1.-.75*all)/depth;
     return vec2(log(1./half_-1.)/1.7,(log(1./quarter-1.)-log(1./most-1.))/2.1972);
 }
-vec3 shadeOf(float dark, float depth, float high, float wide) {
+vec3 sheetOf(float depth, float high, float wide) {
     vec2 edge = shadeEdge(max(depth,1.e-3));
-    return dark*vec3(1.,high+wide*edge.x,wide*edge.y);
+    return (1.-exp(-depth))*vec3(1.,high+wide*edge.x,wide*edge.y);
 }
-// What the map says beyond its edge, as shade that ends within the heaps.
-ShadeSum shadeBeyond(float dark, float base) {
-    ShadeSum s;
-    s.heap = dark*vec3(1.,base+1300.,700.);
-    s.sheet = vec3(0.);
-    return s;
-}
-
 // The mean of 1/(1+exp(x)) for x that goes evenly from a to b.
 float softStep(float x) { return x > 30. ? x : log(1.+exp(max(x,-30.))); }
 float meanBelow(float a, float b) {
     return abs(b-a) < .1 ? 1./(1.+exp(clamp(.5*(a+b),-30.,30.))) : 1.-(softStep(b)-softStep(a))/(b-a);
 }
-// The share of the sun that a stretch of a ray gets between two heights.
-float shadeLost(vec3 shade, float from, float to) {
-    if (shade.x < 1.e-6) return 0.;
-    float high = shade.y/shade.x, soft = 1.7/max(20.,shade.z/shade.x);
-    return shade.x*meanBelow(soft*(from-high),soft*(to-high));
+float sheetLost(vec3 mean, float from, float to) {
+    if (mean.x < 1.e-6) return 0.;
+    float high = mean.y/mean.x, soft = 1.7/max(5.,mean.z/mean.x);
+    return mean.x*meanBelow(soft*(from-high),soft*(to-high));
 }
-float shadeLight(ShadeSum mean, float from, float to) {
-    return clamp(1.-shadeLost(mean.heap,from,to)-shadeLost(mean.sheet,from,to),0.,1.);
+
+// How much each height counts on a stretch of a ray between two heights: the
+// integral of a tent over each of them, from far below up to h.
+vec4 tentBelow(vec4 before, vec4 at, vec4 after, float h) {
+    vec4 up = clamp((h-before)/(at-before),0.,1.), down = clamp((h-at)/(after-at),0.,1.);
+    return .5*(at-before)*up*up+(after-at)*(down-.5*down*down);
+}
+struct ShadeWeights { vec4 low, high; };
+ShadeWeights shadeWeights(float from, float to, float top) {
+    float low = min(from,to), high = max(from,to);
+    if (high-low < 20.) { low -= 10.; high += 10.; } // or the differences would be rounding
+    // Below the lowest height the shade is the same all the way down.
+    vec4 before = vec4(shadeLow.x-.01,shadeLow.x,shadeLow.y,shadeLow.z), after = vec4(shadeLow.y,shadeLow.z,shadeLow.w,shadeHigh.x);
+    ShadeWeights w;
+    w.low = tentBelow(before,shadeLow,after,high)-tentBelow(before,shadeLow,after,low);
+    w.low.x += min(high,shadeLow.x)-min(low,shadeLow.x);
+    before = vec4(shadeLow.w,shadeHigh.x,shadeHigh.y,shadeHigh.z);
+    after = vec4(shadeHigh.y,shadeHigh.z,shadeHigh.w,top);
+    w.high = tentBelow(before,shadeHigh,after,high)-tentBelow(before,shadeHigh,after,low);
+    w.low = w.low/(high-low);
+    w.high = w.high/(high-low);
+    return w;
 }
 
 // The mean of smoothstep(-edge,edge,x) for x that goes evenly from a to b: how

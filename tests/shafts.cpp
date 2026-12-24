@@ -21,9 +21,28 @@ struct vec3 {
     explicit vec3(double a) : x(float(a)), y(x), z(x) {}
     vec3(double a, double b, double c) : x(float(a)), y(float(b)), z(float(c)) {}
 };
+struct vec4 {
+    float x = 0, y = 0, z = 0, w = 0;
+    vec4() = default;
+    explicit vec4(double a) : x(float(a)), y(x), z(x), w(x) {}
+    vec4(double a, double b, double c, double d) : x(float(a)), y(float(b)), z(float(c)), w(float(d)) {}
+};
 inline vec3 operator*(float s, const vec3& v) { return {s * v.x, s * v.y, s * v.z}; }
 inline vec3 operator+(const vec3& a, const vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline vec3 operator-(const vec3& a, const vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+template <class F> vec4 each(const vec4& a, const vec4& b, F&& f) { return {f(a.x, b.x), f(a.y, b.y), f(a.z, b.z), f(a.w, b.w)}; }
+inline vec4 operator+(const vec4& a, const vec4& b) { return each(a, b, [](float p, float q) { return p + q; }); }
+inline vec4 operator-(const vec4& a, const vec4& b) { return each(a, b, [](float p, float q) { return p - q; }); }
+inline vec4 operator*(const vec4& a, const vec4& b) { return each(a, b, [](float p, float q) { return p * q; }); }
+inline vec4 operator/(const vec4& a, const vec4& b) { return each(a, b, [](float p, float q) { return p / q; }); }
+inline vec4 operator+(double a, const vec4& b) { return vec4(a) + b; }
+inline vec4 operator-(double a, const vec4& b) { return vec4(a) - b; }
+inline vec4 operator*(double a, const vec4& b) { return vec4(a) * b; }
+inline vec4 operator/(double a, const vec4& b) { return vec4(a) / b; }
+inline vec4 operator/(const vec4& a, double b) { return a / vec4(b); }
+inline vec4 exp(const vec4& a) { return each(a, a, [](float p, float) { return std::exp(p); }); }
+inline vec4 min(const vec4& a, const vec4& b) { return each(a, b, [](float p, float q) { return std::min(p, q); }); }
+inline vec4 clamp(const vec4& a, double lo, double hi) { return each(a, a, [&](float p, float) { return std::min(std::max(p, float(lo)), float(hi)); }); }
+inline float dot(const vec4& a, const vec4& b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
 inline float exp(float x) { return std::exp(x); }
 inline float log(float x) { return std::log(x); }
 inline float pow(float x, float y) { return std::pow(x, y); }
@@ -41,21 +60,23 @@ static Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1]
 static Vec unit(const Vec& a) { const double n = std::sqrt(dot(a, a)); return {a[0] / n, a[1] / n, a[2] / n}; }
 static Vec along(const Vec& o, const Vec& d, double t) { return {o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]}; }
 
-// A sky of heaps in a map seen from the sun, as fillClouds() makes it.
+// A sky of heaps in a map seen from the sun, as fillClouds() makes it: all over
+// the place, or in two banks before the sun, one far behind the other.
 struct Sky {
     static constexpr int side = 1024;
     static constexpr double cell = 80, half = side * cell / 2;
     Vec sun, u, v;
     struct Cell { float depth = 0, place = 0, wide = 0; };
     std::vector<Cell> cells;
-    explicit Sky(double elevation) : sun{0, std::sin(elevation), std::cos(elevation)}, cells(size_t(side) * side) {
+    Sky(double elevation, bool banks) : sun{0, std::sin(elevation), std::cos(elevation)}, cells(size_t(side) * side) {
         u = unit(cross({1e-4, 1, 0}, sun)), v = cross(sun, u);
         std::vector<double> squares(cells.size()), places(cells.size());
         std::mt19937 random(5);
         std::uniform_real_distribution<double> any;
-        for (int k = 0; k < 4500; ++k) {
+        for (int k = 0; k < (banks ? 500 : 4500); ++k) {
             const double size = 120 + 380 * std::pow(any(random), 3), depth = 3 + 25 * any(random);
-            const Vec at{(any(random) - .5) * 1.3e5, 1500 + size + 600 * any(random), (any(random) - .5) * 1.3e5};
+            const double z = !banks ? (any(random) - .5) * 1.3e5 : k % 2 ? 8000 + 5000 * any(random) : 22000 + 10000 * any(random);
+            const Vec at{(any(random) - .5) * (banks ? 7e4 : 1.3e5), 1500 + size + (banks ? 2200 : 600) * any(random), z};
             const double a = (dot(at, u) + half) / cell - .5, b = (dot(at, v) + half) / cell - .5, w = size / cell;
             for (int j = std::max(0, int(b - 3 * w)); j <= std::min(side - 1, int(b + 3 * w)); ++j)
                 for (int i = std::max(0, int(a - 3 * w)); i <= std::min(side - 1, int(a + 3 * w)); ++i) {
@@ -92,35 +113,42 @@ struct Lines {
     const Sky& sky;
     double eu, ev, from, turn;
     glsl::ShaftReach reach;
-    std::vector<glsl::vec3> sums;
-    Lines(const Sky& s, const Vec& eye, double from, double width) : sky(s), eu(dot(eye, s.u)), ev(dot(eye, s.v)), from(from), turn(width / (glsl::shaftLines - 1)),
-        reach(glsl::shaftReach(float(std::hypot(eu, ev)), float(Sky::half))), sums(size_t(glsl::shaftLines) * (glsl::shaftSamples + 1), glsl::vec3(0)) {
+    struct Sum { glsl::vec4 low, high; };
+    std::vector<Sum> sums;
+    static constexpr float base = 1500;
+    Lines(const Sky& s, const Vec& eye, double from, double width) : sky(s), eu(dot(eye, s.u)), ev(dot(eye, s.v)), from(from), turn(width / (glsl::shaftLines - 1)), 
+        reach(glsl::shaftReach(float(std::hypot(eu, ev)), float(Sky::half))), sums(size_t(glsl::shaftLines) * (glsl::shaftSamples + 1)) {
         for (int i = 0; i < glsl::shaftLines; ++i) {
             const double cu = std::cos(from + turn * i), cv = std::sin(from + turn * i);
-            double sum[3]{};
+            Sum sum;
             for (int k = 0; k < glsl::shaftSamples; ++k) {
                 const float a = glsl::shaftPlace(reach, float(k) / glsl::shaftSamples), b = glsl::shaftPlace(reach, float(k + 1) / glsl::shaftSamples);
-                const auto shade = at(eu + .5 * (a + b) * cu, ev + .5 * (a + b) * cv);
-                sum[0] += (b - a) * shade.x, sum[1] += (b - a) * shade.y, sum[2] += (b - a) * shade.z;
-                sums[size_t(i) * (glsl::shaftSamples + 1) + k + 1] = {float(sum[0]), float(sum[1]), float(sum[2])};
+                add(sum, eu + .5 * (a + b) * cu, ev + .5 * (a + b) * cv, b - a);
+                sums[size_t(i) * (glsl::shaftSamples + 1) + k + 1] = sum;
             }
         }
     }
-    glsl::vec3 at(double pu, double pv) const {
+    void add(Sum& sum, double pu, double pv, float size) const {
         double depth = 0, place = 0, wide = 0;
         sky.around(pu, pv, [&](const Sky::Cell& c, double w) { depth += w * c.depth, place += w * c.depth * c.place, wide += w * c.depth * c.wide; });
-        if (depth <= 0) return glsl::vec3(0);
-        const double high = pu * sky.u[1] + pv * sky.v[1] + place / depth * sky.sun[1];
-        return glsl::shadeOf(float(1 - std::exp(-depth)), float(depth), float(high), float(wide / depth * sky.sun[1]));
+        if (depth <= 0) return;
+        const float middle = float(pu * sky.u[1] + pv * sky.v[1] + place / depth * sky.sun[1]) - base, soft = float(wide / depth * sky.sun[1]);
+        sum.low = sum.low + size * glsl::shadeGone(float(depth), (glsl::shadeLow - glsl::vec4(middle)) / soft);
+        sum.high = sum.high + size * glsl::shadeGone(float(depth), (glsl::shadeHigh - glsl::vec4(middle)) / soft);
     }
-    glsl::vec3 upTo(double line, double r) const {
+    Sum upTo(double line, double r) const {
         const int i = std::clamp(int(line), 0, glsl::shaftLines - 2);
         const float x = glsl::shaftWhere(reach, float(r)) * glsl::shaftSamples, f = float(line - i);
         const int k = std::min(int(x), glsl::shaftSamples - 1);
         const float a = glsl::shaftPlace(reach, float(k) / glsl::shaftSamples), b = glsl::shaftPlace(reach, float(k + 1) / glsl::shaftSamples), g = std::clamp((float(r) - a) / (b - a), 0.f, 1.f);
         const auto* s = &sums[size_t(i) * (glsl::shaftSamples + 1) + k];
-        const auto* t = s + glsl::shaftSamples + 1;
-        return (1 - f) * ((1 - g) * s[0] + g * s[1]) + f * ((1 - g) * t[0] + g * t[1]);
+        Sum out;
+        for (int q = 0; q < 4; ++q) {
+            const auto& c = s[(q & 1 ? glsl::shaftSamples + 1 : 0) + (q >> 1)];
+            const float w = (q & 1 ? f : 1 - f) * (q >> 1 ? g : 1 - g);
+            out.low = out.low + w * c.low, out.high = out.high + w * c.high;
+        }
+        return out;
     }
     double light(const Vec& eye, const Vec& dir, double a, double b) const {
         const double du = dot(dir, sky.u), dv = dot(dir, sky.v), across = std::hypot(du, dv);
@@ -128,16 +156,19 @@ struct Lines {
         angle -= 2 * M_PI * std::floor(angle / (2 * M_PI));
         double r0 = a * across, r1 = b * across;
         if (r1 - r0 < Sky::cell) r0 = std::max(0., (r0 + r1 - Sky::cell) / 2), r1 = r0 + Sky::cell;
-        const auto mean = float(1 / (r1 - r0)) * (upTo(angle / turn, r1) - upTo(angle / turn, r0));
-        return glsl::shadeLight({mean, glsl::vec3(0)}, float(eye[1] + a * dir[1]), float(eye[1] + b * dir[1]));
+        const auto p = upTo(angle / turn, r0), q = upTo(angle / turn, r1);
+        const float size = float(r1 - r0), low = float(eye[1] + a * dir[1]) - base, high = float(eye[1] + b * dir[1]) - base;
+        const auto w = glsl::shadeWeights(low, high, 18900);
+        return 1 - std::clamp((glsl::dot(w.low, q.low - p.low) + glsl::dot(w.high, q.high - p.high)) / size, 0.f, 1.f);
     }
 };
 
-// Light from haze that thins out over 1.2 km, up to a distance.
-constexpr double haze = 2.5e-5;
+// Light from haze that thins out over 1.2 km, up to a distance: what is lost to
+// haze and to clear air in a meter, and the light that comes from all around.
+struct Air { double haze = 2.5e-5, clear = 6e-6, around = .25; } air;
 template <class Lit> static double follow(const Vec& eye, const Vec& dir, double a, double b, double& left, Lit&& lit) {
-    const double lost = haze * std::exp(-std::max(0., eye[1] + .5 * (a + b) * dir[1]) / 1200) + 6e-6, through = std::exp(-lost * (b - a));
-    const double light = left * (1 - through) * (.25 + .75 * lit(a, b));
+    const double lost = air.haze * std::exp(-std::max(0., eye[1] + .5 * (a + b) * dir[1]) / 1200) + air.clear, through = std::exp(-lost * (b - a));
+    const double light = left * (1 - through) * (air.around + (1 - air.around) * lit(a, b));
     left *= through;
     return light;
 }
@@ -178,18 +209,103 @@ int main() {
             hills = std::max(hills, std::abs(sum - glsl::meanAbove(a, b, 13)));
         }
     check(hills < 1e-3, "the part of a stretch that lies above the shadow of a hill");
-    // A step from light to shade against the exponential it stands for.
+    // A sheet as one step from light to shade against the exponential it stands for.
     double worst = 0;
     for (const float depth : {.01f, .3f, 1.f, 5.f, 40.f})
-        for (double x = -8; x < 8; x += .1) {
-            const auto s = glsl::shadeOf(1 - std::exp(-depth), depth, 0, 100);
-            worst = std::max(worst, std::abs(std::exp(-depth / (1 + std::exp(1.7 * x))) - glsl::shadeLight({s, glsl::vec3(0)}, float(100 * x), float(100 * x))));
+        for (double x = -8; x < 8; x += .1)
+            worst = std::max(worst, std::abs(std::exp(-depth / (1 + std::exp(1.7 * x))) - (1 - glsl::sheetLost(glsl::sheetOf(depth, 0, 100), float(100 * x), float(100 * x)))));
+    printf("The top of a sheet as one step: at most %.3f off\n", worst);
+    check(worst < .07, "one step stands for the top of a sheet");
+    // What the eight heights say of a straight fall from light to shade.
+    double heights = 0, whole = 0;
+    for (float from = -900; from < 19000; from += 130)
+        for (const float size : {0.f, 200.f, 1500.f, -4000.f}) {
+            const auto w = glsl::shadeWeights(from, from + size, 18900);
+            const auto at = [](float h) { return (18900 - std::clamp(h, glsl::shadeLow.x, 18900.f)) / (18900 - glsl::shadeLow.x); };
+            const auto fall = [&](const glsl::vec4& h) { return glsl::vec4(at(h.x), at(h.y), at(h.z), at(h.w)); };
+            double mean = 0;
+            for (int k = 0; k < 1000; ++k) mean += at(from + size * (k + .5f) / 1000) / 1000;
+            heights = std::max(heights, std::abs(mean - glsl::dot(w.low, fall(glsl::shadeLow)) - glsl::dot(w.high, fall(glsl::shadeHigh))));
+            if (std::max(from, from + size) < glsl::shadeHigh.w) whole = std::max(whole, std::abs(double(glsl::dot(w.low, glsl::vec4(1)) + glsl::dot(w.high, glsl::vec4(1))) - 1));
         }
-    printf("The top of a cloud as one step: at most %.3f off\n", worst);
-    check(worst < .07, "one step stands for the top of a cloud");
+    printf("Eight heights: %.5f off for a straight fall, %.5f for a full shade\n", heights, whole);
+    check(heights < 1e-3 && whole < 1e-3, "the eight heights together give the mean of what lies between them");
+    // One step shaded half by a low cloud and half by a high one. At a mean height
+    // the shade would end at once, and the outline of a cloud show at each step.
+    double both = 0, mean = 0;
+    for (float h = -1000; h < 4000; h += 50) {
+        const auto gone = [&](float middle, float at) { return 1 - std::exp(-30 / (1 + std::exp(1.7 * (at - middle) / 60))); };
+        const auto shade = [](const glsl::vec4& at) { return .5f * glsl::shadeGone(30, (at - glsl::vec4(200)) / 60) + .5f * glsl::shadeGone(30, (at - glsl::vec4(2600)) / 60); };
+        double truth = 0;
+        for (int k = 0; k < 400; ++k) truth += .5 * (gone(200, h + 250 * (k + .5f) / 400) + gone(2600, h + 250 * (k + .5f) / 400)) / 400;
+        const auto w = glsl::shadeWeights(h, h + 250, 18900);
+        both += .01 * std::abs(truth - glsl::dot(w.low, shade(glsl::shadeLow)) - glsl::dot(w.high, shade(glsl::shadeHigh)));
+        mean += .01 * std::abs(truth - glsl::sheetLost(.5f * glsl::sheetOf(30, 200, 60) + .5f * glsl::sheetOf(30, 2600, 60), h, h + 250));
+    }
+    printf("A low and a high cloud over one step: over 5 km of height the eight heights are %.3f off, one mean height %.3f\n", both, mean);
+    check(both < .15 && mean > .2, "a step may have clouds at different heights");
+    const auto over = glsl::shadeWeights(18900, 30000, 18900);
+    check(glsl::dot(over.low, glsl::vec4(1)) + glsl::dot(over.high, glsl::vec4(1)) == 0, "no cloud shades what is above all clouds");
 
+    // The light in one direction: from 2,000 points, from one point for each step
+    // as it was, and from the sums.
+    const auto many = [&](const Sky& sky, const Vec& eye, const Vec& dir, double far) {
+        double light = 0, left = 1;
+        for (int k = 0; k < 2000; ++k) {
+            const auto place = [](double x) { return 90000 * x + (end - 90000) * std::pow(x, 12); };
+            light += follow(eye, dir, std::min(far, place(k / 2000.)), std::min(far, place((k + 1) / 2000.)), left, [&](double a, double b) { return sky.light(along(eye, dir, .5 * (a + b))); });
+        }
+        return shown(light);
+    };
+    const auto points = [&](const Sky& sky, const Vec& eye, const Vec& dir, double far) {
+        return shown(stored(eye, dir, far, 16, 4, 3, [](double x) { return end * x * x * x; }, [](double t) { return std::cbrt(t / end); },
+                            [&](double a, double b) { return sky.light(along(eye, dir, .5 * (a + b))); }));
+    };
+    const auto summed = [&](const Lines& lines, const Vec& eye, const Vec& dir, double far) {
+        return shown(stored(eye, dir, far, glsl::airSlices, 1, glsl::airBend, [](double x) { return double(glsl::airPlace(float(x), float(end))); },
+                            [](double t) { return double(glsl::airWhere(float(t), float(end))); }, [&](double a, double b) { return lines.light(eye, dir, a, b); }));
+    };
+    // Sunset, seen from the ground. A shaft runs straight away from the sun, so on
+    // the way out from the sun the error may drift but not go up and down. Where
+    // it does, the outline of a cloud shows again. Haze throws light forward, so
+    // there it outshines the clear air.
+    {
+        air = {6e-5, 1e-6, .05};
+        const Sky sky(7 * M_PI / 180, true);
+        const Vec eye{0, 250, 0}, side = unit(cross({0, 1, 0}, sky.sun)), up = cross(sky.sun, side);
+        const Lines lines(sky, eye, -M_PI, 2 * M_PI);
+        constexpr int cuts = 24, steps = 70;
+        int echoes[2]{};
+        double error[2]{};
+        for (int cut = 0; cut < cuts; ++cut) {
+            std::array<std::array<double, steps>, 2> off;
+            for (int k = 0; k < steps; ++k) {
+                const double roll = (cut + .5) / cuts * M_PI, away = (3 + .3 * k) * M_PI / 180;
+                Vec dir;
+                for (int c = 0; c < 3; ++c) dir[c] = std::cos(away) * sky.sun[c] + std::sin(away) * (std::cos(roll) * side[c] + std::sin(roll) * up[c]);
+                const double truth = many(sky, eye, dir, end);
+                off[0][k] = points(sky, eye, dir, end) - truth, off[1][k] = summed(lines, eye, dir, end) - truth;
+            }
+            for (int way = 0; way < 2; ++way) {
+                // Turns of more than 1 of 255 against the last one.
+                double low = off[way][0], high = low;
+                int trend = 0;
+                for (const double v : off[way]) {
+                    error[way] = std::max(error[way], std::abs(v));
+                    low = std::min(low, v), high = std::max(high, v);
+                    if (trend >= 0 && v < high - 1) echoes[way] += trend, trend = -1, low = v;
+                    else if (trend <= 0 && v > low + 1) echoes[way] -= trend, trend = 1, high = v;
+                }
+            }
+        }
+        const char* names[] = {"a point for each step:", "running sums:"};
+        for (int way = 0; way < 2; ++way) printf("Sunset, %-22s %3d false turns on %d ways out from the sun, error at most %.1f of 255\n", names[way], echoes[way], cuts, error[way]);
+        check(echoes[0] > 20, "the outline of a cloud shows again and again with one point for each step, so this test can see it");
+        check(echoes[1] < 7, "the outline of a cloud shows once");
+        air = {};
+    }
     for (const double elevation : {31., 15.}) {
-        const Sky sky(elevation * M_PI / 180);
+        const Sky sky(elevation * M_PI / 180, false);
         constexpr int flights = 6, blocks = 96, rows = 5;
         // Up and down in degrees, and where something ends the ray.
         const double lifts[rows] = {-2, 1, 3, 6, 3}, ends[rows] = {0, 0, 0, 0, 20000};
@@ -212,17 +328,9 @@ int main() {
                 for (int block = 0; block < blocks; ++block) {
                     const Vec dir = look(((block + .5) / blocks - .5) * 1.1, lifts[row]);
                     const double far = lifts[row] < 0 ? 700 / -dir[1] : ends[row] > 0 ? ends[row] : end;
-                    const auto point = [&](double a, double b) { return sky.light(along(eye, dir, .5 * (a + b))); };
-                    double light = 0, left = 1;
-                    for (int k = 0; k < 2000; ++k) {
-                        const auto place = [](double x) { return 90000 * x + (end - 90000) * std::pow(x, 12); };
-                        const double a = std::min(far, place(k / 2000.)), b = std::min(far, place((k + 1) / 2000.));
-                        light += follow(eye, dir, a, b, left, point);
-                    }
-                    at(Reference, row, flight, block) = shown(light);
-                    at(Points, row, flight, block) = shown(stored(eye, dir, far, 16, 4, 3, [](double x) { return end * x * x * x; }, [](double t) { return std::cbrt(t / end); }, point));
-                    at(Sums, row, flight, block) = shown(stored(eye, dir, far, glsl::airSlices, 1, glsl::airBend, [](double x) { return double(glsl::airPlace(float(x), float(end))); },
-                                                               [](double t) { return double(glsl::airWhere(float(t), float(end))); }, [&](double a, double b) { return lines.light(eye, dir, a, b); }));
+                    at(Reference, row, flight, block) = many(sky, eye, dir, far);
+                    at(Points, row, flight, block) = points(sky, eye, dir, far);
+                    at(Sums, row, flight, block) = summed(lines, eye, dir, far);
                 }
         }
         for (const int way : {Points, Sums}) {
