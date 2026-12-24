@@ -67,7 +67,11 @@ bool RayRenderer::setWalking(bool on) {
 // Begin at the camera, with nothing left of an earlier walk or fall.
 void RayRenderer::startWalker() {
     const auto eye = eyeOf(m_camera);
-    if (m_land) m_flying = m_walker->startAbove(eye, m_land->height(eye.x, eye.z));
+    if (m_land) {
+        const float ground = m_land->height(eye.x, eye.z);
+        m_flying = m_walker->startAbove(eye, ground);
+        m_walker->haste = std::clamp((eye.y - ground) / 10, 1.f, 5e5f);
+    }
     else m_walker->start(eye);
     walkFromHere();
 }
@@ -116,6 +120,7 @@ void RayRenderer::moveWalkerScenery() {
 }
 
 void RayRenderer::advanceWalk(double seconds) {
+    seconds = m_walkTime.next(seconds);
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere(), m_turnLeft = m_turnDown = 0;
     const bool turns = m_turnLeft || m_turnDown;
@@ -127,7 +132,10 @@ void RayRenderer::advanceWalk(double seconds) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z);
         m_walker->setFloor(ground);
         // The higher, the faster, or nobody would ever see the planet.
-        m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
+        // It takes a moment to follow, or a hill below would show in the speed.
+        // Toward the ground it is quick, so that nobody runs into it.
+        const float haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f), time = haste > m_walker->haste ? .4f : .05f;
+        m_walker->haste += (haste - m_walker->haste) * (1 - std::exp(-float(std::min(seconds, .1)) / time));
     }
     const auto ways = m_camera.ways();
     const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };

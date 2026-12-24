@@ -1,9 +1,11 @@
+#include "../src/apps/ray/even_time.h"
 #include "../src/apps/ray/pointer_hold.h"
 #include "../src/apps/ray/walker.h"
 #include "scene/scene_loader.h"
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <vector>
 #include <unistd.h>
 
 using namespace parametric;
@@ -218,7 +220,7 @@ int even(float h) {
             for (int k = 0; k < int(rate); ++k) w.step(1 / rate, {}, 0, 0);
             ends[0] = std::min(ends[0], double(w.eye().x)), ends[1] = std::max(ends[1], double(w.eye().x));
         }
-        CHECK(ends[1] - ends[0] < .02 * u && near(float(ends[1]), 2.2f * u, .03f * u));
+        CHECK(ends[1] - ends[0] < .02 * u && near(float(ends[1]), 2.2f * u, .16f * u)); // it starts a little slower than it stops
     }
     // The scene may move at any time between two steps.
     Walker w(h);
@@ -258,6 +260,31 @@ int flight(float h) {
     w.fly(false);
     hold(w, 8, {});
     CHECK(w.grounded() && !w.floating() && near(w.eye().y, h, .05f * u));
+    return 0;
+}
+
+// Pictures take uneven times to draw and are shown for even ones.
+int gaps() {
+    const float h = 0;
+    for (const std::vector<double>& pattern : {std::vector<double>{.0083, .0167, .0083, .0083}, {.0069, .0069, .0139, .0069, .0069}, {.009, .0133, .0111, .0095, .0127}}) {
+        EvenTime time;
+        double passed = 0, moved = 0, least = 1e9, most = 0, mean = 0;
+        for (const double p : pattern) mean += p / double(pattern.size());
+        for (int k = 0; k < 1000; ++k) {
+            const double p = pattern[k % pattern.size()], step = time.next(p);
+            passed += p, moved += step;
+            if (k > 200) least = std::min(least, step), most = std::max(most, step);
+            CHECK(std::abs(moved - passed) < .05); // none gets lost
+        }
+        printf("Uneven pictures of %.1f ms: steps from %.1f to %.1f %% of that\n", 1000 * mean, 100 * least / mean, 100 * most / mean);
+        CHECK(least > .95 * mean && most < 1.05 * mean);
+    }
+    EvenTime time;
+    for (int k = 0; k < 100; ++k) time.next(.01);
+    CHECK(time.next(.3) == .3 && near(float(time.next(.01)), .01f, 1e-6f)); // a hitch, and on as before
+    double step = 0;
+    for (int k = 0; k < 100; ++k) step = time.next(.02);
+    CHECK(near(float(step), .02f, .001f)); // it learns what is usual now
     return 0;
 }
 
@@ -367,5 +394,5 @@ int form() {
 int main() {
     for (float h : {1.6f, .64f, 16.f})
         if (walk(h) || ledge(h) || flight(h) || even(h)) return 1;
-    return resize() || pointer() || arrival() || form();
+    return gaps() || resize() || pointer() || arrival() || form();
 }

@@ -380,7 +380,8 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         btVector3 to(in.forward, in.right, flight ? in.up : 0);
         if (to.length2() > 1) to.normalize();
         to *= in.run ? runSpeed : walkSpeed;
-        const float time = flight ? ease : ease * easeOnFoot, left = time > 0 ? std::exp(-seconds / time) : 0;
+        const float slower = to.length2() < w.speed.length2() ? easeToStop : 1;
+        const float time = ease * (flight ? slower : easeOnFoot), left = time > 0 ? std::exp(-seconds / time) : 0;
         const btVector3 mean = to + (w.speed - to) * (time / seconds * (1 - left));
         w.speed = to + (w.speed - to) * left;
         if (to.isZero() && w.speed.length2() < 1e-4f) w.speed.setZero();
