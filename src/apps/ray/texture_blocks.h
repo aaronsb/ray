@@ -210,7 +210,7 @@ inline void valueBlock(const float* texel, uint8_t* out) {
     for (int i = 0; i < 6; ++i) out[2 + i] = uint8_t(codes >> 8*i);
 }
 
-enum class Kind { Color, Value }; // three values, or one from 0 to 1
+enum class Kind { Color, Value, Plain }; // three values, one from 0 to 1, or four bytes without blocks
 inline int blockBytes(Kind kind) { return kind == Kind::Value ? 8 : 16; }
 
 // All blocks of one level. Colors arrive in linear light and leave as sRGB.

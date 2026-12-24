@@ -107,6 +107,11 @@ static void testBlocks() {
     Plane mask(16, 16, 1);
     for (auto& v : mask.data) v = float(dice() & 1);
     require(rms(decoded(compress({mask}, Kind::Value))[0], mask) == 0, "a mask");
+    // A soft edge takes all eight steps, and each value comes back within half a step.
+    Plane ramp(16, 16, 1);
+    for (int i = 0; i < 256; ++i) *ramp.at(i%16, i/16) = float(i%16 + i/16)/30;
+    const auto soft = decoded(compress({ramp}, Kind::Value))[0];
+    for (int i = 0; i < 256; ++i) require(std::abs(soft.data[i] - ramp.data[i]) < .5/7*6/30 + 1.5/255, "a soft mask");
     const Plane color = stones(256);
     const double off = rms(decoded(compress({color}, Kind::Color))[0], color);
     std::printf("compressed color is off by %.4f\n", off);
