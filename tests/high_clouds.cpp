@@ -288,6 +288,32 @@ int main() {
         check(each > HighClouds::mostPuffs && shared.size() <= HighClouds::mostPuffs, "a tile has a largest size");
         check(std::abs(alone.hides() - whole.hides()) < .02 && std::abs(skin(shared) / skins - 1) < .1, "thinned storms hide as much");
     }
+    // ---- The bank between a storm and its neighbor, alone and where room is short
+    {
+        const auto clear = [](const std::vector<Vec>& up, double, W::Column* out) { for (size_t k = 0; k < up.size(); ++k) out[k] = {}; };
+        const Tile t = Planet::under(at(20, 40), HighClouds::closest);
+        const Vec middle = unit(t.origin()), east = unit(cross({0, 1, 0}, middle)), north = cross(middle, east), o = t.origin();
+        std::vector<W::Thunderstorm> five;
+        for (int k = 0; k < 5; ++k) // small ones close together, each with its neighbor 40 km to the north
+            five.push_back({beside(middle, (k - 2) * 1500., 0), beside(middle, (k - 2) * 1500., 40e3), north, east, 1400, 4400, .28f, 0, 1, false, 0});
+        const auto wind = [&](const Vec&) { return east; };
+        const Vec there = beside(middle, 0, 20e3);
+        View whole(there, 6e3), alone(there, 6e3);
+        const auto far = [&](const std::vector<HighClouds::Puff>& puffs) { // away from the towers there is only bank
+            return size_t(std::count_if(puffs.begin(), puffs.end(), [&](const auto& p) { return dot({o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]}, north) > 12e3; }));
+        };
+        const auto shared = HighClouds({clear, wind, [&](const Tile&) { return five; }, 1}).tile(t);
+        whole.add(t, shared);
+        size_t each = 0;
+        for (const auto& s : five) {
+            const auto own = HighClouds({clear, wind, [&](const Tile&) { return std::vector<W::Thunderstorm>{s}; }, 1}).tile(t);
+            each += far(own), alone.add(t, own);
+        }
+        printf("Five banks have %zu Gaussians alone and %zu in one tile of %zu, and hide %.3f and %.3f\n", each, far(shared), shared.size(), alone.hides(), whole.hides());
+        check(each > 100000 && shared.size() <= HighClouds::mostPuffs, "a tile has a largest size with its banks as well");
+        check(far(shared) > 15000 && far(shared) < HighClouds::mostPuffs / 3, "a bank takes its share of the room");
+        check(alone.hides() > .5 && whole.hides() > .8 * alone.hides(), "a bank with less room still hides");
+    }
     // ---- Composing things of parts
     {
         using namespace parametric::compose;
