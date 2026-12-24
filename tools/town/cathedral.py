@@ -25,9 +25,10 @@ ARM = 15.9                           # and of the end of the transept
 LOW, LOW_RISE = 6.2, 3.6             # where the arches and vaults of the aisles start, and their rise
 HIGH, RISE = 14.5, 7.                # the same for the nave
 TOP, RIDGE = 22.6, 31.6
-# Walls have joints between their blocks. Sills, columns, ribs, steps and tracery
-# are single stones.
-WALLS, STONE, PIERS, WEB, ROOF = "limestone-wall", "limestone-stone", "limestone-pier", "plaster-white", "slate"
+# Walls have joints between their blocks. Sills, shafts, steps and tracery are
+# single stones. The vaults are plastered, with ribs a shade darker.
+WALLS, STONE, PIERS = "limestone-wall", "limestone-stone", "limestone-pier"
+WEB, RIBS, ROOF = "plaster-white", "plaster-rib", "slate"
 
 
 # ---- Plates in the axes of the church
@@ -189,13 +190,13 @@ def aisle(m, p0, count):
         c = p0 + (k + .5) * BAY
         m.add(STONE, move(turn(tracery(3., 6.3, 1.3, 2.), 90), AISLE + WALL * .55, 0, Z0 - c), move(turn(tracery(14.9, 18.2, 1.35, 2.1), 90), FACE + WALL * .55, 0, Z0 - c))
         m.add(WEB, at(web(half, BAY / 2, LOW, LOW_RISE, .18, 6), mid, c), at(web(FACE + .1, BAY / 2, HIGH, RISE), 0, c))
-        m.add(STONE, *[at(r, mid, c) for r in ribs(half, BAY / 2, LOW, LOW_RISE, .1, 6)], *[at(r, 0, c) for r in ribs(FACE + .1, BAY / 2, HIGH, RISE)])
+        m.add(RIBS, *[at(r, mid, c) for r in ribs(half, BAY / 2, LOW, LOW_RISE, .1, 6)], *[at(r, 0, c) for r in ribs(FACE + .1, BAY / 2, HIGH, RISE)])
         m.add(STONE, block(AISLE + WALL - .05, 2.7, c - BAY / 2, AISLE + WALL + .12, 2.95, c + BAY / 2))
     for k in range(count + 1):
         p = p0 + k * BAY
         m.add(PIERS, at(pier(LOW), PIER, p))
         m.add(STONE, at(shaft(LOW + .9, HIGH), FACE + .02, p), at(shaft(.7, LOW, .16), AISLE - .02, p))
-        m.add(STONE, at(arch_rib(half, LOW, LOW_RISE, .5, .34, 6), mid, p), at(arch_rib(FACE + .1, HIGH, RISE, .55, .42), 0, p))
+        m.add(RIBS, at(arch_rib(half, LOW, LOW_RISE, .5, .34, 6), mid, p), at(arch_rib(FACE + .1, HIGH, RISE, .55, .42), 0, p))
         if 0 < k < count or (k == count and p0 > CROSS):
             # A pillar beyond the aisle holds the high vault with an arch.
             shape = [(12.2, -5.5), (14.5, -5.5), (14.5, 5.8), (14., 6.7), (14., 11.6), (13.7, 12.2), (13.7, 14.9), (12.2, 14.9)]
@@ -234,7 +235,7 @@ def transept_arm(m):
     h = (ARM - FACE - WALL) / 2 + .1
     vault_mid = FACE + WALL + h - .1
     m.add(WEB, at(web(h, 5.6, HIGH, RISE), vault_mid, c))
-    m.add(STONE, *[at(r, vault_mid, c) for r in ribs(h, 5.6, HIGH, RISE, .15)])
+    m.add(RIBS, *[at(r, vault_mid, c) for r in ribs(h, 5.6, HIGH, RISE, .15)])
     for p in (CROSS + .02, CHOIR - .02):
         m.add(STONE, at(shaft(.7, HIGH, .2), ARM - .05, p))
 
@@ -259,7 +260,7 @@ def tower(m):
     m.add(STONE, at(tracery(12.2, 17., 1., 1.8), mid, t / 2), move(turn(tracery(3., 6.3, 1.1, 1.8), 90), x1 - t / 2, 0, Z0 - c), move(turn(tracery(12.2, 17., 1., 1.8), 90), x1 - t / 2, 0, Z0 - c))
     room = TOWER / 2 - t + .08
     m.add(WEB, place(web(room, room, LOW, 4.1, .2, 6)))
-    m.add(STONE, *[place(r) for r in ribs(room, room, LOW, 4.1, .12, 6)])
+    m.add(RIBS, *[place(r) for r in ribs(room, room, LOW, 4.1, .12, 6)])
     for y in (10.8, 24.):
         m.add("wood", place(box(-room, y, -room, room, y + .3, room)))
     for y, out in ((10.6, .16), (22.3, .22), (24.9, .16), (body - .5, .45)):
@@ -339,7 +340,7 @@ def apse(m):
     for k in range(6):
         c, s = corners[k]
         path = np.stack([far * (r + .1) * c, HIGH + RISE * np.interp(far, t[8:], h[8:]), -far * (r + .1) * s], 1)
-        m.add(STONE, at(sweep(path, (s, 0, c), [(-.14, -.3), (.14, -.3), (.14, .1), (-.14, .1)]), 0, APSE))
+        m.add(RIBS, at(sweep(path, (s, 0, c), [(-.14, -.3), (.14, -.3), (.14, .1), (-.14, .1)]), 0, APSE))
         m.add(STONE, at(shaft(.7, HIGH, .17), (r - .03) * c, APSE + (r - .03) * s))
         if 0 < k < 5:
             out = lambda s_, k=k: at(turn(s_, 36 * k + 90), 0, APSE)
@@ -419,7 +420,7 @@ def cathedral():
             m.solids.append((name, *mirror((v, f, uv))))
     c, porch = (CROSS + CHOIR) / 2, (NAVE - 1.4) / 2
     m.add(WEB, at(web(FACE + .1, 5.55, HIGH, RISE), 0, c), at(web(FACE + .1, porch, HIGH, RISE), 0, NAVE - porch))
-    m.add(STONE, *[at(r, 0, c) for r in ribs(FACE + .1, 5.55, HIGH, RISE, .16)], *[at(r, 0, NAVE - porch) for r in ribs(FACE + .1, porch, HIGH, RISE)])
+    m.add(RIBS, *[at(r, 0, c) for r in ribs(FACE + .1, 5.55, HIGH, RISE, .16)], *[at(r, 0, NAVE - porch) for r in ribs(FACE + .1, porch, HIGH, RISE)])
     west_front(m)
     apse(m)
     # Roofs: two slopes over nave and choir, and two over the transept.

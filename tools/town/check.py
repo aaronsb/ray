@@ -55,6 +55,7 @@ class Mesh:
 
 
 JOINTS = "limestone-wall", "limestone-floor", "footing-wall", "plaster", "roof-tile", "slate", "cobbles"
+PLAIN = "plaster-rib",  # a rib has no courses, and its texture follows the curve
 
 
 def textured(name, mesh, at=(0, 0, 0), floors=(0.,)):
@@ -62,7 +63,7 @@ def textured(name, mesh, at=(0, 0, 0), floors=(0.,)):
     and floors are the heights of the houses in a row."""
     found = []
     p, uv = mesh.v[mesh.f], mesh.uv
-    joints = np.array([m.startswith(JOINTS) for m in mesh.material])
+    joints = np.array([m.startswith(JOINTS) and m not in PLAIN for m in mesh.material])
     a, b, c, d = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0], uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
     face = np.cross(a, b)
     size = np.linalg.norm(face, axis=1)

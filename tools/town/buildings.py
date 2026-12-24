@@ -17,7 +17,7 @@ from solids import (Model, arch, area, box, circle, column, extrude, lathe, lay,
 # such as a sill, a column or a step. A pier is built of large blocks, and the
 # slabs of a floor have a pattern of their own.
 COLORS = {"limestone-wall": (.56, .52, .44), "limestone-stone": (.56, .52, .44), "limestone-pier": (.56, .52, .44), "limestone-floor": (.56, .52, .44), "cobbles": (.30, .29, .27),
-          "plaster-white": (.72, .69, .62), "plaster-ochre": (.66, .50, .28), "plaster-rose": (.62, .40, .32), "plaster-green": (.42, .47, .36),
+          "plaster-white": (.72, .69, .62), "plaster-rib": (.60, .54, .44), "plaster-ochre": (.66, .50, .28), "plaster-rose": (.62, .40, .32), "plaster-green": (.42, .47, .36),
           "roof-tile-red": (.42, .16, .09), "roof-tile-brown": (.28, .15, .09), "slate": (.13, .15, .18),
           "footing-wall": (.34, .32, .29), "footing-stone": (.34, .32, .29), "flagstones": (.30, .29, .27), "concrete": (.46, .46, .44), "terracotta": (.42, .16, .09),
           "wood": (.30, .19, .10), "timber": (.17, .10, .06), "frame": (.09, .06, .045), "iron": (.05, .055, .06), "straw": (.66, .50, .28),
