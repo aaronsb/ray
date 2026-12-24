@@ -562,8 +562,9 @@ struct RayRenderer::SplatPass {
             if (vk->vkGetQueryPoolResults(device, shaded, first / 2, batches, sizeof(ran), ran, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
                 std::array<double, mostBatches> layers{};
                 for (uint32_t k = 0; k < batches; ++k) layers[k] = double(ran[k]) / pixels;
-                if (batches == 1) plan.drawn(layers[0]);
-                else if (batches == mostBatches) plan.drawn(layers, slot.cuts);
+                if (batches == mostBatches) plan.drawn(layers, slot.cuts);
+                else if (batches == 1 && vk->vkGetQueryPoolResults(device, queries, first, 1, 8, n, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                    plan.drawn(layers[0], double(n[0]) / pixels);
             }
             if (log) {
                 vk->vkGetQueryPoolResults(device, queries, first, batches, sizeof(n) / 2, n, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
@@ -993,7 +994,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, int target) {
     begin.pClearValues = clear;
     const uint32_t firstQuery = choose || (main && p.log) ? p.countBatches(cmd, batches, cuts) : UINT32_MAX;
     const auto count = [&](uint32_t query, bool start) {
-        if (firstQuery == UINT32_MAX || !p.log) return;
+        if (firstQuery == UINT32_MAX || (batches > 1 && !p.log)) return;
         if (start) vk->vkCmdBeginQuery(cmd, p.queries, firstQuery + query, VK_QUERY_CONTROL_PRECISE_BIT);
         else vk->vkCmdEndQuery(cmd, p.queries, firstQuery + query);
     };
