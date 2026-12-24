@@ -57,7 +57,7 @@ Ray draws a body of liquid and does not ask how it came to be there. For each on
 | Substance | Index of refraction, absorption, scattering, density and surface tension |
 | Wind and fetch | Speed and direction over it, and how far the wind has blown over liquid |
 
-The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a placeholder for a generator, and all of them share one wind and one set of waves. An ocean needs the extent of a whole ball in `hitLake()` and in the choice of the shader for a block. The mirror already works for it.
+The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a placeholder for a generator, and all of them share one wind and one set of waves. A radius of 0 stands for the whole ball. In a test the level of the first lake went all around the planet, seen from the shore, from hills and from 180 km up, at 7 to 11 ms for a frame.
 
 ## Evidence, 23 December 2026
 
@@ -85,15 +85,22 @@ The numbers of a substance decide the character of its waves. Values for Titan a
 
 ### The first lake
 
-Measured on an RX 7900 XTX at 1833 x 997, with the camera at rest. "Before" is the version in which each pixel sent one ray toward a facet drawn by chance. Times of the same view differ by up to 1.5 ms from run to run.
+Measured on an RX 7900 XTX at 1833 x 997, with the camera at rest. "Before" is the version in which each pixel sent one ray toward a facet drawn by chance.
 
-| View | Whole frame before | Now | The same land without liquid | Grain before | Now |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| From the shore | 16.9 ms | 11.6 ms | 11.3 ms | 16.6 | 0.3 |
-| Toward the bed near the shore | 19.8 ms | 12.6 ms | 10.4 ms | 17.6 | 0.2 |
-| Trees at the far shore, 120 mm | 31.9 ms | 15.8 ms | - | 17.1 | 0.2 |
-| From a hill, 190 m up | 14.5 ms | 12.1 ms | 11.5 ms | 12.7 | 0.1 |
-| From 760 m up | 11.5 ms | 10.0 ms | - | 3.6 | 2.0 |
+| View | Whole frame before | Now | Grain before | Now |
+| --- | ---: | ---: | ---: | ---: |
+| From the shore | 16.9 ms | 10.6 ms | 16.6 | 0.3 |
+| Toward the bed near the shore | 19.8 ms | 12.0 ms | 17.6 | 0.2 |
+| Trees at the far shore, 120 mm | 31.9 ms | 15.3 ms | 17.1 | 0.2 |
+| From a hill, 190 m up | 14.5 ms | 10.6 ms | 12.7 | 0.1 |
+| From 760 m up | 11.5 ms | 10.0 ms | 3.6 | 2.0 |
+
+The cost of the liquid itself comes from three versions of the scene, each started twice in turn under the same load:
+
+| View | With the lake | Its hollow and trees without liquid | Without a lake |
+| --- | ---: | ---: | ---: |
+| From the shore | 10.6 ms | 8.8 ms | 6.5 ms |
+| From a hill, 190 m up | 10.6 ms | 8.9 ms | 9.4 ms |
 
 Grain is the mean difference between a pixel and the median of its 3 x 3 neighbors, in steps of 255, over the half of the lake that is farther away. What is left from 760 m up is in the light from below and in the glint, not in the mirror. The mirror pass itself takes 0.25 to 0.56 ms. From the shore 0.3 % of the pixels of the lake send a ray, from the hill 6 %.
 
@@ -107,7 +114,7 @@ Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker fro
 - Rays meet triangles only. Beside the picture the mirror misses distant forest, which is splats.
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
-- How much slope a wind gives is measured for water on the Earth (Cox and Munk 1954). For other liquids and airs it is a guess.
+- How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. So is how the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s.
 
 ## Experiments, in order
 
