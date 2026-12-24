@@ -249,12 +249,14 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     }
     if (bare) surface = pcgHash(~surface);
     float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
-    int level = int(ceil(log2(wide))), broadLevel = level+2;
+    float size = log2(wide);
+    int level = int(ceil(size)), broadLevel = level+2;
     // On land a change of level must not show as a ring around a walker. Each
-    // cell takes it at a distance of its own, and the wide cell is always one
-    // that has collected rays before the change, as itself or as the fine one.
+    // coarse cell gives way to finer ones at a distance of its own, and the wide
+    // cell is always one that has collected rays before, as itself or as a fine one.
     if (!shape) {
-        level = int(ceil(log2(wide)+.35*float(cellKey(p,n,surface,level+1) >> 8)/16777216.));
+        uint own = cellKey(p,n,surface,int(ceil(size-.5))+1) >> 8;
+        level = int(ceil(size+.35*(float(own)/16777216.-.5)));
         broadLevel = (level+2) & ~1;
     }
     uint tag, broadTag;
