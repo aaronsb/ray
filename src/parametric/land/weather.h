@@ -56,7 +56,9 @@ class Weather {
     static bool knows(const std::string& name);
 
     explicit Weather(int64_t seed = 1) : Weather(seed, Look()) {}
-    Weather(int64_t seed, const Look& look);
+    Weather(int64_t seed, const Look& look) : Weather(seed, look, Planet(seed), Planet::start) {}
+    Weather(int64_t seed, const Planet& planet, const Vec& fair) : Weather(seed, Look(), planet, fair) {}
+    Weather(int64_t seed, const Look& look, const Planet& planet, const Vec& fair);
     bool kinds() const;
 
     // Share of the sky that clouds cover around a place, 0 to 1, with the

@@ -200,7 +200,7 @@ Weather::Air::Kinds::Kinds(const Air& air) {
             const auto at = [](int k) { return (k - spare + .5) / coarse * 2 - 1; };
             // On the ground, which does not turn with the sky.
             const Vec up = towards(line / wide, at(i), at(line % wide));
-            drops[size_t(line) * wide + i] = Four{float(air.planet.height(up, 100e3) + air.look.rise * std::max(0.f, air.look.spread(up)))};
+            drops[size_t(line) * wide + i] = Four{float(air.planet.surface(up, 100e3) + air.look.rise * std::max(0.f, air.look.spread(up)))};
         }
     });
 }
@@ -282,7 +282,6 @@ void Weather::Air::Kinds::read(const Air& air, const Vec& up, Four& from, Four& 
 void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const {
     const Air& a = *this;
     const auto& kinds = a.kinds();
-    static const Vec home = unit(Planet::start);
     const float ground = float(cell / Planet::radius);
     // The mean over the planet comes out near .6 without this.
     const F shift = look.kinds() ? beyond(F{} + float(look.cover)) - beyond(F{} + .6f) : F{};
@@ -567,7 +566,7 @@ void Weather::Air::face(const std::string& name) {
             const Vec e = unit(cross(up, {0, 1, 0}));
             return std::array<Vec, 3>{e, cross(e, up), up};
         };
-        const auto to = compass(name == "thunderstorm" ? beforeStorms() : example(n.state, n.front)), at = compass(unit(Planet::start));
+        const auto to = compass(name == "thunderstorm" ? beforeStorms() : example(n.state, n.front)), at = compass(home);
         for (int i = 0; i < 3; ++i) turn[size_t(i)] = at[0] * to[0][size_t(i)] + at[1] * to[1][size_t(i)] + at[2] * to[2][size_t(i)];
     }
 }

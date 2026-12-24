@@ -229,7 +229,7 @@ Weather::Air::Storms::Storms(const Air& air) : air(air) {
 // A place some 55 km before a line of storms, with little else in the sky.
 Vec Weather::Air::beforeStorms() const {
     const Storms storms(*this);
-    Vec best = unit(Planet::start);
+    Vec best = home;
     double most = -1e9;
     for (const Thunderstorm& s : storms.all) {
         if (!s.line || s.age < .35 || s.age > .7) continue;

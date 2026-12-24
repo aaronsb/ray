@@ -197,10 +197,9 @@ struct Vortex {
     }
 };
 
-inline std::vector<Vortex> vorticesOf(int64_t seed) {
+inline std::vector<Vortex> vorticesOf(int64_t seed, const Vec& home) {
     std::vector<Vortex> out;
     Random random{tupleHash({seed, 52})};
-    const Vec home = unit(Planet::start);
     const auto add = [&](double lat, double lon, double away, Vortex v) {
         const double y = std::sin(lat * M_PI / 180), r = std::sqrt(1 - y * y);
         v.center = {r * std::cos(lon * M_PI / 180), y, r * std::sin(lon * M_PI / 180)};
@@ -245,6 +244,7 @@ using namespace airy;
 struct Weather::Air {
     int64_t seed;
     Planet planet;
+    Vec home; // the middle of the fair weather, of length 1
     std::vector<Vortex> vortices;
     std::vector<Wave> eddies, streaks, puffs, tones;
     std::vector<Small> lows; // where they started
@@ -271,7 +271,7 @@ struct Weather::Air {
     Vec turned(const Vec& a) const { return look.kinds() ? Vec{dot(turn[0], a), dot(turn[1], a), dot(turn[2], a)} : a; }
     Vec back(const Vec& a) const { return look.kinds() ? turn[0] * a[0] + turn[1] * a[1] + turn[2] * a[2] : a; }
 
-    Air(int64_t seed, const Look& look);
+    Air(int64_t seed, const Look& look, const Planet& planet, const Vec& fair);
     void columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const;
     // In the sky, before any turn. At a warm front, that many km ahead of it.
     Vec example(State state, float front = 0) const;

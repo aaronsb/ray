@@ -113,7 +113,7 @@ vec3 airScale(out vec3 sun) {
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
 void adaptEye() {
-    if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
+    if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);

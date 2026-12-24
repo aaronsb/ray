@@ -7,6 +7,7 @@ struct Flat {
     vec2 at;     // the middle, in units of the depth
     vec3 dx, dy; // the way in space that moves it by a pixel
     float scale; // pixels to a meter
+    vec3 ray;    // the way there, for each unit of its depth
 };
 
 // False if none of it is in view.
@@ -26,6 +27,7 @@ bool flatten(mat3 cov, vec3 d, vec3 right, vec3 down, vec3 forward, float focal,
         f.at = lean+(vec2(dot(off,right),dot(off,down))-lean*dot(off,forward))/depth;
     }
     f.scale = focal/depth;
+    f.ray = forward+lean.x*right+lean.y*down;
     f.dx = (right-lean.x*forward)*f.scale;
     f.dy = (down-lean.y*forward)*f.scale;
     return true;

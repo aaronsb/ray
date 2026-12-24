@@ -2,7 +2,7 @@
 
 namespace parametric {
 
-Weather::Air::Air(int64_t seed, const Look& look) : seed(seed), planet(seed), vortices(vorticesOf(seed)), look(look) {
+Weather::Air::Air(int64_t seed, const Look& look, const Planet& planet, const Vec& fair) : seed(seed), planet(planet), home(unit(fair)), vortices(vorticesOf(seed, home)), look(look) {
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
     for (double wave = 3000e3; wave > 20e3; wave /= 2) streaks.emplace_back(seed, wave, 2);
     for (double wave = 768e3; wave > 2e3; wave /= 2) puffs.emplace_back(seed, wave, 3);
@@ -24,7 +24,6 @@ Weather::Air::Air(int64_t seed, const Look& look) : seed(seed), planet(seed), vo
                 v.turns *= .5;
             }
     stir();
-    const Vec home = unit(Planet::start);
     const F3 v = flow({F{} + float(home[0]), F{} + float(home[1]), F{} + float(home[2])}, 0);
     street = small3(unit({v.x[0], v.y[0], v.z[0]})), rolls = {Wave(seed, 10e3, 12), Wave(seed, 5e3, 12)};
     narrowness();
@@ -152,7 +151,7 @@ double Weather::Air::base(const Vec& up) const {
         return c.layers[Lower].base;
     }
     const F3 p{F{} + float(up[0]), F{} + float(up[1]), F{} + float(up[2])};
-    const Vec d = up - unit(Planet::start);
+    const Vec d = up - home;
     const double far = rules::step(100 * km, 1000 * km, std::sqrt(dot(d, d)));
     return 1450 + far * rules::clip(250 + 330. * bases(p)[0], -250, 750);
 }
@@ -192,7 +191,6 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
         hidden += tall * tall * (1 - seen * seen);
         if (any(tall * seen)) known += tall * seen * (cells ? w.cells(at) : w(at));
     };
-    static const Vec home = unit(Planet::start);
     const F dx = p.x - float(home[0]), dy = p.y - float(home[1]), dz = p.z - float(home[2]);
     const F t0 = tones[0](p), t1 = tones[1](q), t2 = tones[2](q), t3 = tones[3](p), t4 = tones[4](p);
     const F away = root(dx * dx + dy * dy + dz * dz), blur = puffs[0](p) * .5f + puffs[1](p) * .3f;
@@ -498,7 +496,7 @@ std::vector<Weather::Cloud> Weather::clouds(const Tile& tile) const {
     if (tile.level != cloudLevel) return out;
     const Vec origin = tile.origin();
     // A whole tile of heights costs as much as a hundred single ones.
-    const auto ground = air->planet.ground(tile);
+    const auto ground = air->planet.surface(tile);
     const auto height = [&](double x, double z) { return ground.heightAt(std::clamp(x - tile.west(), 0., tile.size()), std::clamp(z - tile.north(), 0., tile.size())); };
     for (const auto& p : air->placed({tile})) {
         const double reach = .6 * models()[p.model].wide * p.scale;
@@ -654,12 +652,12 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
     // around them too.
     constexpr int grid = 16, wider = grid + 3;
     std::array<double, wider * wider> ground, base;
-    const auto inside = air->planet.ground(tile);
+    const auto inside = air->planet.surface(tile);
     for (int k = 0; k < wider * wider; ++k) {
         const auto [x, z] = middle((k % wider - 1) * double(cells / grid), (k / wider - 1) * double(cells / grid));
         const Vec up = towards(tile.face, x, z);
         const int i = k % wider - 1, j = k / wider - 1, step = cells / grid;
-        ground[k] = i >= 0 && j >= 0 && i <= grid && j <= grid ? inside.height[size_t(j * step) * (cells + 1) + i * step] : air->planet.height(up, tile.cell());
+        ground[k] = i >= 0 && j >= 0 && i <= grid && j <= grid ? inside.height[size_t(j * step) * (cells + 1) + i * step] : air->planet.surface(up, tile.cell());
         base[k] = air->base(up);
     }
     for (int j = 1; j < wider - 1; ++j)
@@ -707,7 +705,7 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
 
 // ---- Weather
 
-Weather::Weather(int64_t seed, const Look& look) : air(std::make_shared<const Air>(seed, look)) {}
+Weather::Weather(int64_t seed, const Look& look, const Planet& planet, const Vec& fair) : air(std::make_shared<const Air>(seed, look, planet, fair)) {}
 bool Weather::kinds() const { return air->look.kinds(); }
 std::string Weather::substance(uint8_t which) const { return which == 0 ? "drops" : which == 1 ? "ice" : air->look.of; }
 Weather::Vec Weather::along(const Vec& up) const {

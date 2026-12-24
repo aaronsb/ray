@@ -1,6 +1,7 @@
 #include "ray_renderer.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "show.h"
 #include "stats.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
@@ -58,8 +59,8 @@ void RayRenderer::initResources() {
             else
                 m_radianceProbe = image.convertToFormat(QImage::Format_RGBA8888);
         }
-        m_field.bounce = qEnvironmentVariableIsSet("RAY_FIELD_BOUNCE");
-        m_field.coverage = qEnvironmentVariableIsSet("RAY_FIELD_COVERAGE");
+        m_field.bounce = qEnvironmentVariableIsSet("RAY_FIELD_BOUNCE") || asked() == Show::Bounce;
+        m_field.coverage = qEnvironmentVariableIsSet("RAY_FIELD_COVERAGE") || asked() == Show::Patches;
         printf("Light field: %s\n", m_field.room ? "room projection" : "world-space surfaces");
         printf("Loaded scene from %s\n", qPrintable(m_scenePath));
 
@@ -143,7 +144,8 @@ void RayRenderer::initResources() {
                     printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
                     sceneData.weather = "fair";
                 }
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, parametric::Weather::Look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf}, models, covers);
+                const parametric::Weather::Look look{sceneData.weather, sceneData.cloudCover, sceneData.cloudsOf};
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet ? std::optional(sceneData.planetSpec) : std::nullopt, sceneData.clearing, look, models, covers);
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
@@ -282,6 +284,7 @@ void RayRenderer::releaseSwapChainResources() {
 }
 
 void RayRenderer::releaseResources() {
+    if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
     m_splatPass.reset();
     m_livePass.reset();
     m_levelPass.reset();
@@ -1109,7 +1112,7 @@ void RayRenderer::moveInstances(VkCommandBuffer cmd, uint32_t first, uint32_t co
         rec.xform.worldFromLocal(gpu[i].worldFromLocal);
         gpu[i].meshId = rec.meshId;
         gpu[i].materialId = rec.materialId;
-        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u);
+        gpu[i].flags = (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | rec.tile << 8;
         gpu[i].changedPose = 0;
         if (m_worldTree) m_worldTree->write(first + i);
     }
@@ -1160,7 +1163,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
+        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) | rec.tile << 8 |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -1408,6 +1411,7 @@ void RayRenderer::createComputePipeline() {
         uint32_t ownMeshes;
         VkBool32 hasLand;
         VkBool32 shapesMove;
+        uint32_t show;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1425,7 +1429,8 @@ void RayRenderer::createComputePipeline() {
         false,
         m_land ? uint32_t(ownInstances()) : 0,
         bool(m_land),
-        m_scene && m_scene->animated.count("shape")
+        m_scene && m_scene->animated.count("shape"),
+        uint32_t(showing())
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1440,7 +1445,8 @@ void RayRenderer::createComputePipeline() {
         {9, offsetof(DisplaySettings, matteShapes), sizeof(VkBool32)},
         {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
-        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)}
+        {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
+        {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -2708,7 +2714,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     // Never import camera samples from another view, edit, or pupil.
-    const bool aa = !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
+    const bool aa = showing() == Show::Picture && !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
         !m_field.clear && !m_field.relight && !m_field.follow && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
     if (aa && !m_aaFrames) {
         // A sliced first sweep leaves some pixels untouched for several
@@ -2740,7 +2746,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (!m_frameIndex && (!capture || autoOrbit())) pc.fieldFlags |= 4096u;
     recordField(cmdBuf, pc);
     mark(cmdBuf, "field");
-    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && !m_capturePending && !(m_worldTree && m_worldTree->lampCount)) {
+    if (m_shadowPass && !m_field.room && pc.numEmissiveLights + pc.numLights > 1 && (!m_capturePending || showing() == Show::Shadows) && !(m_worldTree && m_worldTree->lampCount)) {
         recordShadowCache(cmdBuf, pc, m_shadowReset || previousPose != m_field.pose);
         m_shadowReset = false;
         mark(cmdBuf, "shadows");
@@ -2754,7 +2760,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // A sliced dense-mesh update cannot gather neighbors from another pose.
     const bool projectLens = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
     // Like defocus, the aa gather needs a complete neighborhood from one pose.
-    const bool fringe = !m_field.room && m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture == 0 &&
+    const bool fringe = showing() == Show::Picture && !m_field.room && m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture == 0 &&
         !m_field.coverage && !m_field.bounce && hasDispersiveGlass() && (!m_levelPass || m_aaStorage); // see pass 34
     if (aa || fringe || projectLens) {
         if (aa) pc.fieldFlags |= 1024u;
@@ -3753,6 +3759,8 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    // The alpha of the picture may tell which shader drew a block. A file is opaque.
+    if (!ply) image = image.convertToFormat(QImage::Format_RGB888);
     // The camera may have moved on since the frame in the picture.
     if (m_recordedPlace && !ply) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
     return ply ? exported : image.save(filename);
