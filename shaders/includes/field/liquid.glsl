@@ -37,8 +37,9 @@ vec2 lakeSlope(vec2 at, vec2 view, float across, float along, out vec3 rest) {
 }
 
 // slope is the mean of the facets in a pixel, and wide is their spread along
-// the view and across it.
-struct LakeSide { vec3 up, normal, mirror; float share; vec3 glint; vec2 slope, wide; };
+// the view and across it. `lean` is how much more they tilt to the side for
+// each step along the view.
+struct LakeSide { vec3 up, normal, mirror; float share; vec3 glint; vec2 slope, wide; float lean; };
 
 // What lakeSky() needs to know of the facets of the last reflection.
 vec3 facetsUp = vec3(0.,1.,0.), facetsSeen = vec3(0.,-1.,0.);
@@ -76,7 +77,9 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     facetsAlong = wide*view;
     o.mirror = facetMirror(slope,o.up,d);
     o.slope = slope;
-    o.wide = vec2(wide,sqrt(max(0.,rest.x*view.y*view.y+rest.y*view.x*view.x-2.*rest.z*view.x*view.y)));
+    float both = (rest.y-rest.x)*view.x*view.y+rest.z*(view.x*view.x-view.y*view.y);
+    o.lean = both/max(1.e-9,wide*wide);
+    o.wide = vec2(wide,sqrt(max(0.,rest.x*view.y*view.y+rest.y*view.x*view.x-2.*rest.z*view.x*view.y-both*o.lean)));
     // The sun, by the share of facets that send it here.
     o.glint = vec3(0.);
     vec3 sun, color;
@@ -119,16 +122,6 @@ vec2 lakeFilm(vec3 dir) {
 bool lakeAsks(vec3 d, vec3 up) {
     vec2 size = vec2(pc.width,pc.height);
     return min(inPicture(lakeFilm(d),size),inPicture(lakeFilm(reflect(d,up)),size)) < 1.;
-}
-
-// Three numbers in one word, with one exponent for all.
-uint packLight(vec3 c) {
-    c = clamp(c,vec3(0.),vec3(65408.));
-    float most = max(c.r,max(c.g,c.b)), e = clamp(floor(log2(max(most,1.e-9)))+1.,-15.,16.);
-    float unit = exp2(e-9.);
-    if (floor(most/unit+.5) > 511.) { unit *= 2.; e += 1.; }
-    uvec3 m = uvec3(floor(c/unit+.5));
-    return m.r | m.g<<9 | m.b<<18 | uint(e+15.)<<27;
 }
 
 // Ground beside a lake is wet up to a height that varies a little, and darker

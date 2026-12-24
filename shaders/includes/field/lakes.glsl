@@ -39,6 +39,9 @@ layout(std430, binding=36) buffer LakePicture {
     // One over the distance of the nearest lake in each of 256 columns of the
     // picture, as bits. What is nearer than that shows in no lake.
     uint lakeShore[256];
+    // What a lake sees on all sides, one ray for each direction, for what the
+    // picture does not hold. Dense at the horizon.
+    uint lakeAround[2304];
     // Then in one go: the distance to the lake for each pixel, 0 for none, three
     // words for each block of 4 x 4 pixels, and five for each pixel.
     uint lakeWords[];
@@ -57,6 +60,30 @@ uint lakeRecordAt(uvec2 pixel, uvec2 size) {
 float inPicture(vec2 pixel, vec2 size) {
     return smoothstep(0.,.06*size.y,min(min(pixel.x,size.x-pixel.x),pixel.y));
 }
+
+const uvec2 aroundGrid = uvec2(96u,24u);
+// From the turn around `up` and the height above the horizon, both 0 to 1.
+vec3 aroundDirection(vec2 at, vec3 up) {
+    float turn = 6.2831853*at.x, lift = 1.5707963*at.y*at.y;
+    vec3 east = normalize(cross(vec3(0.,0.,1.),up)), south = cross(up,east);
+    return cos(lift)*(cos(turn)*east+sin(turn)*south)+sin(lift)*up;
+}
+vec2 aroundPlace(vec3 dir, vec3 up) {
+    vec3 east = normalize(cross(vec3(0.,0.,1.),up)), south = cross(up,east);
+    float lift = asin(clamp(dot(dir,up),0.,1.)), turn = atan(dot(dir,south),dot(dir,east)+1.e-9)/6.2831853;
+    return vec2(turn < 0. ? turn+1. : turn,sqrt(lift/1.5707963));
+}
+
+// Three numbers in one word, with one exponent for all.
+uint packLight(vec3 c) {
+    c = clamp(c,vec3(0.),vec3(65408.));
+    float most = max(c.r,max(c.g,c.b)), e = clamp(floor(log2(max(most,1.e-9)))+1.,-15.,16.);
+    float unit = exp2(e-9.);
+    if (floor(most/unit+.5) > 511.) { unit *= 2.; e += 1.; }
+    uvec3 m = uvec3(floor(c/unit+.5));
+    return m.r | m.g<<9 | m.b<<18 | uint(e+15.)<<27;
+}
+vec3 unpackLight(uint bits) { return vec3(bits & 511u,(bits>>9) & 511u,(bits>>18) & 511u)*exp2(float(bits>>27)-24.); }
 
 // Where a facet of this slope sends a ray. A facet that looks away from the eye
 // is hidden by one that does not, and a ray that starts out downward meets

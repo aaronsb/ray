@@ -1187,7 +1187,6 @@ bool lakeApart = false;
 LakeSide lakeSeen;
 uint lakeIs = 0u;
 float lakeFar = 0., lakeDeep = 1.;
-vec3 lakeAny = vec3(0.); // the mean of the sky in it
 float lakeAhead = 0.; // how far a mirrored ray went, 0 for the sky
 #endif
 // A matte surface at the end of a path, still to be lit.
@@ -1222,7 +1221,6 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     float mirrorFar = 0.;
     lakeApart = false;
     lakeDeep = 1.;
-    lakeAny = vec3(0.);
     lakeAhead = 0.;
     if (lakeLooks) {
         // The ray starts on the lake, that far from the eye.
@@ -1384,7 +1382,6 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                         lakeSeen = side;
                         lakeIs = lakeMet;
                         lakeFar = lakeT;
-                        lakeAny = lakeSky();
                         reflectionWeight = 0.;
                     }
                     throughput *= 1.-side.share;
@@ -1720,7 +1717,6 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         // The picture has that in it already, over the same length of way, so
         // the share that is mirrored must not get it a second time.
         vec3 dark = throughAir(vec3(0.),ray0,firstDepth), keeps = throughAir(vec3(1.),ray0,firstDepth)-dark;
-        lakeAny = lakeAny*keeps+dark;
         color = (color+lamps)*keeps+(1.-lakeSeen.share)*dark;
         if (any(isnan(color)) || any(isinf(color))) color = vec3(0.);
         return color;
@@ -1902,7 +1898,7 @@ void leaveLake(ivec2 pixel, vec3 color) {
     lakeWords[to+1u] = packHalf2x16(vec2(c.b,lakeSeen.share));
     lakeWords[to+2u] = packHalf2x16(lakeSeen.slope);
     lakeWords[to+3u] = packHalf2x16(lakeSeen.wide);
-    lakeWords[to+4u] = packLight(open*lakeAny);
+    lakeWords[to+4u] = floatBitsToUint(lakeSeen.lean);
 }
 
 // The ray that a flat lake mirrors in this pixel, if there is one and the
@@ -1916,8 +1912,30 @@ bool rayFromLake(ivec2 pixel, inout Ray ray) {
     return true;
 }
 
+// One of the rays to all sides, from a place a little above the lake that this
+// picture shows, or the first of them.
+int lakeTurned = -1;
+bool rayAround(uint n, inout Ray ray, out vec3 eyeRay) {
+    eyeRay = ray.direction;
+    if (n >= aroundGrid.x*aroundGrid.y || lakesSeen == 0u) return false;
+    Lake lake = lakes[findLSB(lakesSeen)];
+    vec3 p = lake.place.xyz;
+    if (lake.place.w <= 0.) p = pc.camPos-(airHeight(pc.camPos)-lake.glow.w)*normalize(pc.camPos+vec3(0.,airRadius,0.));
+    vec3 up = normalize(p+vec3(0.,airRadius,0.));
+    p += 2.*up;
+    lakeTurned = int(n);
+    lakeFar = max(1.,distance(p,pc.camPos));
+    eyeRay = (p-pc.camPos)/lakeFar;
+    ray = Ray(p,aroundDirection((vec2(n%aroundGrid.x,n/aroundGrid.x)+.5)/vec2(aroundGrid),up));
+    return true;
+}
+
 // Leaves what that ray found for its block of pixels.
 void leaveLook(ivec2 pixel, vec3 eyeRay, vec3 color) {
+    if (lakeTurned >= 0) {
+        lakeAround[lakeTurned] = packLight(lakeExposure*throughAir(color,eyeRay,lakeFar));
+        return;
+    }
     vec3 c = min(lakeExposure*throughAir(color,eyeRay,lakeFar),vec3(65000.));
     uint to = lakeBlockAt(uvec2(pixel)/4u,uvec2(pc.width,pc.height));
     lakeWords[to] = packHalf2x16(c.rg);
@@ -2270,7 +2288,11 @@ void main() {
     ivec2 pixel = ivec2(cell * pc.pixelStride);
     if (glossy) pixel = ivec2(0);
 #ifdef LAKES
-    if (lakeLooks) pixel = 4*ivec2(gl_GlobalInvocationID.xy)+ivec2(1,2);
+    // Whole rows of workgroups below those for the blocks look around.
+    uint around = 0u, blockRows = (lakeBlocks(uvec2(pc.width,pc.height)).y+15u)/16u*16u;
+    bool looksAround = lakeLooks && gl_GlobalInvocationID.y >= blockRows;
+    if (looksAround) around = (gl_GlobalInvocationID.y-blockRows)*16u*gl_NumWorkGroups.x+gl_GlobalInvocationID.x;
+    if (lakeLooks) pixel = looksAround ? ivec2(0) : 4*ivec2(gl_GlobalInvocationID.xy)+ivec2(1,2);
 #endif
 #ifndef ROOM_FIELD
 #ifdef LAKES
@@ -2331,7 +2353,10 @@ void main() {
     Ray chief = getCameraRay(uv);
 #ifdef LAKES
     vec3 eyeRay = chief.direction;
-    if (lakeLooks && !rayFromLake(pixel,chief)) return;
+    if (looksAround) {
+        rngState = pcgHash(around);
+        if (!rayAround(around,chief,eyeRay)) return;
+    } else if (lakeLooks && !rayFromLake(pixel,chief)) return;
 #endif
     if (thisPass == 11u) {
         // The lens scratch plane is free after compositing. Record primary

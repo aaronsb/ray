@@ -2855,7 +2855,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_lakeLooks);
-        m_devFuncs->vkCmdDispatch(cmdBuf, ((pc.width + 3) / 4 + 15) / 16, ((pc.height + 3) / 4 + 15) / 16, 1);
+        // One ray for a block of 4 x 4 pixels, then 2304 to all sides.
+        const uint32_t across = ((pc.width + 3) / 4 + 15) / 16;
+        m_devFuncs->vkCmdDispatch(cmdBuf, across, ((pc.height + 3) / 4 + 15) / 16 + (2304 + 256 * across - 1) / (256 * across), 1);
     }
     bindPass(cmdBuf, UINT32_MAX);
     mark(cmdBuf, "camera");
