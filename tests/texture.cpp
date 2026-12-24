@@ -287,6 +287,17 @@ static void testPane() {
         for (int k = 0; k < 3; ++k) glass.at(x, y)[k] = line ? 0.f : float(.08 + .8*std::pow(.5 + .5*std::sin(1.7*ring + 2.4*part + 2.1*k), 2));
     }
     const Sampler picture{decoded(compress(levels(glass), Kind::Color))};
+    // The faces of the glass, against light that goes to and fro between them.
+    double before = 1;
+    for (double angle : {0., 40., 60., 80., 88.}) {
+        const double c = std::cos(angle*M_PI/180), f = glsl::fresnel(float(c), 1.5f);
+        double inside = 1 - f, passed = 0;
+        for (int i = 0; i < 200; ++i) { passed += inside*(1 - f); inside *= f*f; }
+        const double share = glsl::paneShare(float(c));
+        require(std::abs(share - passed/(.96/1.04)) < 1e-4 && share <= before + 1e-6, "the light that a slanted pane lets through");
+        before = share;
+    }
+    require(std::abs(glsl::paneShare(1) - 1) < 1e-5 && before < .3, "a pane seen straight and flat");
     const double sunRadius = .27*M_PI/180;
     const vec3 sun = sunAt(50, 90), n(0, 0, 1); // 40 degrees off the window
     for (double far : {2., 8., 20., 60.}) {

@@ -192,7 +192,7 @@ In this first version only diffuse materials take a set. Light that bounces off 
 (instance window (at 0 5 0) glass)
 ```
 
-A pane has to be a mesh of its own, apart from the wall. With coordinates from 0 to 1 and `(repeat 1)`, the default without a `tile`, the picture fills it once. Sunlight takes the color, blurred by the size of the sun, and so do bounced light and the lamps of a landscape. The pane does not bend light, and reflects only an even sheen. Photons that cast caustics treat it as solid.
+A pane has to be a mesh of its own, apart from the wall. With coordinates from 0 to 1 and `(repeat 1)`, the default without a `tile`, the picture fills it once. Sunlight takes the color, blurred by the size of the sun, and so do bounced light and the lamps of a landscape. The picture is what passes when seen straight. At a flat angle less does, as with other glass. The pane does not bend light, and reflects only an even sheen. Photons that cast caustics treat it as solid.
 
 Still open: point lights and glowing shapes in a room shine through a pane without its color. At night that is wrong on the ground outside a lit window.
 
@@ -351,7 +351,7 @@ for adjusting a live lens.
 
 `walk` sets the eye height of the [walking camera](scene-controls.md#walk-through-a-scene)
 above the floor, in scene units. The default is 1.6, which suits a scene in
-meters. A building scaled by 0.4 wants 0.64. Walking speed, jump, step height
+meters. A building scaled by 0.4 needs 0.64. Walking speed, jump, step height
 and body width grow with it.
 
 ```lisp

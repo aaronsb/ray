@@ -39,7 +39,7 @@ vec3 paneColor(uint instance, uint face, vec3 p, vec3 d, float radius) {
         diskPlace(i,x,y);
         sum += pictureAt(set.color,clamp(at+x*a+y*b,rim,1.-rim),diskWidth*a,diskWidth*b).rgb;
     }
-    return sum/7.;
+    return sum/7.*paneShare(abs(dot(n,d)));
 }
 
 // The color of all panes between a point and a distance, and the nearest one.

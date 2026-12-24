@@ -1163,7 +1163,8 @@ Matte paneFront(Pane first, Ray ray, vec3 weight, float width, bool primary) {
     if (dot(n,ray.direction) > 0.) n = -n;
     footprint(n,ray.direction,width,across,along);
     float solid = set.mask == 0u ? 0. : pictureAt(set.mask,at,vec2(dot(perU,across),dot(perV,across)),vec2(dot(perU,along),dot(perV,along))).r;
-    vec3 albedo = mix(vec3(fresnel(-dot(n,ray.direction),1.5)),vec3(m.r,m.g,m.b),solid);
+    float f = fresnel(-dot(n,ray.direction),1.5);
+    vec3 albedo = mix(vec3(2.*f/(1.+f)),vec3(m.r,m.g,m.b),solid); // both faces of the glass reflect
     return Matte(p,n,albedo,weight,0x80000000u | first.instance,primary,0.);
 }
 
@@ -1540,7 +1541,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             vec3 refracted = refract(ray.direction,n,eta);
             bool reflectOnly = dot(refracted,refracted) < .5;
 #if FEATURE_FRESNEL
-            float F = fresnel(cosTheta,mat.ior);
+            // Out of the glass, the angle outside counts. It is a right one in total reflection.
+            float F = fresnel(entering ? cosTheta : abs(dot(refracted,n)),mat.ior);
             if (bounce == 0 && entering && !reflectOnly) {
                 reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
                 reflectionWeight = F;
@@ -1548,7 +1550,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 throughput *= 1.-F;
                 if (hitInstance < 32768u)
                     glassOwner = 0x8000u | hitInstance;
-            } else if (F > .5) {
+            } else if (entering && F > .5) { // on the way out a flat pane would never let go of it
                 reflectOnly = true;
             }
 #endif
@@ -1560,6 +1562,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.origin = hitPoint - n * EPSILON * 2.0;
                 ray.direction = refracted;
                 throughput *= baseColor;
+#if FEATURE_FRESNEL
+                // What the face reflects is lost to this path. Only the reflection
+                // split off where the camera's ray enters took its share above.
+                if (bounce > 0 || !entering) throughput *= 1.-F;
+#endif
             }
         }
 #endif
@@ -2064,7 +2071,7 @@ void main() {
     if (thisPass == 22u) { listShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 1u || thisPass == 21u || thisPass == 23u) { updateSurface(); return; }
-    if (thisPass >= 15u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
+    if (thisPass >= 15u && thisPass != 34u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 13u) { sampleAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
 
@@ -2146,6 +2153,15 @@ void main() {
 
     if (thisPass == 8u) {
         requestAA(pixel);
+        return;
+    }
+    if (thisPass == 34u) { // after 7, which reads the colors of neighbors
+        uint id = lensIndex(pixel);
+        if (lens[id].surface != 0u) lens[id].rg = lens[historyAt(id)].rg;
+        if (panes) if (lens[id].surface != 0u) {
+            lens[id].blueRadius = lens[historyAt(id)].blueRadius;
+            lens[id].work = lens[historyAt(id)].work;
+        }
         return;
     }
     if (thisPass == 7u) {
@@ -2277,11 +2293,20 @@ void main() {
         for (int y=0; y<extent.y; ++y)
             for (int x=0; x<extent.x; ++x)
             {
-                lens[lensIndex(pixel+ivec2(x,y))].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
+                uint id = lensIndex(pixel+ivec2(x,y));
+                lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
                 // Splats behind a pane take its color when they are drawn.
                 if (panes) {
-                    lens[lensIndex(pixel+ivec2(x,y))].blueRadius = packUnorm4x8(vec4(pow(paneTint,vec3(1./2.2)),0.));
-                    lens[lensIndex(pixel+ivec2(x,y))].work = floatBitsToUint(paneDepth*dot(chief.direction,forward));
+                    lens[id].blueRadius = packUnorm4x8(vec4(pow(paneTint,vec3(1./2.2)),0.));
+                    lens[id].work = floatBitsToUint(paneDepth*dot(chief.direction,forward));
+                }
+                // storeCenter() needs that place for the colors of glass.
+                if (fringing() && !antialiasing()) {
+                    lens[historyAt(id)].rg = lens[id].rg;
+                    if (panes) {
+                        lens[historyAt(id)].blueRadius = lens[id].blueRadius;
+                        lens[historyAt(id)].work = lens[id].work;
+                    }
                 }
             }
     if (subpixel) {

@@ -10,7 +10,7 @@ class PointerHold {
         float x = 0, y = 0;
     };
     // Start, and return whether the caller should now ask for the cursor to move
-    // to the center. An earlier refusal is not held against the desktop.
+    // to the center. An earlier refusal by the desktop does not count.
     bool enter(Point at, Point center) {
         last = at;
         waiting = false;

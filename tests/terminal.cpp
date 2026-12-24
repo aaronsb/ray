@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
     // Type, and see the answer above the display.
     {
         Person p(80, 24, [] { return program(true); });
-        CHECK(p.complete("> type a command, or help") && p.raw() && p.shows("Scene loaded") && p.shows("F10 eyes adapt"));
+        CHECK(p.complete("> type a command, or help") && p.raw() && p.shows("Scene loaded") && p.shows("F10 automatic exposure"));
         p.type("exposure -1");
         CHECK(p.complete("> exposure -1"));
         p.type("\r");

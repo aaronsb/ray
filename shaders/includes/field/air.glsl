@@ -1,6 +1,6 @@
 // The air of the Earth, up to 100 km. Molecules scatter blue light and thin
 // out over 8 km, haze scatters all light and thins out over 1.2 km, and ozone
-// swallows orange light near 25 km. air_tables.h makes two tables at the
+// absorbs orange light near 25 km. air_tables.h makes two tables at the
 // start. Before each frame, pass 30 follows the light along one ray for each
 // block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 const float airRadius = 6371000., airTop = 100000.;
@@ -108,13 +108,13 @@ vec3 airScale(out vec3 sun) {
     return .85*3.14159265*color/airGround(sun);
 }
 
-// Eyes open up below a closed canopy, where little light arrives, and close in
+// Exposure adapts like an eye: it rises below a closed canopy and falls in
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
 void adaptEye() {
     if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
-    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the eye closes earlier
+    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
@@ -136,7 +136,7 @@ void adaptEye() {
     if (mean < .085) want = min(pow(.085/mean,.75),lampLit() ? 4000. : 7.);
     else if (mean > (high ? .13 : .35)) want = max(pow((high ? .13 : .35)/mean,.75),.02);
     want *= eyeSet.x;
-    standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // eyes close sooner than they open
+    standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
 }
 
 // Pass 30, for one block or one cell of the map.
