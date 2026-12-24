@@ -184,7 +184,7 @@ A change names a place and never a number of a tree, since numbers change when a
 | 3 | A cell has four shares, and the first is 1 | The same to the bit |
 | 4 | The shader reads the material and stops guessing it | Within 1 of 255, but for places where it guessed wrong |
 | 5 | Far cells work out shares in place of eight tries | Less grain, the same means |
-| 6 | Climate, moisture and soil become fields, and limits between covers soft | Changes, to be looked at |
+| 6 | Climate, moisture and soil become fields, and limits between covers soft. Climate decides on plants only once the planet has a sea: without one the valley of the start is close to a desert, and its forest would go | Changes, to be looked at |
 | 7 | Needles, leaves and stones replace the drawn leaves. The four forest covers go, since they are soil with trees above it | Changes, to be looked at |
 
 ## First trial

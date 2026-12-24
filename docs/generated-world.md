@@ -80,12 +80,16 @@ The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/
 | [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) | 19.0 | 30.2 | 13.4 | 24.6 | 12.8 |
 | Our code | 5.8 | 39.9 | 8.9 | 24.3 | 21.2 |
 | Off by | -13.2 | +9.7 | -4.5 | -.3 | +8.4 |
+| A balance of energy and vapor, kept outside of the repository | 14.0 | 32.8 | 11.5 | 17.1 | 24.6 |
+| Off by | -5.0 | +2.6 | -1.9 | -7.5 | +11.8 |
 
 - **Place by place** the group agrees with the [measured map of Beck and others 2018](https://doi.org/10.1038/sdata.2018.214) on 57 % of the land.
 - **Deserts** lie at the right latitudes, 71 % of them between 15 and 35 degrees and 73 % on the measured map. There are half as many, 10 % of the land and not 19. The latitudes prove little, because rain by latitude is itself measured on the Earth.
 - **Too dry near the equator,** because rain fades inland everywhere. The study that gives the distance, 600 km, found it on land without forest, and no fading at all in the basins of the Amazon, the Congo and the Yenisei. If the air stays as wet inland as at sea, 15 % is tropical, but then only 9 % is arid.
 - **Too cold in the north,** because the curve of warmth knows no sea current. London gets 2 degrees and Moscow -1. High plateaus get too cold as well.
-- **No number was changed to fit.** The formulas are a stand-in, and a climate from a better model comes in as a field. An earlier try, a balance of heat and vapor on a grid with 363 lines, missed by up to 18 points.
+- **No number was changed to fit.** The formulas are a stand-in, and a climate from a better model comes in as a field.
+
+**The balance is an example of such a model.** On a grid of one degree it works out what the sun gives, what glows away, and how wind and storms carry warmth and vapor, mostly with published numbers. It hands its result over as a file. It fails too, by the polar group alone: northern summers come out too cool, which the [authors of the warmth part](https://doi.org/10.5194/gmd-14-2843-2021) also report of theirs. It agrees on the group for 60 % of the land. Central North America, eastern China and southern Brazil are wrongly dry, and parts of the Andes, of East Africa and of the Himalaya get 8 to 18 m of rain a year, which is too much. One number was chosen after seeing results: the sea stores heat like a layer of 70 m, as in one published model, and not of 96 m, as in another. With 96 m the cold group fails as well, by 11.3 points.
 
 **Our own planet,** which has no sea, comes out 55 % arid and 42 % cold, with hardly any tropical or polar land. This rests on one assumption: that air far from any sea is 40 % as wet as air above one. The valley of the start lies on the border between cold desert and cold steppe, with 150 mm a year, while a forest stands there today.
 

@@ -24,7 +24,7 @@ Worlds get a **standpoint classification**, after Köppen. A **standpoint** is a
 2. **Köppen and Geiger's classes are the finer division** for standpoints where water falls and can be liquid. There they hold as published.
 3. **The answers are worked out from the values of the body,** in our own generator (ADR-023). Another tool may bring its own, and the engine knows nothing of it.
 4. **The numbers behind the class also choose the cover of the ground.** So name and picture cannot disagree.
-5. **The standpoint classification map** is the sheet of a world: its map in the colors of the classes, their shares, a line across it with the numbers, and its values. It is a diagnostic, drawn by a tool beside Ray, for our worlds and for those from a file.
+5. **The standpoint classification map** is the sheet of a world: its heights, its classes in their colors, the shares and a legend. It is a diagnostic, drawn by a tool beside Ray, for our worlds and for those from a file.
 6. **A star is a temperature, a radius and a distance.**
 
 ### The four questions
