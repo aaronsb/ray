@@ -211,7 +211,8 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
                 const double turn = own.uniform(0, M_PI);
                 const Vec x = e * std::cos(turn) + f * std::sin(turn), z = f * std::cos(turn) - e * std::sin(turn);
                 const Vec at = u * (Planet::radius + (base + top) / 2 + .10 * (top - base) * own.normal(1)) - origin + e * (own.uniform(-.22, .22) * wide) + f * (own.uniform(-.22, .22) * wide);
-                put(out, at, {x, z, u}, .66f * wide, .475f * wide, .29f * (top - base), depth / (6.2831853f * .66f * .475f), substance);
+                // The soft lower side of a deep sheet must not reach the ground as fog.
+                put(out, at, {x, z, u}, .66f * wide, .475f * wide, (top - base > 2500 ? .20f : .29f) * (top - base), depth / (6.2831853f * .66f * .475f), substance);
             }
         }
     if (source.storms)
