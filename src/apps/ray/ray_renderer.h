@@ -437,7 +437,9 @@ private:
     uint32_t m_splatBudget = 1000000, m_placedBudget = 0;
     void placeSplats();
     // A bake keeps the traced depth of every surface.
-    bool liveSplats() const { return m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
+    // bindLiveSplats gives bindings 19/20 to levels while they are active.
+    // Resume mesh placement draws only after their full-size buffers return.
+    bool liveSplats() const { return !m_levelPass && m_showSplats && m_livePass && !m_window->property("splatExport").toBool(); }
     uint32_t liveSplatCount() const;
     float m_exposure = 0;
     bool m_eyeAdapts = true, m_exposureChanged = false;
