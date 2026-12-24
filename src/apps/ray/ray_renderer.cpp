@@ -588,6 +588,7 @@ void RayRenderer::cancelExport() {
 }
 
 void RayRenderer::startNextFrame() {
+    m_frameLog.step("scene");
     // Temporary repro hook: force repeated swapchain recreations mid-run
     if (getenv("RAY_TEST_RESIZE") && m_frameIndex > 0 && m_frameIndex % 20 == 0) {
         static const QSize sizes[] = {{1100, 800}, {1920, 1200}, {2400, 1500},
@@ -603,7 +604,6 @@ void RayRenderer::startNextFrame() {
     }
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
-    static const bool logFrames = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
     const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
@@ -704,6 +704,7 @@ void RayRenderer::startNextFrame() {
     }
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     const auto recording = m_frameTimer.nsecsElapsed();
+    m_frameLog.step("begin");
     recordComputeCommands(cmdBuf);
     m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
 
@@ -711,10 +712,13 @@ void RayRenderer::startNextFrame() {
     m_totalFrames++;
 
     const auto recorded = m_frameTimer.nsecsElapsed();
+    m_frameLog.step("submit");
     m_window->frameReady();
-    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU.
-    if (logFrames) printf("frame %.2f %.2f %.2f %.2f %.2f %s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
-                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes));
+    m_frameLog.step("between"); // until the next frame, in whose line it shows
+    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU,
+    // which is that of an earlier frame. Then the steps of frame_log.h.
+    if (m_frameLog) printf("frame %.2f %.2f %.2f %.2f %.2f %s%s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
+                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes), m_frameLog.take().c_str());
     m_frameNotes.clear();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) {
@@ -2588,7 +2592,9 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }
+    m_frameLog.step("pick");
     if (m_levelPass) pickLevels();
+    m_frameLog.step("tree");
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
     if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
@@ -2596,6 +2602,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
     m_treeDirty = false;
     m_frameNotes += parts;
+    m_frameLog.step("record");
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
     if (m_splatPass && !probes.table.empty()) {

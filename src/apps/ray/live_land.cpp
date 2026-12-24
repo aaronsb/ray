@@ -208,6 +208,7 @@ float RayRenderer::LiveLand::height(float x, float z) const {
 // ---- Threads
 
 void RayRenderer::LiveLand::work() {
+    nameThread("ray tiles");
     for (;;) {
         Node* n = nullptr;
         {
@@ -699,6 +700,7 @@ void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
 
 void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     changed = replanted = late = false;
+    r.m_frameLog.step("queue");
     if (going) {
         arrive(cmd);
         parametric::Vec3 there;
@@ -739,7 +741,9 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     const bool picture = first && r.m_capturePending;
     if (picture) coasts = 0;
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
+    int placedNow = 0;
     for (;;) {
+        r.m_frameLog.step("place");
         // Bring what the threads made to the GPU, the nearest first.
         std::vector<Node*> made;
         for (auto& kind : nodes)
@@ -755,10 +759,12 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             if (!first && spent.nsecsElapsed() > (now < 300 ? 8000000 : 3000000)) break; // more while the first view fills in
             const size_t before = wanted.size();
             n->ready = place(cmd, *n);
+            placedNow += n->ready;
             full |= !n->ready && wanted.size() == before; // makeRoom sees to the others
             bare += n->kind == Ground && !n->ready;
         }
         lacking = full;
+        r.m_frameLog.step("choose");
         for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
@@ -812,6 +818,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     // slow, or tiles would come and go.
     // Coasts give way before all that, since they take the most slots of ground
     // and nothing else can.
+    r.m_frameLog.step("room");
     const auto [asked, waits] = groundAsked();
     coasts = ground_split::coastShare(coasts, asked, waits);
     const int way = std::min(makeRoom(), lacking ? -1 : 1);
@@ -822,7 +829,9 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     fits &= idle > treeSlots / 16;
     static const float most = qEnvironmentVariableIsSet("RAY_TREE_REACH") ? qEnvironmentVariable("RAY_TREE_REACH").toFloat() : treeReach;
     reach = fits ? std::min(most, reach * 1.02f) : std::max(200.f, reach * .97f);
+    const auto grounds = rebuilt.size();
     rebuild(cmd);
+    r.m_frameLog.step("list");
     // Grass and ferns only show close by.
     for (auto* n : shown[Forest]) {
         if (n->tile.level) continue;
@@ -858,7 +867,18 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 if (n.used + 1200 < now && n.made.load(std::memory_order_acquire)) drop(n), it = kind.erase(it);
                 else ++it;
             }
+    r.m_frameLog.step("maps");
+    const auto mapsBefore = mappedAt;
     refreshMaps(cmd, first);
+    if (r.m_frameLog) {
+        r.m_frameLog.count("placed", placedNow);
+        r.m_frameLog.count("grounds", (long long)grounds);
+        r.m_frameLog.count("waits", pending);
+        r.m_frameLog.count("busy", working());
+        r.m_frameLog.count("drawing", !maps.empty()); // maps, on threads of their own
+        r.m_frameLog.count("mapped", mappedAt != mapsBefore);
+        r.m_frameLog.count("moved", r.m_frameMoved);
+    }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first frame %lld ms\n", begun.elapsed());
 }
 
@@ -1079,6 +1099,7 @@ void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, co
     std::vector<std::future<void>> work;
     for (int grid = 0; grid < grids; ++grid)
         work.push_back(std::async(std::launch::async, [&, grid] {
+            nameThread("ray hills");
             const double cell = finest * (1 << 2 * grid), west = x - n / 2 * cell, north = z - n / 2 * cell;
             auto& h = height[grid];
             for (const auto* tile : ground) {
@@ -1187,6 +1208,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     std::vector<std::future<void>> work;
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
+            nameThread("ray clouds");
             for (size_t c = strip; c < clouds.size(); c += strips) {
                 const auto& cloud = clouds[c];
                 float m[12];
@@ -1224,6 +1246,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     std::vector<std::vector<std::array<double, 3>>> parts(strips);
     for (int strip = 0; strip < strips; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
+            nameThread("ray clouds");
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
             struct Cell { float amount = 0; double place = 0, square = 0; };
             std::vector<Cell> cells(size_t(last - first) * side), above; // heaps, and the sheets over them
@@ -1359,6 +1382,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
         const float valid = std::max(2.f, all - 100);
         maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, in = next, around, sun] {
+            nameThread("ray maps");
             QElapsedTimer timer;
             timer.start();
             fillHills(ground, in, around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
