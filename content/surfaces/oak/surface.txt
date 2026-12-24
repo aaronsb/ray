@@ -1,0 +1,13 @@
+; Oiled oak, its grain along the width of the picture. For pews and doors.
+; The build makes the pictures, into surfaces/oak of the build folder.
+(surface
+  (recipe oak)
+  (grain "../ashlar/grain.png")
+  (tile 1.2)             ; meters to the next copy, across and up
+  (depth 0.001)          ; meters from black to white in the height
+  (mean 0.224253 0.109646 0.044693)  ; linear color of the whole picture
+  (color "color.png")    ; sRGB
+  (height "height.png")  ; linear, black is deepest
+  (rough "rough.png")    ; linear, 0 polished, 1 dull
+  (license "MIT, as the rest of Ray")
+  (source "All of it computed by tools/surfaces/bake.cpp. The grain picture is not used."))

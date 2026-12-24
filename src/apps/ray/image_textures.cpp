@@ -65,6 +65,15 @@ static texture::Plane shares(const QImage& gray) {
     return plane;
 }
 
+static texture::Plane heightsOf(const QImage& image) {
+    texture::Plane plane(image.width(), image.height(), 1);
+    for (int y = 0; y < plane.height; ++y) {
+        const auto* in = reinterpret_cast<const quint16*>(image.constScanLine(y));
+        for (int x = 0; x < plane.width; ++x) *plane.at(x, y) = in[x] / 65535.f;
+    }
+    return plane;
+}
+
 // Colors for pieces: lines of a number, two places and three linear values.
 static std::vector<std::array<float, 3>> readPalette(const QString& path) {
     std::vector<std::array<float, 3>> colors;
@@ -150,14 +159,23 @@ void RayRenderer::createImageBuffer() {
     m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
     for (size_t i = 0; i < sets.size(); ++i) {
         auto& use = uses[paths.size() + i];
-        const auto [it, fresh] = known.try_emplace(sets[i].path + (sets[i].through ? "|" : ""), 0u, sets[i].mean);
+        const auto [it, fresh] = known.try_emplace(sets[i].path + (sets[i].through ? "|" : std::to_string(sets[i].depth / sets[i].repeat)), 0u, sets[i].mean);
         auto& [color, mean] = it->second;
         if (fresh && limit) {
             const auto name = QString::fromStdString(sets[i].file(sets[i].through ? "through" : "color"));
             const auto image = QImage(name).convertToFormat(QImage::Format_RGBX8888);
             if (image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(name));
             else {
-                const auto levels = texture::levels(setColors(image));
+                // Fourth, how much light from all around reaches the place.
+                const auto colors = setColors(image);
+                texture::Plane open, four(colors.width, colors.height, 4);
+                const auto height = QImage(QString::fromStdString(sets[i].file("height"))).convertToFormat(QImage::Format_Grayscale16);
+                if (!sets[i].through && height.size() == image.size()) open = texture::openness(heightsOf(height), sets[i].depth, sets[i].repeat);
+                for (size_t t = 0; t < size_t(four.width)*four.height; ++t) {
+                    for (int k = 0; k < 3; ++k) four.data[4*t + k] = colors.data[3*t + k];
+                    four.data[4*t + 3] = open.data.empty() ? 1.f : open.data[t];
+                }
+                const auto levels = texture::levels(std::move(four));
                 color = keep(texture::compress(levels, texture::Kind::Color), name);
                 for (int k = 0; k < 3; ++k) mean[k] = std::max(levels.back().data[k], 1e-3f);
             }
@@ -218,11 +236,7 @@ void RayRenderer::createImageBuffer() {
             const QSize size = !height.isNull() ? height.size() : rough.size();
             if (!size.isEmpty()) {
                 texture::Plane heights(size.width(), size.height(), 1), dull(size.width(), size.height(), 1);
-                if (!height.isNull())
-                    for (int y = 0; y < size.height(); ++y) {
-                        const auto* in = reinterpret_cast<const quint16*>(height.constScanLine(y));
-                        for (int x = 0; x < size.width(); ++x) *heights.at(x, y) = in[x] / 65535.f;
-                    }
+                if (!height.isNull()) heights = heightsOf(height);
                 if (rough.isNull()) std::fill(dull.data.begin(), dull.data.end(), 1.f);
                 else {
                     if (rough.size() != size)

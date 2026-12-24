@@ -87,3 +87,43 @@ Material cut(const Sample &s, double x, double y) {
     const double mm = 1.9 + .3 * cloud + .24 * wear + .14 * grain - .53 * pit + .055 * grit;
     return {color, mm, .762 - .065 * grain + .023 * wear + .019 * grit};
 }
+
+// Large blocks with thin joints and a face worn smooth: slabs of a floor, or the
+// courses of a pillar when made smaller. Four courses of three.
+Material slabs(const Sample &s, double x, double y) {
+    auto n = [=](int period, int key) { return noise(x, y, period, key); };
+    constexpr double tall = N / 4.;
+    static const int joints[4][3] = {{120, 830, 1440}, {460, 1110, 1790}, {210, 780, 1530}, {520, 1240, 1880}};
+    const double v = y + .9 * n(128, 209) + .5 * n(16, 204), u = x + .9 * n(128, 208) + .5 * n(16, 205);
+    const int row = int(floor(v / tall)) & 3;
+    const auto &r = joints[row];
+    const double w = u - N * floor((u - r[0]) / N);
+    const int col = w >= r[2] ? 2 : w >= r[1] ? 1 : 0, id = row * 3 + col + 1;
+    const double right = col == 2 ? r[0] + N : r[col + 1], down = v - tall * floor(v / tall);
+    const double edge = min(min(w - r[col], right - w), min(down, tall - down)) - .8 * max(0., n(8, 71) + .5 * n(4, 17) - .5);
+    // Worn round toward the joints, with a face of its own cut from the grain.
+    const double face = smooth((edge - 2.2) / 1.6), wear = smooth(edge / 60), rnd = randomValue(71 * id + 5);
+    auto color = lime(s, x + 331 * id, y + 577 * id);
+    const double grain = (color[1] - 202) / 40., cloud = n(256, 239) + .6 * n(128, 231) + .3 * n(32, 232), grit = n(2, 248);
+    constexpr RGB tint = {204, 192, 171}, mean = {218, 202, 176}, joint = {132, 122, 106};
+    for (int c = 0; c < 3; c++)
+        color[c] = mix(joint[c] + 6 * grit, tint[c] + 5 * rnd + 5 * cloud + .6 * (color[c] - mean[c]) + 2 * grit, face);
+    const double mm = mix(1.2, 3.6 + .3 * wear + .25 * rnd + .25 * cloud + .05 * grain, face);
+    return {color, mm, mix(.9, .52 - .04 * cloud - .05 * grain + .1 * (1 - wear), face), face >= .5 ? id : 0};
+}
+
+// Oiled oak with its grain along the picture's width.
+Material oak(const Sample &, double x, double y) {
+    // Noise drawn out along the board. The lattice still repeats with the picture.
+    auto drawn = [=](int period, int times, int key) { return noise(x, y * times, period, key); };
+    // Rings of uneven width, nearly straight, cut at a slant here and there.
+    const double lane = 32 * y / N + .9 * drawn(1024, 8, 301) + .5 * drawn(512, 16, 302) + 1.3 * noise(0, y, 256, 308);
+    const double rings = .7 * sin(2 * 3.14159265 * lane) + .3 * sin(2 * 3.14159265 * (3 * lane + drawn(512, 8, 309)));
+    const double fiber = .6 * drawn(512, 16, 303) + .5 * drawn(256, 32, 304) + .35 * drawn(128, 64, 305);
+    const double pore = max(0., drawn(64, 32, 306) + .4 * drawn(32, 32, 307) - .62);
+    RGB color = {128, 91, 58};
+    constexpr RGB dark = {30, 26, 20};
+    for (int c = 0; c < 3; c++)
+        color[c] += dark[c] * (.3 * rings + .75 * fiber + .5 * noise(0, y, 512, 310)) - 2.2 * dark[c] * pore;
+    return {color, .7 + .06 * rings + .1 * fiber - .5 * pore, .5 - .05 * fiber + .25 * pore};
+}

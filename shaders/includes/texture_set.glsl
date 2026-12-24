@@ -8,6 +8,7 @@
 bool raised = false;
 Relief wallRelief = Relief(vec3(0.,0.,1.),vec3(0.),vec3(0.,0.,1.),vec3(0.),vec3(0.),vec3(0.),1.);
 vec3 wallSeen = vec3(0.); // the way of the ray that met it
+vec3 wallOpen = vec3(1.); // the share of light from all around that reaches it
 
 // The share of a light that a flat wall takes, for the relief on it. Without
 // sets nothing of this stays in the shader, not even a factor of one.
@@ -124,7 +125,8 @@ vec3 wearSet(Material m, vec3 p, vec3 n, vec3 d, float width, uint surface, uint
     vec3 across, along;
     footprint(n,d,width,across,along);
     vec2 a = vec2(dot(s.perU,across),dot(s.perV,across)), b = vec2(dot(s.perU,along),dot(s.perV,along));
-    vec3 texel = pictureAt(set.color,s.at,a,b).rgb;
+    vec4 read = pictureAt(set.color,s.at,a,b);
+    vec3 texel = read.rgb;
     raised = set.normal != 0u;
     if (raised) {
         vec2 normal = pictureAt(set.normal,s.at,a,b).rg, squares = pictureAt(set.squares,s.at,a,b).rg;
@@ -140,5 +142,9 @@ vec3 wearSet(Material m, vec3 p, vec3 n, vec3 d, float width, uint surface, uint
         wallSeen = d;
     }
     texel *= pieceTint(set,s.at,a,b,seed);
-    return min(vec3(m.r,m.g,m.b)*vec3(set.tint[0],set.tint[1],set.tint[2])*texel,vec3(1.));
+    vec3 color = min(vec3(m.r,m.g,m.b)*vec3(set.tint[0],set.tint[1],set.tint[2])*texel,vec3(1.));
+    // A joint gets less light from around, but its sides pass some on to each
+    // other, the more the brighter they are.
+    wallOpen = read.a/(1.-.95*color*(1.-read.a));
+    return color;
 }

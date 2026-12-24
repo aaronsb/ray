@@ -28,7 +28,7 @@ struct Reader {
 };
 static int between(int a, int b, int step) { return (a*(64 - steps16[step]) + b*steps16[step] + 32) >> 6; }
 
-static void readColor(const uint8_t* block, float (*out)[3]) {
+static void readColor(const uint8_t* block, float (*out)[4]) {
     Reader in{block};
     require(in.get(7) == 64, "BC7 mode");
     int end[2][4], low[2];
@@ -37,11 +37,11 @@ static void readColor(const uint8_t* block, float (*out)[3]) {
     for (int i = 0; i < 16; ++i) {
         const int step = in.get(i ? 4 : 3);
         for (int k = 0; k < 3; ++k) out[i][k] = fromSRGB(between(2*end[0][k] + low[0], 2*end[1][k] + low[1], step)/255.f);
-        require(2*end[0][3] + low[0] >= 254 && 2*end[1][3] + low[1] >= 254, "BC7 is opaque");
+        out[i][3] = between(2*end[0][3] + low[0], 2*end[1][3] + low[1], step)/255.f;
     }
 }
 
-static void readValue(const uint8_t* block, bool negative, float (*out)[3], int k) {
+static void readValue(const uint8_t* block, bool negative, float (*out)[4], int k) {
     const float a = negative ? float(std::max(-127, int(int8_t(block[0])))) : block[0], b = negative ? float(std::max(-127, int(int8_t(block[1])))) : block[1];
     Reader in{block, 16};
     for (int i = 0; i < 16; ++i) {
@@ -59,7 +59,7 @@ static std::vector<Plane> decoded(const Compressed& image) {
         require(image.level[l].size() == size_t(across)*((p.height + 3)/4)*blockBytes(image.kind), "bytes of a level");
         for (int by = 0; by < (p.height + 3)/4; ++by) for (int bx = 0; bx < across; ++bx) {
             const uint8_t* block = &image.level[l][size_t(by*across + bx)*blockBytes(image.kind)];
-            float texel[16][3]{};
+            float texel[16][4]{};
             if (image.kind == Kind::Color) readColor(block, texel);
             else {
                 readValue(block, image.kind == Kind::Normal, texel, 0);
@@ -71,6 +71,27 @@ static std::vector<Plane> decoded(const Compressed& image) {
         all.push_back(std::move(p));
     }
     return all;
+}
+
+static void testOpenness() {
+    // Colors keep their quality beside a fourth value, and that is kept too.
+    // In a long straight groove the bottom sees what a flat place does, times
+    // the width by the way to an upper edge from the middle, twice.
+    const int n = 256;
+    const float repeat = .25f, depth = .012f; // texels of about 1 mm
+    for (int wide : {9, 17}) {
+        Plane groove(n, n, 1);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) *groove.at(x, y) = std::abs(x - 100) <= wide/2 ? .5f : 1.f;
+        const Plane open = openness(groove, depth, repeat);
+        // The nearest texel of the edge stands half a groove and half a texel away.
+        const double half = (wide/2 + 1)*repeat/n, d = .5*depth;
+        // Eight ways, two of them along the groove.
+        const double want = (2 + 2/(1 + std::pow(d/half, 2)) + 4/(1 + std::pow(d/(half*std::sqrt(2.)), 2)))/8;
+        std::printf("a groove of %d texels lets %.3f in, for %.3f\n", wide, *open.at(100, 50), want);
+        require(std::abs(*open.at(100, 50) - want) < .04, "the light in a groove");
+        require(*open.at(180, 50) == 1, "the light on a flat place");
+        require(*open.at(100 - wide/2, 50) < *open.at(100, 50) + 1e-4, "the light in a corner");
+    }
 }
 
 static double rms(const Plane& a, const Plane& b) {
@@ -548,6 +569,7 @@ static void testPieces() {
 int main() {
     testBlocks();
     testLevels();
+    testOpenness();
     testPieces();
     testAxes();
     testFootprint();

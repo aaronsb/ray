@@ -22,7 +22,7 @@ template <class Work> void sideBySide(int count, const Work& work) {
     for (auto& t : others) t.join();
 }
 
-// Texels of one to three values, from the top row down.
+// Texels of one to four values, from the top row down.
 struct Plane {
     int width = 0, height = 0, values = 1;
     std::vector<float> data;
@@ -86,54 +86,54 @@ struct Bits {
 };
 
 // The straight line that 16 colors lie closest to, by its two ends.
-struct Line { std::array<float, 3> from{}, to{}; };
-inline Line lineThrough(const float (*texel)[3]) {
-    float mean[3]{}, spread[3][3]{};
-    for (int i = 0; i < 16; ++i) for (int k = 0; k < 3; ++k) mean[k] += texel[i][k]/16;
-    for (int i = 0; i < 16; ++i) for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b)
+struct Line { std::array<float, 4> from{}, to{}; };
+inline Line lineThrough(const float (*texel)[4]) {
+    float mean[4]{}, spread[4][4]{};
+    for (int i = 0; i < 16; ++i) for (int k = 0; k < 4; ++k) mean[k] += texel[i][k]/16;
+    for (int i = 0; i < 16; ++i) for (int a = 0; a < 4; ++a) for (int b = 0; b < 4; ++b)
         spread[a][b] += (texel[i][a] - mean[a])*(texel[i][b] - mean[b]);
     // Start on the widest axis, so that the way cannot be at right angles to it.
     int widest = 0;
-    for (int k = 1; k < 3; ++k) if (spread[k][k] > spread[widest][widest]) widest = k;
-    float way[3] = {spread[widest][0], spread[widest][1], spread[widest][2]};
+    for (int k = 1; k < 4; ++k) if (spread[k][k] > spread[widest][widest]) widest = k;
+    float way[4] = {spread[widest][0], spread[widest][1], spread[widest][2], spread[widest][3]};
     for (int round = 0; round < 8; ++round) {
-        float next[3]{};
-        for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) next[a] += spread[a][b]*way[b];
-        const float size = std::sqrt(next[0]*next[0] + next[1]*next[1] + next[2]*next[2]);
+        float next[4]{};
+        for (int a = 0; a < 4; ++a) for (int b = 0; b < 4; ++b) next[a] += spread[a][b]*way[b];
+        const float size = std::sqrt(next[0]*next[0] + next[1]*next[1] + next[2]*next[2] + next[3]*next[3]);
         if (size < 1e-20f) break;
-        for (int k = 0; k < 3; ++k) way[k] = next[k]/size;
+        for (int k = 0; k < 4; ++k) way[k] = next[k]/size;
     }
-    const float size = std::sqrt(way[0]*way[0] + way[1]*way[1] + way[2]*way[2]);
+    const float size = std::sqrt(way[0]*way[0] + way[1]*way[1] + way[2]*way[2] + way[3]*way[3]);
     Line line;
     float low = 0, high = 0;
     if (size > 1e-12f) {
         for (float& w : way) w /= size;
         for (int i = 0; i < 16; ++i) {
             float along = 0;
-            for (int k = 0; k < 3; ++k) along += (texel[i][k] - mean[k])*way[k];
+            for (int k = 0; k < 4; ++k) along += (texel[i][k] - mean[k])*way[k];
             low = std::min(low, along);
             high = std::max(high, along);
         }
     }
-    for (int k = 0; k < 3; ++k) { line.from[k] = mean[k] + low*way[k]; line.to[k] = mean[k] + high*way[k]; }
+    for (int k = 0; k < 4; ++k) { line.from[k] = mean[k] + low*way[k]; line.to[k] = mean[k] + high*way[k]; }
     return line;
 }
 
 inline constexpr int steps16[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
 
 // The step along a line that each texel comes closest to, and how far off all are.
-inline float pickSteps(const float (*texel)[3], const float* from, const float* to, int* step) {
-    float way[3], square = 0, off = 0;
-    for (int k = 0; k < 3; ++k) { way[k] = to[k] - from[k]; square += way[k]*way[k]; }
+inline float pickSteps(const float (*texel)[4], const float* from, const float* to, int* step) {
+    float way[4], square = 0, off = 0;
+    for (int k = 0; k < 4; ++k) { way[k] = to[k] - from[k]; square += way[k]*way[k]; }
     for (int i = 0; i < 16; ++i) {
         float along = 0;
-        for (int k = 0; k < 3; ++k) along += (texel[i][k] - from[k])*way[k];
+        for (int k = 0; k < 4; ++k) along += (texel[i][k] - from[k])*way[k];
         along = square > 0 ? std::clamp(along/square, 0.f, 1.f) : 0;
         int best = std::clamp(int(along*15 + .5f), 0, 15);
         for (int near : {best - 1, best + 1})
             if (near >= 0 && near < 16 && std::abs(steps16[near]/64.f - along) < std::abs(steps16[best]/64.f - along)) best = near;
         step[i] = best;
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 4; ++k) {
             const float d = from[k] + way[k]*(steps16[best]/64.f) - texel[i][k];
             off += d*d;
         }
@@ -142,16 +142,16 @@ inline float pickSteps(const float (*texel)[3], const float* from, const float* 
 }
 
 // The ends that fit best once each texel has its step.
-inline bool refit(const float (*texel)[3], const int* step, Line& line) {
-    float aa = 0, ab = 0, bb = 0, a[3]{}, b[3]{};
+inline bool refit(const float (*texel)[4], const int* step, Line& line) {
+    float aa = 0, ab = 0, bb = 0, a[4]{}, b[4]{};
     for (int i = 0; i < 16; ++i) {
         const float t = steps16[step[i]]/64.f, s = 1 - t;
         aa += s*s; ab += s*t; bb += t*t;
-        for (int k = 0; k < 3; ++k) { a[k] += s*texel[i][k]; b[k] += t*texel[i][k]; }
+        for (int k = 0; k < 4; ++k) { a[k] += s*texel[i][k]; b[k] += t*texel[i][k]; }
     }
     const float det = aa*bb - ab*ab;
     if (det < 1e-3f) return false;
-    for (int k = 0; k < 3; ++k) { line.from[k] = (bb*a[k] - ab*b[k])/det; line.to[k] = (aa*b[k] - ab*a[k])/det; }
+    for (int k = 0; k < 4; ++k) { line.from[k] = (bb*a[k] - ab*b[k])/det; line.to[k] = (aa*b[k] - ab*a[k])/det; }
     return true;
 }
 
@@ -160,17 +160,17 @@ inline void putSteps(Bits& bits, const int* step, bool turn) {
     for (int i = 0; i < 16; ++i) bits.put(uint32_t(turn ? 15 - step[i] : step[i]), i ? 4 : 3);
 }
 
-// BC7 in its mode 6: one line of 16 colors. Values are 0 to 255.
-inline Block colorBlock(const float (*texel)[3]) {
+// BC7 in its mode 6: one line of 16 colors with an alpha. Values are 0 to 255.
+inline Block colorBlock(const float (*texel)[4]) {
     Line line = lineThrough(texel);
-    int best[2][3]{}, low[2]{}, steps[16]{};
+    int best[2][4]{}, low[2]{}, steps[16]{};
     float least = 1e30f;
     for (int round = 0; round < 2; ++round) {
         // Seven bits for each value, and one more that all values of an end share.
         for (int shared = 0; shared < 4; ++shared) {
-            int ends[2][3], step[16];
-            float full[2][3];
-            for (int e = 0; e < 2; ++e) for (int k = 0; k < 3; ++k) {
+            int ends[2][4], step[16];
+            float full[2][4];
+            for (int e = 0; e < 2; ++e) for (int k = 0; k < 4; ++k) {
                 const int bit = shared >> e & 1;
                 ends[e][k] = std::clamp(int(std::lround(((e ? line.to : line.from)[k] - bit)/2)), 0, 127);
                 full[e][k] = float(2*ends[e][k] + bit);
@@ -189,8 +189,7 @@ inline Block colorBlock(const float (*texel)[3]) {
     if (turn) { std::swap(best[0], best[1]); std::swap(low[0], low[1]); }
     Bits bits;
     bits.put(64, 7);
-    for (int k = 0; k < 3; ++k) for (int e = 0; e < 2; ++e) bits.put(uint32_t(best[e][k]), 7);
-    bits.put(127, 7); bits.put(127, 7); // opaque
+    for (int k = 0; k < 4; ++k) for (int e = 0; e < 2; ++e) bits.put(uint32_t(best[e][k]), 7);
     bits.put(uint32_t(low[0]), 1); bits.put(uint32_t(low[1]), 1);
     putSteps(bits, steps, turn);
     return bits.bytes;
@@ -223,11 +222,12 @@ inline std::vector<uint8_t> compressed(const Plane& plane, Kind kind) {
     std::vector<uint8_t> out(size_t(across)*down*size);
     sideBySide(down, [&](int by) {
         for (int bx = 0; bx < across; ++bx) {
-            float texel[16][3]{}, single[2][16]{};
+            float texel[16][4]{}, single[2][16]{};
+            for (auto& t : texel) t[3] = 255; // opaque
             for (int i = 0; i < 16; ++i) {
                 const float* v = plane.at(std::min(4*bx + i%4, plane.width - 1), std::min(4*by + i/4, plane.height - 1));
                 for (int k = 0; k < plane.values; ++k) {
-                    texel[i][k] = kind == Kind::Color ? 255*toSRGB(v[k]) : v[k];
+                    texel[i][k] = kind == Kind::Color ? 255*(k < 3 ? toSRGB(v[k]) : v[k]) : v[k];
                     if (k < 2) single[k][i] = v[k]*(kind == Kind::Normal ? 127 : 255);
                 }
             }
@@ -275,6 +275,35 @@ inline Relief relief(const Plane& height, float depth, float repeat) {
             out.squares.at(x, y)[0] = nx*nx;
             out.squares.at(x, y)[1] = ny*ny;
             *out.diagonal.at(x, y) = .5f*(nx + ny)*(nx + ny);
+        }
+    });
+    return out;
+}
+
+// How much of the light from all around reaches each place of a relief, against
+// a flat wall. Along a way the relief hides all below its horizon, and the mean
+// of the squared cosine of that is what a matte surface counts. Heights go from
+// 0 to 1 over the depth, and the picture repeats.
+inline Plane openness(const Plane& height, float depth, float repeat) {
+    const int w = height.width, h = height.height;
+    Plane out(w, h, 1);
+    const float texel = repeat/w;
+    // Joints are up to 2 cm wide. What is further away hides little.
+    const int most = std::clamp(int(.03f/texel), 2, 40);
+    sideBySide(h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            const float here = *height.at(x, y);
+            float sum = 0;
+            for (int way = 0; way < 8; ++way) {
+                const float c = std::cos(way*float(M_PI)/4), s = std::sin(way*float(M_PI)/4);
+                float rise = 0;
+                for (int r = 1; r <= most; r += 1 + r/9) {
+                    const int i = x + int(std::lround(r*c)), j = y + int(std::lround(r*s));
+                    rise = std::max(rise, (*height.at((i + w)%w, (j + h)%h) - here)*depth/(r*texel));
+                }
+                sum += 1/(1 + rise*rise);
+            }
+            *out.at(x, y) = sum/8;
         }
     });
     return out;

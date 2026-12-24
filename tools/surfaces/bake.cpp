@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <QImage>
 #include <cstring>
 #include <stdexcept>
@@ -15,7 +16,6 @@ using namespace std;
 using RGB = array<double, 3>;
 double linear(double t) { return t <= .04045 ? t / 12.92 : pow((t + .055) / 1.055, 2.4); }
 constexpr int N = 2048;
-constexpr double rangeMM = 12;
 constexpr double mix(double a, double b, double t) { return a + (b - a) * t; }
 double smooth(double t) {
     t = clamp(t, 0., 1.);
@@ -174,25 +174,31 @@ void save(const string &path, const vector<uint8_t> &data, int channels, int bit
 #include "finishes.h"
 #include "tiles.h"
 
+// A recipe: how to make a texel, where the pattern starts, how deep it is in
+// mm, and how many pieces it numbers.
+struct Recipe {
+    Material (*make)(const Sample &, double, double);
+    double x, y, depth;
+    int pieces;
+};
+const map<string, Recipe> recipes{{"ashlar", {material, 217.5, 145.5, 12, 28}}, {"rooftile", {clay, 51.5, 65.5, 20, 160}},
+                                  {"plaster", {plaster, .5, .5, 6, 0}},         {"stone", {cut, .5, .5, 3, 0}},
+                                  {"slabs", {slabs, 77.5, 90.5, 5, 12}},        {"oak", {oak, .5, .5, 1, 0}}};
+
 void bake(const string &kind, const char *grain, const string &out) {
-    const bool stone = kind == "ashlar", roof = kind == "rooftile", single = kind == "stone";
-    if (!stone && !roof && !single && kind != "plaster")
-        throw invalid_argument("Expected ashlar, stone, plaster or rooftile");
+    const auto found = recipes.find(kind);
+    if (found == recipes.end())
+        throw invalid_argument("Unknown recipe " + kind);
+    const Recipe &r = found->second;
     Sample source(grain);
     filesystem::create_directories(out);
-    Maps maps(stone ? rangeMM : roof ? 20 : single ? 3 : 6);
+    Maps maps(r.depth);
     for (int y = 0; y < N; ++y)
-        for (int x = 0; x < N; ++x) {
-            const Material m = stone  ? material(source, x + 217.5, y + 145.5)
-                               : roof ? clay(source, x + 51.5, y + 65.5)
-                               : single ? cut(source, x + .5, y + .5)
-                                      : plaster(source, x + .5, y + .5);
-            maps.put(y * N + x, m);
-        }
-    const int regions = stone ? 28 : roof ? 160 : 0;
-    if (regions)
-        maps.neutralize(out, regions);
-    maps.write(out, regions != 0);
+        for (int x = 0; x < N; ++x)
+            maps.put(y * N + x, r.make(source, x + r.x, y + r.y));
+    if (r.pieces)
+        maps.neutralize(out, r.pieces);
+    maps.write(out, r.pieces != 0);
 }
 
 int main(int argc, char **argv) try {

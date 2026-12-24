@@ -271,6 +271,7 @@ vec3 shadeDiffuse(vec3 p, vec3 n, vec3 albedo, uint surface, bool primary) {
     if (textureSets) if (raised && manyInstances)
         indirect *= landscapeLight(p,wallRelief.normal)/max(landscapeLight(p,n),vec3(1.e-9));
 #endif
+    if (textureSets) if (raised) indirect *= wallOpen;
     vec3 result = directDiffuse(p,n,albedo) + albedo*indirect;
 #if FEATURE_CAUSTIC_MAP
     result += causticLight(p,n,surface)*albedo;
