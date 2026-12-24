@@ -25,8 +25,6 @@ static vec3 operator-(vec3 a) { return {-a.x,-a.y,-a.z}; }
 static vec3 abs(vec3 a) { return {std::abs(a.x),std::abs(a.y),std::abs(a.z)}; }
 static float sign(float x) { return float((x > 0)-(x < 0)); }
 static bvec3 lessThan(vec3 a, vec3 b) { return {a.x < b.x,a.y < b.y,a.z < b.z}; }
-static bvec3 greaterThan(vec3 a, vec3 b) { return lessThan(b,a); }
-static bool any(bvec3 a) { return a.x || a.y || a.z; }
 static vec3 mix(vec3 a, vec3 b, bvec3 s) { return {s.x ? b.x : a.x,s.y ? b.y : a.y,s.z ? b.z : a.z}; }
 // GLSL leaves open what these do with NaN. Many cards return the other number.
 static bool dropNaN;
@@ -43,32 +41,40 @@ static const Interval EMPTY_INTERVAL(1e30,-1e30,vec3(0),vec3(0));
 #include "../shaders/includes/slab.glsl"
 #include "../shaders/includes/csg/primitives/box.glsl"
 
-// As getPrimitiveInterval in ray.comp does it, for a box that is not turned.
-static Interval primitive(vec3 ro, vec3 rd, vec3 center, vec3 half, float scale) {
-    const float inverse = 1.f/scale;
-    return rayBox((ro-center)*inverse,rd*inverse,vec3(0.),half,roundingAt(ro,center)/scale);
-}
-static bool hits(const Interval& i) { return i.tEnter <= i.tExit && (i.tEnter >= 1e-3f || i.tExit >= 1e-3f); }
-
-// Puts y on one of the three axes, so that each gets the same tests.
+// Puts y on one of the three axes, so that each gets the same tests, and back.
 static vec3 turned(vec3 a, int axis) { return axis == 0 ? vec3(a.y,a.z,a.x) : axis == 1 ? a : vec3(a.z,a.x,a.y); }
+static vec3 undone(vec3 a, int axis) { return turned(a,2-axis); }
+
+// As getPrimitiveInterval in ray.comp does it. The box is rolled about z before
+// the axes change. The sine of 180 degrees is not quite 0, nor is a direction
+// that had a zero there.
+static Interval primitive(vec3 ro, vec3 rd, vec3 center, vec3 half, float scale, float roll = 0, int axis = 1) {
+    const float inverse = 1.f/scale, c = std::cos(roll), s = std::sin(roll);
+    auto local = [&](vec3 a) { a = undone(a,axis); return turned(vec3(c*a.x+s*a.y,c*a.y-s*a.x,a.z),axis); };
+    return rayBox(local(ro-center)*inverse,local(rd)*inverse,vec3(0.),half,roundingAt(ro,center)/scale);
+}
+// As firstHit in interval.glsl, also for NaN.
+static bool hits(const Interval& i) { return !(i.tEnter > i.tExit) && (i.tEnter >= 1e-3f || i.tExit >= 1e-3f); }
 
 struct Box { float middle, half; }; // on the axis across the ray, and 4 wide on the others
 // Each box has a tree of bounds of its own, the worst case: their trees may
 // part in the plane where they touch.
-static bool meets(Box b, float scale, int axis, vec3 ro, vec3 rd) {
-    const vec3 middle = turned({0,b.middle,0},axis), half = turned({2/scale,b.half/scale,2/scale},axis);
+static bool meets(Box b, float scale, int axis, vec3 ro, vec3 rd, float roll = 0) {
+    const bool onItsSide = std::abs(std::sin(roll)) > .5f;
+    const vec3 middle = turned({0,b.middle,0},axis), half = turned(onItsSide ? vec3(b.half/scale,2/scale,2/scale) : vec3(2/scale,b.half/scale,2/scale),axis);
     parametric::CSGScene scene;
     scene.addBoxShape(middle.x,middle.y,middle.z,half.x,half.y,half.z,0);
-    scene.setTransform(0,0,0,0,scale);
+    scene.setTransform(0,axis == 2 ? roll : 0,axis == 0 ? roll : 0,axis == 1 ? roll : 0,scale);
     parametric::CSGBVH tree;
     tree.build(scene);
     const auto& n = tree.nodes[0];
-    return hitAABB({n.minX,n.minY,n.minZ},{n.maxX,n.maxY,n.maxZ},ro,rd,1e-3f,1e30f) && hits(primitive(ro,rd,middle,half,scale));
+    return hitAABB({n.minX,n.minY,n.minZ},{n.maxX,n.maxY,n.maxZ},ro,rd,1e-3f,1e30f) && hits(primitive(ro,rd,middle,half,scale,roll,axis));
 }
-// The bounds of a mesh have no margin.
+// The bounds of a mesh have no margin. This one is a cube that is stretched and
+// put in its place, so the ray goes to it, as in hitMeshesRay.
 static bool nearsMesh(Box b, int axis, vec3 ro, vec3 rd) {
-    return hitAABB(turned({-2,b.middle-b.half,-2},axis),turned({2,b.middle+b.half,2},axis),ro,rd,1e-3f,1e30f);
+    const vec3 inverse = vec3(1.)/turned({4,2*b.half,4},axis), place = -(turned({0,b.middle,0},axis)*inverse), pad = placeRounding(place);
+    return hitAABB(vec3(-.5)-pad,vec3(.5)+pad,ro*inverse+place,rd*inverse,1e-3f,1e30f);
 }
 }
 
@@ -82,7 +88,7 @@ int main() {
     if (!__builtin_cpu_supports("fma")) return 77; // skipped
 #endif
     const float zeros[]{0.f,-0.f}, along[]{1.f,-1.f};
-    int wrong = 0, rays = 0, gaps = 0, meshGaps = 0, between = 0, caught = 0, beside = 0;
+    int wrong = 0, rays = 0, gaps = 0, rolledGaps = 0, meshGaps = 0, between = 0, caught = 0, beside = 0;
 
     // The walls of the Cornell box, a block across the view and one beside it.
     const struct { vec3 middle, half; } boxes[]{{{0,-.05,0},{2.5,.05,2.5}},{{0,5.05,0},{2.5,.05,2.5}},{{0,2.5,-2.55},{2.5,2.5,.05}},
@@ -127,6 +133,7 @@ int main() {
                     const vec3 from = turned({.3,height,10*d},axis), dir = turned({drift,zero,-d},axis);
                     ++between;
                     gaps += !meets(low,scale,axis,from,dir) && !meets(high,scale,axis,from,dir);
+                    for (float roll : {1.57079633f,3.14159265f}) rolledGaps += !meets(low,scale,axis,from,dir,roll) && !meets(high,scale,axis,from,dir,roll);
                     meshGaps += !nearsMesh(low,axis,from,dir) && !nearsMesh(high,axis,from,dir);
                     // Light that leaves a wall starts EPSILON from it and must not meet that wall.
                     if (height > 10) continue;
@@ -135,7 +142,7 @@ int main() {
                 }
     }
     printf("%d of %d rays along an axis meet something else than the rays beside them\n",wrong,rays);
-    printf("%d of %d rays slip between two boxes that touch, and %d between the bounds of meshes\n",gaps,between,meshGaps);
+    printf("%d of %d rays slip between two boxes that touch, %d of %d if the boxes are rolled, and %d between the bounds of meshes\n",gaps,between,rolledGaps,2*between,meshGaps);
     printf("%d of %d rays that start .0001 beside a box meet it\n",caught,beside);
-    return wrong || gaps || meshGaps || caught;
+    return wrong || gaps || rolledGaps || meshGaps || caught;
 }

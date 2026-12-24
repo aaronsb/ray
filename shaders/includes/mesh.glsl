@@ -168,7 +168,8 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
         // Cull in local space before launching a hardware traversal. Most
         // camera and projector rays miss the small objects in a display case.
         MeshBounds bounds = meshBounds[inst.meshId];
-        if (!hitAABB(bounds.low, bounds.high, lo, ld, tMin, closestT)) continue;
+        float pad = placeRounding(vec3(inst.w2l0.w,inst.w2l1.w,inst.w2l2.w));
+        if (!hitAABB(bounds.low - pad, bounds.high + pad, lo, ld, tMin, closestT)) continue;
         uint face;
         if (hitLocalMesh(inst.meshId, inst.materialId == 0xffffffffu, lo, ld, tMin, closestT, t, n, face)) {
             hitFace = face;
