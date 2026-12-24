@@ -126,7 +126,7 @@ void RayRenderer::createImageBuffer() {
 
     // Matches image_texture.glsl.
     struct PictureUse {
-        uint32_t color = 0, mask = 0;
+        uint32_t color = 0, mask = 0, through = 0;
         float perMeter = 1, tint[3] = {1, 1, 1};
         uint32_t normal = 0, squares = 0, rest = 0;
         float allNormal[2] = {}, allSquares[3] = {};
@@ -134,7 +134,7 @@ void RayRenderer::createImageBuffer() {
         float bed = -1, pieceSize = 1;
         uint32_t spare = 0;
     };
-    static_assert(sizeof(PictureUse) == 80);
+    static_assert(sizeof(PictureUse) == 84);
     std::vector<PictureUse> uses(paths.size() + sets.size() + 1);
     for (size_t i = 0; i < paths.size() && limit; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
@@ -153,16 +153,16 @@ void RayRenderer::createImageBuffer() {
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
     // Materials may share the files of a set.
-    std::map<std::pair<std::string, float>, std::pair<uint32_t, std::array<float, 3>>> known;
+    std::map<std::string, std::pair<uint32_t, std::array<float, 3>>> known;
     std::map<std::pair<std::string, float>, std::optional<PictureUse>> reliefs;
     std::map<std::string, std::optional<PictureUse>> numbered;
     m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
     for (size_t i = 0; i < sets.size(); ++i) {
         auto& use = uses[paths.size() + i];
-        const auto [it, fresh] = known.try_emplace(std::pair(sets[i].path, sets[i].depth / sets[i].repeat), 0u, sets[i].mean);
+        const auto [it, fresh] = known.try_emplace(sets[i].path + (sets[i].through ? "|" : std::to_string(sets[i].depth / sets[i].repeat)), 0u, sets[i].mean);
         auto& [color, mean] = it->second;
         if (fresh && limit) {
-            const auto name = QString::fromStdString(sets[i].file("color"));
+            const auto name = QString::fromStdString(sets[i].file(sets[i].through ? "through" : "color"));
             const auto image = QImage(name).convertToFormat(QImage::Format_RGBX8888);
             if (image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(name));
             else {
@@ -170,7 +170,7 @@ void RayRenderer::createImageBuffer() {
                 const auto colors = setColors(image);
                 texture::Plane open, four(colors.width, colors.height, 4);
                 const auto height = QImage(QString::fromStdString(sets[i].file("height"))).convertToFormat(QImage::Format_Grayscale16);
-                if (height.size() == image.size()) open = texture::openness(heightsOf(height), sets[i].depth, sets[i].repeat);
+                if (!sets[i].through && height.size() == image.size()) open = texture::openness(heightsOf(height), sets[i].depth, sets[i].repeat);
                 for (size_t t = 0; t < size_t(four.width)*four.height; ++t) {
                     for (int k = 0; k < 3; ++k) four.data[4*t + k] = colors.data[3*t + k];
                     four.data[4*t + 3] = open.data.empty() ? 1.f : open.data[t];
@@ -183,6 +183,17 @@ void RayRenderer::createImageBuffer() {
         m_surfaceColors[i] = mean;
         use.color = color;
         use.perMeter = 1 / sets[i].repeat;
+        if (sets[i].through) {
+            // The parts that let nothing through are of the material itself.
+            use.through = 1;
+            m_surfaceColors[i] = {.08f, .08f, .08f};
+            if (!sets[i].files.empty() && !sets[i].files.count("solid")) continue; // it has none
+            const auto name = QString::fromStdString(sets[i].file("solid"));
+            const QImage solid = QImage(name).convertToFormat(QImage::Format_Grayscale8);
+            if (solid.isNull()) qWarning("Cannot read texture %s, leaving out the solid parts of the pane", qPrintable(name));
+            else use.mask = keep(texture::compress(texture::levels(shares(solid)), texture::Kind::Value), name);
+            continue;
+        }
         for (int k = 0; k < 3 && color; ++k) use.tint[k] = 1 / mean[k];
 
         if (sets[i].files.count("block")) {

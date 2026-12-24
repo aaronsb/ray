@@ -182,6 +182,20 @@ A form of its own applies a set to the materials of OBJ files whose names start 
 
 In this first version only diffuse materials take a set. Light that bounces off such a wall has its mean color. Exported Gaussians have that color too.
 
+### Panes that let light through
+
+`(surface "rose" (through))` colors the light that passes a pane, for windows of stained glass. The set brings a picture `through`, the share of light that passes, in sRGB, and may bring `solid`, white where nothing passes, such as lead. Those parts have the color of the material.
+
+```lisp
+(obj-mesh window "window.obj")
+(material glass (type diffuse) (rgb 0.08 0.08 0.08) (surface "rose" (through)))
+(instance window (at 0 5 0) glass)
+```
+
+A pane has to be a mesh of its own, apart from the wall. With coordinates from 0 to 1 and `(repeat 1)`, the default without a `tile`, the picture fills it once. Sunlight takes the color, blurred by the size of the sun, and so do bounced light and the lamps of a landscape. The picture is what passes when seen straight. At a flat angle less does, as with other glass. The pane does not bend light, and reflects only an even sheen. Photons that cast caustics treat it as solid.
+
+Still open: point lights and glowing shapes in a room shine through a pane without its color. At night that is wrong on the ground outside a lit window.
+
 ### Smoothing a mesh
 
 Use one `smooth-mesh` per named OBJ or physics casting (`dragon` or

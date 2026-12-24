@@ -273,6 +273,77 @@ static vec3 sunAt(double height, double around) {
     return vec3(std::cos(h)*std::cos(a), std::cos(h)*std::sin(a), std::sin(h));
 }
 
+// The light of a window on a floor: one look at a smaller copy, as in
+// panes.glsl, against 256 rays to the disk of the sun.
+static void testPane() {
+    // Strong colors in cells with dark lines between them, 4 m wide.
+    constexpr int size = 1024;
+    constexpr double wide = 4;
+    Plane glass(size, size, 3);
+    for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x) {
+        const double dx = x - size/2, dy = y - size/2, far = std::hypot(dx, dy)/(size/2), turn = std::atan2(dy, dx)/(2*M_PI) + .5;
+        const int ring = int(far*5), part = int(turn*12);
+        const bool line = far > 1 || far*5 - ring < .06 || std::abs(turn*12 - part - .5) > .5 - .04/std::max(.1, far);
+        for (int k = 0; k < 3; ++k) glass.at(x, y)[k] = line ? 0.f : float(.08 + .8*std::pow(.5 + .5*std::sin(1.7*ring + 2.4*part + 2.1*k), 2));
+    }
+    const Sampler picture{decoded(compress(levels(glass), Kind::Color))};
+    // The faces of the glass, against light that goes to and fro between them.
+    double before = 1;
+    for (double angle : {0., 40., 60., 80., 88.}) {
+        const double c = std::cos(angle*M_PI/180), f = glsl::fresnel(float(c), 1.5f);
+        double inside = 1 - f, passed = 0;
+        for (int i = 0; i < 200; ++i) { passed += inside*(1 - f); inside *= f*f; }
+        const double share = glsl::paneShare(float(c));
+        require(std::abs(share - passed/(.96/1.04)) < 1e-4 && share <= before + 1e-6, "the light that a slanted pane lets through");
+        before = share;
+    }
+    require(std::abs(glsl::paneShare(1) - 1) < 1e-5 && before < .3, "a pane seen straight and flat");
+    const double sunRadius = .27*M_PI/180;
+    const vec3 sun = sunAt(50, 90), n(0, 0, 1); // 40 degrees off the window
+    for (double far : {2., 8., 20., 60.}) {
+        double off = 0, sum[2][3]{}, square = 0;
+        const int points = 1500, rays = 256;
+        for (int i = 0; i < points; ++i) {
+            // Where the middle of the sun meets the window, inside its edge.
+            const double r = 1.8*std::sqrt((i + .5)/points), a = 2.39996*i;
+            const vec3 hit(r*std::cos(a), r*std::sin(a), 0);
+            const auto at = [&](vec3 p) { return std::pair(p.x/wide + .5, .5 - p.y/wide); };
+            std::array<double, 3> truth{}, here{};
+            vec3 u = normalize(cross(sun, vec3(1, 0, 0))), v = cross(sun, u);
+            for (int k = 0; k < rays; ++k) {
+                const double s = far*std::tan(sunRadius)*std::sqrt((k + .5)/rays), b = 2.39996*k;
+                vec3 p = hit + s*std::cos(b)*u + s*std::sin(b)*v;
+                p = p - sun*(p.z/sun.z);
+                const auto [x, y] = at(p);
+                if (x < 0 || y < 0 || x >= 1 || y >= 1) continue;
+                const float* t = glass.at(int(x*size), int(y*size));
+                for (int c = 0; c < 3; ++c) truth[c] += t[c]/double(rays);
+            }
+            vec3 across, along;
+            glsl::footprint(n, sun, float(far*std::tan(sunRadius)), across, along);
+            const auto [x, y] = at(hit);
+            for (int k = 0; k < 7; ++k) {
+                float px, py;
+                glsl::diskPlace(k, px, py);
+                const vec3 to = px*across + py*along;
+                const double w = glsl::diskWidth;
+                const auto t = picture(x + to.x/wide, y - to.y/wide, w*across.x/wide, -w*across.y/wide, w*along.x/wide, -w*along.y/wide);
+                for (int c = 0; c < 3; ++c) here[c] += t[c]/7;
+            }
+            for (int c = 0; c < 3; ++c) {
+                off += std::pow(here[c] - truth[c], 2)/(3*points);
+                square += truth[c]*truth[c]/(3*points);
+                sum[0][c] += here[c];
+                sum[1][c] += truth[c];
+            }
+        }
+        std::printf("a window %2.0f m from its light: off %.4f of %.4f, means %.3f %.3f %.3f of the truth\n", far, std::sqrt(off), std::sqrt(square),
+                    sum[0][0]/sum[1][0], sum[0][1]/sum[1][1], sum[0][2]/sum[1][2]);
+        for (int c = 0; c < 3; ++c) require(std::abs(sum[0][c]/sum[1][c] - 1) < .05, "the color of a window's light");
+        require(std::sqrt(off) < .12*std::sqrt(square), "the blur of a window's light");
+    }
+}
+
 static void testAxes() {
     std::mt19937 dice(4);
     std::uniform_real_distribution<double> any(-1, 1);
@@ -513,6 +584,7 @@ int main() {
     testPieces();
     testAxes();
     testFootprint();
+    testPane();
     testSpread();
     testRelief(Wall());
     std::puts("textures hold");

@@ -352,8 +352,9 @@ struct RayRenderer::SplatPass {
             ci.stage.pName = "main";
             ci.stage.module =
                 r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
-            const VkSpecializationMapEntry entry{0, 0, sizeof(float)};
-            const VkSpecializationInfo spec{1, &entry, sizeof(float), &r.m_render.causticCellSize};
+            const struct { float cell; VkBool32 panes; } own{r.m_render.causticCellSize, r.m_materials.hasPanes()};
+            const VkSpecializationMapEntry entries[] = {{0, 0, sizeof(float)}, {14, sizeof(float), sizeof(VkBool32)}};
+            const VkSpecializationInfo spec{2, entries, sizeof(own), &own};
             if (name == "splat_resolve")
                 ci.stage.pSpecializationInfo = &spec;
             check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));

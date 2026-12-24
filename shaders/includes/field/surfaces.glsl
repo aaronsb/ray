@@ -213,6 +213,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             }
         }
 #endif
+        if (panes) if (visibility > 0.) light *= sunColorAt(origin,dir,visibility);
         // Leaves keep more blue than they pass on, so they glow yellow-green.
         result = albedo*light*(onRelief(litShare(n,dir),n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
         if (textureSets) if (raised) result += light*visibility*.85*glintRelief(wallRelief,n,dir,-wallSeen);
@@ -450,8 +451,11 @@ void updateSurface() {
     }
 #endif
     for (uint state=0u; state<(remembering ? 6u : sighting ? 4u : walks ? 8u : 1u); ++state) {
+        if (walks) hit = going && bounceSurface(from,to,p,normal,albedo,light);
+        // What comes in by a window has the color of a wide piece of it.
+        if (panes) if (walks ? going : busy && state == 0u)
+            through *= throughPanes(from,to,hit || (walks && bouncePasses) ? distance(from,p) : T_MAX,0.,.3);
         if (walks) {
-            hit = going && bounceSurface(from,to,p,normal,albedo,light);
             if (going && !hit) {
                 going = bouncePasses;
                 if (going) through *= bounceTint, from = p, to = bounceTo;
@@ -482,6 +486,7 @@ void updateSurface() {
             if (state == 7u) integratePatch(id,any(isnan(sum)) || any(isinf(sum)) ? vec3(0.) : min(sum,vec3(16.)),lanes,reset);
             continue;
         }
+        if (panes) light *= through;
         if (remembering) remember(job,state,light);
         else if (!sighting)
 #endif

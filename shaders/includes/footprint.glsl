@@ -41,3 +41,20 @@ void footprint(vec3 n, vec3 d, float width, OUT(vec3) across, OUT(vec3) along) {
     across = wide*cross(n,way);
     along = wide/max(abs(c),.01)*way;
 }
+
+// Seven places that stand for a disk of radius one: its middle and a ring. Each
+// is read diskWidth wide, and together they spread as far as the disk does.
+const float diskWidth = .6;
+void diskPlace(int i, OUT(float) x, OUT(float) y) {
+    float angle = 1.0471976*float(i), far = i == 6 ? 0. : .61;
+    x = far*cos(angle);
+    y = far*sin(angle);
+}
+
+// A pane reflects at both faces, and again and again between them, the more the
+// flatter the light comes. Its picture is what passes when seen straight, and
+// this is the share of that at an angle. fresnel() is in glass.glsl.
+float paneShare(float cosine) {
+    float f = fresnel(max(cosine,1.e-3),1.5), straight = .04;
+    return (1.-f)/(1.+f)*(1.+straight)/(1.-straight);
+}

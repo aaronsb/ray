@@ -137,6 +137,7 @@ vec3 lampLight(vec3 p, vec3 n) {
         vec3 light = s.light*beamShare(s,-d)/(far*far)*lit;
         float worth = dot(light,eye)/stepHere;
         if (worth <= 0.) continue;
+        if (panes) if (worth > .25) light *= throughPanes(p,d,far-s.radius,0.,s.radius/far);
         sum += light*(worth < .25 ? .6 : lampSeen(p,n,k,worth,far));
     }
     return sum;

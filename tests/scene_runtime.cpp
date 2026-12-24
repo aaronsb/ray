@@ -394,6 +394,7 @@ int main(int argc, char** argv) {
                 (physics off)
                 (material a (surface "brick"))
                 (material b (type diffuse) (rgb 0.5 0.4 0.3) (surface "stone" (repeat 3) (depth 0.05)))
+                (material f (surface "stone" (through)))
                 (material g (surface "stone" (repeat 8)))
                 (material c (surface "brick" (repeat 2)))
                 (material d (base b) (roughness 0.5))
@@ -401,17 +402,20 @@ int main(int argc, char** argv) {
             )", walls, root));
             const auto& sets = walls.materials.surfaces();
             const auto of = [&](const char* name) { return walls.materials.materials()[walls.materials.find(name)]; };
-            CHECK(of("a").surface == 1 && of("b").surface == 2 && of("c").surface == 1 && of("d").surface == 2 && of("e").surface == 4);
-            CHECK(sets.size() == 4 && sets[1].repeat == 3 && sets[1].depth == .05f && sets[0].repeat == 2);
+            CHECK(of("a").surface == 1 && of("b").surface == 2 && of("c").surface == 1 && of("d").surface == 2 && of("e").surface == 5);
+            CHECK(sets.size() == 5 && walls.materials.hasPanes() && walls.materials.letsThrough(walls.materials.find("f")) &&
+                  !walls.materials.letsThrough(walls.materials.find("b")) && sets[1].repeat == 3 && sets[1].depth == .05f && !sets[1].through && sets[0].repeat == 2);
             CHECK(sets[0].file("color") == root + "brick-color.png" && sets[1].file("color") == root + "stone/c.png" && sets[1].mean[1] == .2f);
             const auto& larger = sets[of("g").surface - 1]; // relief grows with the set
-            CHECK(larger.repeat == 8 && std::abs(larger.depth - .04f) < 1e-6);
+            CHECK(larger.repeat == 8 && std::abs(larger.depth - .04f) < 1e-6 && sets[of("f").surface - 1].repeat == 4);
             CHECK(sets[0].file("rough") == root + "brick-rough.png"); // the name to complain about
             // Only a material without a color of its own takes that of the set.
-            walls.materials.settleColors({{.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}});
+            walls.materials.settleColors({{.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}});
             CHECK(of("a").r == .7f && of("a").b == .5f && of("b").r == .5f && of("d").g == .4f && of("e").b == .3f);
             for (const char* wrong : {"(material m (type metal) (surface \"brick\"))", "(material m (surface))",
-                                      "(material m (surface \"brick\" (repeat 0)))", "(material m (surface \"brick\" (size 2)))", "(material m (surface \"brick\" (depth -1)))"}) {
+                                      "(material m (surface \"brick\" (repeat 0)))", "(material m (surface \"brick\" (size 2)))", "(material m (surface \"brick\" (depth -1)))",
+                                      "(material m (surface \"brick\" (through 1)))",
+                                      "(material m (surface \"brick\" (through)))(shape (sphere (at 0 0 0) (r 1)) m)"}) {
                 parametric::SceneData none;
                 CHECK(!parametric::SceneLoader::loadString(std::string("(physics off)") + wrong, none, root));
             }

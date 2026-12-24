@@ -122,9 +122,10 @@ public:
         std::array<float, 3> mean{.8f, .8f, .8f}; // in linear light, where the picture is missing
         float repeat = 2;       // meters to the next copy
         float depth = .012f;    // meters from black to white in the height
+        bool through = false;   // a pane that lets light through, colored by the set
         bool tinted = false;    // the material has a color of its own
         bool operator==(const Surface& o) const {
-            return path == o.path && files == o.files && repeat == o.repeat && depth == o.depth && tinted == o.tinted;
+            return path == o.path && files == o.files && repeat == o.repeat && depth == o.depth && through == o.through && tinted == o.tinted;
         }
         std::string file(const std::string& map) const {
             if (const auto it = files.find(map); it != files.end()) return it->second;
@@ -143,6 +144,13 @@ public:
         for (auto& m : m_materials)
             if (m.surface && m.surface <= means.size() && !m_surfaces.at(m.surface - 1).tinted)
                 m.r = means[m.surface - 1][0], m.g = means[m.surface - 1][1], m.b = means[m.surface - 1][2];
+    }
+    bool letsThrough(uint32_t material) const {
+        const uint32_t set = material < count() ? m_materials[material].surface : 0;
+        return set && m_surfaces.at(set - 1).through;
+    }
+    bool hasPanes() const {
+        return std::any_of(m_surfaces.begin(), m_surfaces.end(), [](const auto& s) { return s.through; });
     }
     bool hasMask(uint32_t material) const {
         const uint32_t image = material < count() ? m_materials[material].baseMap : 0;
