@@ -395,7 +395,8 @@ void RayRenderer::LiveLand::make(Node& n) const {
 
 // ---- The quadtrees
 
-RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& tile, const Node* parent) {
+// The tile, new or not, without asking for it.
+RayRenderer::LiveLand::Node& RayRenderer::LiveLand::known(Kind kind, const Tile& tile, const Node* parent) {
     const uint64_t key = keyOf(kind, tile);
     auto* found = store->find(key);
     if (!found) {
@@ -408,8 +409,14 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         fresh->stamp = ++stamps;
         found = &store->add(key, std::move(fresh));
     }
-    Node& n = node(*found);
+    return node(*found);
+}
+
+RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& tile, const Node* parent) {
+    Node& n = known(kind, tile, parent);
+    const uint64_t before = n.used;
     const bool asked = store->want(n, parent);
+    if (asked) clockIn(n, before);
     if (asked && trade > 0 && (!n.ready || store->left(n.pool) < 64)) rank(n), n.order = n.urgency.load(std::memory_order_relaxed);
     else if (asked && !n.ready) {
         rank(n);
@@ -487,12 +494,93 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind)
     return planet && ground_split::hidden(tile, from, kind == High ? Weather::highest : 9000);
 }
 
-void RayRenderer::LiveLand::visit(Node& n) {
+float RayRenderer::LiveLand::outside(Node& n) const {
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
-    const auto outside = ground_split::outside(d, n.axis, n.lo, n.hi);
-    n.away = outside.length();
-    n.aside = std::hypot(outside[0], outside[2]);
+    const auto off = ground_split::outside(d, n.axis, n.lo, n.hi);
+    n.away = off.length();
+    return std::hypot(off[0], off[2]);
+}
+
+// How long tiles take from the first question to the picture. One that was not
+// asked for in the last frame begins anew.
+void RayRenderer::LiveLand::clockIn(Node& n, uint64_t before) {
+    const double time = clock.nsecsElapsed() * 1e-9;
+    if (n.ready) {
+        if (n.asked && before + 1 >= now) ahead.took(time - n.asked);
+        n.asked = 0;
+    } else if (!n.asked || before + 1 < now) n.asked = time;
+}
+
+// Asks early for the tiles that a moving eye will need in a moment. They only
+// take what the view of now leaves free.
+void RayRenderer::LiveLand::lookAhead() {
+    static const bool off = qEnvironmentVariableIsSet("RAY_LOOK_AHEAD") && qEnvironmentVariable("RAY_LOOK_AHEAD").toFloat() <= 0;
+    if (off) return;
+    const auto there = ahead.place(planet ? unit(eyeWorld) : Vec{0, 1, 0});
+    if (!there) return;
+    // The same rules as for the view, from the other place.
+    const auto was = std::tuple(eye, eyeWorld, eyeSky);
+    eyeWorld = *there;
+    eye = frame.toScene(eyeWorld);
+    eyeSky = sky.toWorld(eye - r.cloudDrift());
+    for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k)
+        for (int face = 0; face < (planet ? 6 : 1); ++face) {
+            const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
+            if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;
+            if (auto* root = store->find(keyOf(Kind(k), whole)); root && root->ready) foresee(node(*root));
+        }
+    std::tie(eye, eyeWorld, eyeSky) = was;
+}
+
+void RayRenderer::LiveLand::foresee(Node& n) {
+    const auto kept = std::pair(n.away, n.aside);
+    outside(n);
+    const bool more = splits(n);
+    std::tie(n.away, n.aside) = kept;
+    if (!more) return;
+    const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
+    for (int i = 0; i < 4; ++i) {
+        const Tile t = n.tile.child(i);
+        if (hidden(t, from, n.kind)) continue;
+        Node& c = known(n.kind, t, &n);
+        if (const uint64_t before = c.used; store->wantEarly(c)) {
+            clockIn(c, before);
+            if (!c.ready) rank(c), c.order = float(t.level);
+        }
+        // The box around a tile is known once it is made.
+        if (c.made) foresee(c);
+    }
+}
+
+// How much coarser than wanted the ground is, on average over the picture, and
+// for how long something large has been two levels too coarse. For the rest
+// the share of the picture on which finer tiles are missing.
+void RayRenderer::LiveLand::logCoarse() {
+    const float film = r.m_camera.filmScale;
+    const auto size = r.m_window->swapChainImageSize();
+    double area[kinds]{}, late[kinds]{}, longest = 0;
+    const double time = clock.nsecsElapsed() * 1e-9;
+    for (int k = 0; k < kinds; ++k)
+        for (auto* n : shown[k]) {
+            const auto d = middle(*n) - eye;
+            if (!focus.covers(d, n->radius())) continue;
+            const double wide = double(n->tile.size()), far = std::max(double(n->away), .3 * wide), slant = std::abs(double(QVector3D::dotProduct(d.normalized(), frameOf(*n).turned(LiveLand::wide(n->axis[1])))));
+            const double part = std::min(1., wide * wide * std::max(slant, .02) / (far * far * film * film * size.width() / size.height()));
+            const double levels = k == Ground ? std::clamp(std::log2(ground_split::fine * lens * wide / std::max(double(n->away), 1.)), 0., double(n->tile.level)) : splits(*n);
+            area[k] += part, late[k] += part * levels;
+            if (k != Ground || part <= .01 || levels < 2) continue;
+            auto& [from, latest] = poor[n->key];
+            if (latest + 1 != now) from = time;
+            latest = now, longest = std::max(longest, time - from);
+        }
+    const auto share = [&](int k) { return area[k] > 0 ? late[k] / area[k] : 0; };
+    printf("land coarse at %.4f ground %.4f forest %.4f sky %.4f high %.4f longest %.3f ahead %.3f made %llu\n", time, share(Ground), share(Forest), share(Sky), share(High), longest, ahead.seconds, (unsigned long long)store->started);
+}
+
+void RayRenderer::LiveLand::visit(Node& n) {
+    const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
+    n.aside = outside(n);
     if (splits(n)) {
         Node* child[4]{};
         bool all = true;
@@ -678,12 +766,15 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     // In a steady turn the trail is .15 seconds behind, and tiles need about
     // twice that to get ready.
     trail = sinceFrame.isValid() ? trail + std::min(1.f, sinceFrame.nsecsElapsed() * 1e-9f / .15f) * (focus.forward - trail) : focus.forward;
+    frameTime = sinceFrame.isValid() ? sinceFrame.nsecsElapsed() * 1e-9 : 0;
     sinceFrame.start();
+    if (!clock.isValid()) clock.start();
     soon = focus.leading(trail, 2);
     // The distances here suit 1200 lines through a lens of 30 mm.
     lens = std::max(1.f, r.m_window->swapChainImageSize().height() / r.m_camera.filmScale / 1500);
     eyeWorld = frame.toWorld(at);
     eyeSky = sky.toWorld(eye - r.cloudDrift());
+    ahead.move(eyeWorld, frameTime, planet ? std::sqrt(dot(eyeWorld, eyeWorld)) - Planet::radius - planet->surface(unit(eyeWorld), 2) : at.y() - height(at.x(), at.z()));
     ++now;
     const bool first = now == 1;
     // Rays meet the ground and whole trees, but no Gaussians.
@@ -715,12 +806,15 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 if (root.ready) visit(root);
             }
         }
+        if (!first) lookAhead();
         store->ask();
         // Everything is there before the first picture.
         pending = 0;
         for (const auto* n : store->wanted()) pending += !n->ready && !store->barred(*n);
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LAND");
         if (report) {
+            store->counting = true;
+            logCoarse();
             int tiles[kinds][Planet::levels]{}, wait[kinds][Planet::levels]{}, given = 0;
             for (auto& s : shown) for (auto* n : s) ++tiles[n->kind][n->tile.level];
             store->each([&](TileStore::Tile& t) { wait[node(t).kind][node(t).tile.level] += !t.ready, given += store->barred(t); });

@@ -1,0 +1,50 @@
+#pragma once
+#include "land_frame.h"
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+// Where the eye will be by the time that a tile asked for now can show. It goes
+// on along its way over the ground and in height at its present speed. What
+// the keys ask for would tell next to nothing more, since the speed follows
+// them within .2 seconds. Nothing here needs a renderer.
+class LookAhead {
+  public:
+    using Vec = land_math::Vec;
+    static constexpr double least = .1, most = .6; // seconds
+
+    // Once a frame: where the eye is, how long the last frame took, and how high
+    // the eye is above the ground.
+    void move(const Vec& eye, double seconds, double height) {
+        const Vec step{eye[0] - last[0], eye[1] - last[1], eye[2] - last[2]};
+        const double far = std::sqrt(land_math::dot(step, step));
+        above = std::max(height, 1.);
+        // A jump to another place is no movement, and neither is a long wait.
+        const bool jumps = !begun || seconds <= 0 || seconds > .5 || far > 20 + above * seconds * 5;
+        const double share = 1 - std::exp(-seconds / .1);
+        for (int k = 0; k < 3; ++k) speed[k] = jumps ? 0 : speed[k] + (step[k] / seconds - speed[k]) * share;
+        last = eye, begun = true;
+    }
+
+    // The place ahead. None at rest, or when it is so close that the same tiles
+    // would do. `up` leads away from the ground.
+    std::optional<Vec> place(const Vec& up) const {
+        Vec way = speed;
+        for (double& v : way) v *= seconds;
+        if (std::sqrt(land_math::dot(way, way)) < std::max(.2, .005 * above)) return {};
+        // Nobody flies into the ground.
+        const double down = -land_math::dot(way, up);
+        const double share = down > .8 * above ? .8 * above / down : 1;
+        return Vec{last[0] + way[0] * share, last[1] + way[1] * share, last[2] + way[2] * share};
+    }
+
+    // A tile took this long from the first question to the picture. What four of
+    // five need counts, and not the few that waited for long.
+    void took(double time) { seconds = std::clamp(seconds + (time > seconds ? .8 : -.2) * .02, least, most); }
+    double seconds = .3;
+
+  private:
+    Vec last{}, speed{};
+    double above = 1;
+    bool begun = false;
+};

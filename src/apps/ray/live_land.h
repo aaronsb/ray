@@ -5,6 +5,7 @@
 #include "world_tree.h"
 #include "splat_levels.h"
 #include "tile_pages.h"
+#include "look_ahead.h"
 #include "tile_store.h"
 #include "../../parametric/land/high_clouds.h"
 #include <future>
@@ -57,6 +58,7 @@ struct RayRenderer::LiveLand {
         float height = 0;                 // about that of its ground, from the tile around it
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
+        double asked = 0;                 // since when it has been asked for, in seconds, until it is there
         uint32_t bits() const { return uint32_t(tile.level) | ((tile.x + tile.z) & 1u) << 5; } // for a view of the tiles, see show.h
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
         float radius() const { return (hi - lo).length() / 2; }
@@ -130,7 +132,10 @@ struct RayRenderer::LiveLand {
     int pending = 0;
     Focus focus, soon;         // the view, and where it is turning to
     QVector3D trail;           // the direction of view, following with a delay
-    QElapsedTimer sinceFrame;
+    QElapsedTimer sinceFrame, clock;
+    double frameTime = 0;      // seconds, of the last frame
+    LookAhead ahead;
+    std::unordered_map<uint64_t, std::pair<double, uint64_t>> poor; // for the log: since when a large tile is far too coarse, and the last such frame
     float reach = treeReach; // of whole trees, less when there are too many
     float extra = 1;         // of what the focus and the lens add, less when there is no room
     float coasts = 1;        // of what the lines of coasts ask for, less when ground has no slots left
@@ -141,6 +146,7 @@ struct RayRenderer::LiveLand {
 
     static uint64_t keyOf(Kind kind, const Tile& t) { return uint64_t(kind) << 62 | uint64_t(t.face) << 59 | uint64_t(t.level) << 54 | uint64_t(t.x) << 27 | uint64_t(t.z); }
     static Node& node(TileStore::Tile& t) { return static_cast<Node&>(t); }
+    Node& known(Kind kind, const Tile& tile, const Node* parent);
     Node& want(Kind kind, const Tile& tile, const Node* parent = nullptr);
     void rank(Node& n) const;
     bool splits(Node& n) const;
@@ -154,6 +160,11 @@ struct RayRenderer::LiveLand {
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;
     void placeClouds(VkCommandBuffer cmd, Node& n);
     void visit(Node& n);
+    void foresee(Node& n);
+    void lookAhead();
+    void clockIn(Node& n, uint64_t before);
+    float outside(Node& n) const; // how far the eye is from it, which it notes
+    void logCoarse();
     void place(VkCommandBuffer cmd, Node& n);
     void plantSmall(VkCommandBuffer cmd, Node& n);
     void plantAll(VkCommandBuffer cmd, Node& n);
