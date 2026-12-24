@@ -11,6 +11,7 @@ namespace {
 double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
 constexpr uint32_t standMaterial = 0xffffff00u, cloudMaterial = 0xfffffff0u; // as in field/clouds.glsl
 constexpr int cloudSide = 2048; // cloudCells of field/clouds.glsl
+constexpr int coastLevel = 8; // tiles of 33 km, with cells of 512 m
 constexpr int topStand = 9; // from here on up, the color of the ground stands for forest
 using Land = parametric::Land;
 using Planet = parametric::Planet;
@@ -301,6 +302,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             n.lo[k] = std::min(n.lo[k], along), n.hi[k] = std::max(n.hi[k], along);
         }
     if (n.kind == Ground) {
+        n.coast = piece && piece->low == float(planet->seaLevel()) && piece->high > piece->low;
         n.vertices.reserve(vertsEach);
         const auto down = [&](size_t k) { return planet ? -narrow(unit({n.origin[0] + point[k].x(), n.origin[1] + point[k].y(), n.origin[2] + point[k].z()})) : QVector3D(0, -1, 0); };
         auto add = [&](int i, int j, float deep) {
@@ -451,7 +453,15 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
     const float near = magnified(n);
-    if (n.kind == Ground) return n.away < fine * size * near;
+    if (n.kind == Ground) {
+        // The line of a coast shows its corners long before the ground does. So
+        // it asks for a screen-space error of `coastPixels`, on tiles that are wide
+        // enough to matter from high above. Lower down the horizon hides most.
+        static const float coastPixels = qEnvironmentVariableIsSet("RAY_COAST_PIXELS") ? qEnvironmentVariable("RAY_COAST_PIXELS").toFloat() : 2.f;
+        const float pixel = r.m_camera.filmScale / float(r.m_window->swapChainImageSize().height()); // at a distance of 1
+        const float reach = n.coast && t.level >= coastLevel ? std::max(fine, 1 / (Land::cells * coastPixels * pixel)) : fine;
+        return n.away < reach * size * near;
+    }
     // Whole trees, then about 10 Gaussians for each, then 4, then stands.
     if (t.level == 1) return n.away < reach * near;
     return n.away < (t.level == 2 ? sketchReach : 3.25f * size) * closer(n) * near;

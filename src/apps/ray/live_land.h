@@ -42,6 +42,7 @@ struct RayRenderer::LiveLand {
         std::atomic<bool> made{false};
         std::atomic<float> urgency{0};    // how large it looks from here, roughly
         bool ready = false;               // on the GPU
+        bool coast = false;               // of ground: a part lies under the sea and a part does not
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
         std::vector<parametric::GPUVertex> vertices;

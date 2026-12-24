@@ -58,14 +58,26 @@ Measured on 23 December 2026 on a Ryzen 9 with 32 threads and a Radeon RX 7900 X
 | --- | ---: | ---: |
 | 900 m | 9.9 and 10.0 | 10.7 and 10.1 |
 | 20 km | 9.8 and 11.6 | 11.3 and 11.6 |
-| 5,000 km | 8.2 and 7.8 | 7.8 and 7.3 |
+| 5,000 km, before coasts had finer tiles | 8.2 and 7.8 | 7.8 and 7.3 |
 | The coast of the scene, at eye height | | 16.0 and 15.1 |
 
 The two runs of one planet differ by up to 1.8 ms, more than the two planets do, so no difference shows. The coast has no counterpart on today's planet.
 
 The start takes about 0.7 s longer. The plates, the level of the sea and the search for a start take 0.65 to 0.76 s together, and today's planet needs next to nothing for them. The ground of a tile takes 3.5 ms with plates and 3.8 ms without, on one thread.
 
-**From orbit the coasts are blurred.** At 5,000 km only 37 tiles of ground are shown, with cells some 30 to 65 km wide. With `RAY_GROUND_FINE=8` in the environment there were 354 from the orbit of the scene, the coasts were sharp, and a frame took 9.1 ms and not 7.0. At 400 km the same setting asks for more tiles than there is room for, so it is no default.
+### Coasts from orbit
+
+The outline of a coast is the main thing one sees from orbit, and it needs finer tiles than the land beside it. A tile of 33 km or more that lies partly under water splits until its cells are at most 2 pixels wide. All other tiles split by their distance alone. GPU time of a frame on the same machine, two runs each, at a load of 4 to 10:
+
+| Cells of a coast | Tiles at 5,000 km | GPU time at 5,000 km, ms | Tiles at 400 km | GPU time at 400 km, ms |
+| --- | ---: | ---: | ---: | ---: |
+| No rule of their own | 36 | 7.4 and 7.3 | 182 | 8.6 and 8.6 |
+| Up to 4 pixels | 118 | 7.8 and 7.6 | 333 | 8.5 and 8.2 |
+| Up to 2 pixels, the default | 320 | 8.2 and 8.1 | 725 | 8.7 and 8.4 |
+
+`RAY_COAST_PIXELS` in the environment sets another width. Deciding between land and sea for each pixel would not help, because cells of 33 km hold no finer shape of the coast to decide by.
+
+Where tiles of two sizes meet, the finer one shows ridges and drowned valleys that the coarser one leaves out, so a patch of land can look richer than what is around it. Tiles also differ in color along a shared edge, since each takes the mean color of its own cells. From orbit that can show as a faint straight line inside a continent. It is no gap.
 
 ## Climate
 
