@@ -55,14 +55,27 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, std::vector
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 64})};
     // Heaps of little energy, close together, in the gap that the bodies leave.
     const double body = .8 * (s.top - s.base), from = body, to = length - body, apart = t.level <= finest ? 1100 : t.level < lastStorm ? 2200 : 6500;
-    const auto& heaps = Weather::models();
+    // Three broad low heaps, one that rises and a high one, by their reach and
+    // their top in meters, whatever else the table of models holds.
+    static const auto heaps = [] {
+        constexpr double shapes[5][2] = {{1080, 960}, {1150, 1210}, {1250, 1050}, {1120, 1640}, {1510, 2070}};
+        std::array<const Weather::Model*, 5> out{};
+        for (size_t k = 0; k < 5; ++k) {
+            double best = 1e9;
+            for (const auto& m : Weather::models()) {
+                const double off = std::hypot(m.wide - shapes[k][0], m.tall - shapes[k][1]);
+                if (!m.flat && off < best) best = off, out[k] = &m;
+            }
+        }
+        return out;
+    }();
     const int rows = t.level < lastStorm ? 3 : 1;
     for (double x = from; x < to; x += apart)
         for (int row = 0; row < rows; ++row) {
             const double end = std::min({1., (x - from) / 4000 + .25, (to - x) / 4000 + .25});
             // Most of them are low, and one here and there tries to rise.
             const double energy = random.uniform(), size = random.uniform(.8, 1.15) * apart / 1100 * end;
-            const auto& m = heaps[size_t(energy < .72 ? 12 + int(3 * random.uniform()) : energy < .93 ? 15 : 16)];
+            const auto& m = *heaps[size_t(energy < .72 ? int(3 * random.uniform()) : energy < .93 ? 3 : 4)];
             const double z = (row - (rows - 1) / 2.) * 2300 + random.normal(650) + 1300 * std::sin(x / 8000.);
             const Vec at = aside(aside(up, along, x + random.normal(.2 * apart)), across, z);
             const Vec e = source.wind(at);

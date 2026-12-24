@@ -18,6 +18,19 @@ const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
 const float cloudTop = 2600.; // over the base
 const float highestCloud = 19000.; // as Weather::highest
 
+// Chosen by eye on pictures of storms, see docs/cloud-figures.md. A heap is
+// taken for a tower by its depth along the light and not by a name, since the
+// shadow map cannot tell more.
+const vec2 towerDepth = vec2(35.,90.); // optical depth: from here on, and fully
+const float towerTail = .035;   // of the depth of a tower, what its bell curve lays before the sunny side
+const float towerDark = .65;    // of the light from around, what its base loses
+const float innerDark = .85;    // and its inner side, against the base
+const vec2 innerDepth = vec2(4.,40.); // where the inner side begins, and is reached
+const float ownNeighbors = 1.6; // the depth of a piece with what lies beside it
+const float underLid = .7;      // sunlight that spreads below a sheet
+const float lidLoss = .11, heapLoss = .12; // for each unit of depth, in the sheet and in the heap
+const vec2 fromAbove = vec2(9000.,16000.); // eye heights at which all clouds show their lit tops
+
 vec3 airGain(vec3 p, vec3 sun);
 vec3 airDay(float mu);
 float airMu(vec3 p, vec3 sun);
@@ -144,11 +157,11 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     if (eyeSet.w > 0. && level < 1.) widen(p,cloud);
     vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
     float tilt = dot(dir,up), c = dot(dir,sun);
-    own *= 1.6*abs(tilt); // straight down, with what its neighbors add
+    own *= ownNeighbors*abs(tilt); // straight down
     float above = mix(mix(cloudMean(0),own*(tilt > 0. ? .85 : .1),level),cloud.above,cloud.known), whole = mix(mix(2.*cloudMean(0),own,level),cloud.whole,cloud.known);
     // The map knows one middle and one spread for a tower. The tail of that bell
     // would lay some of its great depth before the side in the sun.
-    float mass = eyeSet.w > 0. ? (cloud.whole-cloud.lid)*cloud.known*(1.-level) : 0., bias = .035*mass*smoothstep(35.,90.,mass);
+    float mass = eyeSet.w > 0. ? (cloud.whole-cloud.lid)*cloud.known*(1.-level) : 0., bias = towerTail*mass*smoothstep(towerDepth.x,towerDepth.y,mass);
     float sheet = cloud.lid*cloud.known*(1.-level), heap = max(0.,above-sheet); // what sheets take away stays
     above = sheet+heap*heap/max(1.e-3,heap+bias);
     // Light cannot bounce often where there is little to bounce on.
@@ -157,7 +170,7 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     if (thick > 0.) above = mix(above,min(above,1.+sheet),all*(1.-slab)*smoothstep(0.,.4,-c));
     // From above all clouds one sees their lit tops, however much lies below. The
     // map only knows the middle of all layers together.
-    if (eyeSet.w > 0.) above = mix(above,min(above,1.),mix(.7,1.,level)*smoothstep(0.,.25,-tilt)*smoothstep(9000.,16000.,airHeight(pc.camPos)));
+    if (eyeSet.w > 0.) above = mix(above,min(above,1.),mix(.7,1.,level)*smoothstep(0.,.25,-tilt)*smoothstep(fromAbove.x,fromAbove.y,airHeight(pc.camPos)));
     vec3 sum = vec3(0.), left = kept, seen = lost*above;
     float back = lobe(b.w,c), g = a.w, part = 1., depth = 1.;
     for (int i=0; i<5; ++i) {
@@ -190,11 +203,11 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     // lets through in place of the sky, and the ground has less to send back.
     // The heap itself takes that light away further in, which gives it relief.
     if (cloud.lid > 0. && level < 1.) {
-        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+.11*lid), own = max(0.,(cloud.above-cloud.lid)*cloud.known-bias);
-        around = mix(around,around*less+.7*open*high*less/(1.+.12*own)*color,1.-exp(-lid));
+        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+lidLoss*lid), own = max(0.,(cloud.above-cloud.lid)*cloud.known-bias);
+        around = mix(around,around*less+underLid*open*high*less/(1.+heapLoss*own)*color,1.-exp(-lid));
     }
     // So much cloud as in a thunderstorm leaves its base and its inner side dark.
-    if (mass > 0.) around *= 1.-.65*max(1.-rise,.85*smoothstep(4.,40.,(cloud.above-cloud.lid)*cloud.known-bias))*smoothstep(35.,90.,mass);
+    if (mass > 0.) around *= 1.-towerDark*max(1.-rise,innerDark*smoothstep(innerDepth.x,innerDepth.y,(cloud.above-cloud.lid)*cloud.known-bias))*smoothstep(towerDepth.x,towerDepth.y,mass);
     return .135*color*(sum+far) + tint*(around+.22*lampGlow(p)) + e.rgb;
 }
 
