@@ -8,7 +8,7 @@ A wall is lit by the lamp, by the floor that the lamp shines on, by the sky in t
 | Of lamps in a room, whether they are hidden | [Shadow cells](#shadows-of-many-lamps), 8 to 16 pixels wide | Nothing, the pixel sends rays itself |
 | Bounced, of lamps that move | [States](#lamps-that-move), one for each place of a lamp | The states of places nearby |
 | Of the sun, on splats | [A word for each splat](#sunlight-on-a-splat) | A map of the shadows of plants |
-| Of the sun, on ground, trunks and walls | [A word for each cell](#sunlight-on-the-ground) as wide as a pixel | A cell four times as wide, and the same map |
+| Of the sun, on ground, trunks and walls | [A word for each cell](#sunlight-on-the-ground) as wide as a pixel | A cell two or four times as wide, and the same map |
 | Of lamps on a land | [A word for each cell and lamp](#a-town-of-lamps) | Half of the light, or the share of a wider cell |
 | Bent and focused by glass | [A grid of tiny cells](#caustics) in space | Nothing |
 
@@ -113,7 +113,7 @@ A cached result can become wrong. If a tile of trees arrives late, rays from bef
 
 Ground, trunks and walls are traced, so they have no splat to store it for them. The pixel computes a key instead: the cell of space that its point lies in, about as wide as a pixel, together with the surface and the side it faces. This key has a place in the same table. The camera can move, and the cell keeps its rays.
 
-Here a pixel sends its rays itself. A cell with fewer than four rays gets one in each frame, or in every fourth if a cell four times as wide already has enough. Later it is one in 8 and then one in 64. One random number decides for a whole block of pixels, so that neighbors on the card work together.
+Here a pixel sends its rays itself. A cell with fewer than four rays gets one in each frame, or in every fourth if a cell two or four times as wide already has enough. Later it is one in 8 and then one in 64. One random number decides for a whole block of pixels, so that neighbors on the card work together.
 
 On a smooth wall so few rays would show as speckles. So where a shape gets sun in part, at the edge of a shadow, the pixel sends 12 more rays, spread over the disk of the sun, and takes their share. No cache keeps it, so the pixel sends them again in the next frame.
 

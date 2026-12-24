@@ -230,7 +230,7 @@ float askSun(uint splat, vec3 p, vec3 sun) {
 // The share of the sun for a surface that a camera ray met. A cell in the
 // world, about as wide as a pixel, collects rays from frame to frame, so an
 // edge stays where it is while the camera moves. Until it has enough of its
-// own, it is blended with a cell four times as wide, which fills much sooner.
+// own, it is blended with a cell two or four times as wide, which fills sooner.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // From afar the map of shadows does without a ray. Closer by it is the
     // fallback until there are enough of them. It holds no roofs, so shapes
@@ -257,11 +257,22 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     }
     if (bare) surface = pcgHash(~surface);
     float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
-    int level = int(ceil(log2(wide)));
+    float size = log2(wide);
+    int level = int(ceil(size)), broadLevel = level+2;
+    // Except for shapes on a land, a change of level must not show as a ring
+    // around a walker. Each coarse cell gives way to finer ones at a distance of
+    // its own. When the camera comes closer, the wide cell has collected rays
+    // before, as itself or as a fine one. When it moves away, the wide or the
+    // fine one has.
+    if (!shape) {
+        uint own = cellKey(p,n,surface,int(ceil(size-.5))+1) >> 8;
+        level = int(ceil(size+.35*(float(own)/16777216.-.5)));
+        broadLevel = (level+2) & ~1;
+    }
     uint tag, broadTag;
     uvec2 rays, broad;
     uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
-    uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
+    uint broadSlot = sunSlot(cellKey(p,n,surface,broadLevel),sun,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
     // Where the wide cell knows enough, the rest can come a little later.
     bool sends = (chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u;
@@ -283,7 +294,10 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // The wide cell counts as four rays at first and not at all in the end.
     float lean = max(0.,4.-.4*float(rays.x));
     float guess = float(broad.y)/float(max(1u,broad.x));
-    if (mapped >= 0. || bare) guess = mix(guess,(bare ? 1. : mapped)*hillShade(p),4./(4.+float(broad.x)));
+    // The map is coarse. It gives way to the wide cell in the same manner, or a
+    // new fine cell would start with a share of it and stand out.
+    float coarse = max(0.,4.-.35*float(broad.x));
+    if (mapped >= 0. || bare) guess = mix(guess,(bare ? 1. : mapped)*hillShade(p),coarse/(coarse+float(broad.x)));
     float seen = (float(rays.y)+lean*guess)/(float(rays.x)+lean);
     return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
