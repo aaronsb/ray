@@ -5,6 +5,7 @@
 #include "splat_levels.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "show.h"
 #include "stats.h"
 #include <future>
 #include <set>
@@ -378,8 +379,9 @@ struct RayRenderer::SplatPass {
             ci.stage.pName = "main";
             ci.stage.module =
                 r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
-            const VkSpecializationMapEntry entry{0, 0, sizeof(float)};
-            const VkSpecializationInfo spec{1, &entry, sizeof(float), &r.m_render.causticCellSize};
+            const struct { float cell; uint32_t show; } settings{r.m_render.causticCellSize, uint32_t(showing())};
+            const VkSpecializationMapEntry entries[]{{0, 0, sizeof(float)}, {20, sizeof(float), sizeof(uint32_t)}};
+            const VkSpecializationInfo spec{2, entries, sizeof(settings), &settings};
             if (name == "splat_resolve")
                 ci.stage.pSpecializationInfo = &spec;
             check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
@@ -534,7 +536,7 @@ struct RayRenderer::SplatPass {
 // Triangles up close and Gaussian levels further away, chosen per instance by
 // size on screen. See splat_levels.h and field/levels.glsl.
 // As in field/clouds.glsl
-static constexpr uint32_t cloudMaterial = 0xfffffff0u, standMaterial = 0xffffff00u;
+static constexpr uint32_t cloudMaterial = 0xffffffd0u, standMaterial = 0xffffff00u;
 struct RayRenderer::LevelPass {
     using Asset = LevelAsset;
     struct Picked {
@@ -569,7 +571,7 @@ struct RayRenderer::LevelPass {
         float focus; // of the detail in the middle, this much
     };
     std::vector<Visible> visible;
-    size_t pickBytes = 0;
+    size_t pickBytes = 0, mostPicked = 0;
 
     LevelPass(RayRenderer &renderer, std::map<uint32_t, Asset> found, const std::vector<SplatLevels::Splat> &all)
         : r(renderer), view(renderer, capacity), assets(std::move(found)) {
@@ -581,11 +583,15 @@ struct RayRenderer::LevelPass {
             void *p = nullptr;
             check(view.vk->vkMapMemory(view.device, splats.memory, 0, VK_WHOLE_SIZE, 0, &p));
             memcpy(p, all.data(), bytes);
-            r.m_land->lend(static_cast<SplatLevels::Splat *>(p), uint32_t(all.size()), tileSplats);
+            // A Gaussian names those below it with 25 bits.
+            const size_t reach = size_t(1) << 25, room = all.size() < reach ? std::min<size_t>(tileSplats, reach - all.size()) : 0;
+            r.m_land->lend(static_cast<SplatLevels::Splat *>(p), uint32_t(all.size()), uint32_t(room));
             blocks.resize(LiveLand::treeSlots);
         } else
             view.upload(splats, bytes, [&](char *p) { memcpy(p, all.data(), bytes); });
-        pickBytes = 16 + (r.m_meshInstances.size() + r.m_worldTree->far.size() + 4096) * sizeof(Picked);
+        // Of a tile no more pieces show than it has pages.
+        mostPicked = r.m_meshInstances.size() + r.m_worldTree->far.size() + (r.m_land ? tileSplats / PageLayout::size : 0);
+        pickBytes = 16 + mostPicked * sizeof(Picked);
         const int frames = r.m_window->concurrentFrameCount();
         r.createBuffer(pickBytes * frames, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging.handle, staging.memory);
@@ -708,7 +714,7 @@ struct RayRenderer::LevelPass {
             std::vector<uint32_t> needed;
             for (const auto *n : r.m_land->shown[LiveLand::Forest]) {
                 if (n->tile.level) {
-                    if (n->first != UINT32_MAX) farGroup(n->asset, r.m_land->anchor(*n));
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
                     continue;
                 }
                 // Whole tiles behind the camera cost nothing.
@@ -735,10 +741,12 @@ struct RayRenderer::LevelPass {
         }
         if (!r.m_land || !r.m_land->weather)
             for (const auto &a : far) farGroup(a, still);
-        else // each stands for many clouds
+        else { // each stands for many clouds
+            for (const auto *n : r.m_land->shown[LiveLand::High])
+                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
             for (const auto *n : r.m_land->shown[LiveLand::Sky]) {
                 if (n->tile.level > parametric::Weather::cloudLevel) {
-                    if (n->first != UINT32_MAX) farGroup(n->asset, r.m_land->anchor(*n));
+                    if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
                     continue;
                 }
                 if (n->plants.empty() || !inView(r.m_land->middle(*n) + drift - eye, n->radius())) continue;
@@ -749,6 +757,7 @@ struct RayRenderer::LevelPass {
                     if (inView(d, radius)) visible.push_back({r.m_land->skyBase(*n) + uint32_t(i), &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius)});
                 }
             }
+        }
         // Coarsen all trees when the splats do not fit, those toward the edges
         // of the picture first. With room for everything all are alike.
         const float finest = r.m_levelPixels, least = finest * focus.edge;
@@ -803,15 +812,16 @@ struct RayRenderer::LevelPass {
         asked[frame % asked.size()] = wanted(used);
         if (settling) --settling;
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LEVELS");
-        if (report) printf("levels used %.2f splats %u groups %u settling %d visible %zu share %.2f\n", used, lastSeen[0], lastSeen[1], settling, visible.size(), share);
+
         for (const auto &v : visible) {
-            const auto &levels = v.asset->levels;
             const size_t level = pickFor(v, used);
-            const bool alone = level + 3 >= levels.size();
-            const auto &l = levels[alone ? level : level + 3];
-            out[drawn++] = {v.instance, l.first, count, alone, v.margin};
-            count += l.count;
+            v.asset->groupsOf(level, [&](uint32_t first, uint32_t groups, bool alone) {
+                if (drawn == mostPicked) return;
+                out[drawn++] = {v.instance, first, count, uint32_t(alone) | uint32_t(level) << 1, v.margin};
+                count += groups;
+            });
         }
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;

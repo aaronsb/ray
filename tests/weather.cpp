@@ -94,6 +94,50 @@ class Sky {
     std::vector<double> depth;
 };
 
+// A checksum that forgives the last digits, in which math libraries differ.
+struct Sum {
+    double sum = 0, size = 0;
+    size_t count = 0;
+    void add(double v) {
+        const double w = 1 + double(count++ * 7919 % 1000) / 1000;
+        sum += w * v, size += w * std::abs(v);
+    }
+    void is(const char* what, size_t many, double want) const {
+        printf("  %-12s %zu numbers, sum %.9g\n", what, count, sum);
+        check(count == many && std::abs(sum - want) < 1e-6 * size, "the sky without a name stays as it was");
+    }
+};
+static void unchanged() {
+    printf("The sky of seed 1 without a name:\n");
+    const Weather weather(1);
+    std::vector<Vec> up;
+    for (int k = 0; k < 400; ++k) up.push_back(spread(k, 400));
+    Sum covers, clouds, models, decks;
+    for (double cell : {500., 8000., 60000.}) {
+        std::vector<float> cover(up.size()), thick(up.size());
+        weather.covers(up, cell, cover.data(), thick.data());
+        for (size_t k = 0; k < up.size(); ++k) covers.add(cover[k]), covers.add(thick[k] / 1000);
+    }
+    for (const Vec& u : up)
+        for (const auto& c : weather.clouds(Planet::under(u, Weather::cloudLevel))) {
+            for (float v : c.at) clouds.add(v / 1000);
+            clouds.add(c.scale), clouds.add(double(c.model));
+        }
+    const auto puff = [](Sum& to, const Weather::Puff& p, double unit) {
+        for (float v : p.at) to.add(v / unit);
+        for (float v : p.shape) to.add(v / unit / unit);
+        to.add(p.area / unit / unit);
+    };
+    for (const auto& m : Weather::models())
+        for (const auto& p : m.puffs) puff(models, p, m.wide);
+    for (size_t k = 0; k < up.size(); k += 9) {
+        const Tile t = Planet::under(up[k], Weather::firstDeck + int(k) % 6);
+        for (const auto& p : weather.deck(t)) puff(decks, p, t.size());
+    }
+    // The first three as before ADR-025, and the decks since then.
+    covers.is("covers", 2400, 2770.17386), clouds.is("clouds", 81665, 296667.076), models.is("models", 1404460, 83372.7193), decks.is("decks", 1439920, -81.7961757);
+}
+
 // Tiles of a level that have something to show over the sky.
 static std::vector<Tile> tilesOver(const Sky& sky, int level) {
     std::vector<Tile> out;
@@ -136,6 +180,7 @@ static Sky seen(const Weather& weather, Sky sky, int level) {
 }
 
 int main() {
+    unchanged();
     const auto begin = std::chrono::steady_clock::now();
     const auto& models = Weather::models();
     const auto after = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(); };
