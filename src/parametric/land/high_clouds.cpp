@@ -66,7 +66,8 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, std::vector
             const double z = (row - (rows - 1) / 2.) * 2300 + random.normal(650) + 1300 * std::sin(x / 8000.);
             const Vec at = aside(aside(up, along, x + random.normal(.2 * apart)), across, z);
             const Vec e = source.wind(at);
-            stamp(out, m, at * (Planet::radius + s.base) - origin, at, e, random.uniform(-25, 25) + (random.uniform() < .5 ? 180 : 0), std::min(size, 2.2), t.level <= finest ? 420 : t.level < lastStorm ? 40 : 6, s.substance);
+            const double askew = random.uniform(-25, 25), turn = askew + (random.uniform() < .5 ? 180 : 0);
+            stamp(out, m, at * (Planet::radius + s.base) - origin, at, e, turn, std::min(size, 2.2), t.level <= finest ? 420 : t.level < lastStorm ? 40 : 6, s.substance);
         }
 }
 
@@ -340,7 +341,8 @@ std::vector<Puff> HighClouds::sheets(const Tile& t) const {
                 Random own{tupleHash({source.seed, t.face, (t.x * n + i), (t.z * n + j), t.level * 8 + s, 66})};
                 const double turn = own.uniform(0, M_PI);
                 const Vec x = e * std::cos(turn) + f * std::sin(turn), z = f * std::cos(turn) - e * std::sin(turn);
-                const Vec at = u * (Planet::radius + (base + top) / 2 + .10 * (top - base) * own.normal(1)) - origin + e * (own.uniform(-.22, .22) * wide) + f * (own.uniform(-.22, .22) * wide);
+                const double onF = own.uniform(-.22, .22) * wide, onE = own.uniform(-.22, .22) * wide, high = .10 * (top - base) * own.normal(1);
+                const Vec at = u * (Planet::radius + (base + top) / 2 + high) - origin + e * onE + f * onF;
                 // The soft lower side of a deep sheet must not reach the ground as fog.
                 put(out, at, {x, z, u}, .66f * wide, .475f * wide, (top - base > 2500 ? .20f : .29f) * (top - base), depth / (6.2831853f * .66f * .475f), substance);
             }

@@ -334,7 +334,8 @@ Weather::Model grow(const Kind& kind, int index, Footprint& foot) {
         const double size = std::min(wide * random.uniform(.17, .27), (flat ? .8 : .62) * top);
         for (double y = .55 * size; y < top;) {
             const double now = size * (.85 + .45 * y / std::max(top, 1.)) * std::sqrt(std::max(.12, 1 - std::pow(y / top, 3)));
-            add(x + y * .22 + random.normal(.12 * now), y, z + random.normal(.12 * now), now);
+            const double toZ = random.normal(.12 * now), toX = random.normal(.12 * now); // in this order with every compiler
+            add(x + y * .22 + toX, y, z + toZ, now);
             y += .62 * now;
         }
     }

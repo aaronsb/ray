@@ -112,7 +112,8 @@ void Weather::Air::Storms::line(const std::vector<Vec>& course, Random& random, 
 void Weather::Air::Storms::group(const Tile& home, int which, std::vector<Thunderstorm>& to) const {
     Random random{tupleHash({air.seed, home.face, home.x, home.z, which, 62})};
     const double n = double(home.count()) / 2, live = random.uniform();
-    const Vec middle = towards(home.face, (double(home.x) + random.uniform()) / n - 1, (double(home.z) + random.uniform()) / n - 1);
+    const double inZ = random.uniform(), inX = random.uniform();
+    const Vec middle = towards(home.face, (double(home.x) + inX) / n - 1, (double(home.z) + inZ) / n - 1);
     Column c;
     columns({middle}, 60000, &c, 0);
     // A cold front that moves has its lines, and nothing beside them.
@@ -125,7 +126,8 @@ void Weather::Air::Storms::group(const Tile& home, int which, std::vector<Thunde
     std::vector<Vec> up;
     for (int k = 0; k < 40 && int(up.size()) < count; ++k) {
         const double spread = cluster ? 19e3 : 15e3;
-        const Vec p = aside(aside(middle, wind, random.normal(spread)), across, random.normal(spread));
+        const double beside = random.normal(spread), along = random.normal(spread);
+        const Vec p = aside(aside(middle, wind, along), across, beside);
         if (std::none_of(up.begin(), up.end(), [&](const Vec& o) { return apart(o, p) < 9e3; })) up.push_back(p);
     }
     // One after the other downwind, so that each bank reaches to a neighbor.
