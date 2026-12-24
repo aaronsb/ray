@@ -37,6 +37,7 @@ A step is 1/120 s. The first table is Omar's benchmark with balls on level groun
 | 1 awake among 4,096 | 398 | 47 |
 | 1 awake among 100,000 | 20,064 | 85 |
 
+- **One slower case:** with 1 awake body among 128, a step takes 2.4 µs longer than with Bullet. That is accepted, since a frame has 16,700 µs.
 - **Doubles:** 4,096 awake bodies take 4 to 6 % longer than with a build in floats. With 128 there is no difference beyond the noise. Load 47.
 - **Threads:** eight took 1,307 µs for 4,096 bodies, on a machine without free cores. This says little about a quiet one.
 - **On the planet:** 100 bodies dropped in a heap take 0.10 to 0.21 ms of a frame at 60 frames per second on average. 99 % of the frames stay below 0.63 ms, and the longest took 4.2 ms, at a load of 37.
@@ -58,7 +59,7 @@ A Jolt that is installed on the system is not used. Whether it has doubles is fi
 ## Consequences
 
 - Bodies meet wherever they are, and the code for several simulations is gone.
-- Ray links two physics engines until the `physics` scenes move.
+- Ray links two physics engines. Bullet still runs the `physics` scenes and the walker. It can go when both have moved to Jolt, for which there is no date.
 - Item 4 depends on a hook of Jolt, `SetSimCollideBodyVsBody`. A new version of Jolt has to pass [tests/fall.cpp](../../tests/fall.cpp), which rolls balls and boxes over borders and drops teapots on them.
 - The same program gives the same result with one thread and with four. Other compilers or processors may differ, since Jolt's option for that is off.
 
