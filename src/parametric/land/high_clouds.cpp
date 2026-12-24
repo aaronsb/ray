@@ -124,7 +124,8 @@ std::vector<Cell> cellsOf(const Weather::Thunderstorm& s) {
     for (int k = 0; k + 1 < count; ++k) add((k + .5 - middle) * apart, .06, .30 + .42 * std::min({1., out[size_t(k)].high, out[size_t(k) + 1].high}), (k + .5) / (count - 1));
     for (int k = 0; k < count - 1; ++k) add((k + .5 - middle) * apart, .40, random.uniform(.32, .56), .1);
     for (int k = 0; k < 2; ++k) add((peak - middle + k - .5) * apart, -.40, random.uniform(.70, .88), .8);
-    std::sort(out.begin(), out.end(), [](const Cell& a, const Cell& b) { return a.high > b.high; });
+    // Two that fill gaps beside one low tower may be equally high. They keep their order.
+    std::stable_sort(out.begin(), out.end(), [](const Cell& a, const Cell& b) { return a.high > b.high; });
     return out;
 }
 
