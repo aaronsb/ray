@@ -1913,11 +1913,8 @@ void sampleLight(uint i) {
             if (getSunLight(sunward,sunColor)) sunKnown = askSun(i,piece,sunward);
             vec3 above = standColor[4].w > 0. ? normalize(placed.p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
             if (placed.crown.z > 0.) {
-                // The maps end about where the camera was when they were made.
-                // Trees leave them behind long before, slowly and by their
-                // distance from here, so neither that edge nor a new map shows.
-                float up = dot(facingViewer,above), left = smoothstep(.5,.85,length(placed.p-pc.camPos)/max(1.,shadePlace.w));
-                crownOpen = vec2(crownSky(placed.crown,up),shadePlace.w > 1. ? left : shadePlace.w > 0. ? 0. : 1.);
+                float up = dot(facingViewer,above);
+                crownOpen = vec2(crownSky(placed.crown,up),shadePlace.w > 0. ? leftMaps(placed.p) : 1.);
                 if (getSunLight(sunward,sunColor)) {
                     float share = crownSun(placed.crown,up,dot(sunward,above),dot(facingViewer,sunward));
                     sunKnown = sunKnown < 0. ? share : mix(sunKnown,share,crownOpen.y);
