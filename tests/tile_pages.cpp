@@ -324,6 +324,9 @@ int refusals() {
     room.take(used, 10);
     if (room.clear({&used}, {&small, &top, &large}, 10, false) != -1 || top.refused || large.refused || small.refused) return printf("a tile is refused while detail can fall\n"), 1;
     if (room.clear({&used}, {&small, &top, &large}, 10, true) != -1 || top.refused || !large.refused || small.refused) return printf("the wrong tile is refused\n"), 1;
+    if (!room.barred(large)) return printf("a refused tile is asked for again at once\n"), 1;
+    room.clear({&used}, {}, 11, false);
+    if (room.barred(large)) return printf("a tile is kept out while detail can fall\n"), 1;
     return used.pages.size() != 60;
 }
 
