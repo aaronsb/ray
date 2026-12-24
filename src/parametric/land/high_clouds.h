@@ -5,8 +5,9 @@
 namespace parametric {
 
 // Gaussians for all clouds but the low heaps, for tiles of a quadtree of their
-// own. It knows nothing of weather: it asks a source which layers lie over some
-// places and which way the wind blows, and shapes what it gets. Ray's own
+// own. It asks a source which layers lie over some places, which way the wind
+// blows and where storms stand, and shapes what it gets. It takes the types and
+// the cloud models of weather.h, but knows no fronts and no states. Ray's own
 // Weather is one such source.
 class HighClouds {
   public:

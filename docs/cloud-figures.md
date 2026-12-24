@@ -16,9 +16,22 @@ The numbers behind the clouds of the planet, for [ADR-025](adr/ADR-025-clouds-of
 
 **Chosen by eye:** the optical depth of each kind, the width of a cold front, the distances ahead of a warm front, and the shares in each state, set so that the sums fit.
 
+Also by eye, on pictures of storms:
+
+| What | Values | Where |
+| --- | --- | --- |
+| When a heap is lit as a tower | Optical depth along the light from 35, fully at 90 | `clouds.glsl` |
+| Dark base and inner side of a tower | The base loses .65 of the light from around, the inner side .85 of that, from depth 4 to 40 | `clouds.glsl` |
+| Light below a sheet | .7 of the sunlight spreads, and fades with .11 for each unit of depth in the sheet and .12 in the heap | `clouds.glsl` |
+| Lit tops seen from above | From eye heights of 9 to 16 km | `clouds.glsl` |
+| Row of a storm | Towers .44 of its height apart, with a reach of .24 to .36 of it, the highest 1.3 km above the anvil | `high_clouds.cpp` |
+| Bubbles | The largest reach some .06 to .12 of the height, each next size .34 to .54 of the last | `high_clouds.cpp`, `compose.h` |
+| Anvil | Up to 8.7 heights long, in 9 streaks in a line and 12 elsewhere | `high_clouds.cpp` |
+| Bank below a family | Five heaps by shape, 1,100 m apart in three rows | `high_clouds.cpp` |
+
 ## Over the sea
 
-The rule for kinds takes the share of sea around a place. With sea everywhere it gives, in percent and against the satellites of Li and others: high clouds 28 (27), altostratus 8 (10), altocumulus 9 (10), stratus and stratocumulus 36 (34), cumulus 16 (13), nimbostratus 5 (6), cumulonimbus 1 (1).
+The rule for kinds takes the share of sea around a place. With sea everywhere it gives, in percent and against the satellites of Li and others: high clouds 28 (27), altostratus 8 (10), altocumulus 9 (10), stratus and stratocumulus 37 (34), cumulus 16 (13), nimbostratus 5 (6), cumulonimbus 1 (1).
 
 ## Substances
 
@@ -30,4 +43,4 @@ The rule for kinds takes the share of sea around a place. With sea everywhere it
 
 ## By latitude
 
-By latitude the test compares with ships on the ocean, September to November, read off a figure by eye. The test takes the mean of five skies. Two gaps stay on purpose. Stratus and stratocumulus at 60 degrees south cover 13 % against 62, since they are clouds of the sea. High clouds at the equator cover 37 % against 12, since ships only see what lower clouds leave open, and satellites find up to [70 %](https://espo.nasa.gov/oib/node/16300) there.
+By latitude the test compares with ships on the ocean, September to November, read off a figure by eye. The test takes the mean of five skies. Two gaps stay on purpose. Stratus and stratocumulus at 60 degrees south cover 17 % against 62, since they are clouds of the sea. High clouds at the equator cover 37 % against 12, since ships only see what lower clouds leave open, and satellites find up to [70 %](https://espo.nasa.gov/oib/node/16300) there.

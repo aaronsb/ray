@@ -1,7 +1,7 @@
 #pragma once
-// The air of a planet, as weather.cpp and kinds.cpp share it: noise for many
-// places at a time, the jets and vortices, and where the air of each place came
-// from. Only those two include it.
+// The air of a planet, as weather.cpp, kinds.cpp and storms.cpp share it: noise
+// for many places at a time, the jets and vortices, and where the air of each
+// place came from. high_clouds.cpp takes its vectors from here.
 #include "rules.h"
 #include "weather.h"
 #include <atomic>
