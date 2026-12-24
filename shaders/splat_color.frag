@@ -17,7 +17,7 @@ void main() {
     float a = exp(-.5*dot(uv,uv));
     a = min(.99,color.a > 1. ? 1.-exp(-(color.a-1.)*a) : color.a*a);
     if (a<1./255.) discard;
-    // The images gather color times alpha, and in alpha what still passes.
+    // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
     float covers = towardZero ? a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y)) : a;
     rgb = vec4(a*color.rgb,covers);
     // The image holds half floats, which end at 65504, so far land counts in

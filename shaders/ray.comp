@@ -269,7 +269,7 @@ vec4 cubeTexel(uint start, ivec2 xy) {
     uvec2 p = uvec2(clamp(xy,ivec2(0),ivec2(127)));
     uint at = start + 2u*(p.y*128u+p.x);
     vec4 t = vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u]));
-    return vec4(t.rgb,1.-t.a); // splats leave in alpha what still passes
+    return vec4(t.rgb,1.-t.a); // splats leave the transmittance
 }
 
 #ifndef ROOM_FIELD

@@ -90,7 +90,7 @@ void drawContact(uint triangle) {
     }
 }
 
-vec4 gathered(vec4 t) { return vec4(t.rgb,1.-t.a); } // alpha of the images is what still passes
+vec4 gathered(vec4 t) { return vec4(t.rgb,1.-t.a); } // the images hold transmittance
 
 void main() {
     if(view.pass==5u) {
