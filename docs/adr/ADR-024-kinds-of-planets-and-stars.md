@@ -25,7 +25,7 @@ Worlds get a **standpoint classification**, after Köppen. A **standpoint** is a
 3. **The answers are worked out from the values of the body,** in our own generator (ADR-023). Another tool may bring its own, and the engine knows nothing of it.
 4. **The numbers behind the class also choose the cover of the ground.** So name and picture cannot disagree.
 5. **The standpoint classification map** is the sheet of a world: its map in the colors of the classes, their shares, a line across it with the numbers, and its values. It is a diagnostic, drawn by a tool beside Ray, for our worlds and for those from a file.
-6. **A star is a temperature, a radius and a distance.** Its class in the system of Morgan and Keenan is a label.
+6. **A star is a temperature, a radius and a distance.**
 
 ### The four questions
 
@@ -71,7 +71,7 @@ The swings of bodies without air are our own calculation. For the Moon 95 to 390
 
 ### Who did this before
 
-Local climates of other bodies have been classified after Köppen: [Mars by Hargitai](https://planetologia.elte.hu/mcdd/climatemaps.html), by warmth and frost, and [Titan by Olcott 2024](https://earth.yale.edu/sites/default/files/2025-07/Olcott%20-%20Titan%E2%80%99s%20Hydrologic%20Cycle%20Thesis%202024.pdf), in eight regions by warmth, rain and season. A blog on made-up worlds has [one for climates with life](https://worldbuildingpasta.blogspot.com/2025/03/beyond-koppen-geiger-climate.html). Each fits one body, or worlds with plants. A short search found nobody who asks the same questions of all bodies and names a world by the shares, and no other use of "standpoint classification". That is no proof of being first. *Standpoint theory* in the social sciences is about something else.
+Local climates of other bodies have been classified after Köppen: [Mars by Hargitai](https://planetologia.elte.hu/mcdd/climatemaps.html), by warmth and frost, and [Titan by Olcott 2024](https://earth.yale.edu/sites/default/files/2025-07/Olcott%20-%20Titan%E2%80%99s%20Hydrologic%20Cycle%20Thesis%202024.pdf), in eight regions by warmth, rain and season. A blog on made-up worlds has [one for climates with life](https://worldbuildingpasta.blogspot.com/2025/03/beyond-koppen-geiger-climate.html). Each fits one body, or worlds with plants. A short search found nobody who asks the same questions of all bodies and names a world by the shares, and no other use of "standpoint classification". That proves nothing. *Standpoint theory* in the social sciences is about something else.
 
 ### The values of a body
 
@@ -114,7 +114,7 @@ Limits set beforehand:
 
 - At which pressure does one float on a giant?
 - Which values describe dust and haze, which color the sky of Mars and Titan?
-- Which colors does the map use outside of Köppen's, which are taken?
+- Which colors does the map use beside those of Köppen?
 
 ## Alternatives
 
