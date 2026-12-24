@@ -1,4 +1,5 @@
 #pragma once
+#include "ground_split.h"
 #include "land_frame.h"
 #include "place.h"
 #include "world_tree.h"
@@ -65,7 +66,7 @@ struct RayRenderer::LiveLand {
         float radius() const { return (hi - lo).length() / 2; }
     };
 
-    static constexpr uint32_t groundSlots = 1536, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
+    static constexpr uint32_t groundSlots = ground_split::room, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
@@ -134,6 +135,7 @@ struct RayRenderer::LiveLand {
     QElapsedTimer sinceFrame;
     float reach = treeReach; // of whole trees, less when there are too many
     float extra = 1;         // of what the focus and the lens add, less when there is no room
+    float coasts = 1;        // of what the lines of coasts ask for, less when ground has no slots left
     float lens = 1;          // how much closer the picture brings things than an ordinary one
 
     std::vector<std::thread> threads;
