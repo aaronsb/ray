@@ -26,7 +26,7 @@ constexpr uint32_t storms[6][9] = {{203, 341, 501, 1194, 2109, 2906, 5123, 8078,
                                  {3237, 4618, 6835, 9108, 9639, 10013, 10802, 11225, 11857}, {3542, 4850, 6798, 8108, 8673, 9069, 9897, 10292, 10970}};
 enum Kind { Forest, Sky, High };
 
-struct Tile : TilePages::Guest { Kind kind; int level; long x, z; uint32_t count; };
+struct Tile : TilePages::Guest { Kind kind; int level; long x, z; uint32_t count; uint64_t split = 0; };
 
 // As it was: a tile lies in one piece, and free room is only added up. It has
 // the same calls as TilePages.
@@ -83,6 +83,8 @@ template <class Room> struct World {
     std::vector<uint64_t> read = std::vector<uint64_t>(buffer / PageLayout::size); // the last frame that drew each page
     uint64_t now = 0;
     double x = 0, z = 0, high = 100;
+    double toX = 1, toZ = 0; // where the camera looks
+    double lens = 1;         // 1.8 for a picture of 2,160 lines
     float extra = 1;    // of the detail in the middle of the picture, as in LiveLand
     bool storm = false; // with high clouds everywhere
     size_t given = 0;   // tiles that stay coarse for lack of room
@@ -110,14 +112,21 @@ template <class Room> struct World {
         if (!t->ready) asked.push_back(t.get());
         return *t;
     }
+    // As LiveLand::closer and magnified, with half of the detail in the corners.
+    double closer(const Tile& t, double size) const {
+        const double dx = t.x * size + size / 2 - x, dz = t.z * size + size / 2 - z, radius = .7 * size, length = std::sqrt(dx * dx + high * high + dz * dz);
+        const double ahead = dx * toX + dz * toZ, off = std::hypot(dz * toX - dx * toZ, high), past = std::clamp((off - radius) / (ahead * .816), 0., 1.);
+        const double focus = length <= radius ? 1 : ahead <= 0 ? .5 : std::pow(.5, past * past);
+        const bool inside = length <= radius || off <= ahead * .816 + radius * 1.29;
+        return (inside ? 1 + extra * (lens - 1) : 1) * (1 + extra * (focus - .5) / .5) * (t.split && t.split + 1 >= now ? 1.1 : 1);
+    }
     // As LiveLand::splits, with clouds from 1 to 9 or 19 km.
     void visit(Tile& t) {
-        const double size = 128. * (1L << t.level), half = size / 2, middle = t.x * size + half - x;
-        const double dx = std::max(0., std::abs(middle) - half), dz = std::max(0., std::abs(z - (t.z * size + half)) - half);
+        const double size = 128. * (1L << t.level), half = size / 2;
+        const double dx = std::max(0., std::abs(x - (t.x * size + half)) - half), dz = std::max(0., std::abs(z - (t.z * size + half)) - half);
         const double dy = t.kind ? std::max({0., high - (t.kind == High ? 19000 : 9000), 1000 - high}) : high, away = std::sqrt(dx * dx + dy * dy + dz * dz);
-        const double closer = middle > std::abs(z - (t.z * size + half)) ? 1 + .7 * extra : 1; // in the middle of the picture
         const bool splits = t.kind == High ? t.level > 7 && away < (t.level == 8 ? .6 : t.level == 9 ? 1.4 : 2.5) * size
-                            : t.kind == Sky ? t.level > 7 && away < 5 * size : t.level > 1 && away < (t.level == 2 ? 1800 : 3.25 * size) * closer;
+                            : t.kind == Sky ? t.level > 7 && away < 5 * size : t.level > 1 && away < (t.level == 2 ? 1800 : 3.25 * size) * closer(t, size);
         if (splits) {
             bool all = true;
             Tile* child[4];
@@ -126,7 +135,7 @@ template <class Room> struct World {
             given += !all;
             const bool asks = all;
             for (int i = 0; i < 4 && asks; ++i) child[i] = &want(t.kind, t.level - 1, 2 * t.x + (i & 1), 2 * t.z + (i >> 1)), all &= child[i]->ready;
-            if (all) { for (auto* c : child) visit(*c); return; }
+            if (all) { t.split = now; for (auto* c : child) visit(*c); return; }
         }
         drawn.push_back(&t);
     }
@@ -194,29 +203,42 @@ template <class Room> struct World {
     }
 };
 
-template <class Room> int trips(const char* name, bool storm = false) {
-    World<Room> w;
-    w.storm = storm;
-    std::mt19937_64 r(5);
-    std::uniform_real_distribution<> u(-1, 1);
-    int worst = 0, stuck = 0;
-    if (w.settle(3000) < 0) return printf("%s: the start never settles\n", name), 1;
-    for (int trip = 0; trip < 8; ++trip) {
-        const double toX = w.x + u(r) * 3e6, toZ = w.z + u(r) * 3e6, fromX = w.x, fromZ = w.z, top = std::pow(10, 4.5 + 1.5 * u(r));
-        for (int k = 1; k <= 400; ++k) { // up, over and down
-            const double s = k / 400., along = std::clamp((s - .25) / .5, 0., 1.);
-            w.x = fromX + (toX - fromX) * along, w.z = fromZ + (toZ - fromZ) * along;
-            w.high = 100 + top * std::pow(std::sin(M_PI * s), 3);
-            w.frame();
+// Three landings for each of some worlds, every one after a flight that fills the
+// buffer with other tiles.
+template <class Room> int trips(const char* name, int worlds, double lens, bool storm = false) {
+    int worst = 0, stuck = 0, coarse = 0, wrong = 0, changes = 0;
+    size_t unsafe = 0;
+    double least = 1;
+    for (int seed = 1; seed <= worlds; ++seed) {
+        World<Room> w;
+        w.storm = storm, w.lens = lens;
+        std::mt19937_64 r(200 + uint64_t(seed));
+        std::uniform_real_distribution<> u(-1, 1);
+        w.settle(400);
+        for (int trip = 0; trip < 3; ++trip) {
+            const double toX = w.x + u(r) * 3e6, toZ = w.z + u(r) * 3e6, fromX = w.x, fromZ = w.z, top = std::pow(10, 4.5 + 1.5 * u(r)), turn = 3 * u(r);
+            w.toX = std::cos(turn), w.toZ = std::sin(turn);
+            for (int k = 1; k <= 400; ++k) { // up, over and down
+                const double s = k / 400., along = std::clamp((s - .25) / .5, 0., 1.);
+                w.x = fromX + (toX - fromX) * along, w.z = fromZ + (toZ - fromZ) * along;
+                w.high = 100 + top * std::pow(std::sin(M_PI * s), 3);
+                w.frame();
+            }
+            const int took = w.settle(600);
+            if (took < 0) { ++stuck; continue; }
+            worst = std::max(worst, took);
+            if (!trip) changes += w.restless();
+            else for (int k = 0; k < 600; ++k) w.frame();
+            coarse += w.given > 0, wrong += w.given && w.extra > 0;
+            least = std::min(least, double(w.extra));
         }
-        const int took = w.settle(600);
-        if (took < 0) ++stuck; else worst = std::max(worst, took);
+        unsafe += w.unsafe;
     }
-    const int changes = stuck ? 0 : w.restless();
-    printf("%s: %d of 8 landings never get sharp, the others take up to %d frames. At rest the picture changes %d times in 1,000 frames. %zu tiles, %.1f million free, detail %.2f, %zu stay coarse\n", name, stuck, worst, changes,
-           w.drawn.size(), double(w.room.room()) * PageLayout::size * 1e-6, w.extra, w.given);
-    if (w.unsafe) printf("%zu pages were written while a frame could still read them\n", w.unsafe);
-    return stuck || worst > 60 || changes || w.unsafe;
+    printf("%s, lens %.1f: %d landings, %d never settle, the others take up to %d frames. %d keep coarse tiles, %d of them with detail to give (which goes down to %.2f). At rest %d changes. %zu unsafe writes\n",
+           name, lens, 3 * worlds, stuck, worst, coarse, wrong, least, changes, unsafe);
+    // Tiles that nobody asks for are forgotten after 1,200 frames, and with them
+    // that they were refused. So with storms a few more fit now and then.
+    return stuck || worst > 60 || changes > (storm ? worlds : 0) || unsafe || wrong || (coarse && !storm);
 }
 
 // Writes tiles into scattered pages with the code of the engine, reads each
@@ -321,6 +343,7 @@ int lateReader() {
 }
 
 int main(int argc, char**) {
-    if (argc > 1) return trips<Gaps>("one piece for each tile, as it was"); // any word
-    return layout() || storm() || refusals() || lateReader() || trips<TilePages>("pages") || trips<TilePages>("pages with storms everywhere, more than fits", true);
+    if (argc > 1) return trips<Gaps>("one piece for each tile, as it was", 2, 1); // any word
+    return layout() || storm() || refusals() || lateReader() || trips<TilePages>("pages", 5, 1) || trips<TilePages>("pages", 5, 1.8) ||
+           trips<TilePages>("pages with storms everywhere, more than fits", 2, 1, true);
 }

@@ -130,16 +130,17 @@ class TilePages {
     }
     size_t room() const { return free.size(); }
     // One that found no room is not asked for again before there is plenty, or
-    // it would come and go.
-    bool barred(const Guest& t) const { return t.refused && room() < enough / 2; }
+    // it would come and go. None is kept out while detail has more to give.
+    bool barred(const Guest& t) const { return t.refused && least && room() < enough / 2; }
 
     // Once a frame: drops tiles so that those in `wanted` find room and some
     // stays free. The ones out of use for longest go first, and none in use. If
-    // that is not enough, detail has to fall. Once it cannot (`least`), the
+    // that is not enough, detail has to fall. Once it has nothing to give, the
     // largest of `wanted` are refused, so that the fewest are. Says whether
     // detail should fall (-1), stay (0) or may rise (1). Between the first and
     // the last lies more than one step, so that it comes to rest.
-    int clear(const std::vector<Guest*>& tiles, std::vector<Guest*> wanted, uint64_t now, bool least) {
+    int clear(const std::vector<Guest*>& tiles, std::vector<Guest*> wanted, uint64_t now, bool nothingToGive) {
+        least = nothingToGive;
         size_t need = 0;
         for (const auto* t : wanted) need += t->needs;
         if (room() < need + enough) {
@@ -163,4 +164,5 @@ class TilePages {
 
   private:
     Pages free;
+    bool least = false; // detail had nothing to give in the last frame
 };
