@@ -28,7 +28,7 @@ Today one flag, `manyInstances`, decides for the whole scene. It is on for every
 
 ## What is Ray and what is not
 
-At its core Ray is a scheduler for light under a fixed frame budget of about 16 ms. A scene always holds more work than that, so each frame does the work that lowers the visible error most: error on the screen, weighted by how uncertain the present estimate is. Results are cached and used again until something invalidates them. Rays, triangles and Gaussians are the means of drawing, chosen by cost.
+At its core Ray is a scheduler for light under a fixed frame budget of about 16 ms. A scene always holds more work than that, so each frame does the work that lowers the visible error most: screen-space error, weighted by how uncertain the present estimate is. Results are cached and used again until something invalidates them. Rays, triangles and Gaussians are the means of drawing, chosen by cost.
 
 Ray draws the reality it is given. It does not decide what that reality is. There are many ways to simulate erosion, water, weather or plants, and a better one than ours may come at any time. Then Ray draws that one instead, without a change to the renderer.
 
