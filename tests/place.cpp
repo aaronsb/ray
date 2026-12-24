@@ -1,0 +1,72 @@
+// Addresses of places on a planet.
+#include "../src/apps/ray/place.h"
+#include <cstdio>
+
+using Vec = Place::Vec;
+using parametric::Planet;
+
+#define CHECK(expr)                                                              \
+    do {                                                                         \
+        if (!(expr)) return fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr), 1; \
+    } while (0)
+
+namespace {
+double apart(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+bool near(double a, double b, double by) { return std::abs(a - b) <= by; }
+} // namespace
+
+int main() {
+    // The start of the planet, as seen by the first camera of planet.scene.
+    const auto start = LandFrame::above(Planet::start);
+    const auto look = QVector3D(200, -150, -1500).normalized();
+    LandFrame turn = start;
+    turn.at = {};
+    const auto first = Place::of("1", start.toWorld({0, 500, 900}), turn.toWorld(look));
+    CHECK(near(first.latitude, 43.6907, 1e-3) && near(first.longitude, -10.0436, 1e-3) && near(first.height, 500, .1));
+    CHECK(near(first.heading, 7.6, .02) && near(first.pitch, -5.66, .02));
+
+    // The four directions, where north is known.
+    const Place equator{"1", 0, 0, 0, 0, 0};
+    CHECK(apart(equator.world(), {0, 0, Planet::radius}) < 1e-6 && apart(equator.forward(), {0, 1, 0}) < 1e-12);
+    CHECK(apart(Place{"1", 0, 0, 0, 90, 0}.forward(), {1, 0, 0}) < 1e-12); // east
+    CHECK(apart(Place{"1", 0, 90, 0, 0, 0}.world(), {Planet::radius, 0, 0}) < 1e-6);
+    CHECK(apart(Place{"1", 0, 0, 0, 0, 90}.forward(), {0, 0, 1}) < 1e-12); // up
+
+    // The axes agree with those of the scene: x is east and z is south.
+    for (double latitude : {-70., 0., 43.7, 89.})
+        for (double longitude : {-179., -10., 60., 180.}) {
+            const Place p{"1", latitude, longitude, 1200, 0, 0};
+            const auto f = LandFrame::above(p.world());
+            const place_math::Axes axes(p);
+            CHECK(apart(axes.east, f.axis[0]) < 1e-9 && apart(axes.up, f.axis[1]) < 1e-9);
+            CHECK(apart(axes.north, {-f.axis[2][0], -f.axis[2][1], -f.axis[2][2]}) < 1e-9);
+        }
+
+    // There and back as text, to a few centimeters and a hundredth of a degree.
+    for (double latitude : {-90., -43.7, 0., 12.3456789, 90.})
+        for (double longitude : {-179.99, -10.04, 0., 151.2})
+            for (double height : {-20., 168.4, 3300., 4e5, 6e6}) {
+                const Place p{"7", latitude, longitude, height, 211.25, -33.5};
+                std::string why;
+                const auto back = Place::read(p.text(), &why);
+                CHECK(back && back->body == "7" && apart(back->world(), p.world()) < .03 * (1 + std::max(0., height) / Planet::radius));
+                CHECK(apart(back->forward(), p.forward()) < 3e-4);
+                const auto again = Place::of("7", p.world(), p.forward());
+                CHECK(apart(again.world(), p.world()) < 1e-5 && apart(again.forward(), p.forward()) < 1e-6);
+            }
+
+    // Straight down has no heading, and that is no number that is none.
+    CHECK(Place::of("1", equator.world(), {0, 0, -1}).text() == "1@0.0000000,0.0000000,0.00,0.00,-90.00");
+
+    // Typed by hand.
+    const auto short_ = Place::read(" 43.7, -10.04 ,500 ");
+    CHECK(short_ && short_->body == "1" && short_->longitude == -10.04 && short_->heading == 0);
+    CHECK(Place::read("1@1,2,3;time=5"));
+    std::string why;
+    for (const char* wrong : {"", "43.7", "43.7,-10", "91,0,0", "0,400,0", "0,0,x", "0,0,0,0,0,0", "0,,0", "0,0,0,0,91", "0,0,nan", "0,0,-5000", "1@1,2,3;!time=5", "1@1,2,3;a=1;!b"}) {
+        why.clear();
+        CHECK(!Place::read(wrong, &why) && !why.empty());
+    }
+    CHECK(why.find(" b,") != why.npos);
+    return 0;
+}

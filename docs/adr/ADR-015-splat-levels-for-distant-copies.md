@@ -1,6 +1,6 @@
 # ADR-015: Splat levels for distant copies
 
-> Working draft of an experiment. It works behind the command `["splat-levels",true]` on the branch `explore/splat-levels`.
+> Working draft. It is on main. Scenes on a land or a planet use it from the start. In other scenes with many meshes the command `["splat-levels",true]` switches it on.
 
 Status: Draft
 Date: 2026-12-22
@@ -18,7 +18,7 @@ A landscape holds many copies of a few plants. Up close their triangles matter. 
 2. **Levels per mesh.** Level 0 has a Gaussian per flat piece, such as a leaf. Each further level merges groups of four and keeps their area, place, spread and main direction. Opacity follows from the leaf area and the size on screen.
 3. **Pick by size on screen.** An instance is drawn as triangles until its leaves shrink to about a pixel, then as the finest level that fits a budget. Far instances are hidden from camera rays only. They still cast shadows and show in reflections.
 4. **Draw only what shows.** Groups of 64 splats are tested against the traced depth and against how deep the splats of the last frame let one see.
-5. **Spend detail where the camera looks.** When the budget does not reach for everything, splats may be twice as wide in the corners of the picture as in its middle, along a Gaussian. Tiles of forest in the middle show single trees from up to twice as far away. This focus leads a turn by about 0.3 seconds, and tiles in it are made first.
+5. **Put more detail in the middle of the view.** This is the idea of [fixed foveated rendering](https://docs.unity.com/en-us/engine/current/manual/xr/graphics/foveated-rendering/introduction), with the level of detail in place of the resolution. The code calls it the focus. When the budget does not reach for everything, splats may be twice as wide in the corners of the picture as in its middle, along a Gaussian. Tiles of forest in the middle show single trees from up to twice as far away. This focus leads a turn by about 0.3 seconds, and tiles in it are made first.
 6. **Take more time at rest.** The budget is 2 million splats in a moving view. Once the camera has been still for 15 frames it grows bit by bit, up to 4 million, as long as a frame takes the GPU less than 15 ms. The buffers for sorting and drawing take about 600 MB for that, twice as much as for 2 million.
 
 ## Evidence, 22 December 2026
@@ -40,7 +40,7 @@ Shimmer is the change between two frames beyond what the reference changes. Erro
 - The merged levels keep color and light. Mean colors match the reference within 0.4 of 255.
 - Splats look too soft. Making them narrower and more opaque did not lower the error. A forest needs many see-through layers per pixel, so halving the width needs about four times as many.
 - A shadow ray for each of about 1.3 million splats costs 13 ms, the largest single part.
-- The hardware traces all triangles so fast that splats do not win on time yet. They win on steadiness and on error in the distance.
+- The hardware traces all triangles so fast that splats do not save time yet. They shimmer less and have a lower error in the distance.
 
 ### A forest of real species
 
@@ -55,7 +55,7 @@ The generator now grows eight species of western North America at real sizes, wi
 | GPU time, edge smoothing off, one session | 35 to 46 ms | 43 to 44 ms |
 
 - 35 models with all levels take 67 MB as splats and half a second to build. Many species are cheap, because memory grows with the number of models and not with the number of plants.
-- Real trees do not make splats win on time. Both ways take almost twice as long as in the first valley.
+- Splats do not save time with real trees either. Both ways take almost twice as long as in the first valley.
 - Blocks of 16 pixels show that splats shift the mean color a little more than before.
 - Merging groups by place alone rounds off long shapes. Bark of a Douglas fir starts at 44 by 2 cm and is 55 by 17 cm two levels on, since pieces of neighboring limbs join. Merging along limbs and by direction should keep them thin.
 

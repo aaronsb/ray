@@ -1,6 +1,6 @@
 # ADR-017: Land that grows in tiles around the camera
 
-> Working draft. It runs on `explore/clouds` with one landscape.
+> Working draft. It is on main and has been tried with one landscape.
 
 Status: Draft
 Date: 2026-12-23
@@ -14,8 +14,8 @@ The first landscape was written to files once, with its detail around one spot. 
 
 ## Proposed decision
 
-1. **The world is a function.** Height, ground cover and plants follow from a seed and a place alone (`src/parametric/land`). Any tile can be made at any time, on any thread, and fits its neighbors without knowing them.
-2. **Detail is a quadtree around the live camera.** A tile splits into four when its cells or Gaussians would look too wide from here. Ground and forest have trees of their own, since they need detail at different distances.
+1. **The world is a function.** Height, ground cover and plants follow from a seed and a place alone (`src/parametric/land`). Any tile can be made at any time, on any thread, and fits its neighbors without reading them.
+2. **Detail is a quadtree around the live camera.** A tile splits into four when its cells or Gaussians would look too wide from here. Ground and forest have a quadtree each, since they need detail at different distances.
 3. **A tile stays until all four that replace it are ready.** Threads make tiles and a few reach the GPU in each frame, so a fast camera sees coarser land for a moment and never a hole or a stall.
 4. **Trees keep their places through all levels.** Whole models up to 700 m, about ten Gaussians merged from the same model up to 1.8 km, about four up to 3.3 km, then one Gaussian for each stand of trees. In the middle of the picture the last two distances are up to twice as far, see [ADR-015](ADR-015-splat-levels-for-distant-copies.md). All these distances are for a picture of 1,200 lines through a lens of 30 mm. A longer lens or more lines move them out in proportion, inside the view, since what counts is the angle of a pixel. When the buffer of tiles is full, those additions go first, and whole trees only after them.
 5. **Slots have fixed sizes.** Every slot of ground owns a part of the vertex buffer and a hierarchy for rays, which is built again when a new tile moves in.
@@ -31,7 +31,7 @@ Radeon RX 7900 XTX, 1833 x 997, splats on, a virtual display with 60 frames per 
 | Tour of the valley, fixed list of 150,000 plants, as it was | 70 ms | 47 ms |
 | The same, after freeing the processor from plants that stand still | 43 to 50 ms | 30 to 35 ms |
 | The same tour in tiles | 29 ms | 20 ms |
-| The same, with a slim pipeline for each pass | 18 to 22 ms | 11 to 14 ms |
+| The same, with a specialized pipeline for each pass | 18 to 22 ms | 11 to 14 ms |
 | 2 km out of the valley at 100 m/s, in tiles, with those pipelines | 18 ms, one in 20 above 31 ms | 10 ms |
 
 The two landscapes are not the same picture: forest in tiles is as dense everywhere as it was in the valley. A tile takes 1 to 7 ms to make on one thread. All of the about 1,500 tiles of a first view take 3 s, and a window shows what it has after 0.6 s. Threads make the tile that looks largest from the camera first. The Gaussians of all tiles take 15 million places, or 0.8 GB. With the focus of ADR-015 it is up to 23 million after a turn all around, in a buffer of 24 million, or 1.3 GB.
