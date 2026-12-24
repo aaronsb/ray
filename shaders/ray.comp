@@ -271,7 +271,8 @@ uvec2 probeFor(uint surface) {
 vec4 cubeTexel(uint start, ivec2 xy) {
     uvec2 p = uvec2(clamp(xy,ivec2(0),ivec2(127)));
     uint at = start + 2u*(p.y*128u+p.x);
-    return vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u]));
+    vec4 t = vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u]));
+    return vec4(t.rgb,1.-t.a); // splats leave the transmittance
 }
 
 #ifndef ROOM_FIELD
@@ -2260,6 +2261,7 @@ void main() {
 #ifndef ROOM_FIELD
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.
                 lens[id].work = packLight(exposed(discSeen));
+                if (lens[id].work != 0u) lens[id].blueRadius = floatBitsToUint(discDepth);
 #endif
                 // storeCenter() needs that place for the colors of glass.
                 if (fringing() && !antialiasing()) lens[historyAt(id)].rg = lens[id].rg;

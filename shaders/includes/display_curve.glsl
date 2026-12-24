@@ -15,10 +15,13 @@ float freePeak(float shown) {
 // 100,000 times as bright as a cloud in the sun, but the light that droplets
 // scatter forward drowns it at a depth of 10 to 12, and with 50 it ends there.
 const float discBehind = 50.;
-// `through` is the share that all Gaussians let by, `solid` how much of the
-// pixel leaves and other matter cover. Gaussians never close a pixel quite, and
-// so little of the sun would do, so half of a pixel already hides it.
-float discShare(float through, float solid) {
-    float open = solid < .5 ? 1.-2.*solid : 0.;
-    return discBehind*through*open*open;
+// `through` is the share that all Gaussians let by. They draw the edge of a
+// cloud, but none covers more than .99, so a few of them let more by than a
+// thick cloud does. `depth` is that of the map of cloud shadows, which is right
+// there and too coarse for the edge. The darker one counts. `solid` is how much
+// of the pixel leaves and other matter cover. Gaussians never close a pixel
+// quite, and so little of the sun would do, so half of a pixel already hides it.
+float discShare(float through, float depth, float solid) {
+    float mapped = exp(-depth), open = solid < .5 ? 1.-2.*solid : 0.;
+    return discBehind*(mapped < through ? mapped : through)*open*open;
 }

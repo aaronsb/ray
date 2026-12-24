@@ -91,6 +91,8 @@ void drawContact(uint triangle) {
     }
 }
 
+vec4 gathered(vec4 t) { return vec4(t.rgb,1.-t.a); } // the images hold transmittance
+
 void main() {
     if(view.pass==5u) {
         drawContact(gl_WorkGroupID.x*256u+gl_LocalInvocationIndex);
@@ -104,21 +106,19 @@ void main() {
         return;
     }
     if(view.pass==7u) {
-        vec4 over=imageLoad(splat,pixel), under=imageLoad(displayImage,pixel);
+        vec4 over=gathered(imageLoad(splat,pixel)), under=imageLoad(displayImage,pixel);
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
-        // Here alpha is written as the share that the splats let by.
-        if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*(1.-over.a)+.7*dot(over.rgb,vec3(.299,.587,.114)));
-        vec4 seen=imageLoad(geometry,pixel);
-        seen.a=1.-seen.a; // what leaves and other matter cover, without clouds
-        vec3 rgb=over.rgb+over.a*under.rgb;
+        if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
+        vec4 seen=gathered(imageLoad(geometry,pixel)); // here clouds do not count
+        vec3 rgb=over.rgb+(1.-over.a)*under.rgb;
         if(primary[j+3u]!=0u && show==0u) {
             // The sky under the splats is pressed for the display, which leaves
             // no more of the sun than of a white wall. So add its true light.
             rgb=pow(rgb,vec3(2.2));
             float peak=max(rgb.r,max(rgb.g,rgb.b));
             rgb*=freePeak(peak)/max(peak,1.e-6);
-            rgb+=discShare(over.a,seen.a)*unpackLight(primary[j+3u]);
+            rgb+=discShare(1.-over.a,uintBitsToFloat(primary[j+1u]),seen.a)*unpackLight(primary[j+3u]);
             peak=max(rgb.r,max(rgb.g,rgb.b));
             rgb=pow(rgb*pressPeak(peak)/max(peak,1.e-6),vec3(1./2.2));
         }
@@ -143,14 +143,14 @@ void main() {
         // between them stays dark, and past an outline the sky shows through.
         float hit=uintBitsToFloat(primary[j]);
         if(hit<0.) return;
-        vec4 over=imageLoad(splat,pixel);
+        vec4 over=gathered(imageLoad(splat,pixel));
         vec3 behind=hit==0. ? imageLoad(displayImage,pixel).rgb : vec3(0.);
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*behind,1.));
         return;
     }
     vec2 uv=(vec2(pixel)+.5-.5*vec2(view.width,view.height))/view.focal;
     vec3 ray=view.forward+view.right*uv.x+view.down*uv.y;
-    vec4 g=imageLoad(geometry,pixel);
+    vec4 g=gathered(imageLoad(geometry,pixel));
     float depth=g.w>.5 ? g.x/g.w : 60000.;
     float first=uintBitsToFloat(primary[j]);
     bool inspect=view.pass==3u;
