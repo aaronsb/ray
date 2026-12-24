@@ -1,6 +1,6 @@
 # ADR-021: Standing liquid, with small waves as Gaussians of slope
 
-> Working draft. The first lake runs on this branch, with points 1, 3, 5 and 6 below. The rest is a plan.
+> Working draft. A first lake runs, with points 1, 3, 5 and 6 below. The rest is a plan.
 
 Status: Draft
 Date: 2026-12-23
@@ -57,7 +57,7 @@ Ray draws a body of liquid and does not ask how it came to be there. For each on
 | Substance | Index of refraction, absorption and scattering per meter, the mean cosine of the scattered light, density and surface tension |
 | Wind and fetch | Speed and direction over it, and how far the wind has blown over liquid |
 
-The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a placeholder for a generator, and all of them share one wind and one set of waves. A radius of 0 stands for the whole ball. In a test the level of the first lake went all around the planet, seen from the shore, from hills and from 180 km up, at 7 to 11 ms for a frame.
+The shore and the depth are not among them. They follow from the ground, which reaches above the level or lies below it. A generator that knows a depth hands over ground that has it. Today the scene names level, radius and substance of up to eight lakes, `planet.cpp` digs their hollows as a placeholder for a generator, and all of them share one wind and one set of waves. `Planet::bodies()` lists the sea and the lakes, and a radius of 0 stands for the whole ball. The [sea of a planet](../landforms.md#the-sea) is in that list, but it is still drawn as colored ground. In a test the level of the first lake went all around the planet, seen from the shore, from hills and from 180 km up, at 7 to 11 ms for a frame.
 
 ## Evidence, 23 December 2026
 
@@ -102,21 +102,38 @@ Measured on an RX 7900 XTX at 1833 x 997, with the camera at rest. "Before" is t
 | From a hill, 190 m up | 14.5 ms | 10.6 ms | 12.7 | 0.1 |
 | From 760 m up | 11.5 ms | 10.0 ms | 3.6 | 2.0 |
 
-The cost of the liquid itself comes from three versions of the scene, each started twice in turn under the same load:
+Changes since then keep the frame within 0.5 ms of these numbers.
 
-| View | With the lake | Its hollow and trees without liquid | Without a lake |
-| --- | ---: | ---: | ---: |
-| From the shore | 10.6 ms | 8.8 ms | 6.5 ms |
-| From a hill, 190 m up | 10.6 ms | 8.9 ms | 9.4 ms |
+The cost of the liquid comes from runs of 24 December that switch its parts off and on again, compared at one clock of the graphics card. The hollow and the trees around it stay.
 
-Grain is the mean difference between a pixel and the median of its 3 x 3 neighbors, in steps of 255, over the half of the lake that is farther away. What is left from 760 m up is in the light from below and in the glint, not in the mirror. The mirror pass itself takes 0.25 to 0.56 ms. From the shore 0.3 % of the pixels of the lake send a ray, from the hill 6 %.
+| Left out | From the shore | From a hill, 190 m up |
+| --- | ---: | ---: |
+| The whole liquid | 1.6 ms | 1.1 ms |
+| The ray to the bed | 0.24 ms | 0.37 ms |
+| The rays beside the picture | 0.13 ms | 0.27 ms |
 
-Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker from the shore and 7 % brighter from the hill. Neither side is exact: the rays of that reference miss distant forest, and clouds moved between the runs.
+Grain is the mean difference between a pixel and the median of its 3 x 3 neighbors, in steps of 255, over the half of the lake that is farther away. What is left from 760 m up is in the light from below and in the glint, not in the mirror. The mirror pass itself takes 0.35 to 0.70 ms. From the shore 0.3 % of the pixels of the lake send a ray, from the hill 6 %.
+
+### How bright the mirror is
+
+In still water no reference is needed: a flat surface has to show the picture above it, times the share that it mirrors at that angle. From the shore, on a planet without trees, distant mountains and low clouds in the water are between 1 % darker and 4 % brighter than that. This leaves out the first 20 rows of pixels below the far shore. The light from below, taken from another picture, makes the check good to a few percent.
+
+A reference of 1024 rays of chance for each pixel fails the same check: it is 0 to 44 % too bright, mostly 20 to 35 %. Small clouds in front of the mountains are missing from it, and the mountains are too pale. So its numbers for wind say little about the mirror. They are here because there are no others:
+
+| Wind of 9 m/s, without trees | Mirror against that reference | Left, middle and right third |
+| --- | ---: | ---: |
+| From the shore | -11.6 % | -11.2, -12.0, -11.8 % |
+| From a hill, 190 m up | +0.7 % | -4.2, -0.6, +11.0 % |
+| Toward the far shore, 120 mm | -7.1 % | -11.1, -8.1, -1.6 % |
+
+Wind and the view from the hill have no check of the first kind. The +11 % on the right, seen from the hill, are not explained.
+
+What a pixel mirrors was tested in two more ways. With the world painted by direction, mirror and reference look the same way in every view and third, and mirror the same share within 3.5 %. The facets themselves were compared with rays at a real patch of waves in `tools/liquid/patch.py`. Their light agrees within 1.1 %.
 
 ## What stands in the way
 
 - The size and air of the Earth are constants in `planet.h`, `land.h`, `live_land.cpp`, `air_tables.h` and `air.glsl`. Another body needs them as data.
-- The land has no hollows of its own. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
+- Land without [other landforms](../landforms.md) has no hollows of its own. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
 - What the picture hides comes from the rays to all sides, which is coarse. A tree in the foreground covers a piece of the hill that the lake would still show.
 - Rays meet triangles only. Beside the picture the mirror misses distant forest, which is splats.
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
