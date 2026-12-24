@@ -319,12 +319,7 @@ float hillsAlong(vec3 dir, float a, float b, inout AirPath path) {
 // The mean share of the sun between two places, from points on the way.
 float cloudsAt(vec3 dir, float a, float b, vec3 sun, int points) {
     float lit = 0.;
-    for (int k=0; k<points; ++k) {
-        vec3 p = pc.camPos+mix(a,b,(float(k)+.5)/float(points))*dir;
-        CloudAt cloud = cloudToward(p,sun);
-        // Clouds shade no air above them.
-        lit += mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known)/float(points);
-    }
+    for (int k=0; k<points; ++k) lit += sunThroughClouds(pc.camPos+mix(a,b,(float(k)+.5)/float(points))*dir,sun)/float(points);
     return lit;
 }
 // The light of a stretch of the ray in that shade, from so many points on it, or
