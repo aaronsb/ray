@@ -885,6 +885,9 @@ int main(int argc, char** argv) {
         CHECK(loads(base)); // glass casts its light on a land as well
         parametric::SceneData breeze;
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
+        CHECK(breeze.windBlown == 0);
+        CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90) (blown 62))", breeze) && breeze.windBlown == 62);
+        CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90) (blown -1))", breeze));
         CHECK(!parametric::SceneLoader::loadString("(wind (speed 10) (color 1))", breeze));
         CHECK(!loads(base + still + " (land (seed 3))"));
         CHECK(!loads("(land (seed 3))" + still));

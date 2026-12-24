@@ -112,6 +112,7 @@ struct SceneData {
     bool planet = false;         // and it is a ball as big as the Earth
     std::vector<Clearing::Box> clearing; // where its plants keep off, with the margins
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
+    double windBlown = 0;        // seconds before the scene starts
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -711,16 +712,18 @@ public:
         } else if (cmd == "clear") {
             processClear(expr);
         } else if (cmd == "wind") {
-            PhysicsScene::arity(expr, 2);
-            double speed = 0, azimuth = 0;
-            for (int i : {1, 2}) {
+            if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
+            double speed = 0, azimuth = 0, blown = 0;
+            for (size_t i = 1; i < expr.size(); ++i) {
                 PhysicsScene::arity(expr[i], 1);
                 const auto& key = expr[i].head();
                 if (key == "speed") speed = PhysicsScene::number(expr[i][1], 0, 1000, "wind speed");
                 else if (key == "azimuth") azimuth = PhysicsScene::number(expr[i][1], -360, 360, "wind azimuth") * M_PI / 180;
+                else if (key == "blown") blown = PhysicsScene::number(expr[i][1], 0, 1e6, "wind blown");
                 else throw std::runtime_error("Unknown wind property " + key);
             }
             data_.wind = {float(speed * std::sin(azimuth)), float(speed * std::cos(azimuth))};
+            data_.windBlown = blown;
         } else if (cmd == "gaussians") {
             if (expr.size() != 2) throw std::runtime_error("gaussians requires a file path");
             data_.gaussians = basePath_ + expr[1].asSymbol();
