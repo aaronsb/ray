@@ -216,6 +216,8 @@ vec4 sampleFlat(vec2 at, float lod, out float beyond) {
     return vec4(light.rgb/max(1.e-4,light.a),smoothstep(0.,.2,light.a));
 }
 
+const float slack = .002; // a little more than half floats need for a distance
+
 // The share of facets that are tilted less than x times the spread.
 float below(float x) {
     float y = .5*x*x, e = sqrt(max(0.,1.-exp(-y*(1.2732+.147*y)/(1.+.147*y))));
@@ -234,6 +236,7 @@ vec4 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, vec3 an
     float mean = dot(slope,view), across = dot(slope,side), low = asin(clamp(-dot(seen,up),0.,1.)), own = 1.;
     vec2 here = film(seen)/vec2(2u*cellGrid()), cell = vec2(cellGrid());
     vec4 first = sampleFlat(here,0.,own), sum = vec4(0.);
+    if (own < -slack) { own = 1.; first.a = 0.; }
     own = clamp(own,1.e-4,1.);
     for (int way=0; way<2; ++way) {
         bool rises = way == 0;
@@ -259,7 +262,7 @@ vec4 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, vec3 an
             light = mix(light,vec4(any,1.),out_);
             beyond = mix(beyond,1.,out_);
             // What is nearer than this place in the lake cannot show here.
-            if (beyond < -.02) { light = last; beyond = before; }
+            if (beyond < -slack) { light = last; beyond = before; }
             beyond = clamp(beyond,1.e-4,1.);
             // One gives way to the other halfway between them, seen as from the nearer.
             float turn = min(max(tilt,.5*(gone+off)/min(beyond,before)),end);
