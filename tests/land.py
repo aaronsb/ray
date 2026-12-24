@@ -165,16 +165,19 @@ def cover(picture, lens):
 
 def test_cover_at_edge(directory):
     # A turn of the camera must not thin out a tree. The same tree stands in
-    # the middle of a wide picture and far to the side, at the same distance
+    # the middle of the picture and far to the side, at the same distance
     # from the eye, so it fills the same part of the view.
     random.seed(4)
     vertices = []
-    for _ in range(4000):  # leaves that face any way, in a ball
+    # Leaves that face any way, in a ball. Splats drop what is fainter than a
+    # step of 255, and of leaves half as large that takes 6 % more in the middle
+    # than at the side.
+    for _ in range(2000):
         while True:
             at = [random.uniform(-10, 10) for _ in range(3)]
             if sum(k * k for k in at) < 100:
                 break
-        vertices += [[k + random.gauss(0, .12) for k in at] for _ in range(3)]
+        vertices += [[k + random.gauss(0, .25) for k in at] for _ in range(3)]
     (directory / "ball.obj").write_text("".join("v %.4f %.4f %.4f\n" % tuple(v) for v in vertices) +
                                         "".join("f %d %d %d\n" % (k, k + 1, k + 2) for k in range(1, len(vertices), 3)))
     lens, turn = 12, 45
@@ -201,11 +204,12 @@ def test_cover_at_edge(directory):
             viewer.send("turn", turn)
             side = viewer.image(directory / "cover.png")
             viewer.send("turn", -turn)
-            assert side.getbbox()[2] < side.width or side.getbbox()[0] > 0, "the tree is cut off"
+            left, top, right, bottom = side.getbbox()
+            assert 0 < left and right < side.width and 0 < top and bottom < side.height, "the tree is cut off"
             share = cover(side, lens) / cover(middle, lens)
             print("%s at the edge cover %.1f%% of what they cover in the middle" % (name, 100 * share))
-            # Without the factor of projected_area.glsl a flat leaf keeps 71 % here.
-            assert abs(share - 1) < .12, "the cover of a tree depends on its place in the picture"
+            # Without the range in projected_area.glsl the leaves keep about 76 %.
+            assert abs(share - 1) < .06, "the cover of a tree depends on its place in the picture"
 
 
 if __name__ == "__main__":
