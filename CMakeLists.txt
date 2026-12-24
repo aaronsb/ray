@@ -295,6 +295,32 @@ if(BUILD_TESTING)
     target_include_directories(ground_split_test PRIVATE src/apps/ray)
     target_link_libraries(ground_split_test PRIVATE ray_land Qt6::Gui Threads::Threads)
     add_test(NAME ground_split COMMAND ground_split_test)
+    # The table that decides which tiles stay in memory, a trial that Ray does not
+    # use yet. With RAY_RUST_TRIAL a version in Rust runs beside the one in C++.
+    # It needs rustc, and no crates. See docs/research/residency-in-rust.md.
+    option(RAY_RUST_TRIAL "Build the Rust version of the residency table for its tests" OFF)
+    add_library(residency STATIC src/residency/residency.cpp)
+    target_compile_options(residency PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+    if(RAY_RUST_TRIAL)
+        find_program(RUSTC rustc REQUIRED)
+        set(RESIDENCY_RUST ${CMAKE_BINARY_DIR}/libresidency_rust.a)
+        add_custom_command(OUTPUT ${RESIDENCY_RUST}
+            COMMAND ${RUSTC} --edition 2024 --crate-type staticlib --crate-name residency_rust
+                    -C opt-level=3 -C panic=abort -C target-cpu=native -g -D warnings
+                    -o ${RESIDENCY_RUST} ${CMAKE_SOURCE_DIR}/src/residency/residency.rs
+            DEPENDS src/residency/residency.rs
+            COMMENT "Building the residency table in Rust" VERBATIM)
+        add_custom_target(residency_rust_build DEPENDS ${RESIDENCY_RUST})
+        add_dependencies(residency residency_rust_build)
+        target_link_libraries(residency PUBLIC ${RESIDENCY_RUST})
+        target_compile_definitions(residency PUBLIC RAY_RUST_TRIAL)
+    endif()
+    add_executable(residency_test tests/residency.cpp)
+    target_include_directories(residency_test PRIVATE src/apps/ray)
+    target_link_libraries(residency_test PRIVATE residency ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME residency COMMAND residency_test)
+    add_executable(residency_time tests/residency_time.cpp)
+    target_link_libraries(residency_time PRIVATE residency)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
