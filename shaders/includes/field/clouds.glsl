@@ -10,7 +10,7 @@
 // and the light absorbed for each unit of depth, in three colors, the mean
 // cosines of a lobe forward and one back, light of its own, and the share of
 // the lobe forward. No code here knows the name of any substance.
-#include "cell_weight.glsl"
+#include "blend_cells.glsl"
 bool isCloud(uint material) { return (material & 0xffffffe0u) == 0xffffffc0u; }
 bool isHeap(uint material) { return (material & 16u) != 0u; }
 uint rowOf(uint material) { return min(material & 15u,7u); }
@@ -134,7 +134,17 @@ vec3 rollPuff(uint material, vec3 at, float size, out float breath) {
     return vec3(standColor[1].w,0.,standColor[2].w)+.42*size*exp(-size/160.)*vec3(cos(around)*cos(turned),.8*sin(turned),sin(around)*cos(turned));
 }
 
-// Share of the sun that reaches the land. The share of nine cells is blended and
+// Share of the sun that one cell of the map lets through.
+float cellLight(int i, int j, float place, float height) {
+    vec4 cell = canopy[canopyCells*canopyCells+j*cloudCells+i];
+    vec3 sheet = sheetIn(ivec2(i,j),cell.w);
+    float above = 0.;
+    if (sheet.x > 0.) above += sheet.x/(1.+exp(clamp(1.7*sheetSteps(sheet,height),-40.,40.)));
+    if (cell.x > 0.) above += cell.x/(1.+exp(min(40.,1.7*(place-cell.y)/cell.z)));
+    return exp(-.7*above);
+}
+
+// Share of the sun that reaches the land. The light of nine cells is blended and
 // not their depth: beside a thick cloud a mean of depths stays dark to the last
 // bit, so its shadow would end along the cells and show their corners.
 float cloudShade(vec3 p) {
@@ -145,18 +155,7 @@ float cloudShade(vec3 p) {
     float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at+.5));
     if (any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return mix(cloudMean(1),1.,known);
-    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., share = 0.;
-    for (int k=0; k<9; ++k) {
-        ivec2 q = c+ivec2(k%3-1,k/3-1);
-        vec4 cell = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
-        vec2 away = at-vec2(q);
-        vec3 sheet = sheetIn(q,cell.w);
-        float above = 0.;
-        if (sheet.x > 0.) above += sheet.x/(1.+exp(clamp(1.7*sheetSteps(sheet,height),-40.,40.)));
-        if (cell.x > 0.) above += cell.x/(1.+exp(min(40.,1.7*(place-cell.y)/cell.z)));
-        share += cellWeight(away.x)*cellWeight(away.y)*exp(-.7*above);
-    }
-    return mix(cloudMean(1),share,known);
+    return mix(cloudMean(1),blendCells(at.x,at.y,dot(p,sun),eyeSet.w > 0. ? airHeight(p) : 0.),known);
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl

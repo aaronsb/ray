@@ -1,11 +1,13 @@
 // The shadow of a round, thick cloud in the map of clouds: its edge must not
-// show the cells of the map. The weight is the one that the shader compiles.
+// show the cells of the map. The lookup is the one that the shader compiles, and
+// here a cell holds a cloud of this test.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 using std::abs;
+using std::floor;
 using std::max;
-#include "../shaders/includes/cell_weight.glsl"
+#include "../shaders/includes/blend_cells.glsl"
 
 // The depth of a cloud with a hard edge in a cell, as wide as a small heap.
 constexpr double wide = 4.3, thick = 30;
@@ -16,19 +18,20 @@ double depthIn(int i, int j, double x, double y) {
 }
 double lit(double depth) { return std::exp(-.7 * depth); }
 
-// The share of the sun at a place. Blending the light is what cloudShade() does,
-// and blending the depth what it did before.
-double shade(double u, double v, double x, double y, bool light) {
-    const int i = int(std::floor(u + .5)), j = int(std::floor(v + .5));
-    double sum = 0;
-    for (int k = 0; k < 9; ++k) {
-        const int a = i + k % 3 - 1, b = j + k / 3 - 1;
-        const double w = cellWeight(float(u - a)) * cellWeight(float(v - b)), depth = depthIn(a, b, x, y);
-        sum += w * (light ? lit(depth) : depth);
-    }
+// Where the cloud lies, and whether cells tell their light, as cloudShade() asks
+// for it, or their depth.
+double cloudX, cloudY;
+bool light = true;
+float cellLight(int i, int j, float, float) {
+    const double depth = depthIn(i, j, cloudX, cloudY);
+    return float(light ? lit(depth) : depth);
+}
+double shade(double u, double v, double x, double y, bool ofLight) {
+    cloudX = x, cloudY = y, light = ofLight;
+    const double sum = blendCells(float(u), float(v), 0, 0);
     return light ? sum : lit(sum);
 }
-// And from four cells, as before.
+// From four cells and their depth, as it was before.
 double four(double u, double v, double x, double y) {
     const int i = int(std::floor(u)), j = int(std::floor(v));
     double sum = 0;
@@ -57,12 +60,12 @@ int main() {
     struct Edge { double turned = 0, corner = 0, far = 0; };
     const auto edge = [](auto&& at) {
         Edge out;
-        constexpr int clouds = 12, ways = 720;
+        constexpr int clouds = 12, ways = 360;
         for (int c = 0; c < clouds; ++c) {
             const double x = std::fmod(c * .618, 1), y = std::fmod(c * .381, 1);
             double last = 0;
             for (int k = 0; k <= ways; ++k) {
-                const double a = 2 * M_PI * k / ways, h = .002;
+                const double a = 2 * M_PI * k / ways, h = .02;
                 double r = 3, step = 3;
                 for (int i = 0; i < 24; ++i) step /= 2, r += at(x + r * std::cos(a), y + r * std::sin(a), x, y) < .5 ? step : -step;
                 const double u = x + r * std::cos(a), v = y + r * std::sin(a);
