@@ -251,9 +251,11 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     float wide = max(1.e-3,1.5*away*cam.prevCamPos.w/float(pc.height));
     float size = log2(wide);
     int level = int(ceil(size)), broadLevel = level+2;
-    // On land a change of level must not show as a ring around a walker. Each
-    // coarse cell gives way to finer ones at a distance of its own, and the wide
-    // cell is always one that has collected rays before, as itself or as a fine one.
+    // Except for shapes on a land, a change of level must not show as a ring
+    // around a walker. Each coarse cell gives way to finer ones at a distance of
+    // its own. When the camera comes closer, the wide cell has collected rays
+    // before, as itself or as a fine one. When it moves away, the wide or the
+    // fine one has.
     if (!shape) {
         uint own = cellKey(p,n,surface,int(ceil(size-.5))+1) >> 8;
         level = int(ceil(size+.35*(float(own)/16777216.-.5)));
