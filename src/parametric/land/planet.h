@@ -1,5 +1,6 @@
 #pragma once
 #include "land.h"
+#include "landforms.h"
 
 namespace parametric {
 
@@ -50,6 +51,10 @@ class Planet {
     // sides about 150 m high. Fields lie 1 to 3 km to the east, and behind
     // them a range with snow rises to 2900 m, 6 km away and more.
     static constexpr Vec start{-803315, 4401634, 4535646};
+    // That place without a source of landforms. With one, the start it names,
+    // or else the floor of a dry valley with a ridge beside it. Looking for one
+    // takes about a second.
+    Vec home() const;
 
     // Points go along x first, and cells are cut as in Land. Points that two
     // tiles of a level share are the same to the last bit with the origins
@@ -81,7 +86,10 @@ class Planet {
     // `sea` is the share of the ball under water, from 0 to 1. The land stays
     // as it is, and water stands on it up to one level. Without a sea all is as
     // if there were no such thing. With one, this takes a moment.
-    explicit Planet(int64_t seed = 1, double sea = 0);
+    // `forms` brings continents and oceans. Without it the land is all plains
+    // and mountains, as the scenes know it. With it and a share below 0, the
+    // sea stands at height 0 of that source.
+    explicit Planet(int64_t seed = 1, double sea = 0, std::shared_ptr<const Landforms> forms = nullptr);
     static constexpr double none = -1e9; // the level of water where there is none
     double seaLevel() const { return level; } // above the ball, or none
 
@@ -114,8 +122,13 @@ class Planet {
   private:
     int64_t seed;
     double level = none;
+    std::shared_ptr<const Landforms> forms;
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };
+
+// Plates whose continents leave this share of the ball under water, with coasts
+// near height 0.
+std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea);
 
 } // namespace parametric

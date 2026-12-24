@@ -1,17 +1,17 @@
 # The standpoint classification map
 
-`worldmap` draws one sheet for a world, or for several side by side: a map of what it is like to stand at each place, a map of the heights, the share of each class, and a legend. For the Earth and worlds like it the classes are those of Köppen and Geiger. It needs no graphics card and takes a few seconds.
+`worldmap` draws one sheet for a world, or for several side by side: a map of what it is like to stand at each place, a map of the heights, how much of the surface lies at which height, the share of each class, and a legend. For the Earth and worlds like it the classes are those of Köppen and Geiger. It needs no graphics card and takes a few seconds.
 
 ```sh
 ./build/worldmap sheet.png --seed 1
-./build/worldmap sheet.png --seed 1 --seed 1 --sea 0.6
+./build/worldmap sheet.png --seed 1 --seed 1 --sea 0.7 --landforms plates
 ./build/worldmap sheet.png --scene scenes/planet/planet.scene --heights earth.map --name "The Earth"
 ./build/worldmap sheet.png --heights earth.map --heights earth.map --climate other.map --name "The Earth by another tool"
 ```
 
-`--seed`, `--scene` and `--heights` each start a world. `--sea` puts a share of Ray's planet under water, and `--save` writes its heights and its sea to a file, so that another tool can work out a climate for it. Heights in that file count from the sea. `--climate`, `--classes`, `--sea`, `--save`, `--name` and `--note` belong to the world before them. Without `--climate`, the climate comes from the rule in [climate.h](../../src/parametric/land/climate.h). That rule is simple, and it misses the real Earth by up to 13 points of a group's share.
+`--seed`, `--scene` and `--heights` each start a world. `--landforms plates` gives the planet continents and floors of oceans, from plates that follow from its seed. `--landforms earth.map` takes the heights from a file, and the planet adds finer detail to them. `--sea` puts a share of Ray's planet under water, and `--save` writes its heights and its sea to a file, so that another tool can work out a climate for it. Heights in that file count from the sea. `--climate`, `--classes`, `--landforms`, `--sea`, `--save`, `--name` and `--note` belong to the world before them. Without `--climate`, the climate comes from the rule in [climate.h](../../src/parametric/land/climate.h). That rule is simple, and it misses the real Earth by up to 13 points of a group's share.
 
-The shares also go to the output, one a line with tabs between: the world, `group` or `class`, its letters, percent of the land, and words. The line `level` gives the height of a sea that `--sea` made. The line `known` says how much of the land the climate knows. Shares are of that part.
+The shares also go to the output, one a line with tabs between: the world, `group` or `class`, its letters, percent of the land, and words. The line `level` gives the height of a sea that `--sea` made, and `start` a valley to begin in, on land from another source than today's. The line `known` says how much of the land the climate knows. Shares are of that part.
 
 ## A map from another tool
 

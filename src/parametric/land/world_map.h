@@ -43,6 +43,9 @@ using ClimateAt = std::function<Climate::Place(const Climate::Vec& up, double he
 ClimateAt climateFrom(std::shared_ptr<const WorldMap> map);
 // Heights of such a file, and its sea if it has one, for the rule to read.
 Climate::World worldFrom(std::shared_ptr<const WorldMap> map);
+// The heights of such a file as landforms of a planet, which adds the detail
+// that is finer than its cells. Its sea has to stand at height 0.
+std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> map);
 // The same for a planet. Without a sea, that is Climate::planet().
 Climate::World worldFrom(const Planet& planet);
 

@@ -24,6 +24,8 @@ A world starts with one of these:
 
 and can go on with:
   --sea share         puts so much of a seed or a scene under water, from 0 to 1
+  --landforms plates  continents and ocean floors, in place of today's land.
+                      Or a file.map with heights, whose sea stands at 0
   --save file.map     writes its heights and sea, for another tool
   --climate file.map  a climate from a file, or classes. Without it, Ray's rule
   --classes file.txt  a table of classes with their colors and words
@@ -82,6 +84,7 @@ struct World {
     Climate::World ground; // of a file, or made from the next two
     std::optional<int64_t> seed;
     double sea = 0;
+    std::string forms;
     std::string from; // where the heights come from
     std::string climateFile, tableFile, saveFile;
     std::shared_ptr<const Table> table;
@@ -97,12 +100,19 @@ Climate::Vec placeOf(double lat, double lon) { return {std::cos(lat) * std::cos(
 
 void World::look() {
     if (seed) {
-        const Planet planet(*seed, sea);
-        if (sea > 0) std::printf("%s\tlevel\t-\t%.1f\tmeters of the sea\n", name.toUtf8().constData(), planet.seaLevel());
-        if (sea > 0 || !saveFile.empty()) {
+        const auto source = forms.empty() ? nullptr : forms == "plates" ? platesFor(*seed, sea) : landformsFrom(std::make_shared<WorldMap>(forms));
+        if (!forms.empty() && forms != "plates" && sea == 0) sea = -1;
+        const Planet planet(*seed, sea, source);
+        if (source) {
+            const auto at = planet.home();
+            const double r = std::hypot(at[0], at[1], at[2]);
+            std::printf("%s\tstart\t%.2f\t%.2f\tdegrees north and east\n", name.toUtf8().constData(), std::asin(at[1] / r) / degree, std::atan2(-at[2], at[0]) / degree);
+        }
+        if (sea) std::printf("%s\tlevel\t-\t%.1f\tmeters of the sea\n", name.toUtf8().constData(), planet.seaLevel());
+        if (sea || !saveFile.empty()) {
             const auto map = std::make_shared<WorldMap>(planet);
             if (!saveFile.empty()) map->save(saveFile);
-            ground = sea > 0 ? worldFrom(map) : worldFrom(planet);
+            ground = sea ? worldFrom(map) : worldFrom(planet);
         } else {
             ground = worldFrom(planet);
         }
@@ -216,7 +226,7 @@ template <class Paint> void globe(QPainter& p, const QRect& box, const World& wo
 }
 
 QImage sheetOf(const std::vector<World>& worlds) {
-    const int count = int(worlds.size()), column = count > 2 ? 760 : 940, map = column - 60, tall = map / 2;
+    const int count = int(worlds.size()), column = count > 4 ? 600 : count > 2 ? 760 : 940, map = column - 60, tall = map / 2;
     const int width = std::max(2 * margin + count * column + (count - 1) * gap, 1500);
     // One legend for each table, with the classes that some world has.
     std::vector<std::pair<std::shared_ptr<const Table>, std::map<int, bool>>> legends;
@@ -231,7 +241,7 @@ QImage sheetOf(const std::vector<World>& worlds) {
         for (const auto& g : table->groups) most = std::max(most, int(std::count_if(used.begin(), used.end(), [&](const auto& u) { return table->classes.at(u.first).group == g.name; })));
         entries += 100 + 28 * most;
     }
-    const int top = 170, second = top + tall + 80, shares = second + tall + 80, bars = shares + 60 + 46 * count, height = bars + 30 + entries + 20;
+    const int top = 170, second = top + tall + 80, steps = second + tall + 80, shares = steps + 250, bars = shares + 60 + 46 * count, height = bars + 30 + entries + 20;
     QImage sheet(width, height, QImage::Format_ARGB32_Premultiplied);
     sheet.fill(Qt::white);
     QPainter p(&sheet);
@@ -256,6 +266,30 @@ QImage sheetOf(const std::vector<World>& worlds) {
         globe(p, {x, top, map, tall}, w, [&](size_t i) { return w.kind[i] == underSea ? depths[0] : w.kind[i] == unknown ? blank : w.table->classes.at(w.kind[i]).color; });
         write(p, x, second - 12, "Height", 17, ink, true);
         globe(p, {x, second, map, tall}, w, [&](size_t i) { return w.kind[i] == underSea ? blend(depths, -w.height[i] / 6000) : blend(heights, w.height[i] / highest); });
+    }
+    // How much of the surface lies at which height, in steps of 200 m.
+    constexpr int least = -8000, most = 6000, each = 200, room = 150;
+    double tallest = 0;
+    std::vector<std::vector<double>> found(count, std::vector<double>((most - least) / each));
+    for (int k = 0; k < count; ++k) {
+        for (int j = 0; j < high; ++j)
+            for (int i = 0; i < wide; ++i) {
+                const double y = worlds[k].height[size_t(j) * wide + i], area = std::cos(((j + .5) / high - .5) * M_PI) * M_PI / 2 / high / wide;
+                found[k][size_t(std::clamp(int(std::floor((y - least) / each)), 0, int(found[k].size()) - 1))] += area;
+            }
+        tallest = std::max(tallest, *std::max_element(found[k].begin(), found[k].end()));
+    }
+    for (int k = 0; k < count; ++k) {
+        const int x = margin + k * (column + gap);
+        const double bar = double(map) / double(found[k].size());
+        write(p, x, steps, QString("Share of the surface at each height, up to %1 %").arg(100 * tallest, 0, 'f', 0), 17, ink, true);
+        for (size_t i = 0; i < found[k].size(); ++i) {
+            const double y = least + (double(i) + .5) * each, size = found[k][i] / tallest * room;
+            p.fillRect(QRectF(x + double(i) * bar, steps + 20 + room - size, bar - 1, size), y < 0 ? blend(depths, -y / 6000) : blend(heights, y / highest));
+        }
+        p.setPen(QPen(quiet, 1)), p.drawLine(x, steps + 20 + room, x + map, steps + 20 + room);
+        for (int y = least; y <= most; y += 2000) write(p, x + double(y - least) / (most - least) * map - (y < 0 ? 18 : 8), steps + 40 + room, QString::number(y / 1000), 13, quiet);
+        write(p, x + map + 14, steps + 40 + room, "km", 13, quiet);
     }
     for (int k = 0; k < 300; ++k) p.fillRect(margin + k, second + tall + 14, 1, 14, blend(heights, k / 299.));
     write(p, margin + 310, second + tall + 27, QString("0 to %1 m").arg(int(highest)), 14, quiet);
@@ -359,7 +393,10 @@ int run(const std::vector<std::string>& words) {
         auto& w = worlds.back();
         if (key == "--climate") w.climateFile = value;
         else if (key == "--classes") w.tableFile = value;
-        else if (key == "--sea" || key == "--save") {
+        else if (key == "--landforms") {
+            if (!w.seed) throw std::runtime_error("--landforms is for --seed and --scene. A file has its own");
+            w.forms = value;
+        } else if (key == "--sea" || key == "--save") {
             if (!w.seed) throw std::runtime_error(key + " is for --seed and --scene. A file brings its own sea");
             if (key == "--save") w.saveFile = value;
             else w.sea = share(value);
@@ -369,7 +406,7 @@ int run(const std::vector<std::string>& words) {
     }
     for (auto& w : worlds) {
         w.look();
-        if (w.note.isEmpty()) w.note = QString::fromStdString("Heights from " + w.from + ", climate from " + (w.climateFile.empty() ? "Ray's rule" : file(w.climateFile)) + (w.sea > 0 ? ", " + QString::number(100 * w.sea).toStdString() + " % under water" : w.ground.sea ? "" : ", no sea"));
+        if (w.note.isEmpty()) w.note = QString::fromStdString("Heights from " + w.from + (w.forms.empty() ? "" : w.forms == "plates" ? " and its plates" : " and " + file(w.forms)) + ", climate from " + (w.climateFile.empty() ? "Ray's rule" : file(w.climateFile)) + (w.sea > 0 ? ", " + QString::number(100 * w.sea).toStdString() + " % under water" : w.ground.sea ? "" : ", no sea"));
         const auto line = [&](const char* what, const Class& c, double share) {
             std::printf("%s\t%s\t%s\t%.1f\t%s\n", w.name.toUtf8().constData(), what, c.name.toUtf8().constData(), share, c.words.toUtf8().constData());
         };

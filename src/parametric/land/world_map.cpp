@@ -190,6 +190,45 @@ Climate::World worldFrom(std::shared_ptr<const WorldMap> map) {
     return out;
 }
 
+std::shared_ptr<const Landforms> landformsFrom(std::shared_ptr<const WorldMap> map) {
+    if (!map->has("height")) throw std::runtime_error("the map has no field \"height\"");
+    struct Heights : Landforms {
+        std::shared_ptr<const WorldMap> map;
+        std::vector<Landform> at(const std::vector<Vec>& up, double cell, const Noise&) const override {
+            std::vector<Landform> out;
+            for (const Vec& p : up) {
+                const auto high = [&](const Vec& q) {
+                    const double y = map->read("height", q, cell), sea = map->has("sea") ? map->read("sea", q, cell) : 0;
+                    // A file that knows no depths still has water.
+                    return std::isnan(y) ? 0 : sea > 0 && y > -1 ? y * (1 - sea) - 400 * std::max(0., 2 * sea - 1) : y;
+                };
+                // Steep land in the file is taken for mountains.
+                constexpr double off = 25000 / Planet::radius;
+                const Vec side = std::abs(p[1]) < .9 ? Vec{-p[2], 0, p[0]} : Vec{0, p[2], -p[1]}; // level, and about as long as p
+                const Vec other{p[1] * side[2] - p[2] * side[1], p[2] * side[0] - p[0] * side[2], p[0] * side[1] - p[1] * side[0]};
+                double low = 1e9, top = -1e9;
+                for (const auto& [way, s] : {std::pair{&side, off}, {&side, -off}, {&other, off}, {&other, -off}}) {
+                    Vec q;
+                    for (int i = 0; i < 3; ++i) q[i] = p[i] + s * (*way)[i];
+                    const double length = std::hypot(q[0], q[1], q[2]);
+                    for (double& x : q) x /= length;
+                    const double y = high(q);
+                    low = std::min(low, y), top = std::max(top, y);
+                }
+                Landform l;
+                l.height = high(p), l.detail = l.height > 0 ? 1 : .35;
+                const double t = std::clamp((top - low - 150) / 900, 0., 1.);
+                l.mountains = l.height > 0 ? t : .3 * t;
+                out.push_back(l);
+            }
+            return out;
+        }
+    };
+    auto out = std::make_shared<Heights>();
+    out->map = std::move(map);
+    return out;
+}
+
 Climate::World worldFrom(const Planet& planet) {
     if (planet.seaLevel() != Planet::none) return worldFrom(std::make_shared<WorldMap>(planet));
     Climate::World out;

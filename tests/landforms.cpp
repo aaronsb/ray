@@ -1,0 +1,157 @@
+// Sources of the large shape of a planet: plates with continents and floors of
+// oceans, a map from a file, and one that nobody has heard of.
+#include "land/world_map.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <unistd.h>
+
+using namespace parametric;
+using Vec = Planet::Vec;
+using Tile = Planet::Tile;
+static std::atomic<int> failures{0};
+static void check(bool ok, const char* what) {
+    if (!ok && ++failures < 20) printf("FAILED: %s\n", what);
+}
+static void parallel(int count, const std::function<void(int)>& work) {
+    std::atomic<int> next{0};
+    std::vector<std::thread> pool;
+    for (int k = 0; k < 8; ++k)
+        pool.emplace_back([&] { for (int i; (i = next++) < count;) work(i); });
+    for (auto& t : pool) t.join();
+}
+static Vec spread(int k, int count) {
+    const double y = 1 - (2 * k + 1.) / count, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+    return {r * std::cos(a), y, r * std::sin(a)};
+}
+static double size(const Vec& a) { return std::hypot(a[0], a[1], a[2]); }
+// A place some meters away, along a bearing.
+static Vec beside(const Vec& up, double far, double turn) {
+    const double lat = std::asin(up[1] / size(up)) + far * std::cos(turn) / Planet::radius, lon = std::atan2(-up[2], up[0]) + far * std::sin(turn) / Planet::radius / std::cos(std::asin(up[1] / size(up)));
+    return {std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+}
+
+int main() {
+    check(Planet(1).home() == Planet::start, "the planet of the scenes keeps its start");
+
+    for (int seed = 1; seed <= 3; ++seed) {
+        const double share = seed == 2 ? .6 : .71;
+        const Planet planet(seed, share, platesFor(seed, share));
+        const double level = planet.seaLevel();
+        constexpr int count = 6000;
+        std::vector<double> y(count);
+        parallel(count, [&](int k) { y[k] = planet.height(spread(k, count), 1024) - level; });
+        std::sort(y.begin(), y.end());
+        const auto below = [&](double h) { return double(std::lower_bound(y.begin(), y.end(), h) - y.begin()) / count; };
+        const double floor = y[size_t(share * count / 2)], land = y[size_t((1 + share) * count / 2)];
+        printf("Seed %d: sea at %.0f m, %.1f %% under water. Half of the floor lies below %.0f m, half of the land above %.0f m. %.1f %% lie between -2,000 and -300 m, %.1f %% are shelf, from %.0f to %.0f m\n",
+               seed, level, 100 * below(0), floor, land, 100 * (below(-300) - below(-2000)), 100 * (below(0) - below(-200)), y.front(), y.back());
+        check(std::abs(level) < 60, "coasts lie where the source put them");
+        check(std::abs(below(0) - share) < .015, "the share of the sea is right");
+        check(floor > -5200 && floor < -3700 && land > 150 && land < 900, "continents stand 4 to 5 km above the floor of the oceans");
+        check(below(-300) - below(-2000) < .08, "with little between the two");
+        check(below(0) - below(-200) > .01, "and shelves at their edges");
+        check(y.front() < -6500 && y.back() > 2500, "there are trenches and high mountains");
+        printf("  %.1f %% of the land lie above 2,000 m\n", 100 * (1 - below(2000)) / (1 - share));
+        check(1 - below(2000) > .03 * (1 - share), "and whole chains of them");
+        // Continents, and not crumbs: most places are like those 100 km away.
+        std::atomic<int> same{0};
+        parallel(1500, [&](int k) { same += planet.water(spread(k, 1500), 1024, false).wet() == planet.water(beside(spread(k, 1500), 100000, k), 1024, false).wet(); });
+        check(same > 1290, "land and sea lie in large pieces");
+
+        // The start.
+        const Vec home = planet.home();
+        const double here = size(home) - Planet::radius;
+        double sides = -1e9, top = -1e9, low = 1e9;
+        for (int k = 0; k < 16; ++k) {
+            const auto at = [&](double far, int turn) { return planet.height(beside(home, far, turn * M_PI / 16), 32) - here; };
+            sides = std::max(sides, std::min(std::max(at(1000, k), at(1500, k)), std::max(at(1000, k + 16), at(1500, k + 16))));
+            for (const double far : {1000., 2000., 3000., 4000., 5000., 7000.}) for (const int t : {k, k + 16}) top = std::max(top, at(far, t)), low = std::min(low, at(far, t) + here - level);
+        }
+        printf("  It starts %.0f m above the sea, between sides %.0f m high, with a ridge of %.0f m\n", here - level, sides, top);
+        check(here - level > 10 && low > -5, "the start lies on dry land, and so does all around it");
+        check(sides > 90 && top > 400, "in a valley with a ridge beside it");
+        check(std::abs(here - planet.height(home, 2)) < .01 && home == planet.home(), "on the ground, and it is the same twice");
+    }
+
+    // Tiles agree along their edges, to the last bit.
+    const Planet planet(1, .71, platesFor(1, .71));
+    const Planet again(1, .71, platesFor(1, .71));
+    constexpr int n = Planet::cells;
+    std::atomic<int> across{0};
+    parallel(17 * 24, [&](int k) {
+        const int level = k % 17;
+        Tile t = Planet::under(spread(k, 17 * 24), level);
+        if (k % 3 == 0) t.x = 0; // beside the edge of a face
+        const auto a = planet.ground(t);
+        const auto twice = again.ground(t);
+        check(a.height == twice.height && a.point == twice.point && a.cover == twice.cover && a.color == twice.color, "a tile is the same twice");
+        for (int side = 0; side < 4; ++side) {
+            const Tile next = t.neighbor(side);
+            const auto b = planet.ground(next);
+            const auto place = [&](const Planet::Ground& g, size_t i) { return Vec{g.origin[0] + g.point[i][0], g.origin[1] + g.point[i][1], g.origin[2] + g.point[i][2]}; };
+            int back = 0;
+            while (back < 4 && !(next.neighbor(back) == t)) ++back;
+            const auto edge = [&](int s, int i) { return size_t(s == 0 ? i * (n + 1) : s == 1 ? i * (n + 1) + n : s == 2 ? i : n * (n + 1) + i); };
+            bool forward = true, backward = true;
+            for (int i = 0; i <= n; ++i) {
+                forward &= place(a, edge(side, i)) == place(b, edge(back, i)) && a.height[edge(side, i)] == b.height[edge(back, i)];
+                backward &= place(a, edge(side, i)) == place(b, edge(back, n - i)) && a.height[edge(side, i)] == b.height[edge(back, n - i)];
+            }
+            check(forward || backward, "tiles share their edges to the last bit");
+            across += next.face != t.face;
+        }
+    });
+    check(across > 50, "also from one face to the next");
+
+    // Another source, made up here. The planet asks it and no other.
+    struct Cone : Landforms {
+        std::vector<Landform> at(const std::vector<Vec>& up, double, const Noise&) const override {
+            std::vector<Landform> out;
+            for (const auto& p : up) out.push_back({3000 - 6000 * std::acos(std::clamp(p[1], -1., 1.)), 0, 0, 0});
+            return out;
+        }
+        std::optional<Vec> start() const override { return Vec{0, 3, 4}; }
+    };
+    const Planet cone(1, -1, std::make_shared<Cone>());
+    check(std::abs(cone.height({0, 1, 0}, 64) - 3000) < 40 && std::abs(cone.height({1, 0, 0}, 64) - (3000 - 3000 * M_PI)) < 40, "the planet has the heights of its source");
+    check(cone.seaLevel() == 0 && cone.water({0, 1, 0}, 64, false).depth < -2900, "whose sea stands at 0");
+    const Vec named = cone.home();
+    check(std::abs(named[1] / size(named) - .6) < 1e-9 && std::abs(size(named) - Planet::radius - cone.height(named, 2)) < .01, "and which names its start");
+
+    // And a map from a file: an island of 2,000 m in a sea without depths.
+    const std::string path = (std::filesystem::temp_directory_path() / ("ray-forms-" + std::to_string(getpid()) + ".map")).string();
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "ray-map 1\nsize 360 180\nfrom -180 -90\nstep 1\nfields height sea\ndata\n";
+        for (const bool sea : {false, true})
+            for (int j = 0; j < 180; ++j)
+                for (int i = 0; i < 360; ++i) {
+                    const double far = std::hypot(i - 200, j - 100);
+                    const float v = sea ? far > 20 : std::max(0., 2000 - 100 * far);
+                    out.write(reinterpret_cast<const char*>(&v), sizeof v);
+                }
+    }
+    const Planet island(1, -1, landformsFrom(std::make_shared<WorldMap>(path)));
+    std::filesystem::remove(path);
+    const auto at = [](double lat, double lon) { lat *= M_PI / 180, lon *= M_PI / 180; return Vec{std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)}; };
+    check(std::abs(island.height(at(10.5, 30.5), 8192) - 1000) < 250 && std::abs(island.height(at(10.5, 20.5), 8192) - 1950) < 350, "a planet has the heights of a map");
+    check(island.water(at(-40, 20), 64, false).depth > 200 && !island.water(at(10, 25), 64, false).wet(), "and its sea");
+
+    double cost[2]{1e9, 1e9};
+    const Planet today(1);
+    for (int round = 0; round < 6; ++round)
+        for (int i = 0; i < 2; ++i) {
+            const auto from = std::chrono::steady_clock::now();
+            for (int k = 0; k < 85; ++k) (i ? planet : today).ground(Planet::under(spread(k, 85), k % 17));
+            cost[i] = std::min(cost[i], std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() / 85);
+        }
+    printf("The ground of a tile takes %.2f ms, and %.2f with plates\n", cost[0], cost[1]);
+    if (failures) return printf("%d failed\n", int(failures)), 1;
+    printf("landforms ok\n");
+}
