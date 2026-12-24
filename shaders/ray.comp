@@ -2239,13 +2239,15 @@ void main() {
         // Reduce the linear, weighted pupil samples before display. Invalid
         // tail lanes still rendezvous here, but only the first lane writes.
         uint lane = gl_LocalInvocationIndex;
-        terms[lane] = vec4(color,bodyMoves ? -weightSum : weightSum);
+        // The signs tell whether a body moves here, and whether it shows.
+        terms[lane] = vec4(bodyShows ? -color-1.e-6 : color,bodyMoves ? -weightSum : weightSum);
         barrier();
         if (!activePupil || sampleIndex != 0) return;
         for (uint i=1u; i<cam.lensSamples; ++i) {
-            color += terms[lane+i].rgb;
+            color += abs(terms[lane+i].rgb);
             weightSum += abs(terms[lane+i].a);
             if (terms[lane+i].a < 0.) bodyMoves = true;
+            if (terms[lane+i].r < 0.) bodyShows = true;
         }
     }
     color /= weightSum;
