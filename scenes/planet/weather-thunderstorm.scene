@@ -1,6 +1,6 @@
-; Thunderstorms along a cold front, 60 to 90 km to the east, in a low sun.
+; A line of thunderstorms along a cold front, 50 to 100 km to the west, in a low sun.
 ; One of seven skies that are hard to draw, see docs/adr/ADR-025.
 (include "world.inc")
 (planet (weather thunderstorm))
-(sun (azimuth 250) (elevation 6) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(camera (at 0 900 900) (target 100 908 905))
+(sun (azimuth 85) (elevation 8) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at -20000 1037 20000) (target -20092.7 1043 20037.5))

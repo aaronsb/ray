@@ -503,7 +503,7 @@ Vec Weather::Air::example(State state, float front) const {
         // Ahead of a warm front all of its clouds are in sight, and the longer
         // fronts are those next to a low.
         if (state == WarmFront) good *= std::max(0.f, c.warm) * std::exp(-std::pow((c.front - (front ? front : 550)) / 80, 2)) * (.3 + std::min(.3f, std::max(0.f, -c.pressure)));
-        if (state == ColdFront) good *= std::max(0.f, -c.warm) * std::exp(-std::pow((c.pressure + .15) / .1, 2));
+        if (state == ColdFront) good *= std::max(0.f, -c.warm) * std::exp(-std::pow((c.pressure + .15) / .1, 2)) * std::exp(-std::pow((c.front + 20) / 30, 2));
         if (state == Low) good *= -c.pressure;
         if (state == High) good *= std::max(0.f, c.pressure);
         if (state == WarmSector) good *= std::exp(-std::pow((c.front + 350) / 150, 2));
