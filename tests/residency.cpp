@@ -1,8 +1,7 @@
 // The table that decides which tiles stay in memory, see src/residency. Without
 // an argument this checks the rules. `flights` replays paths of a camera over
-// the planet and counts the tiles that have to be made again, with this table
-// and with the rule of today. Where Rust is built in, both versions run side by
-// side in all of it, and have to agree in each order.
+// the planet and counts the tiles that have to be made again and how long tiles
+// are waited for, with this table and with the rule of today.
 #include "residency_calls.h"
 #include "../src/apps/ray/focus.h"
 #include "../src/apps/ray/ground_split.h"
@@ -17,21 +16,14 @@
 #include <random>
 #include <thread>
 
-static const ResApi* api() {
-#ifdef RAY_RUST_TRIAL
-    if (const char* one = std::getenv("RESIDENCY")) return *one == 'r' ? residency_rust() : residency_cpp();
-    return Both::api();
-#else
-    return residency_cpp();
-#endif
-}
+static const ResApi* api() { return residency_cpp(); }
 static void check(bool ok, const char* what) { if (!ok) fail(what); }
 
 // ---- The rules
 
-static ResWant wish(uint64_t key, float rank, uint32_t size = 100, uint32_t flags = 0, ResHandle at = {}, ResHandle parent = {}) { return {key, at, parent, rank, size, flags, 0}; }
+static ResWant wish(uint64_t key, float rank, uint32_t bytes = 100, uint32_t flags = 0, ResHandle parent = {}, uint32_t pool = 0, uint32_t units = 1) { return {key, {}, parent, rank, pool, bytes, units, flags, 0}; }
 
-// One table with 100 bytes a tile, in which everything is made at once.
+// A table in which everything is made at once.
 struct Small {
     const ResApi& a = *api();
     ResTable* t;
@@ -47,7 +39,7 @@ struct Small {
         a.want(t, w.data(), uint32_t(w.size()));
         orders.assign(64, {});
         orders.resize(a.plan(t, 100, 100, orders.data(), 64));
-        for (const auto& o : orders) if (o.what == RES_MAKE) check(a.made(t, o.at, o.size), "made");
+        for (const auto& o : orders) if (o.what == RES_MAKE) check(a.made(t, o.at, o.bytes, o.units), "made");
     }
     int count(uint32_t what) const { return int(std::count_if(orders.begin(), orders.end(), [&](auto& o) { return o.what == what; })); }
     bool gave(uint32_t what, uint64_t key) const { return std::any_of(orders.begin(), orders.end(), [&](auto& o) { return o.what == what && o.key == key; }); }
@@ -56,7 +48,7 @@ struct Small {
 static void rules() {
     using W = std::vector<ResWant>;
     { // Time alone drops nothing. When room is needed, the one out of use for longest goes.
-        Small s({16, 0, 300, 400, 0});
+        Small s({16, 0, {3}, 400, 0});
         W a{wish(1, 1)}, b{wish(2, 1)}, c{wish(3, 1)}, d{wish(4, 1)}, e{wish(5, 1)}, nobody;
         for (auto* w : {&a, &b, &c}) s.frame(*w), s.frame(*w);
         for (int k = 0; k < 5000; ++k) s.frame(nobody), check(s.orders.empty(), "nothing is dropped because time has passed");
@@ -66,7 +58,7 @@ static void rules() {
         s.frame(a), check(a[0].at.version && s.gave(RES_FORGET, 2), "a tile that comes back is a new one");
     }
     { // Among wanted tiles rank decides, and only when it differs clearly.
-        Small s({16, 0, 200, 1000, 0});
+        Small s({16, 0, {2}, 1000, 0});
         W w{wish(1, 4), wish(2, 8), wish(3, 4.5f)};
         for (int k = 0; k < 4; ++k) s.frame(w);
         check(s.a.state(s.t, w[0].at) == RES_SYSTEM && s.a.state(s.t, w[2].at) == RES_VIDEO, "the lowest rank waits");
@@ -79,7 +71,7 @@ static void rules() {
         s.frame(w, 3), check(s.gave(RES_LEAVE, 3) && s.gave(RES_SEND, 1), "and then gives it to the one of higher rank");
     }
     { // Roots and parents of what is shown stay, whatever their rank.
-        Small s({16, 0, 300, 300, 0});
+        Small s({16, 0, {3}, 300, 0});
         W w{wish(1, 0, 100, RES_ROOT), wish(2, 0), wish(3, 1)};
         for (int k = 0; k < 3; ++k) {
             w[2].flags = RES_SHOWN, w[1].parent = w[0].at, w[2].parent = w[1].at;
@@ -94,7 +86,7 @@ static void rules() {
         check(s.a.state(s.t, w[0].at) == RES_VIDEO, "a root stays when nobody asks for it");
     }
     { // An old handle is noticed, also one of another table.
-        Small s({4, 7, 1000, 1000, 0}), other({4, 8, 1000, 1000, 0});
+        Small s({4, 7, {10}, 1000, 0}), other({4, 8, {10}, 1000, 0});
         W w{wish(1, 1)}, v{wish(1, 1)};
         s.frame(w), other.frame(v);
         const auto old = w[0].at;
@@ -110,7 +102,7 @@ static void rules() {
         check(!s.a.begin(s.t, s.now, 0) && !s.a.begin(s.t, s.now + 1, s.now + 1) && !s.a.begin(s.t, 1ull << 31, 0), "frames only go forward");
     }
     { // An entry whose versions are used up is never used again.
-        Small s({2, 0, 1000, 1000, ~0u - 1});
+        Small s({2, 0, {10}, 1000, ~0u - 1});
         W w{wish(1, 1)};
         std::vector<ResHandle> seen;
         for (int k = 0; k < 4; ++k) {
@@ -121,8 +113,47 @@ static void rules() {
         }
         s.frame(w), check(!w[0].at.version && !s.a.totals(s.t).entries, "then the table is full, and empty");
     }
+    { // Pools do not touch each other, and share system memory.
+        Small s({16, 0, {2, 10}, 700, 0});
+        W ground{wish(1, 1), wish(2, 1)}, forest{wish(3, 5, 100, 0, {}, 1, 6), wish(4, 5, 100, 0, {}, 1, 4)}, more{wish(5, 9, 300, 0, {}, 1, 5)}, nobody;
+        for (auto* w : {&ground, &forest, &nobody}) s.frame(*w), s.frame(*w);
+        s.frame(more), check(s.orders.size() == 1 && s.gave(RES_MAKE, 5), "there is room in system memory");
+        s.frame(more), check(s.gave(RES_LEAVE, 3) && s.count(RES_LEAVE) == 1 && s.gave(RES_SEND, 5), "pages come from the pool of pages, although slots are out of use for longer");
+        const auto sum = s.a.totals(s.t);
+        check(sum.video[0] == 2 && sum.video[1] == 9 && sum.system == 700, "each pool counts its own units");
+        W last{wish(6, 9, 100, 0, {}, 1, 1)}, bad{wish(7, 1, 100, 0, {}, RES_POOLS)};
+        s.frame(last), check(s.gave(RES_FORGET, 1) && s.gave(RES_LEAVE, 1), "system memory drops the oldest of all pools");
+        s.frame(bad), check(!bad[0].at.version && s.orders.empty(), "a pool that does not exist gets nothing");
+    }
+    { // No tile is dropped in vain.
+        Small s({16, 0, {0, 10}, 1000, 0});
+        W w{wish(1, 1, 100, 0, {}, 1, 3), wish(2, 8, 100, 0, {}, 1, 7), wish(3, 4, 100, 0, {}, 1, 5)};
+        for (int k = 0; k < 6; ++k) s.frame(w), check(!s.count(RES_LEAVE), "what goes would not be enough, so nothing goes");
+        check(s.a.state(s.t, w[0].at) == RES_VIDEO && s.a.state(s.t, w[2].at) == RES_SYSTEM, "the smaller one keeps its place");
+        W large{wish(4, 99, 100, 0, {}, 1, 11)};
+        s.frame(large), s.frame(large), check(!s.count(RES_LEAVE), "nothing goes for a tile that is larger than its pool");
+    }
+    { // A plan before want sends by what the last frame wanted.
+        const auto& a = *api();
+        const ResSetup setup{16, 0, {1}, 1000, 0};
+        ResTable* t = a.create(&setup);
+        std::vector<ResOrder> o(16);
+        W w{wish(1, 1)}, v{wish(2, 1)};
+        const auto plan = [&](uint32_t sends, uint32_t makes) { return a.plan(t, sends, makes, o.data(), 16); };
+        a.begin(t, 1, 0), a.want(t, w.data(), 1);
+        check(plan(0, 9) == 1 && o[0].what == RES_MAKE, "the tile is made");
+        a.begin(t, 2, 0), a.made(t, o[0].at, 100, 1);
+        check(plan(9, 0) == 1 && o[0].what == RES_SEND && a.state(t, w[0].at) == RES_VIDEO, "a tile made before the walk can be drawn in it");
+        a.want(t, v.data(), 1), check(plan(0, 9) == 1 && o[0].what == RES_MAKE, "the camera has moved on");
+        a.begin(t, 3, 1), a.made(t, o[0].at, 100, 1);
+        check(!plan(9, 0) && a.state(t, w[0].at) == RES_LEAVING, "frame 2 has written the place, though it did not ask for the tile");
+        a.want(t, v.data(), 1);
+        a.begin(t, 4, 2), check(plan(9, 0) == 2 && o[0].what == RES_LEAVE && o[1].what == RES_SEND, "when frame 2 is done the place is free");
+        a.begin(t, 6, 5), check(!plan(9, 9), "without a want nothing is known, and nothing is done");
+        a.destroy(t);
+    }
     { // Setups that make no sense.
-        for (const ResSetup s : {ResSetup{0, 0, 1, 1, 0}, ResSetup{1u << 24, 0, 1, 1, 0}, ResSetup{1, 256, 1, 1, 0}}) check(!api()->create(&s), "a setup without sense is refused");
+        for (const ResSetup s : {ResSetup{0, 0, {1}, 1, 0}, ResSetup{1u << 24, 0, {1}, 1, 0}, ResSetup{1, 256, {1}, 1, 0}}) check(!api()->create(&s), "a setup without sense is refused");
     }
 }
 
@@ -133,9 +164,10 @@ static void chance(uint32_t seed, int frames) {
     std::mt19937 r(seed);
     const auto upTo = [&](uint32_t n) { return uint32_t(r() % n); };
     const auto one = [&] { return float(r() % 10000) / 10000; };
-    const ResSetup setup{40 + upTo(300), upTo(256), 5000 + upTo(20000), 8000 + upTo(60000), 0};
+    const ResSetup setup{40 + upTo(300), upTo(256), {20 + upTo(60), 100 + upTo(400), 0, 5}, 8000 + upTo(60000), 0};
+    const bool early = seed % 2;
     Caller c(api(), setup, 3 + upTo(200));
-    struct Job { ResHandle at; uint64_t key; uint32_t size; };
+    struct Job { ResHandle at; uint64_t key; uint32_t bytes, units; };
     std::vector<Job> jobs;
     std::vector<Job> old;
     uint64_t done = 0;
@@ -143,6 +175,7 @@ static void chance(uint32_t seed, int frames) {
     for (uint64_t now = 1; now <= uint64_t(frames); ++now) {
         if (upTo(3)) done = std::max(done, now - 1 - std::min<uint64_t>(now - 1, upTo(5)));
         c.begin(now, done);
+        if (early && upTo(8)) c.plan(upTo(12), 0);
         if (!upTo(60)) middle = upTo(1300);
         std::vector<ResWant> wants;
         const uint32_t count = upTo(150);
@@ -150,7 +183,9 @@ static void chance(uint32_t seed, int frames) {
             const uint64_t key = 1 + (upTo(4) ? middle + upTo(120) : upTo(1400));
             float rank = one() * 100;
             if (!upTo(50)) rank = std::array<float, 5>{NAN, INFINITY, -INFINITY, -1, std::numeric_limits<float>::denorm_min()}[upTo(5)];
-            ResWant w = wish(key, rank, 20 + upTo(200), key < 5 ? RES_ROOT : 0);
+            // Most ground takes a slot, and forest up to 30 pages. Pool 2 has no room at all.
+            const uint32_t pool = uint32_t(key % 9 == 8 ? 2 + key / 9 % 2 : key % 2);
+            ResWant w = wish(key, rank, 20 + upTo(200), key < 5 ? RES_ROOT : 0, {}, pool, pool == 1 ? upTo(30) : 1);
             const auto it = c.tiles.find(key);
             if (it != c.tiles.end() && c.state(key) == RES_VIDEO && upTo(2)) w.flags |= RES_SHOWN;
             // Numbers are the keys of a tree with four children each.
@@ -166,14 +201,14 @@ static void chance(uint32_t seed, int frames) {
         if (!upTo(4) && !c.tiles.empty()) {
             auto it = std::next(c.tiles.begin(), upTo(uint32_t(c.tiles.size())));
             const uint64_t key = it->first;
-            old.push_back({it->second.at, key, 0});
+            old.push_back({it->second.at, key, 0, 0});
             c.invalidate(key);
             c.kept.erase(std::remove(c.kept.begin(), c.kept.end(), key), c.kept.end());
         }
-        for (const auto& o : c.plan(upTo(12), upTo(40))) jobs.push_back({o.at, o.key, o.size});
+        for (const auto& o : c.plan(upTo(12), upTo(40))) jobs.push_back({o.at, o.key, o.bytes, o.units});
         for (size_t k = 0; k < jobs.size();) {
             if (upTo(3)) { ++k; continue; }
-            c.made(jobs[k].at, jobs[k].key, upTo(4) ? jobs[k].size : 20 + upTo(300));
+            c.made(jobs[k].at, jobs[k].key, upTo(4) ? jobs[k].bytes : 20 + upTo(300), c.tiles.count(jobs[k].key) && upTo(4) ? jobs[k].units : 1 + upTo(40));
             old.push_back(jobs[k]), jobs[k] = jobs.back(), jobs.pop_back();
         }
         for (int k = 0; k < 3 && !old.empty(); ++k) { // no handle becomes valid again
@@ -187,7 +222,7 @@ static void chance(uint32_t seed, int frames) {
 
 // Threads make tiles and hand them to the one that calls the table.
 static void makers() {
-    Caller c(api(), {500, 0, 20000, 40000, 0}, 500);
+    Caller c(api(), {500, 0, {200}, 40000, 0}, 500);
     std::mutex lock;
     std::vector<ResOrder> jobs, ready;
     bool stop = false;
@@ -210,7 +245,7 @@ static void makers() {
         c.begin(now, now - 1);
         std::vector<ResOrder> made;
         { std::lock_guard hold(lock); made.swap(ready); }
-        for (const auto& o : made) c.made(o.at, o.key, o.size);
+        for (const auto& o : made) c.made(o.at, o.key, o.bytes, o.units);
         std::vector<ResWant> wants;
         for (uint64_t k = 0; k < 100; ++k) wants.push_back(wish(1 + now / 3 + k, float(k)));
         c.want(wants);
@@ -272,6 +307,7 @@ struct Ask { Tile tile; uint64_t parent; float rank; bool root, shown; };
 struct Keeper {
     std::unordered_map<uint64_t, uint64_t> before; // how often each was made
     uint64_t makes = 0, again = 0, waits = 0, peak = 0;
+    uint64_t unsettled = 0; // frames in which a tile was missing
     virtual ~Keeper() = default;
     virtual void begin(uint64_t now) = 0;
     virtual bool ready(uint64_t key) = 0;
@@ -284,13 +320,15 @@ struct ByTable : Keeper {
     Caller c;
     std::vector<ResOrder> jobs;
     uint64_t done = 0;
-    ByTable(uint64_t video, uint64_t system) : c(api(), {40000, 1, video, system, 0}, 4096) {}
+    bool early; // sends at the start of a frame, as Ray does
+    ByTable(uint64_t slotsOfGround, uint64_t system, bool atStart) : c(api(), {40000, 1, {slotsOfGround}, system, 0}, 4096), early(atStart) {}
     void begin(uint64_t now) override {
         done = std::max(done, now - std::min<uint64_t>(now, 1 + now / 97 % 4)); // the card is 1 to 4 frames behind
         c.begin(now, done);
         const size_t n = std::min(makesEach, jobs.size());
-        for (size_t k = 0; k < n; ++k) c.made(jobs[k].at, jobs[k].key, jobs[k].size);
+        for (size_t k = 0; k < n; ++k) c.made(jobs[k].at, jobs[k].key, jobs[k].bytes, jobs[k].units);
         jobs.erase(jobs.begin(), jobs.begin() + std::ptrdiff_t(n));
+        if (early) c.plan(sendsEach, 0);
     }
     bool ready(uint64_t key) override { return c.state(key) == RES_VIDEO; }
     void end(std::vector<Ask>& asks) override {
@@ -301,11 +339,11 @@ struct ByTable : Keeper {
             const uint64_t key = keyOf(a.tile);
             ResHandle parent{};
             if (const auto it = c.tiles.find(a.parent); a.parent && it != c.tiles.end()) parent = it->second.at;
-            wants.push_back(wish(key, a.rank, tileBytes, (a.root ? RES_ROOT : 0u) | (a.shown ? RES_SHOWN : 0u), {}, parent));
+            wants.push_back(wish(key, a.rank, tileBytes, (a.root ? RES_ROOT : 0u) | (a.shown ? RES_SHOWN : 0u), parent));
         }
         c.want(wants);
         for (const auto& a : asks) if (a.shown) c.draw(keyOf(a.tile));
-        for (const auto& o : c.plan(sendsEach, making)) jobs.push_back(o), count(o.key);
+        for (const auto& o : c.plan(early ? 0 : sendsEach, making)) jobs.push_back(o), count(o.key);
         peak = std::max(peak, c.system);
     }
 };
@@ -316,7 +354,7 @@ struct ByAge : Keeper {
     std::unordered_map<uint64_t, std::unique_ptr<Node>> nodes;
     std::vector<Node*> owners, jobs;
     uint64_t now = 0;
-    explicit ByAge(uint64_t video) : owners(size_t(video / tileBytes)) {}
+    explicit ByAge(uint64_t count) : owners(size_t(count)) {}
     void begin(uint64_t frame) override {
         now = frame;
         std::sort(jobs.begin(), jobs.end(), [](auto* a, auto* b) { return a->rank != b->rank ? a->rank > b->rank : a->key < b->key; });
@@ -360,7 +398,7 @@ struct ByAge : Keeper {
 };
 
 struct Pose { Vec eye, to; }; // in the world, and where it looks
-struct Flight { const char* name; int frames; uint64_t video; std::function<Pose(int)> at; };
+struct Flight { const char* name; int frames; uint64_t room; std::function<Pose(int)> at; };
 
 // The walk through the tree of ground, as LiveLand::visit does it.
 struct Walk {
@@ -426,6 +464,7 @@ struct Walk {
             const size_t self = asks.size();
             if (ask(whole, 0, true)) visit(whole, self);
         }
+        keeper.unsettled += waits;
         view.share = ground_split::coastShare(view.share, int(asks.size()), waits);
         keeper.end(asks);
     }
@@ -448,7 +487,7 @@ static int flights(uint64_t system) {
         return Pose{eye, {ahead[0] * s, ahead[1] * s, ahead[2] * s}};
     };
     const auto there = [](int f, int half) { return f < half ? f : 2 * half - f; }; // and back
-    constexpr uint64_t all = uint64_t(ground_split::room) * tileBytes;
+    constexpr uint64_t all = ground_split::room;
     const std::vector<Flight> list{
         {"walk, 45 s out and back", 5400, all, [&](int f) { return over(home, -1.4 / 60 * there(f, 2700), 1.8, f < 2700 ? 0 : M_PI); }},
         {"flight, 60 s out and back", 7200, all, [&](int f) { return over(home, -150. / 60 * there(f, 3600), 300, f < 3600 ? 0 : M_PI); }},
@@ -457,8 +496,9 @@ static int flights(uint64_t system) {
         {"flight with a third of the room", 7200, all / 3, [&](int f) { return over(home, -150. / 60 * there(f, 3600), 300, f < 3600 ? 0 : M_PI); }},
     };
     Boxes boxes(planet);
-    // The same flight for three: the table with the memory that is asked for, the
-    // rule of today, and the table with as much as that rule took at most.
+    // The same flight for the rule of today and for the table, with as much memory
+    // as that rule took at most and with what is asked for, sending at either end
+    // of a frame.
     std::vector<std::string> said(list.size());
     std::vector<std::thread> pool;
     for (size_t i = 0; i < list.size(); ++i)
@@ -468,16 +508,21 @@ static int flights(uint64_t system) {
                 Walk w{boxes, k};
                 for (int n = 0; n < f.frames; ++n) w.frame(f.at(n), 2160);
             };
-            ByAge age(f.video);
+            ByAge age(f.room);
             fly(age);
-            ByTable table(f.video, system), same(f.video, std::max(age.peak, f.video));
-            fly(table), fly(same);
+            const uint64_t same = std::max(age.peak, f.room * tileBytes);
             char line[512];
             const auto row = [&](const char* who, const Keeper& k) {
-                std::snprintf(line, sizeof line, "%-33s %-22s made %5llu, again %5llu, waited for %7llu tiles x frames, at most %5.2f GB\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, double(k.peak) * 1e-9);
+                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, at most %5.2f GB\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.peak) * 1e-9);
                 said[i] += line;
             };
-            row("after 1,200 frames", age), row("table, same memory", same), row("table, as asked", table);
+            row("after 1,200 frames", age);
+            for (const bool early : {false, true})
+                for (const uint64_t memory : {same, system}) {
+                    ByTable table(f.room, memory, early);
+                    fly(table);
+                    row(early ? memory == same ? "same memory, sent at start" : "as asked, sent at start" : memory == same ? "same memory, sent at end" : "as asked, sent at end", table);
+                }
         });
     for (auto& t : pool) t.join();
     for (const auto& s : said) printf("%s", s.c_str());

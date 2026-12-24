@@ -1,4 +1,4 @@
-// Which tiles stay in memory, in C++. residency.rs does the same step by step.
+// Which tiles stay in memory. residency.h says what the caller has to do.
 #include "residency.h"
 #include <algorithm>
 #include <cfloat>
@@ -26,10 +26,14 @@ struct Entry {
     uint32_t version = 0;
     uint32_t used = 0; // the last frame that asked for it
     float rank = 0;
-    uint32_t size = 0;
+    uint32_t bytes = 0, units = 0;
     State state = State::Free;
+    uint8_t pool = 0;
     bool held = false; // in the frame `used`, as a parent of what is shown
-    bool root = false;
+    bool root : 1, early : 1; // early: sent at the start of the frame after `used`
+    Entry() : root(false), early(false) {}
+    // The last frame whose commands may read its place in video memory, or write it.
+    uint32_t reader() const { return used + early; }
 };
 static_assert(sizeof(Entry) == 40);
 
@@ -54,33 +58,36 @@ enum class Room { Now, Later, No };
 
 struct ResTable {
     explicit ResTable(const ResSetup& s)
-        : number(s.number), videoMost(s.video), systemMost(s.system), entries(s.entries), left(s.entries) {
+        : number(s.number), systemMost(s.system), entries(s.entries), left(s.entries) {
         uint32_t size = 4;
         while (size < 2 * s.entries) size *= 2;
         slots.assign(size, none);
         for (auto* list : {&free, &askers}) list->reserve(s.entries);
-        for (auto* list : {&asking, &videoTurns, &systemTurns}) list->reserve(s.entries);
+        for (auto* list : {&asking, &systemTurns, &picked}) list->reserve(s.entries);
+        for (uint32_t p = 0; p < RES_POOLS; ++p) {
+            pools[p].most = s.video[p];
+            if (s.video[p]) pools[p].turns.reserve(s.entries);
+        }
         for (uint32_t i = s.entries; i--;) entries[i].version = s.first ? s.first : 1, free.push_back(i);
     }
 
     bool begin(uint64_t frame, uint64_t finished) {
         if (frame <= now || frame > lastFrame || finished < done || finished >= frame) return false;
         now = uint32_t(frame), done = uint32_t(finished);
-        askers.clear();
-        missing = 0;
         return true;
     }
 
     uint32_t want(ResWant* wants, uint32_t count) {
-        uint32_t lost = 0;
+        if (asked != now) asked = now, askers.clear(), missing = 0;
+        uint32_t lost = 0, wrong = 0;
         for (uint32_t k = 0; k < count; ++k) {
             auto& w = wants[k];
             uint32_t i = placeOf(w.at);
             if (i == none || entries[i].key != w.key) i = find(w.key);
-            if (i == none) i = add(w.key, w.size);
+            if (i == none && w.pool < RES_POOLS) i = add(w);
             if (i == none) {
                 w.at = {}, w.state = RES_STALE;
-                ++lost;
+                ++(w.pool < RES_POOLS ? lost : wrong);
                 continue;
             }
             auto& e = entries[i];
@@ -92,7 +99,7 @@ struct ResTable {
             w.at = handle(i), w.state = uint32_t(e.state);
         }
         missing += lost;
-        return lost;
+        return lost + wrong;
     }
 
     uint32_t plan(uint32_t sends, uint32_t makes, ResOrder* to, uint32_t most) {
@@ -101,33 +108,36 @@ struct ResTable {
         asking.clear();
         for (const uint32_t i : askers) asking.push_back({~uint64_t(bits(entries[i].rank)), i});
         std::sort(asking.begin(), asking.end());
-        videoListed = systemListed = false;
-        claimed = 0;
+        systemListed = false, systemTooMuch = ~uint64_t(0);
+        for (auto& p : pools) p.listed = false, p.claimed = 0, p.tooMuch = ~uint64_t(0);
         while (free.size() < missing && dropOldest(0)) {} // only what nobody wants
         while (system > systemMost && dropOldest(FLT_MAX)) {}
+        // Later than the frame after the last want, nobody knows what is wanted.
+        if (asked + 1 < now) sends = makes = 0;
         for (const auto& turn : asking) {
             if (given + 3 > room) break;
             auto& e = entries[turn.place];
-            if (e.used != now) continue;
+            if (e.used != asked) continue;
             if (e.state == State::Asked && making < makes) {
-                if (!systemRoom(e.size, e.rank)) continue;
-                e.state = State::Making, ++making, system += e.size;
+                if (!systemRoom(e.bytes, e.rank)) continue;
+                e.state = State::Making, ++making, system += e.bytes;
                 give(turn.place, handle(turn.place), RES_MAKE);
             } else if (e.state == State::System && sends) {
-                if (videoRoom(e.size, e.rank) != Room::Now) continue;
-                e.state = State::Video, --sends, video += e.size;
+                if (videoRoom(pools[e.pool], e.units, e.rank) != Room::Now) continue;
+                e.state = State::Video, e.early = asked != now;
+                --sends, pools[e.pool].used += e.units;
                 give(turn.place, handle(turn.place), RES_SEND);
             }
         }
         return given;
     }
 
-    bool made(ResHandle at, uint32_t size) {
+    bool made(ResHandle at, uint32_t bytes, uint32_t units) {
         const uint32_t i = placeOf(at);
         if (i == none || entries[i].state != State::Making) return false;
         auto& e = entries[i];
-        --making, system += size, system -= e.size;
-        e.size = size, e.state = State::System;
+        --making, system += bytes, system -= e.bytes;
+        e.bytes = bytes, e.units = units, e.state = State::System;
         return true;
     }
 
@@ -145,9 +155,21 @@ struct ResTable {
         return i == none ? uint32_t(RES_STALE) : uint32_t(entries[i].state);
     }
 
-    ResTotals totals() const { return {video, system, leaving, uint32_t(entries.size() - free.size()) - worn, making}; }
+    ResTotals totals() const {
+        ResTotals t{{}, {}, system, uint32_t(entries.size() - free.size()) - worn, making};
+        for (uint32_t p = 0; p < RES_POOLS; ++p) t.video[p] = pools[p].used, t.leaving[p] = pools[p].leaving;
+        return t;
+    }
 
   private:
+    struct Pool {
+        uint64_t most = 0, used = 0, leaving = 0;
+        uint64_t claimed = 0;    // by tiles that wait until a frame is done
+        uint64_t tooMuch = 0;    // so many units could not be found in this call
+        bool listed = false;
+        std::vector<Turn> turns; // of its tiles, those first that have to go first
+    };
+
     ResHandle handle(uint32_t i) const { return {number << placeBits | i, entries[i].version}; }
 
     // The entry that a handle names, or none if it is out of date.
@@ -171,13 +193,14 @@ struct ResTable {
             if (entries[slots[s]].key == key) return slots[s];
         return none;
     }
-    uint32_t add(uint64_t key, uint32_t size) {
+    uint32_t add(const ResWant& w) {
         if (free.empty()) return none;
         const uint32_t i = free.back();
         free.pop_back();
         auto& e = entries[i];
-        e.key = key, e.size = size, e.used = 0, e.state = State::Asked, e.root = false;
-        uint32_t s = slotFor(key);
+        e.key = w.key, e.bytes = w.bytes, e.units = w.units, e.pool = uint8_t(w.pool);
+        e.used = 0, e.state = State::Asked, e.root = false;
+        uint32_t s = slotFor(w.key);
         while (slots[s] != none) s = next(s);
         slots[s] = i;
         return i;
@@ -198,8 +221,9 @@ struct ResTable {
     void touch(uint32_t i) {
         auto& e = entries[i];
         if (e.used == now) return;
-        e.used = now, e.rank = 0, e.held = false;
-        if ((e.state == State::Asked || e.state == State::System) && askers.size() < entries.size()) askers.push_back(i);
+        e.used = now, e.rank = 0, e.held = e.early = false;
+        // One that is being made may be ready to be sent when plan comes.
+        if (e.state != State::Video && e.state != State::Leaving && askers.size() < entries.size()) askers.push_back(i);
     }
     void hold(ResHandle at) {
         for (uint32_t i = placeOf(at); i != none; i = placeOf(entries[i].parent)) {
@@ -211,11 +235,11 @@ struct ResTable {
 
     // ---- What has to go
 
-    void give(uint32_t i, ResHandle at, uint32_t what) { orders[given++] = {entries[i].key, at, what, entries[i].size}; }
+    void give(uint32_t i, ResHandle at, uint32_t what) { const auto& e = entries[i]; orders[given++] = {e.key, at, what, e.pool, e.bytes, e.units}; }
 
     // The place in video memory is free once the card is done with `frame`.
     void leave(uint32_t i, uint32_t frame) {
-        leaving += entries[i].size;
+        pools[entries[i].pool].leaving += entries[i].units;
         entries[i].state = State::Leaving;
         left[(leftFirst + leftCount++) % left.size()] = {i, entries[i].version, frame};
     }
@@ -224,7 +248,7 @@ struct ResTable {
             const auto [i, version, frame] = left[leftFirst];
             auto& e = entries[i];
             leftFirst = (leftFirst + 1) % uint32_t(left.size());
-            leaving -= e.size, video -= e.size;
+            pools[e.pool].leaving -= e.units, pools[e.pool].used -= e.units;
             give(i, {number << placeBits | i, version}, RES_LEAVE);
             if (e.state == State::Gone) freeEntry(i);
             else e.state = State::System;
@@ -234,7 +258,7 @@ struct ResTable {
     // of date from now on.
     void forget(uint32_t i) {
         auto& e = entries[i];
-        if (e.state != State::Asked) system -= e.size;
+        if (e.state != State::Asked) system -= e.bytes;
         if (e.state == State::Making) --making;
         const bool read = e.state == State::Leaving;
         unlist(e.key);
@@ -253,16 +277,14 @@ struct ResTable {
     // the others. Then those that are wanted, by rank.
     Turn turnOf(uint32_t i) const {
         const auto& e = entries[i];
-        return {(e.used == now ? uint64_t(1) << 63 : uint64_t(e.used) << 32) | bits(e.rank), i};
+        return {(e.used == asked ? uint64_t(1) << 63 : uint64_t(e.used) << 32) | bits(e.rank), i};
     }
-    void list(std::vector<Turn>& turns, bool inVideo) {
+    template <class Pick> void list(std::vector<Turn>& turns, Pick pick) {
         turns.clear();
         for (uint32_t i = 0; i < entries.size(); ++i) {
             const auto& e = entries[i];
-            const bool wanted = e.used == now;
-            if (e.root || (wanted && e.held)) continue;
-            if (inVideo ? e.state != State::Video : e.state == State::Free || e.state == State::Gone || (wanted && e.state == State::Asked)) continue;
-            turns.push_back(turnOf(i));
+            const bool wanted = e.used == asked;
+            if (!e.root && !(wanted && e.held) && pick(e, wanted)) turns.push_back(turnOf(i));
         }
         std::make_heap(turns.begin(), turns.end(), std::greater<>());
     }
@@ -270,58 +292,90 @@ struct ResTable {
     uint32_t pop(std::vector<Turn>& turns, float rank) {
         if (turns.empty()) return none;
         const uint32_t i = turns.front().place;
-        if (entries[i].used == now && rank <= entries[i].rank * clearly) return none;
+        if (entries[i].used == asked && rank <= entries[i].rank * clearly) return none;
         std::pop_heap(turns.begin(), turns.end(), std::greater<>());
         turns.pop_back();
         return i;
     }
-
-    Room videoRoom(uint32_t size, float rank) {
-        while (video - leaving + claimed + size > videoMost) {
-            if (!videoListed) list(videoTurns, true), videoListed = true;
-            if (given + 3 > room) return Room::No;
-            const uint32_t i = pop(videoTurns, rank);
-            if (i == none) return Room::No;
-            if (entries[i].state != State::Video) continue; // dropped as a whole in the meantime
-            dropVideo(i);
+    // Picks tiles until they hold `need`, or puts all of them back. So none is
+    // dropped for a tile that finds no room anyway.
+    template <class Holds> bool pick(std::vector<Turn>& turns, uint64_t need, float rank, Holds holds) {
+        picked.clear();
+        for (uint64_t sum = 0; sum < need;) {
+            const uint32_t i = given + 2 * picked.size() + 3 > room ? none : pop(turns, rank);
+            if (i == none) {
+                for (const auto& turn : picked) turns.push_back(turn), std::push_heap(turns.begin(), turns.end(), std::greater<>());
+                return false;
+            }
+            // What it holds may have changed since it was listed.
+            if (const uint64_t own = holds(entries[i])) sum += own, picked.push_back(turnOf(i));
         }
-        if (video + claimed + size <= videoMost) return Room::Now;
-        claimed += size; // so that no tile of lower rank takes what it waits for
+        return true;
+    }
+
+    Room videoRoom(Pool& p, uint64_t units, float rank) {
+        const uint64_t taken = p.used - p.leaving + p.claimed;
+        if (taken + units > p.most) {
+            // Those that ask later have a lower rank and find no more than this one.
+            if (units > p.most || units >= p.tooMuch) return Room::No;
+            const uint32_t own = uint32_t(&p - pools);
+            if (!p.listed) list(p.turns, [&](const Entry& e, bool) { return e.state == State::Video && e.pool == own; }), p.listed = true;
+            if (!pick(p.turns, taken + units - p.most, rank, [](const Entry& e) { return e.state == State::Video ? e.units : 0; })) {
+                p.tooMuch = units;
+                return Room::No;
+            }
+            for (const auto& turn : picked) dropVideo(turn.place);
+        }
+        if (p.used + p.claimed + units <= p.most) return Room::Now;
+        p.claimed += units; // so that no tile of lower rank takes what it waits for
         return Room::Later;
     }
     void dropVideo(uint32_t i) {
         auto& e = entries[i];
-        if (e.used > done) return leave(i, e.used);
-        video -= e.size, e.state = State::System;
+        if (e.reader() > done) return leave(i, e.reader());
+        pools[e.pool].used -= e.units, e.state = State::System;
         give(i, handle(i), RES_LEAVE);
     }
-    bool systemRoom(uint32_t size, float rank) {
-        while (system + size > systemMost)
-            if (!dropOldest(rank)) return false;
+    void listSystem() {
+        if (systemListed) return;
+        list(systemTurns, [](const Entry& e, bool wanted) { return e.state != State::Free && e.state != State::Gone && !(wanted && e.state == State::Asked); });
+        systemListed = true;
+    }
+    bool systemRoom(uint64_t bytes, float rank) {
+        if (system + bytes <= systemMost) return true;
+        if (bytes > systemMost || bytes >= systemTooMuch) return false;
+        listSystem();
+        if (!pick(systemTurns, system + bytes - systemMost, rank, [](const Entry& e) { return e.state == State::Free || e.state == State::Gone || e.state == State::Asked ? 0 : e.bytes; })) {
+            systemTooMuch = bytes;
+            return false;
+        }
+        for (const auto& turn : picked) drop(turn.place);
         return true;
     }
-    // Drops one tile from both memories. This one has to be made again.
-    bool dropOldest(float rank) {
-        if (!systemListed) list(systemTurns, false), systemListed = true;
-        if (given + 3 > room) return false;
-        const uint32_t i = pop(systemTurns, rank);
-        if (i == none) return false;
+    // Drops a tile from both memories. This one has to be made again.
+    void drop(uint32_t i) {
         if (entries[i].state == State::Video) dropVideo(i);
         give(i, handle(i), RES_FORGET);
         forget(i);
-        return true;
+    }
+    bool dropOldest(float rank) {
+        listSystem();
+        const uint32_t i = given + 3 > room ? none : pop(systemTurns, rank);
+        if (i != none) drop(i);
+        return i != none;
     }
 
     uint32_t number, now = 0, done = 0;
-    uint64_t videoMost, systemMost;
-    uint64_t video = 0, system = 0, leaving = 0, claimed = 0;
+    uint32_t asked = 0; // the last frame with a call of want. Tiles used then are the wanted ones
+    uint64_t systemMost, system = 0, systemTooMuch = 0;
+    Pool pools[RES_POOLS];
     uint32_t making = 0, missing = 0, worn = 0;
     std::vector<Entry> entries;
     std::vector<uint32_t> slots, free, askers; // places of entries
-    std::vector<Turn> asking, videoTurns, systemTurns;
+    std::vector<Turn> asking, systemTurns, picked;
     std::vector<Left> left; // a ring, by frame
     uint32_t leftFirst = 0, leftCount = 0;
-    bool videoListed = false, systemListed = false;
+    bool systemListed = false;
     ResOrder* orders = nullptr; // of the present call of plan
     uint32_t room = 0, given = 0;
 };
@@ -336,7 +390,7 @@ const ResApi* residency_cpp(void) {
         [](ResTable* t, uint64_t now, uint64_t done) { return uint32_t(t->begin(now, done)); },
         [](ResTable* t, ResWant* wants, uint32_t count) { return t->want(wants, count); },
         [](ResTable* t, uint32_t sends, uint32_t makes, ResOrder* orders, uint32_t room) { return t->plan(sends, makes, orders, room); },
-        [](ResTable* t, ResHandle at, uint32_t size) { return uint32_t(t->made(at, size)); },
+        [](ResTable* t, ResHandle at, uint32_t bytes, uint32_t units) { return uint32_t(t->made(at, bytes, units)); },
         [](ResTable* t, ResHandle at) { return uint32_t(t->invalidate(at)); },
         [](const ResTable* t, ResHandle at) { return t->stateOf(at); },
         [](const ResTable* t) { return t->totals(); },

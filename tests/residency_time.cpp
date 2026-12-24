@@ -1,4 +1,4 @@
-// How long the residency table takes for a frame, in each version. Counts what
+// How long the residency table takes for a frame. Counts what
 // it allocates while frames run, which has to be nothing. Not a test of ctest,
 // since times depend on what else the machine does.
 #include "../src/residency/residency.h"
@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-// Every malloc of the program comes by here, those of Rust included.
+// Every malloc of the program comes by here.
 static size_t allocations = 0;
 extern "C" void* __libc_malloc(size_t);
 extern "C" void* __libc_realloc(void*, size_t);
@@ -28,10 +28,11 @@ struct Times { double median, worst; };
 static Times measure(const ResApi& a, uint32_t entries, uint32_t wanted, uint32_t fresh, bool cold, int frames, size_t& allocated) {
     constexpr uint32_t size = 283000;
     // Room for what a frame adds before plan drops the oldest.
-    const ResSetup setup{entries + entries / 4 + std::min(4 * fresh, 256u), 1, uint64_t(size) * std::max(entries / 2, wanted + 160), uint64_t(size) * entries, 0};
+    const ResSetup setup{entries + entries / 4 + std::min(4 * fresh, 256u), 1, {std::max(entries / 2, wanted + 160) / 2, std::max(entries / 2, wanted + 160) / 2 * 50}, uint64_t(size) * entries, 0};
     ResTable* t = a.create(&setup);
     std::vector<ResWant> wants(wanted);
-    std::vector<ResOrder> orders(4096 + entries);
+    std::vector<ResOrder> orders(4096 + 2 * entries), jobs;
+    jobs.reserve(entries + entries / 4 + 256);
     static std::vector<uint64_t> other(size_t(192) << 20 >> 3); // more than all caches hold
     uint64_t now = 0, first = 1;
     double took = 0;
@@ -39,15 +40,18 @@ static Times measure(const ResApi& a, uint32_t entries, uint32_t wanted, uint32_
         for (uint32_t k = 0; k < wanted; ++k) { // the caller's part, not timed
             const uint64_t key = first + k;
             // The rank changes in each frame, as with a camera that moves.
-            wants[k] = {key * 0x9e3779b97f4a7c15u, wants[k].at, k ? wants[k / 4].at : ResHandle{}, float((key * 7919 + now) % 1000), size, k * 4 >= wanted ? uint32_t(RES_SHOWN) : 0u, 0};
+            wants[k] = {key * 0x9e3779b97f4a7c15u, wants[k].at, k ? wants[k / 4].at : ResHandle{}, float((key * 7919 + now) % 1000), uint32_t(key % 2), size, key % 2 ? 50u : 1u, k * 4 >= wanted ? uint32_t(RES_SHOWN) : 0u, 0};
         }
         if (cold) for (auto& v : other) v += now;
         const auto from = std::chrono::steady_clock::now();
         ++now;
         a.begin(t, now, now > 3 ? now - 3 : 0);
+        for (const auto& o : jobs) a.made(t, o.at, o.bytes, o.units);
+        a.plan(t, limit, 0, orders.data(), uint32_t(orders.size()));
         a.want(t, wants.data(), wanted);
-        const uint32_t n = a.plan(t, limit, limit, orders.data(), uint32_t(orders.size()));
-        for (uint32_t k = 0; k < n; ++k) if (orders[k].what == RES_MAKE) a.made(t, orders[k].at, size);
+        const uint32_t n = a.plan(t, 0, limit, orders.data(), uint32_t(orders.size()));
+        jobs.clear();
+        for (uint32_t k = 0; k < n; ++k) if (orders[k].what == RES_MAKE) jobs.push_back(orders[k]);
         took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     };
     // The window moves on over the keys.
@@ -81,22 +85,16 @@ static std::string load() {
 }
 
 int main() {
-    struct Version { const char* name; const ResApi* api; };
-    std::vector<Version> versions{{"C++", residency_cpp()}};
-#ifdef RAY_RUST_TRIAL
-    versions.push_back({"Rust", residency_rust()});
-#endif
     struct Case { uint32_t entries, wanted, fresh; int frames; };
     size_t allocated = 0;
-    std::printf("%9s %8s %6s %5s  %-5s %9s %9s  load\n", "entries", "wanted", "fresh", "cache", "", "median ms", "worst ms");
+    std::printf("%9s %8s %6s %5s %9s %9s  load\n", "entries", "wanted", "fresh", "cache", "median ms", "worst ms");
     for (const Case c : {Case{5000, 1500, 0, 4000}, {5000, 1500, 20, 4000}, {5000, 1500, 1500, 2000}, {50000, 1500, 20, 2000}, {50000, 15000, 20, 1000}, {1000000, 1500, 20, 200}, {1000000, 300000, 20, 100}})
         for (const bool cold : {false, true})
-            for (size_t turn = 0; turn < 2 * versions.size(); ++turn) { // in turn, so that a busy moment meets both
-                    const auto& v = versions[(turn + 1) / 2 % versions.size()]; // A, B, B, A
-                    const auto t = measure(*v.api, c.entries, c.wanted, c.fresh, cold, cold ? std::min(c.frames, 60) : c.frames, allocated);
-                    std::printf("%9u %8u %6u %5s  %-5s %9.4f %9.4f  %s\n", c.entries, c.wanted, c.fresh, cold ? "cold" : "warm", v.name, t.median, t.worst, load().c_str());
-                    std::fflush(stdout);
-                }
+            for (int turn = 0; turn < 2; ++turn) {
+                const auto t = measure(*residency_cpp(), c.entries, c.wanted, c.fresh, cold, cold ? std::min(c.frames, 60) : c.frames, allocated);
+                std::printf("%9u %8u %6u %5s %9.4f %9.4f  %s\n", c.entries, c.wanted, c.fresh, cold ? "cold" : "warm", t.median, t.worst, load().c_str());
+                std::fflush(stdout);
+            }
     std::printf("%zu allocations while frames ran\n", allocated);
     return allocated > 0;
 }

@@ -1,6 +1,8 @@
 # Which tiles stay in memory: one table in C++ and in Rust
 
 > Draft of 2026-12-24. A trial on `explore/residency`, for the open question of ADR-022 (on `explore/streaming`) in which language its scheduler is written. Ray does not use the table yet. Nothing here ran on a graphics card.
+>
+> The comparison of the two languages is that of commit ac7f848. Since then only the C++ version went on, see [After the comparison](#after-the-comparison). `residency.rs` still has the interface of that commit and is not built any more.
 
 **Result: keep this part in C++.** Both versions take the same decisions and are about equally fast. Rust refused two of ten planted mistakes at compile time. The tests found one of them in C++ and the thread sanitizer the other. The rule itself is worth having in either language: in three of five flights it saves 1,100 to 2,300 tiles from being made again.
 
@@ -16,7 +18,7 @@
 
 Data that must be written back, deadlines, and detail that falls when too much is wanted are left out.
 
-Rust is behind the CMake option `RAY_RUST_TRIAL`, which is off by default. It needs `rustc` and no crates.
+At ac7f848 Rust is behind the CMake option `RAY_RUST_TRIAL`, which is off by default. It needs `rustc` and no crates.
 
 ## Same decisions
 
@@ -39,7 +41,7 @@ The flights replay the choice of ground tiles on the processor with `ground_spli
 - **With the same memory** the table makes no tile again after a turn or a jump. In the flight it saves a fifth of them, since the way out does not fit.
 - **With 2 GB** nothing is made again in any flight.
 - **With a third of the video memory** the table makes more tiles than today's rule. It also waits less: 2.36 million tiles times frames in place of 2.79 million. Both wait far too much, because nothing here makes the land coarser when it does not fit.
-- **In the walk and the flight the table waits 3 and 9 % longer** with the same memory. The likely reason is the order of a frame: today a tile that is made can be drawn in the same frame, and here it is sent at the end of it. This was not checked.
+- **In the walk and the flight the table waits 3 and 9 % longer** with the same memory. The cause was the order of a frame, and [it is mended](#sending-at-the-start-of-a-frame).
 
 ## Time of a frame
 
@@ -110,14 +112,62 @@ This would change the answer:
 - **More of Ray moves behind the same boundary,** so that tiles, jobs and threads belong to Rust and C++ only gets orders. One table of 300 lines does not pay for a second toolchain, a header kept twice and a second set of sanitizers.
 - **A fault of the kind 1a or 3a reaches main** in spite of tests and sanitizers.
 
+## After the comparison
+
+### Sending at the start of a frame
+
+Today a tile that is made can be drawn in the same frame. The table sent it at the end of a frame, so it was drawn one frame later. Now `plan` can also be called before the walk through the trees. It then goes by what the last frame wanted.
+
+Same memory as the rule of today, in tiles times frames, and in frames in which any tile was missing:
+
+| Flight | After 1,200 frames | Sent at the end | Sent at the start |
+| --- | ---: | ---: | ---: |
+| Walk | 26,401 / 104 | 27,297 / 111 | 26,532 / 99 |
+| Flight at 150 m/s | 28,135 / 941 | 30,740 / 1,531 | 26,999 / 935 |
+| Three turns on the spot | 151,809 / 4,690 | 129,768 / 4,548 | 124,776 / 4,411 |
+| Jump and back | 49,020 / 220 | 41,124 / 201 | 42,557 / 178 |
+| A third of the video memory | 2,786,378 / 7,200 | 2,355,597 / 7,200 | 2,355,870 / 7,200 |
+
+- **That was the cause.** Nothing else differs between the last two columns. The flight now waits 4 % less than today, and no flight has more frames with a missing tile than today.
+- **The walk still counts .5 % more tiles times frames** than today, in fewer frames. All of the excess comes from the first 300 frames, when everything is new. Its reason was not looked for.
+- **The jump counts 3 % more than with sending at the end,** though it is complete 23 frames sooner. Tiles that show earlier ask for their finer ones earlier, and those then wait for threads. So the frames are the better measure.
+- **A place that is written counts as used.** A tile sent at the start of a frame may not be wanted by the walk that follows. The commands of that frame still write its place, so the place is free only when that frame is done. This is easy to miss, and a test covers it.
+
+### A budget for each kind of place
+
+Video memory is now divided into up to four pools. Each has a budget in units of its own, such as slots for ground or pages of 256 Gaussians, and each tile takes its units from one pool. A lack of pages never drops ground. System memory is one budget in bytes for all of them.
+
+- **Bytes and units may both be guesses** until a tile is made. `made` takes the true numbers.
+- **Nothing is dropped in vain.** A large tile for which not enough can go drops nothing. With tiles of one size this did not matter.
+- **Four pools fit what `LiveLand::place` hands out today,** by reading the code: 1,536 slots for ground, 320 for whole trees, 384 for single clouds, and the pages.
+- **Two kinds of places stay with the caller.** Merged tiles of forest and clouds take pages and also one of 4,096 anchors. More tiles than that with pages at a time would need a second pool for each tile. The 64 slots for grass go to tiles that have a place already.
+
+### Time
+
+Measured as above with half of the tiles in each pool, at a load of 9 to 11. Now the time includes both calls of `plan` and all calls of `made`.
+
+| Entries, wanted, fresh | Warm | Cold |
+| --- | ---: | ---: |
+| 5,000, 1,500, 0 | .005 / .008 | .016 / .023 |
+| 5,000, 1,500, 20 | .056 / .074 | .054 / .061 |
+| 5,000, 1,500, all | .143 / .238 | .161 / .256 |
+| 50,000, 1,500, 20 | .331 / .410 | .329 / .354 |
+| 1,000,000, 1,500, 20 | 6.0 / 6.2 | 6.3 / 6.9 |
+
+A frame with fresh tiles costs more than before, .056 in place of .040 ms, since each pool looks through all entries for itself. The limit of .1 ms at 5,000 still holds for a moving camera, and is still missed when the camera jumps in every frame.
+
+### Mistakes
+
+The ten from above were planted again in the new C++ version, with the same result. Three new ones, for the new parts, are all found by the tests: tiles of another pool make room, sending at the start does not count as use, and tiles are dropped in vain.
+
 ## What it takes to connect it to `live_land.cpp`
 
 Nothing of this is done.
 
-1. **`LiveLand::want` collects requests,** and one call of `want` and `plan` follows after the walk through the trees. A tile is ready when its state is `RES_VIDEO`.
+1. **`LiveLand::want` collects requests.** Finished tiles are sent before the walk through the trees, and one call of `want` and `plan` follows after it. A tile is ready when its state is `RES_VIDEO`.
 2. **Orders replace `take`, `makeRoom` and the rule of 1,200 frames.** `RES_SEND` finds a slot or pages, `RES_LEAVE` gives them back, `RES_FORGET` deletes the node.
 3. **A node that a thread is working on** may be deleted only after the thread is done. Today such nodes are never dropped.
-4. **One budget of video memory for each kind.** Ground has slots, Gaussians have pages, and both share system memory. The interface has one budget of each and needs a small change.
+4. **A pool for each kind of place:** ground, whole trees, single clouds and pages. The caller keeps handing out anchors and slots for grass.
 5. **Sizes of forest and cloud tiles** are known only once they are made. `made` takes the true size, and the request a guess.
 6. **Detail still has to fall when too much is wanted.** `extra`, `coasts` and the refusal of tiles in `TilePages` stay, and the table has to report how much found no room.
 7. **The last frame that the card has finished** comes from the renderer. Ray assumes five frames today.
@@ -126,7 +176,7 @@ Nothing of this is done.
 ## Run it again
 
 ```sh
-cmake -S . -B build -DRAY_RUST_TRIAL=ON
+cmake -S . -B build
 cmake --build build --target residency_test residency_time
 build/residency_test             # the rules, chance, and threads
 build/residency_test flights 2   # five flights, with 2 GB of system memory
@@ -134,4 +184,6 @@ build/residency_time
 python3 tests/residency_faults.py build /tmp/faults
 ```
 
-The flights take half a minute, the times 35 seconds and the mistakes about five minutes. The last one needs Clang as well.
+The flights and the times take about a minute each and the mistakes a few minutes. The last one needs Clang as well.
+
+For the comparison with Rust, check out ac7f848 and add `-DRAY_RUST_TRIAL=ON` to the first line.
