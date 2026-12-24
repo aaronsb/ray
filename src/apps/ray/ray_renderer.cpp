@@ -295,7 +295,7 @@ void RayRenderer::showPreparing() {
         painter.setFont(font);
         painter.setPen(Qt::white);
         painter.drawText(page.rect().adjusted(size.width() / 20, 0, -size.width() / 20, 0), Qt::AlignCenter | Qt::TextWordWrap,
-                         QCoreApplication::translate("RayWindow", "Preparing the shaders for this graphics card.\nThe first start of a version can take minutes, later ones do not.\n\n%1:%2")
+                         QCoreApplication::translate("RayWindow", "Preparing the shaders for this graphics card.\nThe first start of a version can take minutes.\n\n%1:%2")
                              .arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
         painter.end();
         for (int y = 0; y < size.height(); ++y) {
