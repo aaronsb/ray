@@ -3,9 +3,9 @@
 // fraction of a pixel apart add up. The first frames, and all of a moving
 // view, get their edges smoothed instead (after Lottes, "FXAA", 2009).
 //
-// Where a body moves, or did in the last frame, only few frames add up. The
-// past is held within the colors around the pixel, so that neither the body nor
-// its shadow leaves a trail. The rest of the picture goes on.
+// Where a body or its shadow moves, only few frames add up, and the past is
+// held within the colors around the pixel. A pixel that it has just left starts
+// anew, or its outline would stay there. The rest of the picture goes on.
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=0) uniform image2D picture;
 layout(binding=1) uniform sampler2D last;
@@ -60,7 +60,8 @@ void main() {
         bool moves = now.a < .5;
         if (share == 1.) past = vec4(now.rgb,0.);
         float frames = min(abs(past.a)+1.,1./share);
-        if (moves || past.a < 0.) {
+        if (!moves && past.a < 0.) frames = 1.;
+        if (moves) {
             vec3 low = now.rgb, high = now.rgb;
             for (int k=0; k<9; ++k) {
                 vec3 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1)).rgb;
