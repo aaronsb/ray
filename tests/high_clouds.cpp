@@ -211,6 +211,29 @@ int main() {
         printf("Of the pieces above the bank %.0f %% are ice in storms before their end, and %.0f %% in fading ones\n", 100 * ice[0] / all2[0], 100 * ice[1] / all2[1]);
         check(ice[1] / all2[1] > 1.3 * ice[0] / all2[0], "clouds freeze as they age");
     }
+    // ---- One storm alone in a clear sky: what age does to its anvil
+    {
+        const auto clear = [](const std::vector<Vec>& up, double, W::Column* out) { for (size_t k = 0; k < up.size(); ++k) out[k] = {}; };
+        const Vec place = at(20, 40), east = unit(cross({0, 1, 0}, place)), north = cross(place, east);
+        for (float age : {.1f, .6f, 1.f}) {
+            const W::Thunderstorm storm{place, place, north, east, 1400, age < .3f ? 7000.f : 11400.f, age, 0, 1, false, 0};
+            const HighClouds one({clear, [&](const Vec&) { return east; }, [&](const Tile&) { return std::vector<W::Thunderstorm>{storm}; }, 1});
+            const Tile t = Planet::under(place, 8);
+            const Vec o = t.origin();
+            double lee = 0, luff = 0, across = 0, area = 0;
+            for (const auto& p : one.tile(t)) {
+                const Vec u{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
+                const double r = std::sqrt(dot(u, u)), height = (r - Planet::radius - storm.base) / (storm.top - storm.base);
+                if (p.heap || height < .8) continue;
+                const double x = dot(u, east), z = dot(u, north);
+                check(p.substance == 1 && height < 1.1, "an anvil is of ice and lies at the top");
+                lee = std::max(lee, x), luff = std::max(luff, -x), across = std::max(across, std::abs(z)), area += p.area / 1e6;
+            }
+            printf("A storm of age %.1f: its anvil reaches %.0f km downwind, %.0f against the wind and %.0f to the side, %.0f km2 of depth 1\n", age, lee / 1000, luff / 1000, across / 1000, area);
+            if (age < .3f) check(area == 0, "a young storm has no anvil");
+            else check(lee > 25e3 && lee < 110e3 && luff < 12e3 && across > 5e3 && area > 100, "an anvil spreads downwind");
+        }
+    }
     // ---- Composing things of parts
     {
         using namespace parametric::compose;
