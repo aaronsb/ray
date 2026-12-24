@@ -3,8 +3,8 @@
 layout(std430, binding=30) buffer Canopy {
     vec4 canopyPlace; // corner x and z, cell size, haze per unit of distance
     vec4 cloudPlace;  // corner of the map of clouds, its cell size, height of their base
-    vec4 standColor[8]; // of distant forest, and in w how far the eye opens, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
-    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the eye does not adapt, and 1 when the map of clouds holds all there are
+    vec4 standColor[8]; // of distant forest, and in w the exposure, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
+    vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, and 1 when the map of clouds holds all there are
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
@@ -143,13 +143,13 @@ float sunShareNow(vec3 p, vec3 sun) {
     return lit/float(n);
 }
 
-// Where the answer for a key is stored, in one of four places. A new key takes
-// the one that nobody asked for in a while, or else the one with the fewest
+// Where the rays for a key are stored, in one of four places. A new key takes
+// one that has been out of use for a while, or else the one with the fewest
 // rays. A word holds 20 bits of the key, the time of its last use in steps of
 // 128 frames, how many rays there were and how many met nothing.
 //
-// moved is the frame in which a lamp last moved plus 1, or 0. Answers from
-// before that count as 4 rays, so new ones soon outweigh them.
+// moved is the frame in which a lamp last moved plus 1, or 0. Rays from
+// before that count as 4 at most, so new ones soon outweigh them.
 uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
 bool moves(uint moved) { return moved != 0u && pc.fieldFrame+1u-moved < 16u; }
 uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
@@ -162,12 +162,12 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
         if (word >> 12 == tag && (word & 0xf0u) != 0u) {
             rays = uvec2(word >> 4 & 15u,word & 15u);
             // Ground or trees came late, and rays from before went past them,
-            // or a lamp has moved. Such answers count for little, so new ones
+            // or a lamp has moved. Such rays count as 4 at most, so new ones
             // soon outweigh them.
             uint late = pc.fieldFlags >> 24 & 15u;
             bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
-            // Rounding needs new luck in every frame, which rand() has not, or
-            // the same share would come out forever.
+            // Random rounding needs a new number in every frame, which rand()
+            // does not give, or the same share would come out forever.
             if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
             if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
@@ -182,7 +182,7 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
 }
 uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
 void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
-    // The old ones count for less. Rounding by chance lets a share reach 0 and 1.
+    // The old ones count for less. Random rounding lets a share reach 0 and 1.
     if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);
     sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
 }
@@ -193,7 +193,7 @@ uint cellKey(vec3 p, vec3 n, uint surface, int level) {
     return pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(surface ^ pcgHash(uint(level+64)*8u+face)))));
 }
 // A piece of space that depends on the distance alone. After a turn a tree may
-// be drawn by other splats, and these start with what their place knew.
+// be drawn by other splats, and these start with the rays stored for their place.
 uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))))); }
 
 // The share of the sun for a splat: from its rays so far, or a guess. It is
@@ -223,14 +223,14 @@ float askSun(uint splat, vec3 p, vec3 sun) {
 // The share of the sun for a surface that a camera ray met. A cell in the
 // world, about as wide as a pixel, collects rays from frame to frame, so an
 // edge stays where it is while the camera moves. Until it has enough of its
-// own, it leans on a cell four times as wide, which fills much sooner.
+// own, it is blended with a cell four times as wide, which fills much sooner.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
-    // From afar the map of shadows does without a ray. Closer by it stands in
-    // until there are enough of them. It knows no roofs, so shapes only go by
-    // their rays.
+    // From afar the map of shadows does without a ray. Closer by it is the
+    // fallback until there are enough of them. It holds no roofs, so shapes
+    // only use their rays.
     bool shape = hasLand && !ofLand(surface);
     float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
-    // The map knows no hills. Another tells where they surely shade or not,
+    // The map holds no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
@@ -277,7 +277,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
         broad += uvec2(1u,blocked ? 0u : 1u);
     }
     // On a smooth wall the few rays of a cell would show as grain, and so would
-    // an answer that belongs to another key. Where they are not all alike, look.
+    // a result that belongs to another key. Where they are not all alike, look.
     if (shape && broad.x >= 4u && !(rays.y == rays.x && broad.y == broad.x) && !(rays.y == 0u && broad.y == 0u)) return sunShareNow(p,sun);
     // The wide cell counts as four rays at first and not at all in the end.
     float lean = max(0.,4.-.4*float(rays.x));
@@ -291,7 +291,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
 //
 // It also goes through a part of the table in every frame, all of it in 128,
 // and drops what nobody used for 14 steps of time. The 4 bits would start
-// over, and an old answer would pass for a new one.
+// over, and an old result would count as a new one.
 void sizeSun(uint i) {
     if (i != 0u) {
         uint slot = (pc.fieldFrame & 127u)*(sunSlots/128u)+i-1u, word = i <= sunSlots/128u ? sunSeen[slot] : 0u;
@@ -401,8 +401,8 @@ float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout v
 }
 
 // The color of a piece of land. Corners carry the mean color around them and
-// the size of a cell. Noise decides who wins in between, so that borders look
-// grown, and adds patches from the size of a tuft to that of a field, as far
+// the size of a cell. Noise shifts the weights in between, so that borders look
+// natural, and adds patches from the size of a tuft to that of a field, as far
 // as a pixel can show them.
 vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n) {
     MeshTriangle tri = meshTris[face];

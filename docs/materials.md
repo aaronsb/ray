@@ -63,8 +63,8 @@ different approximations for each geometry path.
 | Geometry | Treatment |
 | --- | --- |
 | Standalone analytic sphere | RGB describes transmission through one scene unit. Transmission over length `d` is `rgb^d` per channel. The primary entry splits off one reflected path. Light rays lose Fresnel energy at both boundaries. |
-| Other analytic glass | The primary entry splits off an untinted Fresnel reflection. The camera applies tint at transmitted boundaries. The light path applies the tint twice per traversal. |
-| Mesh glass | The primary entry splits off an untinted Fresnel reflection. Transmission applies boundary tint and distance-dependent absorption on exit. The photon path uses paired tint. |
+| Other analytic glass | The primary entry splits off an untinted Fresnel reflection. The camera applies tint at transmitted boundaries. It takes no Fresnel loss after the entry. The light path applies the tint twice per traversal. |
+| Mesh glass | The primary entry splits off an untinted Fresnel reflection. Transmission applies boundary tint and distance-dependent absorption on exit. Every other boundary takes away the Fresnel share that it reflects, and the camera does not follow that light. The photon path uses paired tint, without Fresnel loss or absorption. |
 | Projection room | Analytic sphere directions sample the room charts. See its [projection shader](../shaders/includes/field/projection.glsl). |
 
 Consequently, identical RGB values need not give matching apparent density

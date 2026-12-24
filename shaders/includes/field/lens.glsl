@@ -149,6 +149,8 @@ bool antialiasing() { return (pc.fieldFlags & 1024u) != 0u; }
 // A second plane at binding 17 holds one radiance estimate per camera
 // footprint. The first plane always contains the current center rays. Zero tags
 // mean unvisited pixels during a sliced first sweep.
+// A landscape has no antialiasing here. There the plane keeps the depth that
+// Gaussians are compared with, while pass 7 needs the first one for colors.
 const uint aaBudget = 32768u;
 uint historyAt(uint id) { return pc.width*pc.height + id; }
 uint aaSlot(uint rank) { return 2u*pc.width*pc.height + rank; }

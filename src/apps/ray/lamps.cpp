@@ -130,7 +130,7 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
             l.at = narrow(r.m_land->frame.toScene(r.m_land->start.toWorld(wide(l.at))));
             l.aim = narrow(r.m_land->frame.fromScene(r.m_land->start, wide(l.aim)));
         }
-    // A new view has places without answers.
+    // A new view has places without cached rays.
     if (lampSettling) --lampSettling;
     if (!r.m_frameIndex && !all.empty()) lampSettling = std::max(lampSettling, 60);
     // Most of the time nothing has changed.
@@ -138,8 +138,8 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
     if (lampsWritten && lampBytes.size() == all.size() * sizeof(Lamp) && std::equal(lampBytes.begin(), lampBytes.end(), raw)) return;
     lampsWritten = true;
     lampBytes.assign(raw, raw + all.size() * sizeof(Lamp));
-    // Shadows need about 50 frames, and after a move the shader doubts its
-    // answers for up to 128 more.
+    // Shadows need about 50 frames, and after a move the shader gives its
+    // stored rays less weight for up to 128 more.
     const bool moving = std::any_of(all.begin(), all.end(), [&](const Lamp& l) { return l.moved && time - l.moved < 128; });
     if (!all.empty() || lampCount) lampSettling = std::max(lampSettling, moving ? 180 : 60);
     groundLit = std::count_if(all.begin(), all.end(), [](const Lamp& l) { return l.soft; });
