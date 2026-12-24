@@ -54,32 +54,41 @@ The surface is part of the tiles of ground. Where the ground lies below the sea,
 
 ## What it costs
 
-Measured on 23 December 2026 on a Ryzen 9 with 32 threads and a Radeon RX 7900 XTX, 1833 × 997 pixels, while other programs kept the processor busy at a load of 7 to 14. Seed 1, two runs each in the order today's planet, plates, plates, today's planet. A figure is the median of six readings in one run. The heights are those above the start.
+Measured on 24 December 2026 on a Ryzen 9 9950X3D and a Radeon RX 7900 XTX, 1833 × 997 pixels, while other programs kept the processor busy at a load of 9 to 17. Seed 1, in one go: today's planet built from main at 9b10e23, plates twice, and today's planet again. A figure is the median of six readings in one run. The heights are those above the start of each planet.
 
 | GPU time of a frame, ms | Today's planet | With plates and sea |
 | --- | ---: | ---: |
-| 900 m | 9.9 and 10.0 | 10.7 and 10.1 |
-| 20 km | 9.8 and 11.6 | 11.3 and 11.6 |
-| 5,000 km, before coasts had finer tiles | 8.2 and 7.8 | 7.8 and 7.3 |
-| The coast of the scene, at eye height | | 16.0 and 15.1 |
+| 900 m | 10.8 and 10.4 | 10.6 and 10.4 |
+| 20 km | 10.3 and 10.2 | 11.5 and 11.5 |
+| 400 km | | 10.1 and 10.0 |
+| 5,000 km | 7.9 and 7.5 | 8.4 and 8.1 |
+| The coast of the scene, at eye height | | 15.2 and 15.5 |
 
-The two runs of one planet differ by up to 1.8 ms, more than the two planets do, so no difference shows. The coast has no counterpart on today's planet.
+At 20 km the planet with plates takes 1.3 ms longer. There are twice as many Gaussians of forest and clouds in that view, 2.4 million and not 1.1, and the rays of the camera take no longer. At 5,000 km it is about .6 ms, for the finer tiles of coasts.
 
 The start takes about 0.7 s longer. The plates, the level of the sea and the search for a start take 0.65 to 0.76 s together, and today's planet needs next to nothing for them. The ground of a tile takes 3.5 ms with plates and 3.8 ms without, on one thread.
 
 ### Coasts from orbit
 
-The outline of a coast is the main thing one sees from orbit, and it needs finer tiles than the land beside it. A tile of 33 km or more that lies partly under water splits until its cells are at most 2 pixels wide. All other tiles split by their distance alone. GPU time of a frame on the same machine, two runs each, at a load of 4 to 10:
+The outline of a coast is the main thing one sees from orbit, and it needs finer tiles than the land beside it. A tile that lies partly under water and shows in the picture splits until its cells are at most 2 pixels wide. This holds for tiles 33 km wide or more. All other ground splits by its distance, and by the number of lines and the focal length once a picture needs more than 1,200 lines through a lens of 30 mm. The rules are in [ground_split.h](../src/apps/ray/ground_split.h).
 
-| Cells of a coast | Tiles at 5,000 km | GPU time at 5,000 km, ms | Tiles at 400 km | GPU time at 400 km, ms |
+Two limits keep that in bounds.
+
+- **Slots.** There is room for 1,536 tiles of ground, those included that have split. When a view asks for more than 1,400, coasts give way before anything else, down to the rule for all ground. They come back while fewer than 1,250 are asked for.
+- **Mountains.** They stand about 40 km apart. Cells of 4 km show them and cells of 8 km do not. Where the ground around a coast has cells of 8 km or more, the coast stops at 8 km too, or the mountains beside it would stand out as a patch of pale lines. Between about 1,200 and 2,300 km above the ground, the cells of a coast can therefore be up to 10 pixels wide.
+
+Slots that a view asks for, by [tests/ground_split.cpp](../tests/ground_split.cpp), with a lens of 30 mm:
+
+| View | 997 lines, without the rule | 997 lines | 2,160 lines, without the rule | 2,160 lines |
 | --- | ---: | ---: | ---: | ---: |
-| No rule of their own | 36 | 7.4 and 7.3 | 182 | 8.6 and 8.6 |
-| Up to 4 pixels | 118 | 7.8 and 7.6 | 333 | 8.5 and 8.2 |
-| Up to 2 pixels, the default | 320 | 8.2 and 8.1 | 725 | 8.7 and 8.4 |
+| The start, on foot | 1,049 | 1,256 | 1,421 | 1,421 |
+| The start, 900 m | 994 | 1,211 | 1,375 | 1,375 |
+| 20 km | 536 | 884 | 767 | 1,384 |
+| 400 km | 264 | 645 | 417 | 1,357 |
+| The coast, **K** | 1,139 | 1,221 | 1,555 | 1,555 |
+| The orbit, **O** | 51 | 355 | 149 | 375 |
 
-`RAY_COAST_PIXELS` in the environment sets another width. Deciding between land and sea for each pixel would not help, because cells of 33 km hold no finer shape of the coast to decide by.
-
-Where tiles of two sizes meet, the finer one shows ridges and drowned valleys that the coarser one leaves out, so a patch of land can look richer than what is around it. Tiles also differ in color along a shared edge, since each takes the mean color of its own cells. From orbit that can show as a faint straight line inside a continent. It is no gap.
+Tiles differ in color along a shared edge, since each takes the mean color of its own cells. From orbit that can show as a faint straight line inside a continent. It is no gap.
 
 ## Climate
 
