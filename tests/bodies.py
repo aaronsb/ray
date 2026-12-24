@@ -1,6 +1,10 @@
 """GPU regression test for bodies on a land: their shadows come and go with them, they stay where they are when the scene moves, and the walker can be thrown."""
+import collections
 import math
+import os
 from pathlib import Path
+import re
+import shutil
 import tempfile
 import time
 
@@ -9,6 +13,9 @@ from PIL import Image
 
 from live_splats import Viewer, written
 from places import address, here
+
+
+Body = collections.namedtuple("Body", "kind far speed age rests")
 
 
 def pixels(viewer, path):
@@ -22,6 +29,27 @@ def at_once(viewer, path):
     viewer.wait(lambda: written(path))
     with Image.open(path) as shot:
         return np.asarray(shot.convert("RGB")).astype(int)
+
+
+def bodies(viewer):
+    """What Ray says of each body: how far away it is, how fast, how long since its drop, and whether it rests."""
+    told = len(viewer.output())
+    viewer.send("bodies")
+    viewer.wait(lambda: re.search(r"(from the camera.*|Nothing has been dropped\.)\n$", viewer.output()[told:]))
+    lines = re.findall(r"^\d+ (\w+), ([\d.]+) m from the camera, ([\d.]+) m/s, ([\d.]+) s after its drop(, at rest)?$", viewer.output()[told:], re.M)
+    return [Body(kind, float(far), float(speed), float(age), bool(rests)) for kind, far, speed, age, rests in lines]
+
+
+def until_rest(viewer):
+    viewer.wait(lambda: all(b.rests for b in bodies(viewer)))
+
+
+def ball_beyond(viewer, picture, far):
+    """A picture of a ball that has come so far, and where it was before and after. That does not depend on how busy the machine is."""
+    viewer.wait(lambda: bodies(viewer)[-1].far > far)
+    before = bodies(viewer)[-1]
+    now = at_once(viewer, picture)
+    return now, before, bodies(viewer)[-1]
 
 
 def meadow(folder):
@@ -49,24 +77,24 @@ def test_rest_of_picture(viewer, folder):
     time.sleep(8)  # tiles, and the exposure
     before = pixels(viewer, picture)
     viewer.send("drop", "ball")
-    dropped = time.monotonic()
-    time.sleep(.6)
     # Behind a fast ball its outline must not stay. That is thin, and lies
     # apart from what the ball and its shadow cover.
-    changed = np.abs(at_once(viewer, picture) - before).max(2) > 25
+    now, _, _ = ball_beyond(viewer, picture, 5)
+    changed = np.abs(now - before).max(2) > 25
     core = ~grow(~changed, 3)
     ring = grow(core, 40)
     left = (changed & ring & ~grow(core, 6)).sum() / ring.sum()
     assert core.sum() > 500 and left < .001, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
-    # The pictures take a while on a busy machine, and the ball rolls away.
-    time.sleep(max(0, dropped + 2 - time.monotonic()))
-    off = np.abs(at_once(viewer, picture) - before).max(2)
+    now, start, end = ball_beyond(viewer, picture, 9)
+    off = np.abs(now - before).max(2)
     near = off > 40
-    assert near.sum() > 500, f"The ball does not show, only {near.sum()} pixels change {time.monotonic() - dropped:.1f} s after it is dropped"
+    # Half of the disk that it covers at least. The lens is 30 mm for 24 mm of height.
+    disk = math.pi * (.25 / end.far * 30 / 24 * len(near)) ** 2
+    assert near.sum() > disk / 2, f"The ball does not show. Only {near.sum()} pixels change, and it covers about {disk:.0f}. Before: {start}, after: {end}"
     near = grow(near, 48)  # shadow included
     rest = off[~near]
     assert near.mean() < .04 and rest.mean() < .85, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
-    print(f"A fast ball leaves {left:.2%} behind. While it rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average.")
+    print(f"A fast ball leaves {left:.2%} behind. While it rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average. It was {start.far:.1f} to {end.far:.1f} m away, {start.age:.1f} to {end.age:.1f} s after its drop.")
     viewer.send("drop", "nothing")
 
 
@@ -76,7 +104,7 @@ def test_trail(viewer, folder):
     for _ in range(12):
         viewer.send("drop", "box")
         time.sleep(.1)
-    time.sleep(5)
+    until_rest(viewer)
 
     def red():
         now = at_once(viewer, picture)
@@ -100,10 +128,9 @@ def test_shadow(viewer, folder):
     time.sleep(8)  # tiles, and the exposure
     before = pixels(viewer, picture)
     viewer.send("drop", "box")
-    time.sleep(1)
+    until_rest(viewer)
     dark = shadow(at_once(viewer, picture), before)
-    assert .0015 < dark.mean() < .05, f"A second after the box is dropped, its shadow takes {dark.mean():.2%} of the picture"
-    time.sleep(3)
+    assert .0015 < dark.mean() < .05, f"As soon as the box lies still, its shadow takes {dark.mean():.2%} of the picture"
     with_box = pixels(viewer, picture)
     dark = shadow(with_box, before)
     changed = np.abs(with_box - before).max(2) > 40
@@ -133,12 +160,11 @@ def test_throw(viewer, folder):
     start = here(viewer, picture)
     viewer.send("throw")
     heights = []
-    for _ in range(12):
-        time.sleep(.1)
+    while len(heights) < 4 or max(heights[-3:]) - min(heights[-3:]) > .005:  # until it stands
+        assert len(heights) < 200, f"The walker does not land: {heights[-5:]}"
         heights.append(here(viewer, picture)[2] - start[2])
     # 9 m/s up make 4.1 m.
     assert 2.5 < max(heights) < 4.6, f"Thrown {max(heights):.1f} m high"
-    time.sleep(6)
     end, later = here(viewer, picture), here(viewer, picture)
     far = math.hypot(end[0] - start[0], (end[1] - start[1]) * math.cos(math.radians(start[0]))) * math.pi / 180 * 6371000
     assert abs(end[2] - later[2]) < .02 and 10 < far < 40, f"{far:.0f} m away, at {end[2]} and then {later[2]}"
@@ -149,7 +175,12 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
         with Viewer(meadow(folder)) as viewer:
-            test_rest_of_picture(viewer, folder)
-            test_trail(viewer, folder)
-            test_shadow(viewer, folder)
-            test_throw(viewer, folder)
+            try:
+                test_rest_of_picture(viewer, folder)
+                test_trail(viewer, folder)
+                test_shadow(viewer, folder)
+                test_throw(viewer, folder)
+            except AssertionError:
+                if keep := os.environ.get("RAY_KEEP"): # a folder for the pictures of a failure
+                    shutil.copytree(folder, keep, dirs_exist_ok=True)
+                raise

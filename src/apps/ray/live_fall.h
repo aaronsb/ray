@@ -11,6 +11,7 @@ struct RayRenderer::LiveFall {
     // Puts a thing in front of the camera: ball, box or teapot.
     bool drop(const std::string& what);
     void clear();
+    std::string tell() const; // what there is, one line for each body
     void advance(double seconds);
     bool running() const { return fall && fall->running(); }
     // Into the scene as it lies now, after the land has moved it.

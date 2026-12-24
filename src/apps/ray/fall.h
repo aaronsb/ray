@@ -70,6 +70,7 @@ class Fall {
         parametric::Quat turn; // from its own axes to those of the world
         Vec velocity;
         bool rests;
+        double age;           // simulated seconds since it was dropped
     };
     size_t count() const;
     Body body(size_t number) const; // between two steps, for the time that has passed

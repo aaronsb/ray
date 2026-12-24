@@ -175,6 +175,7 @@ struct Fall::Impl {
         JPH::Vec3 kept, spin; // speeds meanwhile, since Jolt forgets those of a body that it does not have
         uint64_t due = 0;   // the step at which it looks for ground again
         uint64_t born = 0;  // counts the drops
+        uint64_t since = 0; // the step at which it was dropped
         std::vector<Solids::Key> stands; // the ground that it keeps
     };
     std::vector<Item> items;
@@ -434,7 +435,7 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     if (number == capacity) number = f.yields(), f.leave(f.items[number]);
     else f.items.emplace_back();
     auto& i = f.items[number];
-    i.kind = kind, i.born = ++f.drops;
+    i.kind = kind, i.born = ++f.drops, i.since = f.now;
     // It stands up straight at first.
     const Vec g = f.solids->gravity(at);
     const auto turn = length(g) > 0 ? JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), -narrow(g).Normalized()) : JPH::Quat::sIdentity();
@@ -470,7 +471,7 @@ Fall::Body Fall::body(size_t number) const {
     const auto at = i.before + (i.body->GetPosition() - i.before) * part;
     const auto q = i.turned.SLERP(i.body->GetRotation(), part);
     const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
-    return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive()};
+    return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive(), double(impl->now - i.since) * tick};
 }
 
 std::vector<Fall::Touch> Fall::touches() {

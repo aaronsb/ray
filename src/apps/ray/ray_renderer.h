@@ -330,6 +330,7 @@ public:
     // On a land: puts a ball, a box or a teapot in front of the camera, or
     // takes them all away with `nothing`.
     bool drop(const std::string& what);
+    std::string bodies() const; // where they are, for the terminal
     bool throwWalker();
 
     bool hasPhysics() const { return bool(m_physics); }

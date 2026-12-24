@@ -297,6 +297,7 @@ Every scene with a `land` or a `planet` has balls, boxes and teapots to drop, an
 ```
 
 - **B** throws a ball from 3 m in front of the camera along the view at 6 m/s, then a box and then a teapot at 2 m/s, and so on. `drop ball` in the terminal chooses one, and `drop nothing` removes all of them.
+- `bodies` lists them in the terminal, with their distance from the camera, their speed and the simulated time since the drop.
 - **T** throws you ahead at 12 m/s and up at 9 m/s, and you land on foot. The command is `throw`.
 - **F7** walks. Off a steep edge you fall as fast as any body. Trunks stop you.
 

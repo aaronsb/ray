@@ -131,6 +131,23 @@ bool RayRenderer::LiveFall::drop(const std::string& what) {
     return true;
 }
 
+std::string RayRenderer::LiveFall::tell() const {
+    if (!count()) return "Nothing has been dropped.";
+    Vec3 eye;
+    r.m_camera.getPosition(eye.x, eye.y, eye.z);
+    const Vec from = r.m_land->frame.toWorld({eye.x, eye.y, eye.z});
+    std::string text;
+    for (uint32_t i = 0; i < count(); ++i) {
+        const auto b = fall->body(i);
+        const Vec d{b.at[0] - from[0], b.at[1] - from[1], b.at[2] - from[2]};
+        char line[160];
+        snprintf(line, sizeof(line), "%s%u %s, %.2f m from the camera, %.2f m/s, %.2f s after its drop%s", i ? "\n" : "", i, names[size_t(b.kind)], std::sqrt(dot(d, d)),
+                 std::sqrt(dot(b.velocity, b.velocity)), b.age, b.rests ? ", at rest" : "");
+        text += line;
+    }
+    return text;
+}
+
 void RayRenderer::LiveFall::clear() {
     if (fall) fall->clear();
     rests.clear();
@@ -210,6 +227,8 @@ bool RayRenderer::drop(const std::string& what) {
     if (what == "nothing") return m_falls->clear(), true;
     return m_falls->drop(what.empty() ? names[m_dropped++ % std::size(names)] : what);
 }
+
+std::string RayRenderer::bodies() const { return m_falls ? m_falls->tell() : std::string(); }
 
 // Up at 9 m/s and ahead at 12 m/s.
 bool RayRenderer::throwWalker() {

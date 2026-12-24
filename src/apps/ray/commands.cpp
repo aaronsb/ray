@@ -157,6 +157,8 @@ const std::vector<Command>& table() {
         {"drop", "physics", "Drop a thing", "Drop a ball, a box or a teapot in front of the camera, or remove all of them with nothing.",
          {optional(falling())}, "drop ball", {{"B", "drop a thing"}}, &land,
          "THING is ball, box, teapot or nothing. Without it the three follow each other."},
+        {"bodies", "physics", "List the bodies", "Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop.",
+         {}, "bodies", {}, &land},
         {"throw", "physics", "Throw yourself", "Throw yourself up and ahead, to fall and land on foot. Starts walking if needed.",
          {}, "throw", {{"T", "throw yourself"}}, &land},
 

@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
     for (const char* thing : {"ball", "box", "teapot", "nothing"}) CHECK(refusal({"drop", thing}).isEmpty());
     CHECK(typedAs("drop", {"drop"}) && typedAs("drop box", {"drop", "box"}) && typedAs("throw", {"throw"}));
     CHECK(refusedWith("drop moon", "ball, box, teapot or nothing") && refusedWith("drop ball box", "no more than 1 value") && refusedWith("throw ball", "takes no values"));
-    CHECK(noEffect({"drop"}, {}) == "drop works only on a land." && noEffect({"throw"}, {}) == "throw works only on a land.");
+    CHECK(noEffect({"drop"}, {}) == "drop works only on a land." && noEffect({"throw"}, {}) == "throw works only on a land." && noEffect({"bodies"}, {}) == "bodies works only on a land.");
 
     // Only Developer controls could set the lens before.
     for (const QJsonArray& good : {QJsonArray{"lens", 35, 6, .05}, {"lens", 5, .001, 0}, {"lens", 500, 1e6, 100}}) CHECK(refusal(good).isEmpty());
