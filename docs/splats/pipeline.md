@@ -32,6 +32,11 @@ environment looks like from a new direction. The quantities differ.
    screen covariance is `C = J Σ Jᵀ + 0.3 I` in squared pixels. A footprint at
    pixel offset d contributes opacity proportional to
    `α exp(−½ dᵀ C⁻¹ d)`. The rasterizer blends color and depth back to front.
+   The images hold half floats, and some cards round those toward zero when
+   they blend. [One draw](../../src/apps/ray/blend_rounding.cpp) at the start
+   finds out. On such a card each layer gives up
+   [a random share of a step](../../shaders/includes/splat_share.glsl), or many
+   thin layers would come out too dark.
 3. **Trace live objects.** Ray shades native surfaces with its
    [light field](../light-field.md). A primary visibility pass records
    depth along the camera axis and a surface normal for each hit.
