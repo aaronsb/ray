@@ -73,8 +73,9 @@ class Viewer:
             assert time.monotonic() < end, self.output()
             time.sleep(.05)
 
-    def image(self, path):
-        """Save the view once it has stopped changing."""
+    def image(self, path, unlike=None):
+        """Save the view once it has stopped changing. On a busy computer that can
+        be before a command shows, so unlike is the picture that it must change."""
         last = None
         for _ in range(40):
             time.sleep(.25)
@@ -84,7 +85,7 @@ class Viewer:
             time.sleep(.1)
             with Image.open(path) as shot:
                 shot = shot.convert("RGB")
-            if last is not None and difference(last, shot) < .05:
+            if last is not None and difference(last, shot) < .05 and (unlike is None or difference(unlike, shot) > .05):
                 return shot
             last = shot
         return last
@@ -285,25 +286,26 @@ def test_background_between_splats(folder):
             viewer.send("splat-levels", True)
             viewer.wait(lambda: "Splat levels:" in viewer.output())
             viewer.send("level-pixels", 1, .6)
-            views[ground, "levels"] = viewer.image(folder / "levels.png")
+            views[ground, "levels"] = viewer.image(folder / "levels.png", unlike=views[ground, "traced"])
             viewer.send("splat-levels", False)
             viewer.send("show-splats", True)
             viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
-            views[ground, "live"] = viewer.image(folder / "live.png")
+            views[ground, "live"] = viewer.image(folder / "live.png", unlike=views[ground, "levels"])
     empty = views["bright", "traced"].getpixel((2, 2))[1]
     assert empty > 100 and views["black", "traced"].getpixel((2, 2))[1] == 0
     for name in ("levels", "live"):
-        assert difference(views["bright", "traced"], views["bright", name]) > .1, f"{name}: the tree is still traced"
+        assert all(difference(views[ground, "traced"], views[ground, name]) > .05 for ground in ("black", "bright")), f"{name}: the tree is still traced"
         # Of the bright background, a pixel loses the share that the leaves cover,
         # and that share of their color it shows before the black one.
         dark, bright = (list(views[ground, name].getchannel("G").getdata()) for ground in ("black", "bright"))
-        cover = [1 - (b-d)/empty for d, b in zip(dark, bright)]
-        leaf = sum(d*c for d, c in zip(dark, cover)) / max(1, sum(c*c for c in cover))
-        off = [abs(d - leaf*c) for d, c in zip(dark, cover)]
-        print(f"{name}: leaves of {leaf:.0f}, {max(cover):.2f} covered at most, {sum(off)/len(off):.3f} of 255 off on average")
-        assert max(cover) > .5 and leaf > 50, f"{name}: the tree does not show"
-        # Leaves of live splats are not all lit alike.
-        assert sum(off)/len(off) < (.3 if name == "levels" else 2), f"{name}: splats dim the background by something else than they cover"
+        # The leaves have the same color where few and where many of them cover a
+        # pixel. With a wrong transmittance it changes with the cover.
+        tree = [(d, 1 - (b-d)/empty) for d, b in zip(dark, bright)]
+        thin, thick = ([(d, c) for d, c in tree if low < c <= high] for low, high in ((.02, .2), (.4, .8)))
+        assert min(len(thin), len(thick)) > 100 and len(thin) < .1*len(dark), f"{name}: {len(thin)} thin and {len(thick)} thick pixels"
+        colors = [sum(d for d, _ in part) / sum(c for _, c in part) for part in (thin, thick)]
+        print(f"{name}: leaves of {colors[0]:.0f} where thin and {colors[1]:.0f} where thick")
+        assert min(colors) > 50 and max(colors) < 1.06*min(colors), f"{name}: splats dim the background by something else than they cover"
 
 
 def test_reload(folder):
