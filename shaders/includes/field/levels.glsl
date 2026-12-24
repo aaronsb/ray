@@ -33,13 +33,13 @@ bool hasBlocks() { return pc.width*pc.height <= levelPixels() && blockGrid().x*b
 // in the picture, as holes.
 float seenThrough(ivec2 pixel) {
     if ((pc.fieldFlags & 1048576u) == 0u) return 0.; // no last frame to go by
-    if (cam.prevCamPos.xyz == pc.camPos && cam.prevCamTarget.xyz == pc.camTarget) return levelDepth[lensIndex(pixel)];
+    if (cam.prevCamPos.xyz == pc.camPos && cam.prevCamTarget.xyz == pc.camTarget && cam.prevCamUp.xyz == cam.camUp.xyz) return levelDepth[lensIndex(pixel)];
     vec2 screen = vec2(pc.width,pc.height);
     float focal = screen.y/cam.prevCamPos.w;
-    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.)));
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz));
     vec2 slope = (vec2(pixel)+.5-.5*screen)/focal;
     vec3 way = forward+slope.x*right+slope.y*cross(forward,right), step = pc.camPos-cam.prevCamPos.xyz;
-    forward = normalize(cam.prevCamTarget.xyz-cam.prevCamPos.xyz), right = normalize(cross(forward,vec3(0.,1.,0.)));
+    forward = normalize(cam.prevCamTarget.xyz-cam.prevCamPos.xyz), right = normalize(cross(forward,cam.prevCamUp.xyz));
     mat3 last = transpose(mat3(right,cross(forward,right),forward));
     way = last*way, step = last*step;
     // A step of the eye moves near things more than far ones. So look far away

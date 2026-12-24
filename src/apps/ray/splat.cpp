@@ -1912,7 +1912,7 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
 // splats, in a view that m_prevCam holds. Not after a jump or another lens.
 bool RayRenderer::levelsSeen(const QVector3D &eye) const {
     return m_levelPass && m_prevCamValid && m_levelPass->seenFrame + 1 == uint32_t(m_totalFrames) && m_levelPass->seenLens == m_camera.filmScale &&
-           (eye - QVector3D(m_prevCam[0], m_prevCam[1], m_prevCam[2])).length() < 50;
+           (eye - m_prevCam[0]).length() < 50;
 }
 
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
