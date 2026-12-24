@@ -436,6 +436,8 @@ int main() {
         const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
         printf("Twelve heaps 100 m apart: %u groups, the widest ball %.0f m. 128 bodies over 407 by 410 m: %u groups, %.0f m, in %.0f us\n", row.groups, widest(row), far.groups, widest(far), took);
         check(fits(far, spread, .5f) && widest(far) < 260, "bodies all over the place share groups with their neighbors");
+        const std::vector<std::array<float, 3>> lost(20, {NAN, NAN, NAN});
+        check(fits(BodyGroups(lost, 5, .5f), lost, .5f), "places that are not numbers stay within the groups, too");
         check(none.groups == 0, "without bodies there is no group");
     }
     if (failures) return printf("%d failed\n", failures), 1;

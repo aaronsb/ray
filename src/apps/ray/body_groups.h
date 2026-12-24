@@ -26,7 +26,7 @@ struct BodyGroups {
         std::array<uint32_t, bodies> group;
         const auto across = [](const Place& a, const Place& b) { return std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); };
         for (uint32_t i = 0; i < count; ++i) {
-            uint32_t best = groups;
+            uint32_t best = 0;
             float grows = 1e30f, size = 1e30f;
             for (uint32_t k = 0; k < groups; ++k) {
                 Place a, b;
