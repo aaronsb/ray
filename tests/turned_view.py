@@ -115,12 +115,42 @@ class Viewer:
         return self.load(self.first), start
 
 
-def dark_sky(first, rest):
-    """Pixels of the sky that are darker by more than 40 in the first frame."""
-    gray = rest.convert("L")
+def times(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def turned(before, old, new):
+    """The last picture as the new view would show it, and where it shows something. A step of the eye is left out."""
+    width, height = before.size
+    focal = height * 30 / 24
+    lens = [[1 / focal, 0, -width / 2 / focal], [0, 1 / focal, -height / 2 / focal], [0, 0, 1]]
+    back = [[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]]
+
+    def axes(up, right):  # right, down and forward of a view, as rows
+        a, b = math.radians(up), math.radians(right)
+        return [[math.cos(b), 0, math.sin(b)], [math.sin(a) * math.sin(b), -math.cos(a), -math.sin(a) * math.cos(b)],
+                [math.cos(a) * math.sin(b), math.sin(a), -math.cos(a) * math.cos(b)]]
+    m = times(back, times(times(axes(*old), list(zip(*axes(*new)))), lens))
+    way = [v / m[2][2] for row in m for v in row][:8]
+    moved = [image.transform(before.size, Image.Transform.PERSPECTIVE, way, Image.Resampling.BILINEAR) for image in (before.convert("L"), Image.new("L", before.size, 255))]
+    return moved[0], moved[1].point(lambda v: 255 * (v == 255))
+
+
+def dark_sky(first, rest, last, seen):
+    """Pixels of the sky that are darker by more than 40 in the first frame.
+
+    First those darker than in the last picture and at rest, then those darker
+    than at rest that the last picture did not show, then all of the sky.
+    Clouds get sharper at rest, so some of their edges differ from it."""
+    def count(*masks):
+        out = masks[0]
+        for mask in masks[1:]:
+            out = ImageChops.multiply(out, mask)
+        return out.histogram()[255]
+    first, gray = first.convert("L"), rest.convert("L")
     sky = gray.filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v > 100))
-    darker = ImageChops.subtract(gray, first.convert("L")).point(lambda v: 255 * (v > 40))
-    return ImageChops.multiply(sky, darker).histogram()[255], sky.histogram()[255]
+    than_rest, than_last = (ImageChops.subtract(image, first).point(lambda v: 255 * (v > 40)) for image in (gray, last))
+    return count(sky, seen, than_rest, than_last), count(sky, ImageChops.invert(seen), than_rest), count(sky)
 
 
 def test_first_frame(folder, moves=tuple(MOVES)):
@@ -147,10 +177,10 @@ def test_first_frame(folder, moves=tuple(MOVES)):
             viewer.settle(begin)  # the first frame takes a while to fade
             rest = viewer.picture(folder / f"{name}-rest.png")
             splats = [n for n, _ in viewer.levels(begin)]
-            dark, sky = dark_sky(first, rest)
-            print(f"{name}: {dark} dark pixels of {sky} in the sky, splats of the frames after it {splats[:10]}", flush=True)
-            if dark > sky / 200:  # a view at rest gets finer clouds, which differ a little
-                bad.append(f"{name} leaves {dark} dark pixels in the sky")
+            dark, new, sky = dark_sky(first, rest, *turned(before, views["low" if name in LOW else "level"][:2], views[name][:2]))
+            print(f"{name}: {dark} dark pixels where the last view had sky, {new} beyond it, {sky} in the sky, splats of the frames after it {splats[:10]}", flush=True)
+            if dark or new > sky / 200:
+                bad.append(f"{name} leaves {dark} and {new} dark pixels in the sky")
             assert sky > .02 * rest.width * rest.height or name == "down", f"{name} shows no sky"
     finally:
         viewer.run.terminate()
