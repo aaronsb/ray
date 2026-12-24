@@ -26,6 +26,22 @@ Today one flag, `manyInstances`, decides for the whole scene. It is on for every
 8. **What can be reached soon stays loaded, though coarse.** Leaving through the door must not show an empty valley. The detail kept depends on the time it takes to get there and not on whether it is in view.
 9. **The code gets three layers.** *World* knows scopes, places and generators and nothing of graphics. *Residency* decides what is loaded, by point 3 and one budget for all of it. *Renderer* draws and lights what is there. The editor and the viewer use the library as any other program would.
 
+## What is Ray and what is not
+
+Ray draws the reality it is given. It does not decide what that reality is. There are many ways to simulate erosion, water, weather or plants, and a better one than ours may come at any time. Then Ray draws that one instead, without a change to the renderer.
+
+| Ray, the engine | A generator, outside of it |
+| --- | --- |
+| Draws ground at any distance, from a leaf to orbit | Says how high the ground is, and what it is made of |
+| Draws a body of liquid with its waves, depth and mirror | Says where liquid stands, up to which level, and which one it is |
+| Draws clouds and air, and carries light through them | Says which clouds stand where, and how the wind moves them |
+| Draws a surface from its color, height and roughness | Brings the surface: limestone, bark, sand |
+| Decides what is worth its time and memory here | Answers for any place and size, and says what the answer costs |
+
+The land, the weather and the climate in this repository are such generators. They are simple on purpose: they exist so that the engine has something to draw while it is built, and they are meant to be replaced. They may use nothing that another generator could not use as well. When an idea needs a better simulation, the question for Ray is only whether it could draw the result.
+
+Two tests keep this honest. One is a generator of something that is no world, without ground, sun or up. The other is a height map of a real place from a file, made by tools that know nothing of Ray. Both have to work through the same interface as our own land.
+
 ## One measure: the angle
 
 Every rank above is an angle, seen from the place that asks. Meters decide nothing by themselves.
