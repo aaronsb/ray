@@ -143,6 +143,17 @@ def test_ground_from_space(directory):
     assert abs(seen[1] - seen[0]) < .02 and abs(seen[2] - seen[0]) < .03, "the ground loses its color with the distance"
 
 
+def test_exposure_from_space(directory):
+    # Few of the places where the eye measures light once lay on a small ball,
+    # and none on a smaller one, so it got brighter in jumps on the way out.
+    seen = []
+    for away in (6e7, 1.4e8, 2.2e8, 4e8, 9e8):
+        inside = disc(capture(directory, from_space(away), 200))
+        seen.append(sum(sum(p) for p in inside) / 3 / len(inside))
+        print("from %.0f km: mean brightness %.0f of %d pixels" % (away / 1000, seen[-1], len(inside)))
+    assert max(seen) - min(seen) < 16, "the ball changes its brightness with the distance"
+
+
 def test_mesh_under_roof(directory):
     # A mesh in a room on a land gets the light of the room, as a shape does.
     shape = "(shape (box (at 800.45 222.14 -131.15) (half 0.8 0.8 0.8) (rotate 0 18 0)) white)"
@@ -247,6 +258,6 @@ def test_cover_at_edge(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_exposure_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_cover_at_edge):
             test(Path(temp))

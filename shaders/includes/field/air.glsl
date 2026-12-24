@@ -108,6 +108,20 @@ vec3 airScale(out vec3 sun) {
     return .85*3.14159265*color/airGround(sun);
 }
 
+// Which part of the picture holds the ball, as its lower left and its upper
+// right corner. All of it from close by, and nothing where the ball is not in view.
+vec4 ballInView() {
+    // Half of the picture to the right and up, at distance 1.
+    vec3 f = getCameraRay(vec2(.5)).direction, x = getCameraRay(vec2(1.,.5)).direction, y = getCameraRay(vec2(.5,1.)).direction;
+    x = x/dot(x,f)-f; y = y/dot(y,f)-f;
+    vec3 d = vec3(0.,-airRadius,0.)-pc.camPos;
+    float z = dot(d,f), ahead = z*z-airRadius*airRadius;
+    if (z < 1.05*airRadius) return dot(d,d) < 4.*airRadius*airRadius || z > -airRadius ? vec4(0.,0.,1.,1.) : vec4(1.,1.,0.,0.);
+    // Seen from the side, the ball touches two lines through the eye.
+    vec2 half_ = vec2(length(x),length(y)), at = vec2(dot(d,x),dot(d,y))/half_, wide = airRadius*sqrt(at*at+ahead);
+    return clamp(.5+.5*vec4(at*z-wide,at*z+wide)/ahead/half_.xyxy,0.,1.);
+}
+
 // Exposure adapts like an eye: it rises below a closed canopy and falls in
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
@@ -118,8 +132,14 @@ void adaptEye() {
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
+    standColor[0].w = now;
+    // From space it measures on the ball only, or a small one would fall between
+    // the places where it looks.
+    vec4 part = high ? ballInView() : vec4(0.,0.,1.,1.);
+    part.yw = 1.-part.wy; // pictures count from the top
+    if (part.x >= part.z || part.y >= part.w) return;
     for (int k=0; k<grid.x*grid.y; ++k) {
-        vec2 at = (vec2(k%grid.x,k/grid.x)+.5)/vec2(grid);
+        vec2 at = mix(part.xy,part.zw,(vec2(k%grid.x,k/grid.x)+.5)/vec2(grid));
         // What displayRGB pressed together comes apart again, or a white picture
         // would seem darker than it is.
         vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2));
@@ -132,7 +152,8 @@ void adaptEye() {
         sum += log(max(lampLit() ? 1.e-7 : 1.e-3,bright)); // lamps make it worth seeing in the dark
         ++seen;
     }
-    float mean = seen > 0 ? exp(sum/float(seen)) : .1, want = 1.;
+    if (seen < 8) return; // the night side or a crescent says too little, and the last value stays
+    float mean = exp(sum/float(seen)), want = 1.;
     if (mean < .085) want = min(pow(.085/mean,.75),lampLit() ? 4000. : 7.);
     else if (mean > (high ? .13 : .35)) want = max(pow((high ? .13 : .35)/mean,.75),.02);
     want *= eyeSet.x;
