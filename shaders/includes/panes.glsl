@@ -94,11 +94,11 @@ vec3 sunColorAt(vec3 p, vec3 sun, float visibility) {
     float radius = thisPass == 1u ? .25 : 0., wide = tan(pc.sunAngularRadius);
     // In the soft edge of a window, the way to the middle of the sun may pass
     // beside the pane, while a part of the disk still shines through its rim.
-    // Then the ways to six places near the edge of the disk tell the color.
+    // Then the ways to eight places at the rim of the disk tell the color.
     vec3 sum = vec3(0.), u = vec3(0.), v = vec3(0.);
     float met = 0.;
-    for (int i=0; i<7; ++i) {
-        vec3 way = i == 0 ? sun : normalize(sun+.8*wide*(cos(1.0471976*float(i))*u+sin(1.0471976*float(i))*v));
+    for (int i=0; i<9; ++i) {
+        vec3 way = i == 0 ? sun : normalize(sun+.95*wide*(cos(.7853982*float(i))*u+sin(.7853982*float(i))*v));
         Pane first;
         vec3 color = throughPanes(p,way,T_MAX,radius,i == 0 ? wide : .3*wide,first);
         if (i == 0) {
