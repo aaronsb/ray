@@ -40,6 +40,8 @@ static bool meets(vec3 middle, vec3 half, vec3 from, vec3 dir) {
 }
 
 // Two boxes share the plane at 1 on one axis, and the camera is in that plane.
+// The gap shows here, on the processor. On a Radeon RX 7900 XTX a picture of such
+// boxes was the same with the old code, without a gap.
 static int slips(int& rays) {
     int gaps = 0;
     for (float zero : {0.f,-0.f}) for (float d : {1.f,-1.f}) for (float side : {-.4f,0.f,.4f}) for (float drift : {0.f,-0.f,.01f}) {
