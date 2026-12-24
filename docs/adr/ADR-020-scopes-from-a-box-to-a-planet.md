@@ -44,7 +44,19 @@ Two tests keep this honest. One is a generator of something that is no world, wi
 
 ## Entities come in modules
 
-What a world is made of comes in modules that can be loaded or left out: geology, vegetation, gases and clouds, liquids, structures, and abstract things such as spheres, gems and teapots. A new idea is a new module, and the engine does not change for it.
+What a world is made of comes in modules that can be loaded or left out. A new idea is a new module, and the engine does not change for it.
+
+| Module | Brings | Reads, if somebody offers it |
+| --- | --- | --- |
+| Landforms | The shape of the ground: mountains, valleys, craters, dunes | How hard the rock is |
+| Geology | What the ground is made of: rock, soil, ice, sand, and how it breaks | Shape of the ground |
+| Liquids | Where liquid stands, which one and up to which level | Shape of the ground, rain |
+| Gases and clouds | Air, haze, clouds, wind, rain | Shape of the ground, warmth |
+| Vegetation | Plants and what they shed | Slope, soil, moisture, warmth, what is taken |
+| Structures | Houses, roads, lamps | Shape of the ground, what is taken |
+| Abstract things | Spheres, gems, teapots, solids cut from each other | Nothing |
+
+Landforms and geology are apart because the shape is what people will most want to replace, by a height map of a real place or by somebody's simulation of plates and erosion, while the rock and all that grows on it stay. Two modules may read from each other, as these two do. Then one of them answers first with a coarse value that does not need the other.
 
 1. **A module answers the engine's two questions** for its own things: what lies in this box down to this size, and what light is around it. It brings its models, surfaces and specs along.
 2. **Modules do not know each other by name.** Vegetation needs the slope and the soil, clouds need the relief, a house needs level ground. So a module publishes fields (height, slope, soil, moisture, what is taken) and states which fields it reads. The order in which modules answer follows from that. Vegetation without a geology module stands on whatever offers a height, a teapot for example.
@@ -52,7 +64,7 @@ What a world is made of comes in modules that can be loaded or left out: geology
 4. **The engine stays the judge of cost.** A module says what an answer costs. How much of it is made, kept and drawn is decided for all modules by the same rank.
 5. **Folders first, plugins later.** The first step is a folder and an interface for each module in this repository, built with Ray. Loading a module that was built elsewhere needs an interface of plain data that stays stable, and comes once three modules use it without trouble.
 
-The primitive shapes are the simplest module and the first to move, since they need no fields at all. The land of today is several modules in one: heights, plants and weather are taken apart along the fields that they read from each other.
+The primitive shapes are the simplest module and the first to move, since they need no fields at all. The land of today is several modules in one: landforms, geology, plants and weather are taken apart along the fields that they read from each other.
 
 ## One measure: the angle
 
