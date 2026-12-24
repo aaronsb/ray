@@ -1,6 +1,8 @@
 """Vulkan image checks for shapes, glass and light on a planet. Run from the project root with Pillow."""
 from pathlib import Path
+import math
 import os
+import random
 import re
 import shutil
 import tempfile
@@ -8,6 +10,7 @@ import tempfile
 from PIL import Image, ImageChops
 
 from images import capture
+from live_splats import Viewer
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
@@ -150,8 +153,67 @@ def test_cloud_before_glass(directory):
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
+def cover(picture, lens):
+    """The light in a picture, by how much of the view each pixel sees."""
+    focal, light = picture.height * lens / 24, 0
+    for k, (r, g, b) in enumerate(picture.getdata()):
+        if g:
+            x, y = (k % picture.width + .5 - picture.width / 2) / focal, (k // picture.width + .5 - picture.height / 2) / focal
+            light += g / (1 + x * x + y * y) ** 1.5
+    return light
+
+
+def test_cover_at_edge(directory):
+    # A turn of the camera must not thin out a tree. The same tree stands in
+    # the middle of the picture and far to the side, at the same distance
+    # from the eye, so it fills the same part of the view.
+    random.seed(4)
+    vertices = []
+    # Leaves that face any way, in a ball. Splats drop what is fainter than a
+    # step of 255, and of leaves half as large that takes 6 % more in the middle
+    # than at the side.
+    for _ in range(2000):
+        while True:
+            at = [random.uniform(-10, 10) for _ in range(3)]
+            if sum(k * k for k in at) < 100:
+                break
+        vertices += [[k + random.gauss(0, .25) for k in at] for _ in range(3)]
+    (directory / "ball.obj").write_text("".join("v %.4f %.4f %.4f\n" % tuple(v) for v in vertices) +
+                                        "".join("f %d %d %d\n" % (k, k + 1, k + 2) for k in range(1, len(vertices), 3)))
+    lens, turn = 12, 45
+    # Levels need 32 meshes and 8 copies. All but one are behind the camera.
+    scene = directory / "cover.scene"
+    scene.write_text("""(physics off)
+(background 0 0 0)
+(sun (intensity 0) (ambient 1))
+(render (caustics off) (focal-length %g))
+(material leaf (type diffuse) (rgb 0.8 0.8 0.8))
+(obj-mesh ball "ball.obj")
+(camera (at 0 0 0) (target 0.2 0.3 -10))
+(instance ball (at 0 0 -75) leaf)
+""" % lens + "".join("(instance ball (at %d 0 900) leaf)\n" % (40 * k - 620) for k in range(31)))
+    with Viewer(scene) as viewer:
+        traced = viewer.image(directory / "cover.png")
+        viewer.send("splat-levels", True)
+        viewer.wait(lambda: "Splat levels:" in viewer.output())
+        # Single leaves, which are flat, and then pieces that stand for many.
+        for name, width in (("leaves", .6), ("merged", 6)):
+            viewer.send("level-pixels", 1, width)
+            middle = viewer.image(directory / "cover.png")
+            assert max(p[1] for p in ImageChops.difference(traced, middle).getextrema()) > 20, "the tree is still made of triangles"
+            viewer.send("turn", turn)
+            side = viewer.image(directory / "cover.png")
+            viewer.send("turn", -turn)
+            left, top, right, bottom = side.getbbox()
+            assert 0 < left and right < side.width and 0 < top and bottom < side.height, "the tree is cut off"
+            share = cover(side, lens) / cover(middle, lens)
+            print("%s at the edge cover %.1f%% of what they cover in the middle" % (name, 100 * share))
+            # Without the range in projected_area.glsl the leaves keep about 76 %.
+            assert abs(share - 1) < .06, "the cover of a tree depends on its place in the picture"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass):
+                     test_cloud_before_glass, test_cover_at_edge):
             test(Path(temp))
