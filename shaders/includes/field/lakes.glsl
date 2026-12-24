@@ -4,12 +4,16 @@ struct Lake {
     vec4 loss;  // of light per meter, and the index of refraction
     vec4 glow;  // the color of a depth without end, and the height of the surface above the ball
 };
+const uint mostWaves = 48u;
 layout(std430, binding=35) readonly buffer Liquids {
     uint lakeCount, waveCount;
     vec2 windTo;      // where the wind goes, of length 1
     vec4 waveRest;    // slope squared along and across the wind, of waves shorter than those below, then x and z where the phases count from
     Lake lakes[8];
-    vec4 waves[];     // the wave vector, the greatest slope, and the phase of now
+    Lake sea;         // all around the planet, with an index of refraction of 0 if there is none
+    vec4 seaWind;     // where it goes, and slope squared along and across it, of all waves
+    vec4 seaRest;     // waveRest for the waves of the sea, and in place of its origin how many there are
+    vec4 waves[];     // the wave vector, the greatest slope, and the phase of now. Those of the sea start at mostWaves
 };
 
 bool lakeReaches(uint i, vec3 p) { return lakes[i].place.w <= 0. || distance(p,lakes[i].place.xyz) <= lakes[i].place.w; }
@@ -94,12 +98,18 @@ float lakeFresnel(float c, float ior) {
     return .5*a*a*(1.+b*b);
 }
 
+// Slopes and winds have two axes along the surface: x and z of the scene, taken
+// along by the shortest turn from y to `up`. Near the start they are x and z,
+// and from orbit they still lie flat on the far side of the picture.
+vec3 onSurface(vec2 v, vec3 up) { return vec3(v.x,0.,v.y)-dot(v,up.xz)/max(1.e-3,1.+up.y)*(vec3(0.,1.,0.)+up); }
+vec2 alongSurface(vec3 d, vec3 up) { return d.xz-(d.y+dot(d,up))/max(1.e-3,1.+up.y)*up.xz; }
+
 // Where a facet of this slope sends a ray. A facet that looks away from the eye
 // is hidden by one that does not, and a ray that starts out downward meets
 // another wave. Both limits shrink with the slant of the view, or even level
 // water far away would mirror something above what it should.
 vec3 facetMirror(vec2 slope, vec3 up, vec3 d) {
-    vec3 facet = normalize(up-vec3(slope.x,0.,slope.y));
+    vec3 facet = normalize(up-onSurface(slope,up));
     float slant = max(1.e-5,-dot(up,d)), least = min(.01,.5*slant), lowest = min(.003,.5*slant);
     if (dot(facet,d) > -least) facet = normalize(facet-2.*(dot(facet,d)+least)*d);
     vec3 to = reflect(d,facet);

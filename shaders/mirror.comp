@@ -363,7 +363,7 @@ void show(uvec2 q) {
     vec3 under = vec3(unpackHalf2x16(lakeWords[from]),last.x);
     seen = normalize(through(vec2(q)+.5));
     up = normalize(eye+far*seen+vec3(0.,airRadius,0.));
-    vec2 view = normalize(seen.xz+vec2(1.e-6,0.)), side = vec2(-view.y,view.x);
+    vec2 view = normalize(alongSurface(seen,up)+vec2(1.e-6,0.)), side = vec2(-view.y,view.x);
     vec2 leans = unpackHalf2x16(lakeWords[from+4u]);
     vec4 light = gather(slope,view,side,max(1.e-3,wide.x),wide.y,leans.x,lakes[uint(leans.y+.5)].loss.w);
     vec3 whole = (1.-last.y*light.a)*under+last.y*light.rgb+unpackLight(lakeWords[from+5u]);
