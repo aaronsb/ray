@@ -1,12 +1,17 @@
 #pragma once
-#include <QtGlobal>
+#include <QByteArray>
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
+#include <optional>
 
 // Views of the insides of the renderer: RAY_SHOW=name paints what it decided
 // instead of the plain picture. The numbers are those of shaders/includes/show.glsl.
 // The last two only press F8 or F9 at the start, and the keys switch them off again.
+//
+// All but shadows, patches and bounce are about a land. In a room, tiles, detail
+// and rays paint everything gray, blocks paints it red, and depth and focus change
+// nothing. Shadows only paints a room with two lamps or more.
 //
 // blocks   Which shader drew each block of 16 x 16 pixels. Green: the small one,
 //          for land without shapes. Orange: the one for matte shapes and
@@ -37,15 +42,21 @@
 // bounce   Bounce light alone, six times as bright, see F9.
 enum class Show : uint32_t { Picture, Blocks, Detail, Tiles, Rays, Shadows, Depth, Focus, Patches, Bounce };
 
+// The view with this name, or none. The names stand in the order of the enum.
+constexpr const char* showNames[] = {"", "blocks", "detail", "tiles", "rays", "shadows", "depth", "focus", "patches", "bounce"};
+inline std::optional<Show> showNamed(const QByteArray& name) {
+    for (size_t i = 0; i < std::size(showNames); ++i)
+        if (name == showNames[i]) return Show(i);
+    return {};
+}
+
 // What RAY_SHOW names, for the start.
 inline Show asked() {
     static const Show chosen = [] {
-        constexpr const char* names[] = {"", "blocks", "detail", "tiles", "rays", "shadows", "depth", "focus", "patches", "bounce"};
         const auto name = qgetenv("RAY_SHOW");
-        for (size_t i = 0; i < std::size(names); ++i)
-            if (name == names[i]) return Show(i);
-        fprintf(stderr, "RAY_SHOW knows blocks, detail, tiles, rays, shadows, depth, focus, patches and bounce, not %s\n", name.constData());
-        return Show::Picture;
+        const auto found = showNamed(name);
+        if (!found) fprintf(stderr, "RAY_SHOW knows blocks, detail, tiles, rays, shadows, depth, focus, patches and bounce, not %s\n", name.constData());
+        return found.value_or(Show::Picture);
     }();
     return chosen;
 }

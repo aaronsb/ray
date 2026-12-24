@@ -3749,6 +3749,8 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    // The alpha of the picture may tell which shader drew a block. A file is opaque.
+    if (!ply) image = image.convertToFormat(QImage::Format_RGB888);
     // The camera may have moved on since the frame in the picture.
     if (m_recordedPlace && !ply) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
     return ply ? exported : image.save(filename);
