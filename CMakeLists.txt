@@ -66,6 +66,18 @@ set(SHADERS
     present_color.frag
 )
 
+# Sets COMPILE to the commands that make `to` from ray.comp, with more options for glslc.
+function(compile_ray to)
+    set(RAY ${SHADER_SOURCE_DIR}/ray.comp)
+    set(COMMON ${ARGN} --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes)
+    if(SPIRV_OPT)
+        set(COMPILE COMMAND ${GLSLC} -O0 ${COMMON} ${RAY} -o ${to}.raw
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${to}.raw -o ${to} PARENT_SCOPE)
+    else()
+        set(COMPILE COMMAND ${GLSLC} -O ${COMMON} ${RAY} -o ${to} PARENT_SCOPE)
+    endif()
+endfunction()
+
 foreach(SHADER ${SHADERS})
     get_filename_component(SHADER_NAME ${SHADER} NAME_WE)
     set(SHADER_SRC ${SHADER_SOURCE_DIR}/${SHADER})
@@ -76,9 +88,8 @@ foreach(SHADER ${SHADERS})
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
-    if(SPIRV_OPT AND SHADER STREQUAL "ray.comp")
-        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}.raw
-            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+    if(SHADER STREQUAL "ray.comp")
+        compile_ray(${SHADER_SPV})
     endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
@@ -92,9 +103,10 @@ endforeach()
 # The same shader with lakes. Scenes without any keep the one they had.
 set(LAKE_SPV ${SHADER_BINARY_DIR}/lake.spv)
 file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
+compile_ray(${LAKE_SPV} -DLAKES)
 add_custom_command(
     OUTPUT ${LAKE_SPV}
-    COMMAND ${GLSLC} -O -DLAKES --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${LAKE_SPV}
+    ${COMPILE}
     DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES}
     COMMENT "Compiling ray.comp with lakes"
 )
