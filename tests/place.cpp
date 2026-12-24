@@ -56,6 +56,13 @@ int main() {
             }
 
     // Straight down has no heading, and that is no number that is none.
+    // Straight down the top of the picture has the heading, and the way back is
+    // exact. Right and ahead are square to each other everywhere.
+    for (const char* text : {"1@43.7000000,-10.0500000,5000000.00,130.00,-90.00", "1@-20.0000000,150.0000000,900.00,310.00,90.00", "1@90.0000000,0.0000000,2000000.00,45.00,-89.99"}) {
+        const auto p = *Place::read(text);
+        CHECK(std::abs(land_math::dot(p.forward(), p.right())) < 1e-12);
+        CHECK(Place::of("1", p.world(), p.forward(), land_math::cross(p.right(), p.forward())).text() == text);
+    }
     CHECK(Place::of("1", equator.world(), {0, 0, -1}).text() == "1@0.0000000,0.0000000,0.00,0.00,-90.00");
 
     // Typed by hand.

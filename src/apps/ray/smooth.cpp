@@ -155,11 +155,7 @@ RayCamera RayRenderer::shiftView() {
         return float(x < .5 ? std::sqrt(2 * x) - 1 : 1 - std::sqrt(2 - 2 * x)) * .75f;
     };
     const float pixel = view.filmScale / float(m_window->swapChainImageSize().height());
-    float x, y, z;
-    view.getPosition(x, y, z);
-    m_camera.azimuth += pixel * part(2) / std::max(.05f, std::cos(view.elevation));
-    m_camera.elevation += pixel * part(3);
-    const auto ahead = m_camera.forward() * view.distance;
-    m_camera.targetX = x + ahead.x(), m_camera.targetY = y + ahead.y(), m_camera.targetZ = z + ahead.z();
+    const float left = pixel * part(2), down = pixel * part(3);
+    m_camera.nudge(left, down);
     return view;
 }
