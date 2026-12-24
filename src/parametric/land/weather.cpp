@@ -538,6 +538,23 @@ namespace {
 constexpr int rim = 4, broad = Planet::cells + 2 * rim; // cells around a tile that shine into it
 using Cells = std::vector<float>;
 
+// A Gaussian of the depth d in its middle hides 2 pi wide^2 times the integral of
+// (1 - exp(-t)) / t up to d. This is the other way round: the depth for a share.
+double deepOf(double share) {
+    static const auto table = [] {
+        std::array<double, 512> hides{};
+        double sum = 0;
+        for (int k = 1; k < 512; ++k) {
+            const double t = (k - .5) / 32;
+            hides[size_t(k)] = sum += -std::expm1(-t) / t / 32;
+        }
+        return hides;
+    }();
+    const auto at = std::lower_bound(table.begin() + 1, table.end() - 1, share);
+    const double low = *(at - 1), high = *at;
+    return (double(at - table.begin()) - 1 + std::clamp((share - low) / (high - low), 0., 1.)) / 32;
+}
+
 // Soft clouds spread over the sides of their cells and would hide more than
 // they should. This finds the optical depths that hide as much as wanted.
 Cells depthsOf(const Cells& cover) {
@@ -678,16 +695,28 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
         for (int i = 0; i < cells; ++i) {
             const size_t k = size_t(j + rim) * broad + i + rim;
             if (cover[k] < clear) continue;
-            const auto [x, z] = middle(i + .5, j + .5);
+            // In a closed deck each cell is as wide as its distance to the next.
+            // Where the sky is broken it is a smaller and denser piece that hides
+            // as much, near its neighbors with more cloud, so that fields of cloud
+            // have edges. Its place differs from cell to cell, or the grid would
+            // show from far away. The cell decides that, whatever tile it is in.
+            const float c = std::min(cover[k], .985f), closed = float(rules::step(.60, .95, c));
+            const double wide = (1 - closed) * std::clamp(std::sqrt(c / 7.), .16, .45) + closed * softness, room = 2 * M_PI * wide * wide;
+            Random own{tupleHash({air->seed, tile.face, tile.x * cells + i, tile.z * cells + j, tile.level, 71})};
+            const double loose = 1 - .75 * closed, sideX = own.uniform(-.5, .5) * loose, sideZ = own.uniform(-.5, .5) * loose; // over the whole cell, or its period would stay
+            const double toX = std::clamp(.35 * double(cover[k + 1] - cover[k - 1]), -.25, .25) * loose, toZ = std::clamp(.35 * double(cover[k + broad] - cover[k - broad]), -.25, .25) * loose;
+            const double off = i + .5 + sideX + toX, down = j + .5 + sideZ + toZ;
+            const auto [x, z] = middle(off, down);
             auto [e, f] = edges(tile.face, x, z);
             e = e * (1 / half), f = f * (1 / half);
             const Vec up = towards(tile.face, x, z), n = cross(e, f);
+            const double amount = (1 - closed) * room * deepOf(c / room) + closed * depth[k];
             const double u = (i + .5) * grid / cells, v = (j + .5) * grid / cells, a = u - int(u), b = v - int(v);
             const double* h = &base[(int(v) + 1) * wider + int(u) + 1];
             const double low = (h[0] * (1 - a) + h[1] * a) * (1 - b) + (h[wider] * (1 - a) + h[wider + 1] * a) * b;
             // A slab of cloud is as thick as a bell curve that is .29 as wide.
-            const double tall = thick[k], s = softness * softness;
-            Puff p{{}, {}, float(depth[k] * std::sqrt(dot(n, n)))};
+            const double tall = thick[k], s = wide * wide * std::exp(own.normal(.12) * loose);
+            Puff p{{}, {}, float(amount * std::sqrt(dot(n, n)))};
             const Small at = small3(up * (Planet::radius + low + tall / 2) - origin);
             for (int q = 0, c = 0; c < 3; ++c) {
                 p.at[c] = at[c];
