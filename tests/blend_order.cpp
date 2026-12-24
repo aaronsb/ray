@@ -102,11 +102,12 @@ int main() {
     const Kind kinds[] = {{"thin air", 60, mixed(.05f), .5f},         {"forest", 80, mixed(.9f), .05f},         {"storm", 225, mixed(.4f), 1},
                           {"land behind", 200, mixed(.6f), -.7f},     {"even .01 x 100", 100, even(.01f), 1},   {"even .01 x 400", 400, even(.01f), 1},
                           {"even .02 x 225", 225, even(.02f), 1},     {"even .02 x 400", 400, even(.02f), 1},   {"even .04 x 100", 100, even(.04f), 1},
-                          {"even .04 x 225", 225, even(.04f), 1},     {"even .04 x 400", 400, even(.04f), 1},   {"even land", 400, even(.04f), 0}};
+                          {"even .04 x 225", 225, even(.04f), 1},     {"even .04 x 400", 400, even(.04f), 1},   {"even land", 400, even(.04f), 0},
+                          {"even 1/255 x 1024", 1024, even(1 / 255.f), 1}};
     double faulty = 0;
     for (const bool zero : {false, true}) {
         towardZero = zero;
-        printf("half floats rounded %s\n%-16s %30s %30s %12s\n", zero ? "toward zero" : "to the nearest", "", "off by, of 255: before", "now, 1 to 16 batches", "layers");
+        printf("half floats rounded %s\n%-18s %30s %30s %12s\n", zero ? "toward zero" : "to the nearest", "", "off by, of 255: before", "now, 1 to 16 batches", "layers");
         for (const auto& kind : kinds) {
             double worst = 0, worstBefore = 0, hides = 0, deepest = 0, all = 0, shaded = 0;
             for (int k = 0; k < 1500; ++k) {
@@ -132,7 +133,7 @@ int main() {
                 }
                 faulty = std::max(faulty, std::abs(shown(nearToFar(layers, 16, true)) - shown(right)));
             }
-            printf("%-16s %30.2f %30.2f %5.0f of %3.0f\n", kind.name, worstBefore, worst, shaded / 1500, all / 1500);
+            printf("%-18s %30.2f %30.2f %5.0f of %3.0f\n", kind.name, worstBefore, worst, shaded / 1500, all / 1500);
             check(worst < 1, kind.name, "the picture is right to a step of 255", worst);
             check(hides == 0, kind.name, "land that hides others still does behind a cloud", hides);
             check(deepest < .02, kind.name, "the marks keep the depth of the land", deepest);
