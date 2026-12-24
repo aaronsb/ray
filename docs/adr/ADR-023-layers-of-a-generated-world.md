@@ -171,6 +171,18 @@ A gem of diamond, a lake of water and a cloud of ice are described in the same w
 - **Turbidity is scattering in the substance,** not a finish. A cloudy diamond scatters inside, a scratched one at its surface, and the two look different.
 - **Lakes, clouds and ground name substances already.** On main, a `material` still holds substance and finish together, and its `type` says how the light is worked out. That should follow from the numbers: a substance that lets light in is traced through, and one that scatters much is not. Scenes with `material` keep working.
 
+The same substance takes part in a scene in three ways, and each one is defined by something else:
+
+| Form | What defines its shape | Water | Limestone |
+| --- | --- | --- | --- |
+| Closed shape | The scene gives it, and it stays | A ball of water, which looks like a ball of glass with the same numbers | A block, a statue |
+| Loose or flowing body | Its amount, gravity and what holds it. Shape is a result | Water in a glass, a wave in a tray | Gravel poured on a heap, with its angle of rest |
+| Surface of a world | A field over the body: height of the ground, level of a liquid | Sea, lake, river | Cliff, scree, beach |
+
+The thing chooses the form, and the substance limits it: water at rest holds no slope, sand holds one up to its angle of rest, granite holds a wall. Physics applies in the second form, and in the first as a rigid body.
+
+**A sea is a basin that is full.** Ground below a level is not enough, since a hollow without a way to the sea stays dry or has a level of its own, as the Caspian and the Dead Sea do. For the ground of a whole body the basins follow from filling hollows up to the lowest point of their rim (depression filling, for example Priority-Flood by Barnes, Lehman and Mulla, 2014). The sea is the basin in which the others drain. Lakes stand at their rim where rain and rivers bring more than evaporates, and below it elsewhere, which the climate decides. A coarse pass over the whole body finds basins and levels once, and tiles refine the shore.
+
 Open: which numbers a substance must have and which are derived, where a mixture such as muddy water stands, and whether one name may cover all phases or each has its own.
 
 ### Substances that break
