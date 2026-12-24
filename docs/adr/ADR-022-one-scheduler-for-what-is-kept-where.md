@@ -307,12 +307,12 @@ Dropping more tiles does not help: tiles in use lie between those out of use. Tw
 
 | Layout | Main: settled within | More than fits: settled within | Longest step in a frame | Wasted |
 | --- | ---: | ---: | ---: | ---: |
-| Gaps, cleared by moving tiles in use (`fix/landing-room`) | 42 frames | 32 to 77 frames | 1.5 ms on main, 6 to 21 ms when overfull | None |
-| Pages of 256, resolved on the processor (`fix/landing-pages`) | 2 frames | 2 frames | .1 ms | 2.2 % |
+| Gaps, cleared by moving tiles in use (`fix/landing-room`) | 42 frames | 32 to 77 frames | 3.2 ms on main, 6 to 21 ms when overfull | None |
+| Pages of 256, resolved on the processor (`fix/landing-pages`) | 2 frames | 2 frames | .1 to .6 ms | 2.2 % |
 
 The layout in pages and its measurements are by Omar. The shaders do not change. A level that lies in several pieces takes several entries in the list of what is in view. The time per frame of either on the card is not measured yet.
 
-**When to change to pages:** when moving tiles takes more than 1 ms of a frame in a flight, or when more than 90 % of the buffer is in use. `explore/sky` is close to the second: it holds 21.4 of 24 million Gaussians at the start, 89 %, tiles out of use included.
+**When to change to pages:** when moving tiles takes more than 1 ms of a frame in a flight, or when more than 90 % of the buffer is in use. `explore/sky` is close to the second: it holds 21.4 of 24 million Gaussians at the start, 89 %, tiles out of use included. In the replay the first limit is passed already, in single frames after a landing. So pages are the likely choice, once their pictures and times on the card hold.
 
 **What gives way when all is in use:** a tile without room is refused for 300 frames, its coarser parent stays, and its siblings give their room back. So nothing waits for ever. The reserve of 1.5 million is only kept ahead of time and never holds back a tile that is wanted.
 
