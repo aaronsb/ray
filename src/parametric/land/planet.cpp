@@ -2,6 +2,7 @@
 #include "rules.h"
 #include <atomic>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 
 namespace parametric {
@@ -1061,7 +1062,7 @@ Planet::Planet(int64_t seed, double sea, std::shared_ptr<const Landforms> forms)
     std::sort(y.begin(), y.end());
     const double at = std::min(sea, 1.) * (count - 1);
     const int low = std::min(int(at), count - 2);
-    level = sea < 1 ? mix(y[low], y[low + 1], at - low) : y.back() + 2000; // above all summits
+    level = sea < 1 ? mix(y[low], y[low + 1], at - low) : 12000; // above all that the rules can make
 }
 
 std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int plateCount) {
@@ -1089,6 +1090,7 @@ std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int plateCo
 Planet planetOf(const PlanetSpec& spec) {
     const auto value = [&](const char* key, double otherwise) { const auto it = spec.values.find(key); return it == spec.values.end() ? otherwise : it->second; };
     std::shared_ptr<const Landforms> forms;
+    if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
     return Planet(spec.seed, spec.sea, std::move(forms));
 }

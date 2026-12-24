@@ -1,9 +1,11 @@
 // Sources of the large shape of a planet: plates with continents and floors of
 // oceans, a map from a file, and one that nobody has heard of.
+#include "land/globe.h"
 #include "land/world_map.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -33,8 +35,8 @@ static Vec spread(int k, int count) {
 static double size(const Vec& a) { return std::hypot(a[0], a[1], a[2]); }
 // A place some meters away, along a bearing.
 static Vec beside(const Vec& up, double far, double turn) {
-    const double lat = std::asin(up[1] / size(up)) + far * std::cos(turn) / Planet::radius, lon = std::atan2(-up[2], up[0]) + far * std::sin(turn) / Planet::radius / std::cos(std::asin(up[1] / size(up)));
-    return {std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+    const double lat = globe::latitude(up);
+    return globe::direction(lat + far * std::cos(turn) / Planet::radius, globe::longitude(up) + far * std::sin(turn) / Planet::radius / std::cos(lat));
 }
 
 int main() {
@@ -75,6 +77,27 @@ int main() {
         printf("  %.1f %% of the land are young mountains, %.1f %% old ones\n", 100. * young / all, 100. * old / all);
         check(young > .02 * all && young < .25 * all, "young mountains stand at borders of plates");
         check(old > .03 * all && old < .35 * all, "and old ones where pieces of a continent met");
+
+        // Where plates meet, one goes down: beside a trench, arcs or mountains
+        // stand on one side, and the floor of the ocean lies on the other.
+        const auto forms = platesFor(seed, share);
+        const auto heightsAt = [&](const std::vector<Vec>& at) {
+            std::vector<double> out;
+            for (const auto& l : forms->at(at, 4096, [&](int, double, double, double) { return std::vector<double>(at.size()); })) out.push_back(l.height);
+            return out;
+        };
+        int trenches = 0, right = 0;
+        const auto all_ = heightsAt(places);
+        for (size_t k = 0; k < places.size(); ++k) {
+            if (all_[k] > -7500 || std::abs(places[k][1]) > .95) continue;
+            std::vector<Vec> ring;
+            for (int i = 0; i < 16; ++i) ring.push_back(beside(places[k], 260000, i * M_PI / 8));
+            const auto y = heightsAt(ring);
+            const size_t top = size_t(std::max_element(y.begin(), y.end()) - y.begin());
+            ++trenches, right += y[top] > -2500 && y[(top + 8) % 16] < -3500;
+        }
+        printf("  %d of %d places in trenches have a high side and a deep one\n", right, trenches);
+        check(trenches > 20 && right > .7 * trenches, "one plate goes down and the other stays up");
 
         // The start.
         const Vec home = planet.home();
@@ -141,6 +164,18 @@ int main() {
     check(sameTiles(Planet(1), plain), "and has the same tiles to the last bit, also seen from above");
     check(sameTiles(Planet(7), planetOf(described(7, "noise", {}, 0))), "as has one that names those landforms");
     check(PlanetSpec{}.name() == "1" && described(3, "plates", {}, .71).name() == "3-plates" && described(3, "plates", {{"count", 12}}, .6).name() == "3-plates-count12-sea0.6", "addresses tell planets apart");
+    // Qt sets the language of the system, and some write 0,6.
+    if (std::setlocale(LC_ALL, "de_DE.utf8") || std::setlocale(LC_ALL, "fr_FR.utf8")) {
+        check(described(3, "plates", {{"count", 12}}, .6).name() == "3-plates-count12-sea0.6", "in every language of the system");
+        std::setlocale(LC_ALL, "C");
+    }
+    try { planetOf(described(1, "moon", {}, 0)), check(false, "landforms that nobody makes are refused"); } catch (const std::invalid_argument&) {}
+    {
+        const Planet drowned(1, 1, platesFor(1, 1));
+        std::atomic<bool> all{true};
+        parallel(20000, [&](int k) { if (drowned.height(spread(k, 20000), 32) > drowned.seaLevel()) all = false; });
+        check(all, "a share of 1 covers all, with the summits");
+    }
     // From few plates to many, and from little water to much. 6,000 places tell
     // a share to about .6 points, and the level comes from others.
     for (const auto& [count, seed, share] : {std::tuple{3, 5, .71}, {16, 6, .71}, {3, 1, .71}, {0, 8, .1}, {0, 9, .95}}) {
@@ -217,7 +252,25 @@ int main() {
     }
     const Planet island(1, -1, landformsFrom(std::make_shared<WorldMap>(path)));
     std::filesystem::remove(path);
-    const auto at = [](double lat, double lon) { lat *= M_PI / 180, lon *= M_PI / 180; return Vec{std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)}; };
+    const auto at = [](double lat, double lon) { return globe::direction(lat * M_PI / 180, lon * M_PI / 180); };
+    // Slopes are looked for in the same way at all latitudes, so no line runs
+    // through the land where that changes.
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "ray-map 1\nsize 720 360\nfrom -180 -90\nstep 0.5\nfields height\ndata\n";
+        for (int j = 0; j < 360; ++j)
+            for (int i = 0; i < 720; ++i) {
+                const float v = float(1500 + 900 * std::sin(i * .9) * std::cos(j * .7) + 500 * std::sin(i * .37 + j * .53));
+                out.write(reinterpret_cast<const char*>(&v), sizeof v);
+            }
+    }
+    const Planet hills(1, 0, landformsFrom(std::make_shared<WorldMap>(path)));
+    std::filesystem::remove(path);
+    double worst = 0;
+    for (int k = 0; k < 200; ++k)
+        for (const double lat : {64.158067, -64.158067, 50., 88.}) worst = std::max(worst, std::abs(hills.height(at(lat - 1e-6, 1.8 * k), 2048) - hills.height(at(lat + 1e-6, 1.8 * k), 2048)));
+    printf("Heights from a file change by %.2f m at most over 0.2 m\n", worst);
+    check(worst < .3, "land from a file has no step at any latitude");
     check(std::abs(island.height(at(10.5, 30.5), 8192) - 1000) < 250 && std::abs(island.height(at(10.5, 20.5), 8192) - 1950) < 350, "a planet has the heights of a map");
     check(island.water(at(-40, 20), 64, false).depth > 200 && !island.water(at(10, 25), 64, false).wet(), "and its sea");
 

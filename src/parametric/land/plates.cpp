@@ -214,6 +214,11 @@ class Plates : public Landforms {
 
     static Landform shape(double s, const Edge& e, double seam, double upland, double broken, double wide) {
         const double land = step(-130, 10, s); // 0 on the floor of an ocean, 1 from the edge of a shelf on
+        // Heights are in meters and distances in kilometers. The depths of
+        // floors, ridges and shelves and the height of continents follow means
+        // of the Earth roughly. The widths, and how high chains and arcs rise,
+        // were chosen by eye until the planet met the limits in
+        // tests/landforms.cpp.
         // The floor gets deeper as it cools, away from the ridge that made it.
         double floor = -5300 + 2900 * e.ridge - 500 * e.rift + 260 * wide;
         floor += (4700 + 1500 * broken) * e.arc - 3300 * e.trench;

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -71,11 +72,9 @@ struct PlanetSpec {
     // that sets nothing but its seed is called by that.
     std::string name() const {
         std::string out = std::to_string(seed);
-        const auto number = [](double v) {
-            auto s = std::to_string(v);
-            s.erase(s.find_last_not_of('0') + 1);
-            if (s.back() == '.') s.pop_back();
-            return s;
+        const auto number = [](double v) { // the same in every language of the system
+            char text[512];
+            return std::string(text, std::to_chars(text, text + sizeof text, v, std::chars_format::fixed).ptr);
         };
         for (const auto& kind : landformsKinds())
             if (landforms == kind.name) {
