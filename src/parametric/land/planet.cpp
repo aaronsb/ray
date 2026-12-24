@@ -770,8 +770,9 @@ Land::Cover coverAt(double y, double slope, double wide, double mid, double fine
 
 // Covers of n x n cells, from points and heights at their corners that are
 // `row` apart. A wide cell has many: one of them by chance, so that all cells
-// together have the right shares, and the mean of their colors.
-struct Covers { std::vector<Land::Cover> kind; std::vector<Small> color; };
+// together have the right shares, and the mean of their colors. `bare` is that
+// mean where no tree stands in the forest, for cells wide enough to have many.
+struct Covers { std::vector<Land::Cover> kind; std::vector<Small> color, bare; };
 Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heights& h, int row) {
     const double c = middle.cell;
     // Some regions are open, and some are all forest. No map shows a line at
@@ -802,7 +803,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
     higher = std::sqrt(std::max(0., higher));
     const auto tiny = samples == 1 ? middle.band(64, 15) : std::vector<double>();
     const size_t count = middle.size();
-    Covers out{std::vector<Land::Cover>(count), std::vector<Small>(count)};
+    Covers out{std::vector<Land::Cover>(count), std::vector<Small>(count), std::vector<Small>(samples > 1 ? count : 0)};
     const auto& first = middle.up[0];
     Random random{tupleHash({middle.seed, int64_t(c), int64_t(first[0] * 0x1p40), int64_t(first[1] * 0x1p40), int64_t(first[2] * 0x1p40), 10})};
     const auto normal = [&](double spread) { return 2.45 * spread * (random.uniform() + random.uniform() - 1); };
@@ -822,7 +823,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
         }
         const double relief = (h.relief[a] + h.relief[b + 1]) / 2, soft = softness(y, wide[k][Regions::old]);
         const double more = std::sqrt(std::max(0., steeper[0] + soft * soft * steeper[1])) * relief, rise = 12 + higher * relief;
-        double sum[3]{};
+        double sum[3]{}, soil[3]{};
         for (int s = 0; s < samples; ++s) {
             double tone[3];
             for (int b = 0; b < 3; ++b) tone[b] = known[b] * bands[b][k] + (known[b] < 1 ? normal(chance[b]) : 0);
@@ -830,9 +831,10 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             const double rough = random.uniform(0, 1.7) * more, a = steep + normal(rough), b = normal(rough);
             const auto kind = coverAt(y + normal(rise), std::sqrt(a * a + b * b), tone[0] + .5 * region, tone[1], tone[2], fields);
             if (!s) out.kind[k] = kind;
-            for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[kind][i];
+            for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[kind][i], soil[i] += Land::coverColors[forested(kind) ? Land::Soil : kind][i];
         }
         out.color[k] = small3({sum[0] / samples, sum[1] / samples, sum[2] / samples});
+        out.bare[k] = small3({soil[0] / samples, soil[1] / samples, soil[2] / samples});
     }
     return out;
 }
@@ -914,6 +916,20 @@ class Patches {
 };
 
 constexpr int row = Planet::cells + 1;
+
+// Whole trees stand on soil, and coarse ground has the green of the forest
+// instead. Clearings have to show their soil there too, or they would turn
+// green at the border of two tiles. Wide cells hold clearings and dense forest
+// alike, so they stay green, and that comes on over a few levels.
+void clearGround(Sheet& middle, Covers& covers) {
+    const double clear = clip(std::log2(256 / middle.cell) / 3, 0, 1);
+    if (clear <= 0 || covers.bare.empty() || covers.bare == covers.color) return;
+    const auto wide = middle.band(256, 20 + closeness), small = middle.band(64, 20 + closeness); // as in Patches
+    for (size_t k = 0; k < covers.color.size(); ++k) {
+        const double soil = clear * (1 - greenOf(.55 * wide[k] + .4 * small[k]));
+        for (int i = 0; i < 3; ++i) covers.color[k][i] += float(soil) * (covers.bare[k][i] - covers.color[k][i]);
+    }
+}
 
 } // namespace
 
@@ -1014,6 +1030,7 @@ Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
         }
     Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
     auto covers = coversOf(middle, regions, p.data(), h, wider);
+    clearGround(middle, covers);
     out.cover = std::move(covers.kind), out.color = std::move(covers.color);
     if (trees)
         for (size_t k = 0; k < out.cover.size(); ++k)

@@ -233,6 +233,9 @@ constexpr int wetness = 20, closeness = 21, age = 22;
 constexpr double tries = .048, undergrowth = .07;
 inline double room(int variant) { return 2.2 + 1.3 * variant; }
 inline double crowded(double patch) { return clip(.8 + .8 * patch, .03, 1); }
+// How green the ground below it looks from afar: less where crowns cover less
+// than about .45 of it. On average they cover .63, and .06 in clearings.
+inline double greenOf(double patch) { return clip(2.3 + 2.2 * patch, .1, 1); }
 
 // What a place offers to trees: how high it lies between the lowest and the
 // highest forest, how fast water leaves it, both 0 to 1, and how steeply it
