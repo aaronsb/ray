@@ -1,5 +1,7 @@
 #pragma once
+#include "clearing.h"
 #include "land.h"
+#include <memory>
 #include "landforms.h"
 #include <algorithm>
 
@@ -70,6 +72,7 @@ class Planet {
         std::vector<Small> normal;       // 65 x 65
         std::vector<Land::Cover> cover;  // 64 x 64
         std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
+        std::vector<std::pair<int, Remains>> cut; // cells of forest that a clearing takes from, in order
         // On the triangles, at nominal meters from the corner of the tile.
         Vec at(double x, double z) const;
         double heightAt(double x, double z) const;
@@ -92,6 +95,8 @@ class Planet {
     // and mountains, as the scenes know it. With it and a share below 0, the
     // sea stands at height 0 of that source.
     explicit Planet(int64_t seed = 1, double sea = 0, std::shared_ptr<const Landforms> forms = nullptr);
+    // The same planet, with plants that stay out of a clearing.
+    Planet cleared(std::shared_ptr<const Clearing> clearing) const;
     static constexpr double none = -1e9; // the level of water where there is none
     double seaLevel() const { return level; } // above the ball, or none
 
@@ -131,6 +136,8 @@ class Planet {
     double level = none;
     std::shared_ptr<const Landforms> forms;
     Ground groundOf(const Tile& tile, bool trees, bool filled) const;
+    std::shared_ptr<const Clearing> clearing;
+    Clearing::Near clear(const Tile& tile) const;
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };

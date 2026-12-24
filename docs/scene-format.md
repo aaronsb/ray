@@ -323,6 +323,18 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
+```lisp
+(clear (box 755.6 -1266 763.6 -396) (margin 1))
+```
+
+`clear` keeps the plants of a `land` or a `planet` off a place, such as a
+street. The box is the lowest x and z, then the highest, in coordinates of the
+scene, and it has no limit in height. `margin` makes it wider on all sides and
+is 0 without one. No tree and no small plant stands in there, though a
+crown or a tuft can lean over the edge. Forest in the distance leaves out the
+same places. Repeat the form for more boxes. They may overlap, and thousands
+are fine. Other plants, and the ground itself, stay as they were.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`

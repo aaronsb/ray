@@ -59,7 +59,7 @@ On a planet the line `place` says where the camera is: latitude and longitude in
 
 A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
 
-Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
+`RAY_SHOW` paints [what the renderer decided](how-it-works.md#look-inside-yourself) over the picture. Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
 
 ## Preview the root scene
 

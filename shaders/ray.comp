@@ -24,6 +24,8 @@ const int MAX_BOUNCES = 8;
 layout(rgba8, set = 0, binding = 0) uniform image2D outputImage;
 #include "scene_buffers.glsl"
 #include "primary.glsl"
+#include "show.glsl"
+vec3 showHue = vec3(-1.); // of this pixel or splat, none below 0
 
 // A pipeline may serve a single pass, and a scene may be bare: matte meshes
 // in the sun, without glass, mirrors, lamps, analytic shapes or a floor. The
@@ -379,7 +381,7 @@ Interval getPrimitiveInterval(vec3 ro, vec3 rd, uint primIndex) {
             result = raySphere(ro_local, rd_local, vec3(0.0), prim.param0);
             break;
         case CSG_PRIM_BOX:
-            result = rayBox(ro_local, rd_local, vec3(0.0), vec3(prim.param0, prim.param1, prim.param2));
+            result = rayBox(ro_local, rd_local, vec3(0.0), vec3(prim.param0, prim.param1, prim.param2), roundingAt(ro,center)/xform.scale);
             break;
         case CSG_PRIM_CYLINDER:
             result = rayCylinder(ro_local, rd_local, vec3(0.0), prim.param0, prim.param1);
@@ -896,6 +898,8 @@ vec3 sampleSpheres(vec3 p, vec3 n) {
         }
     }
 
+    if (show == showShadows && sightKnown && showHue.x < 0.) showHue = mix(showRamp[3],showRamp[0],open > 0. ? known/(known+open) : 1.);
+
     // Four rays settle lit and dark points, penumbras take more.
     uint tasks = sightKnown ? min(doubts,1u) : lamps*(1u+uint(bitCount(mirrors)));
     uint left = mirrors, lamp = 0u;
@@ -1112,6 +1116,26 @@ vec3 evaluatePointLights(vec3 hitPoint, vec3 normal, vec3 albedo) {
 #include "field/gloss.glsl"
 #include "field/optics.glsl"
 
+#ifndef ROOM_FIELD
+// What a view of the insides says about what a camera ray met first, or about
+// a splat that stands for merged pieces of a plant.
+vec3 tileHue(uint bits) { return showRamp[(bits & 31u)%7u]*((bits & 32u) != 0u ? 1. : .68); }
+vec3 hueOfHit(uint surface) {
+    uint flags = (surface & 0x80000000u) != 0u ? meshInstances[surface & 0x7fffffffu].flags : 0u;
+    if (show == showDetail) return (flags & 16u) != 0u ? vec3(.95) : vec3(.42);
+    if (show == showTiles) return hasLand && (flags & 24u) != 0u ? tileHue(flags >> 8) : vec3(.7);
+    if (show == showRays) return vec3(.5);
+    return showHue;
+}
+vec3 hueOfSplat(uint surface, uint material, uint merged) {
+    if (material == cloudMaterial) return show == showDetail || show == showRays ? vec3(.86,.89,.95) : showHue;
+    uint tile = meshInstances[surface & 0x7fffffffu].flags >> 8, level = tile & 31u;
+    if (show == showTiles) return tileHue(tile);
+    if (show == showDetail) return level == 0u ? rampHue(min(2.,float(merged)/3.)) : level < 3u ? showRamp[2u+level] : rampHue(5.+float(level-3u)/6.);
+    return showHue;
+}
+#endif
+
 vec3 metalDirection(vec3 incoming, vec3 n, float roughness) {
     // A fresh reveal has no sample population yet. Its central reflection
     // gives a deterministic estimate until the first batch is published.
@@ -1300,6 +1324,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         if (bounce == 0) {
             frontReceiver = receiver;
             firstDepth = t;
+#ifndef ROOM_FIELD
+            if (show != 0u) showHue = hueOfHit(receiver);
+#endif
         }
         if (bounce == 0 && projecting() && (firstSurface & keepSharp) == 0u) {
             uint mat = hitMesh ? hitMatId : hitFloorFlag ? pc.floorMaterialId : uint(csgMatId);
@@ -1700,9 +1727,16 @@ vec3 displayRGB(vec3 color) {
 
 void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
     vec3 displayColor = displayRGB(color);
+    float kind = 1.;
+    if (show == showBlocks && thisPass == 0u) {
+        // Splats cover much of the picture. The alpha tells their pixels too.
+        kind = bare ? .25 : matteOnly ? .5 : .75;
+        showHue = showRamp[int(4.*kind)-1+int(!bare)];
+    }
+    if (show != 0u && showHue.x >= 0.) displayColor = shown(showHue,displayColor);
     for (int y = 0; y < extent.y; ++y)
         for (int x = 0; x < extent.x; ++x)
-            imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, 1.0));
+            imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, kind));
 }
 
 vec3 probeVector(LensPixel word) {
@@ -1839,7 +1873,7 @@ bool placeLive(uint i, out vec3 p, out vec3 n) {
 // pass 18 first averages the image under each one.
 void sampleLight(uint i) {
     if (i >= pc.sliceIndex) return;
-    uint base = 3u*i, surface, material, slot = 0u;
+    uint base = 3u*i, surface, material, slot = 0u, merged = 0u;
     bool levels = thisPass == 25u, living = thisPass >= 17u && !levels, averaging = thisPass == 18u;
     vec3 p, n;
     PlacedLevel placed;
@@ -1847,7 +1881,8 @@ void sampleLight(uint i) {
     if (levels) {
         if (i/64u >= runCount) return;
         Run r = run[i/64u];
-        if (i%64u >= r.count || !placeLevel(r.first+i%64u,r.instance,r.margin,placed)) return;
+        merged = r.count >> 8;
+        if (i%64u >= (r.count & 255u) || !placeLevel(r.first+i%64u,r.instance,r.margin,placed)) return;
         slot = atomicAdd(levelCount,1u);
         if (slot >= uint(liveCenter.length())) return;
         // The same light in every frame, also when the tree or its tile comes
@@ -1894,7 +1929,9 @@ void sampleLight(uint i) {
         p = probeVector(lens[base]);
         n = probeVector(lens[base+1u]);
     }
+    if (levels && show != 0u) showHue = hueOfSplat(surface,material,merged);
     if (levels && material == cloudMaterial) {
+        if (show == showTiles) { liveCenter[slot] = vec4(0.); return; } // they would hide the land
         // One Gaussian stands for each cell of a field of clouds, and merged
         // ones are narrow for their distance. The drawing works out how opaque
         // each of their pixels is, or the ground would show between them in a
@@ -1906,6 +1943,7 @@ void sampleLight(uint i) {
         getSunLight(sunward,any);
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
         vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
+        if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
         storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;
     }
@@ -1944,6 +1982,7 @@ void sampleLight(uint i) {
         // Trees of a stand shade each other, which no ray here can see.
         if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
+        if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
         storeLevel(slot,placed,rgb,0.);
         return;
     }
