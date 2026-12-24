@@ -138,24 +138,25 @@ ShadeSum shadeAt(Shafts s, vec2 at) {
     ivec2 c = ivec2(floor(cell));
     if (any(lessThan(c,ivec2(0))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return here;
     vec2 f = cell-vec2(c);
-    vec3 heap = vec3(0.), sheet = vec3(0.);
+    vec3 sheet = vec3(0.);
+    vec4 low = vec4(0.), high = vec4(0.);
+    float slant = max(.06,cloudSun.y);
     for (int k=0; k<4; ++k) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 one = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
         vec3 over = sheetIn(q,one.w);
-        heap += w.x*w.y*one.x*vec3(1.,one.yz);
         sheet += w.x*w.y*over.x*vec3(1.,over.yz);
+        if (one.x <= 0.) continue;
+        // Each cell on its own, as in cloudToward(). Its neighbor may hold a cloud
+        // far in front. The height is that over the place of its middle.
+        float middle = airHeight((at.x+cloudPlace.x)*s.u+(at.y+cloudPlace.y)*s.v+one.y*cloudSun.xyz)-cloudPlace.w, wide = slant*one.z;
+        low += depthOver(w.x*w.y*one.x,(shadeLow-middle)/wide);
+        high += depthOver(w.x*w.y*one.x,(shadeHigh-middle)/wide);
     }
-    float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y)), slant = max(.06,cloudSun.y);
-    vec4 low = vec4(0.), high = vec4(0.);
-    if (heap.x > 0.) {
-        // Height over the place where the middle of the cloud is, and with it
-        // how far one is up the light from there.
-        float middle = airHeight((at.x+cloudPlace.x)*s.u+(at.y+cloudPlace.y)*s.v+heap.y/heap.x*cloudSun.xyz)-cloudPlace.w, wide = slant*heap.z/heap.x;
-        low = shadeGone(heap.x,(shadeLow-middle)/wide);
-        high = shadeGone(heap.x,(shadeHigh-middle)/wide);
-    }
+    low = 1.-exp(-low);
+    high = 1.-exp(-high);
+    float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
     if (sheet.x > 0.) here.sheet = known*sheetOf(sheet.x,sheet.y/sheet.x-cloudPlace.w,slant*sheet.z/sheet.x);
     here.low = mix(here.low,low,known);
     here.high = mix(here.high,high,known);
@@ -307,9 +308,22 @@ float hillsAlong(vec3 dir, float a, float b, inout AirPath path) {
     }
     return lit;
 }
+// The mean share of the sun between two places, from points on the way.
+float cloudsAt(vec3 dir, float a, float b, vec3 sun) {
+    float lit = 0.;
+    for (int k=0; k<directPoints; ++k) {
+        vec3 p = pc.camPos+mix(a,b,(float(k)+.5)/float(directPoints))*dir;
+        CloudAt cloud = cloudToward(p,sun);
+        // Clouds shade no air above them.
+        lit += mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known)/float(directPoints);
+    }
+    return lit;
+}
 // The light of a stretch of the ray in that shade.
-vec3 airShaded(vec3 dir, float a, float b, vec3 sun, inout AirPath path, inout vec3 left) {
-    float height = airHeight(pc.camPos+b*dir), lit = shaftLight(path.shaft,b,path.height,height)*hillsAlong(dir,a,b,path);
+vec3 airShaded(vec3 dir, float a, float b, vec3 sun, bool direct, inout AirPath path, inout vec3 left) {
+    float height = airHeight(pc.camPos+b*dir), lit = shaftLight(path.shaft,b,path.height,height);
+    if (direct && cloudy()) lit = cloudsAt(dir,a,b,sun);
+    lit *= hillsAlong(dir,a,b,path);
     path.height = height;
     return airBetween(dir,a,b,sun,lit,left);
 }
@@ -375,7 +389,7 @@ void airBlocks(uint i) {
         vec2 kept;
         for (int k=0; k<airSlices; ++k) {
             float b = airPlace(float(k+1)/float(airSlices),span.y);
-            light += airShaded(dir,a,b,sun,path,left);
+            light += airShaded(dir,a,b,sun,k < directSteps,path,left);
             a = b;
             if ((k & 1) == 0) kept = airPack(scale*light);
             else canopy[airStart+(block.y*airMost.x+block.x)*uint(airSlices/2)+uint(k/2)] = vec4(kept,airPack(scale*light));
@@ -429,7 +443,7 @@ vec3 airLight(vec3 dir, float far) {
         for (int k=0; k<steps; ++k) {
             float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
             if (ground) { a *= a; b *= b; } // closer steps near the ground
-            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,path,left);
+            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,false,path,left);
         }
         return scale*light;
     }

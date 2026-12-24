@@ -129,12 +129,14 @@ struct Lines {
         }
     }
     void add(Sum& sum, double pu, double pv, float size) const {
-        double depth = 0, place = 0, wide = 0;
-        sky.around(pu, pv, [&](const Sky::Cell& c, double w) { depth += w * c.depth, place += w * c.depth * c.place, wide += w * c.depth * c.wide; });
-        if (depth <= 0) return;
-        const float middle = float(pu * sky.u[1] + pv * sky.v[1] + place / depth * sky.sun[1]) - base, soft = float(wide / depth * sky.sun[1]);
-        sum.low = sum.low + size * glsl::shadeGone(float(depth), (glsl::shadeLow - glsl::vec4(middle)) / soft);
-        sum.high = sum.high + size * glsl::shadeGone(float(depth), (glsl::shadeHigh - glsl::vec4(middle)) / soft);
+        glsl::vec4 low, high;
+        sky.around(pu, pv, [&](const Sky::Cell& c, double w) {
+            if (c.depth <= 0) return;
+            const float middle = float(pu * sky.u[1] + pv * sky.v[1] + c.place * sky.sun[1]) - base, soft = float(c.wide * sky.sun[1]);
+            low = low + glsl::depthOver(float(w * c.depth), (glsl::shadeLow - glsl::vec4(middle)) / soft);
+            high = high + glsl::depthOver(float(w * c.depth), (glsl::shadeHigh - glsl::vec4(middle)) / soft);
+        });
+        sum.low = sum.low + size * (1 - glsl::exp(-1 * low)), sum.high = sum.high + size * (1 - glsl::exp(-1 * high));
     }
     Sum upTo(double line, double r) const {
         const int i = std::clamp(int(line), 0, glsl::shaftLines - 2);
@@ -235,7 +237,8 @@ int main() {
     double both = 0, mean = 0;
     for (float h = -1000; h < 4000; h += 50) {
         const auto gone = [&](float middle, float at) { return 1 - std::exp(-30 / (1 + std::exp(1.7 * (at - middle) / 60))); };
-        const auto shade = [](const glsl::vec4& at) { return .5f * glsl::shadeGone(30, (at - glsl::vec4(200)) / 60) + .5f * glsl::shadeGone(30, (at - glsl::vec4(2600)) / 60); };
+        const auto of = [](const glsl::vec4& at, float middle) { return 1 - glsl::exp(-1 * glsl::depthOver(30, (at - glsl::vec4(middle)) / 60)); };
+        const auto shade = [&](const glsl::vec4& at) { return .5f * of(at, 200) + .5f * of(at, 2600); };
         double truth = 0;
         for (int k = 0; k < 400; ++k) truth += .5 * (gone(200, h + 250 * (k + .5f) / 400) + gone(2600, h + 250 * (k + .5f) / 400)) / 400;
         const auto w = glsl::shadeWeights(h, h + 250, 18900);
@@ -263,7 +266,12 @@ int main() {
     };
     const auto summed = [&](const Lines& lines, const Vec& eye, const Vec& dir, double far) {
         return shown(stored(eye, dir, far, glsl::airSlices, 1, glsl::airBend, [](double x) { return double(glsl::airPlace(float(x), float(end))); },
-                            [](double t) { return double(glsl::airWhere(float(t), float(end))); }, [&](double a, double b) { return lines.light(eye, dir, a, b); }));
+                            [](double t) { return double(glsl::airWhere(float(t), float(end))); }, [&](double a, double b) {
+                                if (b > 1.01 * glsl::airPlace(float(glsl::directSteps) / glsl::airSlices, float(end))) return lines.light(eye, dir, a, b);
+                                double lit = 0;
+                                for (int k = 0; k < glsl::directPoints; ++k) lit += lines.sky.light(along(eye, dir, a + (b - a) * (k + .5) / glsl::directPoints)) / glsl::directPoints;
+                                return lit;
+                            }));
     };
     // Sunset, seen from the ground. A shaft runs straight away from the sun, so on
     // the way out from the sun the error may drift but not go up and down. Where

@@ -12,6 +12,9 @@ const int shaftLines = 1024, shaftSamples = 512;
 // slices lie within 60 km, where shafts show, and the rest reach to `end`.
 const int airSlices = 48;
 const float airKnee = .625, airNear = 60000., airBend = 1.6;
+// Close to the eye steps are short, so a few points in each do, and they know the
+// lower edges of clouds better than sums at eight heights can.
+const int directSteps = 6, directPoints = 4;
 float airPlace(float x, float end) {
     return x < airKnee ? airNear*pow(x/airKnee,airBend) : airNear*pow(x/airKnee,log(end/airNear)/log(1./airKnee));
 }
@@ -27,13 +30,13 @@ float airWhere(float t, float end) {
 // at nearly one height, so it has numbers of its own: what is gone below it, and
 // that times the height where half of it is gone and how softly it ends.
 struct ShadeSum { vec4 low, high; vec3 sheet; };
-const vec4 shadeLow = vec4(-300.,300.,750.,1200.), shadeHigh = vec4(1700.,2500.,5500.,11000.);
+const vec4 shadeLow = vec4(-1500.,-100.,400.,900.), shadeHigh = vec4(1500.,2300.,4000.,10000.);
 
-// What is gone below a cloud of some depth whose middle lies `under` a height
-// by so many times its spread: exp(-depth*s), where s goes from 1 to 0.
-vec4 shadeGone(float depth, vec4 under) { return 1.-exp(-depth/(1.+exp(min(vec4(40.),1.7*under)))); }
+// How much of a cloud of some depth is over a height, if its middle lies under
+// it by so many times its spread. Of the light, 1-exp(-depth) is gone.
+vec4 depthOver(float depth, vec4 under) { return depth/(1.+exp(min(vec4(40.),1.7*under))); }
 
-// The same for a sheet as one step from light to shade. In a deep one nearly all
+// What a sheet takes, as one step from light to shade. In a deep one nearly all
 // is gone close to its top. This gives the middle and the width of a step that
 // fits, for a middle of 0 and a width of 1.
 vec2 shadeEdge(float depth) {
