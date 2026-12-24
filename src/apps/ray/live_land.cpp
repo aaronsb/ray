@@ -548,8 +548,7 @@ void RayRenderer::LiveLand::foresee(Node& n) {
             clockIn(c, before);
             if (!c.ready) rank(c), c.order = float(t.level);
         }
-        // The box around a tile is known once it is made.
-        if (c.made) foresee(c);
+        if (c.ready) foresee(c); // without it on the card finer ones cannot show
     }
 }
 
