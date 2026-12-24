@@ -33,7 +33,7 @@ Ray draws the reality it is given and does not decide what that reality is (ADR-
 3. **Climate is an early field.** It holds warmth and rain, and it chooses what grows. Our formulas for it stay simple. On the real heights of the Earth they miss three of five groups of climates by [8 to 13 points](../generated-world.md#climate), so a good climate comes from another tool.
 4. **A thing comes with a spec:** what it needs, what room it takes, what it keeps off, how it changes the ground, and what it sheds. The code of the layers reads specs and contains no name of a thing.
 5. **Ground is a mix.** Each cell has up to four materials with their shares, in place of one cover.
-6. **A body names its substance** (`stuff` in a scene), such as silicate or ice, and how it breaks. An asteroid, an ice moon and a slope of broken rock run the same code with other numbers.
+6. **A body names its substance**, such as silicate or ice, and how it breaks. An asteroid, an ice moon and a slope of broken rock run the same code with other numbers.
 7. **Shed pieces are parts of the thing** where its model has them. The width of a pixel decides whether a piece is a shape, a texture, or a color with a spread of slopes.
 8. **Names come from science where it has them.** They are labels on values and never the values themselves. The [table of names](../generated-world.md#names) lists nine fields and their systems.
 
@@ -160,8 +160,8 @@ For forests such numbers [are published](../generated-world.md#what-a-forest-she
 ### Substances that break
 
 ```lisp
-(stuff scree (of silicate) (sizes 0.02 1) (index 2.5) (rest 34))
-(stuff ice-blocks (of ice) (sizes 0.5 40) (index 5.1) (rest 34))
+(substance scree (of silicate) (sizes 0.02 1) (index 2.5) (rest 34))
+(substance ice-blocks (of ice) (sizes 0.5 40) (index 5.1) (rest 34))
 ```
 
 How many pieces are larger than a given size mostly follows a power of that size, and `index` is the exponent. On four asteroids it is 2.5 to 3.05, and for blocks of ice on Enceladus 5.1 to 6.3 ([sizes and sources](../generated-world.md#sizes-of-fragments)).
