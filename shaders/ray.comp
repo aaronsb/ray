@@ -1764,6 +1764,7 @@ struct LiveSplat {
 layout(std430,binding=19) buffer LiveCenters { vec4 liveCenter[]; };
 layout(std430,binding=20) buffer LiveShapes { LiveSplat live[]; };
 // bindLiveSplats selects a single representation per dispatch.
+#include "level_draw.glsl"
 layout(std430,binding=20) writeonly buffer LevelDraws { LevelDraw levelDraw[]; };
 
 void storeLevel(uint slot, PlacedLevel s, vec3 rgb, float cloud) {

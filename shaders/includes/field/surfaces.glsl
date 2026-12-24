@@ -3,7 +3,7 @@
 const float patchSize = .24;
 #ifndef ROOM_FIELD
 #include "field/memory.glsl"
-#include "level_draw.glsl"
+#include "flatten.glsl"
 #include "field/levels.glsl"
 // Light that a thin leaf lets through from its other side, set by the caller.
 float throughLeaf = 0.;

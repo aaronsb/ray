@@ -3,6 +3,7 @@
 struct Splat { vec4 xx; vec2 yy; uint surfaceId; float confidence; uint sh[24]; };
 layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 #include "level_draw.glsl"
+#include "flatten.glsl"
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
@@ -32,9 +33,6 @@ void main() {
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
     float z = dot(view.forward,d);
-    vec2 slope = vec2(dot(d,view.right),dot(d,view.down))/z;
-    vec3 dx = (view.right-slope.x*view.forward)*(view.focal/z);
-    vec3 dy = (view.down-slope.y*view.forward)*(view.focal/z);
     // A PLY scene can have seven meshes. Use a dedicated sentinel for
     // the compact buffer, never a mesh count that a scene can produce.
     bool levels = view.meshes == 0xffffffffu;
@@ -53,9 +51,14 @@ void main() {
     mat3 cov = mat3(a.xyz,vec3(a.y,a.w,b.x),vec3(a.z,b.xy));
     // A Gaussian placed on this scene carries one color, lit this frame.
     if (live) cov *= view.gain*view.gain;
-    float xx=max(0.,dot(dx,cov*dx))+.3;
-    float yy=max(0.,dot(dy,cov*dy))+.3;
-    float xy=dot(dx,cov*dy);
+    Flat f;
+    if (!flatten(cov,d,view.right,view.down,view.forward,view.focal,vec2(view.width,view.height),f)) {
+        gl_Position = vec4(2.,2.,0.,1.); // all corners at one point outside
+        return;
+    }
+    float xx=max(0.,dot(f.dx,cov*f.dx))+.3;
+    float yy=max(0.,dot(f.dy,cov*f.dy))+.3;
+    float xy=dot(f.dx,cov*f.dy);
     // Orient the quad along the principal axes to bound overdraw on long splats.
     float mid=.5*(xx+yy), diff=.5*(xx-yy), radius=length(vec2(diff,xy));
     vec2 axis=radius < 1.e-5 ? vec2(1,0) :
@@ -63,7 +66,7 @@ void main() {
     vec2 size=sqrt(max(vec2(.3),mid+vec2(radius,-radius)));
     uv = 3.34*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
-    gl_Position=vec4(2.*(slope*view.focal+offset)/vec2(view.width,view.height),0,1);
+    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),0,1);
     if (live) {
         uvec2 rgb;
         if (levels) rgb = levelDraw[id].rgb;
