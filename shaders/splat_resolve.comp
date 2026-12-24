@@ -110,9 +110,12 @@ void main() {
         // the next frame, so it must not have helped to close the pixel, or it
         // would come and go. Hence the far end of the depths and not their
         // mean, and some slack for a pixel that was closed before.
+        // At k times the spread, at most 1 of 1 + k * k of what one sees lies
+        // behind, whatever the depths are. 5.7 makes that the 3 % which a
+        // closed pixel may lack.
         if(at<uint(levelDepth.length())-480u*270u) {
             float mean=seen.x/max(seen.a,.001), spread=sqrt(max(0.,seen.y/max(seen.a,.001)-mean*mean));
-            levelDepth[at]=seen.a>(levelDepth[at]>0. ? .94 : .97) ? 2048.*(mean+2.5*spread) : 0.;
+            levelDepth[at]=seen.a>(levelDepth[at]>0. ? .94 : .97) ? 2048.*(mean+5.7*spread) : 0.;
         }
         return;
     }
