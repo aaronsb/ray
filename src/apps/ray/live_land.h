@@ -72,12 +72,16 @@ struct RayRenderer::LiveLand {
     // Lays out the slots as meshes and instances. Before the buffers are made.
     // `scene` brings the lakes.
     LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers, const parametric::SceneData& scene);
+    // A body of liquid, as a generator hands it over: a level surface around
+    // the ball, up to `reach` from its middle, or all around for 0. Its shore
+    // is where the ground rises above the level.
     struct Lake { Vec middle; float level, reach; parametric::Liquid liquid; float ior; };
     std::vector<Lake> lakes;
-    parametric::Waves waves;
+    parametric::Waves waves; // on all of them
+    Vec wavesFrom{};         // their phases count from here, near the camera
     static constexpr uint32_t mostWaves = 48;
     static constexpr VkDeviceSize lakeBytes = 32 + 8 * 48 + mostWaves * 16;
-    std::vector<float> lakeWords() const; // as in field/lakes.glsl
+    std::vector<float> lakeWords(QVector3D eye); // as in field/lakes.glsl
     ~LiveLand();
     void createBuffers();
     void releaseBuffers(); // tiles go too, and come back with the next frame

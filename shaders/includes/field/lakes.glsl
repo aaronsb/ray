@@ -1,16 +1,18 @@
 // Lakes and the waves on them, written anew for each frame. See liquid.glsl.
 struct Lake {
-    vec4 place; // the middle of the surface in the scene, and how far from it the surface can be
+    vec4 place; // the middle of the surface in the scene, and how far from it the surface can be, 0 for all around the planet
     vec4 loss;  // of light per meter, and the index of refraction
     vec4 glow;  // the color of a depth without end, and the height of the surface above the ball
 };
 layout(std430, binding=35) readonly buffer Liquids {
     uint lakeCount, waveCount;
     vec2 windTo;      // where the wind goes, of length 1
-    vec4 waveRest;    // slope squared along and across the wind, of waves shorter than those below
+    vec4 waveRest;    // slope squared along and across the wind, of waves shorter than those below, then x and z where the phases count from
     Lake lakes[8];
     vec4 waves[];     // the wave vector, the greatest slope, and the phase of now
 };
+
+bool lakeReaches(uint i, vec3 p) { return lakes[i].place.w <= 0. || distance(p,lakes[i].place.xyz) <= lakes[i].place.w; }
 
 // Where a ray from above meets a level on the planet: the distance to a ball
 // that wide, without its radius squared, which would leave nothing of the

@@ -1228,11 +1228,19 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
 }
 
-std::vector<float> RayRenderer::LiveLand::lakeWords() const {
+std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
+    // The origin of the waves follows the camera in steps, or their phases
+    // would outgrow a float. Each wave keeps its phase at every place.
+    if (const auto away = eye - frame.toScene(wavesFrom); !(std::hypot(away.x(), away.z()) < 2000)) {
+        for (auto& w : waves.list) w.phase = std::remainder(w.phase + w.kx * away.x() + w.kz * away.z(), 2 * M_PI);
+        wavesFrom = frame.toWorld({eye.x(), 0, eye.z()});
+    }
     std::vector<float> out(lakeBytes / 4);
     const uint32_t counts[] = {uint32_t(lakes.size()), uint32_t(waves.list.size())};
     std::memcpy(out.data(), counts, 8);
     out[2] = float(waves.x), out[3] = float(waves.z), out[4] = float(waves.alongRest), out[5] = float(waves.acrossRest);
+    const auto from = frame.toScene(wavesFrom);
+    out[6] = from.x(), out[7] = from.z();
     for (size_t i = 0; i < lakes.size(); ++i) {
         const auto& lake = lakes[i];
         const auto at = frame.toScene(lake.middle);

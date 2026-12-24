@@ -2820,7 +2820,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
         }
         if (m_land && !m_land->lakes.empty()) {
-            const auto words = m_land->lakeWords();
+            const auto words = m_land->lakeWords({pc.camPosX, pc.camPosY, pc.camPosZ});
             updateStorage(m_devFuncs, cmdBuf, m_lakeBuffer, words.size() * 4, words.data());
             clearLakePicture(cmdBuf);
         }

@@ -9,7 +9,7 @@ bool hitLake(vec3 o, vec3 d, float far, out float t) {
     for (uint i=0u; i<lakeCount; ++i) {
         float s = 0.;
         if (!hitLevel(o,d,lakes[i].glow.w,s)) continue;
-        if (s >= t || distance(o+s*d,lakes[i].place.xyz) > lakes[i].place.w) continue;
+        if (s >= t || !lakeReaches(i,o+s*d)) continue;
         t = s;
         lakeMet = i;
         hit = true;
@@ -60,7 +60,7 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     float down = max(.02,-dot(d,o.up)), pixel = t*cam.prevCamPos.w/float(pc.height);
     vec2 view = normalize(d.xz+vec2(1.e-6,0.));
     vec3 rest;
-    vec2 slope = lakeSlope(p.xz-lakes[lake].place.xz,view,pixel,pixel/down,rest);
+    vec2 slope = lakeSlope(p.xz-waveRest.zw,view,pixel,pixel/down,rest);
     o.normal = normalize(o.up-vec3(slope.x,0.,slope.y));
     // A facet that looks away from the eye is hidden by the one before it.
     if (dot(o.normal,d) > -.01) o.normal = normalize(o.normal-(dot(o.normal,d)+.02)*d);
@@ -129,4 +129,21 @@ uint packLight(vec3 c) {
     if (floor(most/unit+.5) > 511.) { unit *= 2.; e += 1.; }
     uvec3 m = uvec3(floor(c/unit+.5));
     return m.r | m.g<<9 | m.b<<18 | uint(e+15.)<<27;
+}
+
+// Ground beside a lake is wet up to a height that varies a little, and darker
+// by the light that a film keeps inside.
+float lakeWet(vec3 p, uint instance) {
+    float dry = 1.;
+    // The place in its tile and world, as in groundColor.
+    MeshInstance inst = meshInstances[instance];
+    vec3 local = vec3(dot(inst.w2l0,vec4(p,1.)),dot(inst.w2l1,vec4(p,1.)),dot(inst.w2l2,vec4(p,1.)));
+    vec3 at = local+mod(round(vec3(standColor[5].w,standColor[6].w,standColor[7].w)+mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz)*vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w)),4096.);
+    for (uint i=0u; i<lakeCount; ++i) {
+        float over = airHeight(p)-lakes[i].glow.w;
+        if (over > .3 || over < -1. || !lakeReaches(i,p)) continue;
+        float reach = .06+.16*worldNoise(at,2.,77u).w;
+        dry = min(dry,mix(.55,1.,smoothstep(.3*reach,reach,over)));
+    }
+    return dry;
 }

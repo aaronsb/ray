@@ -621,6 +621,17 @@ int nearsShapes(ivec2 block) {
 #ifdef LAKES
         for (uint i=0u; i<lakeCount; ++i) {
             vec4 place = lakes[i].place;
+            if (place.w <= 0.) {
+                // All around the planet: wherever a ray goes down to its level.
+                float t = 0.;
+                bool meets = hitLevel(pc.camPos,d,lakes[i].glow.w,t);
+                for (int k=0; k<4; ++k) {
+                    vec2 corner = mix(low,high,vec2(k&1,k>>1));
+                    meets = hitLevel(pc.camPos,getCameraRay(vec2(corner.x,1.-corner.y)).direction,lakes[i].glow.w,t) || meets;
+                }
+                if (meets) most = max(most,1);
+                continue;
+            }
             // The surface bends down by as much toward its shore.
             vec3 half_ = vec3(place.w,1.+place.w*place.w/12742000.,place.w);
             if (most != 0 || nearsBox(place.xyz-half_,place.xyz+half_,pc.camPos,d,1.1*spread,sun) != 2) continue;
@@ -1175,7 +1186,7 @@ float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 bool lakeApart = false;
 LakeSide lakeSeen;
 uint lakeIs = 0u;
-float lakeFar = 0.;
+float lakeFar = 0., lakeDeep = 1.;
 vec3 lakeAny = vec3(0.); // the mean of the sky in it
 float lakeAhead = 0.; // how far a mirrored ray went, 0 for the sky
 #endif
@@ -1210,6 +1221,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     vec3 mirrorFrom = vec3(0.), mirrorDir = vec3(0.,1.,0.);
     float mirrorFar = 0.;
     lakeApart = false;
+    lakeDeep = 1.;
     lakeAny = vec3(0.);
     lakeAhead = 0.;
     if (lakeLooks) {
@@ -1286,6 +1298,10 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             csgMatId = int(seedMaterial);
         } else {
             float reach = bounce == 0 && cameraReach > 0. ? cameraReach : T_MAX;
+#ifdef LAKES
+            // Less than 1 % of any light comes back from below this.
+            if (below) reach = 5./max(.001,min(lakes[lakeMet].loss.r,min(lakes[lakeMet].loss.g,lakes[lakeMet].loss.b)));
+#endif
 #if FEATURE_CSG
             // In a landscape a wall comes first. What lies behind it is
             // never looked for.
@@ -1397,6 +1413,13 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     if (lampTotal > 0u) between = lampsInView(between,ray.origin,ray.direction,firstDepth);
                     return throughAir(between,ray.direction,firstDepth);
                 }
+#ifdef LAKES
+                if (below) {
+                    color += throughput*lakes[lakeMet].glow.rgb*landscapeLight(ray.origin,normalize(ray.origin+vec3(0.,airRadius,0.)));
+                    terminated = true;
+                    continue;
+                }
+#endif
                 skyFrom = ray.origin;
                 skyDir = ray.direction;
                 skyWeight = throughput;
@@ -1559,7 +1582,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             Lake lake = lakes[lakeMet];
             float deep = max(0.,lake.glow.w-airHeight(hitPoint));
             baseColor = mix(lake.glow.rgb,baseColor,exp(-lake.loss.rgb*(t+1.15*deep)));
-        }
+            if (lakeApart) lakeDeep = deep;
+        } else if (bounce == 0) baseColor *= lakeWet(hitPoint,hitInstance);
         if (mirrored && mirrorFar == 0.) mirrorFar = t;
 #endif
 
@@ -1687,6 +1711,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         float before = firstDepth;
         vec3 lamps = lampTotal > 0u ? lampsInView(vec3(0.),pc.camPos,ray0,firstDepth) : vec3(0.);
         if (firstDepth != before) { lakeApart = false; return throughAir(lamps,ray0,firstDepth); }
+        // At its edge a lake is a film that waves come and go over. It begins
+        // to mirror with the first centimeters.
+        float full = smoothstep(0.,.05,lakeDeep), share = lakeSeen.share*full;
+        color = (color-lakeSeen.glint)*((1.-share)/max(.01,1.-lakeSeen.share))+full*lakeSeen.glint;
+        lakeSeen.share = share;
         // The air before the lake takes a part of any light and adds its own.
         // The picture has that in it already, over the same length of way, so
         // the share that is mirrored must not get it a second time.
