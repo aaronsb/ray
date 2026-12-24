@@ -2,7 +2,7 @@
 
 namespace parametric {
 
-Weather::Air::Air(int64_t seed, const Look& look) : seed(seed), look(look), planet(seed), vortices(vorticesOf(seed)) {
+Weather::Air::Air(int64_t seed, const Look& look) : seed(seed), planet(seed), vortices(vorticesOf(seed)), look(look) {
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
     for (double wave = 3000e3; wave > 20e3; wave /= 2) streaks.emplace_back(seed, wave, 2);
     for (double wave = 768e3; wave > 2e3; wave /= 2) puffs.emplace_back(seed, wave, 3);
@@ -318,8 +318,8 @@ struct Grown {
     std::vector<Footprint> footprints;
 };
 
-Weather::Model grow(const Kind& kind, int index, Footprint& foot) {
-    const auto [wide, tall, flat] = kind;
+Weather::Model grow(int index, Footprint& foot) {
+    const auto [wide, tall, flat] = kindsOfCloud[index];
     Random random{tupleHash({index, 31})};
     struct Bubble { float x, y, z, r; };
     std::vector<Bubble> all, last;
@@ -412,7 +412,7 @@ const Grown& grown() {
         constexpr int count = int(std::size(kindsOfCloud));
         Grown out{std::vector<Weather::Model>(count), std::vector<Footprint>(count)};
         // The large ones first, so that none is left for the end.
-        parallel(count, [&](int k) { out.models[count - 1 - k] = grow(kindsOfCloud[count - 1 - k], count - 1 - k, out.footprints[count - 1 - k]); });
+        parallel(count, [&](int k) { out.models[count - 1 - k] = grow(count - 1 - k, out.footprints[count - 1 - k]); });
         return out;
     }();
     return all;
