@@ -68,6 +68,31 @@ def test_rest_of_picture(viewer, folder):
     viewer.send("drop", "nothing")
 
 
+def test_trail(viewer, folder):
+    """A ball that passes boxes must leave no red on them, also where they lie in its shadow."""
+    picture = folder / "trail.png"
+    for _ in range(12):
+        viewer.send("drop", "box")
+        time.sleep(.1)
+    time.sleep(5)
+
+    def red():
+        now = at_once(viewer, picture)
+        return (now[..., 0] > 60) & (now[..., 0] > 1.9 * now[..., 1])
+
+    assert red().sum() == 0, "Something is red before the ball comes"
+    viewer.send("drop", "ball")
+    seen, left = 0, 0
+    for _ in range(8):
+        now = red()
+        core = ~grow(~now, 3)
+        seen, left = max(seen, core.sum()), max(left, (now & ~grow(core, 9)).sum() if core.any() else 0)
+    assert seen > 500, "The ball does not show"
+    assert left < 12, f"Behind the ball {left} pixels stay red"
+    print(f"Behind a ball that passes boxes at most {left} pixels are red.")
+    viewer.send("drop", "nothing")
+
+
 def test_shadow(viewer, folder):
     picture = folder / "shadow.png"
     time.sleep(8)  # tiles, and the exposure
@@ -123,5 +148,6 @@ if __name__ == "__main__":
         folder = Path(name)
         with Viewer(meadow(folder)) as viewer:
             test_rest_of_picture(viewer, folder)
+            test_trail(viewer, folder)
             test_shadow(viewer, folder)
             test_throw(viewer, folder)
