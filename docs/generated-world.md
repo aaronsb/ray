@@ -122,7 +122,7 @@ Water, the length of the day and the substance that falls are inputs. One call t
 - **The start stays dry.** The nearest land is 1 to 3 km away, on the sides of its own valley, and is cold desert or cold steppe with 139 to 280 mm of rain by our rule. A range to the west takes most of it.
 - **On the map** 62 to 63 % of the ball are sea at a share of 60 %, because cells of 4 km miss small summits.
 
-**There are no ocean basins, only flooded plains.** The heights of the Earth have two peaks, one for continents and one for the floor of the oceans. Ours have one, between 100 and 300 m, and nothing below 6 m.
+**Today's land has no ocean basins, only plains to flood.** The heights of the Earth have two peaks, one for continents and one for the floor of the oceans. Ours have one, between 100 and 300 m, and nothing below 6 m.
 
 | | Earth | Ours, 60 % | Ours, 71 % |
 | --- | ---: | ---: | ---: |
@@ -134,14 +134,22 @@ Water, the length of the day and the substance that falls are inputs. One call t
 
 The coasts are the edges of drowned valleys, and at 60 % about a fifth of the water stands in hollows without a way to the sea. The numbers for the Earth are from a map with cells of a quarter of a degree.
 
-**What the landforms would have to give,** so that a sea looks like one:
+### Landforms from plates
 
-- A second level of the ground: a floor of the ocean 4 to 5 km below the continents, over the share that is to be sea. The level would then follow from the landforms and not from a count of places.
-- Between the two a shelf less than 200 m deep and some tens of kilometers wide, and a slope from its edge to the floor.
-- Valleys that end at the level of the sea, since rivers do. Today they end where the ground flattens out above 0, at any height over or under the water.
-- Coasts of their own: beaches where the land is flat, cliffs where it is steep. Today a strip of gravel follows every shore.
-- Trees, fields and snow by the height above the sea. Today they count from the ball.
-- A start of the scenes on land.
+`explore/landforms` has a second source of heights beside today's land. It works out what moving plates leave behind, and nothing moves. A planet asks a source for four numbers at a place: height, how mountainous, how worn, and how much fine detail. A formula, a file or another program can answer. With the map of the Earth as a source, the planet shows the continents of the Earth, and its groups of climates differ from those of the map by at most 2.4 points.
+
+| | Earth | Plates, seeds 1 to 3 |
+| --- | ---: | ---: |
+| Middle height of the ocean floor | -4,070 m | -4,580 to -4,780 m |
+| Middle height of the land | 440 m | 360 to 420 m |
+| Share of the surface between -2,000 and -300 m | 5.7 % | 1.1 to 1.4 % |
+| Share of the land above 2,000 m | 10.8 % | 3.7 to 4.9 % |
+
+- **How it is made.** 9 to 14 plates follow from the seed, each turning in its own way. Two of three carry a continent of six round pieces, which lies toward where the plate goes. So its front has mountains and its back a quiet coast. Ridges and rifts lie where plates part, and trenches, arcs of islands and chains of mountains where they meet. Noise bends all borders.
+- **The sea.** The continents grow until the asked share is under water, so the level comes out within 14 m of the coasts.
+- **The start** is looked for, and is a valley with sides of 180 to 280 m and a ridge of 700 to 1,000 m near by.
+- **The climate gets drier,** 44 to 58 % arid by our rule, because continents are wide and the rule dries them out inland. On the Earth it makes 40 % where 30 are.
+- **What is still missing:** the slope from a shelf to the floor is steeper than on the Earth, and high land is rarer. There are no islands far from the borders of plates, such as volcanoes above a hot spot. Rivers do not run from the mountains to the sea. Beaches and cliffs are not told apart.
 
 ## What a forest sheds
 

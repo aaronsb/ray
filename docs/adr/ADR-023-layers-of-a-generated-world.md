@@ -19,7 +19,7 @@ Three words are used below. A **layer** is one step in making the world, such as
 ### What stands in the way today
 
 - **The rules know their things by name.** Nine kinds of trees and three small plants are lists in `rules.h`, and the code counts on their order.
-- **There is no climate and no sea.** Today's heights hold [no ocean basins](../generated-world.md#a-sea), so a sea would only flood plains. Forest covers 64 % of the planet between the tropics and 72 % beyond the polar circles (6,000 places, seed 1).
+- **There is no climate and no sea.** Today's heights hold [no ocean basins](../generated-world.md#a-sea), so a sea would only flood plains. A [second source of heights](../generated-world.md#landforms-from-plates) with continents exists on `explore/landforms`, and also takes a map from a file. Forest covers 64 % of the planet between the tropics and 72 % beyond the polar circles (6,000 places, seed 1).
 - **The shader guesses the material from the color.** `groundColor` calls a place soil if its color is close to one brown, and rock if it is gray. It strews the same broad leaves of 11 to 16 cm on all soil, also below firs.
 - **Towns and lakes are special cases.** `town-land.inc` on `explore/town` lists 658 houses, 43 floors, 35 paved strips and a field that plants should keep out of (commit ae14b4e), and Ray does not read it. The lake on `explore/lake` has its own rule for gravel on its shore.
 - **Far ground is grainy.** From cells of 16 m on, the color of a cell is the mean of eight random tries. Against 2,048 tries it is off by 4 to 15 of 255.
