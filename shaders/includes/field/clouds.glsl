@@ -42,6 +42,13 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // second the share of the sun that reaches the land.
 float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
+// The fourth number of a cell holds the sheets above the heaps: their depth, height and
+// spread. The first two cells use it for something else.
+vec3 sheetIn(ivec2 q, float number) {
+    uint bits = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(number);
+    return bits == 0u ? vec3(0.) : vec3((exp2(float(bits >> 22)/64.)-1.)/8.,float(bits >> 12 & 1023u)*20.,max(20.,(exp2(float(bits & 4095u)/120.)-1.)*100.));
+}
+
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
 // line would show from high up, unless there are no clouds beyond it.
@@ -62,15 +69,14 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 cell = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
-        uint sheet = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(cell.w);
-        if (sheet != 0u) {
-            float amount = (exp2(float(sheet >> 22)/64.)-1.)/8., high = float(sheet >> 12 & 1023u)*20., wide = max(20.,(exp2(float(sheet & 4095u)/120.)-1.)*100.);
-            float t = (height-high)/(max(.06,sun.y)*wide);
-            float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
+        vec3 sheet = sheetIn(q,cell.w); // depth, height and spread
+        if (sheet.x > 0.) {
+            float t = (height-sheet.y)/(max(.06,sun.y)*sheet.z);
+            float lid = w.x*w.y*sheet.x/(1.+exp(clamp(1.7*t,-40.,40.)));
             a.above += lid;
             a.lid += lid;
-            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))/(2.5066*wide);
-            a.whole += w.x*w.y*amount;
+            a.veil += w.x*w.y*sheet.x*exp(-min(40.,.5*t*t))/(2.5066*sheet.z);
+            a.whole += w.x*w.y*sheet.x;
         }
         if (cell.x <= 0.) continue;
         float t = (place-cell.y)/cell.z;

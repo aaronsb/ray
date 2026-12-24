@@ -1494,7 +1494,7 @@ void RayRenderer::createComputePipeline() {
             });
         };
         // The other passes ask for the shadows of shapes everywhere.
-        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
+        for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u, 35u})
             if (!shares || !pass) made[pass] = make(pass, true, false);
         if (shares) {
             made[33] = make(33, false, false); // who draws which block
@@ -2794,14 +2794,17 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
         }
-        // Light the air before the pixels that look through it.
-        RayPushConstants air = pc;
-        air.updateGI = 30;
-        bindPass(cmdBuf, 30);
-        m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
-        m_devFuncs->vkCmdDispatch(cmdBuf, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 1 + 255) / 256, 1, 1);
-        VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
-        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
+        // Light the air before the pixels that look through it: first the shade
+        // of the clouds along lines from the eye, then blocks of the picture.
+        for (const auto& [pass, groups] : {std::pair(35u, WorldTree::shaftLines), std::pair(30u, (((pc.width + 7) / 8 + 1) * ((pc.height + 7) / 8 + 1) + 192 * 108 + 1 + 255) / 256)}) {
+            RayPushConstants air = pc;
+            air.updateGI = pass;
+            bindPass(cmdBuf, pass);
+            m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(air), &air);
+            m_devFuncs->vkCmdDispatch(cmdBuf, groups, 1, 1);
+            VkMemoryBarrier lit{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
+            m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
+        }
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
     if (!m_shapePipelines.empty()) {
