@@ -103,6 +103,14 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (z < .1) return false;
     vec2 slope = vec2(dot(d,right),dot(d,down))/z, screen = vec2(pc.width,pc.height), at = .5*screen+slope*focal;
+    if (s.material >= 0xfffffff0u) {
+        // A wide piece of cloud far beside the view, such as one overhead, has
+        // hardly any depth along it. Its flat projection would then smear over
+        // the whole picture, so its true angle from the picture decides.
+        vec2 edge = clamp(slope*focal,-.5*screen,.5*screen)/focal;
+        float away = length(d);
+        if (acos(min(1.,dot(normalize(forward+edge.x*right+edge.y*down),d)/away)) > 2.*depth/away) return false;
+    }
     float reach = 2.*depth*focal/z+4.;
     if (any(lessThan(at,vec2(-reach))) || any(greaterThan(at,screen+reach))) return false;
     // Visible if any of nine blocks across its footprint is open that far.

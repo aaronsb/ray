@@ -9,7 +9,7 @@
 namespace {
 // The ground bends down with distance from the middle, as on the Earth.
 double bend(double x, double z) { return (x * x + z * z) / (2 * 6371000.); }
-constexpr uint32_t standMaterial = 0xffffff00u, cloudMaterial = 0xfffffff0u; // as in field/clouds.glsl
+constexpr uint32_t standMaterial = 0xffffff00u, cloudMaterial = 0xfffffff0u, iceMaterial = 0xfffffff1u, sheetMaterial = 0xfffffff2u; // as in field/clouds.glsl
 constexpr int cloudSide = 2048; // cloudCells of field/clouds.glsl
 constexpr int topStand = 9; // from here on up, the color of the ground stands for forest
 using Land = parametric::Land;
@@ -39,10 +39,13 @@ parametric::Transform RayRenderer::LiveLand::placed(const Node& n, const Plant& 
     return {at.x(), at.y(), at.z(), p.scale, (in.turn * p.turn).normalized()};
 }
 
-RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const std::vector<uint32_t>& meshes, uint32_t covers)
+RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, const Weather::Look& look, const std::vector<uint32_t>& meshes, uint32_t covers)
     : r(renderer), land(seed), models(meshes), groundOwner(groundSlots), treeOwner(treeSlots), smallOwner(smallSlots), anchorOwner(anchors), skyOwner(skySlots) {
     if (ball) {
-        planet.emplace(seed), weather.emplace(seed);
+        planet.emplace(seed), weather.emplace(seed, look);
+        if (weather->kinds())
+            high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out, ~(1u << Weather::Lower)); },
+                                                        [this](const Vec& up) { return weather->along(up); }, seed});
         frame = next = start = sky = nextSky = Frame::above(Planet::start);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
@@ -228,7 +231,14 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
         }
     }
     const float edge = float(t.size() / 13) + 2000;
-    n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, 9000, edge);
+    n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, n.kind == High ? 19000 : 9000, edge);
+    if (n.kind == High) {
+        std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
+        for (const auto& p : high->tile(t)) pieces[p.stuff == parametric::HighClouds::Ice ? iceMaterial : p.stuff == parametric::HighClouds::Sheet ? sheetMaterial : cloudMaterial].push_back(pieceOf(p));
+        pack(n, pieces);
+        n.asset.soft = true;
+        return;
+    }
     if (t.level == Weather::cloudLevel) {
         for (const auto& c : weather->clouds(t)) {
             const auto axes = Planet::axes(t.face, c);
@@ -258,7 +268,7 @@ void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLe
 
 void RayRenderer::LiveLand::make(Node& n) const {
     const auto& t = n.tile;
-    if (n.kind == Sky) return makeSky(n);
+    if (aloft(n.kind)) return makeSky(n);
     const bool trees = t.level <= 2;
     // What both worlds give, relative to the middle of the tile.
     std::vector<QVector3D> point, normal;
@@ -421,13 +431,13 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
 void RayRenderer::LiveLand::rank(Node& n) const {
     const auto& t = n.tile;
     const auto square = flat(t);
-    const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
+    const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     Vec at = planet ? t.origin() : Vec{square.west() + t.size() / 2, 0, square.north() + t.size() / 2};
     const Vec up = planet ? unit(at) : Vec{0, 1, 0};
     for (int k = 0; k < 3; ++k) at[k] += n.height * up[k];
     const double away = std::hypot(from[0] - at[0], from[1] - at[1], from[2] - at[2]) - .7 * t.size();
     // What shows in the middle comes before what is behind the camera.
-    const auto d = (n.kind == Sky ? sky : frame).toScene(at) - eye;
+    const auto d = frameOf(n).toScene(at) - eye;
     const float look = std::max(focus.at(d, float(.7 * t.size())), soon.at(d, float(.7 * t.size())));
     n.urgency.store(float(t.size() / std::max(away, .3 * t.size())) * (n.kind == Ground ? 2 : n.kind == Forest ? 1 : .5f) * look * look * magnified(d, float(.7 * t.size())), std::memory_order_relaxed);
 }
@@ -438,6 +448,9 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     const auto& t = n.tile;
     if (!t.level) return false;
     const float size = float(t.size());
+    // Cells of high clouds are as wide as those of heaps one level up, and the
+    // finest tiles have streaks that are too thin to show from further away.
+    if (n.kind == High) return t.level > parametric::HighClouds::finest && n.away < (t.level == parametric::HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
     if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : 2.2f;
     const float near = magnified(n);
@@ -478,7 +491,7 @@ bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from) const {
 }
 
 void RayRenderer::LiveLand::visit(Node& n) {
-    const Vec& from = n.kind == Sky ? eyeSky : eyeWorld;
+    const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
     const auto d = narrow(Vec{from[0] - n.origin[0], from[1] - n.origin[1], from[2] - n.origin[2]});
     QVector3D outside;
     for (int k = 0; k < 3; ++k) {
@@ -649,11 +662,11 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             full |= !n->ready;
         }
         lacking = full;
-        for (int k = 0; k < (weather ? kinds : Sky); ++k) {
+        for (int k = 0; k < (high ? kinds : weather ? High : Sky); ++k) {
             shown[k].clear();
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
                 const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
-                if (hidden(whole, k == Sky ? eyeSky : eyeWorld)) continue;
+                if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld)) continue;
                 Node& root = want(Kind(k), whole);
                 if (root.ready) visit(root);
             }
@@ -894,7 +907,7 @@ void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_
     gaps.clear();
     freed.clear();
     if (to) gaps[first] = count;
-    for (auto kind : {Forest, Sky})
+    for (auto kind : {Forest, Sky, High})
     for (auto& [key, n] : nodes[kind])
         if (n->tile.level && !(kind == Sky && n->tile.level == Weather::cloudLevel)) {
             n->first = UINT32_MAX;
@@ -913,7 +926,7 @@ bool RayRenderer::LiveLand::makeRoom() {
     for (const auto& f : freed) room += f.count;
     if (!splatMap || room >= enough) return true;
     std::vector<Node*> idle;
-    for (auto kind : {Forest, Sky})
+    for (auto kind : {Forest, Sky, High})
     for (auto& [key, n] : nodes[kind])
         if (n->first != UINT32_MAX && n->used + 5 < now) idle.push_back(n.get());
     std::sort(idle.begin(), idle.end(), [](auto* a, auto* b) { return a->used < b->used; });
@@ -1050,6 +1063,13 @@ void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, co
 // All clouds in view, as few Gaussians each.
 std::vector<RayRenderer::LiveLand::Cast> RayRenderer::LiveLand::casting(const Frame& in) const {
     std::vector<Cast> out;
+    // Few of them tell the shade of streaks and veils.
+    for (const auto* n : shown[High]) {
+        const auto& levels = n->splats.levels;
+        size_t k = 0;
+        while (k + 1 < levels.size() && levels[k].count > 1200) ++k;
+        if (!levels.empty()) out.push_back({n->splats.splats.data() + levels[k].first, levels[k].count, placed(*n, in)});
+    }
     for (const auto* n : shown[Sky]) {
         if (n->tile.level > Weather::cloudLevel) {
             if (!n->splats.levels.empty()) out.push_back({n->splats.splats.data() + n->splats.levels[0].first, n->splats.levels[0].count, placed(*n, in)});
@@ -1068,7 +1088,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     // The light that reaches the ground in view comes past these places.
     const auto middle = around - QVector3D(0, around.y(), 0) + sun * (1500 / std::max(.2f, sun.y()));
     const struct { float u, v, cell, base; } head{QVector3D::dotProduct(middle, u) - reach, QVector3D::dotProduct(middle, v) - reach, 2 * reach / side, 1500};
-    struct Drop { float a, b, wide, peak, place, far; };
+    struct Drop { float a, b, wide, peak, place, far; bool high; };
     const int strips = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 16);
     std::vector<std::vector<Drop>> drops(strips);
     std::vector<std::future<void>> work;
@@ -1094,7 +1114,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     };
                     const float wide = std::max(std::sqrt((along(lu) + along(lv)) / 2), .5f * head.cell);
                     drops[strip].push_back({(bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f, wide / head.cell,
-                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls)});
+                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), g.material == iceMaterial || g.material == sheetMaterial});
                 }
             }
         }));
@@ -1107,16 +1127,18 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
         work.push_back(std::async(std::launch::async, [&, strip] {
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
             struct Cell { float amount = 0; double place = 0, square = 0; };
-            std::vector<Cell> cells(size_t(last - first) * side);
+            std::vector<Cell> cells(size_t(last - first) * side), above; // heaps, and the sheets over them
             for (const auto& list : drops)
                 for (const auto& d : list) {
+                    if (d.high && above.empty()) above.resize(cells.size());
+                    auto& into = d.high ? above : cells;
                     const int far = int(2.5f * d.wide) + 1, a = int(std::lround(d.a)), b = int(std::lround(d.b));
                     if (b + far < first || b - far >= last || a + far < 0 || a - far >= side) continue;
                     const float sharp = .5f / (d.wide * d.wide);
                     for (int j = std::max(first, b - far); j <= std::min(last - 1, b + far); ++j)
                         for (int i = std::max(0, a - far); i <= std::min(side - 1, a + far); ++i) {
                             const float t = d.peak * std::exp(-sharp * ((i - d.a) * (i - d.a) + (j - d.b) * (j - d.b)));
-                            auto& c = cells[size_t(j - first) * side + i];
+                            auto& c = into[size_t(j - first) * side + i];
                             c.amount += t, c.place += double(t) * d.place, c.square += double(t) * (double(d.place) * d.place + d.far);
                         }
                 }
@@ -1125,10 +1147,24 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
             for (int j = first; j < last; ++j) {
                 for (int i = 0; i < side; ++i) {
                     const auto& c = cells[size_t(j - first) * side + i];
+                    const Cell none, &h = above.empty() ? none : above[size_t(j - first) * side + i];
+                    const float all = c.amount + h.amount;
                     // All depths of a cloud together get 1 - exp(-amount).
-                    sum[0] += c.amount, sum[1] += 1 - std::exp(-c.amount), sum[2] += std::exp(-.7f * c.amount);
+                    sum[0] += all, sum[1] += 1 - std::exp(-all), sum[2] += std::exp(-.7f * all);
                     const double mean = c.amount > 1e-4f ? c.place / c.amount : 0;
                     row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
+                    if (h.amount > 1e-2f) {
+                        // The fourth number holds the sheets: depth, height and
+                        // spread along the light, see cloudToward().
+                        const double place = h.place / h.amount, a = head.u + (i + .5) * head.cell, b = head.v + (j + .5) * head.cell;
+                        double at[3];
+                        for (int k = 0; k < 3; ++k) at[k] = a * u[k] + b * v[k] + place * sun[k];
+                        const double height = std::sqrt(at[0] * at[0] + (at[1] + Planet::radius) * (at[1] + Planet::radius) + at[2] * at[2]) - Planet::radius;
+                        const double spread = std::sqrt(std::max(400., h.square / h.amount - place * place));
+                        const auto whole = [](double x, double most) { return uint32_t(std::clamp(x, 0., most) + .5); };
+                        const uint32_t bits = whole(64 * std::log2(1 + 8 * h.amount), 1023) << 22 | whole(height / 20, 1023) << 12 | whole(120 * std::log2(1 + spread / 100), 4095);
+                        memcpy(&row[i][3], &bits, 4);
+                    }
                 }
                 memcpy(to + 16 + size_t(j) * side * 16, row.data(), size_t(side) * 16);
             }

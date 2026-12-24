@@ -327,6 +327,13 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where
   one unit is a meter and the air is densest at y = 0.
+- `(planet (seed 1) (weather warm-front) (cover 0.6))` gives a planet clouds of
+  all kinds. The names are `fair`, `warm-front`, `overcast`, `thunderstorm`,
+  `storm` and `wisps`, and also `high`, `trades`, `tropics`, `polar`,
+  `warm-sector`, `cold-front`, `showers` and `low`. Each puts such weather above
+  the start. Without a name, or with `today`, the sky has one layer of heaps.
+  `cover` is the share of the planet that clouds cover, 0.6 if left out. A second
+  `planet` adds to the first, which scenes that share one can use.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
   shadows along, in units per second and in degrees as for the sun. Clouds
   then also roll and change, and the view never comes to rest.

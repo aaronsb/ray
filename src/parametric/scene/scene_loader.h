@@ -111,6 +111,8 @@ struct SceneData {
     bool planet = false;         // and it is a ball as big as the Earth
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
     double windBlown = 0;        // seconds before the scene starts
+    std::string weather;         // by name, for a planet. Empty is the sky of before
+    double cloudCover = .6;      // of the whole planet
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
     std::vector<uint32_t> probeRoots;
 
@@ -701,11 +703,19 @@ public:
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
         } else if (cmd == "land" || cmd == "planet") {
-            PhysicsScene::arity(expr, 1);
-            PhysicsScene::arity(expr[1], 1);
-            if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
+            // A second planet adds to the first, so that scenes can share one.
+            const bool more = data_.land && data_.planet && cmd == "planet";
+            if (data_.land && !more) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
             data_.planet = cmd == "planet";
-            data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+            for (size_t i = 1; i < expr.size(); ++i) {
+                PhysicsScene::arity(expr[i], 1);
+                const auto& key = expr[i].head();
+                if (key == "seed" && !more) data_.land = int64_t(PhysicsScene::number(expr[i][1], 0, 1e9, "land seed"));
+                else if (key == "weather" && data_.planet) data_.weather = expr[i][1].asSymbol();
+                else if (key == "cover" && data_.planet) data_.cloudCover = PhysicsScene::number(expr[i][1], .05, .95, "cloud cover");
+                else throw std::runtime_error("Unknown " + cmd + " property " + key);
+            }
+            if (!data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
         } else if (cmd == "wind") {
             if (expr.size() != 3 && expr.size() != 4) throw std::runtime_error("wind takes a speed, an azimuth and the seconds it has blown");
             double speed = 0, azimuth = 0, blown = 0;

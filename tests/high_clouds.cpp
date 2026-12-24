@@ -1,0 +1,151 @@
+// The Gaussians of high clouds: that near and far tiles hide the same share of
+// the sky, that storms keep their places, and that any source of layers will
+// do, not only our own weather.
+#include "kinds_maps.h"
+#include "land/high_clouds.h"
+#include <algorithm>
+#include <cstring>
+#include <mutex>
+
+using namespace maps;
+using parametric::HighClouds;
+using W = Weather;
+using Tile = Planet::Tile;
+static int failures = 0;
+static void check(bool ok, const char* what) {
+    if (!ok && ++failures < 20) printf("FAILED: %s\n", what);
+}
+
+// Optical depths straight down, on a grid over a part of the ground.
+class View {
+  public:
+    View(const Vec& up, double half) : half(half), up(up), x(unit(cross(up, {0, 1, 0}))), z(cross(x, up)), depth(size_t(n) * n) {}
+    void add(const Tile& t, const std::vector<HighClouds::Puff>& puffs) {
+        const Vec o = t.origin();
+        for (const auto& p : puffs) {
+            const Vec at{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
+            const float* s = p.shape;
+            const auto along = [&](const Vec& a, const Vec& b) {
+                return a[0] * (s[0] * b[0] + s[1] * b[1] + s[2] * b[2]) + a[1] * (s[1] * b[0] + s[3] * b[1] + s[4] * b[2]) + a[2] * (s[2] * b[0] + s[4] * b[1] + s[5] * b[2]);
+            };
+            const double c = 2 * half / n, blur = c * c / 12, xx = along(x, x) + blur, xz = along(x, z), zz = along(z, z) + blur, det = xx * zz - xz * xz;
+            // Down along the way to the center, as a cloud lies above its ground.
+            const double r = dot(at, up), u = (dot(at, x) * Planet::radius / r + half) / c - .5, v = (dot(at, z) * Planet::radius / r + half) / c - .5;
+            const double a = 4 * std::sqrt(xx) / c, b = 4 * std::sqrt(zz) / c, peak = p.area / (2 * M_PI * std::sqrt(det));
+            for (int j = std::max(0, int(std::ceil(v - b))); j <= std::min(n - 1, int(v + b)); ++j)
+                for (int i = std::max(0, int(std::ceil(u - a))); i <= std::min(n - 1, int(u + a)); ++i) {
+                    const double e = (i - u) * c, f = (j - v) * c;
+                    depth[size_t(j) * n + i] += peak * std::exp(-.5 * (zz * e * e - 2 * xz * e * f + xx * f * f) / det);
+                }
+        }
+    }
+    double hides() const {
+        double sum = 0;
+        for (double d : depth) sum += (1 - std::exp(-d)) / double(depth.size());
+        return sum;
+    }
+    double half;
+
+  private:
+    static constexpr int n = 200;
+    Vec up, x, z;
+    std::vector<double> depth;
+};
+
+static double seen(const HighClouds& high, const Vec& up, double half, int level) {
+    View view(up, half);
+    std::vector<Tile> tiles;
+    const double wide = half + 25e3, step = .4 * 128 * double(1 << level);
+    const int m = int(2 * wide / step) + 2;
+    for (int k = 0; k < m * m; ++k) {
+        const Tile t = Planet::under(beside(up, ((k % m + .5) / m * 2 - 1) * wide, ((k / m + .5) / m * 2 - 1) * wide), level);
+        if (std::find(tiles.begin(), tiles.end(), t) == tiles.end()) tiles.push_back(t);
+    }
+    for (const Tile& t : tiles) view.add(t, high.tile(t));
+    return view.hides();
+}
+
+int main() {
+    // ---- A source that is no weather: one veil, one field of rolls
+    {
+        const auto layers = [](W::Genus g, float cover, float depth) {
+            return [=](const std::vector<Vec>& up, double, W::Column* out) {
+                for (size_t k = 0; k < up.size(); ++k) {
+                    out[k] = {};
+                    out[k].layers[g < W::Altocumulus ? W::Upper : g < W::Stratocumulus ? W::Middle : W::Towers] = {g, cover, 6000, 7000, depth};
+                }
+            };
+        };
+        const auto wind = [](const Vec& up) { return unit(cross(up, {0, 1, 0})); };
+        const Vec place = at(20, 40);
+        for (W::Genus g : {W::Cirrus, W::Cirrocumulus, W::Cirrostratus, W::Altocumulus, W::Altostratus})
+            for (float cover : {.2f, .5f, .9f}) {
+                const HighClouds high({layers(g, cover, 2), wind, 3});
+                const double want = cover * (1 - std::exp(-2.)), near = seen(high, place, 30e3, 8), far = seen(high, place, 30e3, 9);
+                printf("%-13s cover %.1f hides %.3f close by and %.3f far away, wanted %.3f\n", W::name(g), cover, near, far, want);
+                check(std::abs(near - want) < .07 && std::abs(far - want) < .03, "a layer hides what its source says");
+            }
+        const HighClouds none({layers(W::Cirrus, 0, 1), wind, 3});
+        check(none.tile(Planet::under(place, 8)).empty() && none.tile(Planet::under(place, 12)).empty(), "a clear sky costs nothing");
+    }
+
+    // ---- Our own weather, near and far
+    const W weather(1, {"fair", .6});
+    const HighClouds high({[&](const std::vector<Vec>& up, double cell, W::Column* out) { weather.columns(up, cell, out, ~(1u << W::Lower)); },
+                           [&](const Vec& up) { return weather.along(up); }, 1});
+    {
+        double mean[4]{}, off[4]{};
+        int regions = 0;
+        size_t puffs[4]{}, most = 0;
+        for (int k = 0; k < 40; ++k) {
+            const double y = 1 - (2 * k + 1.) / 40, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+            const Vec up{r * std::cos(a), y, r * std::sin(a)};
+            double c[4];
+            for (int l = 0; l < 4; ++l) {
+                c[l] = seen(high, up, 60e3, 8 + l);
+                const Tile t = Planet::under(up, 8 + l);
+                const auto tile = high.tile(t);
+                puffs[l] += tile.size() / 40, most = std::max(most, tile.size());
+                const Vec o = t.origin();
+                for (const auto& p : tile) {
+                    const float* s = p.shape;
+                    const double det = s[0] * (double(s[3]) * s[5] - double(s[4]) * s[4]) - s[1] * (double(s[1]) * s[5] - double(s[4]) * s[2]) + s[2] * (double(s[1]) * s[4] - double(s[3]) * s[2]);
+                    const Vec at{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
+                    const double height = std::sqrt(dot(at, at)) - Planet::radius;
+                    check(p.area > 0 && s[0] > 0 && s[3] > 0 && s[5] > 0 && det > 0, "puffs have a shape");
+                    check(height > 200 && height < 19000, "puffs lie in the weather");
+                }
+            }
+            ++regions;
+            for (int l = 0; l < 4; ++l) mean[l] += c[l], off[l] = std::max(off[l], std::abs(c[l] - c[1]));
+        }
+        printf("Regions 120 km wide, by level:");
+        for (int l = 0; l < 4; ++l) printf("  %d hides %.3f, at most %.3f from level 9, %zu puffs a tile;", 8 + l, mean[l] / regions, off[l], puffs[l]);
+        printf(" at most %zu\n", most);
+        for (int l = 0; l < 4; ++l) check(std::abs(mean[l] - mean[1]) < .03 * regions && off[l] < .1, "near and far tiles hide the same");
+    }
+
+    // ---- Storms stand where they stood, in tiles of any level
+    {
+        const W front(1, {"thunderstorm", .6});
+        const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { front.columns(up, cell, out); }, [&](const Vec& up) { return front.along(up); }, 1});
+        size_t near = 0, far = 0, same = 0;
+        const Tile wide = Planet::under(Planet::start, 11);
+        const auto all = h.storms(wide);
+        far = all.size();
+        for (int k = 0; k < 64; ++k)
+            for (const auto& s : h.storms({wide.face, 8, wide.x * 8 + k % 8, wide.z * 8 + k / 8})) {
+                ++near;
+                for (const auto& o : all) same += o.up == s.up && o.model == s.model && o.top == s.top;
+            }
+        printf("%zu storms in a tile of 262 km, %zu in the 64 tiles below it, %zu the same\n", far, near, same);
+        check(far > 5 && near == far && same == far, "storms do not depend on the level");
+    }
+    {
+        const Tile t = Planet::under(Planet::start, 8);
+        const auto a = high.tile(t), b = high.tile(t);
+        check(a.size() == b.size() && !std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])), "a tile is always the same");
+    }
+    printf(failures ? "%d checks failed\n" : "High clouds: all checks passed\n", failures);
+    return failures != 0;
+}

@@ -255,7 +255,16 @@ struct Weather::Air {
     static constexpr int firstMean = 13;
     std::array<std::vector<Mean>, Planet::levels - firstMean> means;
 
-    explicit Air(int64_t seed);
+    Look look;
+    std::array<Vec, 3> turn{Vec{1, 0, 0}, Vec{0, 1, 0}, Vec{0, 0, 1}}; // rows, from the planet to its sky
+    Vec turned(const Vec& a) const { return look.kinds() ? Vec{dot(turn[0], a), dot(turn[1], a), dot(turn[2], a)} : a; }
+    Vec back(const Vec& a) const { return look.kinds() ? turn[0] * a[0] + turn[1] * a[1] + turn[2] * a[2] : a; }
+
+    Air(int64_t seed, const Look& look);
+    void columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const;
+    // In the sky, before any turn. At a warm front, that many km ahead of it.
+    Vec example(State state, float front = 0) const;
+    void face(const std::string& name);
     void stir();
     void narrowness();
     void average();
@@ -270,6 +279,7 @@ struct Weather::Air {
     F3 flow(const F3& p, int time) const;
     // The turn in degrees that lays the x of a model along the wind.
     double wind(int face, const Vec& up) const;
+    Vec along(const Vec& up) const;
     // Height of the bases above the ball, where no mountain lifts them.
     double base(const Vec& up) const;
     static Mean mean(float a, float ta, float b, float tb, float c, float tc, float d, float td) {

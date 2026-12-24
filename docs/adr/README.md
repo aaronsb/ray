@@ -24,6 +24,6 @@ For today’s implementation see [architecture](../architecture.md),
 | [016 · Good enough now, exact when there is time](ADR-016-good-enough-now-exact-later.md) | Working draft with measurements. Remember answers about light, estimate new ones, and trace the open questions in full packs. |
 | [017 · Land in tiles around the camera](ADR-017-land-in-tiles-around-the-camera.md) | Working draft with measurements. A world made from a seed while the camera moves, finest close by. |
 | [018 · A planet of tiles](ADR-018-a-planet-of-tiles.md) | Working draft with measurements. A ball as big as the Earth with weather, day and night, and a scene that follows the camera. |
-| [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. The rules have tests and maps, and nothing draws them yet. |
+| [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. Built and tested on the processor, not yet judged in pictures. |
 
 The repository has no record numbered 007.

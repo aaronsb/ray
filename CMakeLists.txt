@@ -74,7 +74,7 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/kinds.cpp)
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/kinds.cpp src/parametric/land/high_clouds.cpp)
 target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
@@ -238,6 +238,9 @@ if(BUILD_TESTING)
     add_executable(kinds_test tests/kinds.cpp)
     target_link_libraries(kinds_test PRIVATE ray_land Threads::Threads)
     add_test(NAME kinds COMMAND kinds_test)
+    add_executable(high_clouds_test tests/high_clouds.cpp)
+    target_link_libraries(high_clouds_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME high_clouds COMMAND high_clouds_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

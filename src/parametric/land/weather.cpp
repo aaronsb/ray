@@ -2,7 +2,7 @@
 
 namespace parametric {
 
-Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(seed)) {
+Weather::Air::Air(int64_t seed, const Look& look) : seed(seed), look(look), planet(seed), vortices(vorticesOf(seed)) {
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
     for (double wave = 3000e3; wave > 20e3; wave /= 2) streaks.emplace_back(seed, wave, 2);
     for (double wave = 768e3; wave > 2e3; wave /= 2) puffs.emplace_back(seed, wave, 3);
@@ -16,6 +16,7 @@ Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(
     const F3 v = flow({F{} + float(home[0]), F{} + float(home[1]), F{} + float(home[2])}, 0);
     street = small3(unit({v.x[0], v.y[0], v.z[0]})), rolls = {Wave(seed, 10e3, 12), Wave(seed, 5e3, 12)};
     narrowness();
+    if (look.kinds()) face(look.name);
     average();
 }
 
@@ -120,14 +121,24 @@ Weather::Air::Four Weather::Air::read(const std::vector<Four>& map, int side, co
     return sum / all;
 }
 
+Vec Weather::Air::along(const Vec& up) const {
+    const Vec p = turned(up);
+    const F3 v = flow({F{} + float(p[0]), F{} + float(p[1]), F{} + float(p[2])}, 0);
+    return back({v.x[0], v.y[0], v.z[0]});
+}
+
 double Weather::Air::wind(int face, const Vec& up) const {
-    const F3 v = flow({F{} + float(up[0]), F{} + float(up[1]), F{} + float(up[2])}, 0);
     const auto axes = Planet::axes(face, {0, {}, small3(up), 1, 0});
-    const Vec w{v.x[0], v.y[0], v.z[0]};
+    const Vec w = along(up);
     return std::atan2(-dot(w, wide(axes[2])), dot(w, wide(axes[0]))) * 180 / M_PI;
 }
 
 double Weather::Air::base(const Vec& up) const {
+    if (look.kinds()) {
+        Column c;
+        columns({up}, 600, &c, 0);
+        return c.layers[Lower].base;
+    }
     const F3 p{F{} + float(up[0]), F{} + float(up[1]), F{} + float(up[2])};
     const Vec d = up - unit(Planet::start);
     const double far = rules::step(100 * km, 1000 * km, std::sqrt(dot(d, d)));
@@ -220,6 +231,16 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
 }
 
 void Weather::Air::sky(const std::vector<Vec>& up, double cell, float* cover, float* thick) const {
+    if (look.kinds()) {
+        std::vector<Column> all(up.size());
+        columns(up, cell, all.data(), 1 << Lower);
+        for (size_t k = 0; k < up.size(); ++k) {
+            const Layer& l = all[k].layers[Lower];
+            cover[k] = l.cover;
+            if (thick) thick[k] = l.genus == Cumulus ? .45f * (l.top - l.base) : l.top - l.base; // the mean height of a heap
+        }
+        return;
+    }
     for (size_t first = 0; first < up.size(); first += lanes) {
         F3 p, q;
         F narrow;
@@ -285,8 +306,8 @@ struct Grown {
     std::vector<Footprint> footprints;
 };
 
-Weather::Model grow(int index, Footprint& foot) {
-    const auto [wide, tall, flat] = kindsOfCloud[index];
+Weather::Model grow(const Kind& kind, int index, Footprint& foot) {
+    const auto [wide, tall, flat] = kind;
     Random random{tupleHash({index, 31})};
     struct Bubble { float x, y, z, r; };
     std::vector<Bubble> all, last;
@@ -373,12 +394,67 @@ Weather::Model grow(int index, Footprint& foot) {
     return out;
 }
 
+// A thunderstorm rises in a few strong columns side by side, with lower ones on
+// the side where new air flows in. Each is a stack of bubbles that keep their
+// size, and every bubble has buds, down to some 60 m. The middle is at 0 and
+// the air streams towards +x, where the anvil goes.
+Weather::Model tower(int index) {
+    Random random{tupleHash({index, 71})};
+    struct Bubble { double x, y, z, r; int level; };
+    std::vector<Bubble> all;
+    const double tall = 9000 + 500 * index;
+    const int strong = 4 + index, low = 9 + 2 * index;
+    for (int k = 0; k < strong + low; ++k) {
+        const bool high = k < strong;
+        const double top = high ? tall * random.uniform(.86, 1) : tall * random.uniform(.16, .55), size = high ? random.uniform(1150, 1500) : random.uniform(600, 950);
+        double x = high ? random.normal(1100) : -random.uniform(1500, 5200), z = high ? random.normal(1300) : random.normal(1900), lean = random.normal(.05) + .07;
+        for (double y = .5 * size; y < top - .3 * size;) {
+            const double r = size * (1 - .28 * std::pow(y / top, 6)) * random.uniform(.85, 1.12);
+            all.push_back({x + random.normal(.16 * size) + lean * y, y, z + random.normal(.16 * size), r, 0});
+            y += .55 * r;
+        }
+    }
+    const std::vector<Bubble> core = all;
+    size_t level = 0; // where the last round of buds begins
+    for (size_t k = 0; k < all.size() && all.size() < 9000; ++k) {
+        // When there is no room for all of a round, chance decides, or the
+        // first columns would get everything.
+        if (k == level) {
+            for (size_t i = all.size() - 1; i > k; --i) std::swap(all[i], all[k + size_t(random.uniform() * double(i - k))]);
+            level = all.size();
+        }
+        const Bubble p = all[k];
+        if (p.level > 2) continue;
+        for (int b = 0; b < (p.level == 0 ? 15 : p.level == 1 ? 7 : 4); ++b) {
+            const Vec d = unit({random.normal(1), random.normal(1) + .35, random.normal(1)});
+            const double r = p.r * random.uniform(.30, .52), out = p.r * random.uniform(.80, 1.02);
+            const Bubble c{p.x + d[0] * out, p.y + d[1] * out, p.z + d[2] * out, r, p.level + 1};
+            if (c.y < .4 * r) continue;
+            bool inside = false; // of another, where it would not show
+            for (size_t i = 0; i < core.size() && !inside; ++i) inside = std::pow(c.x - core[i].x, 2) + std::pow(c.y - core[i].y, 2) + std::pow(c.z - core[i].z, 2) < .7 * core[i].r * core[i].r;
+            if (!inside) all.push_back(c);
+        }
+    }
+    Weather::Model out{{}, 0, 0, 0, 0, false};
+    for (const auto& b : all) {
+        // As in grow(): a little flat along the surface they sit on.
+        const Vec n = unit({b.x - .07 * b.y + 1e-6, 1e-6 + .25 * (b.y - .5 * tall), b.z + 1e-6});
+        const double s = .5 * b.r, foot = rules::clip(b.y / (1.9 * s), .35, 1), squash[3] = {1, foot, 1};
+        Weather::Puff p{{float(b.x), float(b.y), float(b.z)}, {}, float((.010 + .020 * std::exp(-b.r / 300)) * std::pow(2 * M_PI, 1.5) * s * s * s * foot)};
+        for (int k = 0, i = 0; i < 3; ++i)
+            for (int j = i; j < 3; ++j) p.shape[k++] = float(s * s * ((i == j ? 1.2 : 0) - .5 * n[size_t(i)] * n[size_t(j)]) * squash[i] * squash[j]);
+        out.puffs.push_back(p);
+        out.wide = std::max(out.wide, float(std::hypot(b.x, b.z) + b.r)), out.tall = std::max(out.tall, float(b.y + b.r));
+    }
+    return out;
+}
+
 const Grown& grown() {
     static const Grown all = [] {
         constexpr int count = int(std::size(kindsOfCloud));
         Grown out{std::vector<Weather::Model>(count), std::vector<Footprint>(count)};
         // The large ones first, so that none is left for the end.
-        parallel(count, [&](int k) { out.models[count - 1 - k] = grow(count - 1 - k, out.footprints[count - 1 - k]); });
+        parallel(count, [&](int k) { out.models[count - 1 - k] = grow(kindsOfCloud[count - 1 - k], count - 1 - k, out.footprints[count - 1 - k]); });
         return out;
     }();
     return all;
@@ -386,6 +462,17 @@ const Grown& grown() {
 } // namespace
 
 const std::vector<Weather::Model>& Weather::models() { return grown().models; }
+const std::vector<Weather::Model>& Weather::towers() {
+    static const std::vector<Model> all = [] {
+        std::vector<Model> out(3);
+        parallel(int(out.size()), [&](int k) {
+            out[size_t(k)] = tower(k);
+            std::stable_sort(out[size_t(k)].puffs.begin(), out[size_t(k)].puffs.end(), [](const Puff& a, const Puff& b) { return a.area > b.area; });
+        });
+        return out;
+    }();
+    return all;
+}
 
 // ---- Single clouds
 
@@ -644,7 +731,14 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
 
 // ---- Weather
 
-Weather::Weather(int64_t seed) : air(std::make_shared<const Air>(seed)) {}
+Weather::Weather(int64_t seed, const Look& look) : air(std::make_shared<const Air>(seed, look)) {}
+bool Weather::kinds() const { return air->look.kinds(); }
+Weather::Vec Weather::along(const Vec& up) const {
+    const Vec v = air->along(unit(up));
+    return v * (1 / std::sqrt(dot(v, v) + 1e-30));
+}
+void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const { air->columns(up, cell, out, wanted); }
+Weather::Vec Weather::example(State state) const { return air->back(air->example(state)); }
 
 double Weather::cover(const Vec& place, double cell) const {
     // A wide cell is the mean of smaller ones.

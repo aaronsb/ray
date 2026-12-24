@@ -260,17 +260,21 @@ void Weather::Air::Kinds::read(const Air& air, const Vec& up, Four& from, Four& 
     from = air.from(up), front = Air::read(fronts, side, up);
 }
 
-void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const {
-    const auto& a = *air;
+void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted) const {
+    const Air& a = *this;
     const auto& kinds = a.kinds();
     static const Vec home = unit(Planet::start);
     const float ground = float(cell / Planet::radius);
+    // The mean over the planet comes out near .6 without this.
+    const F shift = look.kinds() ? beyond(F{} + float(look.cover)) - beyond(F{} + .6f) : F{};
+    const bool stays = !look.kinds() || look.name == "fair"; // no other weather has come to the start
     for (size_t first = 0; first < up.size(); first += lanes) {
         const size_t n = std::min(size_t(lanes), up.size() - first);
         F3 p, q;
-        F narrow, front, warm, low, high;
+        F narrow, front, warm, low, high, away;
         for (size_t k = 0; k < lanes; ++k) {
-            const Vec& u = up[first + std::min(k, n - 1)];
+            const Vec& at = up[first + std::min(k, n - 1)], u = a.turned(at), far = at - home;
+            away[k] = float(std::sqrt(dot(far, far)));
             Air::Four f, g;
             kinds.read(a, u, f, g);
             p.x[k] = float(u[0]), p.y[k] = float(u[1]), p.z[k] = float(u[2]);
@@ -281,8 +285,7 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
         // ---- The state. Each kind of weather covers those before it.
         const F t0 = a.tones[0](p), b0 = kinds.bends[0](q), b1 = kinds.bends[1](q);
         const F y = size(p.y) + .035f * b0 + .012f * b1; // no border follows a circle of latitude
-        const F dx = p.x - float(home[0]), dy = p.y - float(home[1]), dz = p.z - float(home[2]);
-        const F away = root(dx * dx + dy * dy + dz * dz), fair = 1 - airy::step(float(120 * km), float(700 * km), away);
+        const F fair = stays ? 1 - airy::step(float(120 * km), float(700 * km), away) : F{};
         const F d = front + .07f * b0 + .035f * b1;
         warm += (.24f * b0 + .14f * b1) * airy::step(.05f, .40f, d);
         const F mild = airy::step(.36f, .56f, y), cold = airy::step(-.05f, .05f, d), comes = airy::step(-.35f, .35f, warm);
@@ -366,7 +369,7 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
         const auto fixed = [](const Wave& wave) { return F{} + float(wave.wave / Planet::radius); };
         const auto cover = [&](Sum& s, F wanted, F soft, F push) {
             s.hidden += soft * soft, s.all += soft * soft;
-            const F c = share((beyond(wanted) * root(s.all) + s.known + push) / root(s.hidden));
+            const F c = share(((beyond(wanted) + shift) * root(s.all) + s.known + push) / root(s.hidden));
             return wanted < .004f ? F{} : c;
         };
         F covers[sheets]{};
@@ -452,7 +455,7 @@ void Weather::columns(const std::vector<Vec>& up, double cell, Column* out, unsi
     }
 }
 
-Weather::Vec Weather::example(State state) const {
+Vec Weather::Air::example(State state, float front) const {
     constexpr int count = 60000;
     std::vector<Vec> up;
     for (int k = 0; k < count; ++k) {
@@ -472,7 +475,7 @@ Weather::Vec Weather::example(State state) const {
         double good = c.weight;
         // Ahead of a warm front all of its clouds are in sight, and the longer
         // fronts are those next to a low.
-        if (state == WarmFront) good *= std::max(0.f, c.warm) * std::exp(-std::pow((c.front - 550) / 120, 2)) * (.3 + std::min(.3f, std::max(0.f, -c.pressure)));
+        if (state == WarmFront) good *= std::max(0.f, c.warm) * std::exp(-std::pow((c.front - (front ? front : 550)) / 80, 2)) * (.3 + std::min(.3f, std::max(0.f, -c.pressure)));
         if (state == ColdFront) good *= std::max(0.f, -c.warm) * std::exp(-std::pow((c.pressure + .15) / .1, 2));
         if (state == Low) good *= -c.pressure;
         if (state == High) good *= std::max(0.f, c.pressure);
@@ -480,11 +483,43 @@ Weather::Vec Weather::example(State state) const {
         if (state == Showers) good *= std::exp(-std::pow((c.front - 600) / 200, 2)) * std::max(0.f, -c.warm);
         if (state == Trades || state == Tropics || state == Polar) good *= std::exp(-std::pow((std::abs(up[k][1] - (state == Tropics ? .07 : 0)) - (state == Trades ? .3 : state == Polar ? .96 : 0)) / .03, 2));
         if (state == Storm)
-            for (const auto& v : air->vortices)
+            for (const auto& v : vortices)
                 if (v.kind == Vortex::Storm) good = std::max(good, 2 * std::exp(-std::pow((std::sqrt(dot(up[k] - v.center, up[k] - v.center)) / km - 160) / 40, 2)));
         if (good > most) most = good, best = k;
     }
     return up[best];
+}
+
+// ---- Weather by name
+
+namespace {
+// A name, the weather it means, and how far into the cold air.
+struct Named { const char* name; State state; float front; };
+constexpr Named named[] = {
+    {"high", Weather::High, 0}, {"trades", Weather::Trades, 0}, {"tropics", Weather::Tropics, 0}, {"polar", Weather::Polar, 0},
+    {"warm-front", Weather::WarmFront, 620}, {"warm-sector", Weather::WarmSector, 0}, {"cold-front", Weather::ColdFront, 0},
+    {"showers", Weather::Showers, 0}, {"low", Weather::Low, 0}, {"storm", Weather::Storm, 0},
+    {"overcast", Weather::WarmFront, 180}, {"wisps", Weather::WarmFront, 1080}, {"thunderstorm", Weather::ColdFront, 0}};
+} // namespace
+
+bool Weather::knows(const std::string& name) {
+    if (name == "today" || name == "fair") return true;
+    for (const auto& n : named) if (name == n.name) return true;
+    return false;
+}
+
+// Turns the sky until weather of that name is above the start, north staying
+// north.
+void Weather::Air::face(const std::string& name) {
+    for (const auto& n : named) {
+        if (name != n.name) continue;
+        const auto compass = [](const Vec& up) {
+            const Vec e = unit(cross(up, {0, 1, 0}));
+            return std::array<Vec, 3>{e, cross(e, up), up};
+        };
+        const auto to = compass(example(n.state, n.front)), at = compass(unit(Planet::start));
+        for (int i = 0; i < 3; ++i) turn[size_t(i)] = at[0] * to[0][size_t(i)] + at[1] * to[1][size_t(i)] + at[2] * to[2][size_t(i)];
+    }
 }
 
 } // namespace parametric

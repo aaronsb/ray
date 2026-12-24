@@ -1,6 +1,7 @@
 #pragma once
 #include "planet.h"
 #include <memory>
+#include <string>
 
 namespace parametric {
 
@@ -28,13 +29,27 @@ class Weather {
     };
     // Grown at the first call, on several threads.
     static const std::vector<Model>& models();
+    // Cumulonimbus without its anvil, three of them, the largest puffs first.
+    static const std::vector<Model>& towers();
 
     // As in Planet, so that Planet::axes tells where x, y and z of the model
     // point. The place is at the base of the cloud.
     using Cloud = Planet::Plant;
     static constexpr int mostClouds = 48, cloudLevel = 6, firstDeck = 7;
 
-    explicit Weather(int64_t seed = 1);
+    // Which sky to show. Without a name it is the one from before ADR-025, with
+    // one layer of heaps. "fair" is the sky of the seed with all kinds, and any
+    // other name turns that sky until such weather is above the start.
+    struct Look {
+        std::string name;
+        double cover = .6; // of the whole planet, about
+        bool kinds() const { return !name.empty() && name != "today"; }
+    };
+    static bool knows(const std::string& name);
+
+    explicit Weather(int64_t seed = 1) : Weather(seed, Look()) {}
+    Weather(int64_t seed, const Look& look);
+    bool kinds() const;
 
     // Share of the sky that clouds cover around a place, 0 to 1, with the
     // detail that such a cell can show. The cell is in nominal meters.
@@ -50,7 +65,7 @@ class Weather {
     // Cells wider than 10 km need the mean of several places.
     void covers(const std::vector<Vec>& up, double cell, float* cover, float* thick = nullptr) const;
 
-    // ---- Kinds of clouds, after ADR-025. Nothing draws them yet.
+    // ---- Kinds of clouds, after ADR-025.
 
     // The ten genera of the World Meteorological Organization.
     enum Genus : uint8_t { Cirrus, Cirrocumulus, Cirrostratus, Altocumulus, Altostratus, Nimbostratus, Stratocumulus, Stratus, Cumulus, Cumulonimbus };
@@ -82,6 +97,8 @@ class Weather {
     void columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted = 15) const;
     // Where on the ball such weather shows best, to look at it.
     Vec example(State state) const;
+    // The way the wind goes at a place, along the ground, of length 1.
+    Vec along(const Vec& up) const;
 
   private:
     struct Air;

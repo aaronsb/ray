@@ -1844,7 +1844,7 @@ void sampleLight(uint i) {
         material = placed.material;
         facingSpread = placed.spread;
         facingViewer = normalize(pc.camPos-p);
-        throughLeaf = material >= standMaterial ? (material == cloudMaterial ? 0. : .5) : materials[material].through;
+        throughLeaf = material >= standMaterial ? (isCloud(material) ? 0. : .5) : materials[material].through;
         // Light a random piece of the group on the side in view, so that
         // shadows of the group on itself come out on average.
         rngState = pcgHash(i ^ pcgHash(surface));
@@ -1852,7 +1852,7 @@ void sampleLight(uint i) {
         vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
         float toward = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
         p += placed.spread*(reach*rand()*1.5 + facingViewer*toward);
-        if (material != cloudMaterial) {
+        if (!isCloud(material)) {
             vec3 sunward, sunColor;
             // Each frame offers another piece for a ray to the sun.
             rngState = pcgHash(rngState ^ pickedFrame);
@@ -1878,7 +1878,7 @@ void sampleLight(uint i) {
         p = probeVector(lens[base]);
         n = probeVector(lens[base+1u]);
     }
-    if (levels && material == cloudMaterial) {
+    if (levels && isCloud(material)) {
         // One Gaussian stands for each cell of a field of clouds, and merged
         // ones are narrow for their distance. The drawing works out how opaque
         // each of their pixels is, or the ground would show between them in a
@@ -1893,7 +1893,7 @@ void sampleLight(uint i) {
         vec3 sunward, any;
         getSunLight(sunward,any);
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
-        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
+        vec3 rgb = displayRGB(throughAir(material != cloudMaterial ? sheetLight(placed.p,-facingViewer,material) : cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
         live[slot].rgb[0] = packHalf2x16(rgb.rg);
         live[slot].rgb[1] = packHalf2x16(vec2(rgb.b,1.)); // soft, so it hides nothing for later frames
         return;

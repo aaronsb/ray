@@ -135,7 +135,11 @@ void RayRenderer::initResources() {
                 m_meshInstances.push_back({"covers", {}, UINT32_MAX, covers, true});
                 std::vector<uint32_t> models;
                 for (const auto& m : parametric::Land::models()) models.push_back(appendLocalMesh(meshes.at(m.name + std::to_string(m.variant))));
-                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, models, covers);
+                if (!sceneData.weather.empty() && !parametric::Weather::knows(sceneData.weather)) {
+                    printf("There is no weather called %s, so the sky is fair. docs/scene-format.md lists the names.\n", sceneData.weather.c_str());
+                    sceneData.weather = "fair";
+                }
+                m_land = std::make_shared<LiveLand>(*this, *sceneData.land, sceneData.planet, parametric::Weather::Look{sceneData.weather, sceneData.cloudCover}, models, covers);
             } else
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
@@ -2761,7 +2765,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, 0};
+            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, m_land && m_land->high ? 1.f : 0.f};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }
