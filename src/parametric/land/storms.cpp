@@ -153,6 +153,7 @@ Weather::Air::Storms::Storms(const Air& air) : air(air) {
         const auto strong = [&](const Vec& up, const Here& h) {
             const Vec p = air.turned(up);
             const F3 q{F{} + float(p[0]), F{} + float(p[1]), F{} + float(p[2])};
+            if (h.lift < .12) return false; // no gap in the noise makes up for that
             return h.lift * (air.look.spread ? 1 : rules::clip(.75 + .45 * wet(q)[0], 0, 1.2)) + .16 * gaps(q)[0] > (which ? .62 : .30);
         };
         std::vector<Vec> walked;

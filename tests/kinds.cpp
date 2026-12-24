@@ -233,6 +233,45 @@ int main(int argc, char** argv) {
         check(bases < 15 * pairs && tops < 60 * pairs, "cumulus has one base and one lid");
     }
 
+    // ---- Thunderstorms belong to fronts
+    {
+        const W sky(1, {"fair", .6});
+        std::vector<W::Thunderstorm> storms;
+        for (int face = 0; face < 6; ++face)
+            for (const auto& s : sky.storms({face, Planet::levels - 1, 0, 0})) storms.push_back(s);
+        std::vector<Vec> up;
+        for (const auto& s : storms) up.push_back(s.up);
+        const auto here = columns(sky, up, 60000);
+        double middle = 0, good = 0, lines = 0, along = 0, warm = 0;
+        std::vector<char> ok(up.size(), 0);
+        parallel(up.size(), [&](size_t k) {
+            int near = 0;
+            for (const Vec& o : up) near += dot(o, up[k]) > std::cos(50e3 / Planet::radius);
+            ok[k] = near >= 3 || std::abs(here[k].front) < 250;
+        });
+        for (size_t k = 0; k < up.size(); ++k) {
+            const double lat = std::abs(std::asin(up[k][1])) * 180 / M_PI;
+            if (lat > 25 && lat < 65) ++middle, good += ok[k];
+            if (storms[k].line) ++lines, along += std::abs(here[k].front) < 250, warm += here[k].warm > .1;
+        }
+        printf("%zu thunderstorms, %.0f in lines. In the middle latitudes %.0f %% are within 250 km of a front or in a group of three. Of those in lines %.0f %% are, and %.0f %% at a warm front\n", up.size(), lines, 100 * good / middle, 100 * along / lines, 100 * warm / lines);
+        check(good > .8 * middle, "storms of the middle latitudes belong to a front or a group");
+        check(lines > 500 && along > .97 * lines && warm < .03 * lines, "lines of storms follow cold fronts");
+        // A tile of any level finds the same ones.
+        size_t found = 0;
+        for (size_t k = 0; k < up.size(); k += 97)
+            for (int level = 8; level < 14; ++level)
+                for (const auto& s : sky.storms(Planet::under(up[k], level))) found += s.up == up[k] && s.age == storms[k].age;
+        check(found == 6 * ((up.size() + 96) / 97), "all tiles agree on the storms");
+        W::Look dry;
+        dry.name = "fair", dry.spread = [](const Vec&) { return 20.f; };
+        size_t left = 0;
+        const W desert(1, dry);
+        for (int face = 0; face < 6; ++face)
+            for (const auto& s : desert.storms({face, Planet::levels - 1, 0, 0})) left += s.line;
+        check(left == 0, "dry air gives no lines, however much it is lifted");
+    }
+
     // ---- Moist air has low clouds, and dry air high ones
     {
         W::Look look;

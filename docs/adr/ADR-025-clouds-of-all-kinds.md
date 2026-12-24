@@ -1,6 +1,6 @@
 # ADR-025: Clouds of all kinds, in sheets that follow the weather
 
-> Working draft. All but point 4 is built and tested on the processor. No picture from the graphics card has been judged yet, and no time measured.
+> Working draft. All but point 5 is built and tested on the processor. No picture from the graphics card has been judged yet, and no time measured.
 
 Status: Draft
 Date: 2026-12-23
@@ -25,9 +25,9 @@ The planet has cumulus everywhere. Real kinds come in company: cirrus announces 
 
 ## What a generator hands over
 
-Which clouds stand where is the answer of a generator. Ours, points 1 to 4, is a simple stand-in with just enough weather for every kind of sky.
+Which clouds stand where is the answer of a generator. Ours, points 1 to 5, is a simple stand-in with just enough weather for every kind of sky.
 
-For any place and width of cell it hands over **a list of layers**, of any length. Each has a kind, which selects its shapes, the name of its substance, the share of the sky it covers, base and top in meters, an optical depth, and later its wind. The engine, points 5 to 7, asks for nothing else.
+For any place and width of cell it hands over **a list of layers**, of any length. Each has a kind, which selects its shapes, the name of its substance, the share of the sky it covers, base and top in meters, an optical depth, and later its wind. The engine, points 6 to 8, asks for nothing else.
 
 A gas giant is meant to use the same list, with haze for a bottom. Heights and depths of the Earth stand in one place in `kinds.cpp`; radius, spin and jets are still constants elsewhere.
 
@@ -52,27 +52,29 @@ A gas giant is meant to use the same list, with haze for a bottom. Heights and d
 
 3. **Three sheets and the towers through them.** Each sheet has noise of its own, and at one place it has one kind. The upper one is drawn out along the way its air has come, the lower one makes cells and patches. All ask the same state, which couples them. Independent noise would mix kinds that never meet. Cumulus of a region shares one base and one lid. Nimbostratus and towers leave no room for heaps.
 
-4. **Each sheet moves with its own wind,** by one more frame like that of ADR-018: about 1, 1.5 and 2.5 times the wind of the scene. The state moves with the lower sheet, and tiles of the others are made again when they have slid 20 km against it, after some 25 minutes.
+4. **Storms are the output of a whole front** (`storms.cpp`). First the front, then lines along it, most of them 70 km ahead in the warm air, with gaps where lift or moisture is weak. Then the cells, 12 to 24 km apart, new ones at the end that faces the wind and old ones behind, since cold air that flows out of an old storm lifts the air beside it. Elsewhere there are loose groups, and clusters in the tropics. Dry lines, where only the moisture differs, are a second kind of border that lifts and are left out.
 
-5. **Shapes near, cells far, one Gaussian for what a pixel can show.** Clouds above the heaps have a quadtree of their own (`high_clouds.cpp`), which knows no weather and asks any source for its layers.
+5. **Each sheet moves with its own wind,** by one more frame like that of ADR-018: about 1, 1.5 and 2.5 times the wind of the scene. The state moves with the lower sheet, and tiles of the others are made again when they have slid 20 km against it, after some 25 minutes.
+
+6. **Shapes near, cells far, one Gaussian for what a pixel can show.** Clouds above the heaps have a quadtree of their own (`high_clouds.cpp`), which knows no weather and asks any source for its layers.
    - *Veils* (cirrostratus, altostratus, nimbostratus, stratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
    - *Cirrus*: tufts of 9 to 17 fibers that fall out of a small head and trail behind it, grown in tiles of 33 km. Wider tiles show flat cells.
    - *Altocumulus, cirrocumulus*: rolls and grains side by side, 340 and 210 m apart. They should look [1 to 5 degrees and below 1 degree wide](https://cloudatlas.wmo.int/en/clouds-genera-altocumulus.html).
-   - *Cumulonimbus*: families of 3 to 8 on one bank of low cloud, since cold air that flows out of an old storm lifts the warm air beside it. The seed gives places and ages, and the age gives height, anvil, rain, and how much of a tower has turned from drops with a hard edge to soft ice.
+   - *Cumulonimbus*: a tower, an anvil and rain on a shared bank of low cloud. The age gives height, anvil, rain, and how much has turned from drops with a hard edge to soft ice.
    - *Cumulus, stratocumulus*: the models of today, scaled to their layer.
 
    Near and far tiles hide the same share of the sky, which a test measures, also with a source that is no weather.
 
-6. **One light for all** (`cloudLight`). Light goes through a few rounds of bounces, each time losing what the substance absorbs. Three rules follow from depth and shape:
+7. **One light for all** (`cloudLight`). Light goes through a few rounds of bounces, each time losing what the substance absorbs. Three rules follow from depth and shape:
    - *Thin:* later rounds count for as much as there is to bounce on, 1 - exp(-1.5 depth). Before, thin cloud was too bright.
    - *Wide, flat and thick:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth). Before, rain clouds were lit from 900 m above their base on.
    - *A heap* keeps the rule it had.
 
    A scene adds a substance as `(material rust (type suspension) (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so.
 
-7. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So heaps and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up.
+8. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So heaps and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up.
 
-8. **A scene asks for weather by name,** `(planet (weather warm-front))`. The sky is turned until the best example is above the start, and `(weather today)`, or no name, keeps the present sky. `(cover .6)` sets how much of the planet clouds cover. Seven scenes look for faults of the renderer:
+9. **A scene asks for weather by name,** `(planet (weather warm-front))`. The sky is turned until the best example is above the start, and `(weather today)`, or no name, keeps the present sky. `(cover .6)` sets how much of the planet clouds cover. Seven scenes look for faults of the renderer:
 
    | Name | View that is hard to draw |
    | --- | --- |

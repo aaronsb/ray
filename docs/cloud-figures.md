@@ -10,6 +10,7 @@ The numbers behind the clouds of the planet, for [ADR-025](adr/ADR-025-clouds-of
 | Top of the weather, km | 8 at the poles, 18 in the tropics | [Stull](https://www.eoas.ubc.ca/books/Practical_Meteorology/prmet102/Ch06-clouds-v102b.pdf), table 6-1 |
 | Slope of a warm front | 1 in 150 here, 1 in 200 and 1 in 300 in sources | [Wikipedia](https://en.wikipedia.org/wiki/Warm_front), [Stull](https://www.eoas.ubc.ca/books/Practical_Meteorology/mse3/Ch12-Fronts.pdf) |
 | Optical depth | Thin below 3.6, thick above 23 | [ISCCP](https://isccp.giss.nasa.gov/analysis/climanal7.html) |
+| Storms and fronts | Most cells 50 to 100 km ahead of the front at the ground, and twice as many on days with a cold front. Of the days with storms, 20 to 40 % have a cold front in Germany | [Pacey and others 2023](https://nhess.copernicus.org/articles/23/3703/2023/) |
 | Share of each kind | In the record | [Li and others 2015](https://doi.org/10.5194/acp-15-519-2015), tables 1 and 2 |
 | Kinds by latitude, from ships | Below | [Warren and others 1988](https://www.osti.gov/servlets/purl/5415329), figure 11 |
 
