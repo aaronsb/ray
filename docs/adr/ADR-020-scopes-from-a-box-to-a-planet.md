@@ -95,6 +95,8 @@ The engine knows no module, pattern or app by name. An example with a module of 
 
 Patterns can stand in each other, since each is a scope. The Cornell box in the meadow is a room in a universe, and a pendant in the nave would be a table in a room in a universe. This is where the scopes of this record prove themselves.
 
+**Where it leads.** Once the way Ray works has settled, the folders can become three things that stand on their own: the library (`include/ray`, `engine` and the modules), example applications (`patterns` and `examples`), and one large application for worlds, which is made with the library like any other and has no name yet. Until then they stay in one repository, since a change to the engine still reaches all three at once. The time to cut has come when changes to the library no longer need changes in the other two.
+
 **Order.** Nothing moves while branches are open that touch the same files. Then in steps that each leave everything working: scenes into patterns, which moves no code; the plain shapes as the first module; land taken apart into landforms, plants and weather; the renderer freed from Qt's window, which is the hard one; and last `include/ray` with the example. What only an old experiment needs goes to the history, with a line in its record that says where.
 
 ## One measure: the angle
