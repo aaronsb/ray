@@ -11,6 +11,18 @@ Weather::Air::Air(int64_t seed, const Look& look) : seed(seed), look(look), plan
     comb = {Wave(seed, 90e3, 9), Wave(seed, 38e3, 10)};
     for (const auto& v : vortices)
         if (v.kind == Vortex::Low) lows.push_back(small3(v.before(1)));
+    // A low sits on the crest of the wave in its front, and the jet carries that
+    // wave along. In a sky with all kinds a low travels as fast as the jet at the
+    // latitude of the front and is younger, so that its warm front reaches out to
+    // the east and its cold front toward the equator and the west. In the older
+    // sky lows are slower and fall behind their crest.
+    if (look.kinds())
+        for (auto& v : vortices)
+            if (v.kind == Vortex::Low) {
+                constexpr double y2 = .70 * .70; // see cold(), and flow() for the jet
+                v.drift = (1.1 * y2 * (1 - y2) * 4 * (1 - .55 * y2) - .30) * 180 / M_PI;
+                v.turns *= .5;
+            }
     stir();
     const Vec home = unit(Planet::start);
     const F3 v = flow({F{} + float(home[0]), F{} + float(home[1]), F{} + float(home[2])}, 0);

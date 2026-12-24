@@ -68,7 +68,7 @@ static const std::vector<Zones> zones = {
     {"Cb", {W::Cumulonimbus}, {2, 5.5, 5, 6, 6, 10, 7, 5.5, 4, 8, 6}, .3}};
 
 int main(int argc, char** argv) {
-    const W weather(1);
+    const W weather(1, {"fair", .6});
     const auto ball = spread(240000);
     const auto all = columns(weather, ball, 4000);
     const double many = double(all.size());
@@ -115,21 +115,38 @@ int main(int argc, char** argv) {
         for (size_t g = 1; g < 4; ++g) check(middle[g] - middle[g - 1] > 100 * walks, "they are some hundred km apart");
     }
 
-    // Air turns around a low so that warm air moves in to the east of it and
-    // cold air to the west.
+    // A low sits on the crest of the wave in its front. Its warm front reaches
+    // out to the east, and its cold front toward the equator and the west, on both
+    // halves of the planet. East is where the planet turns to.
     {
-        std::vector<Vec> near;
-        std::vector<int> kind;
-        for (size_t k = 0; k < all.size(); ++k)
-            if (std::abs(all[k].front) < 60 && std::abs(all[k].warm) > .5 && all[k].pressure < -.12 && all[k].pressure > -.6) {
-                kind.push_back(all[k].warm > 0);
-                for (double e : {1e5, -1e5}) near.push_back(beside(ball[k], e, 0));
+        const Vec east = cross({0, 1, 0}, at(0, 0));
+        check(east[0] > .99 && beside(at(0, 0), 1e5, 0)[0] > 0 && at(0, 1)[0] > 0, "the maps have east on the right side");
+        double warm[2][8]{}, count[2][8]{}, wind[2][2]{}, winds[2][2]{};
+        for (int seed = 1; seed <= 5; ++seed) {
+            const W sky(seed, {"fair", .6});
+            const auto places = spread(80000);
+            const auto here = columns(sky, places, 60000);
+            for (size_t k = 0; k < places.size(); ++k) {
+                const auto& c = here[k];
+                if (std::abs(places[k][1]) < .5 || c.pressure > -.12 || c.pressure < -.6) continue;
+                const Vec &p = places[k], e = unit(cross({0, 1, 0}, p)), n = cross(p, e);
+                const int south = p[1] < 0, pole = south ? -1 : 1;
+                W::Column s[4];
+                sky.columns({beside(p, 1e5, 0), beside(p, -1e5, 0), beside(p, 0, 1e5), beside(p, 0, -1e5)}, 60000, s, 0);
+                // Pressure rises away from the low, which gives the way from it.
+                const double x = s[0].pressure - s[1].pressure, y = pole * (s[2].pressure - s[3].pressure);
+                if (std::abs(x) > 2 * std::abs(y)) wind[south][x > 0] += pole * dot(sky.along(p), n), ++winds[south][x > 0];
+                if (std::abs(c.front) > 60 || std::abs(c.warm) < .3) continue;
+                const int side = int(std::floor(std::atan2(x, y) / (M_PI / 4) + 8.5)) % 8; // 0 toward the pole, 2 east, 4 equator, 6 west
+                warm[south][side] += c.warm > 0, ++count[south][side];
             }
-        const auto sides = columns(weather, near, 30000);
-        double east[2]{}, count[2]{};
-        for (size_t k = 0; k < kind.size(); ++k) east[kind[k]] += sides[2 * k].pressure > sides[2 * k + 1].pressure, ++count[kind[k]];
-        printf("Near lows, %.0f %% of the warm fronts and %.0f %% of the cold ones lie to the east\n", 100 * east[1] / count[1], 100 * east[0] / count[0]);
-        check(east[1] / count[1] > .7 && east[0] / count[0] < .3, "warm fronts lie to the east of a low, and cold ones to the west");
+        }
+        for (int s = 0; s < 2; ++s) {
+            const double ahead = (warm[s][1] + warm[s][2]) / (count[s][1] + count[s][2]), behind = (warm[s][4] + warm[s][5]) / (count[s][4] + count[s][5]);
+            printf("In the %s, wind blows toward the pole on the east side of a low (%.2f) and away from it on the west (%.2f). Of the fronts to its east %.0f %% are warm, of those toward the equator and the west %.0f %%\n", s ? "south" : "north", wind[s][1] / winds[s][1], wind[s][0] / winds[s][0], 100 * ahead, 100 * behind);
+            check(wind[s][1] / winds[s][1] > .2 && wind[s][0] / winds[s][0] < -.1, "air turns around a low as the planet turns");
+            check(ahead > .65 && behind < .35, "warm fronts lie to the east of a low, and cold ones toward the equator and the west");
+        }
     }
 
     // Where one stretch of front ends and another begins, the sky on the cold
@@ -378,13 +395,13 @@ int main(int argc, char** argv) {
     // ---- A seed gives the same sky, and any seed one like it
     {
         const auto few = spread(6000);
-        const auto once = columns(weather, few, 700), again = columns(W(1), few, 700);
+        const auto once = columns(weather, few, 700), again = columns(W(1, {"fair", .6}), few, 700);
         bool same = true;
         for (size_t k = 0; k < few.size(); ++k)
             for (int s = 0; s < W::sheets; ++s) same &= once[k].layers[s].cover == again[k].layers[s].cover && once[k].layers[s].genus == again[k].layers[s].genus && once[k].layers[s].base == again[k].layers[s].base;
         check(same, "a seed always gives the same kinds");
         for (int seed = 2; seed < 6; ++seed) {
-            const auto other = columns(W(seed), spread(40000), 4000);
+            const auto other = columns(W(seed, {"fair", .6}), spread(40000), 4000);
             std::array<double, W::genera> sum{};
             double open = 0;
             for (const auto& c : other) {
@@ -415,6 +432,7 @@ int main(int argc, char** argv) {
     // hides them, are left out.
     {
         printf("Gaussians in the far field around a place on the ground, thousands, today and in sheets:\n");
+        const W older(1); // the sky without a name
         const auto count = [&](const Vec& eye, bool today) {
             std::vector<Vec> up;
             std::vector<double> far;
@@ -429,7 +447,7 @@ int main(int argc, char** argv) {
                 std::vector<float> c(up.size());
                 for (int part = 0; part < 6; ++part) {
                     const std::vector<Vec> ring(up.begin() + part * 1000, up.begin() + (part + 1) * 1000);
-                    weather.covers(ring, far[size_t(part) * 1000 + 500] / 450, &c[size_t(part) * 1000]);
+                    older.covers(ring, far[size_t(part) * 1000 + 500] / 450, &c[size_t(part) * 1000]);
                 }
                 for (size_t k = 0; k < up.size(); ++k) sum += c[k] > .012 && shows(far[k], 2500) ? each : 0;
             } else
@@ -467,7 +485,7 @@ int main(int argc, char** argv) {
         double least[2] = {1e30, 1e30};
         for (int round = 0; round < 5; ++round) {
             const double t = cpu();
-            weather.covers(some, 500, c.data());
+            older.covers(some, 500, c.data());
             const double u = cpu();
             weather.columns(some, 500, k.data());
             least[0] = std::min(least[0], (u - t) / 40000), least[1] = std::min(least[1], (cpu() - u) / 40000);
@@ -489,7 +507,7 @@ int main(int argc, char** argv) {
             write(to + "/" + name + ".bin", weather, up, 2 * wide / 600);
             // Storms, in km to the east and north.
             const W all(1, {"fair", .6});
-            const Vec e = unit(cross(from, {0, 1, 0})), n = cross(e, from);
+            const Vec e = unit(cross({0, 1, 0}, from)), n = cross(from, e);
             FILE* f = fopen((to + "/" + name + "-storms.csv").c_str(), "w");
             for (int face = 0; face < 6; ++face)
                 for (const auto& s : all.storms({face, Planet::levels - 1, 0, 0})) {
@@ -502,7 +520,7 @@ int main(int argc, char** argv) {
         FILE* places = fopen((to + "/places.csv").c_str(), "w");
         for (int s = 0; s < W::states; ++s) {
             const Vec from = weather.example(W::State(s));
-            fprintf(places, "%s;%.2f;%.2f\n", W::name(W::State(s)), std::asin(from[1]) * 180 / M_PI, std::atan2(from[2], from[0]) * 180 / M_PI);
+            fprintf(places, "%s;%.2f;%.2f\n", W::name(W::State(s)), std::asin(from[1]) * 180 / M_PI, std::atan2(from[0], from[2]) * 180 / M_PI);
             region(W::name(W::State(s)), from, s == W::Storm ? 1200e3 : 1500e3);
         }
         fclose(places);
