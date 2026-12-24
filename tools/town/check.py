@@ -185,14 +185,14 @@ class Stand:
 
 
 class Town:
-    def __init__(self, ground):
+    def __init__(self, ground, folder):
         self.ground = ground
-        text = (SCENES / "town-built.inc").read_text()
-        files = {m[1]: SCENES / m[2] for m in re.finditer(r'\(obj-mesh (\S+) "([^"]+)"\)', text)}
+        text = (folder / "town-built.inc").read_text()
+        files = {m[1]: folder / m[2] for m in re.finditer(r'\(obj-mesh (\S+) "([^"]+)"\)', text)}
         self.meshes = {f: Mesh(f) for f in sorted(set(files.values()))}
         self.stands = [Stand(files[m[1]].stem, self.meshes[files[m[1]]], [float(k) for k in m[2].split()], float(m[3] or 0))
                        for m in re.finditer(r"\(instance (\S+) \(at ([^)]+)\)(?: \(rotate 0 (\S+) 0\))? file-materials\)", text)]
-        for m in re.finditer(r"^; (house|floor) ([-0-9. ]+)$", (SCENES / "town-land.inc").read_text(), re.M):
+        for m in re.finditer(r"^; (house|floor) ([-0-9. ]+)$", (folder / "town-land.inc").read_text(), re.M):
             p = [float(k) for k in m[2].split()]
             home = [s for s in houses(self) if s.box[0] < (p[0] + p[2]) / 2 < s.box[2] and s.box[1] < (p[1] + p[3]) / 2 < s.box[3]]
             assert len(home) == 1, f"{len(home)} buildings around {m[0].strip()}"
@@ -203,17 +203,17 @@ class Town:
         assert all(s.parts for s in self.stands if not s.name.startswith("streets")), "a building that town-land.inc leaves out"
         assert len(self.stands) == text.count("(instance "), "an instance in a form that this script cannot read"
         self.names = re.findall(r"\(instance (\S+)", text)
-        text = (SCENES / "town-glass.inc").read_text()
-        self.glass = Mesh(SCENES / re.search(r'obj-mesh \S+ "([^"]+)"', text)[1])
+        text = (folder / "town-glass.inc").read_text()
+        self.glass = Mesh(folder / re.search(r'obj-mesh \S+ "([^"]+)"', text)[1])
         self.glass_at = [float(k) for m in re.finditer(r"\((?:at|rotate 0) ([^)]+)\)", text) for k in m[1].split()[:3]][:4]
         self.windows = {name: size for name, _, *size in cathedral.windows()}
         self.middle = np.array([0, 9., cathedral.Z0 - (cathedral.CROSS + cathedral.CHOIR) / 2])  # of the church
         self.tries = 12
         self.street_lamps = plan.read_lamps(SCENES / "town-streets.inc")
         self.floods = plan.read_lamps(SCENES / "town-floods.inc")
-        self.rooms = plan.read_lamps(SCENES / "town-rooms.inc")
+        self.rooms = plan.read_lamps(folder / "town-rooms.inc")
         self.streets = plan.find_streets(self.street_lamps)
-        self.views = [[float(k) for k in m.split()] for name in ("town-views.inc", "town-glass-views.inc") for m in re.findall(r"\(at ([^)]+)\)", (SCENES / name).read_text())]
+        self.views = [[float(k) for k in m.split()] for name in ("town-views.inc", "town-glass-views.inc") for m in re.findall(r"\(at ([^)]+)\)", (folder / name).read_text())]
 
 
 OPEN = "mast", "square-lamp", "uplight"  # posts without a floor
@@ -536,10 +536,11 @@ def plant_faults(town):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ground", type=Path, metavar="tool")
+    parser.add_argument("--town", type=Path, metavar="folder", default=SCENES / "models" / "town", help="what generate.py wrote")
     parser.add_argument("--faults", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
-        town = Town(generate.read_ground(folder, args.ground))
+        town = Town(generate.read_ground(folder, args.ground), args.town)
     lamps = [l.at[1] - float(town.ground.at(l.at[0], l.at[2])) for l in town.street_lamps]
     print(f"{len(houses(town))} buildings and {len(paving(town))} pieces of paving, of {len(town.meshes)} meshes with {sum(len(m.f) for m in town.meshes.values())} triangles, {len(town.rooms)} lamps in rooms, "
           f"{len(town.streets)} pieces of streets, street lamps {min(lamps):.2f} to {max(lamps):.2f} m above the ground")

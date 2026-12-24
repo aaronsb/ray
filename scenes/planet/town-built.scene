@@ -9,7 +9,7 @@
 (include "town-streets.inc")
 ; The floodlights are off, since no one plays. They would outshine the lamps:
 ; (include "town-floods.inc")
-(include "town-built.inc")
-(include "town-land.inc")
-(include "town-rooms.inc")
-(include "town-views.inc")
+(include "models/town/town-built.inc")
+(include "models/town/town-land.inc")
+(include "models/town/town-rooms.inc")
+(include "models/town/town-views.inc")

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Write the town that stands under the street lamps of scenes/planet.
 
-usage: generate.py --models folder [--ground tool]    the meshes, as the build does
-       generate.py --plan                             where they stand, by hand
-                                                      after a change
+usage: generate.py folder [--ground tool] [--seed n]
 
-buildings.py and cathedral.py shape the models from solids.py, and plan.py puts
-them beside the streets, which streets.py paves. --plan writes town-built.inc,
-town-glass.inc, town-land.inc, town-rooms.inc and two files with views in
-scenes/planet. The tool is ground.cpp,
-built, which knows the heights. Without it, this script builds one.
+The build runs this for scenes/planet/models/town. buildings.py and cathedral.py
+shape the models from solids.py, and plan.py puts them beside the streets, which
+streets.py paves. The folder gets the meshes, and six files that scenes include:
+town-built.inc, town-glass.inc, town-land.inc, town-rooms.inc and two with views.
+The tool is ground.cpp, built, which knows the heights. Without it, this script
+builds one. Another seed gives another town in the same streets.
 """
 import argparse
 import subprocess
@@ -42,11 +41,11 @@ def read_ground(folder, tool=None):
     return plan.Ground(out)
 
 
-def make_plan(tool=None):
+def make_plan(tool=None, seed=plan.SEED):
     with tempfile.TemporaryDirectory() as folder:
         ground = read_ground(folder, tool)
     made = {name: make() for name, make in models.MODELS.items()}
-    town = plan.Plan(ground, plan.read_lamps(SCENES / "town-streets.inc", SCENES / "town-floods.inc"), made)
+    town = plan.Plan(ground, plan.read_lamps(SCENES / "town-streets.inc", SCENES / "town-floods.inc"), made, seed)
     town.landmarks()
     town.houses(MOST)
     town.pieces = streets.pieces(ground, town.streets, [town.square, town.court])
@@ -55,17 +54,17 @@ def make_plan(tool=None):
 
 
 def write_plan(town, folder):
-    note = "; Written by tools/town/generate.py --plan: "
+    note = "; Written by tools/town/generate.py, as part of the build: "
     lines, by = [note + "the buildings of the town."], {}
     for p in town.placed:
         by.setdefault(p.model, []).append(p)
     for name, places in by.items():
         for k in range(0, len(places), plan.COPIES):
             mesh = f"town-{name}-{k // plan.COPIES}"
-            lines.append(f'(obj-mesh {mesh} "models/town/{name}.obj")')
+            lines.append(f'(obj-mesh {mesh} "{name}.obj")')
             lines += [f"(instance {mesh} (at {p.x:g} {p.y:g} {p.z:g})" + (f" (rotate 0 {p.turn} 0)" if p.turn else "") + " file-materials)" for p in places[k:k + plan.COPIES]]
     for name, x, y, z, _ in town.pieces:
-        lines.append(f'(obj-mesh town-{name} "models/town/{name}.obj")')
+        lines.append(f'(obj-mesh town-{name} "{name}.obj")')
         lines.append(f"(instance town-{name} (at {x:g} {y:g} {z:g}) file-materials)")
     (folder / "town-built.inc").write_text("\n".join(lines) + "\n")
     place = lambda p: " ".join(f"{k:.2f}".rstrip("0").rstrip(".") for k in p)
@@ -75,7 +74,7 @@ def write_plan(town, folder):
     (folder / "town-rooms.inc").write_text("\n".join(lines) + "\n")
     church = next(p for p in town.placed if p.model == "cathedral")
     lines = [note + "a pane in each window of", "; the cathedral. The materials are glass-rose-west, glass-aisle-south-1 and so on, see", "; tools/town/cathedral.py.",
-             '(obj-mesh town-glass "models/town/cathedral-glass.obj")', f"(instance town-glass (at {church.x:g} {church.y:g} {church.z:g}) (rotate 0 {church.turn} 0) file-materials)"]
+             '(obj-mesh town-glass "cathedral-glass.obj")', f"(instance town-glass (at {church.x:g} {church.y:g} {church.z:g}) (rotate 0 {church.turn} 0) file-materials)"]
     (folder / "town-glass.inc").write_text("\n".join(lines) + "\n")
 
     def views(name, title, list_):
@@ -104,21 +103,17 @@ def write_plan(town, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--models", type=Path, metavar="folder")
-    parser.add_argument("--plan", action="store_true")
+    parser.add_argument("folder", type=Path)
     parser.add_argument("--ground", type=Path, metavar="tool")
+    parser.add_argument("--seed", type=int, default=plan.SEED)
     args = parser.parse_args()
-    if not args.models and not args.plan:
-        parser.error("nothing to do")
-    town = make_plan(args.ground)
-    if args.models:
-        args.models.mkdir(parents=True, exist_ok=True)
-        for name, model in [*town.models.items(), *((p[0], p[4]) for p in town.pieces)]:
-            solids.write(model, args.models / f"{name}.obj", buildings.COLORS)
-        panes = cathedral.glass()
-        solids.write(panes, args.models / "cathedral-glass.obj", {m: (.8, .82, .8) for m, *_ in panes.solids})
-    if args.plan:
-        write_plan(town, SCENES)
+    town = make_plan(args.ground, args.seed)
+    args.folder.mkdir(parents=True, exist_ok=True)
+    for name, model in [*town.models.items(), *((p[0], p[4]) for p in town.pieces)]:
+        solids.write(model, args.folder / f"{name}.obj", buildings.COLORS)
+    panes = cathedral.glass()
+    solids.write(panes, args.folder / "cathedral-glass.obj", {m: (.8, .82, .8) for m, *_ in panes.solids})
+    write_plan(town, args.folder)
 
 
 if __name__ == "__main__":

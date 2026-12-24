@@ -204,20 +204,22 @@ if(Python3_FOUND AND NO_NUMPY EQUAL 0 AND NO_ROOM EQUAL 0)
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/landscape/generate.py ${PLANTS} --models
         DEPENDS ${GROWERS} COMMENT "Growing the plants of scenes/planet" VERBATIM)
-    # The houses of its town take 28 MB more. Its streets follow the
-    # ground, whose heights come from a small program.
+    # The houses of its town take 28 MB more. The files that say where they
+    # stand lie beside them. The streets follow the ground, whose heights come
+    # from a small program.
+    set(TOWN ${PLANTS}/town)
     add_executable(town_ground tools/town/ground.cpp)
     target_link_libraries(town_ground PRIVATE ray_land)
     file(GLOB MASONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/town/*.py)
     list(FILTER MASONS EXCLUDE REGEX "/(check|pictures)[.]py$")
-    add_custom_command(OUTPUT ${PLANTS}/town/town-hall.obj
+    add_custom_command(OUTPUT ${TOWN}/town-hall.obj ${TOWN}/town-built.inc ${TOWN}/town-land.inc ${TOWN}/town-rooms.inc ${TOWN}/town-glass.inc ${TOWN}/town-views.inc ${TOWN}/town-glass-views.inc
         COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
-            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/generate.py --models ${PLANTS}/town --ground $<TARGET_FILE:town_ground>
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/generate.py ${TOWN} --ground $<TARGET_FILE:town_ground>
         DEPENDS ${MASONS} town_ground ${CMAKE_SOURCE_DIR}/scenes/planet/town-streets.inc ${CMAKE_SOURCE_DIR}/scenes/planet/town-floods.inc
         COMMENT "Building the houses of scenes/planet" VERBATIM)
-    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj ${PLANTS}/town/town-hall.obj)
+    add_custom_target(planet_models ALL DEPENDS ${PLANTS}/covers.obj ${TOWN}/town-built.inc)
 else()
-    message(WARNING "The build leaves out scenes/planet, since their plants cannot be grown. That takes Python 3 with NumPy, and a source folder that can be written to.")
+    message(WARNING "The build leaves out all scenes in scenes/planet, since it cannot grow their plants or build their town. That takes Python 3 with NumPy, and a source folder that can be written to.")
 endif()
 
 include(CTest)

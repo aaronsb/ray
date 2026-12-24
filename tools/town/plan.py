@@ -10,6 +10,7 @@ from cathedral import Z0
 
 
 ROAD = 5.      # from the middle of a street to its edge
+SEED = 11      # which houses stand where
 HEAD = 7.      # height of a street lamp above the ground
 FLOOR = .15    # a floor lies this far above the highest ground below the house
 HALLS = "market", "town-hall", "cathedral"  # one walks in, so their floors lie above the grass too
@@ -136,13 +137,13 @@ def overlap(a, b, gap=0.):
 
 
 class Plan:
-    def __init__(self, ground, lamps, models):
+    def __init__(self, ground, lamps, models, seed):
         self.ground, self.lamps, self.models = ground, lamps, models
         self.streets = find_streets([l for l in lamps if l.lumens == 5500])
         self.floods = [l for l in lamps if l.lumens > 1e5]
         self.placed = []
         self.keep = []  # boxes where no house may stand
-        self.rng = np.random.default_rng(11)
+        self.rng = np.random.default_rng(seed)
 
     def spot(self, name, x, z, turn, reach=None):
         """A building at a place, with its floor above the ground, or None if

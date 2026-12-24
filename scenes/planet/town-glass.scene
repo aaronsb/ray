@@ -6,9 +6,9 @@
 ; F7 walks or flies, two taps on space start and end flight.
 (include "world.inc")
 (sun (azimuth 276) (elevation 30) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(include "town-built.inc")
-(include "town-land.inc")
-(include "town-glass.inc")
+(include "models/town/town-built.inc")
+(include "models/town/town-land.inc")
+(include "models/town/town-glass.inc")
 ; A cloud covers the sun at the start, and has gone by after 300 s.
 (wind (speed 9) (azimuth 115) (blown 300))
-(include "town-glass-views.inc")
+(include "models/town/town-glass-views.inc")
