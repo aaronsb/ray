@@ -151,6 +151,7 @@ endfunction()
 
 add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/main.cpp
+    src/apps/ray/commands.cpp
     src/apps/ray/scene_session.cpp
     src/apps/ray/scene_editor.cpp
     src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
@@ -165,6 +166,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
     src/apps/ray/stats.cpp
+    src/apps/ray/terminal.cpp
+    src/apps/ray/console.cpp
     src/apps/ray/frame_stats.cpp
 )
 
@@ -230,7 +233,7 @@ if(BUILD_TESTING)
     endif()
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
-        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp)
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
     target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
     add_test(NAME scene-runtime COMMAND scene_runtime_test)
     if(Python3_FOUND)
@@ -242,6 +245,9 @@ if(BUILD_TESTING)
     add_executable(land_frame_test tests/land_frame.cpp)
     target_link_libraries(land_frame_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME land_frame COMMAND land_frame_test)
+    add_executable(place_test tests/place.cpp)
+    target_link_libraries(place_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME place COMMAND place_test)
     add_executable(light_memory_test tests/light_memory.cpp)
     target_link_libraries(light_memory_test PRIVATE ray_scene)
     add_test(NAME light_memory COMMAND light_memory_test)
@@ -254,6 +260,21 @@ if(BUILD_TESTING)
     add_test(NAME focus COMMAND focus_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
+    add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
+    target_link_libraries(commands_test PRIVATE Qt6::Gui)
+    target_compile_definitions(commands_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
+    add_test(NAME commands COMMAND commands_test ${CMAKE_SOURCE_DIR}/docs/scene-controls.md)
+    add_executable(command_controls_test tests/command_controls.cpp src/apps/ray/scene_session.cpp
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
+    target_link_libraries(command_controls_test PRIVATE raycore Qt6::Widgets ray_physics)
+    add_test(NAME command_controls COMMAND command_controls_test)
+    set_tests_properties(command_controls PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(terminal_test tests/terminal.cpp src/apps/ray/console.cpp src/apps/ray/terminal.cpp src/apps/ray/stats.cpp src/apps/ray/commands.cpp)
+        target_link_libraries(terminal_test PRIVATE Qt6::Gui util)
+        add_test(NAME terminal COMMAND terminal_test)
+    endif()
     add_executable(land_test tests/land.cpp)
     target_link_libraries(land_test PRIVATE ray_land Threads::Threads)
     add_test(NAME land COMMAND land_test)

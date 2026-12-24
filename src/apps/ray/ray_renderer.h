@@ -1,8 +1,11 @@
 #pragma once
 
+#include "commands.h"
 #include "focus.h"
 #include "physics.h"
+#include "place.h"
 #include "pointer_hold.h"
+#include "spot.h"
 #include "walker.h"
 #include <QJsonArray>
 #include <QSet>
@@ -192,7 +195,12 @@ public:
     void releaseResources() override;
     void startNextFrame() override;
 
+    // Keys and commands. A key looks up its command in commands.h, which changes
+    // the setting that holds now.
     bool fieldKey(int key);
+    commands::Here here() const;
+    QJsonArray setting(const QString& command) const;
+    bool fieldCommand(const QString& name, bool on);
     bool viewpoint(const std::string& name);
     bool queueSplatExport(const QString& path, int views, int frames);
     bool exporting() const { return !m_exportPath.isEmpty(); }
@@ -263,6 +271,11 @@ public:
     bool moveMesh(int index, float x, float y, float z);
     void rotateFirstMeshInstance(float ax, float ay, float az, float degrees);  // world-space axis
     void turn(float degrees); // to the left, on the spot
+    // The address of the camera on a planet, and a jump to another one.
+    std::optional<Place> place() const;
+    std::optional<Spot> spot() const;
+    // The remark says why not, or what to know about the place.
+    bool goTo(const Place& to, std::string* remark = nullptr);
     void setAutoSpin(bool on) { m_autoSpin = on; m_window->requestUpdate(); }
     void setOrbitSpeed(float degreesPerSecond) {
         m_orbitSpeed = degreesPerSecond;
@@ -341,6 +354,7 @@ private:
     bool m_flying = false; // while walking on a land
     bool m_walking = false, m_walkBusy = false;
     void buildWalker();
+    void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void lookFrom(const parametric::Vec3& eye);
@@ -472,7 +486,7 @@ private:
     void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
-    bool splatKey(int key);
+    bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
@@ -538,6 +552,8 @@ private:
     bool m_autoSpin = false;       // Spin the first instance every frame
     float m_orbitSpeed = 0;
     std::array<float, 5> m_reportedOrbit{};
+    std::optional<Place> m_reportedPlace;
+    std::optional<Place> m_recordedPlace; // of the last frame, for pictures of it
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later
@@ -746,6 +762,8 @@ public:
 
     RayRenderer* renderer() const { return m_renderer; }
     bool setWalking(bool on);
+    // Runs a command as if it had been typed. Keys use it.
+    std::function<bool(const QJsonArray&)> command;
 
     // Screenshot on start: takes screenshot after N frames then optionally exits
     void setScreenshotOnStart(const QString& filename, uint32_t waitFrames = 30, bool exitAfter = true) {
@@ -779,8 +797,10 @@ signals:
     void exposureChanged(float stops, bool adapts);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
+    void placeChanged(); // on a planet
     void bodiesChanged(const std::vector<PhysicsWorld::Instance>&, int selected, bool paused);
     void walkChanged(bool on);
+    void arrived(); // where goto has sent the camera
     void closeRequested();
 
 public slots:
