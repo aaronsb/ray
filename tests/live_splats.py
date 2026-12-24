@@ -1,6 +1,7 @@
 """GPU regression test for a live scene shown as splats, and for moving meshes."""
 from pathlib import Path
 import json
+import random
 import subprocess
 import tempfile
 import time
@@ -253,9 +254,61 @@ def test_bodies_dropped_after_placing(folder):
     print(f"Bodies dropped after placing stay visible, {error:.2f} from the traced picture.")
 
 
+def test_background_between_splats(folder):
+    # Splats must dim the background by what they cover, both as live splats of
+    # the meshes and as levels of a land. The same tree stands before a black and
+    # before a bright one. Rooms and black backgrounds alone do not show a wrong
+    # transmittance.
+    random.seed(4)
+    corners = []
+    for _ in range(4000):  # leaves that face any way, smaller than a pixel, or they stay triangles
+        at = [random.gauss(0, 8) for _ in range(3)]
+        corners += [[k + random.gauss(0, .25) for k in at] for _ in range(3)]
+    (folder / "ball.obj").write_text("".join("v %.4f %.4f %.4f\n" % tuple(v) for v in corners) +
+                                     "".join("f %d %d %d\n" % (k, k + 1, k + 2) for k in range(1, len(corners), 3)))
+    # Levels need 32 meshes and 8 copies. All but one are behind the camera.
+    text = """(physics off)
+(background %s)
+(sun (intensity 0) (ambient 1))
+(render (caustics off) (focal-length 12))
+(material leaf (type diffuse) (rgb 0.5 0.5 0.5))
+(obj-mesh ball "ball.obj")
+(camera (at 0 0 0) (target 0 0 -10))
+(instance ball (at 0 0 -75) leaf)
+""" + "".join("(instance ball (at %d 0 900) leaf)\n" % (40*k - 620) for k in range(31))
+    views = {}
+    for ground, color in (("black", "0 0 0"), ("bright", "0.8 0.8 0.8")):
+        scene = folder / f"{ground}.scene"
+        scene.write_text(text.replace("%s", color))
+        with Viewer(scene) as viewer:
+            views[ground, "traced"] = viewer.image(folder / "traced.png")
+            viewer.send("splat-levels", True)
+            viewer.wait(lambda: "Splat levels:" in viewer.output())
+            viewer.send("level-pixels", 1, .6)
+            views[ground, "levels"] = viewer.image(folder / "levels.png")
+            viewer.send("splat-levels", False)
+            viewer.send("show-splats", True)
+            viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+            views[ground, "live"] = viewer.image(folder / "live.png")
+    empty = views["bright", "traced"].getpixel((2, 2))[1]
+    assert empty > 100 and views["black", "traced"].getpixel((2, 2))[1] == 0
+    for name in ("levels", "live"):
+        assert difference(views["bright", "traced"], views["bright", name]) > .1, f"{name}: the tree is still traced"
+        # Of the bright background, a pixel loses the share that the leaves cover,
+        # and that share of their color it shows before the black one.
+        dark, bright = (list(views[ground, name].getchannel("G").getdata()) for ground in ("black", "bright"))
+        cover = [1 - (b-d)/empty for d, b in zip(dark, bright)]
+        leaf = sum(d*c for d, c in zip(dark, cover)) / max(1, sum(c*c for c in cover))
+        off = [abs(d - leaf*c) for d, c in zip(dark, cover)]
+        print(f"{name}: leaves of {leaf:.0f}, {max(cover):.2f} covered at most, {sum(off)/len(off):.3f} of 255 off on average, {max(off):.1f} at most")
+        assert max(cover) > .5 and leaf > 50, f"{name}: the tree does not show"
+        assert sum(off)/len(off) < .3 and max(off) < 12, f"{name}: splats dim the background by something else than they cover"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_live_splats(Path(folder))
         test_bounce_light_catches_up(Path(folder))
         test_moving_mesh_keeps_bounce_light(Path(folder))
         test_bodies_dropped_after_placing(Path(folder))
+        test_background_between_splats(Path(folder))
