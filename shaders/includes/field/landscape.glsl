@@ -255,7 +255,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
     uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
-    // Where the wide cell has enough rays, the rest can come a little later.
+    // Where the wide cell knows enough, the rest can come a little later.
     if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
