@@ -157,8 +157,8 @@ def test_cloud_before_glass(directory):
 
 def test_traced_depth(directory):
     # The depth buffer drops splats that the comparison in splat_color.frag would
-    # drop too, and no others: under trees, from
-    # orbit, in a storm with wide clouds, and where rays hit nothing.
+    # drop too, and no others: under trees, from orbit, in a storm with wide
+    # clouds, and where rays hit nothing.
     world = MEADOW.with_name("world.inc").resolve()
     views = {name: MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"')
              for name in ("forest", "orbit", "weather-storm")}
