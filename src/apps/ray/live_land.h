@@ -208,6 +208,7 @@ struct RayRenderer::LiveLand {
     static void fillClouds(const std::vector<Cast>& clouds, QVector3D around, QVector3D sun, float reach, char* to);
     uint64_t mappedAt = 0;
     bool dropMaps = false;     // those in work are for another place
+    bool again = false;        // new maps are due, whatever the camera does
     std::optional<Place> going;
     std::string body;          // its name in an address
     bool movable() const;      // nothing holds the scene to its start

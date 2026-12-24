@@ -1,5 +1,6 @@
 // The camera on a planet, from the ground to far out: the scene may follow it
 // without a change in the picture, and the mouse turns it the same everywhere.
+#include "../src/apps/ray/place.h"
 #include "../src/apps/ray/ray_camera.h"
 #include <algorithm>
 #include <cstdio>
@@ -128,6 +129,28 @@ int main() {
         }
     printf("Near the ground it differs from azimuth and elevation by %.2g\n", off);
     check(off < 2e-5, "near the ground the mouse does what it always did");
+
+    // An address may look straight down or up, where a last bit decides on which
+    // side of the vertical the view is. The mouse does the same there as next to
+    // it, and does not get past the stop.
+    int wrong = 0, past = 0;
+    for (const double height : {2., 900., 9e4})
+        for (const Vec& over : places())
+            for (int k = 0; k < 40; ++k) {
+                auto p = Place::of("1", over, {1, 0, 0});
+                p.latitude = std::clamp(p.latitude + .37 * k, -90., 90.), p.longitude += 1.13 * k, p.height = height, p.heading = 9 * k, p.pitch = k % 2 ? -90 : 90;
+                auto q = p;
+                q.pitch *= .9999;
+                const auto f = LandFrame::above(p.world());
+                RayCamera a, b;
+                a.stand(f, p.world(), p.forward(), p.right()), b.stand(f, q.world(), q.forward(), q.right());
+                a.look(.3f, 0), b.look(.3f, 0);
+                wrong += (a.up() - b.up()).length() > .01f;
+                for (int j = 0; j < 20; ++j) a.look(0, k % 2 ? .02f : -.02f);
+                past += dot(a.worldUp(), unit(a.world())) < -1e-3;
+            }
+    printf("Straight up or down: %d turn to the wrong side, %d get past the stop\n", wrong, past);
+    check(!wrong && !past, "a view straight down or up behaves like one next to it");
 
     // From far out, leaning any way, down to the ground. The horizon levels
     // itself on the way, without a jerk, and what is ahead stays ahead.

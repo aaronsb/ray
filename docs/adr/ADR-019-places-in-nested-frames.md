@@ -52,7 +52,7 @@ A camera that knows only its azimuth and elevation has a pole straight below it,
 | below 100 km | level against the ground below the eye | around the vertical, with a stop at 86 degrees | right along the ground, up away from it |
 | above 1,000 km | none, the camera is free | around the axes of the picture, with no stop | along the axes of the picture |
 
-In between, one goes over into the other with the logarithm of the height. Both heights are guesses until somebody has flown with them. A camera that comes down leaning levels itself, by about 33 degrees a second at most, and only while it moves or turns. One that rests keeps every bit, or a still picture would never settle.
+In between, one goes over into the other with the logarithm of the height. Both heights are guesses until somebody has flown with them. A camera that comes down leaning levels itself, and only while it moves or turns: by about 33 degrees a second at most while it moves, and faster while the mouse turns it. One that rests keeps every bit, or a still picture would never settle.
 
 An address has no roll, so a view from one is level. Where it looks straight up or down, its heading is that of the top of the picture.
 

@@ -1297,14 +1297,18 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     QVector3D sun;
     r.m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
     const auto off = frame.toScene(mapped) - eye;
-    const bool stale = QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
+    // An export of several views keeps the frame of the first one, for its
+    // cameras and for all it writes.
+    const bool held = !first && r.m_bakeViews > 1;
+    const bool stale = again || QVector2D(off.x(), off.z()).length() > 250 || (mappedEarly && (!pending || now < 300)) || (weather && !cloudReach) ||
                        QVector3D::dotProduct(sun, mappedSun) < .99998f; // a third of a degree
     if (maps.empty() && (first || (stale && now > mappedAt + 8))) {
         // The scene moves together with its maps, unless it has things that
         // cannot turn with it.
         next = frame;
         static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
-        if (movable() && !fixed && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        if (movable() && !fixed && !held && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        again = false;
         const auto around = next.toScene(eyeWorld);
         sun = next.fromScene(frame, sun);
         // Clouds reach further, so their map lasts for longer. From high up it
@@ -1355,6 +1359,10 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     maps[0].get();
     maps.clear();
     if (std::exchange(dropMaps, false)) return;
+    if (held && next.at != frame.at) { // asked for before the export began
+        again = true, cloudReach = 0;
+        return;
+    }
     if (next.at != frame.at) {
         if (nextClouds) sky = nextSky, skyTime = nextSkyTime;
         move(cmd, next);

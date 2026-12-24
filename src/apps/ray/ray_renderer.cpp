@@ -198,6 +198,7 @@ void RayRenderer::initResources() {
 
         m_materials.overrideDispersion(m_dispersionOverride);
         if (sceneData.camera) applyCamera(*sceneData.camera);
+        else if (m_land) m_land->cameraFromStart();
         m_initialCamera = m_camera;
         m_viewpoints = std::move(sceneData.viewpoints);
         m_walkHeight = sceneData.walkHeight;

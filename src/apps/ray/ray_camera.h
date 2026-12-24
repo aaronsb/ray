@@ -296,7 +296,7 @@ class RayCamera {
         using namespace land_math;
         const double free = freedom(height());
         const Vec up = unit(m_body->at), top = worldUp(), side = m_body->turn({1, 0, 0});
-        const bool upright = dot(top, up) >= 0;
+        const bool upright = dot(top, up) >= -1e-6; // straight down it is 0, but for rounding
         // Near the ground the view turns around the vertical, and stops short
         // of it. A view that came down steeper than that may stay, not go on.
         if (upright) {
@@ -320,7 +320,8 @@ class RayCamera {
         if (hold <= 0 || steep < 1e-6) return;
         const double lean = std::atan2(dot(look, cross(side, wanted)), dot(side, wanted));
         const double held = share < 1 ? std::clamp((steep - .07) / .2, 0., 1.) : 1;
-        // No faster than about 33 degrees a second, also from upside down.
+        // While the camera moves, no faster than about 33 degrees a second, also
+        // from upside down. The mouse levels it by a share of its own turn.
         const double gentle = std::clamp(lean, -.35, .35) * share * held, by = (std::abs(lean) < 1e-3 && steep > .07 ? lean : share < 1 ? gentle : lean) * hold;
         if (by != 0) m_body->turn = (Attitude::about(look, by) * m_body->turn).unit();
     }
