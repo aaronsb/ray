@@ -405,12 +405,30 @@ int main() {
                 }
             return std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; });
         };
-        std::vector<std::array<float, 3>> heaps, spread;
+        const auto widest = [](const BodyGroups& g) { return (*std::max_element(g.ball, g.ball + g.groups, [](const auto& a, const auto& b) { return a[3] < b[3]; }))[3]; };
+        BodyGroups::Places heaps, spread, many;
         for (int i = 0; i < 80; ++i) heaps.push_back({(i % 2 ? 1000.f : 0.f) + .6f * float(i % 5), .6f * float(i / 20), .6f * float(i % 4)});
+        const BodyGroups two(heaps, 5, .5f), none;
+        check(two.groups == 2 && two.first == 5 && two.count == 80 && two.end[0] == 40 && fits(two, heaps, .5f) && widest(two) < 5, "two heaps far apart are two small groups");
+        // One body on its way from the first heap to the other.
+        for (const float x : {5.f, 12.f, 500.f, 990.f})
+            for (const bool early : {false, true}) {
+                auto at = heaps;
+                at.insert(early ? at.begin() : at.end(), {x, 0, 0});
+                const BodyGroups g(at, 5, .5f);
+                check(g.groups <= 3 && fits(g, at, .5f) && widest(g) < 5, "a body between two heaps does not join them");
+            }
+        // Twelve heaps in a row, 100 m apart. Four pairs have to share a group.
+        for (int i = 0; i < 128; ++i) many.push_back({100.f * float(i % 12) + .6f * float(i % 5), 0, .6f * float(i % 4)});
+        const BodyGroups row(many, 5, .5f);
+        check(row.groups <= BodyGroups::most && fits(row, many, .5f) && widest(row) < 70, "of more than eight heaps neighbors share a group");
         for (int i = 0; i < 128; ++i) spread.push_back({37.f * float(i % 12), 0, 41.f * float(i / 12)});
-        const BodyGroups two(heaps, 5, .5f), many(spread, 5, .5f), none;
-        check(two.groups == 2 && two.first == 5 && two.count == 80 && two.end[0] == 40 && two.ball[0][3] < 5 && two.ball[1][3] < 5, "two heaps far apart are two small groups");
-        check(fits(two, heaps, .5f) && fits(many, spread, .5f) && many.groups == BodyGroups::most, "each body is in one group, and in its ball");
+        const BodyGroups far(spread, 5, .5f);
+        const auto began = std::chrono::steady_clock::now();
+        for (int i = 0; i < 1000; ++i) check(BodyGroups(spread, uint32_t(i), .5f).groups == far.groups, "the same bodies give the same groups");
+        const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        printf("Twelve heaps 100 m apart: %u groups, the widest ball %.0f m. 128 bodies over 407 by 410 m: %u groups, %.0f m, in %.0f us\n", row.groups, widest(row), far.groups, widest(far), took);
+        check(fits(far, spread, .5f) && widest(far) < 260, "bodies all over the place share groups with their neighbors");
         check(none.groups == 0, "without bodies there is no group");
     }
     if (failures) return printf("%d failed\n", failures), 1;
