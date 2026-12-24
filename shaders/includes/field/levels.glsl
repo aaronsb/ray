@@ -121,9 +121,10 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.cov *= mix(1.,pickedSharp*pickedSharp,s.spread);
     // The splat covers as many pixels as the pieces in it show. The vertex
     // shader widens it by the same .3 square pixels.
-    vec3 dx = (right-slope.x*forward)*(focal/z), dy = (down-slope.y*forward)*(focal/z);
-    float xx = dot(dx,s.cov*dx)+.3, yy = dot(dy,s.cov*dy)+.3, xy = dot(dx,s.cov*dy);
-    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*(focal/z)*(focal/z);
+    Flat f;
+    if (!flatten(s.cov,d,right,down,forward,focal,screen,f)) return false;
+    float xx = dot(f.dx,s.cov*f.dx)+.3, yy = dot(f.dy,s.cov*f.dy)+.3, xy = dot(f.dx,s.cov*f.dy);
+    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*f.scale*f.scale;
     float cover = shown/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
     s.alpha = mix(min(.99,cover),1.-exp(-cover),s.spread);
     return true;
