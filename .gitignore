@@ -1,6 +1,7 @@
 build/
 *.png
 !docs/media/*.png
+!content/surfaces/*/grain.png
 .cache/
 compile_commands.json
 

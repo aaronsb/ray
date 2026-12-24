@@ -1,0 +1,15 @@
+; Plain clay tiles for a pitched roof, ten across and sixteen down.
+; The build makes the pictures from grain.png, into surfaces/rooftile of the build folder.
+(surface
+  (recipe rooftile)
+  (tile 2)               ; meters to the next copy, across and up
+  (depth 0.020)          ; meters from black to white in the height
+  (mean 0.407508 0.111022 0.046608)  ; linear color of the whole picture
+  (piece-mean 0.420085 0.114049 0.047706)  ; and of each piece without the joints
+  (color "color.png")    ; sRGB
+  (height "height.png")  ; linear, black is deepest
+  (rough "rough.png")    ; linear, 0 polished, 1 dull
+  (block "block.png")    ; the number of each piece, 0 for the joints
+  (palette "palette.csv"); its middle in the picture and a color to choose from
+  (license "MIT, as the rest of Ray")
+  (source "Fired clay from OpenAI's image generation, in grain.png. Courses, edges, height, roughness and tile numbers from a procedural bake by Omar, tools/surfaces/bake.cpp."))

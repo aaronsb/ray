@@ -1,0 +1,12 @@
+; Old lime plaster with a few hairlines.
+; The build makes the pictures from grain.png, into surfaces/plaster of the build folder.
+(surface
+  (recipe plaster)
+  (tile 2)               ; meters to the next copy, across and up
+  (depth 0.006)          ; meters from black to white in the height
+  (mean 0.721741 0.651788 0.556911)  ; linear color of the whole picture
+  (color "color.png")    ; sRGB
+  (height "height.png")  ; linear, black is deepest
+  (rough "rough.png")    ; linear, 0 polished, 1 dull
+  (license "MIT, as the rest of Ray")
+  (source "Lime plaster from OpenAI's image generation, in grain.png. Trowel marks, wash, hairlines, height and roughness from a procedural bake by Omar, tools/surfaces/bake.cpp."))
