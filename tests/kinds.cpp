@@ -1,0 +1,397 @@
+// Which kinds of clouds occur where: that they follow the weather as in the
+// atlas of the WMO, and cover about as much as satellites and ships find.
+// `kinds_test --maps folder` also writes what tools/sky/maps.py draws.
+#include "kinds_maps.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <ctime>
+#include <functional>
+#include <thread>
+
+using namespace maps;
+using W = Weather;
+static int failures = 0;
+static void check(bool ok, const char* what) {
+    if (!ok) printf("FAILED: %s\n", what), ++failures;
+}
+static void parallel(size_t count, const std::function<void(size_t)>& work) {
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> pool;
+    for (int k = 0; k < 12; ++k)
+        pool.emplace_back([&] { for (size_t i; (i = next++) < count;) work(i); });
+    for (auto& t : pool) t.join();
+}
+// Places spread evenly over the ball, on a spiral.
+static std::vector<Vec> spread(int count) {
+    std::vector<Vec> out;
+    for (int k = 0; k < count; ++k) {
+        const double y = 1 - (2 * k + 1.) / count, r = std::sqrt(1 - y * y), a = k * M_PI * (3 - std::sqrt(5.));
+        out.push_back({r * std::cos(a), y, r * std::sin(a)});
+    }
+    return out;
+}
+static std::vector<W::Column> columns(const W& weather, const std::vector<Vec>& up, double cell) {
+    std::vector<W::Column> out(up.size());
+    parallel((up.size() + 4095) / 4096, [&](size_t k) {
+        const std::vector<Vec> some(up.begin() + k * 4096, up.begin() + std::min(up.size(), (k + 1) * 4096));
+        weather.columns(some, cell, &out[k * 4096]);
+    });
+    return out;
+}
+static float cover(const W::Column& c, W::Genus g) {
+    float sum = 0;
+    for (const auto& l : c.layers) sum += l.genus == g ? l.cover : 0;
+    return sum;
+}
+
+// Li and others 2015, doi:10.5194/acp-15-519-2015, tables 1 and 2: single and
+// in several layers, mean of day and night, over land and over ocean, percent.
+// The planet has no sea yet, so land is what counts.
+struct Seen { const char* name; std::vector<W::Genus> kinds; double land, ocean; };
+static const std::vector<Seen> satellite = {
+    {"Ci, Cc, Cs", {W::Cirrus, W::Cirrocumulus, W::Cirrostratus}, 26.4, 27.4}, {"As", {W::Altostratus}, 13.8, 10.3}, {"Ac", {W::Altocumulus}, 12.7, 10.4},
+    {"St, Sc", {W::Stratus, W::Stratocumulus}, 14.1, 33.6}, {"Cu", {W::Cumulus}, 7.2, 12.7}, {"Ns", {W::Nimbostratus}, 5.6, 5.7}, {"Cb", {W::Cumulonimbus}, 1.2, 1.2}};
+
+// Warren and others 1988, NCAR/TN-317, figure 11 (d): what ships saw from below
+// in September to November, over the ocean, percent, read from the curves by
+// eye. St holds Sc and fog, As holds Ac.
+static const std::array<double, 11> ships{-60, -45, -30, -15, 0, 8, 15, 30, 45, 60, 75};
+struct Zones { const char* name; std::vector<W::Genus> kinds; std::array<double, 11> amount; double alike; };
+static const std::vector<Zones> zones = {
+    {"Ci, Cc, Cs", {W::Cirrus, W::Cirrocumulus, W::Cirrostratus}, {16, 13.5, 11, 8, 12, 18, 14, 11, 12, 13, 15}, .3},
+    {"As, Ac", {W::Altostratus, W::Altocumulus}, {25, 24, 22.5, 18, 21, 32.5, 20, 19, 25, 26.5, 25}, .5},
+    {"St, Sc", {W::Stratus, W::Stratocumulus}, {62, 47, 33, 26.5, 18, 25, 17, 22, 50, 50, 57}, .6},
+    {"Cu", {W::Cumulus}, {5.5, 7, 11.5, 15, 17, 15.5, 17, 15, 8.5, 6, 2.5}, .6},
+    {"Ns", {W::Nimbostratus}, {17, 10, 3.5, 2, 2, 5, 2, 2.5, 8.5, 14, 14.5}, .5},
+    {"Cb", {W::Cumulonimbus}, {2, 5.5, 5, 6, 6, 10, 7, 5.5, 4, 8, 6}, .3}};
+
+int main(int argc, char** argv) {
+    const W weather(1);
+    const auto ball = spread(240000);
+    const auto all = columns(weather, ball, 4000);
+    const double many = double(all.size());
+
+    // ---- What a front brings, one after the other
+    {
+        const auto some = spread(120000);
+        const auto near = columns(weather, some, 30000);
+        const std::array<W::Genus, 4> order{W::Nimbostratus, W::Altostratus, W::Cirrostratus, W::Cirrus};
+        std::array<double, 4> middle{};
+        double off = 0, steps = 0;
+        int walks = 0, right = 0, tried = 0;
+        for (size_t k = 0; k < some.size() && walks < 120; k += 1) {
+            if (std::abs(near[k].front) > 25 || near[k].warm < .7) continue;
+            ++tried;
+            // Straight into the cold air, over 1600 km.
+            const auto side = columns(weather, {beside(some[k], 6e4, 0), beside(some[k], -6e4, 0), beside(some[k], 0, 6e4), beside(some[k], 0, -6e4)}, 30000);
+            const double e = side[0].front - side[1].front, n = side[2].front - side[3].front, r = std::hypot(e, n) + 1e-9;
+            std::vector<Vec> path;
+            for (int i = 0; i < 64; ++i)
+                for (int j = -4; j <= 4; ++j) path.push_back(beside(some[k], e / r * i * 25e3 - n / r * j * 2e4, n / r * i * 25e3 + e / r * j * 2e4));
+            const auto sky = columns(weather, path, 20000);
+            // Not where the path meets another front.
+            bool plain = true;
+            for (int i = 0; i < 64; ++i) plain &= std::abs(sky[size_t(i) * 9 + 4].front - i * 25.) < 100 + 8. * i && (i > 50 || sky[size_t(i) * 9 + 4].warm > .5);
+            if (!plain) continue;
+            ++walks;
+            std::array<double, 4> sum{}, place{};
+            for (size_t i = 0; i < sky.size(); ++i)
+                for (int g = 0; g < 4; ++g) {
+                    const double c = cover(sky[i], order[size_t(g)]);
+                    sum[size_t(g)] += c, place[size_t(g)] += c * double(i / 9) * 25;
+                }
+            for (int i = 0; i < 64; ++i) off += std::pow(sky[size_t(i) * 9 + 4].front - i * 25., 2), ++steps;
+            bool ordered = true;
+            for (size_t g = 0; g < 4; ++g) place[g] /= sum[g] + 1e-9, middle[g] += place[g], ordered &= sum[g] > 5 && (!g || place[g] > place[g - 1]);
+            right += ordered;
+        }
+        printf("%d straight paths ahead of warm fronts (of %d tried): distances to the front are right to %.0f km\n  the middle of", walks, tried, std::sqrt(off / std::max(1., steps)));
+        for (size_t g = 0; g < 4; ++g) printf(" %s %.0f km%s", W::name(order[g]), middle[g] / std::max(1, walks), g < 3 ? "," : "");
+        printf("\n  in this order on %d\n", right);
+        check(walks >= 20, "there are warm fronts");
+        check(right >= .9 * walks, "nimbostratus, altostratus, cirrostratus and cirrus follow each other ahead of a warm front");
+        for (size_t g = 1; g < 4; ++g) check(middle[g] - middle[g - 1] > 100 * walks, "they are some hundred km apart");
+    }
+
+    // Air turns around a low so that warm air moves in to the east of it and
+    // cold air to the west.
+    {
+        std::vector<Vec> near;
+        std::vector<int> kind;
+        for (size_t k = 0; k < all.size(); ++k)
+            if (std::abs(all[k].front) < 60 && std::abs(all[k].warm) > .5 && all[k].pressure < -.12 && all[k].pressure > -.6) {
+                kind.push_back(all[k].warm > 0);
+                for (double e : {1e5, -1e5}) near.push_back(beside(ball[k], e, 0));
+            }
+        const auto sides = columns(weather, near, 30000);
+        double east[2]{}, count[2]{};
+        for (size_t k = 0; k < kind.size(); ++k) east[kind[k]] += sides[2 * k].pressure > sides[2 * k + 1].pressure, ++count[kind[k]];
+        printf("Near lows, %.0f %% of the warm fronts and %.0f %% of the cold ones lie to the east\n", 100 * east[1] / count[1], 100 * east[0] / count[0]);
+        check(east[1] / count[1] > .7 && east[0] / count[0] < .3, "warm fronts lie to the east of a low, and cold ones to the west");
+    }
+
+    // ---- Kinds that do not belong together
+    {
+        const std::array<W::Genus, 2> pairs[] = {{W::Nimbostratus, W::Cumulus}, {W::Nimbostratus, W::Cirrocumulus}, {W::Nimbostratus, W::Stratocumulus}, {W::Stratus, W::Cumulonimbus}, {W::Cumulonimbus, W::Cirrocumulus}};
+        for (const auto& [a, b] : pairs) {
+            double both = 0;
+            for (const auto& c : all) both += cover(c, a) > .3 && cover(c, b) > .3;
+            printf("%s with %s in %.3f %% of the sky\n", W::name(a), W::name(b), 100 * both / many);
+            check(both / many < .0015, "kinds that need other weather do not share a place");
+        }
+        // Towers need air that rises freely.
+        double high = 0, towers = 0;
+        for (const auto& c : all) {
+            const float t = cover(c, W::Cumulonimbus);
+            towers += t, high += c.state == W::High && c.weight > .7 ? t : 0;
+        }
+        check(high < .01 * towers, "a high has no thunderstorms");
+    }
+
+    // ---- Heights: the table of levels of the WMO, by region
+    {
+        double wrong = 0, bases = 0, tops = 0, pairs = 0;
+        std::vector<Vec> two;
+        for (size_t k = 0; k < all.size(); ++k) {
+            const double lat = std::abs(std::asin(ball[k][1])) * 180 / M_PI;
+            const int zone = lat < 23.5 ? 2 : lat < 66.5 ? 1 : 0;
+            // Heights shift gradually, so near a limit either side will do.
+            const auto fits = [&](float h, std::array<std::array<float, 2>, 3> range) {
+                bool ok = false;
+                for (int z = 0; z < 3; ++z) ok |= (z == zone || (z == 1 && std::abs(lat - (zone ? 66.5 : 23.5)) < 12) || (z == 0 && zone == 1 && lat > 54.5) || (z == 2 && zone == 1 && lat < 35.5)) && h >= range[size_t(z)][0] && h <= range[size_t(z)][1];
+                return ok;
+            };
+            for (const auto& l : all[k].layers) {
+                if (l.cover < .02) continue;
+                bool ok = l.top > l.base + 100;
+                if (l.genus <= W::Cirrostratus) ok &= fits(l.base, {{{3000, 8000}, {5000, 13000}, {6000, 18000}}}) && l.top < 18500;
+                else if (l.genus == W::Altocumulus || l.genus == W::Altostratus) ok &= fits(l.base, {{{2000, 4000}, {2000, 7000}, {2000, 8000}}});
+                else ok &= l.base < 2400;
+                wrong += !ok;
+            }
+        }
+        printf("%.0f layers of %.0f places lie at a height that the atlas does not give\n", wrong, many);
+        check(wrong < .002 * many, "clouds lie at the heights of their level");
+        for (size_t k = 0; k < ball.size(); k += 40) two.push_back(ball[k]), two.push_back(beside(ball[k], 15000, 0));
+        const auto next = columns(weather, two, 500);
+        for (size_t k = 0; k < next.size(); k += 2) {
+            const auto &a = next[k].layers[W::Lower], &b = next[k + 1].layers[W::Lower];
+            if (a.genus != W::Cumulus || b.genus != W::Cumulus) continue;
+            bases += std::abs(a.base - b.base), tops += std::abs(a.top - b.top), ++pairs;
+        }
+        printf("Cumulus 15 km apart: bases differ by %.0f m and tops by %.0f m on average\n", bases / pairs, tops / pairs);
+        check(bases < 15 * pairs && tops < 60 * pairs, "cumulus has one base and one lid");
+    }
+
+    // ---- How much of each kind
+    {
+        std::array<double, W::genera> sum{};
+        std::array<double, W::states> states{};
+        double open = 0, several = 0;
+        for (const auto& c : all) {
+            double through = 1, one = 0;
+            for (const auto& l : c.layers) sum[l.genus] += l.cover / many, through *= 1 - l.cover;
+            for (int i = 0; i < W::sheets; ++i) {
+                double only = c.layers[i].cover;
+                for (int j = 0; j < W::sheets; ++j) only *= j == i ? 1 : 1 - c.layers[j].cover;
+                one += only;
+            }
+            open += through / many, several += (1 - through - one) / many, states[c.state] += 1 / many;
+        }
+        printf("State of the weather, percent:");
+        for (int s = 0; s < W::states; ++s) printf(" %s %.1f", W::name(W::State(s)), 100 * states[size_t(s)]);
+        printf("\nClouds cover %.1f %%, and several sheets %.1f %%\n", 100 * (1 - open), 100 * several);
+        for (int g = 0; g < W::genera; ++g) printf("  %-14s %5.1f %%\n", W::name(W::Genus(g)), 100 * sum[size_t(g)]);
+        // Satellites find 25 to 28 %, but count two layers of one kind too. Their
+        // pairs of different kinds add up to 22 % over land by day.
+        check(several > .14 && several < .28, "several layers are about as frequent as satellites find");
+        for (const auto& s : satellite) {
+            double here = 0;
+            for (auto g : s.kinds) here += 100 * sum[g];
+            printf("  %-11s %5.1f %% here, land %.1f, ocean %.1f\n", s.name, here, s.land, s.ocean);
+            check(here > .75 * s.land && here < 1.3 * s.land, "each kind covers about as much as satellites find");
+        }
+        printf("By latitude, percent here (over the ocean, by ships):\n             ");
+        for (double lat : ships) printf("   %4.0f     ", lat);
+        printf("\n");
+        FILE* table = argc > 2 ? fopen((std::string(argv[2]) + "/zones.csv").c_str(), "w") : nullptr;
+        for (const auto& z : zones) {
+            std::array<double, 11> here{};
+            double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+            printf("  %-11s", z.name);
+            for (size_t i = 0; i < 11; ++i) {
+                double n = 0;
+                for (size_t k = 0; k < all.size(); ++k) {
+                    if (std::abs(std::asin(ball[k][1]) * 180 / M_PI - ships[i]) > (i > 3 && i < 7 ? 3 : 6)) continue;
+                    ++n;
+                    for (auto g : z.kinds) here[i] += 100 * cover(all[k], g);
+                }
+                here[i] /= n;
+                printf(" %4.1f (%4.1f)", here[i], z.amount[i]);
+                if (table) fprintf(table, "%s;%g;%g;%g\n", z.name, ships[i], here[i], z.amount[i]);
+                a += here[i] / 11, b += z.amount[i] / 11, aa += here[i] * here[i] / 11, bb += z.amount[i] * z.amount[i] / 11, ab += here[i] * z.amount[i] / 11;
+            }
+            const double alike = (ab - a * b) / std::sqrt((aa - a * a) * (bb - b * b) + 1e-12);
+            printf("  alike %.2f\n", alike);
+            check(alike > z.alike, "kinds go with latitude as ships find");
+        }
+        if (table) fclose(table);
+    }
+
+    // ---- Wide cells know what they cannot show
+    {
+        const auto fine = columns(weather, ball, 500), wide = columns(weather, ball, 30000);
+        for (int s = 0; s < W::sheets; ++s) {
+            double a = 0, b = 0, off = 0;
+            std::array<std::array<double, 3>, 5> bins{};
+            for (size_t k = 0; k < ball.size(); ++k) {
+                const float x = fine[k].layers[s].cover, y = wide[k].layers[s].cover;
+                a += x / many, b += y / many;
+                auto& bin = bins[size_t(std::min(4, int(y * 5)))];
+                bin[0] += x, bin[1] += y, ++bin[2];
+            }
+            for (const auto& bin : bins) if (bin[2] > 1000) off = std::max(off, std::abs(bin[0] - bin[1]) / bin[2]);
+            printf("Sheet %d covers %.3f in cells of 500 m and %.3f in cells of 30 km, shares are right to %.3f\n", s, a, b, off);
+            check(std::abs(a - b) < .006 && off < .05, "near and far cells show the same cover");
+        }
+    }
+
+    // ---- A seed gives the same sky, and any seed one like it
+    {
+        const auto few = spread(6000);
+        const auto once = columns(weather, few, 700), again = columns(W(1), few, 700);
+        bool same = true;
+        for (size_t k = 0; k < few.size(); ++k)
+            for (int s = 0; s < W::sheets; ++s) same &= once[k].layers[s].cover == again[k].layers[s].cover && once[k].layers[s].genus == again[k].layers[s].genus && once[k].layers[s].base == again[k].layers[s].base;
+        check(same, "a seed always gives the same kinds");
+        for (int seed = 2; seed < 6; ++seed) {
+            const auto other = columns(W(seed), spread(40000), 4000);
+            std::array<double, W::genera> sum{};
+            double open = 0;
+            for (const auto& c : other) {
+                double through = 1;
+                for (const auto& l : c.layers) sum[l.genus] += 100 * l.cover / 40000, through *= 1 - l.cover;
+                open += through / 40000;
+            }
+            printf("Seed %d: cover %.3f,", seed, 1 - open);
+            for (int g = 0; g < W::genera; ++g) printf(" %.1f", sum[size_t(g)]);
+            printf("\n");
+            check(open > .32 && open < .5, "any seed covers about as much");
+        }
+        // The start stays fair, as scenes expect.
+        std::vector<Vec> home;
+        for (int k = 0; k < 10000; ++k) home.push_back(beside(unit(Planet::start), (k % 100 - 49.5) * 1000, (k / 100 - 49.5) * 1000));
+        double low = 0, upper = 0;
+        for (const auto& c : columns(weather, home, 500)) low += std::max(c.layers[W::Lower].cover, c.layers[W::Middle].cover) / 1e4, upper += c.layers[W::Upper].cover / 1e4;
+        printf("Within 50 km of the start low and middle clouds cover %.3f, and high ones %.3f\n", low, upper);
+        check(low > .05 && low < .35, "the weather is fair at the start");
+    }
+
+    // ---- What the far field costs, before any of it is drawn
+    // From 50 km on, a tile holds one Gaussian for each cell of a sheet, and a
+    // tile splits nearer than five times its size. So a ring from r to 2 r has
+    // the same number of cells at any r. Upper and middle sheets would use
+    // cells twice as wide, and none below 1 km, since their noise ends at some
+    // km. Cells that hide less than 2 % of the sky, and sheets behind one that
+    // hides them, are left out.
+    {
+        printf("Gaussians in the far field around a place on the ground, thousands, today and in sheets:\n");
+        const auto count = [&](const Vec& eye, bool today) {
+            std::vector<Vec> up;
+            std::vector<double> far;
+            for (int k = 0; k < 6000; ++k) {
+                const double r = 50e3 * std::pow(8., (k + .5) / 6000), a = k * M_PI * (3 - std::sqrt(5.));
+                up.push_back(beside(eye, r * std::cos(a), r * std::sin(a))), far.push_back(r);
+            }
+            const double each = 2 * M_PI * std::pow(64 * 7., 2) * std::log(8.) / 6000 / 1000;
+            const auto shows = [](double r, double top) { return r < std::sqrt(2 * Planet::radius * top); };
+            double sum = 0;
+            if (today) {
+                std::vector<float> c(up.size());
+                for (int part = 0; part < 6; ++part) {
+                    const std::vector<Vec> ring(up.begin() + part * 1000, up.begin() + (part + 1) * 1000);
+                    weather.covers(ring, far[size_t(part) * 1000 + 500] / 450, &c[size_t(part) * 1000]);
+                }
+                for (size_t k = 0; k < up.size(); ++k) sum += c[k] > .012 && shows(far[k], 2500) ? each : 0;
+            } else
+                for (int part = 0; part < 6; ++part) {
+                    const std::vector<Vec> ring(up.begin() + part * 1000, up.begin() + (part + 1) * 1000);
+                    const double cell = far[size_t(part) * 1000 + 500] / 450, broad = std::max(2 * cell, 1024.);
+                    const auto fine = columns(weather, ring, cell), wide = columns(weather, ring, broad);
+                    for (size_t k = 0; k < ring.size(); ++k) {
+                        double left = 1;
+                        for (int s : {W::Lower, W::Middle, W::Upper, W::Towers}) {
+                            const auto& l = (s == W::Lower || s == W::Towers ? fine : wide)[k].layers[s];
+                            const double hides = l.cover * (1 - std::exp(-l.depth));
+                            if (hides > .02 && left > .03 && shows(far[size_t(part) * 1000 + k], l.top)) sum += s == W::Lower || s == W::Towers ? each : each * std::pow(cell / broad, 2);
+                            left *= 1 - hides;
+                        }
+                    }
+                }
+            return sum;
+        };
+        double before = 0, after = 0;
+        for (int s = 0; s < W::states; ++s) {
+            const Vec at = weather.example(W::State(s));
+            const double a = count(at, true), b = count(at, false);
+            const bool usual = s == W::High || s == W::Trades || s == W::WarmSector || s == W::Showers;
+            if (usual) before += a, after += b;
+            printf("  %-12s %5.0f %5.0f%s\n", W::name(W::State(s)), a, b, usual ? "  usual" : "");
+        }
+        printf("  usual skies together: %.2f times today's\n", after / before);
+        check(after < 1.15 * before, "usual skies take at most 15 % more Gaussians far away");
+        // For one thread, both in turn, since other programs run beside this.
+        const auto cpu = [] { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return double(t.tv_sec) * 1e9 + double(t.tv_nsec); };
+        const auto some = spread(40000);
+        std::vector<float> c(some.size());
+        std::vector<W::Column> k(some.size());
+        double least[2] = {1e30, 1e30};
+        for (int round = 0; round < 5; ++round) {
+            const double t = cpu();
+            weather.covers(some, 500, c.data());
+            const double u = cpu();
+            weather.columns(some, 500, k.data());
+            least[0] = std::min(least[0], (u - t) / 40000), least[1] = std::min(least[1], (cpu() - u) / 40000);
+        }
+        printf("One place takes %.0f ns today and %.0f ns with all sheets, %.2f times as long\n", least[0], least[1], least[1] / least[0]);
+    }
+
+    // ---- Maps
+    if (argc > 2 && !std::strcmp(argv[1], "--maps")) {
+        const std::string to = argv[2];
+        std::vector<Vec> up;
+        for (int j = 0; j < 720; ++j)
+            for (int i = 0; i < 1440; ++i) up.push_back(at(90 - (j + .5) / 4, (i + .5) / 4 - 180));
+        write(to + "/planet.bin", weather, up, 27000);
+        const auto region = [&](const std::string& name, const Vec& from, double wide) {
+            std::vector<Vec> up;
+            for (int j = 0; j < 600; ++j)
+                for (int i = 0; i < 600; ++i) up.push_back(beside(from, ((i + .5) / 300 - 1) * wide, (1 - (j + .5) / 300) * wide));
+            write(to + "/" + name + ".bin", weather, up, 2 * wide / 600);
+        };
+        region("start", unit(Planet::start), 2000e3), region("start-near", unit(Planet::start), 100e3);
+        FILE* places = fopen((to + "/places.csv").c_str(), "w");
+        for (int s = 0; s < W::states; ++s) {
+            const Vec from = weather.example(W::State(s));
+            fprintf(places, "%s;%.2f;%.2f\n", W::name(W::State(s)), std::asin(from[1]) * 180 / M_PI, std::atan2(from[2], from[0]) * 180 / M_PI);
+            region(W::name(W::State(s)), from, s == W::Storm ? 1200e3 : 1500e3);
+        }
+        fclose(places);
+        // A slice from the warm sector through each front and on into cold air.
+        for (auto s : {W::WarmFront, W::ColdFront}) {
+            const Vec from = weather.example(s);
+            const auto side = columns(weather, {from, beside(from, 6e4, 0), beside(from, -6e4, 0), beside(from, 0, 6e4), beside(from, 0, -6e4)}, 30000);
+            const double e = side[1].front - side[2].front, n = side[3].front - side[4].front, r = std::hypot(e, n) + 1e-9;
+            std::vector<Vec> path;
+            for (int i = 0; i < 1600; ++i) {
+                const double x = (i + .5) * 1250 - (s == W::WarmFront ? 500e3 : 500e3) - side[0].front * 1000;
+                path.push_back(beside(from, e / r * x, n / r * x));
+            }
+            write(to + "/slice-" + W::name(s) + ".bin", weather, path, 1250);
+        }
+    }
+    printf(failures ? "%d checks failed\n" : "Kinds of clouds: all checks passed\n", failures);
+    return failures != 0;
+}

@@ -50,6 +50,38 @@ class Weather {
     // Cells wider than 10 km need the mean of several places.
     void covers(const std::vector<Vec>& up, double cell, float* cover, float* thick = nullptr) const;
 
+    // ---- Kinds of clouds, after ADR-025. Nothing draws them yet.
+
+    // The ten genera of the World Meteorological Organization.
+    enum Genus : uint8_t { Cirrus, Cirrocumulus, Cirrostratus, Altocumulus, Altostratus, Nimbostratus, Stratocumulus, Stratus, Cumulus, Cumulonimbus };
+    static constexpr int genera = 10;
+    static const char* name(Genus genus);
+    // The weather at a place, which decides what kinds it can have.
+    enum State : uint8_t { High, Trades, Tropics, Polar, WarmFront, WarmSector, ColdFront, Showers, Low, Storm };
+    static constexpr int states = 10;
+    static const char* name(State state);
+
+    // A sheet of clouds, or the towers that pass through all sheets.
+    struct Layer {
+        Genus genus;
+        float cover;      // of the sky, 0 to 1
+        float base, top;  // meters above the ball, where no mountain lifts them
+        float depth;      // optical depth of what is covered
+    };
+    enum Sheet { Upper, Middle, Lower, Towers, sheets };
+    struct Column {
+        State state;      // the one with the most weight
+        float weight;     // its share, 0 to 1
+        float front;      // km to the nearest front, positive in cold air
+        float warm;       // 1 if warm air moves in at that front, -1 if cold air
+        float pressure;   // about -1 in a low and 1 in a high
+        Layer layers[sheets];
+    };
+    // Sheets that are not asked for, by their bits, are left clear.
+    void columns(const std::vector<Vec>& up, double cell, Column* out, unsigned wanted = 15) const;
+    // Where on the ball such weather shows best, to look at it.
+    Vec example(State state) const;
+
   private:
     struct Air;
     std::shared_ptr<const Air> air;
