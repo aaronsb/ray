@@ -20,7 +20,7 @@ effects or the [feature matrix](feature-matrix.md) for limitations.
 | Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
 | Commands | [commands.cpp](../src/apps/ray/commands.cpp) | One table of all commands and keys, for the checks, key presses, control labels, help and the [documentation](scene-controls.md#commands-and-keys) |
 | Figures | [stats.h](../src/apps/ray/stats.h), [frame_stats.cpp](../src/apps/ray/frame_stats.cpp) | Collect counts and times, and turn them into text |
-| Terminal | [console.cpp](../src/apps/ray/console.cpp), [terminal.h](../src/apps/ray/terminal.h) | Keep figures, keys and a prompt below the messages, and give the terminal back |
+| Terminal | [console.cpp](../src/apps/ray/console.cpp), [terminal.h](../src/apps/ray/terminal.h) | Keep figures, keys and a prompt below the messages, and restore the terminal |
 
 The editor embeds a `RayWindow` in a widget container. The direct viewer and
 screenshot path show the same `QVulkanWindow` on its own. Preview reads the
