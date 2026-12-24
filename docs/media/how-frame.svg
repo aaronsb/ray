@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 716" width="1000" height="716" role="img" aria-labelledby="title desc">
+  <title id="title">One frame of a land</title>
+  <desc id="desc">The processor moves things, places tiles and picks levels, then writes one list of commands. The graphics card works through ten steps in order. Threads make tiles beside it over many frames. Counts go back to the processor for a later frame.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; fill:#152e40 }
+      .b { font-weight:600 }
+    </style>
+    <marker id="cpu" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#20599e"/></marker>
+    <marker id="gpu" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#00706a"/></marker>
+    <marker id="ask" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b43d26"/></marker>
+  </defs>
+  <rect width="1000" height="716" rx="14" fill="#f5f7f7"/>
+  <text x="24" y="38" font-size="19" style="fill:#4c6070">One frame of a land, from left to right. Widths are not times.</text>
+  <text x="24" y="80" font-size="18" style="fill:#20599e" class="b">PROCESSOR</text>
+  <rect x="24" y="94" width="186" height="100" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="117" y="128.56" font-size="20" style="fill:#20599e" text-anchor="middle" class="b">Move</text>
+  <text x="117" y="152.12" font-size="18" text-anchor="middle">camera, tracks,</text>
+  <text x="117" y="175.16" font-size="18" text-anchor="middle">wind</text>
+  <rect x="226" y="94" width="238" height="100" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="345" y="128.56" font-size="20" style="fill:#20599e" text-anchor="middle" class="b">Land</text>
+  <text x="345" y="152.12" font-size="18" text-anchor="middle">place finished</text>
+  <text x="345" y="175.16" font-size="18" text-anchor="middle">tiles, choose tiles</text>
+  <rect x="480" y="94" width="222" height="100" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="591" y="128.56" font-size="20" style="fill:#20599e" text-anchor="middle" class="b">Levels</text>
+  <text x="591" y="152.12" font-size="18" text-anchor="middle">triangles or splats</text>
+  <text x="591" y="175.16" font-size="18" text-anchor="middle">for each plant</text>
+  <rect x="718" y="94" width="258" height="100" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2"/>
+  <text x="847" y="128.56" font-size="20" style="fill:#20599e" text-anchor="middle" class="b">Commands</text>
+  <text x="847" y="152.12" font-size="18" text-anchor="middle">one list for the</text>
+  <text x="847" y="175.16" font-size="18" text-anchor="middle">frame, then submit</text>
+  <path d="M210 144 225 144" fill="none" stroke="#20599e" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#cpu)"/>
+  <path d="M464 144 479 144" fill="none" stroke="#20599e" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#cpu)"/>
+  <path d="M702 144 717 144" fill="none" stroke="#20599e" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#cpu)"/>
+  <rect x="24" y="212" width="678" height="46" rx="8" fill="#e1eaf6" stroke="#20599e" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="363" y="241.84" font-size="18" text-anchor="middle">Threads: make tiles, draw maps of shadows, follow lamp light</text>
+  <path d="M345 212 345 195" fill="none" stroke="#20599e" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#cpu)"/>
+  <path d="M847 194 847 284 192 284 192 317" fill="none" stroke="#20599e" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#cpu)"/>
+  <text x="24" y="306" font-size="18" style="fill:#00706a" class="b">GRAPHICS CARD</text>
+  <rect x="24" y="318" width="178" height="102" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="113" y="353.56" font-size="20" style="fill:#00706a" text-anchor="middle" class="b">Ray trees</text>
+  <text x="113" y="377.12" font-size="18" text-anchor="middle">ground, near</text>
+  <text x="113" y="400.16" font-size="18" text-anchor="middle">plants, lamps</text>
+  <text x="113" y="443" font-size="18" style="fill:#4c6070" text-anchor="middle">trees</text>
+  <rect x="217.5" y="318" width="178" height="102" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
+  <text x="306.5" y="353.56" font-size="20" style="fill:#8a5208" text-anchor="middle" class="b">Patches</text>
+  <text x="306.5" y="377.12" font-size="18" text-anchor="middle">measure what</text>
+  <text x="306.5" y="400.16" font-size="18" text-anchor="middle">is queued</text>
+  <text x="306.5" y="443" font-size="18" style="fill:#4c6070" text-anchor="middle">field</text>
+  <path d="M202 369 216.5 369" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="411" y="318" width="178" height="102" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="500" y="353.56" font-size="20" style="fill:#00706a" text-anchor="middle" class="b">Air, blocks</text>
+  <text x="500" y="377.12" font-size="18" text-anchor="middle">light in the air,</text>
+  <text x="500" y="400.16" font-size="18" text-anchor="middle">who draws what</text>
+  <text x="500" y="443" font-size="18" style="fill:#4c6070" text-anchor="middle">air</text>
+  <path d="M395.5 369 410 369" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="604.5" y="318" width="178" height="102" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="693.5" y="353.56" font-size="20" style="fill:#00706a" text-anchor="middle" class="b">Camera rays</text>
+  <text x="693.5" y="377.12" font-size="18" text-anchor="middle">triangles and</text>
+  <text x="693.5" y="400.16" font-size="18" text-anchor="middle">shapes</text>
+  <text x="693.5" y="443" font-size="18" style="fill:#4c6070" text-anchor="middle">camera</text>
+  <path d="M589 369 603.5 369" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="798" y="318" width="178" height="102" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="887" y="353.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">Find splats</text>
+  <text x="887" y="377.12" font-size="18" text-anchor="middle">leave out what</text>
+  <text x="887" y="400.16" font-size="18" text-anchor="middle">is hidden</text>
+  <text x="887" y="443" font-size="18" style="fill:#4c6070" text-anchor="middle">find</text>
+  <path d="M782.5 369 797 369" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="24" y="500" width="178" height="102" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="113" y="535.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">Light splats</text>
+  <text x="113" y="559.12" font-size="18" text-anchor="middle">look up,</text>
+  <text x="113" y="582.16" font-size="18" text-anchor="middle">estimate, queue</text>
+  <text x="113" y="625" font-size="18" style="fill:#4c6070" text-anchor="middle">light</text>
+  <rect x="217.5" y="500" width="178" height="102" rx="8" fill="#fbe5df" stroke="#b43d26" stroke-width="2"/>
+  <text x="306.5" y="535.56" font-size="20" style="fill:#b43d26" text-anchor="middle" class="b">Sun rays</text>
+  <text x="306.5" y="559.12" font-size="18" text-anchor="middle">trace the</text>
+  <text x="306.5" y="582.16" font-size="18" text-anchor="middle">queue</text>
+  <text x="306.5" y="625" font-size="18" style="fill:#4c6070" text-anchor="middle">sunrays</text>
+  <path d="M202 551 216.5 551" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="411" y="500" width="178" height="102" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="500" y="535.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">Sort, draw</text>
+  <text x="500" y="559.12" font-size="18" text-anchor="middle">from far</text>
+  <text x="500" y="582.16" font-size="18" text-anchor="middle">to near</text>
+  <text x="500" y="625" font-size="18" style="fill:#4c6070" text-anchor="middle">draw</text>
+  <path d="M395.5 551 410 551" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="604.5" y="500" width="178" height="102" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
+  <text x="693.5" y="535.56" font-size="20" style="fill:#6a42a3" text-anchor="middle" class="b">Mix</text>
+  <text x="693.5" y="559.12" font-size="18" text-anchor="middle">over the traced</text>
+  <text x="693.5" y="582.16" font-size="18" text-anchor="middle">picture</text>
+  <text x="693.5" y="625" font-size="18" style="fill:#4c6070" text-anchor="middle">resolve</text>
+  <path d="M589 551 603.5 551" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <rect x="798" y="500" width="178" height="102" rx="8" fill="#dcf0ec" stroke="#00706a" stroke-width="2"/>
+  <text x="887" y="535.56" font-size="20" style="fill:#00706a" text-anchor="middle" class="b">Smooth, show</text>
+  <text x="887" y="559.12" font-size="18" text-anchor="middle">edges, then</text>
+  <text x="887" y="582.16" font-size="18" text-anchor="middle">the screen</text>
+  <text x="887" y="625" font-size="18" style="fill:#4c6070" text-anchor="middle">smooth</text>
+  <path d="M782.5 551 797 551" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <path d="M976 369 988 369 988 472 113 472 113 499" fill="none" stroke="#00706a" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#gpu)"/>
+  <text x="24" y="684" font-size="18" style="fill:#4c6070">The small names are those of --stats.</text>
+  <path d="M887 636 887 678 700 678" fill="none" stroke="#b43d26" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#ask)"/>
+  <text x="690" y="684" font-size="18" style="fill:#b43d26" text-anchor="end">counts for a later frame</text>
+</svg>
