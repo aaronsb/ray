@@ -58,11 +58,15 @@ float inPicture(vec2 pixel, vec2 size) {
     return smoothstep(0.,.06*size.y,min(min(pixel.x,size.x-pixel.x),pixel.y));
 }
 
-// Where a facet of this slope sends a ray.
+// Where a facet of this slope sends a ray. A facet that looks away from the eye
+// is hidden by one that does not, and a ray that starts out downward meets
+// another wave. Both limits shrink with the slant of the view, or even level
+// water far away would mirror something above what it should.
 vec3 facetMirror(vec2 slope, vec3 up, vec3 d) {
     vec3 facet = normalize(up-vec3(slope.x,0.,slope.y));
-    if (dot(facet,d) > -.01) facet = normalize(facet-2.*(dot(facet,d)+.01)*d);
+    float slant = max(1.e-5,-dot(up,d)), least = min(.01,.5*slant), lowest = min(.003,.5*slant);
+    if (dot(facet,d) > -least) facet = normalize(facet-2.*(dot(facet,d)+least)*d);
     vec3 to = reflect(d,facet);
     float rise = dot(to,up);
-    return rise < .003 ? normalize(to+(.006-2.*rise)*up) : to; // it would meet another wave and go up from there
+    return rise < lowest ? normalize(to+2.*(lowest-rise)*up) : to;
 }
