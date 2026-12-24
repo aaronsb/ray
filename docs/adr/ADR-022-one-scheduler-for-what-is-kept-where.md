@@ -174,6 +174,12 @@ A rule tuned on one scene can fail another. So every change to the scheduler run
 
 For each scene the set keeps the time of a frame, the error against a settled picture after a tenth of a second, one second and ten, and the bytes in use. A change passes when no scene gets worse by more than its noise, or when the record says which one does and why. For the pendant, which never settles, the error is taken against a settled picture of the same moment. No scene may have a rule of its own. The prairie and the limits for each scene do not exist yet.
 
+### What may not be late
+
+Most answers may wait. A shadow that is a little old looks a little wrong, and the next frame puts it right. Some cannot be put right later: a ball that misses the ground in one step falls through the world. So a kind of work can ask for a fixed share that is paid before anything is ranked. It is small, it is named in the budget, and it holds only for state that would be lost: steps of bodies near the ground, and the ground below them. How a body looks is ranked like everything else.
+
+Every kind of work, whatever module it comes from, answers the same three questions: what does this piece cost, how wrong does the picture look without it, and when is it due? How wrong is counted in what one can see, in pixels and in steps of brightness, so that light, land and moving things can be weighed against each other.
+
 ### Its boundary is plain data
 
 The scheduler knows nothing of Qt, Vulkan, threads or clocks. Numbers go in and orders come out, once a frame. `LightMemory` is built like this today and has tests without a card. It does not know what a piece is either. A kind is a number with a budget, and whoever asks for a piece works out its rank, from the focus, the horizon or whatever else counts there. So land, trees and clouds are examples in this record and no part of the boundary. An endless lattice of glass and lamps would use the same tables.
