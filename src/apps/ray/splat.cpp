@@ -825,7 +825,8 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
         if (i != 1 && p.sizes) vk->vkCmdDispatchIndirect(cmd, p.sizes, 16);
         else vk->vkCmdDispatch(cmd, i == 1 ? 1 : (v.count + 255) / 256, 1, 1);
     }
-    barrier(compute, write, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+    // The fragment shader reads the depth of the traced picture.
+    barrier(compute, write, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_ACCESS_INDIRECT_COMMAND_READ_BIT | read);
     VkClearValue clear[2]{};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
