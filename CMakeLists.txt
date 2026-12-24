@@ -27,7 +27,8 @@ endif()
 
 # The steps of glslc -O never use a number twice, and the main shader needs more
 # of them than SPIR-V has, which crashes glslc. These are the same steps with
-# new numbers in between. The code comes out the same, in less time.
+# new numbers in between. On the way they may go beyond the limit of SPIR-V,
+# since the last new numbers bring the shader far below it.
 find_program(SPIRV_OPT spirv-opt HINTS $ENV{VULKAN_SDK}/bin)
 if(NOT SPIRV_OPT)
     message(WARNING "spirv-opt not found. It comes with the Vulkan SDK or spirv-tools. glslc alone may crash on ray.comp")
@@ -76,7 +77,7 @@ foreach(SHADER ${SHADERS})
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
     if(SPIRV_OPT AND SHADER STREQUAL "ray.comp")
         set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}.raw
-            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
     endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
