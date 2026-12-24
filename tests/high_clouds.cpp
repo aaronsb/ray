@@ -114,7 +114,7 @@ int main() {
                     const Vec at{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
                     const double height = std::sqrt(dot(at, at)) - Planet::radius;
                     check(p.area > 0 && s[0] > 0 && s[3] > 0 && s[5] > 0 && det > 0, "puffs have a shape");
-                    check(height > 200 && height < 19000, "puffs lie in the weather");
+                    check(height > 200 && height < W::highest, "puffs lie in the weather");
                 }
             }
             ++regions;

@@ -154,7 +154,7 @@ struct RayRenderer::LiveLand {
     float closer(const Node& n) const;
     float magnified(const QVector3D& d, float radius) const;
     float magnified(const Node& n) const;
-    bool hidden(const Tile& tile, const Vec& from) const; // below the horizon
+    bool hidden(const Tile& tile, const Vec& from, Kind kind) const; // below the horizon
     void makeSky(Node& n) const;
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;
     void placeClouds(VkCommandBuffer cmd, Node& n);

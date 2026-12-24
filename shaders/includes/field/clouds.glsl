@@ -16,6 +16,7 @@ uint rowOf(uint material) { return min(material & 15u,7u); }
 const uint standMaterial = 0xffffff00u; // distant forest, plus its color
 const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
 const float cloudTop = 2600.; // over the base
+const float highestCloud = 19000.; // as Weather::highest
 
 vec3 airGain(vec3 p, vec3 sun);
 vec3 airDay(float mu);
@@ -225,7 +226,7 @@ vec4 cloudsAlong(vec3 from, vec3 dir) {
     uint rows = uint(max(0.,eyeSet.w-1.));
     vec4 heaps = cloudSpan(from,dir,cloudPlace.w,cloudPlace.w+cloudTop,70000.,40,false,rows >> 4);
     if (eyeSet.w <= 0.) return heaps;
-    vec4 sheets = cloudSpan(from,dir,cloudPlace.w,15000.,150000.,24,true,rows & 15u);
+    vec4 sheets = cloudSpan(from,dir,cloudPlace.w,highestCloud,150000.,24,true,rows & 15u);
     vec4 first = dir.y > 0. ? heaps : sheets, last = dir.y > 0. ? sheets : heaps;
     return vec4(first.rgb+first.a*last.rgb,first.a*last.a);
 }

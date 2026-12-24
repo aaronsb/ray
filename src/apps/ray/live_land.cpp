@@ -234,7 +234,7 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
         }
     }
     const float edge = float(t.size() / 13) + 2000;
-    n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, n.kind == High ? 19000 : 9000, edge);
+    n.lo -= QVector3D(edge, 0, edge), n.hi += QVector3D(edge, n.kind == High ? float(Weather::highest) : 9000, edge);
     if (n.kind == High) {
         std::map<uint32_t, std::vector<SplatLevels::Piece>> pieces;
         for (const auto& p : high->tile(t)) pieces[suspended + (p.heap ? heap : 0) + rows[p.substance]].push_back(pieceOf(p));
@@ -486,11 +486,12 @@ float RayRenderer::LiveLand::closer(const Node& n) const {
     return (1 + extra * share) * (n.split && n.split + 1 >= now ? 1.1f : 1.f);
 }
 
-bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from) const {
+bool RayRenderer::LiveLand::hidden(const Tile& tile, const Vec& from, Kind kind) const {
     if (!planet) return false;
     const Vec to = tile.origin();
     const double far = std::sqrt(dot(from, from)), away = std::acos(std::clamp(dot(to, from) / (far * std::sqrt(dot(to, to))), -1., 1.));
-    constexpr double low = Planet::radius - 500, high = Planet::radius + 9000;
+    // Towers and their anvils show from much further away than mountains.
+    const double low = Planet::radius - 500, high = Planet::radius + (kind == High ? Weather::highest : 9000);
     return away - .85 * tile.size() / Planet::radius > std::acos(std::min(1., low / far)) + std::acos(low / high);
 }
 
@@ -508,7 +509,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
         Node* child[4]{};
         bool all = true;
         for (int i = 0; i < 4; ++i) {
-            if (hidden(n.tile.child(i), from)) continue;
+            if (hidden(n.tile.child(i), from, n.kind)) continue;
             child[i] = &want(n.kind, n.tile.child(i), &n);
             all &= child[i]->ready;
         }
@@ -743,7 +744,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             shown[k].clear();
             for (int face = 0; face < (planet ? 6 : 1); ++face) {
                 const Tile whole{face, (planet ? Planet::levels : Land::levels) - 1, 0, 0};
-                if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld)) continue;
+                if (hidden(whole, aloft(Kind(k)) ? eyeSky : eyeWorld, Kind(k))) continue;
                 Node& root = want(Kind(k), whole);
                 if (root.ready) visit(root);
             }
