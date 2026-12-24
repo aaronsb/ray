@@ -18,7 +18,7 @@ They sort by what a telescope or a catalog knows. A renderer needs other things:
 
 ## Proposed decision
 
-Planets and stars belong to the [world package](ADR-023-layers-of-a-generated-world.md#what-the-engine-sees) and not to the engine. The package turns a star into a light with direction, color and size, and air into something that fills space.
+Planets and stars belong to [our own generator](ADR-023-layers-of-a-generated-world.md#what-the-engine-sees) and not to the engine. The generator turns a star into a light with direction, color and size, and air into something that fills space.
 
 1. **Values first.** A scene or a seed gives the values of a body. No code asks for its kind.
 2. **A value is on the list only if it changes the picture.** The core, a magnetic field and the shape of the orbit are left out.

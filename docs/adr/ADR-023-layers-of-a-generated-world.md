@@ -26,11 +26,11 @@ Three words are used below. A **layer** is one step in making the world, such as
 
 ## Proposed decision
 
-Everything in this record belongs to a **world package** on top of the engine. Ray is the engine, and a planet is one thing that it can draw. None of it appears in [what the engine sees](#what-the-engine-sees).
+Ray draws the reality it is given and does not decide what that reality is (ADR-020, "What is Ray and what is not"). Everything in this record belongs to **our own generator**, which is a stand-in: simple on purpose, there so that the engine has something to draw, and meant to be replaced as a whole or layer by layer. It may use nothing that another generator could not use as well, and none of it appears in [what the engine sees](#what-the-engine-sees).
 
-1. **A world is a fixed list of layers.** Each is a function of place and seed. It may read the layers before it, also beyond the edge of its tile, and never its own neighbor or a later layer.
+1. **Our world is a list of layers.** Each is a function of place and seed, or a file. It publishes fields and says which ones it reads, and the order follows from that. It may read the layers before it, also beyond the edge of its tile, and never its own neighbor or a later layer.
 2. **A layer says how far it looks.** That distance is its reach, and the cells it reads are no finer than an eighth of it. So it needs about eight cells beyond each edge, whether it looks 10 m or 500 m far.
-3. **Climate is an early field.** It holds warmth and rain, and it chooses what grows.
+3. **Climate is an early field.** It holds warmth and rain, and it chooses what grows. Our formulas for it stay simple. A check against the Earth is to say how far off they are, and a better climate comes from another tool.
 4. **A thing comes with a spec:** what it needs, what room it takes, what it keeps off, how it changes the ground, and what it sheds. The code of the layers reads specs and contains no name of a thing.
 5. **Ground is a mix.** Each cell has up to four materials with their shares, in place of one cover.
 6. **A body names its stuff,** such as silicate or ice, and how it breaks. An asteroid, an ice moon and a slope of broken rock run the same code with other numbers.
@@ -52,13 +52,31 @@ Everything in this record belongs to a **world package** on top of the engine. R
 | 9. Small plants | 1 to 8 | Grass, ferns, bushes |
 | 10. Mix | 4 to 9 | Shares of materials, mean color, spread of slopes |
 
-The fixed order costs something: trees cannot make soil that other trees then like. A simulation over many years can do that ([Cordonnier and others 2017](https://cs.purdue.edu/homes/bbenes/papers/Cordonnier17ToG.pdf)), but then no tile can be made alone.
+Each layer is part of a module of ADR-020: height is landforms, bare ground is geology, layers 7 to 9 are vegetation. The order costs something: trees cannot make soil that other trees then like. A simulation over many years can do that ([Cordonnier and others 2017](https://cs.purdue.edu/homes/bbenes/papers/Cordonnier17ToG.pdf)), but then no tile can be made alone.
+
+### What another tool can bring
+
+Any field can come from somewhere else: from other code, or from a file made by a tool that knows nothing of Ray. The layers after it read it and cannot tell the difference.
+
+| Field | What is handed over | If nobody brings it |
+| --- | --- | --- |
+| Height | Meters above the zero level of the body | Flat ground at zero |
+| Water | The level of the surface in meters, and the name of the liquid | None |
+| Climate | Warmth and rain for each of twelve months, or the four numbers below | One mild climate everywhere |
+| Cover | Shares of up to four materials, by name | Bare ground of one material |
+
+The last column is the plain default of ADR-020. Our own layers are one offer among others and come in only where the scene names them.
+
+- **A file is a grid with its place.** It states the frame, the corner, the width of a cell, the unit and the value that means "not known".
+- **It answers for any size,** as a layer in code does. For wider cells it gives the mean, and for finer ones a smooth surface between its values. It also says how fine its own cells are, so that another layer may add detail below that size, if the scene wants it.
+- **What is brought wins over what is worked out.** A cover from a file replaces the mix of layer 10, and nothing is strewn over it unless the scene asks. Slope is always worked out from the height, so the two cannot disagree.
+- **Where the file ends or does not know,** the next offer that the scene names answers, or else the default. The seam is the business of whoever makes the world. The engine only has to show no hole.
 
 ### What the engine sees
 
 The engine asks any generator the same question: what lies in this box, down to this size? A box has a frame, a place in doubles and three edges. The answer is plain data, a list of pieces. Each has a key, a box, its form (triangles, Gaussians, copies of a shared model, texture pages), materials as numbers, its size in bytes, a guess at what it costs to make, the key of what stands in for it, and the keys of its finer parts. It asks one more thing, the light around the box: its sources with place or direction, color and size, the light from beyond the pieces, and what fills the space between, such as air. The generator also names the keys that have changed.
 
-**The test is a second generator,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. Up is a wish of the world, for walking and for land.
+**The first test is a generator of something that is no world,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. Up is a wish of the world, for walking and for land.
 
 Light from beyond has to be an answer, because of [Olbers' paradox](https://math.ucr.edu/home/baez/physics/Relativity/GR/olbers.html): with endless lamps, every line of sight ends on one, so the whole sky is as bright as the surface of a lamp. Added up as points that hide nothing, as Ray adds its lamps, their light has no limit at all. There are three ways out:
 
@@ -70,7 +88,9 @@ Light from beyond has to be an answer, because of [Olbers' paradox](https://math
 
 Ray would take the first. It also bounds what has to be loaded: beyond five times the length in which light falls to a third, less than 1 % is left. With lamps of .1 m radius every 4 m and a length of 100 m, the sky has 5 % of the brightness of a lamp. About 8 million lamps lie within that bound, so they have to be merged with distance, as lamps are today. The generator states the length and the light from beyond, and the engine needs no rule of its own.
 
-Today the engine fails this test. `LiveLand` is a part of the renderer, `m_land` appears in 30 lines of `ray_renderer.cpp` and 19 of `splat.cpp`, and seven shader files know land or its air.
+**The second test is a real place from a file:** a map of heights, made by tools that know nothing of Ray, without a seed and with an edge. It has to pass through the same two questions as our own land. This tests what the lattice cannot, that the ground of somebody else gets water, plants and light as ours does.
+
+Today the engine fails both. `LiveLand` is a part of the renderer, `m_land` appears in 30 lines of `ray_renderer.cpp` and 19 of `splat.cpp`, and seven shader files know land or its air.
 
 ### Across the border of a tile
 
@@ -194,7 +214,13 @@ On the processor first, then in Ray. Limits set beforehand:
 
 11. It answers both questions through the same interface as the land. No word for land, plants, climate or planets stands in that interface, which a test checks.
 
-If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 11 fails, the world has leaked into the engine.
+**A real place,** a map of heights of at least 10 x 10 km from a file, free to use and kept out of the repository.
+
+12. It is drawn without a change to the engine, and no word for a file or its format stands in the engine's two questions. At the middle of its cells the ground is within 1 cm of the file.
+13. With the heights alone, our later layers put plants on it. When a map of water or of cover is added as a second file, it replaces ours, and no code changes.
+14. At its edge there is no hole, and two tiles that meet there agree on every height.
+
+If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 11 or 12 fails, the world has leaked into the engine.
 
 ## Open questions
 
@@ -204,9 +230,11 @@ If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong a
 - **Where does fire come from?** From dry seasons, wind and what burns, or as a number set by hand at first.
 - **What is a rule and what is a number?** Specs can grow into a language of their own. The limit proposed here is numbers, groups and three ways to travel.
 
+- **Which formats of files?** The record fixes what a file has to state and not how. One plain grid is enough for the trial, and a converter outside of Ray can make it from the usual ones.
+
 ## Alternatives
 
 - **More covers.** Quick, and every pair of things that meet needs one more.
 - **A recipe for each kind of place,** as the ecotopes of [Horizon Zero Dawn](https://www.guerrilla-games.com/media/News/Files/GDC2017_VanMuijden_GPUBasedProceduralPlacementInHorizonZeroDawn.pdf) (van Muijden 2017) are. Easy to steer by hand. A fir in a town would have no needles until somebody writes that recipe.
 - **A class of climate as the field itself.** Borders would be lines, and other worlds would have no class.
-- **Let time run,** with erosion and growth, or **paint the maps.** Both give better single places, and neither gives a planet.
+- **A better simulation as part of Ray,** with erosion, growth or a real model of the air. It would give better places, and tie the renderer to one idea of a world. Such tools, and maps painted by hand, come in as fields instead.
