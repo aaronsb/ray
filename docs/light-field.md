@@ -404,6 +404,18 @@ sample for display. Named projectors use bounded highlight weights.
 The color gather limits its shift to light left after subtracting the
 center reflection.
 
+Every one of these rays has to find the light that the center ray finds.
+Until December 2026 they missed the light of a named projector, and so did
+rough metal, the open lens and exported Gaussians. Edges at rest then became
+darker than both of their sides, and steel lost the lit floor.
+
+In both pictures the left half shows the fault and the right half the
+present state.
+
+![Three gems at rest, with dark jagged facets on the left and clean ones on the right](media/settled-gems.png)
+
+![A steel ball over a lit floor, with a dark lower half on the left and the reflected floor on the right](media/projector-steel.png)
+
 When a rough reflection spans at least two pixels, Ray skips comparisons
 within that same metal surface. Its own collectors already integrate a
 broad lobe. Averaging the temporary sharp fallback into the pixel would
