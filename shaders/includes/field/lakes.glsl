@@ -43,10 +43,10 @@ layout(std430, binding=36) buffer LakePicture {
     // picture does not hold. Dense at the horizon.
     uint lakeAround[2304];
     // Then in one go: the distance to the lake for each pixel, 0 for none, three
-    // words for each block of 4 x 4 pixels, and five for each pixel.
+    // words for each block of 4 x 4 pixels, and six for each pixel.
     uint lakeWords[];
 };
-const uint lakeRecord = 5u;
+const uint lakeRecord = 6u;
 uvec2 lakeBlocks(uvec2 size) { return (size+3u)/4u; }
 uint lakeBlockAt(uvec2 block, uvec2 size) { return size.x*size.y+3u*(block.y*lakeBlocks(size).x+block.x); }
 uint lakeRecordAt(uvec2 pixel, uvec2 size) {
@@ -84,6 +84,13 @@ uint packLight(vec3 c) {
     return m.r | m.g<<9 | m.b<<18 | uint(e+15.)<<27;
 }
 vec3 unpackLight(uint bits) { return vec3(bits & 511u,(bits>>9) & 511u,(bits>>18) & 511u)*exp2(float(bits>>27)-24.); }
+
+// The share of light that a surface mirrors, met at an angle with this cosine.
+float lakeFresnel(float c, float ior) {
+    c = clamp(c,0.,1.);
+    float g = sqrt(ior*ior-1.+c*c), a = (g-c)/(g+c), b = (c*(g+c)-1.)/(c*(g-c)+1.);
+    return .5*a*a*(1.+b*b);
+}
 
 // Where a facet of this slope sends a ray. A facet that looks away from the eye
 // is hidden by one that does not, and a ray that starts out downward meets

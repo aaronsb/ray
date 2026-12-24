@@ -297,20 +297,21 @@ float shown(float x, float mean, float spread, float level) {
 // two tilts, without a choice that could flip between pixels. Facets that look
 // away from the eye have no share, and those that would mirror something below
 // the horizon meet another wave and count as if they were tilted up as much.
-vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float wide, float lean) {
+// Each mirrors by its own angle to the view. Returns the light, and the share
+// of all light that is mirrored.
+vec4 gather(vec2 slope, vec2 view, vec2 side, float spread, float wide, float lean, float ior) {
     float mean = dot(slope,view), across = dot(slope,side), low = clamp(-dot(seen,up),1.e-5,.9999), level = low/sqrt(1.-low*low), own = 1.;
     vec2 here = film(seen)/vec2(2u*cellGrid()), cell = vec2(cellGrid());
     vec2 aside = lookAt(slope+wide*side)-lookAt(slope);
     float broad = 2.*length(aside*cell);
     vec3 first = sampleSide(vec2(0.),here,0.,broad,aside,0.,own), sum = vec3(0.);
-    float total = 0.;
+    float total = 0., share = 0.;
     for (int way=0; way<2; ++way) {
         bool rises = way == 0;
         int count = rises ? 14 : 6;
         float most = max(1.e-5,rises ? mean+reach*spread : min(.5*level,reach*spread-mean));
         float least = max(0.,(rises ? mean : -mean)-reach*spread), end = rises ? 9. : .5*level;
         float tilt = 0., gone = 0., before = own;
-        float done = rises ? shown(0.,mean,spread,level) : shown(-level,mean,spread,level)-shown(0.,mean,spread,level);
         vec3 last = first;
         vec2 from = here;
         for (int k=1; k<=count; ++k) {
@@ -327,13 +328,21 @@ vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float wide, float le
             // One gives way to the other halfway between them, seen as from the nearer.
             float turn = min(max(tilt,.5*(gone+off)/min(beyond,before)),end);
             float next = k == count ? end : min(max(turn,off/beyond),end);
-            for (int part=0; part<2; ++part) {
-                float to = part == 0 ? turn : next;
-                float all = rises ? shown(to,mean,spread,level) : shown(to-level,mean,spread,level)-shown(-to,mean,spread,level);
-                float share = max(0.,all-done);
-                sum += share*(part == 0 ? last : light);
-                total += share;
-                done = all;
+            // The slopes from one tilt to the next, for the last sample and then
+            // for this one. The lower side has a second range, of the facets
+            // that would mirror something below the horizon.
+            for (int part=0; part<4; ++part) {
+                bool folded = (part & 1) != 0;
+                if (folded && rises) continue;
+                float a = part < 2 ? tilt : turn, b = part < 2 ? turn : next;
+                vec2 range = rises ? vec2(a,b) : folded ? vec2(a,b)-level : vec2(-b,-a);
+                float weight = max(0.,shown(range.y,mean,spread,level)-shown(range.x,mean,spread,level));
+                if (weight <= 0.) continue;
+                float mid = .5*(range.x+min(range.y,max(mean+3.*spread,range.x+spread))), aside_ = across+lean*(mid-mean);
+                float mirrors = weight*lakeFresnel((level+mid)*sqrt(1.-low*low)/sqrt(1.+mid*mid+aside_*aside_+wide*wide),ior);
+                sum += mirrors*(part < 2 ? last : light);
+                share += mirrors;
+                total += weight;
             }
             tilt = next;
             gone = off;
@@ -342,7 +351,7 @@ vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float wide, float le
             from = at;
         }
     }
-    return total > 1.e-6 ? sum/total : first;
+    return total > 1.e-7 ? vec4(sum,share)/total : vec4(.5*first,.5);
 }
 
 void show(uvec2 q) {
@@ -355,8 +364,10 @@ void show(uvec2 q) {
     seen = normalize(through(vec2(q)+.5));
     up = normalize(eye+far*seen+vec3(0.,airRadius,0.));
     vec2 view = normalize(seen.xz+vec2(1.e-6,0.)), side = vec2(-view.y,view.x);
-    vec3 light = gather(slope,view,side,max(1.e-3,wide.x),wide.y,uintBitsToFloat(lakeWords[from+4u]));
-    imageStore(picture,ivec2(q),vec4(display(under+last.y*light),1.));
+    vec2 leans = unpackHalf2x16(lakeWords[from+4u]);
+    vec4 light = gather(slope,view,side,max(1.e-3,wide.x),wide.y,leans.x,lakes[uint(leans.y+.5)].loss.w);
+    vec3 whole = (1.-last.y*light.a)*under+last.y*light.rgb+unpackLight(lakeWords[from+5u]);
+    imageStore(picture,ivec2(q),vec4(display(whole),1.));
 }
 
 void main() {

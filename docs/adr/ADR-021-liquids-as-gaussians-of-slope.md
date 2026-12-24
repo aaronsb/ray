@@ -42,7 +42,7 @@ The camera pass draws the light from below the surface and the glint of the sun,
 1. **Throw.** Each pixel of land, forest and clouds goes to the place where a flat surface would show it, and the nearest one stays. The surface is part of a ball. Three steps of Newton's method find where the light meets it, off by at most 0.04 pixels from 1.5 m to 400 km above it. So the same code serves a pond and an ocean around the planet.
 2. **Fill.** Where the mirrored line leaves the picture at the top or at the sides, one pixel of 16 sends a ray. Over 6 % of the height of the picture the two sources blend. Another 2304 rays look to all sides from a place above the liquid. They fill in what lies past the other edges, and what something in the foreground hides.
 3. **Shrink.** Smaller copies follow, each half as wide. Things that stand close behind the surface hardly blur, so far things have copies without them. Otherwise the sky beside a bank would take on its color.
-4. **Gather.** Each pixel of the surface walks outward through what a flat one shows. To see a thing, a facet has to be tilted by its distance from the pixel, divided by the share of the way that lies behind the surface. It hides whatever needs less tilt. So each thing gets the share of the facets between two tilts. A facet counts by the area it shows to the eye, which is the integral of a Gaussian times a straight line and has a closed form. Facets that look away from the eye have no share. The slopes along the view and across it are correlated, and the samples lean with them. A trunk at the shore spreads by almost nothing and meets its image at the waterline, and the sky behind it spreads by the full width.
+4. **Gather.** Each pixel of the surface walks outward through what a flat one shows. To see a thing, a facet has to be tilted by its distance from the pixel, divided by the share of the way that lies behind the surface. It hides whatever needs less tilt. So each thing gets the share of the facets between two tilts. A facet counts by the area it shows to the eye, which is the integral of a Gaussian times a straight line and has a closed form. Facets that look away from the eye have no share. Each facet mirrors by its own angle to the view, and what is left of the light comes from below the surface. The slopes along the view and across it are correlated, and the samples lean with them. A trunk at the shore spreads by almost nothing and meets its image at the waterline, and the sky behind it spreads by the full width.
 
 Surfaces seen in a mirror or through a lens with an aperture use the mean facet and the mean of the sky.
 
@@ -82,6 +82,13 @@ The numbers of a substance decide the character of its waves. Values for Titan a
 | --- | ---: | ---: | ---: | ---: |
 | Water on the Earth | 0.23 m/s | 1.7 cm | 4.0 m/s | 2.0 % |
 | Methane on Titan | 0.12 m/s | 3.3 cm | 1.5 m/s | 1.4 % |
+
+### Single facets against a real surface
+
+The sum over facets leaves out waves that hide each other and light that is mirrored twice. `tools/liquid/patch.py` traces a real patch of waves with both, under a sky with a sun and dark hills on the horizon, and uses no formula for facets. For views from 0.5 to 60 degrees above the surface, in a wind of 4.5 m/s and in a gentle breeze, the mirrored light of the sum is within 1.1 % of the traced one.
+
+- **What is left out shows in the share.** Up to 9 % of the rays meet a second wave, and part of their light goes into the liquid there. So the sum mirrors up to a tenth more of the light than it should (0.32 for 0.28 at 8 degrees), and the light from below is up to 5 % too dark. The two effects cancel in the mirrored light but not in this one.
+- **A fitted formula was worse.** The first version took the mean share from Bruneton, Neyret and Holzschuch (2010). Used as we did, it mirrored 14 to 27 % too much light below 15 degrees.
 
 ### The first lake
 

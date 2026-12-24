@@ -71,12 +71,9 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     o.normal = normalize(o.up-vec3(slope.x,0.,slope.y));
     // A facet that looks away from the eye is hidden by the one before it.
     if (dot(o.normal,d) > -.01) o.normal = normalize(o.normal-(dot(o.normal,d)+.02)*d);
-    // The mean over the slopes, after Bruneton, Neyret and Holzschuch, 2010.
     float wide = sqrt(max(0.,rest.x*view.x*view.x+rest.y*view.y*view.y+2.*rest.z*view.x*view.y)), ior = lakes[lake].loss.w;
     float r0 = (ior-1.)/(ior+1.);
     r0 *= r0;
-    float facing = clamp(-dot(o.normal,d),0.,1.);
-    o.share = r0+(1.-r0)*pow(1.-facing,5.*exp(-2.69*wide))/(1.+22.7*pow(wide,1.5));
     facetsUp = o.up;
     facetsSeen = d;
     facetsMean = slope;
@@ -86,6 +83,18 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     float both = (rest.y-rest.x)*view.x*view.y+rest.z*(view.x*view.x-view.y*view.y);
     o.lean = both/max(1.e-9,wide*wide);
     o.wide = vec2(wide,sqrt(max(0.,rest.x*view.y*view.y+rest.y*view.x*view.x-2.*rest.z*view.x*view.y-both*o.lean)));
+    // Each facet mirrors by its own angle to the view and counts by the area it
+    // shows. Rays at a real patch of waves give the same within 2 %, with all
+    // the waves that hide others and mirror a second time.
+    float slant = max(1.e-4,-dot(d,o.up)), level = slant/sqrt(max(1.e-6,1.-slant*slant)), mean = dot(slope,view), across = dot(slope,view.yx*vec2(-1.,1.)), all = 0.;
+    float first = max(-level,mean-3.*wide), last = max(first+1.e-4,mean+3.*wide);
+    o.share = 0.;
+    for (int k=0; k<8; ++k) {
+        float a = mix(first,last,(float(k)+.5)/8.), off = (a-mean)/max(1.e-4,wide), area = (level+a)*exp(-.5*off*off), aside = across+o.lean*(a-mean);
+        o.share += area*lakeFresnel((level+a)*sqrt(1.-slant*slant)/sqrt(1.+a*a+aside*aside+o.wide.y*o.wide.y),ior);
+        all += area;
+    }
+    o.share = all > 1.e-9 ? clamp(o.share/all,0.,.99) : .5;
     // The sun, by the share of facets that send it here.
     o.glint = vec3(0.);
     vec3 sun, color;

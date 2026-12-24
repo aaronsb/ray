@@ -202,7 +202,7 @@ struct RayRenderer::MirrorPass {
 static std::pair<VkDeviceSize, VkDeviceSize> lakePictureBytes(QSize size) {
     const VkDeviceSize pixels = VkDeviceSize(size.width()) * size.height(), blocks = VkDeviceSize((size.width() + 3) / 4) * ((size.height() + 3) / 4);
     const VkDeviceSize cleared = 32 + 4 * (256 + 2304) + 4 * (pixels + 3 * blocks);
-    return {cleared + 4 * 5 * pixels, cleared};
+    return {cleared + 4 * 6 * pixels, cleared};
 }
 
 void RayRenderer::createLakePicture() {
