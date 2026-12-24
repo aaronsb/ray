@@ -135,8 +135,9 @@ def test_live_splats(folder):
         def both(turn):
             views[turn, "splats"] = viewer.image(folder / f"{turn}-splats.png")
             viewer.send("show-splats", False)
-            views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png")
+            views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png", unlike=views[turn, "splats"])
             viewer.send("show-splats", True)
+            viewer.image(folder / "back.png", unlike=views[turn, "traced"])
 
         viewer.send("pause-tracks")
         both("first")
