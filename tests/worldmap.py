@@ -72,6 +72,16 @@ def main():
         one, other = ({key[1:]: v for key, v in share.items() if key[0] == name} for name in "ab")
         assert one and one == other, (one, other)
 
+        # A sea, and its map as another world.
+        done, share = draw(root / "sea.png", "--seed", 3, "--sea", .5, "--save", root / "sea.map", "--name", "a")
+        assert done.returncode == 0, done.stderr
+        done, again = draw(root / "sea.png", "--heights", root / "sea.map", "--name", "b")
+        assert done.returncode == 0, done.stderr
+        share |= again
+        assert share.pop(("a", "level", "-")) > 100, share
+        one, two = ({key[1:]: v for key, v in share.items() if key[0] == name} for name in "ab")
+        assert one == two and one != other, (one, two)
+
         (root / "short.map").write_bytes((root / "world.map").read_bytes()[:-4])
         (root / "flat.scene").write_text(covers + "(land (seed 3))")
         (root / "gap.txt").write_text((root / "frost.txt").read_text().replace("class 9 Nd N 10 10 210 bare, by day\n", ""))
@@ -86,7 +96,10 @@ def main():
             (["--scene", root / "flat.scene"], "has no planet"),
             (["--seed", "x"], "whole number"),
             (["--name", "x"], "needs a world before it"),
-            (["--seed", 3, "--sea", 4], "no option --sea"),
+            (["--seed", 3, "--see", 4], "no option --see"),
+            (["--seed", 3, "--sea", 4], "from 0 to 1"),
+            (["--heights", root / "world.map", "--sea", .5], "brings its own sea"),
+            (["--seed", 3, "--save", root / "no" / "folder.map"], "cannot be written"),
         ):
             done, _ = draw(root / "no.png", *words)
             assert done.returncode == 1 and message in done.stderr, (words, done.returncode, done.stderr)

@@ -23,6 +23,8 @@ A world starts with one of these:
   --heights file.map  heights from a file, and its sea if it has one
 
 and can go on with:
+  --sea share         puts so much of a seed or a scene under water, from 0 to 1
+  --save file.map     writes its heights and sea, for another tool
   --climate file.map  a climate from a file, or classes. Without it, Ray's rule
   --classes file.txt  a table of classes with their colors and words
   --name "text"       what the sheet calls it
@@ -34,7 +36,7 @@ tools/worldmap/README.md has the form of the files.
 
 constexpr double degree = M_PI / 180;
 constexpr int wide = 720, high = 360; // places looked at, every half degree
-constexpr int unknown = -1, sea = -2;
+constexpr int unknown = -1, underSea = -2;
 
 struct Class { QString name, group, words; QColor color; };
 struct Table {
@@ -77,9 +79,11 @@ struct Table {
 
 struct World {
     QString name, note;
-    Climate::World ground;
+    Climate::World ground; // of a file, or made from the next two
+    std::optional<int64_t> seed;
+    double sea = 0;
     std::string from; // where the heights come from
-    std::string climateFile, tableFile;
+    std::string climateFile, tableFile, saveFile;
     std::shared_ptr<const Table> table;
     std::vector<float> height; // of each place
     std::vector<int> kind;     // a number of the table, or unknown, or sea
@@ -92,6 +96,17 @@ struct World {
 Climate::Vec placeOf(double lat, double lon) { return {std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)}; }
 
 void World::look() {
+    if (seed) {
+        const Planet planet(*seed, sea);
+        if (sea > 0) std::printf("%s\tlevel\t-\t%.1f\tmeters of the sea\n", name.toUtf8().constData(), planet.seaLevel());
+        if (sea > 0 || !saveFile.empty()) {
+            const auto map = std::make_shared<WorldMap>(planet);
+            if (!saveFile.empty()) map->save(saveFile);
+            ground = sea > 0 ? worldFrom(map) : worldFrom(planet);
+        } else {
+            ground = worldFrom(planet);
+        }
+    }
     std::shared_ptr<const WorldMap> file;
     if (!climateFile.empty()) file = std::make_shared<WorldMap>(climateFile);
     const bool classes = file && file->has("class");
@@ -112,7 +127,7 @@ void World::look() {
                     const double y = ground.height(up, cell);
                     height[k] = float(y);
                     if (ground.sea && ground.sea(up, cell) >= .5) {
-                        kind[k] = sea;
+                        kind[k] = underSea;
                     } else if (classes) {
                         const double n = file->nearest("class", up);
                         kind[k] = std::isnan(n) ? unknown : int(std::lround(n));
@@ -129,7 +144,7 @@ void World::look() {
         for (int i = 0; i < wide; ++i) {
             const int n = kind[size_t(j) * wide + i];
             const double area = std::cos(((j + .5) / high - .5) * M_PI);
-            if (n == sea) continue;
+            if (n == underSea) continue;
             land += area;
             if (n == unknown) continue;
             if (!table->classes.count(n)) throw std::runtime_error("The class " + std::to_string(n) + " is not in " + table->path);
@@ -142,7 +157,7 @@ void World::look() {
 // ---- The sheet
 
 constexpr int margin = 40, gap = 50;
-const QColor ink(34, 34, 34), quiet(100, 100, 100), water(203, 217, 230), blank(238, 238, 238);
+const QColor ink(34, 34, 34), quiet(100, 100, 100), blank(238, 238, 238);
 
 QColor blend(const std::vector<QColor>& row, double at) {
     at = std::clamp(at, 0., 1.) * double(row.size() - 1);
@@ -151,6 +166,7 @@ QColor blend(const std::vector<QColor>& row, double at) {
     const auto mix = [&](int a, int b) { return int(std::lround(a + f * (b - a))); };
     return QColor(mix(row[k].red(), row[k + 1].red()), mix(row[k].green(), row[k + 1].green()), mix(row[k].blue(), row[k + 1].blue()));
 }
+const std::vector<QColor> depths{{203, 217, 230}, {122, 160, 196}, {38, 84, 132}}; // down to 6000 m
 const std::vector<QColor> heights{{237, 233, 214}, {205, 187, 142}, {158, 122, 78}, {101, 67, 45}, {52, 32, 26}};
 
 QFont fontOf(double size, bool strong = false) {
@@ -185,8 +201,8 @@ template <class Paint> void globe(QPainter& p, const QRect& box, const World& wo
                 const int j = std::clamp(int((lat / M_PI + .5) * high), 0, high - 1), i = std::clamp(int((u + 1) / 2 * wide), 0, wide - 1);
                 const size_t k = size_t(j) * wide + i;
                 // Light from the northwest, so that mountains show.
-                const double light = world.kind[k] == sea ? 1 : std::clamp(1 + (at(i + 1, j) - at(i - 1, j) - at(i, j + 1) + at(i, j - 1)) / -5000., .8, 1.12);
-                const QColor c = world.kind[k] == sea ? water : paint(k);
+                const double light = world.kind[k] == underSea ? 1 : std::clamp(1 + (at(i + 1, j) - at(i - 1, j) - at(i, j + 1) + at(i, j - 1)) / -5000., .8, 1.12);
+                const QColor c = paint(k);
                 r += std::min(255, int(c.red() * light)), g += std::min(255, int(c.green() * light)), b += std::min(255, int(c.blue() * light)), ++count;
             }
             if (count) image.setPixel(x, y, qPremultiply(qRgba(r / count, g / count, b / count, 255 * count / 4)));
@@ -225,7 +241,7 @@ QImage sheetOf(const std::vector<World>& worlds) {
     // One scale of heights for all, so that they compare. The top thousandth
     // of the land may lie above it.
     std::vector<float> all;
-    for (const auto& w : worlds) for (size_t k = 0; k < w.height.size(); ++k) if (w.kind[k] != sea) all.push_back(w.height[k]);
+    for (const auto& w : worlds) for (size_t k = 0; k < w.height.size(); ++k) if (w.kind[k] != underSea) all.push_back(w.height[k]);
     double highest = 1000;
     if (!all.empty()) {
         const auto it = all.begin() + ptrdiff_t(all.size() * .999);
@@ -237,9 +253,9 @@ QImage sheetOf(const std::vector<World>& worlds) {
         const int x = margin + k * (column + gap);
         write(p, x, 112, shorten(w.name, 23, column, true), 23, ink, true);
         write(p, x, 138, shorten(w.note, 15, column), 15, quiet);
-        globe(p, {x, top, map, tall}, w, [&](size_t i) { return w.kind[i] == unknown ? blank : w.table->classes.at(w.kind[i]).color; });
+        globe(p, {x, top, map, tall}, w, [&](size_t i) { return w.kind[i] == underSea ? depths[0] : w.kind[i] == unknown ? blank : w.table->classes.at(w.kind[i]).color; });
         write(p, x, second - 12, "Height", 17, ink, true);
-        globe(p, {x, second, map, tall}, w, [&](size_t i) { return blend(heights, w.height[i] / highest); });
+        globe(p, {x, second, map, tall}, w, [&](size_t i) { return w.kind[i] == underSea ? blend(depths, -w.height[i] / 6000) : blend(heights, w.height[i] / highest); });
     }
     for (int k = 0; k < 300; ++k) p.fillRect(margin + k, second + tall + 14, 1, 14, blend(heights, k / 299.));
     write(p, margin + 310, second + tall + 27, QString("0 to %1 m").arg(int(highest)), 14, quiet);
@@ -299,6 +315,14 @@ int64_t number(const std::string& text) {
     return out;
 }
 
+double share(const std::string& text) {
+    size_t end = 0;
+    double out = -1;
+    try { out = std::stod(text, &end); } catch (const std::exception&) {}
+    if (end != text.size() || !(out >= 0 && out <= 1)) throw std::runtime_error("The share of a sea goes from 0 to 1, not \"" + text + "\"");
+    return out;
+}
+
 int run(const std::vector<std::string>& words) {
     if (words.size() < 3 || words[0].rfind("--", 0) == 0) {
         std::fputs(usage, words.size() == 1 && words[0] == "--help" ? stdout : stderr);
@@ -314,7 +338,7 @@ int run(const std::vector<std::string>& words) {
             worlds.push_back({});
             auto& w = worlds.back();
             if (key == "--seed") {
-                w.ground = Climate::planet(number(value)), w.from = "seed " + value, w.name = "Ray's planet, seed " + QString::fromStdString(value);
+                w.seed = number(value), w.from = "seed " + value, w.name = "Ray's planet, seed " + QString::fromStdString(value);
             } else if (key == "--scene") {
                 SceneData scene;
                 // The loader tells of its meshes on the output, which is for shares.
@@ -325,7 +349,7 @@ int run(const std::vector<std::string>& words) {
                 std::fflush(stdout), dup2(out, 1), close(out);
                 if (!good) throw std::runtime_error(value + " cannot be read");
                 if (!scene.planet || !scene.land) throw std::runtime_error(value + " has no planet. Its scene needs (planet (seed n))");
-                w.ground = Climate::planet(*scene.land), w.from = "seed " + std::to_string(*scene.land), w.name = QString::fromStdString(file(value));
+                w.seed = scene.land, w.from = "seed " + std::to_string(*scene.land), w.name = QString::fromStdString(file(value));
             } else {
                 w.ground = worldFrom(std::make_shared<WorldMap>(value)), w.from = file(value), w.name = QString::fromStdString(w.from);
             }
@@ -335,13 +359,17 @@ int run(const std::vector<std::string>& words) {
         auto& w = worlds.back();
         if (key == "--climate") w.climateFile = value;
         else if (key == "--classes") w.tableFile = value;
-        else if (key == "--name") w.name = QString::fromStdString(value);
+        else if (key == "--sea" || key == "--save") {
+            if (!w.seed) throw std::runtime_error(key + " is for --seed and --scene. A file brings its own sea");
+            if (key == "--save") w.saveFile = value;
+            else w.sea = share(value);
+        } else if (key == "--name") w.name = QString::fromStdString(value);
         else if (key == "--note") w.note = QString::fromStdString(value);
         else throw std::runtime_error("There is no option " + key + ". worldmap --help lists them");
     }
     for (auto& w : worlds) {
         w.look();
-        if (w.note.isEmpty()) w.note = QString::fromStdString("Heights from " + w.from + ", climate from " + (w.climateFile.empty() ? "Ray's rule" : file(w.climateFile)) + (w.ground.sea ? "" : ", no sea"));
+        if (w.note.isEmpty()) w.note = QString::fromStdString("Heights from " + w.from + ", climate from " + (w.climateFile.empty() ? "Ray's rule" : file(w.climateFile)) + (w.sea > 0 ? ", " + QString::number(100 * w.sea).toStdString() + " % under water" : w.ground.sea ? "" : ", no sea"));
         const auto line = [&](const char* what, const Class& c, double share) {
             std::printf("%s\t%s\t%s\t%.1f\t%s\n", w.name.toUtf8().constData(), what, c.name.toUtf8().constData(), share, c.words.toUtf8().constData());
         };

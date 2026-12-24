@@ -12,6 +12,10 @@ class WorldMap {
   public:
     using Vec = Planet::Vec; // directions have length 1
     explicit WorldMap(const std::string& path); // throws a runtime_error that says what is wrong
+    // Heights of a planet, and its sea if it has one, every quarter of a degree.
+    // Heights then count from the sea. This takes a few seconds of many threads.
+    explicit WorldMap(const Planet& planet);
+    void save(const std::string& path) const; // throws as well
 
     bool has(const std::string& field) const { return find(field) != nullptr; }
     // Between the cells of the file, or the mean of a wider cell, in meters.
@@ -24,6 +28,7 @@ class WorldMap {
   private:
     struct Grid { int wide, high; std::vector<float> value; }; // unknown is not a number
     struct Field { std::string name; std::vector<Grid> levels; }; // each half as fine as the one before
+    void add(const std::string& name, Grid grid);
     const Field* find(const std::string& name) const;
     double value(const Field& field, int level, const Vec& up, bool smooth) const;
     double west = -180, south = -90, step = 1;
@@ -38,5 +43,7 @@ using ClimateAt = std::function<Climate::Place(const Climate::Vec& up, double he
 ClimateAt climateFrom(std::shared_ptr<const WorldMap> map);
 // Heights of such a file, and its sea if it has one, for the rule to read.
 Climate::World worldFrom(std::shared_ptr<const WorldMap> map);
+// The same for a planet. Without a sea, that is Climate::planet().
+Climate::World worldFrom(const Planet& planet);
 
 } // namespace parametric

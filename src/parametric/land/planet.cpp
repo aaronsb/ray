@@ -1,6 +1,8 @@
 #include "planet.h"
 #include "rules.h"
+#include <atomic>
 #include <optional>
+#include <thread>
 
 namespace parametric {
 using namespace rules;
@@ -572,7 +574,9 @@ constexpr double small = 800;
 double softness(double y, double old) { return .5 + .8 * (1 - old) * step(500, 1900, y); }
 
 // Height of the ground, and at what share of their wavelength octaves stand.
-struct Heights { std::vector<double> y, relief; };
+// Where there is water, `shore` is the level of its surface, and elsewhere far
+// below.
+struct Heights { std::vector<double> y, relief, shore; };
 
 // 0 at 0 with no slope there, then rising like x beyond `round`, and at last
 // bending to 1 at 1.
@@ -650,11 +654,11 @@ class Drainage {
     }
 };
 
-Heights heightsOf(Sheet& at, const Regions& regions, double cell) {
+Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea) {
     const size_t count = at.size();
     const auto land = regions.at(at);
     const Drainage drainage(at, cell);
-    Heights out{std::vector<double>(count), std::vector<double>(count)};
+    Heights out{std::vector<double>(count), std::vector<double>(count), std::vector<double>(count, sea)};
     auto& y = out.y;
     std::vector<double> mask(count), target(count), slopes(count, 1); // all but floors of valleys
     Sheet::Field cosine(count), sine(count), bend(0), up(count), along(count);
@@ -738,8 +742,8 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell) {
     // Layers of rock make steps of the sides of canyons.
     if (const double seen = shown(150, cell); seen > 0)
         for (size_t k = 0; k < count; ++k) y[k] += seen * land[k][Regions::mesa] * (8 * std::sin(y[k] * (2 * M_PI / 83)) + 4 * std::sin(y[k] * (2 * M_PI / 47)));
-    // There are no seas yet, so hollows flatten out above 0. Few summits reach
-    // far above the others.
+    // Land is made as if there were no seas, so hollows flatten out above 0. Few
+    // summits reach far above the others.
     for (double& h : y) h = over(h, 14, 60) - .6 * over(h - 3400, 0, 500);
     return out;
 }
@@ -767,6 +771,9 @@ Land::Cover coverAt(double y, double slope, double wide, double mid, double fine
     if (mid + .8 * fine > 1.9 && y < 900) return Land::Forest3;
     return tone < -.9 ? Land::Forest2 : tone > .9 ? Land::Forest1 : Land::Forest0;
 }
+
+// Gravel along a shore, and darker stones below it. Nothing grows on either.
+Land::Cover shoreAt(double above) { return above < -.3 ? Land::Rock1 : Land::Rock0; }
 
 // Covers of n x n cells, from points and heights at their corners that are
 // `row` apart. A wide cell has many: one of them by chance, so that all cells
@@ -817,6 +824,7 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             Random own{mixed(uint64_t(int64_t(q[0] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[1] * 0x1p40)) ^ mixed(uint64_t(int64_t(q[2] * 0x1p40)) ^ 11)))};
             const double fray = 2.45 * (own.uniform() + own.uniform() - 1), spot = own.uniform(-.12, .12);
             out.kind[k] = coverAt(y + 6 * fray, steep + .015 * fray, bands[0][k] + .5 * region, bands[1][k], bands[2][k] + spot + .5 * tiny[k], fields);
+            if (const double above = y - h.shore[a]; above < 1.1 + .5 * fray) out.kind[k] = shoreAt(above + .4 * fray);
             out.color[k] = Land::coverColors[out.kind[k]];
             continue;
         }
@@ -829,8 +837,9 @@ Covers coversOf(Sheet& middle, const Regions& regions, const Vec* p, const Heigh
             // Some places are even and some rough.
             const double rough = random.uniform(0, 1.7) * more, a = steep + normal(rough), b = normal(rough);
             const auto kind = coverAt(y + normal(rise), std::sqrt(a * a + b * b), tone[0] + .5 * region, tone[1], tone[2], fields);
-            if (!s) out.kind[k] = kind;
-            for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[kind][i];
+            const auto shown = y - h.shore[a] < 1.1 ? shoreAt(y - h.shore[a]) : kind;
+            if (!s) out.kind[k] = shown;
+            for (int i = 0; i < 3; ++i) sum[i] += Land::coverColors[shown][i];
         }
         out.color[k] = small3({sum[0] / samples, sum[1] / samples, sum[2] / samples});
     }
@@ -985,9 +994,76 @@ double Planet::Ground::heightAt(double x, double z) const {
     return onGrid(x, z, tile.cell(), [&](int i, int j) { return double(height[size_t(j) * row + i]); });
 }
 
+Planet::Planet(int64_t seed, double sea) : seed(seed) {
+    if (!(sea > 0)) return;
+    // The level that so many of these places lie below, evenly spread.
+    constexpr int count = 10000;
+    std::vector<double> y(count);
+    std::atomic<int> next{0};
+    std::vector<std::thread> pool;
+    const auto work = [&] {
+        for (int k; (k = next++) < count;) {
+            const double up = 1 - (2 * k + 1.) / count, r = std::sqrt(1 - up * up), turn = k * M_PI * (3 - std::sqrt(5.));
+            y[k] = height({r * std::cos(turn), up, r * std::sin(turn)}, 8);
+        }
+    };
+    for (int k = std::min(16u, std::thread::hardware_concurrency() / 2); k > 1; --k) pool.emplace_back(work);
+    work();
+    for (auto& t : pool) t.join();
+    std::sort(y.begin(), y.end());
+    const double at = std::min(sea, 1.) * (count - 1);
+    const int low = std::min(int(at), count - 2);
+    level = sea < 1 ? mix(y[low], y[low + 1], at - low) : y.back() + 2000; // above all summits
+}
+
 double Planet::height(const Vec& place, double cell) const {
     Sheet at(seed, place);
-    return heightsOf(at, Regions(at, cell), cell).y[0];
+    return heightsOf(at, Regions(at, cell), cell, level).y[0];
+}
+
+Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
+    if (level == none) return {};
+    Water out{level, level - height(place, cell)};
+    if (!shore) return out;
+    // Rings of places around this one, each wider than the one before, until
+    // one is wet where this is dry or the other way. The ground is hardly
+    // steeper than 1, so they can start as far away as the water is deep.
+    constexpr int spokes = 16;
+    constexpr double wider = 1.3, last = M_PI * radius;
+    const Vec up = unit(place), side = unit(cross(up, std::abs(up[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0})), other = cross(up, side);
+    using Row = std::array<double, spokes>;
+    double first = 0; // where the spokes start, a little further around with each ring
+    const auto differs = [&](const Row& far, double wide) {
+        Sheet at(seed);
+        for (int k = 0; k < spokes; ++k) {
+            const double turn = 2 * M_PI * (k + first) / spokes, a = far[k] / radius;
+            at.add(Spot(unit(up * std::cos(a) + (side * std::cos(turn) + other * std::sin(turn)) * std::sin(a))));
+        }
+        const auto h = heightsOf(at, Regions(at, wide), wide, level);
+        std::array<bool, spokes> found;
+        for (int k = 0; k < spokes; ++k) found[k] = (level > h.y[k]) != out.wet();
+        return found;
+    };
+    double far = last, before = 0;
+    for (double r = std::max(2 * cell, .7 * std::abs(out.depth)); r < last; before = r, r *= wider, first += .382) {
+        Row high;
+        high.fill(r);
+        const double fine = std::max(cell, r / 16);
+        const auto found = differs(high, fine);
+        if (std::none_of(found.begin(), found.end(), [](bool f) { return f; })) continue;
+        Row low;
+        low.fill(before);
+        for (int step = 0; step < 5; ++step) {
+            Row half;
+            for (int k = 0; k < spokes; ++k) half[k] = (low[k] + high[k]) / 2;
+            const auto past = differs(half, fine);
+            for (int k = 0; k < spokes; ++k) (past[k] ? high : low)[k] = half[k];
+        }
+        for (int k = 0; k < spokes; ++k) if (found[k]) far = std::min(far, (low[k] + high[k]) / 2);
+        break;
+    }
+    out.shore = out.wet() ? far : -far;
+    return out;
 }
 
 Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
@@ -995,7 +1071,7 @@ Planet::Ground Planet::ground(const Tile& tile, bool trees) const {
     constexpr int n = row, wider = n + 2;
     Sheet at(seed, tile, tile.x * cells - 1, tile.z * cells - 1, wider, false);
     const Regions regions(at, tile.cell());
-    const auto h = heightsOf(at, regions, tile.cell());
+    const auto h = heightsOf(at, regions, tile.cell(), level);
     std::vector<Vec> p(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     Ground out{tile, tile.origin(), 1e30f, -1e30f, {}, {}, {}, {}, {}};
@@ -1041,7 +1117,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     const Tile coarse{tile.face, 2, 0, 0};
     Sheet at(seed, coarse, tile.x * n - 1, tile.z * n - 1, wider, false);
     const Regions regions(at, c);
-    const auto h = heightsOf(at, regions, c);
+    const auto h = heightsOf(at, regions, c, level);
     std::vector<Vec> p(at.size()), slope(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     for (int j = 1; j <= n + 1; ++j)
@@ -1076,7 +1152,9 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
                     const double s = u - i, t = w - j;
                     return (list[k] * (1 - s) + list[k + 1] * s) * (1 - t) + (list[k + wider] * (1 - s) + list[k + wider + 1] * s) * t;
                 };
-                const auto [s, variant] = pickTree(patch, siteOf(spot.up, mix(h.y), mix(slope)), random);
+                const double y = mix(h.y);
+                if (y < level) continue; // a steep bank
+                const auto [s, variant] = pickTree(patch, siteOf(spot.up, y, mix(slope)), random);
                 // Big trees keep others at a distance.
                 bool& full = taken[variant][size_t(int(b * stretch.z / room(variant))) * rooms + size_t(int(a * stretch.x / room(variant)))];
                 if (full) continue;
@@ -1146,6 +1224,7 @@ std::vector<Land::Gaussian> Planet::forest(const Ground& ground) const {
         for (int i = 0; i < cells; ++i) {
             if (!forested(ground.cover[size_t(j) * cells + i])) continue;
             const double x = (i + random.uniform(.08, .92)) * c, z = (j + random.uniform(.08, .92)) * c, y = ground.heightAt(x, z);
+            if (y < level) continue; // a wide cell can lie on both sides of a shore
             const Spot spot(direction(tile.face, west + x, north + z));
             // The sides of the cell lean with the ground, and so does a stand
             // that they span, or it would stick out of the hill.

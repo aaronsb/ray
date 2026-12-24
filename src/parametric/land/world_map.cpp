@@ -1,5 +1,6 @@
 #include "world_map.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 namespace parametric {
 namespace {
@@ -22,6 +24,7 @@ WorldMap::WorldMap(const std::string& path) {
     if (!std::getline(in, line) || line != "ray-map 1") wrong("does not start with \"ray-map 1\"");
     int wide = 0, high = 0;
     std::optional<float> none;
+    std::vector<std::string> names;
     bool data = false;
     while (!data && std::getline(in, line)) {
         std::istringstream words(line);
@@ -31,8 +34,8 @@ WorldMap::WorldMap(const std::string& path) {
             data = true;
         } else if (key == "fields") {
             for (std::string name; words >> name;) {
-                if (has(name)) wrong("names the field \"" + name + "\" twice");
-                fields.push_back({name, {}});
+                if (std::count(names.begin(), names.end(), name)) wrong("names the field \"" + name + "\" twice");
+                names.push_back(name);
             }
         } else if (key == "note") {
         } else if (key == "classes") {
@@ -47,35 +50,81 @@ WorldMap::WorldMap(const std::string& path) {
         }
     }
     if (!data) wrong("has no line \"data\"");
-    if (fields.empty()) wrong("names no fields");
+    if (names.empty()) wrong("names no fields");
     if (wide < 1 || high < 1 || wide > 1 << 16 || high > 1 << 16 || !(step > 0)) wrong("has no size, or one that cannot be");
     if (wide * step > 360 + 1e-6 || south < -90 - 1e-6 || south + high * step > 90 + 1e-6) wrong("reaches further than around the ball");
     around = std::abs(wide * step - 360) < 1e-6;
-    for (auto& field : fields) {
+    for (const auto& name : names) {
         Grid grid{wide, high, std::vector<float>(size_t(wide) * high)};
-        if (!in.read(reinterpret_cast<char*>(grid.value.data()), std::streamsize(grid.value.size() * sizeof(float)))) wrong("ends before the field \"" + field.name + "\" does");
+        if (!in.read(reinterpret_cast<char*>(grid.value.data()), std::streamsize(grid.value.size() * sizeof(float)))) wrong("ends before the field \"" + name + "\" does");
         for (float& v : grid.value) if ((none && v == *none) || !std::isfinite(v)) v = unknown;
-        field.levels.push_back(std::move(grid));
-        // The mean of up to four known cells, again and again.
-        while (field.levels.back().wide > 1 || field.levels.back().high > 1) {
-            const Grid& from = field.levels.back();
-            Grid to{(from.wide + 1) / 2, (from.high + 1) / 2, {}};
-            for (int j = 0; j < to.high; ++j)
-                for (int i = 0; i < to.wide; ++i) {
-                    float sum = 0;
-                    int count = 0;
-                    for (int k = 0; k < 4; ++k) {
-                        const int a = 2 * i + (k & 1), b = 2 * j + (k >> 1);
-                        if (a >= from.wide || b >= from.high) continue;
-                        const float v = from.value[size_t(b) * from.wide + a];
-                        if (!std::isnan(v)) sum += v, ++count;
-                    }
-                    to.value.push_back(count ? sum / float(count) : unknown);
-                }
-            field.levels.push_back(std::move(to));
-        }
+        add(name, std::move(grid));
     }
     if (in.peek() != std::ifstream::traits_type::eof()) wrong("goes on after its last field");
+}
+
+WorldMap::WorldMap(const Planet& planet) : step(.25), around(true) {
+    constexpr int wide = 1440, high = 720;
+    const bool sea = planet.seaLevel() != Planet::none;
+    const double zero = sea ? planet.seaLevel() : 0;
+    Grid height{wide, high, std::vector<float>(size_t(wide) * high)}, share = height;
+    std::atomic<int> next{0};
+    std::vector<std::thread> pool;
+    for (int t = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 16); t; --t)
+        pool.emplace_back([&] {
+            for (int j; (j = next++) < high;)
+                for (int i = 0; i < wide; ++i) {
+                    const double lat = (south + (j + .5) * step) * degree, lon = (west + (i + .5) * step) * degree;
+                    const Vec up{std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+                    const size_t k = size_t(j) * wide + i;
+                    height.value[k] = float(planet.height(up, 25000) - zero);
+                    // A coast has more detail than the mean of such a cell.
+                    if (sea) share.value[k] = planet.water(up, 4096, false).wet();
+                }
+        });
+    for (auto& t : pool) t.join();
+    add("height", std::move(height));
+    if (sea) add("sea", std::move(share));
+}
+
+void WorldMap::save(const std::string& path) const {
+    std::ofstream out(path, std::ios::binary);
+    const Grid& first = fields[0].levels[0];
+    out << "ray-map 1\nsize " << first.wide << " " << first.high << "\nfrom " << west << " " << south << "\nstep " << step << "\nunknown -1e9\n";
+    if (!table.empty()) out << "classes " << std::filesystem::absolute(table).string() << "\n";
+    out << "fields";
+    for (const auto& f : fields) out << " " << f.name;
+    out << "\ndata\n";
+    for (const auto& f : fields)
+        for (float v : f.levels[0].value) {
+            if (std::isnan(v)) v = -1e9f;
+            out.write(reinterpret_cast<const char*>(&v), sizeof v);
+        }
+    if (!out.flush()) throw std::runtime_error(path + ": cannot be written");
+}
+
+// Keeps a field, and the mean of up to four known cells, again and again.
+void WorldMap::add(const std::string& name, Grid grid) {
+    Field field{name, {}};
+    field.levels.push_back(std::move(grid));
+    while (field.levels.back().wide > 1 || field.levels.back().high > 1) {
+        const Grid& from = field.levels.back();
+        Grid to{(from.wide + 1) / 2, (from.high + 1) / 2, {}};
+        for (int j = 0; j < to.high; ++j)
+            for (int i = 0; i < to.wide; ++i) {
+                float sum = 0;
+                int count = 0;
+                for (int k = 0; k < 4; ++k) {
+                    const int a = 2 * i + (k & 1), b = 2 * j + (k >> 1);
+                    if (a >= from.wide || b >= from.high) continue;
+                    const float v = from.value[size_t(b) * from.wide + a];
+                    if (!std::isnan(v)) sum += v, ++count;
+                }
+                to.value.push_back(count ? sum / float(count) : unknown);
+            }
+        field.levels.push_back(std::move(to));
+    }
+    fields.push_back(std::move(field));
 }
 
 const WorldMap::Field* WorldMap::find(const std::string& name) const {
@@ -137,6 +186,13 @@ Climate::World worldFrom(std::shared_ptr<const WorldMap> map) {
     Climate::World out;
     out.height = [map](const Climate::Vec& up, double cell) { const double y = map->read("height", up, cell); return std::isnan(y) ? 0 : y; };
     if (map->has("sea")) out.sea = [map](const Climate::Vec& up, double cell) { const double share = map->read("sea", up, cell); return std::isnan(share) ? 0 : share; };
+    return out;
+}
+
+Climate::World worldFrom(const Planet& planet) {
+    if (planet.seaLevel() != Planet::none) return worldFrom(std::make_shared<WorldMap>(planet));
+    Climate::World out;
+    out.height = [planet](const Climate::Vec& up, double cell) { return planet.height(up, cell); };
     return out;
 }
 

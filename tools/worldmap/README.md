@@ -4,13 +4,14 @@
 
 ```sh
 ./build/worldmap sheet.png --seed 1
+./build/worldmap sheet.png --seed 1 --seed 1 --sea 0.6
 ./build/worldmap sheet.png --scene scenes/planet/planet.scene --heights earth.map --name "The Earth"
 ./build/worldmap sheet.png --heights earth.map --heights earth.map --climate other.map --name "The Earth by another tool"
 ```
 
-`--seed`, `--scene` and `--heights` each start a world. `--climate`, `--classes`, `--name` and `--note` belong to the world before them. Without `--climate`, the climate comes from the rule in [climate.h](../../src/parametric/land/climate.h). That rule is simple, and it misses the real Earth by up to 13 points of a group's share.
+`--seed`, `--scene` and `--heights` each start a world. `--sea` puts a share of Ray's planet under water, and `--save` writes its heights and its sea to a file, so that another tool can work out a climate for it. Heights in that file count from the sea. `--climate`, `--classes`, `--sea`, `--save`, `--name` and `--note` belong to the world before them. Without `--climate`, the climate comes from the rule in [climate.h](../../src/parametric/land/climate.h). That rule is simple, and it misses the real Earth by up to 13 points of a group's share.
 
-The shares also go to the output, one a line with tabs between: the world, `group` or `class`, its letters, percent of the land, and words. The line `known` says how much of the land the climate knows. Shares are of that part.
+The shares also go to the output, one a line with tabs between: the world, `group` or `class`, its letters, percent of the land, and words. The line `level` gives the height of a sea that `--sea` made. The line `known` says how much of the land the climate knows. Shares are of that part.
 
 ## A map from another tool
 

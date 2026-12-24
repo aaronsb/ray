@@ -78,7 +78,25 @@ class Planet {
     // Where the x, y and z of a plant's model point. y is up.
     static std::array<Small, 3> axes(int face, const Plant& plant);
 
-    explicit Planet(int64_t seed = 1) : seed(seed) {}
+    // `sea` is the share of the ball under water, from 0 to 1. The land stays
+    // as it is, and water stands on it up to one level. Without a sea all is as
+    // if there were no such thing. With one, this takes a moment.
+    explicit Planet(int64_t seed = 1, double sea = 0);
+    static constexpr double none = -1e9; // the level of water where there is none
+    double seaLevel() const { return level; } // above the ball, or none
+
+    // The water at a place, in meters. Depth and shore are below 0 on land.
+    struct Water {
+        double level = none;           // of its surface above the ball
+        double depth = -1e9;           // from there down to the ground
+        double shore = -1e9;           // to the nearest shore
+        bool wet() const { return depth > 0; }
+    };
+    // With the detail that a mesh of such cells can show. The way to the shore
+    // takes much longer than the rest, about 8 ms. It is right to 3 % for half
+    // of all places. For one in ten it misses a small island or pond close by,
+    // and says about twice the way.
+    Water water(const Vec& place, double cell, bool shore = true) const;
 
     // Height above the ball below or above a place, with the detail that a
     // mesh of such cells can show.
@@ -95,6 +113,7 @@ class Planet {
 
   private:
     int64_t seed;
+    double level = none;
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };
