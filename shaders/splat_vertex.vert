@@ -33,6 +33,8 @@ void main() {
     vec3 d = p.xyz-view.eye;
     float z = dot(view.forward,d);
     vec2 slope = vec2(dot(d,view.right),dot(d,view.down))/z;
+    vec3 dx = (view.right-slope.x*view.forward)*(view.focal/z);
+    vec3 dy = (view.down-slope.y*view.forward)*(view.focal/z);
     // A PLY scene can have seven meshes. Use a dedicated sentinel for
     // the compact buffer, never a mesh count that a scene can produce.
     bool levels = view.meshes == 0xffffffffu;
@@ -51,10 +53,6 @@ void main() {
     mat3 cov = mat3(a.xyz,vec3(a.y,a.w,b.x),vec3(a.z,b.xy));
     // A Gaussian placed on this scene carries one color, lit this frame.
     if (live) cov *= view.gain*view.gain;
-    float depth = z;
-    if (levels && unpackHalf2x16(levelDraw[id].rgb.y).y > .5) depth = drawnDepth(cov,view.forward,z,slope,view.focal,vec2(view.width,view.height));
-    vec3 dx = (view.right-slope.x*view.forward)*(view.focal/depth);
-    vec3 dy = (view.down-slope.y*view.forward)*(view.focal/depth);
     float xx=max(0.,dot(dx,cov*dx))+.3;
     float yy=max(0.,dot(dy,cov*dy))+.3;
     float xy=dot(dx,cov*dy);
