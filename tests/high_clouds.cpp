@@ -126,6 +126,33 @@ int main() {
         for (int l = 0; l < 4; ++l) check(std::abs(mean[l] - mean[1]) < .03 * regions && off[l] < .1, "near and far tiles hide the same");
     }
 
+    // ---- Close by, four tiles share the sheets of the one around them
+    for (const char* name : {"fair", "wisps", "warm-front"}) {
+        const W sky(1, {name, .6});
+        const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); }, [&](const Vec& up) { return sky.along(up); }, {}, 1});
+        using Piece = std::array<double, 11>; // what it is, and where on the planet
+        const auto pieces = [&](const Tile& t, std::vector<Piece>& to) {
+            const Vec o = t.origin();
+            for (const auto& p : h.tile(t)) to.push_back({p.area, p.shape[0], p.shape[1], p.shape[2], p.shape[3], p.shape[4], p.shape[5], double(p.substance), o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]});
+        };
+        size_t count = 0, lost = 0, moved = 0;
+        // Around the start, and at an edge and at a corner of the cube.
+        for (int k = 0; k < 24; ++k) {
+            const Vec middle = k < 16 ? unit(Planet::start) : k < 20 ? unit(Vec{1, .2, 1}) : unit(Vec{1, 1, 1});
+            const Tile t = Planet::under(beside(middle, (k % 4 - 1.5) * 34e3, (k / 4 % 4 - 1.5) * 34e3), 8);
+            std::vector<Piece> whole, parts;
+            pieces(t, whole);
+            for (int i = 0; i < 4; ++i) pieces(t.child(i), parts);
+            count += whole.size(), lost += whole.size() > parts.size() ? whole.size() - parts.size() : parts.size() - whole.size();
+            std::sort(whole.begin(), whole.end()), std::sort(parts.begin(), parts.end());
+            for (size_t i = 0; i < std::min(whole.size(), parts.size()); ++i)
+                for (size_t c = 0; c < 11; ++c)
+                    if (std::abs(whole[i][c] - parts[i][c]) > (c < 8 ? 0 : .02)) { ++moved; break; }
+        }
+        printf("%-10s %zu Gaussians in 24 tiles of 33 km, their quarters differ by %zu, and %zu lie elsewhere\n", name, count, lost, moved);
+        check(count > 1000 && !lost && !moved, "four tiles close by hold what the one around them holds");
+    }
+
     // ---- Storms stand where they stood, in tiles of any level
     {
         const W front(1, {"thunderstorm", .6});

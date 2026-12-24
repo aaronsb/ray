@@ -277,8 +277,10 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
         const Tile around{t.face, finest, t.x >> 1, t.z >> 1};
         const Vec from = around.origin(), shift = from - origin;
         for (Puff p : sheets(around)) {
-            const Vec at{p.at[0] + from[0], p.at[1] + from[1], p.at[2] + from[2]};
-            if (!(Planet::under(unit(at), closest) == t)) continue;
+            // Fibers trail out of the tile around. Those belong to the child at
+            // that side, or nobody would draw them.
+            const auto in = Planet::within({p.at[0] + from[0], p.at[1] + from[1], p.at[2] + from[2]}, around);
+            if ((in[0] >= t.size()) != (t.x & 1) || (in[1] >= t.size()) != (t.z & 1)) continue;
             for (int k = 0; k < 3; ++k) p.at[k] += float(shift[size_t(k)]);
             out.push_back(p);
         }
