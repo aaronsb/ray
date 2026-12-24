@@ -316,7 +316,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
-        meshMask = bare ? 8u : heldMeshes;
+        if (bare) meshMask = 8u;
         bool blocked = sunBlocked(p,sun);
         meshMask = all;
         storeSun(slot,tag,rays,blocked);
@@ -340,8 +340,13 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     if (bodyBall.w == 0.) return heldSun(p,n,sun,surface);
     if (ofBody(surface)) return sunShareNow(p,sun);
-    float bodies = bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius));
-    return bodies == 0. ? 0. : bodies*heldSun(p,n,sun,surface);
+    float share = bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius));
+    if (share == 0.) return 0.;
+    uint all = meshMask;
+    meshMask = heldMeshes;
+    share *= heldSun(p,n,sun,surface);
+    meshMask = all;
+    return share;
 }
 
 // Pass 31 sends the rays, pass 32 sizes it.

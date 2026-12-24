@@ -1222,7 +1222,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 reach = t;
             }
 #endif
-            meshMask = bounce == 0 ? 4u : allMeshes; // splats may stand in for the rest
+            meshMask = bounce == 0 ? 4u | (seenMeshes & bodyMeshes) : seenMeshes; // splats may stand in for the rest
             float meshT;
             vec3 meshN;
             hitMesh = meshAssets && (bounce != 0 || primaryMesh) && hitMeshesRay(ray.origin,ray.direction,EPSILON,reach,pc.numMeshes,
@@ -1235,7 +1235,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 #endif
             }
 
-            meshMask = allMeshes;
+            meshMask = seenMeshes;
 #if FEATURE_CSG
             // CSG object test (interval-based, exact edges)
             float csgT;
@@ -1993,6 +1993,7 @@ void main() {
         return;
     }
 #endif
+    if (thisPass == 1u || thisPass == 2u || thisPass == 13u || thisPass == 21u || thisPass == 23u) seenMeshes = meshMask = heldMeshes;
     if (thisPass == 20u) { recallLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 31u) { sendSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 32u) { sizeSun(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
@@ -2124,7 +2125,7 @@ void main() {
         vec3 n = vec3(0.), normal;
         uint material=0u, root, instance, surface=0u;
         int csgMaterial;
-        meshMask = 4u;
+        meshMask = 4u | bodyMeshes;
         if (meshAssets && hitMeshesRay(chief.origin,chief.direction,EPSILON,t,pc.numMeshes,d,normal,material,instance)) {
             t=d; n=normal; surface=0x80000000u | instance;
         }

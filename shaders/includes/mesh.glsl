@@ -108,6 +108,7 @@ bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
 // 8 ground, 16 bodies that fall on a land.
 const uint allMeshes = 19u, heldMeshes = 3u, bodyMeshes = 16u;
 uint meshMask = allMeshes;
+uint seenMeshes = allMeshes; // for paths. Without bodies in passes that keep light, since these move on
 
 // The same through one hardware tree over all instances. Scenes with many
 // copies need it, since the loop below visits every one.
