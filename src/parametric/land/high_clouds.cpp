@@ -52,26 +52,46 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, std::vector
     const double length = std::sqrt(dot(way, way)) * Planet::radius;
     const Vec along = length > 1 ? unit(way - up * dot(way, up)) : source.wind(up), across = cross(up, along);
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 64})};
-    // A bank without a neighbor ends a little way out.
-    const double from = -5000, to = std::max(length, 5000.);
-    const double apart = t.level == finest ? 1 : t.level < lastStorm ? 5 : 30;
-    const int count = int((to - from) * 11e3 / (1.15e6 * apart));
-    for (int k = 0; k < count; ++k) {
-        const double u = (k + random.uniform()) / count, x = from + (to - from) * u, side = random.normal(1);
-        // Its edge winds, and its top rises here and there.
-        const double wide = 3000 + 1100 * std::sin(x / 5200 + 9 * s.age) + 700 * std::sin(x / 1900), z = wide * side + 1500 * std::sin(x / 8000.);
-        const double body = 520 * std::exp(random.normal(.25)) * std::sqrt(apart), high = (330 + 900 * std::pow(random.uniform(), 2.5)) * std::exp(-.25 * side * side);
-        const Vec at = aside(aside(up, along, x), across, z), foot = at * (Planet::radius + s.base) - origin;
-        const auto put2 = [&](const Vec& p, double r) {
-            put(out, p, {along, across, at}, float(.62 * r), float(.62 * r), float(.40 * r), float(.028 * r / 2), s.substance);
-            out.back().heap = true;
-        };
-        put2(foot + at * high, body);
-        if (t.level != finest) continue;
-        for (int b = 0; b < 5; ++b) {
-            const Vec d = unit({random.normal(1), .5 + std::abs(random.normal(1)), random.normal(1)});
-            put2(foot + at * (high + .55 * body * d[1]) + along * (.9 * body * d[0]) + across * (.9 * body * d[2]), body * random.uniform(.3, .5));
+    // Heaps of little energy, close together. A bank without a neighbor ends a
+    // little way out.
+    const double from = -5000, to = std::max(length, 5000.), apart = t.level == finest ? 1100 : t.level < lastStorm ? 2200 : 6500;
+    const auto& heaps = Weather::models();
+    const int rows = t.level < lastStorm ? 3 : 1;
+    for (double x = from; x < to; x += apart)
+        for (int row = 0; row < rows; ++row) {
+            const double end = std::min({1., (x - from) / 4000 + .25, (to - x) / 4000 + .25});
+            // Most of them are low, and one here and there tries to rise.
+            const double energy = random.uniform(), size = random.uniform(.8, 1.15) * apart / 1100 * end;
+            const auto& m = heaps[size_t(energy < .72 ? 12 + int(3 * random.uniform()) : energy < .93 ? 15 : 16)];
+            const double z = (row - (rows - 1) / 2.) * 2300 + random.normal(650) + 1300 * std::sin(x / 8000.);
+            const Vec at = aside(aside(up, along, x + random.normal(.2 * apart)), across, z);
+            const Vec e = source.wind(at);
+            stamp(out, m, at * (Planet::radius + s.base) - origin, at, e, random.uniform(-25, 25) + (random.uniform() < .5 ? 180 : 0), std::min(size, 2.2), t.level == finest ? 420 : t.level < lastStorm ? 40 : 6, s.substance);
         }
+}
+
+// Puts one heap of the weather into a tile, from its largest puffs alone where it
+// is far away. These then stand for all, so they are denser.
+void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Vec& foot, const Vec& up, const Vec& wind, double turn, double scale, size_t most, uint8_t substance) const {
+    const Vec side = cross(up, wind), a = wind * std::cos(turn * M_PI / 180) + side * std::sin(turn * M_PI / 180);
+    const std::array<Vec, 3> axes{a, up, cross(a, up)};
+    const size_t step = std::max<size_t>(1, m.puffs.size() / most);
+    for (size_t k = 0; k < std::min(most, m.puffs.size()); ++k) {
+        // The bodies come first in a model, and then their buds.
+        const auto& p = m.puffs[k < most / 3 ? k : k * step];
+        Puff q{};
+        const Vec at = foot + (axes[0] * p.at[0] + axes[1] * p.at[1] + axes[2] * p.at[2]) * scale;
+        for (int i = 0, c = 0; i < 3; ++i) {
+            q.at[i] = float(at[size_t(i)]);
+            for (int j = i; j < 3; ++j, ++c) {
+                double sum = 0;
+                for (int u = 0, n = 0; u < 3; ++u)
+                    for (int v = u; v < 3; ++v, ++n) sum += p.shape[n] * (axes[size_t(u)][size_t(i)] * axes[size_t(v)][size_t(j)] + (u == v ? 0 : axes[size_t(v)][size_t(i)] * axes[size_t(u)][size_t(j)]));
+                q.shape[c] = float(sum * scale * scale);
+            }
+        }
+        q.area = float(p.area * scale * scale), q.substance = substance, q.heap = true;
+        out.push_back(q);
     }
 }
 

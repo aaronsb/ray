@@ -60,7 +60,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
    - *Veils* (cirrostratus, altostratus, nimbostratus, stratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
    - *Cirrus*: tufts of 9 to 17 fibers that fall out of a small head and trail behind it, grown in tiles of 33 km. Wider tiles show flat cells.
    - *Altocumulus, cirrocumulus*: rolls and grains side by side, 340 and 210 m apart. They should look [1 to 5 degrees and below 1 degree wide](https://cloudatlas.wmo.int/en/clouds-genera-altocumulus.html).
-   - *Cumulonimbus*: a tower, an anvil and rain on a shared bank of low cloud. The age gives height, anvil, rain, and how much has turned from drops with a hard edge to soft ice.
+   - *Cumulonimbus*: the recipe of the heaps with more energy, bubbles on bubbles over a flat base, and a lid where they spread into an anvil. The bank below a family is the same recipe with little energy, close together. The age gives height, anvil, rain, and how much has turned from drops with a hard edge to soft ice.
    - *Cumulus, stratocumulus*: the models of today, scaled to their layer.
 
    Near and far tiles hide the same share of the sky, which a test measures, also with a source that is no weather.
