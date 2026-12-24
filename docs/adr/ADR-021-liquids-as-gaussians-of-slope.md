@@ -139,6 +139,7 @@ What a pixel mirrors was tested in two more ways. With the world painted by dire
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
 - How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. How the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s, is chosen by eye. A measured curve would need the slopes of ripples on a sheltered lake against the wind right above it, from calm to about 3 m/s, together with the length of water the wind has blown over.
+- The way that the wind has blown over a liquid moves the slopes between long and short waves, but not their sum, which is always that of the open sea. By the spectrum itself the sum is smaller on a short way: 71 % of that on the open sea at 4.5 m/s over 900 m, as on the lake of the example, and 81 % at 9 m/s. So this lake mirrors a little too softly. The spectrum also stops changing below a few hundred meters. At 9 m/s a way of 1 m and one of 64 m give the same waves, which will matter for puddles and for water behind an obstacle.
 
 ## Experiments, in order
 
