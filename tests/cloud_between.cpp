@@ -23,6 +23,7 @@ int main() {
     std::mt19937 random(3);
     std::uniform_real_distribution<double> any;
     int clouds[2]{}, planets[2]{}, wrong = 0;
+    double lowest = 0;
     for (int k = 0; k < 4000; ++k) {
         // A place up to 2,500 km from the origin of the scene, and a sun at -20 to 60 degrees.
         const double away = 2.5e6 * any(random) / R, turn = 2 * M_PI * any(random), height = any(random) < .5 ? 60000 * any(random) : 12000 * any(random);
@@ -37,10 +38,14 @@ int main() {
         }
         const bool cloud = cloudsBetween(float(height), float(toward), float(highest)) > 0, planet = land_math::behindPlanet(QVector3D(float(p[0]), float(p[1]), float(p[2])), QVector3D(float(sun[0]), float(sun[1]), float(sun[2])));
         // Within a few meters of the edge the steps and the floats may differ.
+        const double low = lowestInLight(float(height), float(toward));
+        lowest = std::max(lowest, std::abs(low - least) - (least < 0 ? 1e9 : 0)); // the walk goes on under the ground
         wrong += (cloud != layer && std::abs(least - highest) > 50) + (planet != (least < 0) && std::abs(least) > 50);
         ++clouds[cloud], ++planets[planet];
     }
     printf("4000 places: a cloud can shade %d, the planet hides %d, %d wrong\n", clouds[1], planets[1], wrong);
+    printf("The lowest height in the light: at most %.1f m off\n", lowest);
+    check(lowest < 25, "light that comes down and climbs again is known by its lowest point");
     check(!wrong, "clouds and planet stand where a walk along the light meets them");
     check(clouds[0] > 500 && planets[0] > 500 && planets[1] > 200, "the test has places of all kinds");
     // The edge of the atmosphere from 250 km up with a level sun. In the cells of
