@@ -2980,7 +2980,7 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     info.pViewportState = &viewport;
     info.pRasterizationState = &raster;
     info.pMultisampleState = &samples;
-    info.pDepthStencilState = &depth;
+    info.pDepthStencilState = &depth; // which a pass without a depth buffer leaves aside
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = layout;

@@ -484,7 +484,7 @@ private:
     void smoothEdges(VkCommandBuffer cmd);
     RayCamera shiftView();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
-    void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
+    void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, int target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
