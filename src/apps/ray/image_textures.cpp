@@ -101,7 +101,7 @@ void RayRenderer::createImageBuffer() {
 
     // Matches image_texture.glsl.
     struct PictureUse {
-        uint32_t color = 0, mask = 0, ownPlaces = 0;
+        uint32_t color = 0, mask = 0, through = 0;
         float perMeter = 1, tint[3] = {1, 1, 1};
         uint32_t normal = 0, squares = 0, rest = 0;
         float allNormal[2] = {}, allSquares[3] = {};
@@ -131,10 +131,10 @@ void RayRenderer::createImageBuffer() {
     m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
     for (size_t i = 0; i < sets.size(); ++i) {
         auto& use = uses[paths.size() + i];
-        const auto [it, fresh] = known.try_emplace(sets[i].path, 0u, m_surfaceColors[i]);
+        const auto [it, fresh] = known.try_emplace(sets[i].path + (sets[i].through ? "|" : ""), 0u, sets[i].mean);
         auto& [color, mean] = it->second;
         if (fresh && limit) {
-            const auto name = QString::fromStdString(sets[i].file("color"));
+            const auto name = QString::fromStdString(sets[i].file(sets[i].through ? "through" : "color"));
             const auto image = QImage(name).convertToFormat(QImage::Format_RGBX8888);
             if (image.isNull()) qWarning("Cannot read texture %s, using the material color", qPrintable(name));
             else {
@@ -145,8 +145,17 @@ void RayRenderer::createImageBuffer() {
         }
         m_surfaceColors[i] = mean;
         use.color = color;
-        use.ownPlaces = sets[i].ownPlaces;
         use.perMeter = 1 / sets[i].repeat;
+        if (sets[i].through) {
+            // The parts that let nothing through are of the material itself.
+            use.through = 1;
+            m_surfaceColors[i] = {.08f, .08f, .08f};
+            const auto name = QString::fromStdString(sets[i].file("solid"));
+            const QImage solid = QImage(name).convertToFormat(QImage::Format_Grayscale8);
+            if (solid.isNull()) qWarning("Cannot read texture %s, leaving out the solid parts of the pane", qPrintable(name));
+            else use.mask = keep(texture::compress(texture::levels(shares(solid)), texture::Kind::Value), name);
+            continue;
+        }
         for (int k = 0; k < 3 && color; ++k) use.tint[k] = 1 / mean[k];
 
         // Slopes depend on how large the set is made.

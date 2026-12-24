@@ -521,6 +521,7 @@ private:
         bool plant = false; // one of many copies, with bark and leaves up close
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
+    bool isPane(const MeshInstanceRecord& rec) const; // of a surface that lets light through
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
     // Bounded projectors can retain one sheet per source and band.
     std::vector<MeshInstanceRecord> m_sheetInstances;

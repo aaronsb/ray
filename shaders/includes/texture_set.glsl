@@ -26,12 +26,16 @@ SetPlace placeInSet(PictureUse set, vec3 p, vec3 n, uint surface, uint face) {
     SetPlace s;
     bool mesh = (surface & 0x80000000u) != 0u;
     uint instance = surface & 0x7fffffffu;
-    if (mesh && set.ownPlaces != 0u && face != noFace) {
-        s.at = facePlace(instance,face,p,s.perU,s.perV);
+    if (mesh && face != noFace) {
+        // Texture coordinates are in meters.
+        s.at = facePlace(instance,face,p,s.perU,s.perV)*set.perMeter;
+        s.perU *= set.perMeter;
+        s.perV *= set.perMeter;
         float a = dot(s.perU,s.perU), b = dot(s.perV,s.perV);
         s.u = s.perU/sqrt(max(a,1.e-20));
         s.v = s.perV/sqrt(max(b,1.e-20));
         if (min(a,b) > 1.e-12) return s;
+        // There are none.
     }
     // Walls share the axes of the scene, so courses go on from one to the
     // next. What moves takes its picture along.

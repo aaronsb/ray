@@ -169,13 +169,14 @@ def test_set(directory):
     mean = [sum(srgb(c)[k] for c in COLORS.values()) / 4 for k in range(3)]
     wall = "(shape (box (at 0 0 {z}) (half 3 3 0.1)) wall)\n"
     material = '(material wall (type diffuse) {rgb} (surface "small" (repeat 2)))\n'
+    even = EVEN.replace('(obj-mesh panel "panel.obj")\n', "")
     mirror = "(camera (at 0 0 1) (target 0 0 0))\n(material mirror (type metal) (rgb 1 1 1) (roughness 0))\n" \
              "(shape (box (at 0 0 -0.1) (half 0.3 0.3 0.1)) mirror)\n"
     front = "(camera (at 0 0 4) (target 0 0 0))\n"
     for name, rgb, view, side, times in (("own colors", "", front + wall.format(z=-.1), 1, 1),
                                          ("half as bright", "(rgb %f %f %f)" % tuple(m / 2 for m in mean), front + wall.format(z=-.1), 1, .5),
                                          ("mirror", "", mirror + wall.format(z=3.1), -1, 1)):
-        log = run(directory, EVEN + material.format(rgb=rgb) + view, directory / "set.png")
+        log = run(directory, even + material.format(rgb=rgb) + view, directory / "set.png")
         assert "small-height.png" in log and "small-rough.png" in log, "no warning about missing maps"
         with Image.open(directory / "set.png") as image:
             frame = image.convert("RGB")
@@ -185,7 +186,7 @@ def test_set(directory):
                 u, v = side * x / 2 % 1, y / 2 % 1
                 near(pixel(frame, x, y), display(srgb(COLORS[int(u >= .5), int(v >= .5)]), times), 5, (name, x, y))
     (directory / "small-color.png").unlink()
-    log = run(directory, EVEN + material.format(rgb="(rgb 0.2 0.4 0.6)") + front + wall.format(z=-.1), directory / "set.png")
+    log = run(directory, even + material.format(rgb="(rgb 0.2 0.4 0.6)") + front + wall.format(z=-.1), directory / "set.png")
     assert "small-color.png" in log, "no warning about a missing color"
     with Image.open(directory / "set.png") as image:
         near(pixel(image.convert("RGB"), .1, .2), display((.2, .4, .6), 1), 3, "a missing set")

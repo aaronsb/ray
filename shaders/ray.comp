@@ -64,6 +64,7 @@ layout(binding = 24) uniform accelerationStructureEXT worldTree;
 layout(constant_id = 5) const bool manyInstances = false;
 // The light field outlives a frame. A moving mesh would leave its shadow there.
 #define SKIP_MOVING (thisPass == 1u || thisPass == 21u)
+layout(constant_id = 14) const bool hidePanes = false; // panes.glsl tells what they are
 #include "includes/mesh.glsl"
 
 // Fixed at pipeline creation. Motion changes transforms and bounds but
@@ -653,6 +654,7 @@ bool hitMeshes(Ray r, float tMin, float tMax,
 #include "projector.glsl"
 #include "image_texture.glsl"
 #include "texture_set.glsl"
+#include "panes.glsl"
 // AREA LIGHT SAMPLING IMPLEMENTATION
 // ============================================================================
 #if FEATURE_AREA_LIGHTS
@@ -1137,6 +1139,8 @@ void followSpectrum(inout vec3 redDirection, Material mat, vec3 n, bool entering
     if (!entering && !reflected) angularShift = redDirection-refracted;
 }
 
+vec3 paneTint = vec3(1.); // of all panes on the way of a camera ray, and how far the first is
+float paneDepth = 0.;
 float cameraReach = 0.; // where the splats of the last frame close the view, 0 for never
 float firstDepth = 0.; // of the last camera path, along the ray, 0 for the sky
 // How much a ray widens in a meter, for one pixel of the picture. A preview
@@ -1147,6 +1151,20 @@ float lobe = 0.; // the same for one of the rays that a rough metal sends out
 struct Matte { vec3 p, n, albedo, weight; uint surface; bool primary; float through; };
 // How a ray met it, for texture sets only.
 struct Meeting { vec3 toward; float width; uint material, face; };
+
+// The side of a pane that a ray meets: its solid parts, and as much of the
+// light around as glass reflects, without a picture of it.
+Matte paneFront(Pane first, Ray ray, vec3 weight, float width, bool primary) {
+    vec3 p = ray.origin+first.t*ray.direction, perU, perV, n, across, along;
+    Material m = materials[paneMaterial(first.instance,first.face)];
+    PictureUse set = pictureUse[firstSet+m.surface-1u];
+    vec2 at = panePlace(first.instance,first.face,p,set.perMeter,perU,perV,n);
+    if (dot(n,ray.direction) > 0.) n = -n;
+    footprint(n,ray.direction,width,across,along);
+    float solid = set.mask == 0u ? 0. : pictureAt(set.mask,at,vec2(dot(perU,across),dot(perV,across)),vec2(dot(perU,along),dot(perV,along))).r;
+    vec3 albedo = mix(vec3(fresnel(-dot(n,ray.direction),1.5)),vec3(m.r,m.g,m.b),solid);
+    return Matte(p,n,albedo,weight,0x80000000u | first.instance,primary,0.);
+}
 
 // MAIN RENDER LOOP
 // ============================================================================
@@ -1175,6 +1193,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     if (textureSets) met[0] = met[1] = Meeting(ray.direction,0.,0u,noFace);
     int part = 0;
     vec3 skyFrom, skyDir, skyLight, skyWeight = vec3(0.); // the ray that left the scene
+    Matte pane; // the first one on the way, its solid parts and a faint reflection
+    if (panes) pane = Matte(vec3(0.),vec3(0.,1.,0.),vec3(0.),vec3(0.),0u,false,0.);
+    bool paneMet = false;
     bool skySeen = false;
     // Reserve one last intersection for the primary reflection even when
     // internal reflections consume the entire transmission budget.
@@ -1283,6 +1304,18 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 }
             }
 
+            if (panes) {
+                bool any = hitMesh || hitFloorFlag || hitCSGFlag;
+                Pane first;
+                vec3 color_ = throughPanes(ray.origin,ray.direction,any ? t : reach,width,cone,first);
+                paneMet = first.face != noFace;
+                if (paneMet) {
+                    vec3 weight = throughput;
+                    throughput *= color_;
+                    if (bounce == 0) { paneTint = color_; paneDepth = first.t; }
+                    if (pane.weight == vec3(0.)) pane = paneFront(first,ray,weight,width+first.t*cone,bounce == 0);
+                }
+            }
 #if FEATURE_CSG
             if (!hitMesh && !hitFloorFlag && !hitCSGFlag) {
 #else
@@ -1295,6 +1328,11 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                     vec3 between = vec3(.15*pc.skyAmbient)*vec3(.2,.3,.1);
                     if (standColor[4].w > 0.) { vec3 sunward, any; getSunLight(sunward,any); between *= airDay(airMu(ray.origin,sunward))/airDay(standColor[4].w); }
                     if (lampTotal > 0u) between = lampsInView(between,ray.origin,ray.direction,firstDepth);
+                    if (panes) if (paneMet) {
+                        color += throughput*between;
+                        terminated = true;
+                        continue;
+                    }
                     return throughAir(between,ray.direction,firstDepth);
                 }
                 skyFrom = ray.origin;
@@ -1539,12 +1577,15 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         color += throughput * escapedRadiance(ray.direction, receiver);
     }
 
-    for (int i = 0; i <= part; ++i) {
-        Matte end = ends[i];
+    for (int i = 0; i <= (panes ? 2 : part); ++i) {
+        if (panes) if (i < 2 && i > part) continue;
+        Matte end;
+        if (panes) end = i == 2 ? pane : ends[min(i,1)];
+        else end = ends[i];
         if (end.weight == vec3(0.)) continue;
         throughLeaf = end.through;
-        if (textureSets) {
-            raised = false;
+        if (textureSets) raised = false;
+        if (textureSets) if (!panes || i < 2) {
             Material m = materials[met[i].material];
             if (hasSet(m)) end.albedo = wearSet(m,end.p,end.n,met[i].toward,met[i].width,end.surface,met[i].face);
         }
@@ -2218,7 +2259,14 @@ void main() {
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u)
         for (int y=0; y<extent.y; ++y)
             for (int x=0; x<extent.x; ++x)
+            {
                 lens[lensIndex(pixel+ivec2(x,y))].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
+                // Splats behind a pane take its color when they are drawn.
+                if (panes) {
+                    lens[lensIndex(pixel+ivec2(x,y))].blueRadius = packUnorm4x8(vec4(pow(paneTint,vec3(1./2.2)),0.));
+                    lens[lensIndex(pixel+ivec2(x,y))].work = floatBitsToUint(paneDepth*dot(chief.direction,forward));
+                }
+            }
     if (subpixel) {
         accumulateAA(lensIndex(pixel),color);
         return;

@@ -139,6 +139,15 @@ void RayRenderer::initResources() {
                 qWarning("The land cannot grow without %s. Write its models with tools/landscape/generate.py --live", missing.c_str());
         }
 
+        // A ray either meets a mesh or passes all of it.
+        for (const auto& rec : m_meshInstances) {
+            const auto first = m_meshTriangles.begin() + m_meshRanges[rec.meshId].triBase;
+            const auto pane = [&](const auto& t) { return m_materials.letsThrough(t.materialId); };
+            const auto last = first + m_meshRanges[rec.meshId].triCount;
+            if (rec.materialId == UINT32_MAX && !rec.ground && std::any_of(first, last, pane) && !std::all_of(first, last, pane))
+                qWarning("Surfaces that let light through need a mesh of their own, apart from the rest of %s", rec.name.c_str());
+        }
+
         m_probeRoots = sceneData.probeRoots;
         // Match the patch-first, then lexicographic OBJ order used by tracks.
         std::map<std::string, std::vector<bool>> probeGroups;
@@ -862,6 +871,12 @@ void RayRenderer::createSceneBuffers() {
 
 // Keep one local bound per asset for lens culling and field invalidation.
 // The device builds the actual triangle hierarchy once, independent of poses.
+bool RayRenderer::isPane(const MeshInstanceRecord& rec) const {
+    if (rec.materialId != UINT32_MAX) return m_materials.letsThrough(rec.materialId);
+    const auto& range = m_meshRanges[rec.meshId];
+    return range.triCount && !rec.ground && m_materials.letsThrough(m_meshTriangles[range.triBase].materialId);
+}
+
 uint32_t RayRenderer::appendLocalMesh(const parametric::Mesh& mesh) {
     const auto verts = mesh.toGPUVertices();
     const auto tris = mesh.toGPUTriangles();
@@ -1148,7 +1163,7 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
             inst.materialId = rec.materialId;
             markReflectionChange(inst);
         }
-        inst.flags = (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
+        inst.flags = (isPane(rec) ? 32u : 0u) | (m_physics && m_physics->selected() == int(i) ? 1u : 0u) | (rec.moves ? 2u : 0u) | (rec.ground ? 8u : 0u) | (rec.plant ? 16u : 0u) |
                      (i < m_placed.size() && m_placed[i] == std::pair(rec.meshId, rec.materialId) ? 4u : 0u);
     }
 
@@ -1403,6 +1418,7 @@ void RayRenderer::createComputePipeline() {
         VkBool32 hasLand;
         VkBool32 shapesMove;
         VkBool32 textureSets;
+        VkBool32 panes;
     };
     const auto& nodes = m_csgScene.nodes();
     const DisplaySettings settings{
@@ -1421,7 +1437,8 @@ void RayRenderer::createComputePipeline() {
         m_land ? uint32_t(ownInstances()) : 0,
         bool(m_land),
         m_scene && m_scene->animated.count("shape"),
-        !m_materials.surfaces().empty()
+        !m_materials.surfaces().empty(),
+        m_materials.hasPanes()
     };
     static constexpr VkSpecializationMapEntry entries[] = {
         {0, offsetof(DisplaySettings, cell), sizeof(float)},
@@ -1437,7 +1454,8 @@ void RayRenderer::createComputePipeline() {
         {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
         {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
-        {13, offsetof(DisplaySettings, textureSets), sizeof(VkBool32)}
+        {13, offsetof(DisplaySettings, textureSets), sizeof(VkBool32)},
+        {14, offsetof(DisplaySettings, panes), sizeof(VkBool32)}
     };
     const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(settings), &settings};
     if (!m_field.room) stageInfo.pSpecializationInfo = &specialization;
@@ -1476,7 +1494,7 @@ void RayRenderer::createComputePipeline() {
                 own.bare = bare;
                 own.shares = shares;
                 own.matteShapes = matteShapes;
-                if (bare && shares) own.textureSets = false; // it only draws the land
+                if (bare && shares) own.textureSets = own.panes = false; // it only draws the land
                 VkSpecializationInfo special = specialization;
                 special.pData = &own;
                 VkComputePipelineCreateInfo info = pipelineInfo;

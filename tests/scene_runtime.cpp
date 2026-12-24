@@ -388,28 +388,56 @@ int main(int argc, char** argv) {
         // Scene materials name texture sets, relative to the scene.
         {
             std::filesystem::create_directory(root + "stone");
-            for (const char* file : {"brick-color.png", "stone/stone-color.png"}) std::ofstream(root + file) << "x";
+            std::ofstream(root + "stone/surface.txt") << "; a set\n(surface (tile 4) (depth 0.02) (mean 0.3 0.2 0.1) (color \"c.png\") (rough \"r.png\") (license \"MIT\"))\n";
             parametric::SceneData walls;
             CHECK(parametric::SceneLoader::loadString(R"(
                 (physics off)
                 (material a (surface "brick"))
-                (material b (type diffuse) (rgb 0.5 0.4 0.3) (surface "stone" (repeat 3) (uv on) (depth 0.05)))
+                (material b (type diffuse) (rgb 0.5 0.4 0.3) (surface "stone" (repeat 3) (depth 0.05)))
+                (material f (surface "stone" (through)))
+                (material g (surface "stone" (repeat 8)))
                 (material c (surface "brick" (repeat 2)))
                 (material d (base b) (roughness 0.5))
                 (material e (base a) (rgb 0.1 0.2 0.3))
             )", walls, root));
             const auto& sets = walls.materials.surfaces();
             const auto of = [&](const char* name) { return walls.materials.materials()[walls.materials.find(name)]; };
-            CHECK(of("a").surface == 1 && of("b").surface == 2 && of("c").surface == 1 && of("d").surface == 2 && of("e").surface == 3);
-            CHECK(sets.size() == 3 && sets[1].repeat == 3 && sets[1].depth == .05f && sets[1].ownPlaces && !sets[0].ownPlaces && sets[0].repeat == 2);
-            CHECK(sets[0].file("color") == root + "brick-color.png" && sets[1].file("color") == root + "stone/stone-color.png");
+            CHECK(of("a").surface == 1 && of("b").surface == 2 && of("c").surface == 1 && of("d").surface == 2 && of("e").surface == 5);
+            CHECK(sets.size() == 5 && walls.materials.hasPanes() && walls.materials.letsThrough(walls.materials.find("f")) &&
+                  !walls.materials.letsThrough(walls.materials.find("b")) && sets[1].repeat == 3 && sets[1].depth == .05f && !sets[1].through && sets[0].repeat == 2);
+            CHECK(sets[0].file("color") == root + "brick-color.png" && sets[1].file("color") == root + "stone/c.png" && sets[1].mean[1] == .2f);
+            const auto& larger = sets[of("g").surface - 1]; // relief grows with the set
+            CHECK(larger.repeat == 8 && std::abs(larger.depth - .04f) < 1e-6 && sets[of("f").surface - 1].repeat == 4);
             CHECK(sets[0].file("rough") == root + "brick-rough.png"); // the name to complain about
             // Only a material without a color of its own takes that of the set.
-            walls.materials.settleColors({{.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}});
+            walls.materials.settleColors({{.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}, {.7f, .6f, .5f}});
             CHECK(of("a").r == .7f && of("a").b == .5f && of("b").r == .5f && of("d").g == .4f && of("e").b == .3f);
             for (const char* wrong : {"(material m (type metal) (surface \"brick\"))", "(material m (surface))",
                                       "(material m (surface \"brick\" (repeat 0)))", "(material m (surface \"brick\" (size 2)))", "(material m (surface \"brick\" (depth -1)))",
-                                      "(material m (surface \"brick\" (uv maybe)))"}) {
+                                      "(material m (surface \"brick\" (through 1)))",
+                                      "(material m (surface \"brick\" (through)))(shape (sphere (at 0 0 0) (r 1)) m)"}) {
+                parametric::SceneData none;
+                CHECK(!parametric::SceneLoader::loadString(std::string("(physics off)") + wrong, none, root));
+            }
+        }
+        // A form of its own dresses the materials of a file by their names.
+        {
+            std::ofstream(root + "house.mtl") << "newmtl lime-wall-a\nKd 0.5 0.6 0.7\nnewmtl lime-sill\nKd 0.4 0.4 0.4\nnewmtl wood\nKd 0.1 0.2 0.3\n";
+            std::ofstream(root + "house.obj") << "mtllib house.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n"
+                                                 "usemtl lime-wall-a\nf 1 2 3\nusemtl lime-sill\nf 1 2 3\nusemtl wood\nf 1 2 3\n";
+            parametric::SceneData town;
+            CHECK(parametric::SceneLoader::loadString(R"(
+                (physics off)
+                (obj-mesh house "house.obj")
+                (instance house (at 0 0 0) file-materials)
+                (surface "stone" (repeat 2) (for "lime-wall"))
+                (surface "brick" (for "lime"))
+            )", town, root));
+            const auto of = [&](const char* name) { return town.materials.materials()[town.materials.find(std::string("house/") + name)]; };
+            const auto& sets = town.materials.surfaces();
+            CHECK(sets.size() == 2 && sets.at(of("lime-wall-a").surface - 1).path == root + "stone" && sets.at(of("lime-sill").surface - 1).path == root + "brick");
+            CHECK(of("wood").surface == 0 && of("lime-wall-a").g == .6f && sets[0].tinted && sets[1].tinted);
+            for (const char* wrong : {"(surface \"stone\")", "(surface \"stone\" (for \"a\"))(surface \"brick\" (for \"a\"))", "(material m (surface \"stone\" (for \"a\")))"}) {
                 parametric::SceneData none;
                 CHECK(!parametric::SceneLoader::loadString(std::string("(physics off)") + wrong, none, root));
             }

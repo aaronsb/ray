@@ -12,7 +12,7 @@ layout(set = 0, binding = 37) uniform sampler pictureSampler;
 // set. Matches PictureUse on the CPU.
 struct PictureUse {
     uint color, mask;
-    uint ownPlaces; // 1 where the mesh brings texture coordinates
+    uint through;   // 1 for a pane, whose color is the light it lets through
     float perMeter; // pictures in a row
     float tint[3];  // one over the mean color
     // The relief, 0 for none. relief.glsl tells what these hold.

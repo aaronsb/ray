@@ -41,3 +41,12 @@ void footprint(vec3 n, vec3 d, float width, OUT(vec3) across, OUT(vec3) along) {
     across = wide*cross(n,way);
     along = wide/max(abs(c),.01)*way;
 }
+
+// Seven places that stand for a disk of radius one: its middle and a ring. Each
+// is read diskWidth wide, and together they spread as far as the disk does.
+const float diskWidth = .6;
+void diskPlace(int i, OUT(float) x, OUT(float) y) {
+    float angle = 1.0471976*float(i), far = i == 6 ? 0. : .61;
+    x = far*cos(angle);
+    y = far*sin(angle);
+}

@@ -56,7 +56,7 @@ void dumpMaterial(const Material& m, size_t idx, const std::string& name, Materi
     if (m.surface) {
         const auto& set = surfaces.at(m.surface - 1);
         std::cout << " surface=" << set.path << " repeat=" << set.repeat << " depth=" << set.depth;
-        if (set.ownPlaces) std::cout << " uv";
+        if (set.through) std::cout << " through";
     }
     std::cout << "\n";
 }
@@ -142,7 +142,7 @@ int main(int argc, char* argv[]) {
     std::string diagnostic;
     if (SceneLoader::lint(expressions, data, base, &diagnostic)) {
         for (const auto& set : data.materials.surfaces())
-            for (const char* map : {"color", "height", "rough"})
+            for (const char* map : set.through ? std::vector<const char*>{"through", "solid"} : std::vector<const char*>{"color", "height", "rough"})
                 if (!std::filesystem::exists(set.file(map)))
                     std::cerr << "  Warning: no texture " << set.file(map) << "\n";
         if (dump) {

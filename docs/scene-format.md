@@ -146,27 +146,51 @@ A diffuse material can name a set of pictures that repeats over its surface.
 (shape (box (at 0 2 0) (half 6 2 0.3)) limestone)
 ```
 
-`"ashlar"` stands for three files beside the scene file, or in a folder `ashlar` there. They have to continue at their edges.
+`"ashlar"` is a folder with a file `surface.txt`, beside the scene or below [content/surfaces](../content/surfaces). The pictures have to continue at their edges.
 
-| File | Values |
-| --- | --- |
-| `ashlar-color.png` | The color in sRGB. |
-| `ashlar-height.png` | How far the surface stands out, linear, best with 16 bits. Black is deepest. |
-| `ashlar-rough.png` | The roughness, linear, 0 for polished and white for dull. |
+```lisp
+(surface
+  (tile 2)                           ; meters to the next copy
+  (depth 0.012)                      ; meters from black to white in the height
+  (mean 0.652368 0.568319 0.442339)  ; linear color of the whole picture
+  (color "color.png")                ; sRGB
+  (height "height.png")              ; linear, best with 16 bits, black is deepest
+  (rough "rough.png")                ; linear, 0 for polished and white for dull
+  (license "MIT") (source "..."))
+```
+
+A set with a `recipe` and a picture `grain.png` gets its maps from [tools/surfaces](../tools/surfaces/bake.cpp) during the build. Without `surface.txt`, `"wall"` stands for `wall-color.png`, `wall-height.png` and `wall-rough.png` beside the scene.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `repeat` | 2 | Meters from one copy to the next, up and to the side. |
-| `depth` | 0.012 | Meters from black to white in the height. |
-| `uv` | `off` | `on` uses the texture coordinates of an OBJ mesh, where 0 to 1 is one copy. |
+| `repeat` | from the set, else 2 | Meters from one copy to the next, up and to the side. |
+| `depth` | from the set, else 0.012 | Meters from black to white in the height. A set made larger gets deeper with it. |
 
 `rgb` is the mean color of the wall, and the set varies it. Without `rgb` the wall has the colors of the picture. A missing file prints a warning and leaves the plain color, a flat wall or a dull one.
 
 The height turns the surface toward or away from the light, without moving it. Outlines stay straight, and stones neither cover each other nor cast shadows. Relief that is finer than a pixel does not vanish: the smaller copies know how far the normals spread, so a wall under a low sun is as bright from 200 m as from close by. The sun also leaves a glint on the wall, as wide as the roughness and the unseen relief make it. In the shade the relief shows by the sky, in landscapes only.
 
-Shapes and meshes need no texture coordinates. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs `uv`. What moves takes its picture along.
+A mesh with texture coordinates uses them as meters, u along the wall and v up. Other meshes and shapes need none. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs coordinates. What moves takes its picture along.
 
-Light that bounces off such a wall has its mean color. Exported Gaussians have that color too.
+A form of its own dresses the materials of OBJ files whose names start with a word. The longest one that fits counts, and the color of the file stays the mean.
+
+```lisp
+(surface "ashlar" (repeat 2) (for "limestone-wall"))
+```
+
+In this first version only diffuse materials take a set. Light that bounces off such a wall has its mean color. Exported Gaussians have that color too.
+
+### Panes that let light through
+
+`(surface "rose" (through))` colors the light that passes a pane, for windows of stained glass. The set brings a picture `through`, the share of light that passes, in sRGB, and may bring `solid`, white where nothing passes, such as lead. Those parts have the color of the material.
+
+```lisp
+(obj-mesh window "window.obj")
+(material glass (type diffuse) (rgb 0.08 0.08 0.08) (surface "rose" (through)))
+(instance window (at 0 5 0) glass)
+```
+
+A pane has to be a mesh of its own, apart from the wall. With coordinates from 0 to 1 and `(repeat 1)`, the default without a `tile`, the picture fills it once. Sunlight takes the color, blurred by the size of the sun, and so do bounced light and the lamps of a landscape. The pane does not bend light, and reflects only an even sheen. Point lights and glowing shapes shine through it without its color, and photons that cast caustics treat it as solid.
 
 ### Smoothing a mesh
 

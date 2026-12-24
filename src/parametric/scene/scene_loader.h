@@ -384,6 +384,7 @@ public:
 
     std::map<std::string, Mesh::Smoothing> smoothing_;
     std::map<std::string, Mesh> read_; // files read ahead of their forms
+    std::map<std::string, MaterialLibrary::Surface> dress_; // by the start of a material's name
     std::vector<Mesh*> rough_;         // still need the normals of their creases
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
@@ -697,6 +698,13 @@ public:
             processMaterial(expr);
         } else if (cmd == "shape") {
             processShape(expr);
+        } else if (cmd == "surface") {
+            // (surface "stone" (repeat 2) (for "wall")) dresses the
+            // materials of OBJ files whose names start with this.
+            std::string start;
+            const auto surface = readSurface(expr, &start);
+            if (start.empty()) throw std::runtime_error("A surface outside of a material needs (for \"start of a name\")");
+            if (!dress_.emplace(start, surface).second) throw std::runtime_error("Duplicate surface for " + start);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
         } else if (cmd == "land" || cmd == "planet") {
@@ -1176,6 +1184,15 @@ public:
             out.through = m.through;
             if (glow <= 0 && !(m.image.empty() && m.mask.empty()))
                 out.baseMap = data_.materials.addImage(m.image, m.mask);
+            // The longest start that fits. The color of the file stays the mean.
+            const MaterialLibrary::Surface* fits = nullptr;
+            for (const auto& [start, surface] : dress_)
+                if (m.name.compare(0, start.size(), start) == 0) fits = &surface; // longer ones come later
+            if (fits && glow <= 0) {
+                auto surface = *fits;
+                surface.tinted = true;
+                out.surface = data_.materials.addSurface(surface);
+            }
             ids.push_back(data_.materials.add(name + "/" + m.name, out, MaterialFamily::Unspecified));
         }
         for (auto& t : mesh.triangles) t.materialId = ids.at(t.materialId);
@@ -1357,21 +1374,66 @@ public:
         data_.materials.add(name, mat, family);
     }
 
-    // (surface "ashlar" (repeat 2) (depth 0.012) (uv on))
-    MaterialLibrary::Surface readSurface(const SExp& p) const {
-        if (p.size() < 2) throw std::runtime_error("surface requires the name of a texture set");
+    // Sets are content and no part of the engine. One lies beside the scene or in
+    // a folder of sets, where surface.txt tells what it is.
+    static std::vector<std::string> surfaceFolders() {
+        std::vector<std::string> folders;
+#ifdef RAY_SURFACE_FOLDERS
+        std::stringstream list(RAY_SURFACE_FOLDERS);
+        for (std::string one; std::getline(list, one, '|');) folders.push_back(one);
+#endif
+        return folders;
+    }
+    MaterialLibrary::Surface findSurface(const std::string& name) const {
+        namespace fs = std::filesystem;
         MaterialLibrary::Surface out;
-        out.path = (std::filesystem::path(basePath_) / PhysicsScene::symbol(p[1])).string();
+        out.path = (fs::path(basePath_) / name).string();
+        std::vector<fs::path> places{out.path};
+        for (const auto& folder : surfaceFolders()) places.push_back(fs::path(folder) / name);
+        for (const auto& place : places) {
+            std::ifstream file(place / "surface.txt");
+            if (!file) continue;
+            std::stringstream text;
+            text << file.rdbuf();
+            out.path = place.string();
+            const auto forms = parseSExp(text.str());
+            if (forms.size() != 1 || forms[0].head() != "surface") throw std::runtime_error("Expected (surface ...) in " + (place / "surface.txt").string());
+            for (size_t i = 1; i < forms[0].size(); ++i) {
+                const auto& p = forms[0][i];
+                const auto& key = p.head();
+                if (key == "tile") out.repeat = float(PhysicsScene::number(p[1], .001, 1e4, "tile of " + name));
+                else if (key == "depth") out.depth = float(PhysicsScene::number(p[1], 0, 1e3, "depth of " + name));
+                else if (key == "mean") {
+                    PhysicsScene::arity(p, 3);
+                    for (int k = 0; k < 3; ++k) out.mean[k] = float(PhysicsScene::number(p[k + 1], 0, 1, "mean of " + name));
+                } else
+                    for (const char* map : {"color", "height", "rough", "block", "palette", "through", "solid"})
+                        if (key == map) out.files[key] = (place / PhysicsScene::symbol(p[1])).string();
+            }
+            return out;
+        }
+        return out;
+    }
+
+    // (surface "stone" (repeat 2) (depth 0.012)) or, for a pane of a mesh, (surface "window" (through))
+    MaterialLibrary::Surface readSurface(const SExp& p, std::string* start = nullptr) const {
+        if (p.size() < 2) throw std::runtime_error("surface requires the name of a texture set");
+        auto out = findSurface(PhysicsScene::symbol(p[1]));
+        const float tile = out.repeat;
         std::set<std::string> seen;
         for (size_t i = 2; i < p.size(); ++i) {
             const auto& key = p[i].head();
             if (!seen.insert(key).second) throw std::runtime_error("Duplicate " + key + " in surface");
-            PhysicsScene::arity(p[i], 1);
+            PhysicsScene::arity(p[i], key == "through" ? 0 : 1);
             if (key == "repeat") out.repeat = float(PhysicsScene::number(p[i][1], .001, 1e4, "surface repeat"));
             else if (key == "depth") out.depth = float(PhysicsScene::number(p[i][1], 0, 1e3, "surface depth"));
-            else if (key == "uv") out.ownPlaces = PhysicsScene::choice(p[i], {"on", "off"}) == "on";
+            else if (key == "through") out.through = true;
+            else if (key == "for" && start) *start = PhysicsScene::symbol(p[i][1]);
             else throw std::runtime_error("Unknown surface property " + key);
         }
+        if (out.through && !seen.count("repeat") && out.files.empty()) out.repeat = 1;
+        // A set made larger keeps its shape, unless the scene gives a depth.
+        if (!seen.count("depth")) out.depth *= out.repeat / tile;
         return out;
     }
 
@@ -1387,6 +1449,8 @@ public:
             throw std::runtime_error("Expected (shape geometry [(update-probe on|off)] material)");
         std::string matName = expr[expr.size()-1].asSymbol();
         uint32_t matId = requireMaterial(matName);
+        if (data_.materials.letsThrough(matId))
+            throw std::runtime_error("A surface that lets light through needs a mesh, not a shape");
 
         uint32_t nodeIdx = processGeometry(geom, matId);
         if (probe && PhysicsScene::choice(expr[2], {"on", "off"}) == "on")

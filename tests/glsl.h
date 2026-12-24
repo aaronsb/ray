@@ -28,6 +28,8 @@ inline float sqrt(double x) { return float(std::sqrt(x)); }
 inline float exp(double x) { return float(std::exp(x)); }
 inline float pow(double x, double y) { return float(std::pow(x, y)); }
 inline float floor(double x) { return float(std::floor(x)); }
+inline float cos(double x) { return float(std::cos(x)); }
+inline float sin(double x) { return float(std::sin(x)); }
 inline float atan(double y, double x) { return float(std::atan2(y, x)); }
 #define OUT(T) T&
 #include "../shaders/includes/footprint.glsl"

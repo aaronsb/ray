@@ -165,6 +165,9 @@ bool hitMeshesRay(vec3 ro, vec3 rd, float tMin, float tMax, uint numMeshes,
     for (uint i = 0u; i < numInstances; i++) {
         MeshInstance inst = meshInstances[i];
         if (inst.meshId == 0xffffffffu) break; // End of live physics instances
+#ifdef MESH_WORLD_TREE
+        if (hidePanes && (inst.flags & 32u) != 0u) continue;
+#endif
 #ifdef SKIP_MOVING
         if (SKIP_MOVING && (inst.flags & 2u) != 0u) continue;
 #endif
