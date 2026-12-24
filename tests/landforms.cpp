@@ -143,7 +143,7 @@ int main() {
     check(PlanetSpec{}.name() == "1" && described(3, "plates", {}, .71).name() == "3-plates" && described(3, "plates", {{"count", 12}}, .6).name() == "3-plates-count12-sea0.6", "addresses tell planets apart");
     // From few plates to many, and from little water to much. 6,000 places tell
     // a share to about .6 points, and the level comes from others.
-    for (const auto& [count, seed, share] : {std::tuple{3, 5, .71}, {16, 6, .71}, {0, 8, .2}, {0, 9, .95}}) {
+    for (const auto& [count, seed, share] : {std::tuple{3, 5, .71}, {16, 6, .71}, {3, 1, .71}, {0, 8, .1}, {0, 9, .95}}) {
         const Planet p = planetOf(described(seed, "plates", count ? std::map<std::string, double>{{"count", count}} : std::map<std::string, double>{}, share));
         std::atomic<int> wet{0};
         parallel(6000, [&](int k) { wet += p.water(spread(k, 6000), 32, false).wet(); });
@@ -151,8 +151,11 @@ int main() {
         const double dry = size(home) - Planet::radius - p.seaLevel();
         printf("Seed %d with %d plates: %.1f %% under water for %.0f %%, start %.0f m above the sea\n", seed, count, wet / 60., 100 * share, dry);
         check(std::abs(wet / 6000. - share) < .015, "the share of the sea is right to 1.5 points");
-        check(dry > 1.9 && std::abs(dry + p.seaLevel() - p.height(home, 2)) < .01, "and the start is dry");
+        check(std::abs(p.seaLevel()) < 200, "coasts lie near height 0 with any number of plates and any sea");
+        check(dry > 1.9 && dry < 900 && std::abs(dry + p.seaLevel() - p.height(home, 2)) < .01, "and the start is dry");
     }
+    const double high = size(planetOf(described(2, "plates", {}, 0)).home()) - Planet::radius;
+    check(high > 10 && high < 900, "plates without a sea have a start too");
     check(size(Planet(1, .8).home()) - Planet::radius > Planet(1, .8).seaLevel() + 1.9, "also where the usual start is under water");
     check(sameTiles(Planet(1, 0, platesFor(4, .71)), Planet(1, 0, platesFor(4, .71, 0))) && !sameTiles(Planet(1, 0, platesFor(4, .71, 5)), Planet(1, 0, platesFor(4, .71, 6))), "the number of plates counts");
     const Planet other = planetOf(described(1, "plates", {{"seed", 4}}, .71));

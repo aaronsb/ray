@@ -1071,12 +1071,17 @@ std::shared_ptr<const Landforms> platesFor(int64_t seed, double sea, int plateCo
         const double y = 1 - (2 * k + 1.) / count, r = std::sqrt(1 - y * y), turn = k * M_PI * (3 - std::sqrt(5.));
         places.add(Spot(unit({r * std::cos(turn), y, r * std::sin(turn)})));
     }
-    double low = -2500, high = 4500;
-    for (int step = 0; step < 12; ++step) {
-        const double edge = (low + high) / 2;
+    const auto tooDry = [&](double edge) {
         const auto land = plates(seed, edge, plateCount)->at(places.up, 4096, [&](int layer, double from, double to, double less) { return bandsOf(places, 4096, layer, from, to, less); });
         const auto wet = std::count_if(land.begin(), land.end(), [](const Landform& l) { return l.height < 0; });
-        (double(wet) < sea * count ? high : low) = edge;
+        return double(wet) < sea * count;
+    };
+    double low = -2500, high = 4500;
+    // Few plates, or little sea, need continents that reach further.
+    while (high < 1e5 && !tooDry(high)) low = high, high *= 2;
+    for (int step = 0; step < 12; ++step) {
+        const double edge = (low + high) / 2;
+        (tooDry(edge) ? high : low) = edge;
     }
     return plates(seed, (low + high) / 2, plateCount);
 }
@@ -1091,7 +1096,7 @@ Planet planetOf(const PlanetSpec& spec) {
 Vec Planet::home() const {
     if (!forms && (level == none || height(start, 2) > level + 2)) return start;
     if (const auto named = forms ? forms->start() : std::nullopt) return unit(*named) * (radius + height(*named, 2));
-    const double sea = std::max(level, -20000.);
+    const double sea = level == none ? 0 : level;
     // Rough land first, at a height and a latitude that are kind to a visitor.
     struct Place { Vec up; double score; };
     std::vector<Place> some;
@@ -1149,11 +1154,14 @@ Vec Planet::home() const {
         if (here.score > best.score) best = here;
     }
     if (best.score < 0 || height(best.up, 2) < sea + 2) {
-        double top = -1e9;
+        // No such valley: dry land about 200 m high, outside of the tropics and
+        // the polar circles if there is some.
+        double most = -1e9;
         for (int k = 0; k < count; ++k) {
             const double y = 1 - (2 * k + 1.) / count, r = std::sqrt(1 - y * y), turn = k * M_PI * (3 - std::sqrt(5.));
             const Vec up{r * std::cos(turn), y, r * std::sin(turn)};
-            if (const double here = height(up, 8); here > top) top = here, best.up = up;
+            const double here = height(up, 8) - sea, kind = here < 10 ? here - 1e5 : -std::abs(here - 200) - (std::abs(y) < .42 || std::abs(y) > .82 ? 1000 : 0);
+            if (kind > most) most = kind, best.up = up;
         }
     }
     return best.up * (radius + height(best.up, 2));
@@ -1229,7 +1237,7 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
     auto covers = coversOf(middle, regions, p.data(), h, wider);
-    if (filled && level != none) {
+    if (filled) {
         for (size_t k = 0; k < covers.color.size(); ++k) {
             const size_t a = k / cells * wider + k % cells + wider + 1;
             if (const double depth = level - (h.y[a] + h.y[a + 1] + h.y[a + wider] + h.y[a + wider + 1]) / 4; depth > 0) covers.color[k] = waterColor(depth);

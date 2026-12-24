@@ -54,8 +54,8 @@ class Planet {
     static constexpr Vec start{-803315, 4401634, 4535646};
     // That place without a source of landforms, unless it is under water. With
     // a source, the start it names, or else the floor of a dry valley with a
-    // ridge beside it. If there is none, the highest of some places. Looking
-    // takes about a second.
+    // ridge beside it. If there is none, some dry land. Looking takes up to
+    // a second.
     Vec home() const;
 
     // Points go along x first, and cells are cut as in Land. Points that two
