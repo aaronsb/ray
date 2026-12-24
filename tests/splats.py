@@ -1,6 +1,7 @@
 """GPU regression test for native geometry -> Gaussian PLY -> mixed scene -> PLY."""
 from pathlib import Path
 import math
+import re
 import struct
 import subprocess
 import tempfile
@@ -19,6 +20,7 @@ def render(scene, output, views=1, frames=16):
     run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6"),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     gpu.check(run, output)
+    return run.stdout
 
 
 ROW = struct.Struct("<62f")
@@ -136,15 +138,16 @@ def test_sweep(folder):
 
 def test_thin_layers(folder):
     # Many thin layers over each other, as in clouds. Without the random share
-    # of splat_share.glsl a card that rounds toward zero is off by 3 to 9 of 255.
+    # of splat_share.glsl a card that rounds toward zero is off by 3 to 9 of 255,
+    # and one that rounds to the nearest by up to 2.
     for alpha, count in ((.01, 400), (.04, 225)):
         color = .8, .5, .2
         write(folder / "layers.ply", [((0, 0, -.01*k), color, alpha, (100, 100, .001)) for k in range(count)])
         scene = folder / "layers.scene"
         scene.write_text('(splat-set "layers.ply")\n')
-        render(scene, folder / "layers.png")
+        said = re.search(r"this card rounds half floats (.*)", render(scene, folder / "layers.png"))
         found, right = middle(folder / "layers.png"), [255*c*(1-(1-alpha)**count) for c in color]
-        print(f"{count} layers of {alpha}: {', '.join(f'{f:.1f} for {r:.1f}' for f, r in zip(found, right))}")
+        print(f"Rounds {said[1] if said else 'as told'}. {count} layers of {alpha}: {', '.join(f'{f:.1f} for {r:.1f}' for f, r in zip(found, right))}")
         assert max(abs(f-r) for f, r in zip(found, right)) < 1.5, "Thin layers do not add up"
 
 

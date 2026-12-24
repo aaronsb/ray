@@ -33,14 +33,14 @@ environment looks like from a new direction. The quantities differ.
    pixel offset d contributes opacity proportional to
    `α exp(−½ dᵀ C⁻¹ d)`. The rasterizer blends color and depth back to front.
    The images hold half floats, the color as premultiplied alpha and the
-   transmittance in the alpha channel. Some cards round half floats toward
-   zero when they blend, and many thin layers would come out too dark. One
-   draw before the first splats
-   [finds out](../../src/apps/ray/blend_rounding.cpp), and on such a card the
-   alpha of each layer is
-   [dithered](../../shaders/includes/splat_share.glsl): it gives up a random
-   share of a step. `RAY_BLEND_ROUNDING=zero` or `nearest` sets the answer, to
-   test the other way.
+   transmittance in the alpha channel. Cards round half floats when they
+   blend, toward zero or to the nearest, and many thin layers would come out
+   too dark or too bright. So the alpha of each layer is
+   [dithered](../../shaders/includes/splat_share.glsl): it moves by a random
+   share of a step. One draw before the first splats
+   [finds out](../../src/apps/ray/blend_rounding.cpp) how the card rounds, and
+   which mean the share has to have. `RAY_BLEND_ROUNDING=zero` or `nearest`
+   sets the answer, to test the other way.
 3. **Trace live objects.** Ray shades native surfaces with its
    [light field](../light-field.md). A primary visibility pass records
    depth along the camera axis and a surface normal for each hit.
