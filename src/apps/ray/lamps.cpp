@@ -138,8 +138,8 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
     if (lampsWritten && lampBytes.size() == all.size() * sizeof(Lamp) && std::equal(lampBytes.begin(), lampBytes.end(), raw)) return;
     lampsWritten = true;
     lampBytes.assign(raw, raw + all.size() * sizeof(Lamp));
-    // Shadows need about 50 frames, and after a move the shader doubts its
-    // answers for up to 128 more.
+    // Shadows need about 50 frames, and after a move the shader gives its
+    // stored rays less weight for up to 128 more.
     const bool moving = std::any_of(all.begin(), all.end(), [&](const Lamp& l) { return l.moved && time - l.moved < 128; });
     if (!all.empty() || lampCount) lampSettling = std::max(lampSettling, moving ? 180 : 60);
     groundLit = std::count_if(all.begin(), all.end(), [](const Lamp& l) { return l.soft; });

@@ -72,7 +72,7 @@ float cloudShade(vec3 p) {
 }
 
 // Light that a puff sends to the camera. Droplets throw most light forward,
-// which lines a cloud before the sun with silver. Light that bounced several
+// which gives a cloud before the sun a bright edge. Light that bounced several
 // times goes any way and gets deeper into the cloud. Each round of the loop
 // stands for more bounces (after Wrenninge and others, "Oz", 2013).
 vec3 lampGlow(vec3 p); // lamps.glsl

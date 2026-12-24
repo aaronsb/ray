@@ -1,6 +1,6 @@
 // The air of the Earth, up to 100 km. Molecules scatter blue light and thin
 // out over 8 km, haze scatters all light and thins out over 1.2 km, and ozone
-// swallows orange light near 25 km. air_tables.h makes two tables at the
+// absorbs orange light near 25 km. air_tables.h makes two tables at the
 // start. Before each frame, pass 30 follows the light along one ray for each
 // block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 const float airRadius = 6371000., airTop = 100000.;
@@ -108,7 +108,7 @@ vec3 airScale(out vec3 sun) {
     return .85*3.14159265*color/airGround(sun);
 }
 
-// Eyes open up below a closed canopy, where little light arrives, and close in
+// Exposure adapts like an eye: it rises below a closed canopy and falls in
 // the glare of snow at noon. Ordinary daylight stays as it is. The last picture
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl

@@ -715,9 +715,9 @@ struct RayRenderer::LevelPass {
         resting = moved ? 0 : resting + 1;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the opening of the eye takes a moment too
         // It stops where a frame would take longer than 1/60 s on the GPU, and
-        // gives some back above that.
+        // draws fewer splats again above that.
         const float half = .5f * capacity, spent = r.m_shownGpuMs;
-        if (jumped) room = half, share = std::max(share, .7f); // what shows now is anyone's guess
+        if (jumped) room = half, share = std::max(share, .7f); // nothing is known about the new view
         else if (!resting) room = std::max(half, .95f * room);
         else if (resting > 15 && room < capacity && spent < 15) room = std::min(float(capacity), 1.02f * room), settling = std::max(settling, blend);
         else if (resting > 15 && room > half && spent > 18) room = std::max(half, .98f * room), settling = std::max(settling, blend);

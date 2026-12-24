@@ -27,7 +27,7 @@ layout(std430, binding=22) buffer LightWork {
 
 bool lightMemory() { return (pc.fieldFlags & 131072u) != 0u; }
 
-// Names the patch in a slot. A reused slot must not inherit a stranger's light.
+// Names the patch in a slot. A reused slot must not keep the light of another patch.
 uint patchName(Anchor a) {
     ivec3 c = ivec3(floor(a.point/patchSize)), n = ivec3(round(a.normal*2.));
     return pcgHash(uint(c.x)*73856093u ^ uint(c.y)*19349663u ^ uint(c.z)*83492791u ^
@@ -37,7 +37,7 @@ uint patchName(Anchor a) {
 uint visits(uvec2 entry, uint name) { return ((entry.y >> 16) & 1023u) == name ? entry.y >> 26 : 0u; }
 
 // Blend the states around every lamp into each patch in use, and queue the
-// patches that some state does not know yet, or only roughly.
+// patches for which some state has no light yet, or only a rough value.
 void recallLight(uint id) {
     if (id >= patches) return;
     Anchor a = gi.anchors[id];

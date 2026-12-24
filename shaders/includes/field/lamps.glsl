@@ -93,7 +93,7 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
         uint k = atomicAdd(sunAsked,1u);
         if (k < sunBudget) sunRequest[k] = SunRequest(float[](p.x,p.y,p.z),slot,tag,i+1u,broadSlot,broadTag);
     }
-    // Until there are answers, take half, or what the wide cell knows.
+    // Until there are answers, take half, or the share of the wide cell.
     float guess = broad.x > 0u ? float(broad.y)/float(broad.x) : .5, lean = max(0.,3.-.4*float(rays.x));
     return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }

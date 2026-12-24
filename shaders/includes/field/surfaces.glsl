@@ -419,7 +419,7 @@ void updateSurface() {
     }
 #ifndef ROOM_FIELD
     // In a landscape a ray goes on by way of mirrors, and from wall to wall
-    // until one already knows its light. The land knows the light it gets.
+    // until one has settled light of its own. On land the ray always ends.
     const bool walks = hasLand && thisPass == 1u;
 #else
     const bool walks = false;
@@ -469,7 +469,7 @@ void updateSurface() {
                 from = p+normal*(2.*EPSILON);
                 to = cosineWeightedHemisphere(normal,rand(),rand());
             }
-            // Patches learn from each other, so one bad value would spread to all.
+            // Patches read each other's light, so one bad value would spread to all.
             if (state == 7u) integratePatch(id,any(isnan(sum)) || any(isinf(sum)) ? vec3(0.) : min(sum,vec3(16.)),lanes,reset);
             continue;
         }

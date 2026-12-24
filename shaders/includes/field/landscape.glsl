@@ -166,8 +166,8 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
             // soon outweigh them.
             uint late = pc.fieldFlags >> 24 & 15u;
             bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
-            // Rounding needs new luck in every frame, which rand() has not, or
-            // the same share would come out forever.
+            // Random rounding needs a new number in every frame, which rand()
+            // does not give, or the same share would come out forever.
             if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
             if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
@@ -182,7 +182,7 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
 }
 uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
 void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
-    // The old ones count for less. Rounding by chance lets a share reach 0 and 1.
+    // The old ones count for less. Random rounding lets a share reach 0 and 1.
     if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);
     sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
 }
@@ -193,7 +193,7 @@ uint cellKey(vec3 p, vec3 n, uint surface, int level) {
     return pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(surface ^ pcgHash(uint(level+64)*8u+face)))));
 }
 // A piece of space that depends on the distance alone. After a turn a tree may
-// be drawn by other splats, and these start with what their place knew.
+// be drawn by other splats, and these start with the rays stored for their place.
 uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))))); }
 
 // The share of the sun for a splat: from its rays so far, or a guess. It is
@@ -223,14 +223,14 @@ float askSun(uint splat, vec3 p, vec3 sun) {
 // The share of the sun for a surface that a camera ray met. A cell in the
 // world, about as wide as a pixel, collects rays from frame to frame, so an
 // edge stays where it is while the camera moves. Until it has enough of its
-// own, it leans on a cell four times as wide, which fills much sooner.
+// own, it is blended with a cell four times as wide, which fills much sooner.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
-    // From afar the map of shadows does without a ray. Closer by it stands in
-    // until there are enough of them. It knows no roofs, so shapes only go by
-    // their rays.
+    // From afar the map of shadows does without a ray. Closer by it is the
+    // fallback until there are enough of them. It holds no roofs, so shapes
+    // only use their rays.
     bool shape = hasLand && !ofLand(surface);
     float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
-    // The map knows no hills. Another tells where they surely shade or not,
+    // The map holds no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
@@ -255,7 +255,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
     uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
-    // Where the wide cell knows enough, the rest can come a little later.
+    // Where the wide cell has enough rays, the rest can come a little later.
     if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
@@ -392,8 +392,8 @@ float rockTone(vec3 at, vec3 up, float height, float steep, float pixel, inout v
 }
 
 // The color of a piece of land. Corners carry the mean color around them and
-// the size of a cell. Noise decides who wins in between, so that borders look
-// grown, and adds patches from the size of a tuft to that of a field, as far
+// the size of a cell. Noise picks the color in between, so that borders look
+// natural, and adds patches from the size of a tuft to that of a field, as far
 // as a pixel can show them.
 vec3 groundColor(vec3 p, uint instance, uint face, float away, bool first, inout vec3 n) {
     MeshTriangle tri = meshTris[face];
