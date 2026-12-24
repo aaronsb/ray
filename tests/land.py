@@ -253,6 +253,5 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_soft_shadows_of_shapes):
-                     test_cloud_before_glass, test_cover_at_edge):
+                     test_cloud_before_glass, test_cover_at_edge, test_soft_shadows_of_shapes):
             test(Path(temp))
