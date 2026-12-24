@@ -196,12 +196,17 @@ uint cellKey(vec3 p, vec3 n, uint surface, int level) {
 // be drawn by other splats, and these start with the rays stored for their place.
 uint placeKey(vec3 p) { return cellKey(p,vec3(1.),1u,int(ceil(log2(max(1.,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height)))))); }
 
+vec3 rayHue(uint rays, bool asks) { return rays == 0u ? showRamp[3] : asks ? vec3(1.) : showRamp[rays < 4u ? 2 : rays < 12u ? 1 : 0]; }
+
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
     // From afar the map of shadows is as good, and it costs no ray.
     float mapped = treeShade(p,sun);
-    if (length(p-pc.camPos) > 250.) return mapped;
+    if (length(p-pc.camPos) > 250.) {
+        if (show == showRays) showHue = showRamp[6];
+        return mapped;
+    }
     uint tag;
     uvec2 rays;
     uint slot = sunSlot(splat,sun,tag,rays), broadTag;
@@ -210,7 +215,9 @@ float askSun(uint splat, vec3 p, vec3 sun) {
     // One ray at once, more over the next frames, and then one now and again,
     // since the piece that is lit depends on the side in view.
     uint chance = pcgHash(tag ^ pcgHash(pc.fieldFrame));
-    if (rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u) {
+    bool asks = rays.x == 0u || (chance & (rays.x < 12u ? 7u : 127u)) == 0u;
+    if (show == showRays) showHue = rayHue(rays.x,asks);
+    if (asks) {
         uint n = atomicAdd(sunAsked,1u);
         if (n < sunBudget) sunRequest[n] = SunRequest(float[](p.x,p.y,p.z),slot,tag,0u,broadSlot,broadTag);
     }
@@ -234,6 +241,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.
     bool land = canopy[hillStart].w > 0.; // it has such a map, and flagged ground
+    if (show == showRays) showHue = showRamp[6];
     if (!land && far == 1.) return mapped;
     bool bare = far == 1. || (land && !shape && mapped < 0. && away > 1000.);
     if (bare) {
@@ -256,7 +264,9 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     uint broadSlot = sunSlot(cellKey(p,n,surface,level+2),sun,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
     // Where the wide cell knows enough, the rest can come a little later.
-    if ((chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u) {
+    bool sends = (chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u;
+    if (show == showRays) showHue = rayHue(rays.x,sends);
+    if (sends) {
         rngState = pcgHash(rngState ^ pcgHash(tag ^ pcgHash(pc.fieldFrame)));
         uint all = meshMask;
         if (bare) meshMask = 8u;

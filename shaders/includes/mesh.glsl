@@ -37,7 +37,7 @@ struct MeshInstance {
     vec4 l2w0, l2w1, l2w2;  // worldFromLocal rows
     uint meshId;
     uint materialId;
-    uint flags;   // 1 selected, 2 moves, 4 has Gaussians placed on it, 8 land with colors at its corners
+    uint flags;   // 1 selected, 2 moves, 4 has Gaussians placed on it, 8 land with colors at its corners, 16 a plant, and from bit 8 up its tile
     uint changedPose;
 };
 
