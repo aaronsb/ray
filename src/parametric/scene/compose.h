@@ -81,7 +81,9 @@ inline double needed(const Outline& outline, size_t part, const Vec& p, double s
     const auto [joined, nearest] = outline.at(p);
     if (own - nearest > skin.blend * chance) return 0;
     if (joined < -(skin.deep * (.8 + .4 * chance) + size)) return 0;
-    const double over = std::max(0., own) / skin.out;
+    // A large piece near the surface would stand out like a ball, without the
+    // small ones that belong on it.
+    const double over = std::max(0., own + 2 * size - .4 * skin.out) / skin.out;
     return std::exp(-over * over);
 }
 } // namespace parametric::compose

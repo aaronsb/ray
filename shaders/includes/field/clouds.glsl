@@ -121,11 +121,12 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     // The map knows one middle and one spread for a tower. The tail of that bell
     // would lay some of its great depth before the side in the sun.
     float mass = eyeSet.w > 0. ? (cloud.whole-cloud.lid)*cloud.known*(1.-level) : 0., bias = .035*mass*smoothstep(35.,90.,mass);
-    above *= above/max(1.e-3,above+bias);
+    float sheet = cloud.lid*cloud.known*(1.-level), heap = max(0.,above-sheet); // what sheets take away stays
+    above = sheet+heap*heap/max(1.e-3,heap+bias);
     // Light cannot bounce often where there is little to bounce on.
     float many = 1.-level*exp(-1.5*whole), slab = level*smoothstep(4.,9.,whole);
     float all = mix(1.,min(1.,thick*thick/max(1.,cloud.spread*cloud.spread)),cloud.known);
-    if (thick > 0.) above = mix(above,min(above,1.),all*(1.-slab)*smoothstep(0.,.4,-c));
+    if (thick > 0.) above = mix(above,min(above,1.+sheet),all*(1.-slab)*smoothstep(0.,.4,-c));
     // From above all clouds one sees their lit tops, however much lies below. The
     // map only knows the middle of all layers together.
     if (eyeSet.w > 0.) above = mix(above,min(above,1.),mix(.7,1.,level)*smoothstep(0.,.25,-tilt)*smoothstep(9000.,16000.,airHeight(pc.camPos)));

@@ -162,7 +162,7 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
         part({c.x + lean * wx * .35 * c.high, .35 * c.high, c.z + lean * wz * .35 * c.high}, {Vec{a * c.wide, 0, b * c.wide}, Vec{lean * wx * up, up, lean * wz * up}, Vec{-b * .82 * c.wide, 0, a * .82 * c.wide}});
         row = std::max(row, std::abs(c.x));
     }
-    part({0, .015, .60}, {Vec{row + .18, 0, 0}, Vec{0, .055, 0}, Vec{0, 0, .16}});
+    if (s.line) part({0, .015, .60}, {Vec{row + .18, 0, 0}, Vec{0, .055, 0}, Vec{0, 0, .16}});
 
     const auto put3 = [&](const Vec& at, const Map& shape, double depth, uint8_t substance, bool heap) {
         put(out, place(at), {s.axis, s.up, s.ahead}, 1, 1, 1, 0, substance); // the shape follows
@@ -209,15 +209,19 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
                 float shape[6];
                 turnShape(round, p.shape, shape);
                 if (ice) {
-                    if (size * tall < 180 && near && rare < .75) continue;
-                    for (float& c : shape) c *= float(1 + 1.4 * soft);
+                    if (size * tall < 110 && near && rare < .35) continue;
+                    for (float& c : shape) c *= float(1 + .5 * soft);
                     p.area *= float((1 - .75 * fades) * (1 + .4 * soft));
                 } else p.area *= float(1 - .5 * fades);
                 const Vec to = place(at);
                 Puff q{};
                 for (int i = 0; i < 3; ++i) q.at[i] = float(to[size_t(i)]);
                 std::copy(shape, shape + 6, q.shape);
-                q.area = float(p.area * grows * grows * much), q.substance = ice ? frozen : s.substance, q.heap = true;
+                // A large piece as dense as the small ones is an opaque ball that
+                // swallows the bubbles on it. Seven deep is dark enough,
+                // and less in a cloud that fades.
+                const double sees = 2 * M_PI * std::pow(double(shape[0]) * (double(shape[3]) * shape[5] - double(shape[4]) * shape[4]) - shape[1] * (double(shape[1]) * shape[5] - double(shape[4]) * shape[2]) + shape[2] * (double(shape[1]) * shape[4] - double(shape[3]) * shape[2]), 1 / 3.);
+                q.area = float(std::min(p.area * grows * grows, (7 - 4 * fades) * sees) * much), q.substance = ice ? frozen : s.substance, q.heap = true;
                 out.push_back(q);
             }
         }
