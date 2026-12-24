@@ -155,6 +155,24 @@ ADR-020 renews a thing when it would be wrong by a pixel. The latest time is the
 
 **Cause before effect.** Distance alone breaks this: a far lamp could wait while the near wall that it lights changes at once. So a request may name the key it follows from, and is never shown before it. By reading the code, none of today's caches leads. Shadows of lamps, bounce light, reflections and the maps of trees and clouds use the state of this frame or an older one. Bounce light can lag by one to three seconds (ADR-014). No test checks the order.
 
+### The scenes it has to serve
+
+The rank is one rule for all kinds and all scenes: the size of a piece on the screen times how unsure its present state is. A wall of a nave that fills the view and was lit by a few rays ranks above a tile of far forest that is off by a pixel. "Piece" means triangles, Gaussians, maps and places for light alike. The scheduler knows where the camera is and where it is going, so the same rule also decides which blotch on a wall is settled first.
+
+A rule tuned on one scene can fail another. So every change to the scheduler runs on the same set, and each scene is there for one load:
+
+| Scene | What it asks of the scheduler |
+| --- | --- |
+| Cornell box in the meadow | Exact light indoors and a whole landscape through the opening |
+| Nave of the cathedral by day | Large walls near the camera, lit only by bounces from small windows |
+| Town by night | Some 2,000 lamps, most of them too small or hidden to matter |
+| Lake, from the shore and from above | Reflections: the same world wanted twice |
+| Crystals | Paths that bend, so what is needed lies outside the view |
+| Tallgrass prairie | Very many thin things at every distance, all moving |
+| Orbit, and the way down | The whole range of sizes, and new pieces faster than they can be made |
+
+For each scene the set keeps the time of a frame, the error against a settled picture after a tenth of a second, one second and ten, and the bytes in use. A change passes when no scene gets worse by more than its noise, or when the record says which one does and why. No scene may have a rule of its own. The prairie and the limits for each scene do not exist yet.
+
 ### Its boundary is plain data
 
 The scheduler knows nothing of Qt, Vulkan, threads or clocks. Numbers go in and orders come out, once a frame. `LightMemory` is built like this today and has tests without a card. It does not know what a piece is either. A kind is a number with a budget, and whoever asks for a piece works out its rank, from the focus, the horizon or whatever else counts there. So land, trees and clouds are examples in this record and no part of the boundary. An endless lattice of glass and lamps would use the same tables.
