@@ -1,6 +1,8 @@
 #pragma once
 #include "../../parametric/scene/scene_loader.h"
+#include "commands.h"
 #include "physics.h"
+#include "spot.h"
 #include <QJsonArray>
 #include <QMainWindow>
 #include <functional>
@@ -34,6 +36,11 @@ class SceneSession : public QMainWindow {
     ~SceneSession() override;
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
+    std::function<commands::Here()> here; // what the viewer has now
+    std::function<QString()> address; // of the camera on a planet, or nothing
+    // From dispatch: why a command did nothing, when it knows better than the
+    // table, or what to know about one that worked.
+    QString remark;
     QString path;
     QString untitledSource;
     bool open(QString file);
@@ -41,7 +48,13 @@ class SceneSession : public QMainWindow {
     bool save(bool saveAs = false);
     void reportFrame(const QString& title);
     bool command(const QJsonArray& args);
+    // A command as typed, such as "exposure -1". Returns why it did nothing.
+    QString run(const QString& line);
     void ready();
+    void arrived(); // where goto has sent the camera
+    int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that
+    bool waiting() const; // for that, or for a scene to show
+    std::function<void()> resumed; // the wait is over
     void exportProgress(int view, int views);
     void exportFinished(const QString& file, bool ok);
     void updateSplatOverlay(bool geometry, bool caustics);
@@ -53,6 +66,8 @@ class SceneSession : public QMainWindow {
     bool adapts() const { return eyesAdapt; }
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void updateOrbit(float x, float y, float z, float distance, float degreesPerSecond);
+    std::function<std::optional<Spot>()> spot; // where the camera is on a planet. Costs too much for every frame
+    void moved(); // the camera, on a planet
     void updateWalk(bool on);
     void updateBodies(const std::vector<PhysicsWorld::Instance>& bodies, int selected, bool paused);
 
@@ -69,12 +84,19 @@ class SceneSession : public QMainWindow {
     void saveRender(bool splats, bool sweep = false);
     class QProgressDialog* exportDialog = nullptr;
     QLabel* contactInfo = nullptr;
+    QLabel* spotInfo = nullptr;
+    QTimer* spotRest = nullptr; // runs for a while after the label has changed
+    bool spotIsNew = true; // the label does not show it yet
+    bool arriving() const;
+    void showSpot();
     void addTargets(QVBoxLayout*, const parametric::PhysicsScene&);
     void addOrbitControls(QVBoxLayout*);
     void addLiveSplatControls(QVBoxLayout* layout);
     void addExposureControls(QVBoxLayout* layout);
+    void addPlace(QVBoxLayout* layout);
     float exposureStops = 0;
     bool eyesAdapt = true;
+    bool followingLens = false; // the fields show what a command has set, and send nothing
     bool splatsShown = false;
     bool cachedShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
     int splatCount = 1000000;
@@ -98,6 +120,9 @@ class SceneSession : public QMainWindow {
     void updateTitle();
     bool render(const QString& file, const QString& source, const Values& overrides, bool drafts = false);
     bool error(const QString& message);
+    bool refuse(const QString& why);
+    void say(const QString& text); // in the terminal, and in the status bar of the editor
+    QString refused; // why the last command did nothing
     bool direct;
     SceneEditor* editor = nullptr;
     struct SourceTab {
@@ -124,10 +149,12 @@ class SceneSession : public QMainWindow {
     void showInspector(const Scene& scene);
     void readInput();
     void drainInput();
+    void resumeInput();
     bool inspect, accepting = false;
     Values values;
     Window window;
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
+    QTimer* arrival = nullptr; // runs while others wait for the end of a goto
     QByteArray pending;
 };

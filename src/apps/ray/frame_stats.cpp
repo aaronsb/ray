@@ -44,6 +44,7 @@ void RayRenderer::readStats(stats::Figures& to) {
         const auto lamps = m_lights.emissiveCount() + m_lights.spotLightCount() + std::count_if(points.begin(), points.end(), [](const auto& l) { return l.type == 1; });
         if (lamps) to.lamps = lamps;
     }
+    to.spot = spot();
     readMemory(to);
 }
 

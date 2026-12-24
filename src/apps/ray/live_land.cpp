@@ -48,6 +48,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, bool ball, 
         if (weather->kinds())
             high.emplace(parametric::HighClouds::Source{[this](const std::vector<Vec>& up, double cell, Weather::Column* out) { weather->columns(up, cell, out); },
                                                         [this](const Vec& up) { return weather->along(up); }, [this](const Tile& t) { return weather->storms(t); }, seed});
+        body = std::to_string(seed);
         frame = next = start = sky = nextSky = Frame::above(Planet::start);
         // The wind of the scene at the start turns the whole sky.
         const double speed = std::hypot(r.m_wind[0], r.m_wind[1]);
@@ -589,6 +590,73 @@ void RayRenderer::LiveLand::move(VkCommandBuffer cmd, const Frame& to) {
     if (qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land frame moved in %.1f ms to %.0f %.0f %.0f\n", timer.nsecsElapsed() * 1e-6, to.at[0], to.at[1], to.at[2]);
 }
 
+bool RayRenderer::LiveLand::movable() const {
+    return planet && !others && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled;
+}
+
+RayRenderer::LiveLand::Vec RayRenderer::LiveLand::camera() const {
+    parametric::Vec3 at;
+    r.m_camera.getPosition(at.x, at.y, at.z);
+    return frame.toWorld({at.x, at.y, at.z});
+}
+
+std::optional<Place> RayRenderer::LiveLand::place() const {
+    if (!planet) return {};
+    Vec ahead{};
+    const auto look = r.m_camera.forward();
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 3; ++j) ahead[k] += frame.axis[j][k] * look[j];
+    return Place::of(body, camera(), ahead);
+}
+
+std::optional<Spot> RayRenderer::LiveLand::spot() const {
+    const auto here = place();
+    if (!here) return {};
+    return Spot{here->latitude, here->longitude, here->height, here->height - planet->height(unit(camera()), 2)};
+}
+
+bool RayRenderer::LiveLand::go(const Place& to, std::string* remark) {
+    const auto no = [&](const char* reason) {
+        if (remark) *remark = reason;
+        return false;
+    };
+    if (!planet) return no("This scene has no planet.");
+    if (to.body != body) return no("This planet is not the one in the address.");
+    const Vec at = to.world(), off{at[0] - start.at[0], at[1] - start.at[1], at[2] - start.at[2]};
+    if (!movable() && dot(off, off) > 5e4 * 5e4) return no("Things in this scene stay at its start, so places more than 50 km from there are out of reach.");
+    const double deep = planet->height(unit(at), 2) - to.height;
+    if (remark && deep > .05) *remark = "This address is " + Spot::length(deep) + " below the ground, so the view is from inside the hill.";
+    going = to;
+    return true;
+}
+
+// The maps of light still show the old place, so they count for nothing until
+// new ones arrive.
+void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
+    const Place to = *std::exchange(going, {});
+    eyeWorld = to.world();
+    if (movable()) {
+        move(cmd, Frame::above(eyeWorld));
+        r.m_frameMoved = false;
+        const float none = 0, far[4] = {1e9f, 1e9f, 1, 0};
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->shade, 4, &none, 12);
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 4, &none, r.m_worldTree->hillStart + 12);
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 0);
+        updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 16);
+        dropMaps = !maps.empty();
+        cloudReach = 0, mappedAt = 0; // which asks for maps at once
+    }
+    auto& c = r.m_camera;
+    const auto look = frame.turned(to.forward());
+    c.azimuth = std::atan2(-look.x(), -look.z()), c.elevation = std::clamp(-std::asin(std::clamp(look.y(), -1.f, 1.f)), -1.569f, 1.569f);
+    if (std::hypot(look.x(), look.z()) < 1e-3f) c.azimuth = -float(to.heading * place_math::degree); // straight up or down
+    const auto at = frame.toScene(eyeWorld);
+    r.lookFrom({at.x(), at.y(), at.z()});
+    if (r.m_walking) r.startWalker();
+    r.markCameraMotion();
+    emit static_cast<RayWindow*>(r.m_window)->arrived();
+}
+
 // Clouds go to where the wind has taken them, and with them all else that has
 // an anchor.
 void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
@@ -608,6 +676,12 @@ void RayRenderer::LiveLand::moveSky(VkCommandBuffer cmd) {
 
 void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     changed = replanted = late = false;
+    if (going) {
+        arrive(cmd);
+        parametric::Vec3 there;
+        r.m_camera.getPosition(there.x, there.y, there.z);
+        at = {there.x, there.y, there.z};
+    }
     eye = at;
     focus = r.focus();
     // In a steady turn the trail is .15 seconds behind, and tiles need about
@@ -1204,7 +1278,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         // cannot turn with it.
         next = frame;
         static const bool fixed = qEnvironmentVariableIsSet("RAY_FIXED_FRAME");
-        if (planet && !fixed && !others && !r.m_csgScene.rootCount() && !r.m_lights.pointLightCount() && !r.m_lights.spotLightCount() && !r.m_floor.enabled && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
+        if (movable() && !fixed && std::hypot(eye.x(), eye.z()) > std::max(20000.f, eye.y() / 4)) next = Frame::above(eyeWorld);
         const auto around = next.toScene(eyeWorld);
         sun = next.fromScene(frame, sun);
         // Clouds reach further, so their map lasts for longer. From high up it
@@ -1254,6 +1328,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     if (!first && maps[0].wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     maps[0].get();
     maps.clear();
+    if (std::exchange(dropMaps, false)) return;
     if (next.at != frame.at) {
         if (nextClouds) sky = nextSky, skyTime = nextSkyTime;
         move(cmd, next);

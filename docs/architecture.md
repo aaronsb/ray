@@ -18,7 +18,9 @@ effects or the [feature matrix](feature-matrix.md) for limitations.
 | Planet | [planet.h](../src/parametric/land/planet.h), [weather.h](../src/parametric/land/weather.h) | The same for a ball as big as the Earth, and its clouds |
 | Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them on threads and bring them to the GPU |
 | Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
-| Figures | [stats.h](../src/apps/ray/stats.h), [frame_stats.cpp](../src/apps/ray/frame_stats.cpp) | Collect counts and times with `--stats`, and show them in the terminal |
+| Commands | [commands.cpp](../src/apps/ray/commands.cpp) | One table of all commands and keys, for the checks, key presses, control labels, help and the [documentation](scene-controls.md#commands-and-keys) |
+| Figures | [stats.h](../src/apps/ray/stats.h), [frame_stats.cpp](../src/apps/ray/frame_stats.cpp) | Collect counts and times, and turn them into text |
+| Terminal | [console.cpp](../src/apps/ray/console.cpp), [terminal.h](../src/apps/ray/terminal.h) | Keep figures, keys and a prompt below the messages, and restore the terminal |
 
 The editor embeds a `RayWindow` in a widget container. The direct viewer and
 screenshot path show the same `QVulkanWindow` on its own. Preview reads the
@@ -78,7 +80,7 @@ surfaces. The camera still evaluates the full CSG expression.
 A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_land.h). It takes tiles from a seed to the screen in these steps. The [planet page](planet.md) describes the result.
 
 1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest and clouds and splits what would look too coarse from the camera. It puts missing tiles on a list.
-2. **Make.** Threads take the tile that looks largest. `LiveLand::make` asks [planet.cpp](../src/parametric/land/planet.cpp), or [land.cpp](../src/parametric/land/land.cpp) for a flat `land`, for the ground and plants. On a planet, [weather.cpp](../src/parametric/land/weather.cpp) gives the clouds. Then [splat_levels.h](../src/apps/ray/splat_levels.h) merges Gaussians into coarser levels.
+2. **Make.** Threads take the tile that looks largest. `LiveLand::make` calls [planet.cpp](../src/parametric/land/planet.cpp), or [land.cpp](../src/parametric/land/land.cpp) for a flat `land`, to make the ground and plants. On a planet, [weather.cpp](../src/parametric/land/weather.cpp) gives the clouds. Then [splat_levels.h](../src/apps/ray/splat_levels.h) merges Gaussians into coarser levels.
 3. **Place.** `LiveLand::place` copies a few finished tiles per frame into fixed slots. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians.
 4. **Draw maps.** `LiveLand::refreshMaps` has a thread draw the shadows of plants, hills and clouds and the leaves over the ground. When the camera has gone far, the origin of the scene moves together with new maps.
 5. **Pick.** `LevelPass::pick` in [splat.cpp](../src/apps/ray/splat.cpp) decides for each plant between triangles and a level of Gaussians, and [world_tree.cpp](../src/apps/ray/world_tree.cpp) builds one ray tree over the instances that rays need. [lamps.cpp](../src/apps/ray/lamps.cpp) writes the tree of lamps.
