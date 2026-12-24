@@ -1477,7 +1477,8 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             vec3 refracted = refract(ray.direction,n,eta);
             bool reflectOnly = dot(refracted,refracted) < .5;
 #if FEATURE_FRESNEL
-            float F = fresnel(cosTheta,mat.ior);
+            // Out of the glass, the angle outside counts. It is a right one in total reflection.
+            float F = fresnel(entering ? cosTheta : abs(dot(refracted,n)),mat.ior);
             if (bounce == 0 && entering && !reflectOnly) {
                 reflection = Ray(hitPoint + n*(2.*EPSILON),reflect(ray.direction,n));
                 reflectionWeight = F;
@@ -1497,9 +1498,9 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
                 ray.direction = refracted;
                 throughput *= baseColor;
 #if FEATURE_FRESNEL
-                // What the face sends back inside is lost to this path. The
-                // reflection split off at the first face took its share above.
-                if (bounce > 0) throughput *= 1.-F;
+                // What the face reflects is lost to this path. Only the reflection
+                // split off where the camera's ray enters took its share above.
+                if (bounce > 0 || !entering) throughput *= 1.-F;
 #endif
             }
         }

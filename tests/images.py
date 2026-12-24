@@ -1,5 +1,6 @@
 """Vulkan image checks for focus, reflections and diffuse bounce. Run from the project root with Pillow."""
 from pathlib import Path
+import math
 import re
 import subprocess
 import tempfile
@@ -241,9 +242,10 @@ def test_material_dispersion(directory):
 
 
 def test_light_lost_at_faces(directory):
-    # A clear mesh pane in even light, seen straight on. The first face sends F
-    # back to the eye, the second keeps F inside: F + (1-F)^2 of the light arrives.
-    corners = [(x, y, z) for z in (-.05, .05) for y in (-1, 1) for x in (-1, 1)]
+    # A clear mesh pane in even light. The first face sends F back to the eye,
+    # the second keeps F inside: F + (1-F)^2 of the light arrives. F goes by the
+    # angle outside the glass at both faces, so a slanted pane tells which is used.
+    corners = [(x, y, z) for z in (-.02, .02) for y in (-1, 1) for x in (-1, 1)]
     (directory / "pane.obj").write_text("".join("v %g %g %g\n" % c for c in corners) + "".join(
         "f %d %d %d %d\n" % f for f in ((1, 3, 4, 2), (5, 6, 8, 7), (1, 2, 6, 5), (3, 7, 8, 4), (1, 5, 7, 3), (2, 4, 8, 6))))
     scene = """
@@ -253,22 +255,26 @@ def test_light_lost_at_faces(directory):
     (sun (intensity 0) (ambient 0))
     (material even (type emissive) (rgb 1 1 1) (emissive LIGHT))
     (material clear (type glass) (rgb 1 1 1) (ior 2.4) (dispersion 0))
-    (shape (box (at 0 0 -3) (half 20 20 0.1)) even)
+    (shape (box (at 0 0 -9) (half 20 20 0.1)) even)
     (shape (box (at 0 0 9) (half 20 20 0.1)) even)
+    (shape (box (at -9 0 0) (half 0.1 20 20)) even)
+    (shape (box (at 9 0 0) (half 0.1 20 20)) even)
     PANE
     """
-    facing = ((2.4 - 1) / (2.4 + 1)) ** 2
-    light = facing + (1 - facing) ** 2
 
     def middle(level, pane=""):
         frame = capture(directory, scene.replace("LIGHT", f"{level:.4f}").replace("PANE", pane), 24)
-        return ImageStat.Stat(region(frame, (380, 280, 420, 320)).convert("L")).mean[0]
+        return ImageStat.Stat(region(frame, (390, 280, 410, 320)).convert("L")).mean[0]
 
-    full, dimmed = middle(.5), middle(.5 * light)
-    pane = middle(.5, '(obj-mesh pane "pane.obj") (instance pane (at 0 0 0) clear)')
-    print("even light, through a pane, expected", full, pane, dimmed)
-    assert full - dimmed > 4, "the test cannot tell the two apart"
-    assert abs(pane - dimmed) < .25 * (full - dimmed), "a pane passes on the wrong share of light"
+    full = middle(.5)
+    for slant in (0, 75):
+        base = ((2.4 - 1) / (2.4 + 1)) ** 2
+        facing = base + (1 - base) * (1 - math.cos(math.radians(slant))) ** 5
+        expected = middle(.5 * (facing + (1 - facing) ** 2))
+        pane = middle(.5, f'(obj-mesh pane "pane.obj") (instance pane (at 0 0 0) (rotate 0 {slant} 0) clear)')
+        print(f"even light, through a pane at {slant} degrees, expected", full, pane, expected)
+        assert full - expected > 4, "the test cannot tell the two apart"
+        assert abs(pane - expected) < 2, "a pane passes on the wrong share of light"
 
 
 def test_projected_spectrum(directory):

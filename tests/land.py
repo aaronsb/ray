@@ -140,13 +140,17 @@ def test_cloud_before_glass(directory):
     scene = re.sub(r"\(camera .*\)", "(camera (at -1476 3300 -1116) (target 1650 400 60))", scene)
     scene += "(wind (speed 0) (azimuth 115))\n"
     assert "(dispersion 0.03)" in scene and "(instance shard" in scene
-    clear, split, bare = (capture(directory, s, 200) for s in (
-        scene.replace("(dispersion 0.03)", "(dispersion 0)"), scene.replace("(dispersion 0.03)", "(dispersion 0.0001)"),
+    clear = scene.replace("(dispersion 0.03)", "(dispersion 0)")
+    hidden = re.compile(r"\(instance shard \(at (1650|1980) .*\)\n")
+    assert len(hidden.findall(scene)) == 2
+    clear, split, alone, bare = (capture(directory, s, 200) for s in (
+        clear, scene.replace("(dispersion 0.03)", "(dispersion 0.0001)"), hidden.sub("", clear),
         re.sub(r"\(instance shard .*\)\n", "", scene)))
-    found, seen = blocks(clear, split), blocks(clear, bare)
+    found, seen, covered = blocks(clear, split), blocks(clear, bare), blocks(clear, alone)
     print("cloud before glass: worst block %.1f, with and without crystals %.1f" % (found[-1], seen[-1]))
     # The third crystal stands beside the cloud and changes the picture by 6.
     assert seen[-1] > 3, "no crystal is in the picture"
+    assert covered[-1] < 3, "the cloud no longer stands before the two crystals"
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
