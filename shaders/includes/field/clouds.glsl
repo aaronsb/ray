@@ -10,6 +10,7 @@
 // and the light absorbed for each unit of depth, in three colors, the mean
 // cosines of a lobe forward and one back, light of its own, and the share of
 // the lobe forward. No code here knows the name of any substance.
+#include "cell_weight.glsl"
 bool isCloud(uint material) { return (material & 0xffffffe0u) == 0xffffffc0u; }
 bool isHeap(uint material) { return (material & 16u) != 0u; }
 uint rowOf(uint material) { return min(material & 15u,7u); }
@@ -42,6 +43,13 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // second the share of the sun that reaches the land.
 float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
+// The fourth number of a cell holds the sheets above the heaps: their depth, height and
+// spread. The first two cells use it for something else.
+vec3 sheetIn(ivec2 q, float number) {
+    uint bits = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(number);
+    return bits == 0u ? vec3(0.) : vec3((exp2(float(bits >> 22)/64.)-1.)/8.,float(bits >> 12 & 1023u)*20.,max(20.,(exp2(float(bits & 4095u)/120.)-1.)*100.));
+}
+
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
 // line would show from high up, unless there are no clouds beyond it.
@@ -62,15 +70,14 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 cell = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
-        uint sheet = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(cell.w);
-        if (sheet != 0u) {
-            float amount = (exp2(float(sheet >> 22)/64.)-1.)/8., high = float(sheet >> 12 & 1023u)*20., wide = max(20.,(exp2(float(sheet & 4095u)/120.)-1.)*100.);
-            float t = (height-high)/(max(.06,sun.y)*wide);
-            float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
+        vec3 sheet = sheetIn(q,cell.w); // depth, height and spread
+        if (sheet.x > 0.) {
+            float t = (height-sheet.y)/(max(.06,sun.y)*sheet.z);
+            float lid = w.x*w.y*sheet.x/(1.+exp(clamp(1.7*t,-40.,40.)));
             a.above += lid;
             a.lid += lid;
-            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))/(2.5066*wide);
-            a.whole += w.x*w.y*amount;
+            a.veil += w.x*w.y*sheet.x*exp(-min(40.,.5*t*t))/(2.5066*sheet.z);
+            a.whole += w.x*w.y*sheet.x;
         }
         if (cell.x <= 0.) continue;
         float t = (place-cell.y)/cell.z;
@@ -124,13 +131,29 @@ vec3 rollPuff(uint material, vec3 at, float size, out float breath) {
     return vec3(standColor[1].w,0.,standColor[2].w)+.42*size*exp(-size/160.)*vec3(cos(around)*cos(turned),.8*sin(turned),sin(around)*cos(turned));
 }
 
-// Share of the sun that reaches the land.
+// Share of the sun that reaches the land. The share of nine cells is blended and
+// not their depth: beside a thick cloud a mean of depths stays dark to the last
+// bit, so its shadow would end along the cells and show their corners.
 float cloudShade(vec3 p) {
     if (!cloudy()) return 1.;
-    vec3 sun, color;
-    getSunLight(sun,color);
-    CloudAt cloud = cloudToward(p,sun);
-    return mix(cloudMean(1),exp(-.7*cloud.above),cloud.known);
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
+    vec3 sun = cloudSun.xyz, u = normalize(cross(vec3(1.e-4,1.,0.),sun)), v = cross(sun,u);
+    vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5, inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
+    float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
+    ivec2 c = ivec2(floor(at+.5));
+    if (any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return mix(cloudMean(1),1.,known);
+    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., share = 0.;
+    for (int k=0; k<9; ++k) {
+        ivec2 q = c+ivec2(k%3-1,k/3-1);
+        vec4 cell = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
+        vec2 away = at-vec2(q);
+        vec3 sheet = sheetIn(q,cell.w);
+        float above = 0.;
+        if (sheet.x > 0.) above += sheet.x/(1.+exp(clamp(1.7*(height-sheet.y)/(max(.06,sun.y)*sheet.z),-40.,40.)));
+        if (cell.x > 0.) above += cell.x/(1.+exp(min(40.,1.7*(place-cell.y)/cell.z)));
+        share += cellWeight(away.x)*cellWeight(away.y)*exp(-.7*above);
+    }
+    return mix(cloudMean(1),share,known);
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl
