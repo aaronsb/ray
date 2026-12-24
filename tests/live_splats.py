@@ -39,6 +39,16 @@ def write_room(folder):
     (folder / "cube.obj").write_text(CUBE)
 
 
+def written(path):
+    """Whether a picture is there as a whole. Ray writes it in pieces."""
+    try:
+        with Image.open(path) as shot:
+            shot.load()
+        return True
+    except (OSError, SyntaxError):
+        return False
+
+
 class Viewer:
     """Ray in its own window, driven by the commands of the editor."""
 
@@ -79,8 +89,7 @@ class Viewer:
             time.sleep(.25)
             path.unlink(missing_ok=True)
             self.send("save-image", str(path))
-            self.wait(path.exists)
-            time.sleep(.1)
+            self.wait(lambda: written(path))
             with Image.open(path) as shot:
                 shot = shot.convert("RGB")
             if last is not None and difference(last, shot) < .05:
