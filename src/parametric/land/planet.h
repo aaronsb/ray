@@ -1,5 +1,7 @@
 #pragma once
+#include "clearing.h"
 #include "land.h"
+#include <memory>
 
 namespace parametric {
 
@@ -63,6 +65,7 @@ class Planet {
         std::vector<Small> normal;       // 65 x 65
         std::vector<Land::Cover> cover;  // 64 x 64
         std::vector<Small> color;        // 64 x 64, the mean over a cell too wide for one cover
+        std::vector<std::pair<int, Remains>> cut; // cells of forest that a clearing takes from, in order
         // On the triangles, at nominal meters from the corner of the tile.
         Vec at(double x, double z) const;
         double heightAt(double x, double z) const;
@@ -78,7 +81,8 @@ class Planet {
     // Where the x, y and z of a plant's model point. y is up.
     static std::array<Small, 3> axes(int face, const Plant& plant);
 
-    explicit Planet(int64_t seed = 1) : seed(seed) {}
+    // Plants stay out of a clearing. Without one, nothing changes.
+    explicit Planet(int64_t seed = 1, std::shared_ptr<const Clearing> clearing = {}) : seed(seed), clearing(std::move(clearing)) {}
 
     // Height above the ball below or above a place, with the detail that a
     // mesh of such cells can show.
@@ -95,6 +99,8 @@ class Planet {
 
   private:
     int64_t seed;
+    std::shared_ptr<const Clearing> clearing;
+    Clearing::Near clear(const Tile& tile) const;
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };

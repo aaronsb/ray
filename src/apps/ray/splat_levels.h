@@ -239,7 +239,18 @@ struct SplatLevels {
 
 // The levels of a mesh, or of a group of Gaussians already in its place.
 struct LevelAsset {
+    struct Part { uint32_t first, count; };
     std::vector<SplatLevels::Level> levels;
+    std::vector<std::vector<Part>> parts; // of each level, where it does not lie in one piece
+
+    // To draw a level the shader goes through the groups of a coarser one that
+    // stand for it, or through the level itself near the top. Says where they lie.
+    template <class Each> void groupsOf(size_t level, Each&& each) const {
+        const bool alone = level + 3 >= levels.size();
+        const size_t from = alone ? level : level + 3;
+        if (parts.empty()) each(levels[from].first, levels[from].count, alone);
+        else for (const auto& part : parts[from]) each(part.first, part.count, alone);
+    }
     QVector3D center;
     float radius = 0;
     bool soft = false;
