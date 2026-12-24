@@ -127,8 +127,8 @@ struct RayRenderer::SplatPass {
     Image depth;
     VkPipeline traced{}, wrong{};
     VkQueryPool dropped{}; // see countWrong
-    uint64_t wrongSum = 0;
-    uint32_t wrongFrames = 0;
+    std::vector<bool> asked; // the slots of its queries in use
+    uint32_t wrongFrames = 0, countedFrames = 0;
     VkBuffer sizes{}; // holds the number of splats at byte 16 if a shader counts them
     View view{};
     RayCamera previous{};
@@ -365,7 +365,8 @@ struct RayRenderer::SplatPass {
         project = r.graphicsPipeline(pass, layout, "splat", hasDepth ? Draws::SplatsInFront : Draws::Splats);
         if (hasDepth) traced = r.graphicsPipeline(pass, layout, "traced_depth", Draws::TracedDepth);
         if (hasDepth && qEnvironmentVariableIsSet("RAY_COUNT_WRONG")) {
-            wrong = r.graphicsPipeline(pass, layout, "splat", Draws::Wrong);
+            wrong = r.graphicsPipeline(pass, layout, "splat", qEnvironmentVariable("RAY_COUNT_WRONG") == "planted" ? Draws::Planted : Draws::Wrong);
+            asked.resize(size_t(r.m_window->concurrentFrameCount()));
             VkQueryPoolCreateInfo ci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             ci.queryType = VK_QUERY_TYPE_OCCLUSION;
             ci.queryCount = uint32_t(r.m_window->concurrentFrameCount());
@@ -501,9 +502,9 @@ struct RayRenderer::SplatPass {
         vk->vkDestroyImage(device, depth.image, nullptr);
         vk->vkFreeMemory(device, depth.memory, nullptr);
     }
-    // With RAY_COUNT_WRONG set: draws what the depth buffer drops, and counts the
+    // With RAY_COUNT_WRONG set: draws what the depth buffer drops, and looks for
     // pixels that the comparison in the shader would have kept. There must be none.
-    // Prints after 60 frames.
+    // With RAY_COUNT_WRONG=planted it draws what the buffer keeps, and finds them.
     void countWrong(VkCommandBuffer cmd) {
         const auto slot = uint32_t(r.m_window->currentFrame());
         vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wrong);
@@ -513,10 +514,12 @@ struct RayRenderer::SplatPass {
     }
     void readWrong(VkCommandBuffer cmd) {
         const auto slot = uint32_t(r.m_window->currentFrame());
-        uint64_t n = 0;
-        if (wrongFrames >= uint32_t(r.m_window->concurrentFrameCount()) &&
-            vk->vkGetQueryPoolResults(device, dropped, slot, 1, 8, &n, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) wrongSum += n;
-        if (++wrongFrames % 60 == 0) printf("Traced depth: %llu wrongly dropped in %u frames\n", (unsigned long long)wrongSum, wrongFrames), fflush(stdout);
+        uint64_t n = 0; // without precise queries only 0 or not
+        if (asked[slot] && vk->vkGetQueryPoolResults(device, dropped, slot, 1, 8, &n, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            wrongFrames += n != 0;
+            if (++countedFrames % 60 == 0) printf("Traced depth: wrong drops in %u of %u frames\n", wrongFrames, countedFrames), fflush(stdout);
+        }
+        asked[slot] = true;
         vk->vkCmdResetQueryPool(cmd, dropped, slot, 1);
     }
     ~SplatPass() {

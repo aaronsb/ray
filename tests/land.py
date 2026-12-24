@@ -163,15 +163,20 @@ def test_traced_depth(directory):
     views = {name: MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"')
              for name in ("forest", "orbit", "weather-storm")}
     views["sky"] = re.sub(r"\(camera .*\)", "(camera (at 0 1200 40) (target -30 2200 -120))", views["forest"])
-    for name, text in views.items():
+    for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
         scene = directory / f"{name}.scene"
-        scene.write_text(text)
+        scene.write_text(views[name])
         run = subprocess.run(["./build/ray", "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
-                             env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+                             env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG=count), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
         gpu.check(run, directory / f"{name}.png")
-        counts = re.findall(r"Traced depth: (\d+) wrongly dropped in (\d+) frames", run.stdout)
-        print(f"{name}: {counts[-1][0] if counts else 'no'} wrongly dropped in {counts[-1][1] if counts else 'any'} frames")
-        assert counts and int(counts[-1][0]) == 0, "The depth buffer drops splats that show"
+        found = re.findall(r"wrong drops in (\d+) of (\d+) frames", run.stdout)
+        assert found, "Nothing was counted"
+        wrong, frames = map(int, found[-1])
+        print(f"{name}{' with a planted fault' if count == 'planted' else ''}: wrong drops in {wrong} of {frames} frames")
+        if count == "planted":
+            assert wrong == frames, "The count does not find splats that show"
+        else:
+            assert wrong == 0, "The depth buffer drops splats that show"
 
 
 def cover(picture, lens):

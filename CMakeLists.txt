@@ -73,7 +73,7 @@ foreach(SHADER ${SHADERS})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
     # Collect all include files as dependencies
     file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
-    if(SHADER MATCHES "^splat_")
+    if(SHADER MATCHES "^(splat|traced_depth)_")
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})

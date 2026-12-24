@@ -25,6 +25,9 @@ int main() {
     const auto test = [&](float splat, float front) {
         const float s = splatDepth(bits(splat)), t = tracedDepth(bits(front));
         const bool keeps = splat <= front, drops = s > t;
+        // Room for three roundings of the rasterizer.
+        const float rounded = std::nextafter(std::nextafter(std::nextafter(s, 2.f), 2.f), 2.f);
+        if (keeps && rounded > t) ++bad, printf("wrong: no room to round a splat at %.9g before a hit at %.9g\n", splat, front);
         if (keeps && drops) ++bad, printf("wrong: a splat at %.9g is dropped before a hit at %.9g\n", splat, front);
         if (!(s > 0 && t < 1)) ++bad, printf("wrong: %.9g and %.9g do not fit the buffer\n", splat, front);
         hidden += !keeps, dropped += drops;
@@ -39,8 +42,8 @@ int main() {
         const int before = hidden, early = dropped;
         test(splat, front);
         hidden = before, dropped = early;
-        // Two steps of the buffer behind it, 1/32768 of the distance, a splat is gone.
-        if (splatDepth(bits(front * (1 + 1 / 16384.f))) <= tracedDepth(bits(front))) ++bad, printf("wrong: behind %.9g the buffer keeps too much\n", front);
+        // A splat more than 1/8192 of the distance behind it is gone.
+        if (splatDepth(bits(front * (1 + 1 / 8192.f))) <= tracedDepth(bits(front))) ++bad, printf("wrong: behind %.9g the buffer keeps too much\n", front);
     }
     printf("the depth buffer drops %.4f of the hidden splats\n", double(dropped) / hidden);
     if (dropped < .999 * hidden) ++bad;

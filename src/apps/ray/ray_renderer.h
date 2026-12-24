@@ -420,7 +420,8 @@ private:
     void createPresentPipeline();
     // Splats behind what was traced, in a pass with a depth buffer, are dropped.
     // Wrong draws only these, into nothing, to count what must not be among them.
-    enum class Draws { Window, Splats, TracedDepth, SplatsInFront, Wrong };
+    // Planted draws the others the same way, to show that the count finds something.
+    enum class Draws { Window, Splats, TracedDepth, SplatsInFront, Wrong, Planted };
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, Draws draws);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
