@@ -1,0 +1,191 @@
+// The climate of a place: the names of Koeppen and Geiger, and that water,
+// wind and mountains act on warmth and rain as they should.
+#include "land/climate.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <string>
+#include <thread>
+
+using parametric::Climate;
+using parametric::Koppen;
+using parametric::Planet;
+using parametric::Year;
+using Vec = Climate::Vec;
+static int failures = 0;
+static void check(bool ok, const char* what) {
+    if (!ok) ++failures, printf("FAILED: %s\n", what);
+}
+static void named(const Year& year, const std::string& want) {
+    const std::string got = nameOf(classOf(year));
+    if (got != want) ++failures, printf("FAILED: %s came out as %s\n", want.c_str(), got.c_str());
+}
+constexpr double degree = M_PI / 180;
+// Longitude counts to the east, which is where the planet turns.
+static Vec place(double lat, double lon) {
+    lat *= degree, lon *= degree;
+    return {std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+}
+static double lonOf(const Vec& up) { return std::atan2(-up[2], up[0]) / degree; }
+
+// A year as a wave with its top in July, and rain set for each half.
+static Year wave(double cold, double warm, double winter, double summer) {
+    Year y;
+    for (int m = 0; m < 12; ++m) {
+        y.warmth[m] = (warm + cold) / 2 - (warm - cold) / 2 * std::cos(m * M_PI / 6);
+        y.rain[m] = m >= 3 && m < 9 ? summer : winter;
+    }
+    return y;
+}
+
+static void names() {
+    // Herberton in Australia, table 2 of Peel and others 2007. It has both a
+    // dry summer and a dry winter by the rules, and they give it to the winter.
+    named({{23.2, 22.8, 21.9, 20.0, 17.9, 16.0, 15.5, 16.5, 18.6, 21.0, 22.4, 23.3},
+           {238.4, 229.7, 214.4, 86.0, 46.9, 33.3, 22.0, 18.2, 16.5, 25.3, 77.3, 137.9}}, "Cwa");
+    // One for each kind, a little inside its limits.
+    named(wave(24, 28, 200, 200), "Af");
+    named(wave(24, 28, 50, 400), "Am");
+    named(wave(24, 28, 10, 200), "Aw");
+    named(wave(12, 30, 5, 5), "BWh");
+    named(wave(-10, 25, 5, 5), "BWk");
+    named(wave(12, 30, 35, 35), "BSh");
+    named(wave(-10, 25, 15, 15), "BSk");
+    named(wave(8, 24, 90, 20), "Csa");
+    named(wave(8, 20, 90, 20), "Csb");
+    named(wave(2, 11, 90, 20), "Csc");
+    named(wave(8, 24, 10, 150), "Cwa");
+    named(wave(8, 20, 10, 150), "Cwb");
+    named(wave(2, 11, 10, 150), "Cwc");
+    named(wave(8, 24, 80, 80), "Cfa");
+    named(wave(8, 20, 80, 80), "Cfb");
+    named(wave(2, 11, 80, 80), "Cfc");
+    named(wave(-8, 24, 90, 20), "Dsa");
+    named(wave(-8, 20, 90, 20), "Dsb");
+    named(wave(-20, 12, 90, 20), "Dsc");
+    named(wave(-42, 12, 90, 20), "Dsd");
+    named(wave(-8, 24, 10, 150), "Dwa");
+    named(wave(-8, 20, 10, 150), "Dwb");
+    named(wave(-20, 12, 10, 150), "Dwc");
+    named(wave(-42, 12, 10, 150), "Dwd");
+    named(wave(-8, 24, 80, 80), "Dfa");
+    named(wave(-8, 20, 80, 80), "Dfb");
+    named(wave(-20, 12, 80, 80), "Dfc");
+    named(wave(-42, 12, 80, 80), "Dfd");
+    named(wave(-20, 8, 40, 40), "ET");
+    named(wave(-50, -5, 20, 20), "EF");
+    // The limits themselves: half of 560 mm for a desert, and 0 degrees.
+    named(wave(12, 30, 22, 22), "BWh"), named(wave(12, 30, 25, 25), "BSh");
+    named(wave(1, 20, 80, 80), "Cfb"), named(wave(-1, 20, 80, 80), "Dfb");
+    // Rain in summer is worth less, since more of it goes up again: 498 mm are
+    // a steppe, and in winter or all year they are not.
+    named(wave(8, 24, 10, 73), "BSk"), named(wave(8, 24, 73, 10), "Csa"), named(wave(8, 24, 41.5, 41.5), "Cfa");
+    // Half a year later, for the south, the names are the same.
+    const Year north = wave(8, 24, 90, 20);
+    Year south;
+    for (int m = 0; m < 12; ++m) south.warmth[m] = north.warmth[(m + 6) % 12], south.rain[m] = north.rain[(m + 6) % 12];
+    named(south, "Csa");
+}
+
+int main() {
+    names();
+
+    // Land from 0 to 90 degrees east, sea around it, and a range of 2.5 km at
+    // 20 degrees if asked for.
+    const auto world = [](double range) {
+        Climate::World w;
+        w.height = [range](const Vec& up, double) { const double d = (lonOf(up) - 20) / 2; return range * std::exp(-d * d); };
+        w.sea = [](const Vec& up, double) { const double lon = lonOf(up); return lon > 0 && lon < 90 ? 0. : 1.; };
+        return w;
+    };
+    const Climate flat(world(0)), hills(world(2500));
+    const auto coast = flat.at(place(48, 1)), inside = flat.at(place(48, 60)), ocean = flat.at(place(48, -40));
+    check(coast.rain > 1.4 * inside.rain, "the inside of a continent is drier than its coast");
+    check(coast.swing + 10 < inside.swing, "its winters are harder");
+    check(ocean.rain > coast.rain && ocean.swing < coast.swing, "the sea is wetter and milder than its coast");
+    // The west wind of the middle latitudes makes the west coast the mild one.
+    check(coast.swing + 5 < flat.at(place(48, 89)).swing, "the wind brings the sea to the west coast");
+    check(flat.at(place(8, 89)).rain > flat.at(place(8, 1)).rain, "the trade wind brings rain to the east coast");
+    const auto near = hills.at(place(48, 18.5), 0), far = hills.at(place(48, 24), 0);
+    check(near.rain > 1.5 * flat.at(place(48, 18.5)).rain, "the side of a range that faces the wind is wet");
+    check(far.rain < .7 * flat.at(place(48, 24)).rain, "the side behind it is dry");
+    check(hills.at(place(48, 26), 0).rain < .85 * flat.at(place(48, 26)).rain, "and it stays so for 400 km");
+
+    const auto low = flat.at(place(48, 60), 0), high = flat.at(place(48, 60), 2000);
+    check(std::abs(low.warmth - high.warmth - 13) < 1e-9, "2 km up it is 13 degrees colder");
+    check(flat.at(place(0, 45)).warmth > low.warmth && low.warmth > flat.at(place(80, 45)).warmth, "it gets colder toward the pole");
+
+    // North and south mirror each other, with the seasons turned around.
+    const auto south = flat.at(place(-48, 60));
+    check(std::abs(south.rain - inside.rain) < 1e-6 && std::abs(south.swing - inside.swing) < 1e-9, "south mirrors north");
+    check(south.year().warmth[0] > south.year().warmth[6] && inside.year().warmth[0] < inside.year().warmth[6], "January is summer in the south");
+    check(south.kind() == inside.kind(), "both have the same class");
+
+    // The months add up to the numbers they were made from.
+    for (const auto& p : {coast, inside, south, flat.at(place(20, 60))}) {
+        const Year y = p.year();
+        double mean = 0, all = 0, half = 0;
+        for (int m = 0; m < 12; ++m) mean += y.warmth[m] / 12, all += y.rain[m], half += (m >= 3 && m < 9) == p.north ? y.rain[m] : 0;
+        check(std::abs(mean - p.warmth) < 1e-9 && std::abs(all - p.rain) < 1e-6 && std::abs(half / all - p.summer) < .02, "months add up to the year");
+    }
+
+    // No step where the map of longitudes ends, nor at the poles.
+    auto across = world(0);
+    across.sea = [](const Vec& up, double) { return std::clamp((178 - std::abs(lonOf(up))) / 4, 0., 1.); };
+    const Climate wide(across);
+    check(std::abs(wide.at(place(40, 179.9999)).rain - wide.at(place(40, -179.9999)).rain) < .1, "no seam at 180 degrees");
+    for (const double lat : {-90., 90.}) check(std::isfinite(flat.at(place(lat, 0)).rain + flat.at(place(lat, 0)).swing), "the poles have a climate");
+
+    // On a ball that turns more slowly the dry belt lies further from the equator.
+    const auto driest = [&](double day) {
+        auto w = world(0);
+        w.day = day;
+        const Climate c(w);
+        double best = 1e9, at = 0;
+        for (double lat = 5; lat < 45; ++lat) if (const double rain = c.at(place(lat, -100)).rain; rain < best) best = rain, at = lat;
+        return at;
+    };
+    check(driest(24) == 20 && driest(36) == 30, "a longer day moves the dry belt toward the pole");
+
+    // Something else than water falls by its own numbers, and gets no class.
+    auto strange = world(0);
+    strange.falls = {"methane", 5.1e5};
+    const auto other = Climate(strange).at(place(48, 1));
+    check(other.rain > 4 * coast.rain && other.kind() == Koppen::None, "methane is lifted more easily, and has no class of Koeppen");
+
+    // No sea is no sea: leaving it out and asking for none are the same.
+    auto none = world(0), zero = world(0);
+    none.sea = nullptr, zero.sea = [](const Vec&, double) { return 0.; };
+    const auto a = Climate(none).at(place(8, 60)), b = Climate(zero).at(place(8, 60));
+    check(a.rain == b.rain && a.swing == b.swing && a.rain < .5 * flat.at(place(8, -40)).rain, "a world without a sea is dry");
+
+    // Ray's planet, from several threads at once.
+    const Climate ours(Climate::planet(1));
+    const auto start = [&] { const auto& s = Planet::start; const double r = std::hypot(s[0], s[1], s[2]); return Vec{s[0] / r, s[1] / r, s[2] / r}; }();
+    const auto once = ours.at(start);
+    std::array<Climate::Place, 6> all;
+    std::vector<std::thread> pool;
+    for (auto& p : all) pool.emplace_back([&] { p = ours.at(start); });
+    for (auto& t : pool) t.join();
+    for (const auto& p : all) check(p.rain == once.rain && p.warmth == once.warmth && p.swing == once.swing, "every thread gets the same");
+
+    // What a call costs, beside a height.
+    const Planet planet(1);
+    const auto valley = ours.at(start, planet.height(start, 2));
+    printf("start: %s, %.1f degrees, swing %.0f, %.0f mm\n", nameOf(valley.kind()), valley.warmth, valley.swing, valley.rain);
+    constexpr int count = 400;
+    double sum = 0;
+    const auto time = [&](const auto& work) {
+        const auto from = std::chrono::steady_clock::now();
+        for (int k = 0; k < count; ++k) sum += work(place(89 * std::sin(k), 137.5 * k));
+        return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - from).count() / count;
+    };
+    const double height = time([&](const Vec& up) { return planet.height(up, 2); }), coarse = time([&](const Vec& up) { return planet.height(up, 25000); });
+    const double whole = time([&](const Vec& up) { return ours.at(up, 0).rain; });
+    printf("height with cells of 2 m: %.1f us, of 25 km: %.1f us, climate: %.1f us (%g)\n", height, coarse, whole, sum > 0 ? 1. : 0.);
+    if (failures) return printf("%d failed\n", failures), 1;
+    printf("climate ok\n");
+}

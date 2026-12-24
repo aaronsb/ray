@@ -178,6 +178,10 @@ class Band {
     }
 };
 
+// The wind that all longitudes share, to the east, from the square of the sine
+// of the latitude: westerlies in the middle latitudes, trades near the equator.
+template <class F> F jetOf(const F& y2) { return 1.1f * y2 * (1 - y2) * 4 * (1 - .55f * y2) - .30f; }
+
 // Fields and meadows lie below the height `fields`.
 inline Land::Cover coverOf(double y, double slope, double wide, double mid, double fine, double fields = 260) {
     const double tone = wide * .5 + mid + fine, line = 1350 + 160 * mid + 90 * fine;

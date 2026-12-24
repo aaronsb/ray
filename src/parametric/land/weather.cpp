@@ -292,7 +292,7 @@ Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(
 // The motion of the air, as a turn of the ball for the whole time.
 F3 Weather::Air::flow(const F3& p, int s) const {
     // Rotation around the axis: westerlies in the middle latitudes.
-    const F y2 = p.y * p.y, jet = 1.1f * y2 * (1 - y2) * 4 * (1 - .55f * y2) - .30f;
+    const F jet = jetOf(p.y * p.y);
     F3 out{jet * p.z, F{}, -jet * p.x};
     const Now* now = &then[size_t(s) * vortices.size()];
     for (size_t k = 0; k < vortices.size(); ++k) {
