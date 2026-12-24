@@ -318,6 +318,12 @@ such a scene as `folder/planet.scene`.
 Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 
 ```lisp
+(planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71 water))
+```
+
+This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
+
+```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
 ```
 

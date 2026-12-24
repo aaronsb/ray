@@ -33,8 +33,10 @@ template <class T> bool same(const std::vector<T>& a, const std::vector<T>& b) {
 // A scene on the planet, worked out here on its own, with its boxes.
 struct Site {
     std::vector<Box> boxes;
-    Vec up, east = unit(cross({0, 1, 0}, up)), south = cross(east, up), origin{up[0] * Planet::radius, up[1] * Planet::radius, up[2] * Planet::radius};
-    Planet cleared{1, std::make_shared<Clearing>(boxes, origin, east, up, south)};
+    Vec up;
+    Planet plain = Planet(1);
+    Vec east = unit(cross({0, 1, 0}, up)), south = cross(east, up), origin{up[0] * Planet::radius, up[1] * Planet::radius, up[2] * Planet::radius};
+    Planet cleared = plain.cleared(std::make_shared<Clearing>(boxes, origin, east, up, south));
 
     std::array<double, 2> placeOf(const Vec& world) const {
         const Vec d{world[0] - origin[0], world[1] - origin[1], world[2] - origin[2]};
@@ -298,5 +300,11 @@ int testBins() {
 int main() {
     const Planet plain(1);
     const Site start{boxes, unit(Planet::start)};
-    return testLoader() || testBins() || testNear(plain, start, field) || testCorner(plain) || testFar(plain, start) || testElsewhere(plain, start) || testFlat(start);
+    // One with continents and a sea starts elsewhere, and its scene as well.
+    parametric::PlanetSpec spec;
+    spec.landforms = "plates", spec.sea = .71;
+    const Planet other = parametric::planetOf(spec);
+    const Site shore{boxes, unit(other.home()), other};
+    CHECK(dot(shore.up, start.up) < .99);
+    return testLoader() || testBins() || testNear(plain, start, field) || testNear(other, shore, field) || testCorner(plain) || testFar(plain, start) || testElsewhere(plain, start) || testElsewhere(other, shore) || testFlat(start);
 }

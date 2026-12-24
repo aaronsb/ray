@@ -192,31 +192,41 @@ struct Vortex {
     }
 };
 
-std::vector<Vortex> vorticesOf(int64_t seed) {
+std::vector<Vortex> vorticesOf(int64_t seed, const Vec& home) {
     std::vector<Vortex> out;
     Random random{tupleHash({seed, 52})};
-    const Vec home = unit(Planet::start);
     const auto add = [&](double lat, double lon, double away, Vortex v) {
         const double y = std::sin(lat * M_PI / 180), r = std::sqrt(1 - y * y);
         v.center = {r * std::cos(lon * M_PI / 180), y, r * std::sin(lon * M_PI / 180)};
         if (dot(v.center, home) < std::cos(away * km)) out.push_back(v);
     };
+    // One draw in each statement: C++ leaves open in which order the arguments of
+    // a call are worked out, and compilers differ.
+    const auto draw = [&](double least, double most) { return random.uniform(least, most); };
     for (int s : {1, -1}) {
         // Seen from above, lows turn against the clock in the north.
         const int lows = 7 + int(random.uniform(0, 2));
         const double first = random.uniform(0, 360);
-        for (int k = 0; k < lows; ++k)
-            add(s * random.uniform(46, 60), first + (k + random.uniform(-.33, .33)) * 360 / lows, 1500,
-                {{}, random.uniform(190, 330) * km, random.uniform(1500, 2400) * km, s * random.uniform(1., 1.9), random.uniform(6, 20), Vortex::Low});
-        for (int k = 0; k < 6; ++k)
-            add(s * random.uniform(32, 74), random.uniform(0, 360), 900,
-                {{}, random.uniform(60, 130) * km, random.uniform(450, 900) * km, s * random.uniform(.5, 1.2), random.uniform(0, 16), Vortex::Small});
-        for (int k = 0; k < 6; ++k)
-            add(s * random.uniform(24, 36), (k + random.uniform(-.3, .3)) * 60, 0,
-                {{}, random.uniform(500, 900) * km, random.uniform(1800, 2600) * km, -s * random.uniform(.12, .3), 0, Vortex::High});
-        for (int k = 0; k < 2; ++k)
-            add(s * random.uniform(12, 23), random.uniform(0, 360), 2000,
-                {{}, random.uniform(55, 90) * km, random.uniform(700, 1100) * km, s * random.uniform(2, 3), random.uniform(-12, -6), Vortex::Storm});
+        for (int k = 0; k < lows; ++k) {
+            const Vortex v{{}, draw(190, 330) * km, draw(1500, 2400) * km, s * draw(1., 1.9), draw(6, 20), Vortex::Low}; // braces have an order
+            const double lon = first + (k + draw(-.33, .33)) * 360 / lows, lat = s * draw(46, 60);
+            add(lat, lon, 1500, v);
+        }
+        for (int k = 0; k < 6; ++k) {
+            const Vortex v{{}, draw(60, 130) * km, draw(450, 900) * km, s * draw(.5, 1.2), draw(0, 16), Vortex::Small};
+            const double lon = draw(0, 360), lat = s * draw(32, 74);
+            add(lat, lon, 900, v);
+        }
+        for (int k = 0; k < 6; ++k) {
+            const Vortex v{{}, draw(500, 900) * km, draw(1800, 2600) * km, -s * draw(.12, .3), 0, Vortex::High};
+            const double lon = (k + draw(-.3, .3)) * 60, lat = s * draw(24, 36);
+            add(lat, lon, 0, v);
+        }
+        for (int k = 0; k < 2; ++k) {
+            const Vortex v{{}, draw(55, 90) * km, draw(700, 1100) * km, s * draw(2, 3), draw(-12, -6), Vortex::Storm};
+            const double lon = draw(0, 360), lat = s * draw(12, 23);
+            add(lat, lon, 2000, v);
+        }
     }
     return out;
 }
@@ -227,6 +237,7 @@ std::vector<Vortex> vorticesOf(int64_t seed) {
 struct Weather::Air {
     int64_t seed;
     Planet planet;
+    Vec home; // the middle of the fair weather, of length 1
     std::vector<Vortex> vortices;
     std::vector<Wave> eddies, streaks, puffs, tones;
     std::vector<Small> lows; // where they started
@@ -248,7 +259,7 @@ struct Weather::Air {
     static constexpr int firstMean = 13;
     std::array<std::vector<Mean>, Planet::levels - firstMean> means;
 
-    explicit Air(int64_t seed);
+    Air(int64_t seed, const Planet& planet, const Vec& fair);
     void stir();
     void narrowness();
     void average();
@@ -272,7 +283,7 @@ struct Weather::Air {
     void sky(const std::vector<Vec>& up, double cell, float* cover, float* thick) const;
 };
 
-Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(seed)) {
+Weather::Air::Air(int64_t seed, const Planet& planet, const Vec& fair) : seed(seed), planet(planet), home(unit(fair)), vortices(vorticesOf(seed, home)) {
     for (double wave : {3200e3, 1700e3, 900e3, 480e3}) eddies.emplace_back(seed, wave, 1);
     for (double wave = 3000e3; wave > 20e3; wave /= 2) streaks.emplace_back(seed, wave, 2);
     for (double wave = 768e3; wave > 2e3; wave /= 2) puffs.emplace_back(seed, wave, 3);
@@ -282,7 +293,6 @@ Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(
     for (const auto& v : vortices)
         if (v.kind == Vortex::Low) lows.push_back(small3(v.before(1)));
     stir();
-    const Vec home = unit(Planet::start);
     const F3 v = flow({F{} + float(home[0]), F{} + float(home[1]), F{} + float(home[2])}, 0);
     street = small3(unit({v.x[0], v.y[0], v.z[0]})), rolls = {Wave(seed, 10e3, 12), Wave(seed, 5e3, 12)};
     narrowness();
@@ -292,7 +302,7 @@ Weather::Air::Air(int64_t seed) : seed(seed), planet(seed), vortices(vorticesOf(
 // The motion of the air, as a turn of the ball for the whole time.
 F3 Weather::Air::flow(const F3& p, int s) const {
     // Rotation around the axis: westerlies in the middle latitudes.
-    const F y2 = p.y * p.y, jet = 1.1f * y2 * (1 - y2) * 4 * (1 - .55f * y2) - .30f;
+    const F jet = jetOf(p.y * p.y);
     F3 out{jet * p.z, F{}, -jet * p.x};
     const Now* now = &then[size_t(s) * vortices.size()];
     for (size_t k = 0; k < vortices.size(); ++k) {
@@ -398,7 +408,7 @@ double Weather::Air::wind(int face, const Vec& up) const {
 
 double Weather::Air::base(const Vec& up) const {
     const F3 p{F{} + float(up[0]), F{} + float(up[1]), F{} + float(up[2])};
-    const Vec d = up - unit(Planet::start);
+    const Vec d = up - home;
     const double far = rules::step(100 * km, 1000 * km, std::sqrt(dot(d, d)));
     return 1450 + far * rules::clip(250 + 330. * bases(p)[0], -250, 750);
 }
@@ -428,7 +438,6 @@ Weather::Air::Sky Weather::Air::sky(const F3& p, const F3& q, F narrow, float ce
         hidden += tall * tall * (1 - seen * seen);
         if (any(tall * seen)) known += tall * seen * (cells ? w.cells(at) : w(at));
     };
-    static const Vec home = unit(Planet::start);
     const F dx = p.x - float(home[0]), dy = p.y - float(home[1]), dz = p.z - float(home[2]);
     const F t0 = tones[0](p), t1 = tones[1](q), t2 = tones[2](q), t3 = tones[3](p), t4 = tones[4](p);
     const F away = root(dx * dx + dy * dy + dz * dz), blur = puffs[0](p) * .5f + puffs[1](p) * .3f;
@@ -566,7 +575,8 @@ Weather::Model grow(int index, Footprint& foot) {
         const double size = std::min(wide * random.uniform(.17, .27), (flat ? .8 : .62) * top);
         for (double y = .55 * size; y < top;) {
             const double now = size * (.85 + .45 * y / std::max(top, 1.)) * std::sqrt(std::max(.12, 1 - std::pow(y / top, 3)));
-            add(x + y * .22 + random.normal(.12 * now), y, z + random.normal(.12 * now), now);
+            const double toZ = random.normal(.12 * now), toX = random.normal(.12 * now); // in this order with every compiler
+            add(x + y * .22 + toX, y, z + toZ, now);
             y += .62 * now;
         }
     }
@@ -729,7 +739,7 @@ std::vector<Weather::Cloud> Weather::clouds(const Tile& tile) const {
     if (tile.level != cloudLevel) return out;
     const Vec origin = tile.origin();
     // A whole tile of heights costs as much as a hundred single ones.
-    const auto ground = air->planet.ground(tile);
+    const auto ground = air->planet.surface(tile);
     const auto height = [&](double x, double z) { return ground.heightAt(std::clamp(x - tile.west(), 0., tile.size()), std::clamp(z - tile.north(), 0., tile.size())); };
     for (const auto& p : air->placed({tile})) {
         const double reach = .6 * models()[p.model].wide * p.scale;
@@ -868,12 +878,12 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
     // around them too.
     constexpr int grid = 16, wider = grid + 3;
     std::array<double, wider * wider> ground, base;
-    const auto inside = air->planet.ground(tile);
+    const auto inside = air->planet.surface(tile);
     for (int k = 0; k < wider * wider; ++k) {
         const auto [x, z] = middle((k % wider - 1) * double(cells / grid), (k / wider - 1) * double(cells / grid));
         const Vec up = towards(tile.face, x, z);
         const int i = k % wider - 1, j = k / wider - 1, step = cells / grid;
-        ground[k] = i >= 0 && j >= 0 && i <= grid && j <= grid ? inside.height[size_t(j * step) * (cells + 1) + i * step] : air->planet.height(up, tile.cell());
+        ground[k] = i >= 0 && j >= 0 && i <= grid && j <= grid ? inside.height[size_t(j * step) * (cells + 1) + i * step] : air->planet.surface(up, tile.cell());
         base[k] = air->base(up);
     }
     for (int j = 1; j < wider - 1; ++j)
@@ -909,7 +919,7 @@ std::vector<Weather::Puff> Weather::deck(const Tile& tile) const {
 
 // ---- Weather
 
-Weather::Weather(int64_t seed) : air(std::make_shared<const Air>(seed)) {}
+Weather::Weather(int64_t seed, const Planet& planet, const Vec& fair) : air(std::make_shared<const Air>(seed, planet, fair)) {}
 
 double Weather::cover(const Vec& place, double cell) const {
     // A wide cell is the mean of smaller ones.

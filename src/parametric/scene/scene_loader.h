@@ -14,6 +14,7 @@
 #include "../lights/lights.h"
 #include "../mesh/mesh.h"
 #include "../mesh/splat_set.h"
+#include "../land/landforms.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -27,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 namespace parametric {
 
@@ -111,6 +113,7 @@ struct SceneData {
     std::optional<int64_t> land; // seed of a landscape that grows around the camera
     bool planet = false;         // and it is a ball as big as the Earth
     std::vector<Clearing::Box> clearing; // where its plants keep off, with the margins
+    PlanetSpec planetSpec;       // then this is all that the scene says of it
     std::array<float, 2> wind{}; // moves clouds, units per second along x and z
     double windBlown = 0;        // seconds before the scene starts
     static constexpr const char* landCovers = "covers"; // mesh with a triangle for each kind of ground
@@ -703,12 +706,13 @@ public:
             processShape(expr);
         } else if (cmd == "newell-patch" || cmd == "patches") {
             processPatches(expr);
-        } else if (cmd == "land" || cmd == "planet") {
+        } else if (cmd == "land") {
             PhysicsScene::arity(expr, 1);
             PhysicsScene::arity(expr[1], 1);
             if (expr[1].head() != "seed" || data_.land) throw std::runtime_error("Expected one (land (seed n)) or one (planet (seed n))");
-            data_.planet = cmd == "planet";
             data_.land = int64_t(PhysicsScene::number(expr[1][1], 0, 1e9, "land seed"));
+        } else if (cmd == "planet") {
+            processPlanet(expr);
         } else if (cmd == "clear") {
             processClear(expr);
         } else if (cmd == "wind") {
@@ -747,6 +751,75 @@ public:
             processRender(expr);
         } else
             throw std::runtime_error("Unknown scene form " + cmd);
+    }
+
+    [[noreturn]] void refuse(const SExp& at, const std::string& what) const {
+        throw std::runtime_error((file_.empty() ? "Line " : std::filesystem::path(file_).filename().string() + ", line ") + std::to_string(at.line) + ": " + what);
+    }
+
+    // (planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71 water))
+    void processPlanet(const SExp& expr) {
+        if (data_.land) refuse(expr, "a scene has one land or one planet");
+        PlanetSpec spec;
+        const auto text = [](double v) {
+            std::ostringstream out;
+            out << v;
+            return out.str();
+        };
+        const auto number = [&](const SExp& p, const std::string& name, double low, double high, bool whole) {
+            const std::string range = name + " takes a " + (whole ? "whole " : "") + "number from " + text(low) + " to " + (high == 1e9 ? "1000000000" : text(high));
+            if (p.size() != 2 || !p[1].isNumber()) refuse(p, range);
+            const double v = p[1].asNumber();
+            if (!(v >= low && v <= high) || (whole && v != std::floor(v))) refuse(p, range + ", not " + text(v));
+            return v;
+        };
+        const auto named = [&](const SExp& p, const char* expected) {
+            if (!p.isList() || !p.size() || !p[0].isSymbol()) refuse(p.line ? p : expr, expected);
+            return p.head();
+        };
+        const LandformsKind* kind = &landformsKinds().front();
+        std::optional<double> sea;
+        std::set<std::string> seen;
+        for (size_t i = 1; i < expr.size(); ++i) {
+            const auto& p = expr[i];
+            const auto key = named(p, "planet takes (seed n), (landforms name) and (sea share water)");
+            if (!seen.insert(key).second) refuse(p, "planet has two of " + key);
+            if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
+            else if (key == "sea") {
+                // The name of the liquid comes last, as in a lake.
+                auto share = p;
+                if (p.size() == 3) {
+                    if (!p[2].isSymbol() || p[2].asSymbol() != "water") refuse(p, "a sea is of water" + (p[2].isSymbol() ? ", and " + p[2].asSymbol() + " is not known yet" : ""));
+                    share.asList().pop_back();
+                }
+                sea = number(share, "sea, the share of the surface under water,", 0, PlanetSpec::mostSea, false);
+            }
+            else if (key == "landforms") {
+                std::string known;
+                kind = nullptr;
+                for (const auto& k : landformsKinds()) {
+                    known += (known.empty() ? "" : " or ") + std::string(k.name);
+                    if (p.size() > 1 && p[1].isSymbol() && p[1].asSymbol() == k.name) kind = &k;
+                }
+                if (!kind) refuse(p, "landforms are " + known + (p.size() > 1 && p[1].isSymbol() ? ", not " + p[1].asSymbol() : ""));
+                spec.landforms = kind->name;
+                for (size_t j = 2; j < p.size(); ++j) {
+                    const std::string all = spec.landforms + " takes ";
+                    const auto own = named(p[j], (all + "parameters such as (seed n)").c_str());
+                    const auto it = std::find_if(kind->parameters.begin(), kind->parameters.end(), [&](const auto& k) { return own == k.name; });
+                    if (it == kind->parameters.end()) {
+                        std::string list;
+                        for (const auto& k : kind->parameters) list += (list.empty() ? "" : " and ") + std::string(k.name);
+                        refuse(p[j], all + (list.empty() ? "no parameters" : list) + ", not " + own);
+                    }
+                    if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
+                    spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
+                }
+            } else refuse(p, "planet takes seed, landforms and sea, not " + key);
+        }
+        if (!seen.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
+        spec.sea = sea.value_or(kind->sea);
+        data_.planet = true, data_.land = spec.seed, data_.planetSpec = spec;
     }
 
     // (clear (box x0 z0 x1 z1) (margin m)) - no plant has its foot there
@@ -1118,12 +1191,12 @@ public:
         }
 
         // Parse and process included file
-        std::string savedBase = basePath_;
+        std::string savedBase = basePath_, savedFile = std::exchange(file_, fullPath);
         basePath_ = nestedBase;
         for (const auto& e : expressions) {
             processTopLevel(e);
         }
-        basePath_ = savedBase;
+        basePath_ = savedBase, file_ = savedFile;
         activeIncludes_.erase(fullPath);
     }
 
@@ -1546,7 +1619,7 @@ public:
     }
 
     SceneData& data_;
-    std::string basePath_;
+    std::string basePath_, file_; // the folder, and the file included right now
     std::unordered_set<std::string> includedFiles_, activeIncludes_;
 };
 

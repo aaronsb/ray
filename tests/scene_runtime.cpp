@@ -882,6 +882,44 @@ int main(int argc, char** argv) {
         const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
         CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
         CHECK(!parametric::SceneLoader::loadString(around + still + " (land (seed 3))", ball));
+        // What a scene can say of a planet, and what it hears about mistakes.
+        CHECK(ball.planetSpec.name() == "3" && ball.planetSpec.landforms == "noise" && ball.planetSpec.values.empty() && ball.planetSpec.sea == 0);
+        const std::string covers = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\")\n";
+        const auto described = [&](const std::string& planet, std::string* why) {
+            parametric::SceneData scene;
+            why->clear();
+            return parametric::SceneLoader::loadString(covers + planet, scene, "", why) && scene.planet && scene.land == scene.planetSpec.seed ? scene.planetSpec : parametric::PlanetSpec{-1, "", {}, -1};
+        };
+        std::string why;
+        auto spec = described("(planet (seed 5) (landforms plates))", &why);
+        CHECK(spec.seed == 5 && spec.landforms == "plates" && spec.values.empty() && spec.sea == .71);
+        spec = described("(let n 12) (planet (sea 0.4) (landforms plates (count $n) (seed 8)) (seed 5))", &why);
+        CHECK(spec.seed == 5 && spec.values == (std::map<std::string, double>{{"count", 12}, {"seed", 8}}) && spec.sea == .4);
+        CHECK(described("(planet (seed 5) (landforms noise) (sea 0.3))", &why).sea == .3);
+        CHECK(described("(planet (seed 5) (landforms plates) (sea 0.6 water))", &why).sea == .6);
+        for (const auto& [text, expected] : {std::pair{"(planet (seed 1)\n(sea 0.5 methane))", "Line 3: a sea is of water, and methane is not known yet"},
+                                             {"(planet (seed 1) (sea 0.5 7))", "Line 2: a sea is of water"},
+                                             {"(planet (seed 1) (sea water))", "Line 2: sea, the share"},
+                                             {"(planet (seed 1) (sea 0.5 water water))", "Line 2: sea, the share"},
+                                             {"(planet)", "Line 2: planet needs a seed"},
+                                             {"(planet (seed 1)\n  (sea 2))", "Line 3: sea, the share of the surface under water, takes a number from 0 to 0.95, not 2"},
+                                             {"(planet (seed 1) (sea lots))", "Line 2: sea, the share"},
+                                             {"; hills\n(planet (seed 1)\n\n(landforms moon))", "Line 5: landforms are noise or plates, not moon"},
+                                             {"(planet (seed 1) (landforms plates (count 2)))", "Line 2: count of plates takes a whole number from 3 to 16, not 2"},
+                                             {"(planet (seed 1) (landforms plates (count 9.5)))", "Line 2: count of plates"},
+                                             {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
+                                             {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
+                                             {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms and sea, not moons"},
+                                             {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
+                                             {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
+                                             {"(planet (seed 1))\n(planet (seed 1))", "Line 3: a scene has one land or one planet"}}) {
+            CHECK(described(text, &why).seed == -1);
+            if (why.rfind(expected, 0) != 0) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
+            CHECK(why.rfind(expected, 0) == 0);
+        }
+        std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
+        CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
         CHECK(loads(base)); // glass casts its light on a land as well
         parametric::SceneData breeze;
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);

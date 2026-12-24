@@ -102,7 +102,9 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp)
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp
+    src/parametric/land/world_map.cpp
+    src/parametric/land/plates.cpp)
 target_link_libraries(ray_land PUBLIC ray_scene)
 target_compile_options(ray_land PRIVATE -ffp-contract=off)
 
@@ -179,6 +181,11 @@ add_executable(scenecheck
 )
 
 target_link_libraries(scenecheck PRIVATE ray_scene Qt6::Core)
+
+# worldmap - the standpoint classification map of a planet, as a picture
+add_executable(worldmap tools/worldmap/worldmap.cpp)
+target_link_libraries(worldmap PRIVATE ray_land Qt6::Gui Threads::Threads)
+target_compile_definitions(worldmap PRIVATE RAY_CLASSES="${CMAKE_SOURCE_DIR}/tools/worldmap/koppen.txt")
 
 if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
@@ -281,6 +288,10 @@ if(BUILD_TESTING)
         add_test(NAME axis_rays_fused COMMAND axis_rays_fused_test)
         set_tests_properties(axis_rays_fused PROPERTIES SKIP_RETURN_CODE 77)
     endif()
+    add_executable(ground_split_test tests/ground_split.cpp)
+    target_include_directories(ground_split_test PRIVATE src/apps/ray)
+    target_link_libraries(ground_split_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME ground_split COMMAND ground_split_test)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
@@ -325,6 +336,21 @@ if(BUILD_TESTING)
     if(TARGET planet_models)
         add_test(NAME town COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/check.py --ground $<TARGET_FILE:town_ground> --faults)
+    endif()
+    add_executable(climate_test tests/climate.cpp)
+    target_link_libraries(climate_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME climate COMMAND climate_test)
+    add_executable(sea_test tests/sea.cpp)
+    target_link_libraries(sea_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME sea COMMAND sea_test)
+    add_executable(reference_test tests/reference.cpp)
+    target_link_libraries(reference_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME reference COMMAND reference_test)
+    add_executable(landforms_test tests/landforms.cpp)
+    target_link_libraries(landforms_test PRIVATE ray_land Threads::Threads)
+    add_test(NAME landforms COMMAND landforms_test)
+    if(Python3_FOUND)
+        add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
     endif()
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
