@@ -404,6 +404,16 @@ int main() {
         check(green(1) > .93 && green(2) > .8, "coarse ground below dense forest is green");
     }
 
+    // Cells of 256 m and more hold clearings and dense forest alike, and keep the
+    // green of the forest. No kind of forest has more than .036 of blue, and a
+    // cell with an eighth of anything else has .039, so soil would lie between.
+    std::atomic<int> pure{0}, soiled{0};
+    parallel(300, [&](size_t k) {
+        for (const auto& c : planet.ground(Planet::under(spread(int(k), 300), 7 + int(k % 3))).color) pure += c[2] < .0361f, soiled += c[2] >= .0361f && c[2] < .0389f;
+    });
+    printf("Cells of 256 m and more: %d all forest, %d with some soil\n", pure.load(), soiled.load());
+    check(pure > 10000 && !soiled, "wide cells keep the green of the forest");
+
     // Not checked, since other programs may keep the processor busy.
     printf("Milliseconds for ground, plants and distant forest, on average and at most:\n");
     for (int level : {0, 2, 5, 10, Planet::levels - 1}) {
