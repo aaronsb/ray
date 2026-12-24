@@ -150,10 +150,31 @@ def test_far_end_of_a_hall(directory):
     assert far < 1.3 * near + 10, "the end of a hall is lit as if it had no roof"
 
 
-def test_shaft_in_the_dark(directory):
-    # No light gets into this room, so no face in it may stand out. Those narrower
-    # than a patch of the light field took a part of the open sky's light. A faint
-    # even glow of about 10 lies over the whole picture, narrow faces or not.
+def test_wall_between_rooms(directory):
+    # Far away a patch of the light field is 1 m wide. None may take part through
+    # a wall of 20 cm. Two rooms open toward the camera, and the sky lights the
+    # left one through its open roof. Seen with a wall ten times as thick, which
+    # takes its room from the bright side, the dark room has to look the same.
+    seen = []
+    for thick in (.2, 2):
+        slabs = [(800, 419.8, -130, 6.2, .2, 4), (803.1, 424.2, -130, 3.1, .2, 4), (806.2, 422, -130, .2, 2.4, 4), (793.8, 422, -130, .2, 2.4, 4),
+                 (800, 422, -134.2, 6.4, 2.4, .2), (800 - thick / 2, 422, -130, thick / 2, 2.2, 4), (803.1, 423, -126.1, 3.1, 1, .1)]
+        rooms = "".join("(shape (box (at %g %g %g) (half %g %g %g)) plain)\n" % s for s in slabs)
+        scene = f'(include "{MEADOW.with_name("world.inc").resolve()}")\n(sun (azimuth 180) (elevation 60) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.000025))\n' \
+                f"(wind (speed 0) (azimuth 115))\n(material plain (type diffuse) (rgb 0.6 0.6 0.6))\n{rooms}(camera (at 803 421.5 -30) (target 803 421.5 -130))\n(render (focal-length 30))\n"
+        image = capture(directory, scene, 500).convert("L")
+        w, h = image.size
+        step = h * 30 / 24 / 104  # pixels in a meter at the back wall
+        box = lambda x0, x1: ImageStat.Stat(image.crop((int(w / 2 + (x0 - 803) * step), int(h / 2 - 1), int(w / 2 + (x1 - 803) * step), int(h / 2 + 1.4 * step)))).mean[0]
+        seen.append((box(800.2, 801.4), box(803, 805), box(795, 797)))
+    (thin, middle, bright), (thick, deep, _) = seen
+    print("a dark room beside a bright one of %.0f: near a wall of 20 cm %.1f, of 2 m %.1f, in the middle %.1f and %.1f" % (bright, thin, thick, middle, deep))
+    assert bright > 1.5 * middle, "the rooms are not dark and bright"
+    assert abs(thin - thick) < 3 and abs(middle - deep) < 3, "light goes through a wall"
+
+
+def dark_room(directory):
+    """How bright the pixels are, in order, in a closed room with three thin shafts and no light."""
     rings = [(.19, 0), (.19, 2.4), (.32, 2.8), (.32, 2.88), (.19, 2.9), (.19, 4)]
     vertices, corner = [], lambda r, y, k: (r * math.cos(k * math.pi / 5), y, r * math.sin(k * math.pi / 5))
     for (r, y), (r1, y1) in zip(rings, rings[1:]):
@@ -167,11 +188,24 @@ def test_shaft_in_the_dark(directory):
     shafts = "".join(f"(instance shaft (at {x} 420 {z}) (rotate 0 {turn} 0) plain)\n" for x, z, turn in ((799.2, -131.6, 0), (800.4, -132.2, 11), (801.4, -131.4, 25)))
     scene = f'(include "{MEADOW.with_name("world.inc").resolve()}")\n(sun (azimuth 180) (elevation 40) (color 1 0.83 0.58) (intensity 3.6) (ambient 0.34) (haze 0.000025))\n' \
             f"(wind (speed 0) (azimuth 115))\n(material plain (type diffuse) (rgb 0.6 0.6 0.6))\n{room}(obj-mesh shaft \"shaft.obj\")\n{shafts}(camera (at 800.3 422.2 -127) (target 800.3 422.2 -131))\n"
-    seen = sorted(max(p) for p in capture(directory, scene, 300).getdata())
+    return sorted(max(p) for p in capture(directory, scene, 300).getdata())
+
+
+def test_shaft_in_the_dark(directory):
+    # Faces narrower than a patch of the light field took a part of the open
+    # sky's light. This looks at the faces against the room, whatever that shows.
+    seen = dark_room(directory)
     middle, high = seen[len(seen) // 2], seen[len(seen) * 999 // 1000]
     print("shafts in a dark room: half of the pixels above %d, one in 1000 above %d, the brightest %d" % (middle, high, seen[-1]))
-    assert middle < 15, "a closed room on a land is not dark"
     assert high < middle + 6, "narrow faces under a roof take light from the open sky"
+
+
+def test_dark_room(directory):
+    # The room itself has to be black, or light gets in where there is none.
+    seen = dark_room(directory)
+    middle = seen[len(seen) // 2]
+    print("a room without light: half of the pixels above %d" % middle)
+    assert middle < 3, "a closed room on a land is not dark"
 
 
 def test_cloud_before_glass(directory):
@@ -257,5 +291,5 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof, test_far_end_of_a_hall,
-                     test_shaft_in_the_dark, test_cloud_before_glass, test_cover_at_edge):
+                     test_wall_between_rooms, test_shaft_in_the_dark, test_dark_room, test_cloud_before_glass, test_cover_at_edge):
             test(Path(temp))

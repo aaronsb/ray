@@ -303,11 +303,12 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     return bare ? mapped*seen : far > 0. ? mix(seen,mapped*hillShade(p),far) : seen;
 }
 
-// How much a place on a shape lies under a roof, from 0 to 1. Rays to all sides
-// tell, kept in the same table as those to the sun. Ground and plants count as
-// open, since the light from there is part of landscapeLight(). Without an answer
-// yet, a surface in view counts as open, and one that light bounces off as
-// roofed, since its path can go on.
+// How much a place on a shape lies under a roof, from 0 to 1. Rays upward tell,
+// kept in the same table as those to the sun. The walls of a street see little of
+// the sky as well, but nothing is above them. Ground and plants count as open,
+// since the light from there is part of landscapeLight(). Without an answer yet,
+// a surface in view counts as open, and one that light bounces off as roofed,
+// since its path can go on.
 const uint roofRay = 0xffffffffu; // in place of a lamp
 float roofed(vec3 p, vec3 n, uint surface, bool primary) {
     float wide = max(.5,6.*length(p-pc.camPos)*cam.prevCamPos.w/float(pc.height));
@@ -322,8 +323,11 @@ float roofed(vec3 p, vec3 n, uint surface, bool primary) {
     return rays.x == 0u ? (primary ? 0. : 1.) : 1.-smoothstep(.2,.45,float(rays.y)/float(rays.x));
 }
 bool roofBlocked(vec3 p, vec3 n) {
+    // Up to 58 degrees off the vertical, and away from the surface itself.
     float z = 2.*rand()-1., angle = 6.2831853*rand(), t;
-    vec3 dir = normalize(n+.999*vec3(sqrt(max(0.,1.-z*z))*vec2(cos(angle),sin(angle)),z)), normal;
+    vec3 up = standColor[4].w > 0. ? normalize(p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.), normal;
+    vec3 dir = normalize(up+.85*vec3(sqrt(max(0.,1.-z*z))*vec2(cos(angle),sin(angle)),z));
+    dir -= 2.*min(0.,dot(dir,n))*n;
     uint mesh, instance, face;
     int mat;
     p += dir*(2.*EPSILON+1.e-6*(length(p)+length(p-pc.camPos)));

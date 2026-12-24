@@ -18,43 +18,38 @@ uint patchIndex(ivec3 cell, uint surface) {
 
 // A cell can hold several faces of a column, step or ledge. A face that finds
 // its home slot taken uses a second one, chosen by its direction and plane.
-uint secondIndex(uint home, ivec3 cell, vec3 p, vec3 n) {
+uint secondIndex(uint home, ivec3 cell, vec3 p, vec3 n, float size) {
     // Measured from the cell so that it changes slowly along a curve.
-    uint plane = uint(int(round(dot(p/patchSize-vec3(cell)-.5,n)*2.)));
+    uint plane = uint(int(round(dot(p/size-vec3(cell)-.5,n)*2.)));
     uvec3 turn = uvec3(ivec3(round(n))+2);
     return pcgHash(home ^ pcgHash(turn.x + 8u*turn.y + 64u*turn.z + 512u*plane)) & (patches-1u);
 }
 
-bool matches(Anchor a, uint surface, vec3 p, vec3 n) {
-    return a.surface == surface && dot(a.normal,n) > .90 &&
+// The distance to the plane does not grow with the patch, so that none takes part
+// on the other side of a wall.
+bool matches(Anchor a, uint surface, vec3 p, vec3 n, float size) {
+    return a.surface == surface && a.radius == size && dot(a.normal,n) > .90 &&
            abs(dot(a.point-p,n)) < .25*patchSize;
 }
 
-// Patches of this size cannot fill a landscape, so land and plants take plain
-// sky light. Shapes keep patches as in a room, because they can have a roof,
-// up to where a patch is 5 pixels wide: 60 m through a lens of 30 mm. Under a
-// roof plain sky light would be far too bright, so there they go on to four
-// times that.
+// Patches cannot fill a landscape, so land and plants take plain sky light.
+// Shapes keep patches as in a room, because they can have a roof, up to where a
+// patch is 5 pixels wide: 60 m through a lens of 30 mm. Under a roof plain sky
+// light would be far too bright. There patches of twice and four times the size
+// follow, so that their size on the screen stays about the same (experiment 4 of
+// ADR-014).
 #define patchesReach (.2*patchSize*float(pc.height)/cam.prevCamPos.w)
 float fieldSure = 0.; // how sure the last result is, 0 to 1
+float fieldKnown = 0.; // how many batches lie near it
 
-vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
-#ifndef ROOM_FIELD
-    float away = distance(p,pc.camPos), roof = 0.;
-    if (manyInstances) {
-        bool plain = !hasLand || bare || ofLand(surface);
-        if (!plain && away > .75*patchesReach && away < 4.*patchesReach) roof = roofed(p,n,surface,primary);
-        if (plain || (away > patchesReach && roof == 0.)) {
-            fieldSure = 1.;
-            return landscapeLight(p,n);
-        }
-    }
-#endif
+// The light that patches of one size give a place, and a request for its own.
+vec3 patchLight(vec3 p, vec3 n, uint surface, bool primary, uint level) {
+    float size = patchSize*float(1u << level);
     // A rotated box still has six flat faces. Give each its own 2D lattice
     // so the two sides of an edge never compete for the same world cell.
     // Anchors and Gaussian distances remain in world units.
     mat3 frame = mat3(1.);
-    uint key = surface;
+    uint key = surface ^ level*0x7f4a7c15u;
     vec3 axisNormal = n;
     if (surface >= 2u && surface < 0x80000000u) {
         CSGNode node = csgNodes[surface-2u];
@@ -68,16 +63,16 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
             for (int i=0; i<3; ++i) frame[i] *= 1.-abs(axisNormal);
         }
     }
-    vec3 grid = (frame*p)/patchSize;
+    vec3 grid = (frame*p)/size;
     ivec3 cell = ivec3(floor(grid));
     uint epoch = pc.fieldFrame + 1u;
     uint id = patchIndex(cell,key);
     Anchor prior = gi.anchors[id];
-    bool valid = matches(prior,surface,p,n) && all(equal(ivec3(floor((frame*prior.point)/patchSize)),cell));
+    bool valid = matches(prior,surface,p,n,size) && all(equal(ivec3(floor((frame*prior.point)/size)),cell));
     if (!valid && prior.surface != 0u) {
-        uint second = secondIndex(id,cell,p,n);
+        uint second = secondIndex(id,cell,p,n,size);
         Anchor other = gi.anchors[second];
-        bool found = matches(other,surface,p,n) && all(equal(ivec3(floor((frame*other.point)/patchSize)),cell));
+        bool found = matches(other,surface,p,n,size) && all(equal(ivec3(floor((frame*other.point)/size)),cell));
         // Move in only while the home slot is still in view.
         if (found || epoch - gi.samples[id].epoch <= max(4u, pc.sliceCount)) {
             id = second;
@@ -99,15 +94,15 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
             // Give each location a primary-only turn. A refraction reaching
             // the same patch first must not keep it in the last queue forever.
             uint tier = primary ? (valid ? 2u : 0u) : 3u;
-            if (requestPatch(id,tier,p,patchSize))
-                gi.pending[id] = valid ? prior : Anchor(p,surface,n,patchSize);
+            if (requestPatch(id,tier,p,size))
+                gi.pending[id] = valid ? prior : Anchor(p,surface,n,size);
         }
     }
     // Reconstruct a broad estimate and a narrower, well-sampled one.
     // Mask both by actual surface identity, normal and tangent distance.
     // Widen the footprint only along planes to keep curved lookups bounded.
     ivec3 axes = ivec3(lessThan(abs(axisNormal),vec3(.99999)));
-    int extent = axes.x + axes.y + axes.z == 2 ? 2 : 1;
+    int extent = level == 0u && axes.x + axes.y + axes.z == 2 ? 2 : 1;
     ivec3 reach = extent * axes;
     vec4 broad = vec4(0.), fine = vec4(0.);
     float known = 0.; // batches near enough to count
@@ -122,12 +117,12 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
         uint k = patchIndex(c,key);
         Anchor a = gi.anchors[k];
         if (a.surface == 0u) continue;
-        if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor((frame*a.point)/patchSize)),c))) {
-            k = secondIndex(k,c,p,n);
+        if (!matches(a,surface,p,n,size) || any(notEqual(ivec3(floor((frame*a.point)/size)),c))) {
+            k = secondIndex(k,c,p,n,size);
             a = gi.anchors[k];
-            if (!matches(a,surface,p,n) || any(notEqual(ivec3(floor((frame*a.point)/patchSize)),c))) continue;
+            if (!matches(a,surface,p,n,size) || any(notEqual(ivec3(floor((frame*a.point)/size)),c))) continue;
         }
-        vec3 d = (a.point-p)/patchSize;
+        vec3 d = (a.point-p)/size;
         float d2 = dot(d,d);
         vec3 light = gi.samples[k].mean;
 #ifndef ROOM_FIELD
@@ -154,12 +149,38 @@ vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
 #endif
     // A single normalized sample would otherwise cancel its own falloff.
     vec3 base = mix(priorLight, broad.rgb/max(broad.a,1e-6), smoothstep(0.,1.25,known));
+    fieldKnown = known;
     vec3 light = mix(base, fine.rgb/max(fine.a,1e-6), smoothstep(0.,2.5,fine.a));
+    return light;
+}
+
+vec3 gatherLight(vec3 p, vec3 n, uint surface, bool primary) {
+    float roof = 0., steps = -1.; // steps: doublings of the distance since patchesReach
 #ifndef ROOM_FIELD
-    if (manyInstances && !debugField()) {
-        vec2 fade = smoothstep(vec2(.75,3.)*patchesReach,vec2(1.,4.)*patchesReach,vec2(away));
-        light = mix(light,landscapeLight(p,n),mix(fade.x,fade.y,roof));
+    if (manyInstances) {
+        bool plain = !hasLand || bare || ofLand(surface);
+        steps = log2(max(1.e-3,distance(p,pc.camPos)/patchesReach));
+        if (!plain && steps > -.5 && steps < 3.) roof = roofed(p,n,surface,primary)*(1.-smoothstep(2.5,3.,steps));
+        if (plain || (steps > 0. && roof == 0.)) {
+            fieldSure = 1.;
+            return landscapeLight(p,n);
+        }
     }
+#endif
+    // In the last quarter of a doubling the next size takes over, as far as it
+    // has been measured.
+    uint level = uint(clamp(ceil(steps),0.,2.));
+    float next = level < 2u ? smoothstep(float(level)-.25,float(level),steps)*step(1.e-3,roof) : 0., sure = 0.;
+    vec3 light = vec3(0.);
+    for (int k=0; k<(next > 0. ? 2 : 1); ++k) {
+        vec3 one = patchLight(p,n,surface,primary,level+uint(k));
+        float share = k == 0 ? 1. : next*smoothstep(1.,6.,fieldKnown);
+        light = mix(light,one,share);
+        sure = mix(sure,fieldSure,share);
+    }
+    fieldSure = sure;
+#ifndef ROOM_FIELD
+    if (manyInstances && !debugField()) light = mix(light,landscapeLight(p,n),smoothstep(-.4,0.,steps)*(1.-roof));
 #endif
     return light;
 }
