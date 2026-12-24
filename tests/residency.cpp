@@ -99,6 +99,52 @@ static void rules() {
         s.frame(w), s.frame(w);
         check(s.t.state(w[0].at) == State::Video && s.t.state(w[1].at) == State::Video && s.t.state(w[2].at) == State::Leaving, "the shown tile goes, and not those above it");
     }
+    { // An early tile takes what is left, and gives way to every wanted one, whatever their ranks.
+        Small s(setup(16, 0, {{{3}}}, 1000));
+        W w{wish(1, 1), wish(2, 1), wish(3, 9, 100, Residency::Early), wish(4, 8, 100, Residency::Early)};
+        for (int k = 0; k < 4; ++k) s.frame(w);
+        check(s.t.state(w[2].at) == State::Video && s.t.state(w[3].at) == State::System, "the third place goes to the early tile of the higher rank, and none gives way to another");
+        W v{w[0], w[1], w[2], wish(5, 0)};
+        s.frame(v), s.frame(v);
+        check(s.gave(What::Leave, 3) && s.gave(What::Send, 5), "a wanted tile gets its place at once, since no frame reads it");
+        for (int k = 0; k < 4; ++k) s.frame(v), check(s.orders.empty(), "and it does not come back while there is no room");
+    }
+    { // It is served after all wanted ones, and not at all where one of them waits.
+        Residency t(setup(16, 0, {{{10}}}, 1000));
+        std::vector<Order> o;
+        W w{wish(1, 99, 100, Residency::Early), wish(2, 1, 100, 0, {}, 0, 9), wish(3, 1, 100, 0, {}, 0, 5)};
+        t.begin(1, 0), t.want(w.data(), 3), t.plan(9, 9, o, 64);
+        check(o.size() == 3 && o[2].key == 1, "it is made last");
+        for (const auto& x : o) t.made(x.at, x.bytes, w[x.key - 1].units);
+        t.begin(2, 1), t.want(w.data(), 3), o.clear(), t.plan(9, 9, o, 64);
+        check(o.size() == 1 && o[0].what == What::Send && t.state(w[0].at) == State::System, "and gets nothing, though it would fit, in a pool where a wanted tile waits");
+    }
+    { // It holds no parent, and what the view wants counts, before it or after.
+        Small s(setup(16, 0, {{{2}}}, 1000));
+        W up{wish(1, 1)}, child{wish(2, 1, 100, Residency::Early | Residency::Shown | Residency::Held | Residency::Root)}, other{wish(3, 1), wish(4, 1)};
+        s.frame(up), s.frame(up);
+        child[0].parent = up[0].at;
+        s.frame(child), s.frame(child);
+        check(s.t.state(up[0].at) == State::Video && s.t.state(child[0].at) == State::Video, "both have a place");
+        other.push_back(child[0]);
+        s.frame(other), s.frame(other);
+        check(s.t.state(other[0].at) == State::Video && s.t.state(other[1].at) == State::Video && s.t.state(up[0].at) == State::System, "neither it nor its parent keeps a place against a wanted tile");
+        for (const bool first : {true, false}) {
+            Small both(setup(16, 0, {{{1}}}, 1000));
+            W w{wish(1, 1, 100, first ? uint32_t(Residency::Early) : 0u), wish(1, 1, 100, first ? 0u : uint32_t(Residency::Early)), wish(2, 9, 100, Residency::Early)};
+            for (int k = 0; k < 4; ++k) both.frame(w);
+            check(both.t.state(w[0].at) == State::Video && both.t.state(w[2].at) == State::System, "a tile that is wanted as well is no early one");
+        }
+    }
+    { // It is made only below the limit of system memory.
+        Small s(setup(16, 0, {{{9}}}, 250));
+        W w{wish(1, 1), wish(2, 1), wish(3, 9, 100, Residency::Early)}, nobody;
+        for (int k = 0; k < 3; ++k) s.frame(w);
+        check(s.t.state(w[2].at) == State::Asked && s.t.totals().system == 200, "the limit holds for an early tile");
+        W v{wish(3, 9, 100, Residency::Early)};
+        for (int k = 0; k < 3; ++k) s.frame(v);
+        check(s.t.state(v[0].at) == State::Video && s.t.totals().system <= 250, "and the oldest out of use makes room for it");
+    }
     { // Roots stay when nobody asks for them.
         Small s(setup(16, 0, {{{3}}}, 300));
         W w{wish(1, 0, 100, Residency::Root), wish(2, 0), wish(3, 1)}, far{wish(5, 1), wish(6, 1), wish(7, 1)};
@@ -233,6 +279,7 @@ static void chance(uint32_t seed, int frames) {
             Want w = wish(key, rank, 20 + upTo(200), key < 5 ? uint32_t(Residency::Root) : 0u, {}, pool, pool == 1 ? upTo(30) : 1);
             const auto it = c.tiles.find(key);
             if (it != c.tiles.end() && c.state(key) == State::Video && upTo(2)) w.flags |= Residency::Shown;
+            if (!upTo(3)) w.flags = Residency::Early;
             // Numbers are the keys of a tree with four children each.
             if (const auto p = c.tiles.find(key / 4); p != c.tiles.end()) w.parent = p->second.at;
             wants.push_back(w);

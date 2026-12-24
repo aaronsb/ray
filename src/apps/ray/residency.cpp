@@ -22,7 +22,7 @@ Residency::Residency(const Setup& s) : number(s.number), systemMost(s.system), e
     asking.reserve(s.entries);
     for (uint32_t p = 0; p < pools; ++p) {
         pool[p].most = s.video[p];
-        if (s.video[p].units) pool[p].wanted.reserve(s.entries);
+        if (s.video[p].units) pool[p].givers.reserve(s.entries);
     }
     for (uint32_t i = s.entries; i--;) entries[i].version = std::max(1u, s.first), unused.push_back(i);
 }
@@ -46,20 +46,22 @@ uint32_t Residency::want(Want* wants, size_t count) {
         uint32_t i = placeOf(w.at);
         if (i == none || entries[i].key != w.key) i = find(w.key);
         if (i == none) i = add(w);
+        const bool early = w.flags & Early;
         if (i == none) {
-            w.at = {}, ++lost;
+            w.at = {}, ++lost, missing += !early;
             continue;
         }
-        touch(i);
+        touch(i, early);
+        w.at = handle(i);
         auto& e = entries[i];
+        if (early && !e.early) continue; // the view wants it too
         e.rank = std::max(e.rank, sane(w.rank));
         e.parent = w.parent;
+        if (early) continue;
         if (w.flags & Root) e.root = true;
         if (w.flags & Held) e.held = true;
         if (w.flags & Shown) hold(w.parent);
-        w.at = handle(i);
     }
-    missing += lost;
     return lost;
 }
 
@@ -73,7 +75,7 @@ void Residency::plan(uint32_t sends, uint32_t makes, std::vector<Order>& orders,
         const uint32_t i = empties.back();
         empties.pop_back();
         entries[i].empty = false;
-        if (entries[i].state == State::Asked && entries[i].used != asked) drop(i);
+        if (entries[i].state == State::Asked && entries[i].used != asked && !entries[i].root) drop(i);
     }
     makeRoom(0);
     // Later than the frame after the last want, nobody knows what is wanted.
@@ -81,7 +83,7 @@ void Residency::plan(uint32_t sends, uint32_t makes, std::vector<Order>& orders,
     asking.clear();
     for (const uint32_t i : askers) {
         const auto& e = entries[i];
-        if (e.used == asked && ((e.state == State::Asked && makes) || (e.state == State::System && sends && into >> e.pool & 1))) asking.push_back({~bits(e.rank), i});
+        if (e.used == asked && ((e.state == State::Asked && makes) || (e.state == State::System && sends && into >> e.pool & 1))) asking.push_back({(~bits(e.rank) & 0x7fffffffu) | uint32_t(e.early) << 31, i}); // early ones last
     }
     std::sort(asking.begin(), asking.end());
     for (const auto& turn : asking) {
@@ -89,11 +91,12 @@ void Residency::plan(uint32_t sends, uint32_t makes, std::vector<Order>& orders,
         auto& e = entries[turn.place];
         if (e.state == State::Asked && making < makes) {
             makeRoom(e.bytes);
+            if (e.early && system + e.bytes > systemMost) continue;
             e.state = State::Making, ++making, system += e.bytes;
             give(turn.place, handle(turn.place), What::Make);
         } else if (e.state == State::System && sends) {
             if (videoRoom(e) != Room::Now) continue;
-            e.state = State::Video, e.early = asked != now, --sends;
+            e.state = State::Video, e.read = now, --sends;
             pool[e.pool].used.units += e.units, pool[e.pool].used.tiles += e.units > 0;
             give(turn.place, handle(turn.place), What::Send);
         }
@@ -166,11 +169,15 @@ void Residency::unlist(uint64_t key) {
 
 // ---- What a frame asks for
 
-void Residency::touch(uint32_t i) {
+void Residency::touch(uint32_t i, bool early) {
     auto& e = entries[i];
+    if (!early) {
+        e.read = now; // the frame may draw it
+        if (e.used == now && e.early) e.early = false, e.rank = 0;
+    }
     if (e.used == now) return;
     if (e.resting) wake(i);
-    e.used = now, e.rank = 0, e.held = e.early = false;
+    e.used = now, e.rank = 0, e.held = false, e.early = early;
     if (touched.size() == entries.size()) return;
     touched.push_back(i);
     if (e.state != State::Video) askers.push_back(i);
@@ -279,10 +286,10 @@ void Residency::makeRoom(uint64_t bytes) {
     while ((unused.size() < missing || system + bytes > systemMost) && resting.first != none && out->size() + 3 <= most) drop(resting.first);
 }
 
-// Picks tiles of a pool that hold `need` together: those out of use, then, with
-// trade, wanted ones of a rank clearly below. False if there are not enough, and
-// then none is dropped.
-bool Residency::pick(Pool& from, Amount need, float rank) {
+// Picks tiles of a pool that hold `need` together: those out of use, then for a
+// wanted tile the early ones, and with trade wanted ones of a rank clearly below.
+// False if there are not enough, and then none is dropped.
+bool Residency::pick(Pool& from, Amount need, const Entry& to) {
     picked.clear();
     const auto open = [&] { return (need.units || need.tiles) && out->size() + 2 * picked.size() + 3 <= most; };
     const auto take = [&](uint32_t i) {
@@ -292,49 +299,54 @@ bool Residency::pick(Pool& from, Amount need, float rank) {
     for (uint32_t i = from.idle.first; i != none && open(); i = entries[i].idle[1].after)
         if (entries[i].units) take(i);
     const size_t idle = picked.size();
-    if (clearly > 0 && open()) {
+    const auto turnOf = [&](uint32_t i) { return Turn{bits(entries[i].rank) | uint32_t(!entries[i].early) << 31, i}; };
+    if (!to.early && open()) {
         if (!from.listed) {
-            from.wanted.clear();
+            from.givers.clear();
             const auto own = uint8_t(&from - pool.data());
             for (const uint32_t i : touched) {
                 const auto& e = entries[i];
-                if (e.used == asked && e.state == State::Video && e.pool == own && e.units && !e.held && !e.root) from.wanted.push_back({bits(e.rank), i});
+                if (e.used == asked && e.state == State::Video && e.pool == own && e.units && !e.root && (e.early || (clearly > 0 && !e.held))) from.givers.push_back(turnOf(i));
             }
-            std::make_heap(from.wanted.begin(), from.wanted.end(), std::greater<>());
+            std::make_heap(from.givers.begin(), from.givers.end(), std::greater<>());
             from.listed = true;
         }
-        while (open() && !from.wanted.empty() && rank > entries[from.wanted.front().place].rank * clearly) {
-            take(from.wanted.front().place);
-            std::pop_heap(from.wanted.begin(), from.wanted.end(), std::greater<>());
-            from.wanted.pop_back();
+        while (open() && !from.givers.empty()) {
+            const uint32_t i = from.givers.front().place;
+            if (!entries[i].early && to.rank <= entries[i].rank * clearly) break;
+            take(i);
+            std::pop_heap(from.givers.begin(), from.givers.end(), std::greater<>());
+            from.givers.pop_back();
         }
     }
     if (!need.units && !need.tiles) return true;
-    for (size_t k = idle; k < picked.size(); ++k) from.wanted.push_back({bits(entries[picked[k]].rank), picked[k]}), std::push_heap(from.wanted.begin(), from.wanted.end(), std::greater<>());
+    for (size_t k = idle; k < picked.size(); ++k) from.givers.push_back(turnOf(picked[k])), std::push_heap(from.givers.begin(), from.givers.end(), std::greater<>());
     return false;
 }
 
 Residency::Room Residency::videoRoom(const Entry& e) {
     if (!e.units) return Room::Now;
     auto& p = pool[e.pool];
+    if (e.early && (p.tooMuch != ~uint64_t(0) || p.claimed.units)) return Room::No; // a wanted one still waits for room here
     const Amount taken{p.used.units - p.leaving.units + p.claimed.units + e.units, p.used.tiles - p.leaving.tiles + p.claimed.tiles + 1};
     if (taken.units > p.most.units || taken.tiles > p.most.tiles) {
         // Those that ask later have a lower rank and find no more than this one.
         if (e.units > p.most.units || e.units >= p.tooMuch) return Room::No;
-        if (!pick(p, {taken.units - std::min<uint64_t>(taken.units, p.most.units), taken.tiles - std::min<uint64_t>(taken.tiles, p.most.tiles)}, e.rank)) {
+        if (!pick(p, {taken.units - std::min<uint64_t>(taken.units, p.most.units), taken.tiles - std::min<uint64_t>(taken.tiles, p.most.tiles)}, e)) {
             p.tooMuch = e.units;
             return Room::No;
         }
         for (const uint32_t i : picked) dropVideo(i);
     }
     if (p.used.units + p.claimed.units + e.units <= p.most.units && p.used.tiles + p.claimed.tiles < p.most.tiles) return Room::Now;
+    if (e.early) return Room::No;
     p.claimed.units += e.units, ++p.claimed.tiles; // so that no tile of lower rank takes what it waits for
     return Room::Later;
 }
 
 void Residency::dropVideo(uint32_t i) {
     auto& e = entries[i];
-    if (e.reader() > done) return leave(i, e.reader());
+    if (e.read > done) return leave(i, e.read);
     if (e.resting) unlink(pool[e.pool].idle, i, 1);
     pool[e.pool].used.units -= e.units, pool[e.pool].used.tiles -= e.units > 0;
     e.state = State::System;

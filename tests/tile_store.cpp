@@ -98,7 +98,40 @@ struct World {
 };
 } // namespace
 
+// Early tiles come last and count for nothing that the view is judged by.
+static void early() {
+    TileStore::Setup s;
+    s[TileStore::Pages] = {100000, 3};
+    std::vector<uint64_t> made;
+    TileStore store(s, [&](TileStore::Tile& t) { t.needs = 1, t.bytes = 100, made.push_back(t.key); }, 0);
+    store.limit(1000000);
+    const auto add = [&](uint64_t key, float urgency) {
+        auto t = std::make_unique<TileStore::Tile>();
+        t->urgency = t->order = urgency, t->pool = TileStore::Pages;
+        return &store.add(key, std::move(t));
+    };
+    auto *a = add(1, 1), *b = add(2, 2), *soon = add(3, 90), *later = add(4, 80);
+    uint64_t now = 0;
+    const auto frame = [&](const std::vector<TileStore::Tile*>& wanted, size_t jobs) {
+        ++now;
+        store.begin(now, now - 1), store.work(jobs);
+        store.send([](TileStore::Tile&) {}, [] { return false; });
+        store.walk();
+        store.wantEarly(*soon), store.wantEarly(*later);
+        for (auto* t : wanted) store.want(*t, nullptr);
+        store.ask();
+    };
+    frame({a, b}, 0), frame({a, b}, 2);
+    check(made == std::vector<uint64_t>({2, 1}), "threads make early tiles only after all others");
+    check(a->ready && b->ready && store.wanted().size() == 2 && !soon->ready, "a picture waits only for wanted tiles");
+    frame({a, b}, 9), frame({a, b}, 9);
+    check(soon->ready && !later->ready && store.left(TileStore::Pages) == 99998 && store.balance(false) == 1, "early tiles count for no demand");
+    frame({a, b, later}, 9), frame({a, b, later}, 9);
+    check(later->ready && !soon->ready && store.wanted().size() == 3 && store.left(TileStore::Pages) == 99997, "one that the walk wants as well is a wanted one");
+}
+
 int main() {
+    early();
     World w;
     const Vec home = unit(w.planet.home()), side = unit(cross(home, {0, 1, 0}));
     const auto fly = [&](double angle) {

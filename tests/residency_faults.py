@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plants mistakes in the residency table and reports who finds them.
+"""Plants mistakes in the residency table and the store, and reports who finds them.
 
 Usage: tests/residency_faults.py <build folder> <empty folder to work in> [start of names]
 
@@ -18,7 +18,10 @@ build, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 work.mkdir(parents=True, exist_ok=True)
 head = (root / "src/apps/ray/residency.h").read_text()
 table = (root / "src/apps/ray/residency.cpp").read_text()
+store_head = (root / "src/apps/ray/tile_store.h").read_text()
+store = (root / "src/apps/ray/tile_store.cpp").read_text()
 test = (root / "tests/residency.cpp").read_text()
+store_test = (root / "tests/tile_store.cpp").read_text()
 calls = (root / "tests/residency_calls.h").read_text()
 
 MARK = """    const auto mark = [&](size_t from, size_t to) {
@@ -77,17 +80,28 @@ faults = [
     ("1c version not checked in made",
      [("    const uint32_t i = placeOf(at);\n    if (i == none || entries[i].state != State::Making) return false;", "    const uint32_t i = at.index();\n    if (entries[i].state != State::Making) return false;")], None),
     ("2  place reused while a frame reads it", [("left[leftFirst].frame <= done", "left[leftFirst].frame < now")], None),
-    ("3a two threads inside write one table", [("    uint32_t lost = 0;\n", MARK), ("#include <functional>", "#include <functional>\n#include <thread>")], None),
+    ("3a two threads inside write one table", [("    uint32_t lost = 0;\n", MARK), ("#include <cfloat>", "#include <cfloat>\n#include <thread>")], None),
     ("3b two threads of the caller call made", [], DIRECT),
     ("4a slot of the hash table taken for an entry", [("if (entries[buckets[s]].key == key) return buckets[s];", "if (entries[buckets[s]].key == key) return s;")], None),
     ("4b handle of another table accepted", [("|| at.place >> 24 != number ", "")], None),
     ("5a version of 8 bits", [("        uint32_t version = 0;\n        uint32_t used", "        uint8_t version = 0;\n        uint32_t used"), ("entries[i].version = std::max(1u, s.first)", "entries[i].version = 1"),
                               ("    ++e.version;", "    if (!++e.version) e.version = 1;")], None),
     ("5b version of 32 bits begins again", [("    ++e.version;", "    if (!++e.version) e.version = 1;")], None),
-    ("6  sending at the start does not count as use", [("e.early = asked != now,", "e.early = false,")], None),
+    ("6  sending at the start does not count as use", [("e.state = State::Video, e.read = now, --sends;", "e.state = State::Video, --sends;")], None),
     ("7  tiles are dropped in vain", [("            p.tooMuch = e.units;\n", "            p.tooMuch = e.units;\n            for (const uint32_t i : picked) if (entries[i].state == State::Video && out->size() + 3 <= most) dropVideo(i);\n")], None),
     ("8  tile stays in the list of those out of use", [("    if (e.resting) wake(i);\n    e.used = now", "    e.used = now")], None),
     ("9  limit on the number of tiles forgotten", [(" || taken.tiles > p.most.tiles", ""), (" && p.used.tiles + p.claimed.tiles < p.most.tiles", "")], None),
+    ("10 early tile keeps its place against a wanted one", [("(e.early || (clearly > 0 && !e.held))", "clearly > 0 && !e.held")], None),
+    ("11 early tile is served before wanted ones", [(" | uint32_t(e.early) << 31, i}); // early ones last", ", i});")], None),
+    ("12 early tile takes room where a wanted one waits", [("    if (e.early && (p.tooMuch != ~uint64_t(0) || p.claimed.units)) return Room::No; // a wanted one still waits for room here\n", "")], None),
+    ("13 early tile holds its parent", [("        if (early) continue;\n", "")], None),
+    ("14 early tile is made beyond the limit", [("            if (e.early && system + e.bytes > systemMost) continue;\n", "")], None),
+    ("15 asking early after the view takes a tile from it", [("        if (early && !e.early) continue; // the view wants it too\n", "        e.early = early;\n")], None),
+    ("16 a frame counts as a reader of an early tile", [("    if (!early) {\n        e.read = now;", "    e.read = now;\n    if (!early) {")], None),
+    # In the store, found by tests/tile_store.cpp.
+    ("17 early tiles count toward the demand", [("    for (const auto* t : asked)\n        if (t->made) demand[t->pool] += t->needs;", "    for (auto* list : {&asked, &early})\n        for (const auto* t : *list)\n            if (t->made) demand[t->pool] += t->needs;")], "store"),
+    ("18 threads make an early tile first", [("return x != y ? x : a->urgency", "return a->urgency"), ("        const bool x = a->early.load(std::memory_order_relaxed), y = b->early.load(std::memory_order_relaxed);\n", "")], "store"),
+    ("19 a picture waits for early tiles", [("    early.push_back(&t);\n    return true;", "    early.push_back(&t), asked.push_back(&t);\n    return true;")], "store"),
 ]
 
 qt = subprocess.run(["pkg-config", "--cflags", "Qt6Gui"], capture_output=True, text=True).stdout.split()
@@ -110,12 +124,13 @@ def run(command, **more):
 
 def plant(changes):
     """Writes the table with these changes, in either of its files."""
-    texts = [head, table]
+    files = ("residency.h", "planted.cpp", "tile_store.h", "store.cpp")
+    texts = [head, table, store_head, store]
     for old, new in changes:
         assert sum(t.count(old) for t in texts) == 1, old
         texts = [t.replace(old, new) for t in texts]
-    (work / "residency.h").write_text(texts[0])
-    (work / "planted.cpp").write_text(texts[1])
+    for name, text in zip(files, texts):
+        (work / name).write_text(text)
 
 
 def said(result):
@@ -146,8 +161,8 @@ print(f"{'mistake':45} found by")
 for name, in_table, in_test in faults:
     if len(sys.argv) > 3 and not name.startswith(sys.argv[3]):
         continue
-    text = test
-    if in_test:
+    text = store_test if in_test == "store" else test
+    if in_test and in_test != "store":
         start, end = test.index("static void makers()"), test.index("// ---- Flights")
         text = test[:start] + in_test + test[end + len("// ---- Flights"):]
     plant(in_table)
@@ -158,8 +173,12 @@ for name, in_table, in_test in faults:
         print(f"{name:45} compiler: {'; '.join(notes)[:200]}")
     for way, (compiler, options) in ways.items():
         planted, program = work / f"planted-{way}.o", work / f"program-{way}"
+        held, more = work / f"store-{way}.o", []
+        if in_test == "store":
+            more = [str(held)]
         for command in ([compiler, *common, *options, "-c", str(source), "-o", str(planted)],
-                        [compiler, *options, str(test_object(name[:2].strip(), text, way)), str(planted), *libs, "-o", str(program)]):
+                        *([[compiler, *common, *options, "-c", str(work / "store.cpp"), "-o", str(held)]] if more else []),
+                        [compiler, *options, str(test_object(name[:2].strip(), text, way)), str(planted), *more, *libs, "-o", str(program)]):
             made = run(command)
             assert not made.returncode, made.stderr
         found = []

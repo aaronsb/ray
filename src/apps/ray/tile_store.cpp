@@ -45,7 +45,7 @@ void TileStore::clear() {
         done.wait(hold, [this] { return !making.load(std::memory_order_relaxed); });
         finished.clear(), trash.clear();
     }
-    tiles.clear(), gone.clear(), asked.clear(), grass.clear(), fresh.clear();
+    tiles.clear(), gone.clear(), asked.clear(), early.clear(), grass.clear(), fresh.clear();
     table = std::make_unique<Residency>(Residency::Setup{entries, 0, setup, allowed});
     table->trade(trading);
     std::fill(named.begin(), named.end(), nullptr);
@@ -73,7 +73,10 @@ bool TileStore::resize(Pool p, uint32_t units) {
 
 TileStore::Tile* TileStore::best() {
     // What fills most of the view comes first.
-    const auto it = std::max_element(line.begin(), line.end(), [](auto* a, auto* b) { return a->urgency.load(std::memory_order_relaxed) < b->urgency.load(std::memory_order_relaxed); });
+    const auto it = std::max_element(line.begin(), line.end(), [](auto* a, auto* b) {
+        const bool x = a->early.load(std::memory_order_relaxed), y = b->early.load(std::memory_order_relaxed);
+        return x != y ? x : a->urgency.load(std::memory_order_relaxed) < b->urgency.load(std::memory_order_relaxed);
+    });
     auto* t = *it;
     *it = line.back();
     line.pop_back();
@@ -191,31 +194,41 @@ TileStore::Tile& TileStore::add(uint64_t key, std::unique_ptr<Tile> tile) {
 }
 
 bool TileStore::want(Tile& t, const Tile* parent) {
-    if (t.round == round) return false;
+    if (t.round == round && !t.early.load(std::memory_order_relaxed)) return false;
     t.round = round, t.used = now, t.shown = false;
+    t.early.store(false, std::memory_order_relaxed);
     t.parent = parent ? parent->at : Residency::Handle{};
     t.ready = table->state(t.at) == Residency::State::Video;
     asked.push_back(&t);
     return true;
 }
 
+bool TileStore::wantEarly(Tile& t) {
+    if (t.round == round || barred(t)) return false;
+    t.round = round, t.used = now, t.shown = false;
+    t.early.store(true, std::memory_order_relaxed);
+    t.parent = {};
+    t.ready = table->state(t.at) == Residency::State::Video;
+    early.push_back(&t);
+    return true;
+}
+
 void TileStore::ask() {
+    early.erase(std::remove_if(early.begin(), early.end(), [](auto* t) { return !t->early.load(std::memory_order_relaxed); }), early.end());
     wants.clear();
     for (const auto* t : asked)
         wants.push_back({t->key, t->at, t->parent, t->order, t->pool, guess(*t), 1,
                          (t->shown ? Residency::Shown : 0u) | (t->top ? Residency::Held : 0u) | (t->always ? Residency::Root : 0u)});
+    for (const auto* t : early) wants.push_back({t->key, t->at, {}, t->order, t->pool, guess(*t), 1, Residency::Early});
     table->want(wants.data(), wants.size());
-    size_t kept = 0;
-    for (size_t k = 0; k < asked.size(); ++k) {
-        auto* t = asked[k];
-        if (!(t->at = wants[k].at)) { // the table is full, so another frame asks again
-            tiles.erase(t->key);
-            continue;
-        }
-        named[t->at.index()] = t;
-        asked[kept++] = t;
+    size_t at = 0;
+    for (auto* list : {&asked, &early}) {
+        size_t kept = 0;
+        for (auto* t : *list)
+            if ((t->at = wants[at++].at)) named[t->at.index()] = t, (*list)[kept++] = t;
+            else tiles.erase(t->key); // the table is full, so another frame asks again
+        list->resize(kept);
     }
-    asked.resize(kept);
     demand = {};
     for (const auto* t : asked)
         if (t->made) demand[t->pool] += t->needs;

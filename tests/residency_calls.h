@@ -26,7 +26,7 @@ struct Caller {
     using Order = Residency::Order;
     static constexpr uint32_t pools = Residency::pools;
     enum Where { Asked, Making, System, Video };
-    struct Tile { Handle at, parent; Where where = Asked; uint32_t pool = 0, bytes = 0, units = 0; bool root = false; uint64_t held = 0, asked = 0; };
+    struct Tile { Handle at, parent; Where where = Asked; uint32_t pool = 0, bytes = 0, units = 0; bool root = false; uint64_t held = 0, asked = 0, needed = 0; }; // needed: asked for, and not only early
     struct Place { uint32_t version, pool; std::vector<uint32_t> units; };
     struct Tally { uint64_t makes = 0, again = 0, sends = 0, drops = 0, forgets = 0; };
 
@@ -81,10 +81,15 @@ struct Caller {
                 t.pool = w.pool, t.bytes = w.bytes, t.units = w.units;
                 if (w.flags & Residency::Copy) t.where = System, system += t.bytes;
             }
-            t.at = w.at, t.parent = w.parent, t.asked = now, keys[w.at.place] = w.key, t.root |= (w.flags & Residency::Root) != 0;
+            t.at = w.at, t.asked = now, keys[w.at.place] = w.key;
+            if (w.flags & Residency::Early && t.needed == now) continue; // what the view wants counts
+            t.parent = w.parent;
+            if (w.flags & Residency::Early) continue;
+            t.needed = now, t.root |= (w.flags & Residency::Root) != 0;
         }
         kept.clear(); // what is in video memory and must not go in this frame
         for (const auto& w : wants) {
+            if (w.flags & Residency::Early) continue;
             if (w.flags & Residency::Root && w.at.version) keep(w.key);
             if (w.flags & Residency::Shown)
                 for (const Tile* up = named(w.parent); up; up = named(up->parent)) keep(keys.at(up->at.place));
@@ -151,6 +156,14 @@ struct Caller {
         for (const uint64_t key : kept)
             if (const auto it = tiles.find(key); it == tiles.end() || table.state(it->second.at) != State::Video) fail("a parent of what is shown, or a root, is dropped");
         if (sent > sends) fail("more is sent than allowed");
+        // Early tiles must not hold places that a wanted one waits for.
+        if (asked == now && sent < sends && orders.size() + 200 < room) {
+            std::array<uint32_t, pools> early{};
+            for (const auto& [key, t] : tiles)
+                if (t.asked == now && t.needed != now && t.held != now && !t.root && t.units && table.state(t.at) == State::Video) early[t.pool] += t.units;
+            for (const auto& [key, t] : tiles)
+                if ((t.needed == now || t.held == now) && t.where == System && table.state(t.at) == State::System && t.units && (into >> t.pool & 1) && early[t.pool] >= t.units) fail("an early tile holds a place that a wanted one waits for");
+        }
         check();
         return out;
     }

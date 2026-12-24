@@ -28,6 +28,7 @@ class TileStore {
         bool top = false;                 // it has no coarser one that could stand in for it, so it stays while it is wanted
         bool always = false;              // and also when it is not
         std::atomic<float> urgency{0};    // how large it looks from here, roughly. Threads make the largest first
+        std::atomic<bool> early{false};   // no view needs it yet, so it comes after all others. The store writes it
         float order = 0;                  // and those with the most are sent first
         // Written by the thread that makes it.
         uint32_t needs = 0;               // slots or pages. With 0 it is ready as soon as it is made
@@ -72,13 +73,18 @@ class TileStore {
         } while (follow(put) && !enough());
     }
     // Before each walk through the trees. A frame can have several.
-    void walk() { ++round, asked.clear(); }
+    void walk() { ++round, asked.clear(), early.clear(); }
     // The tile that is known by this key, or null.
     Tile* find(uint64_t key) const { const auto it = tiles.find(key); return it == tiles.end() ? nullptr : it->second.get(); }
     Tile& add(uint64_t key, std::unique_ptr<Tile> tile);
     // The walk asks for it. False if it has done so already.
     bool want(Tile& t, const Tile* parent);
     void show(Tile& t) { t.shown = true; }
+    // Nothing needs it now, but soon it may. It takes only what is left, counts for
+    // nothing in wanted, left and balance, and holds no parent. Where the walk also
+    // wants the tile, before or after this, that counts. False if so, or if the tile
+    // was refused.
+    bool wantEarly(Tile& t);
     // Its small plants show too.
     void wantGrass(Tile& t, float urgency) { grass.push_back({&t, urgency}); }
     void mow(Tile& t); // and now they do not
@@ -179,7 +185,7 @@ class TileStore {
     std::vector<uint32_t> anchors;
     std::vector<Residency::Order> orders;
     std::vector<Residency::Want> wants;
-    std::vector<Tile*> asked, fresh;             // fresh: to be made
+    std::vector<Tile*> asked, early, fresh;      // fresh: to be made
     std::vector<std::pair<Tile*, float>> grass;
     std::vector<std::unique_ptr<Tile>> gone;     // forgotten, and still read by somebody
     std::array<uint32_t, 128> weight{};          // bytes of tiles by kind and level, on average

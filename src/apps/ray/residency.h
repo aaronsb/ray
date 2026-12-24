@@ -16,6 +16,10 @@
 // lowest rank first, to one that counts so many times as much. Parents of what is
 // shown stay, so there is always something coarser to show in its place.
 //
+// A tile can also be asked for early, before a view needs it. It gets what is left:
+// a place that is free or out of use, and room below the limit. It gives way to
+// every wanted tile that finds no other room, and holds no parent.
+//
 // The limit on system memory counts for tiles out of use only, and is no limit of
 // the whole. A wanted tile is made in any case. Else a machine with little free
 // memory would show coarser land, and a picture for a file would wait forever for
@@ -66,6 +70,7 @@ class Residency {
         Shown = 1, // so its parents stay in this frame
         Held = 2,  // it stays in this frame itself
         Root = 4,  // it stays for good
+        Early = 16, // no view needs it yet. Where a frame also wants it without this, that counts
         Copy = 8,  // there is nothing to make, so it can be sent at once
     };
     struct Want {
@@ -139,16 +144,15 @@ class Residency {
         uint32_t used = 0; // the last frame that asked for it
         float rank = 0;
         uint32_t bytes = 0, units = 0;
+        uint32_t read = 0; // the last frame whose commands may read its place in video memory, or write it
         Link idle[2]; // in the lists of tiles out of use, for system and for video memory
         State state = Free;
         uint8_t pool = 0;
         bool held : 1, root : 1; // held: in the frame `used`, such as a parent of what is shown
-        bool early : 1;          // sent at the start of the frame after `used`
+        bool early : 1;          // in the frame `used`, asked for early and by nobody else
         bool resting : 1;        // out of use, and in the lists
         bool empty : 1;          // in the list of those that wait for nothing
         Entry() : held(false), root(false), early(false), resting(false), empty(false) {}
-        // The last frame whose commands may read its place in video memory, or write it.
-        uint32_t reader() const { return used + early; }
     };
     struct Idle { uint32_t first = none, last = none; }; // the one out of use for longest first
     struct Turn { // in the order in which tiles are served or have to go
@@ -159,7 +163,7 @@ class Residency {
     struct Amount { uint64_t units = 0, tiles = 0; };
     struct Pool {
         Idle idle;
-        std::vector<Turn> wanted;      // of its tiles, the lowest rank first
+        std::vector<Turn> givers;      // its tiles that may give way: early ones, then with trade wanted ones, the lowest rank first
         bool listed = false;
         uint64_t tooMuch = 0;          // so many units could not be found in this call
         Limit most;
@@ -180,7 +184,7 @@ class Residency {
     uint32_t find(uint64_t key) const;
     uint32_t add(const Want& w);
     void unlist(uint64_t key);
-    void touch(uint32_t i);
+    void touch(uint32_t i, bool early = false);
     void hold(Handle at);
     void settle();
     void rest(uint32_t i);
@@ -192,7 +196,7 @@ class Residency {
     void release();
     void forget(uint32_t i);
     void freeEntry(uint32_t i);
-    bool pick(Pool& from, Amount need, float rank);
+    bool pick(Pool& from, Amount need, const Entry& to);
     Room videoRoom(const Entry& e);
     void dropVideo(uint32_t i);
     void makeRoom(uint64_t bytes);
