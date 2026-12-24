@@ -297,6 +297,25 @@ def test_projected_spectrum(directory):
     assert min(split) > 2 and .05 < sum(change) < .6 * sum(split)
 
 
+def test_edges_under_projector(directory):
+    # Samples across an edge may give anything between its two sides, but nothing
+    # darker than both. They did when they missed the light of the projector.
+    scene = Path("scenes/optics/gem-spectrum.scene").read_text()
+    scene = scene.replace('"../lib/', '"' + str(Path("scenes/lib").resolve()) + '/')
+    centers = capture(directory, scene, 1).convert("L")  # one ray through the middle of each pixel
+
+    def darker(picture, reach):
+        darkest = centers.filter(ImageFilter.MinFilter(2 * reach + 1))
+        return sum(ImageChops.subtract(darkest, picture.convert("L")).histogram()[13:])
+
+    settled = darker(capture(directory, scene, 40), 1)
+    lens = darker(capture(directory, scene + "(render (aperture 0.01) (focus-distance 5))\n", 8), 4)
+    print("pixels darker than all around them, at rest and through a lens", settled, lens)
+    # Without that light it is about 7,000 of 480,000 at rest.
+    assert settled < 100, "smoothing darkens the edges"
+    assert lens < 100, "the lens darkens the edges"
+
+
 def test_rotated_caustic(directory):
     # Quarter turns put a shape's sides along other world axes. The same
     # solid built without a rotation must cast the same light.
@@ -397,5 +416,6 @@ if __name__ == "__main__":
         test_material_dispersion(Path(temp))
         test_light_lost_at_faces(Path(temp))
         test_projected_spectrum(Path(temp))
+        test_edges_under_projector(Path(temp))
         test_rotated_caustic(Path(temp))
         test_rotated_receiver(Path(temp))
