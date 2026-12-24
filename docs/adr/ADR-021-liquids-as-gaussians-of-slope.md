@@ -40,11 +40,11 @@ This record is about how a liquid looks and moves on a small scale. Why a coast 
 The camera pass draws the light from below the surface and the glint of the sun, and leaves out what is mirrored. When the splats are drawn and before they are laid over the picture, `shaders/mirror.comp` adds it. All of it is of the same frame, so nothing lags, and no step is left to chance.
 
 1. **Throw.** Each pixel of land, forest and clouds goes to the place where a flat surface would show it, and the nearest one stays. The surface is part of a ball. Three steps of Newton's method find where the light meets it, off by at most 0.04 pixels from 1.5 m to 400 km above it. So the same code serves a pond and an ocean around the planet.
-2. **Fill.** Where the mirrored line leaves the picture at the top or at the sides, one pixel of 16 sends a ray. Over 6 % of the height of the picture the two sources blend.
-3. **Shrink.** Smaller copies follow, each half as wide.
-4. **Gather.** Each pixel of the surface walks outward through what a flat one shows. To see a thing, a facet has to be tilted by its distance from the pixel, divided by the share of the way that lies behind the surface. It hides whatever needs less tilt. So each thing gets the share of the Gaussian between two tilts. A trunk at the shore spreads by almost nothing and meets its image at the waterline, and the sky behind it spreads by the full width.
+2. **Fill.** Where the mirrored line leaves the picture at the top or at the sides, one pixel of 16 sends a ray. Over 6 % of the height of the picture the two sources blend. Another 2304 rays look to all sides from a place above the liquid. They fill in what lies past the other edges, and what something in the foreground hides.
+3. **Shrink.** Smaller copies follow, each half as wide. Things that stand close behind the surface hardly blur, so far things have copies without them. Otherwise the sky beside a bank would take on its color.
+4. **Gather.** Each pixel of the surface walks outward through what a flat one shows. To see a thing, a facet has to be tilted by its distance from the pixel, divided by the share of the way that lies behind the surface. It hides whatever needs less tilt. So each thing gets the share of the facets between two tilts. A facet counts by the area it shows to the eye, which is the integral of a Gaussian times a straight line and has a closed form. Facets that look away from the eye have no share. The slopes along the view and across it are correlated, and the samples lean with them. A trunk at the shore spreads by almost nothing and meets its image at the waterline, and the sky behind it spreads by the full width.
 
-What is hidden from the eye but not from the surface, and what lies below the lower edge of the picture, is replaced by the mean of the sky. Surfaces seen in a mirror or through a lens with an aperture use the mean facet and the mean of the sky.
+Surfaces seen in a mirror or through a lens with an aperture use the mean facet and the mean of the sky.
 
 ## What a generator hands over
 
@@ -110,11 +110,11 @@ Against 1024 rays of chance for each pixel, the mirrored light is 5 % darker fro
 
 - The size and air of the Earth are constants in `planet.h`, `land.h`, `live_land.cpp`, `air_tables.h` and `air.glsl`. Another body needs them as data.
 - The land has no hollows of its own. Of 40,000 places spread over the planet none lies below 6 m. A raised level alone would fill valleys that were not shaped as shores.
-- What the picture hides stays unknown to the mirror. A tree in the foreground covers a piece of the hill that the lake would still show.
+- What the picture hides comes from the rays to all sides, which is coarse. A tree in the foreground covers a piece of the hill that the lake would still show.
 - Rays meet triangles only. Beside the picture the mirror misses distant forest, which is splats.
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
-- How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. How the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s, is a curve of our own. A measured one would need the slopes of ripples on a sheltered lake against the wind right above it, from calm to about 3 m/s, together with the length of water the wind has blown over.
+- How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. How the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s, is chosen by eye. A measured curve would need the slopes of ripples on a sheltered lake against the wind right above it, from calm to about 3 m/s, together with the length of water the wind has blown over.
 
 ## Experiments, in order
 

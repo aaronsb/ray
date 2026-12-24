@@ -47,9 +47,15 @@ vec2 facetsMean = vec2(0.), facetsAlong = vec2(0.);
 
 // The sky in all facets that a pixel cannot show. Seen at a slant they spread
 // a reflection up and down much more than to the sides.
-vec3 skyInFacet(float off) { return airSky(facetMirror(facetsMean+off*facetsAlong,facetsUp,facetsSeen)); }
+// Each counts by the area it shows to the eye.
+vec4 skyInFacet(float off, float share) {
+    vec2 slope = facetsMean+off*facetsAlong;
+    share *= max(1.e-3,dot(facetsSeen.xz,slope)-dot(facetsSeen,facetsUp));
+    return share*vec4(airSky(facetMirror(slope,facetsUp,facetsSeen)),1.);
+}
 vec3 lakeSky() {
-    return .28*skyInFacet(0.)+.235*(skyInFacet(-.68)+skyInFacet(.68))+.125*(skyInFacet(-1.55)+skyInFacet(1.55));
+    vec4 sum = skyInFacet(0.,.28)+skyInFacet(-.68,.235)+skyInFacet(.68,.235)+skyInFacet(-1.55,.125)+skyInFacet(1.55,.125);
+    return sum.rgb/sum.a;
 }
 
 // What the surface does to a ray: the normal for the light that goes in, the

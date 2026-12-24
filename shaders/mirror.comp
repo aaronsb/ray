@@ -242,10 +242,19 @@ vec3 lookAround(vec3 dir) {
 // between samples and of the spread of far things to the sides. `off` is the
 // share of the way to the last sample. Close things show in the first ones
 // only, since a facet would have to tilt too much for others.
-vec3 sampleSide(vec2 slope, vec2 at, float gap, float broad, float off, out float beyond) {
-    float only = smoothstep(.1,.3,off), lod = log2(max(1.,max(gap,broad)));
-    vec4 light = textureLod(distant,at,lod);
-    beyond = beyondOf(textureLod(away,at,lod).b,light.a);
+vec3 sampleSide(vec2 slope, vec2 at, float gap, float broad, vec2 aside, float off, out float beyond) {
+    float only = smoothstep(.1,.3,off);
+    // Three samples side by side stand for a Gaussian when it is wider than the
+    // step. One copy as wide would blur up and down as much.
+    int taps = broad > 2.*max(1.,gap) ? 3 : 1;
+    float lod = log2(max(1.,max(gap,taps == 3 ? broad/2.5 : broad))), near64 = 0.;
+    vec4 light = vec4(0.);
+    for (int k=0; k<taps; ++k) {
+        vec2 there = taps == 1 ? at : at+1.2247*float(k-1)*aside;
+        light += textureLod(distant,there,lod)/float(taps);
+        near64 += textureLod(away,there,lod).b/float(taps);
+    }
+    beyond = beyondOf(near64,light.a);
     float known = smoothstep(.1,.5,light.a);
     vec3 color = light.rgb/max(1.e-4,light.a);
     if (only < 1.) {
@@ -272,26 +281,36 @@ float below(float x) {
     return .5+(x < 0. ? -.5 : .5)*e;
 }
 
+// Slopes along the view that are less than x, by the area that their facets show
+// to the eye: the integral of (level+a) times a Gaussian over the slopes a.
+// `level` is the slope at which a facet is seen edge on.
+float shown(float x, float mean, float spread, float level) {
+    float z = (x-mean)/spread;
+    return (level+mean)*below(z)-spread*.3989423*exp(-.5*z*z);
+}
+
 // Gathers the light that the facets of a pixel mirror. They are tilted along
 // the view by a Gaussian with this mean and spread. Outward from the pixel, a
 // flat lake shows one thing after another. To see a thing, a facet has to be
 // tilted by its distance from the pixel over its share of the way. It hides
-// what takes less than that. So each thing gets the share of the Gaussian
-// between two tilts, without a choice that could flip between pixels. Facets
-// that would mirror something below the horizon meet another wave, and count as
-// if they were tilted up by as much.
-vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, float lean) {
-    float mean = dot(slope,view), across = dot(slope,side), low = asin(clamp(-dot(seen,up),0.,1.)), own = 1.;
+// what takes less than that. So each thing gets the share of the facets between
+// two tilts, without a choice that could flip between pixels. Facets that look
+// away from the eye have no share, and those that would mirror something below
+// the horizon meet another wave and count as if they were tilted up as much.
+vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float wide, float lean) {
+    float mean = dot(slope,view), across = dot(slope,side), low = clamp(-dot(seen,up),1.e-5,.9999), level = low/sqrt(1.-low*low), own = 1.;
     vec2 here = film(seen)/vec2(2u*cellGrid()), cell = vec2(cellGrid());
-    vec3 first = sampleSide(vec2(0.),here,0.,broad,0.,own), sum = vec3(0.);
+    vec2 aside = lookAt(slope+wide*side)-lookAt(slope);
+    float broad = 2.*length(aside*cell);
+    vec3 first = sampleSide(vec2(0.),here,0.,broad,aside,0.,own), sum = vec3(0.);
     float total = 0.;
     for (int way=0; way<2; ++way) {
         bool rises = way == 0;
         int count = rises ? 14 : 6;
-        float most = max(1.e-5,rises ? max(mean+reach*spread,reach*spread-mean-low) : min(.5*low,reach*spread-mean));
-        float least = max(0.,(rises ? mean : -mean)-reach*spread), end = rises ? 9. : .5*low;
+        float most = max(1.e-5,rises ? mean+reach*spread : min(.5*level,reach*spread-mean));
+        float least = max(0.,(rises ? mean : -mean)-reach*spread), end = rises ? 9. : .5*level;
         float tilt = 0., gone = 0., before = own;
-        float done = rises ? below(-mean/spread)-below((-low-mean)/spread) : below((-low-mean)/spread)-below(-mean/spread);
+        float done = rises ? shown(0.,mean,spread,level) : shown(-level,mean,spread,level)-shown(0.,mean,spread,level);
         vec3 last = first;
         vec2 from = here;
         for (int k=1; k<=count; ++k) {
@@ -304,13 +323,13 @@ vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, float l
             float along = rises ? off : -off;
             vec2 there = along*view+(across*before+lean*(along-mean*before))*side, at = lookAt(there);
             float beyond = 1.;
-            vec3 light = sampleSide(there,at,.7*length((at-from)*cell),broad,off/most,beyond);
+            vec3 light = sampleSide(there,at,.7*length((at-from)*cell),broad,aside,off/most,beyond);
             // One gives way to the other halfway between them, seen as from the nearer.
             float turn = min(max(tilt,.5*(gone+off)/min(beyond,before)),end);
             float next = k == count ? end : min(max(turn,off/beyond),end);
             for (int part=0; part<2; ++part) {
                 float to = part == 0 ? turn : next;
-                float all = rises ? below((to-mean)/spread)-below((-to-low-mean)/spread) : below((to-low-mean)/spread)-below((-to-mean)/spread);
+                float all = rises ? shown(to,mean,spread,level) : shown(to-level,mean,spread,level)-shown(-to,mean,spread,level);
                 float share = max(0.,all-done);
                 sum += share*(part == 0 ? last : light);
                 total += share;
@@ -323,7 +342,7 @@ vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, float l
             from = at;
         }
     }
-    return sum/max(1.e-4,total);
+    return total > 1.e-6 ? sum/total : first;
 }
 
 void show(uvec2 q) {
@@ -335,11 +354,8 @@ void show(uvec2 q) {
     vec3 under = vec3(unpackHalf2x16(lakeWords[from]),last.x);
     seen = normalize(through(vec2(q)+.5));
     up = normalize(eye+far*seen+vec3(0.,airRadius,0.));
-    vec2 view = normalize(seen.xz+vec2(1.e-6,0.)), side = vec2(-view.y,view.x), cell = vec2(cellGrid());
-    // Seen at a slant the facets spread the picture up and down much more than
-    // to the sides. That is left to the smaller copies.
-    float broad = 2.*length((lookAt(slope+wide.y*side)-lookAt(slope))*cell);
-    vec3 light = gather(slope,view,side,max(1.e-3,wide.x),broad,uintBitsToFloat(lakeWords[from+4u]));
+    vec2 view = normalize(seen.xz+vec2(1.e-6,0.)), side = vec2(-view.y,view.x);
+    vec3 light = gather(slope,view,side,max(1.e-3,wide.x),wide.y,uintBitsToFloat(lakeWords[from+4u]));
     imageStore(picture,ivec2(q),vec4(display(under+last.y*light),1.));
 }
 
