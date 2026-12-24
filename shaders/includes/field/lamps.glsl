@@ -132,8 +132,7 @@ vec3 lampLight(vec3 p, vec3 n) {
         i = s.next;
         float far = max(middle,s.radius);
         d /= max(1.e-3,middle);
-        // Leaves pass some of it on, yellow-green as for the sun.
-        vec3 lit = vec3(litShare(n,d))+throughLeaf*litShare(n,-d)*vec3(1.15,1.1,.5);
+        vec3 lit = litBy(litShares(n,d));
         vec3 light = s.light*beamShare(s,-d)/(far*far)*lit;
         float worth = dot(light,eye)/stepHere;
         if (worth <= 0.) continue;

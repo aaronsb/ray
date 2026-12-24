@@ -7,6 +7,8 @@ const float patchSize = .24;
 #include "field/levels.glsl"
 // Light that a thin leaf lets through from its other side, set by the caller.
 float throughLeaf = 0.;
+// Leaves keep more blue than they pass on, so they glow yellow-green.
+vec3 litBy(vec2 shares) { return vec3(shares.x)+throughLeaf*shares.y*vec3(1.15,1.1,.5); }
 #include "field/landscape.glsl"
 #include "field/lamps.glsl"
 #endif
@@ -184,7 +186,8 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
     bool lampsOnly = thisPass == 21u || thisPass == 23u;
     vec3 dir, light;
     vec3 result = vec3(0.);
-    if (!lampsOnly && getSunLight(dir,light) && (litShare(n,dir)>0. || throughLeaf>0.)) {
+    vec2 shares = vec2(0.);
+    if (!lampsOnly && getSunLight(dir,light) && ((shares = litShares(n,dir)).x>0. || throughLeaf>0.)) {
         float visibility = 1.;
         bool hills = true; // take their shadows from the map
 #if FEATURE_SHADOWS
@@ -214,8 +217,7 @@ vec3 directDiffuse(vec3 p, vec3 n, vec3 albedo) {
             }
         }
 #endif
-        // Leaves keep more blue than they pass on, so they glow yellow-green.
-        result = albedo*light*(litShare(n,dir)+throughLeaf*litShare(n,-dir)*vec3(1.15,1.1,.5))*visibility*.85;
+        result = albedo*light*litBy(shares)*visibility*.85;
 #ifndef ROOM_FIELD
         if (manyInstances && visibility > 0.) result *= cloudShade(p)*(hills ? hillShade(p) : 1.)*airGain(p,dir);
 #endif

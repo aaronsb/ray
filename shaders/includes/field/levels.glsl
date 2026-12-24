@@ -1,6 +1,7 @@
 // Gaussians that stand in for whole trees and other distant copies of a mesh.
 // The CPU picks a level per instance. Pass 25 places, lights and fades them.
 #include "projected_area.glsl"
+#include "leaf_light.glsl"
 struct LevelSplat {
     float at[3];
     float area;      // of one side, in the mesh's own units
@@ -44,15 +45,13 @@ void openBlocks(uint i) {
 // How much the last frames drew, for the CPU.
 layout(std430, binding=28) writeonly buffer LevelSeen { uint splatsSeen, groupsSeen; };
 
-// Sun light on pieces that face any way, seen from one side: the mean over
-// what a viewer sees. Zero spread is an ordinary flat piece.
+// Light from l on the side in view, and on the other side, which leaves pass on
+// in part. Zero spread is an ordinary flat piece.
 float facingSpread = 0.;
 vec3 facingViewer = vec3(0.);
-float litShare(vec3 n, vec3 l) {
-    float flatShare = max(0.,dot(n,l));
-    if (facingSpread == 0.) return flatShare;
-    float c = clamp(dot(facingViewer,l),-1.,1.), a = acos(c);
-    return mix(flatShare,2./(3.*PI)*(sin(a)+(PI-a)*c),facingSpread);
+vec2 litShares(vec3 n, vec3 l) {
+    if (facingSpread == 0.) return max(vec2(0.),dot(n,l)*vec2(1.,-1.));
+    return leafShares(n,facingSpread,facingViewer,l);
 }
 
 struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
