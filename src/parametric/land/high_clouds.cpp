@@ -52,9 +52,8 @@ void HighClouds::bank(const Tile& t, const Weather::Thunderstorm& s, std::vector
     const double length = std::sqrt(dot(way, way)) * Planet::radius;
     const Vec along = length > 1 ? unit(way - up * dot(way, up)) : source.wind(up), across = cross(up, along);
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 64})};
-    // Heaps of little energy, close together. A bank without a neighbor ends a
-    // little way out.
-    const double from = -5000, to = std::max(length, 5000.), apart = t.level == finest ? 1100 : t.level < lastStorm ? 2200 : 6500;
+    // Heaps of little energy, close together, in the gap that the bodies leave.
+    const double body = .8 * (s.top - s.base), from = body, to = length - body, apart = t.level == finest ? 1100 : t.level < lastStorm ? 2200 : 6500;
     const auto& heaps = Weather::models();
     const int rows = t.level < lastStorm ? 3 : 1;
     for (double x = from; x < to; x += apart)
@@ -95,73 +94,140 @@ void HighClouds::stamp(std::vector<Puff>& out, const Weather::Model& m, const Ve
     }
 }
 
+namespace {
+// One tower of a storm: where it stands along the row and beside it, how high
+// it is as a share of the storm, how wide, its age, and its model.
+struct Cell {
+    double x, z, high, wide, age, turn;
+    const Weather::Model* model;
+    // Well inside it, where nothing of a neighbor would show.
+    bool hides(double px, double pz, double y) const {
+        const double c = std::cos(turn), s = std::sin(turn), u = (px - x) * c + (pz - z) * s, v = (pz - z) * c - (px - x) * s;
+        return y < .6 * high && std::pow(u / (.42 * wide), 2) + std::pow(v / (.28 * wide), 2) < 1;
+    }
+};
+constexpr double towerWide = 4300; // the reach of the models of towers
+
+// A storm is a row of cells on one base. New ones form at one end, and they are
+// low. The row rises from there to the highest, which alone gets to the anvil and
+// a little above it, and behind it the old ones sink. Highest first.
+std::vector<Cell> cellsOf(const Weather::Thunderstorm& s) {
+    Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 68})};
+    const double tall = s.top - s.base;
+    const int count = std::max(3, (s.line ? 5 : 3) + int(2.999 * random.uniform()) - (s.age < .3 ? 2 : 0)), peak = int(.7 * (count - 1) + .5);
+    std::vector<Cell> out;
+    for (int k = 0; k < count; ++k) {
+        const double t = double(k) / (count - 1), up = double(k) / peak, down = double(k - peak) / std::max(1, count - 1 - peak);
+        const double high = k == peak ? 1.05 : (k < peak ? .48 + .44 * std::pow(up, 1.3) : .90 - .25 * down) * random.uniform(.92, 1.05);
+        const auto& model = Weather::towers()[(s.model + uint32_t(k)) % 3];
+        out.push_back({((t - .5) * (count - 1) * .33 + random.normal(.03)) * tall, random.normal(.10) * tall, high, towerWide * tall / model.tall * (.42 + .72 * high),
+                       std::clamp(s.age * (.45 + .85 * t), 0., 1.), random.normal(.35) + (k % 2 ? M_PI : 0), &model});
+    }
+    std::sort(out.begin(), out.end(), [](const Cell& a, const Cell& b) { return a.high > b.high; });
+    return out;
+}
+} // namespace
+
 void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vector<Puff>& out) const {
-    const auto& model = Weather::towers()[s.model];
-    const Vec along0 = source.wind(s.up), side = cross(s.up, along0), origin = t.origin();
-    const double turn = s.turn * M_PI / 180, tall = s.top - s.base, scale = tall / model.tall;
-    const Vec along = along0 * std::cos(turn) + side * std::sin(turn), across = cross(along, s.up) * -1.;
-    const Vec foot = s.up * (Planet::radius + s.base) - origin;
-    const std::array<Vec, 3> axes{along, s.up, cross(along, s.up)};
-    // From afar the largest puffs stand for all.
-    const size_t most = t.level == finest ? model.puffs.size() : t.level < lastStorm ? 500 : 90;
+    const Vec wind = source.wind(s.up), origin = t.origin(), foot = s.up * (Planet::radius + s.base) - origin, beside = cross(s.up, s.axis);
+    const double tall = s.top - s.base;
+    const auto cells = cellsOf(s);
     // Drops have a hard edge and ice a soft one. A cloud freezes from its top,
     // and as it ages. What is ice loses its small bulges and swells.
     Random frost{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 65})};
     const uint8_t frozen = s.substance == 0 ? 1 : s.substance; // drops become ice, and dust stays dust
-    const double fades = rules::step(.7, 1.05, s.age);
-    for (size_t k = 0; k < std::min(most, model.puffs.size()); ++k) {
-        auto p = model.puffs[k];
-        Puff q{};
-        const double soft = rules::step(.55, 1.15, p.at[1] / model.tall + 1.1 * (s.age - .45)), chance = frost.uniform();
-        const bool ice = chance < soft;
-        if (ice) {
-            const double wide = std::cbrt(double(p.shape[0]) * p.shape[3] * p.shape[5]);
-            if (wide < 180. * 180 && t.level == finest && frost.uniform() < .75) continue;
-            for (float& c : p.shape) c *= float(1 + 1.4 * soft);
-            p.area *= float((1 - .75 * fades) * (1 + .4 * soft));
-        } else p.area *= float(1 - .5 * fades);
-        const Vec at = foot + (axes[0] * p.at[0] + axes[1] * p.at[1] + axes[2] * p.at[2]) * scale;
-        for (int i = 0, c = 0; i < 3; ++i) {
-            q.at[i] = float(at[size_t(i)]);
-            for (int j = i; j < 3; ++j, ++c) {
-                double sum = 0;
-                for (int u = 0, n = 0; u < 3; ++u)
-                    for (int v = u; v < 3; ++v, ++n) sum += p.shape[n] * (axes[size_t(u)][size_t(i)] * axes[size_t(v)][size_t(j)] + (u == v ? 0 : axes[size_t(v)][size_t(i)] * axes[size_t(u)][size_t(j)]));
-                q.shape[c] = float(sum * scale * scale);
+    // From afar the largest puffs stand for all.
+    const size_t most = t.level == finest ? 9000 : t.level < lastStorm ? 240 : 26;
+    for (size_t n = 0; n < cells.size(); ++n) {
+        const Cell& cell = cells[n];
+        const auto& model = *cell.model;
+        const double broad = cell.wide / towerWide, high = cell.high * tall / model.tall, fades = rules::step(.7, 1.05, cell.age), size = std::sqrt(broad * high);
+        const Vec along = s.axis * std::cos(cell.turn) + beside * std::sin(cell.turn), across = beside * std::cos(cell.turn) - s.axis * std::sin(cell.turn);
+        const std::array<Vec, 3> axes{along, s.up, across};
+        const Vec stands = foot + s.axis * cell.x + beside * cell.z;
+        for (size_t k = 0; k < std::min(most, model.puffs.size()); ++k) {
+            auto p = model.puffs[k];
+            const double chance = frost.uniform(), rare = frost.uniform(), up = p.at[1] / model.tall;
+            // No skirt: the low heaps around the foot of a model stay away.
+            if (up < .5 && std::hypot(p.at[0] / 1.35, p.at[2] / .8) > (.48 + .3 * up) * towerWide) continue;
+            const Vec from = axes[0] * (broad * p.at[0]) + axes[1] * (high * p.at[1]) + axes[2] * (broad * p.at[2]);
+            const double x = cell.x + dot(from, s.axis), z = cell.z + dot(from, beside), y = up * cell.high;
+            bool buried = false;
+            for (size_t o = 0; o < n && !buried; ++o) buried = cells[o].hides(x, z, y);
+            if (buried) continue;
+            const double soft = rules::step(.55, 1.15, y + 1.1 * (cell.age - .45));
+            const bool ice = chance < soft;
+            if (ice) {
+                const double wide = std::cbrt(double(p.shape[0]) * p.shape[3] * p.shape[5]);
+                if (wide < 180. * 180 && t.level == finest && rare < .75) continue;
+                for (float& c : p.shape) c *= float(1 + 1.4 * soft);
+                p.area *= float((1 - .75 * fades) * (1 + .4 * soft));
+            } else p.area *= float(1 - .5 * fades);
+            Puff q{};
+            const Vec at = stands + from;
+            for (int i = 0, c = 0; i < 3; ++i) {
+                q.at[i] = float(at[size_t(i)]);
+                for (int j = i; j < 3; ++j, ++c) {
+                    double sum = 0;
+                    for (int u = 0, m = 0; u < 3; ++u)
+                        for (int v = u; v < 3; ++v, ++m) sum += p.shape[m] * (axes[size_t(u)][size_t(i)] * axes[size_t(v)][size_t(j)] + (u == v ? 0 : axes[size_t(v)][size_t(i)] * axes[size_t(u)][size_t(j)]));
+                    q.shape[c] = float(sum * size * size); // round, however low the cell is
+                }
             }
+            q.area = float(p.area * size * size), q.substance = ice ? frozen : s.substance, q.heap = true;
+            out.push_back(q);
         }
-        q.area = float(p.area * scale * scale), q.substance = ice ? frozen : s.substance, q.heap = true;
-        out.push_back(q);
     }
-    // At the top the air can rise no further and spreads. The anvil is some 2 km
-    // thick over the tower, reaches little upwind, and thins out for 40 to 110 km
-    // downwind into fibers of ice.
+    // One flat base for all of them.
+    const auto puff = [&](const Vec& at, const Vec& a, const Vec& b, double wide, double deep, double thick, double depth, uint8_t substance) {
+        put(out, at, {a, b, s.up}, float(wide), float(deep), float(thick), float(depth), substance), out.back().heap = true;
+    };
     Random random{tupleHash({int64_t(s.up[0] * 1e9), int64_t(s.up[2] * 1e9), 63})};
-    const double spread = rules::step(.30, .85, s.age); // none while it still grows
-    if (spread <= 0) return;
-    const double reach = tall * (1.5 + 9 * spread * random.uniform(.6, 1) * s.anvil), broad = .85 * tall * (.5 + spread);
-    const int plates = t.level == finest ? 520 : t.level < lastStorm ? 130 : 30;
-    const double size = std::sqrt(520. / plates);
-    for (int k = 0; k < plates; ++k) {
-        // More of them near the tower, where it is thick.
-        const double slot = std::fmod(k * .61803398875 + .5, 1.), u = (k + .5) / plates, x = reach * std::pow(u, 1.7), far = x / reach, side = 1.1 * std::log((slot + .03) / (1.03 - slot)) / 1.6;
-        const double half = broad * (.42 + 1.1 * std::pow(far, .6)), z = .5 * half * side, edge = std::exp(-.35 * side * side);
-        const double upwind = (random.normal(.10 * tall) - .5 * tall * fades * random.uniform()) * (1 - far), flare = std::exp(-std::pow(x / (.55 * tall), 2)), thick = tall * (.045 * std::exp(-3.2 * far) + .010 + .055 * flare);
-        const double high = tall * (.985 - .05 * std::exp(-3.2 * far) - .07 * flare + .008 * random.normal(1));
-        const Vec at = foot + along * (.12 * tall + x + upwind) + across * z + s.up * high;
-        const float wide = float(tall * (.07 + .04 * far) * size), long_ = float(wide * (1.25 + 3.4 * far));
-        const float depth = float((6 * std::exp(-6 * far) + 1.1 * std::pow(1 - far, 1.4)) * edge * s.anvil * spread * (1 - .45 * fades) * std::exp(random.normal(.12 + .7 * far)));
-        put(out, at, {along, across, s.up}, long_, wide, float(thick), depth, frozen);
+    const int shelf = t.level == finest ? 4 : 1;
+    for (const Cell& cell : cells)
+        for (int k = 0; k < shelf; ++k) {
+            const double part = shelf > 1 ? (k - 1.5) * .28 : 0;
+            puff(foot + s.axis * (cell.x + part * cell.wide) + beside * (cell.z + random.normal(.10) * cell.wide) + s.up * (.035 * tall), s.axis, beside, (shelf > 1 ? .15 : .30) * cell.wide, .17 * cell.wide, .010 * tall, 5, s.substance);
+        }
+    const Cell& peak = cells[0];
+    const Vec crown = foot + s.axis * peak.x + beside * peak.z, side = cross(s.up, wind);
+    // At the top the air can rise no further and spreads into a sheet. It is flat
+    // above, thin at its edge, reaches little upwind, and ends 40 to 90 km downwind
+    // in fibers of ice.
+    const double spread = rules::step(.30, .85, s.age), fades = rules::step(.7, 1.05, s.age); // none while it still grows
+    if (spread > 0) {
+        const double reach = tall * (1.5 + 8 * spread * random.uniform(.6, 1) * s.anvil), broad = .85 * tall * (.5 + spread);
+        const int plates = t.level == finest ? 300 : t.level < lastStorm ? 90 : 24;
+        const double size = std::sqrt(300. / plates);
+        const auto thickness = [&](double far) { return tall * (.034 * std::exp(-4 * far) + .007); };
+        for (int k = 0; k < plates; ++k) {
+            // More of them near the tower, where it is thick. Some go upwind.
+            const double slot = std::fmod(k * .61803398875 + .5, 1.), u = (k + .5) / plates, off = 1.1 * std::log((slot + .03) / (1.03 - slot)) / 1.6;
+            const bool upwind = k % 8 == 0;
+            const double x = upwind ? -.55 * tall * u : reach * std::pow(u, 1.6), far = std::abs(x) / reach, half = broad * (.62 + .95 * std::pow(far, .6)) * (upwind ? 1 - .5 * u : 1);
+            const double edge = std::exp(-.35 * off * off), thick = thickness(upwind ? 2 * u : far);
+            const Vec at = crown + wind * x + side * (.5 * half * off) + s.up * (tall * (1 + .004 * random.normal(1)) - 1.7 * thick);
+            const double wide = tall * (.085 + .045 * far) * size, long_ = wide * (1.2 + 3.4 * far);
+            const double depth = (4 * std::exp(-6 * far) + 1.1 * std::pow(1 - far, 1.4)) * edge * s.anvil * spread * (1 - .45 * fades) * std::exp(random.normal(.12 + .6 * far));
+            put(out, at, {wind, side, s.up}, float(long_), float(wide), float(thick), float(depth), frozen);
+        }
+        // Lumps hang from its lower side near the towers.
+        for (int k = 0; k < (t.level == finest ? 90 : 0); ++k) {
+            const double x = tall * (-.1 + 1.1 * random.uniform()), wide = tall * random.uniform(.020, .045);
+            put(out, crown + wind * x + side * random.normal(.26 * tall) + s.up * (tall - 3 * thickness(std::abs(x) / reach)), {wind, side, s.up}, float(wide), float(wide), float(.6 * wide), float(.8 * spread), frozen);
+        }
     }
-    // Rain hangs from the whole base and fades on its way down.
-    const int curtains = t.level == finest ? 46 : t.level < lastStorm ? 12 : 3;
-    for (int k = 0; k < curtains; ++k) {
-        if (s.age > .95) break; // it has rained out
-        const double r = std::sqrt((k + .5) / curtains), a = 2.399963 * k, x = tall * (-.02 + .36 * r * std::cos(a)), z = tall * .27 * r * std::sin(a), strong = std::exp(random.normal(.5)) * (1.15 - .7 * r);
-        for (int part = 0; part < 3; ++part) {
-            const double down = s.base * (.12 + .27 * part);
-            const float wide = float(tall * .050 * std::sqrt(46. / curtains));
-            put(out, foot + along * (x - .12 * down) + across * z - s.up * down, {along, across, s.up}, wide, wide, float(.17 * s.base), float(strong * (part == 0 ? .30 : part == 1 ? .19 : .08)), s.substance);
+    // Rain hangs from the base of the higher cells and fades on its way down.
+    const int curtains = t.level == finest ? 14 : t.level < lastStorm ? 4 : 1;
+    for (const Cell& cell : cells) {
+        if (cell.high < .7 || cell.age > .95) continue; // not yet, or rained out
+        for (int k = 0; k < curtains; ++k) {
+            const double r = std::sqrt((k + .5) / curtains), a = 2.399963 * k, x = cell.x + cell.wide * .5 * r * std::cos(a), z = cell.z + cell.wide * .34 * r * std::sin(a), strong = std::exp(random.normal(.5)) * (1.15 - .7 * r);
+            for (int part = 0; part < 3; ++part) {
+                const double down = s.base * (.12 + .27 * part);
+                const float wide = float(cell.wide * .15 * std::sqrt(14. / curtains));
+                put(out, foot + s.axis * x + beside * z - wind * (.12 * down) - s.up * down, {s.axis, beside, s.up}, wide, wide, float(.17 * s.base), float(strong * (part == 0 ? .30 : part == 1 ? .19 : .08)), s.substance);
+            }
         }
     }
 }
@@ -223,7 +289,7 @@ std::vector<Puff> HighClouds::tile(const Tile& t) const {
             }
             const Vec wind = source.wind(s.up), across = cross(s.up, wind), foot = s.up * (Planet::radius + s.base) - origin;
             const double tall = s.top - s.base, spread = rules::step(.30, .85, s.age) * s.anvil;
-            put(out, foot + s.up * (.35 * tall), {wind, across, s.up}, 6500, 5500, float(.25 * tall), 4, s.substance);
+            put(out, foot + s.up * (.35 * tall), {s.axis, cross(s.up, s.axis), s.up}, float(.75 * tall), float(.35 * tall), float(.25 * tall), 4, s.substance);
             if (spread > .05) put(out, foot + wind * (3 * tall) + s.up * (.95 * tall), {wind, across, s.up}, float(2.6 * tall * spread + 4000), float(1.1 * tall), float(.03 * tall), float(1.6 * spread), s.substance == 0 ? uint8_t(1) : s.substance);
         }
     if (!near) return out;

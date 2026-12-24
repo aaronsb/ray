@@ -114,6 +114,7 @@ class Weather {
     // in full growth, and 1 for one that fades.
     struct Thunderstorm {
         Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
+        Vec axis;     // the way along its row of cells, from the young ones to the old
         float base, top, turn, age; // the turn is in degrees, from the wind
         uint32_t model;   // of towers()
         uint8_t substance;
