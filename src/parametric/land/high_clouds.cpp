@@ -118,6 +118,9 @@ std::vector<Cell> cellsOf(const Weather::Thunderstorm& s) {
         const double up = double(k) / peak, down = double(k - peak) / std::max(1, count - 1 - peak);
         add((k - middle) * apart, 0, k == peak ? 1 + 1300 / std::max(tall, 6000.) : (k < peak ? .52 + .40 * std::pow(up, 1.3) : .92 - .22 * down) * random.uniform(.92, 1.05), double(k) / (count - 1));
     }
+    // Between two towers another fills the gap, so that the lower two thirds are
+    // one body and only the heads stand apart.
+    for (int k = 0; k + 1 < count; ++k) add((k + .5 - middle) * apart, .06, .30 + .42 * std::min({1., out[size_t(k)].high, out[size_t(k) + 1].high}), (k + .5) / (count - 1));
     for (int k = 0; k < count - 1; ++k) add((k + .5 - middle) * apart, .40, random.uniform(.32, .56), .1);
     for (int k = 0; k < 2; ++k) add((peak - middle + k - .5) * apart, -.40, random.uniform(.70, .88), .8);
     std::sort(out.begin(), out.end(), [](const Cell& a, const Cell& b) { return a.high > b.high; });
@@ -200,7 +203,8 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
                 if (at[1] < .004) continue; // the base is flat
                 const double size = std::cbrt(std::sqrt(double(p.shape[0]) * p.shape[3] * p.shape[5])) * grows / tall, much = needed(outline, n, at, size, other, skin);
                 if (much < .2) continue;
-                const double soft = rules::step(.55, 1.15, at[1] + 1.1 * (age - .45));
+                // The dome is fresh and hard as long as the storm is strong.
+                const double soft = rules::step(.55, 1.15, at[1] + 1.1 * (age - .45)) * (n ? 1 : rules::step(.7, .95, age));
                 const bool ice = chance < soft;
                 float shape[6];
                 turnShape(round, p.shape, shape);
@@ -223,16 +227,18 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
     // that one layer of them is enough: at .6 of their distance as the width, the
     // sum is even, and 2.26 times as deep as one of them.
     constexpr double wideOf = .6, sum = 2.26;
-    // Behind the towers one trails off, a third as high, with light rain below it.
+    // Behind the towers one trails off, a quarter as high and ragged, with light
+    // rain below it.
     const double old = rules::step(.25, .6, s.age);
-    const int across = near ? 6 : 3, back = near ? 8 : t.level < lastStorm ? 4 : 2;
+    const int across = near ? 8 : 3, back = near ? 10 : t.level < lastStorm ? 4 : 2;
     for (int k = 0; k < across * back && old > 0; ++k) {
-        const double u = (k / across + random.uniform(.2, .8)) / back, x = (row + .1) * (1 - .25 * u) * ((k % across + .5 + random.normal(.15)) / across * 2 - 1), z = -(.30 + 1.9 * u);
-        const Vec at{x, .33 + .07 * u + random.normal(.03), z};
-        if (outline.at(at).joined < -.05) continue;
-        const Map shape{Vec{wideOf * 2 * (row + .1) / across, 0, 0}, Vec{0, .075 - .045 * u, 0}, Vec{0, 0, wideOf * 1.9 / back}};
+        const double u = (k / across + random.uniform(.2, .8)) / back, x = (row + .1) * (1 - .25 * u) * ((k % across + .5 + random.normal(.15)) / across * 2 - 1), z = -(.30 + 1.9 * u) + random.normal(.06), large = random.uniform(.55, 1);
+        const bool gone = random.uniform() < .15 + .5 * u;
+        const Vec at{x, .22 + .05 * u + random.normal(.035), z};
+        if (gone || outline.at(at).joined < -.05) continue;
+        const Map shape{Vec{large * wideOf * 2 * (row + .1) / across, 0, 0}, Vec{0, .055 - .035 * u, 0}, Vec{0, 0, large * wideOf * 1.9 / back}};
         const double over = 2 * M_PI * shape[0][0] * shape[2][2] * tall * tall;
-        put3(at, shape, over / sum * old * (4 * std::pow(1 - u, 1.4) + .25) * std::exp(random.normal(.45)), frozen, false);
+        put3(at, shape, over / sum * old * (4 * std::pow(1 - u, 1.4) + .15) * std::exp(random.normal(.45)), frozen, false);
         if (k % 2 == 0 && u < .75) put3({x, -.45 * s.base / tall, z}, {shape[0], Vec{0, .30 * s.base / tall, 0}, shape[2]}, over * .12 * old * (1 - u), s.substance, false);
     }
     // At the top the air can rise no further and spreads into a sheet. It is flat
