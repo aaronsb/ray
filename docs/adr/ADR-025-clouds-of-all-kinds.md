@@ -6,7 +6,7 @@ Status: Draft
 Date: 2026-12-23
 Deciders: @aaron
 Related: [ADR-015](ADR-015-splat-levels-for-distant-copies.md), [ADR-018](ADR-018-a-planet-of-tiles.md), and on their own branches ADR-020 (what is Ray and what is not) and ADR-023 (layers of a generated world)
-Reversibility: reversible, today's sky stays in the code, the same to the last bit
+Reversibility: reversible, today's sky stays in the code. Its heaps are the same to the last bit, and its fields far away have edges in place of a grid
 
 ## What a cloud is
 
@@ -60,7 +60,7 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
    - *Veils* (cirrostratus, altostratus, nimbostratus, stratus): one wide flat Gaussian for each cell of 1 km and more, since the noise of high sheets ends there.
    - *Cirrus*: tufts of 9 to 17 fibers that fall out of a small head and trail behind it, grown in tiles of 33 km. Wider tiles show flat cells.
    - *Altocumulus, cirrocumulus*: rolls and grains side by side, 340 and 210 m apart. They should look [1 to 5 degrees and below 1 degree wide](https://cloudatlas.wmo.int/en/clouds-genera-altocumulus.html).
-   - *Cumulonimbus*: composed of ten to twenty large parts, two levels deep. Ellipsoids on one base give the outline, and each is filled with the pieces of a tower model under the linear map of its ellipsoid. One distance function over all parts, a smooth union, says which pieces are needed: where parts overlap the nearest keeps its own, what lies deep inside is left out, and what sticks out fades. `scene/compose.h` holds this alone and knows nothing of storms.
+   - *Cumulonimbus*: composed of ten to twenty large parts. Ellipsoids on one base give the outline, joined by one distance function, a smooth union. Its surface carries bubbles of some 800 m, these carry smaller ones, down to 150 m, and to 60 m in the storms within 20 km. Each sits on a larger one, and what lies inside of others is left out. `scene/compose.h` holds this alone and knows nothing of storms.
 
      A storm shows four things: a leading edge with low young towers and a shelf where the warm air goes in, a lower ragged layer with light rain behind, an anvil that leaves downwind only as a fan of streaks, and a dome 1.3 km above it. The towers measure 2.2 to 2.8 times their height along the row and 1.4 to 1.6 across. The age gives height, anvil, rain, and how much has turned from drops with a hard edge to soft ice.
    - *Cumulus, stratocumulus*: the models of today, scaled to their layer.
@@ -74,11 +74,11 @@ A gas giant is meant to use the same list, with haze for a bottom. Radius, spin 
 7. **One light for all** (`cloudLight`). Light goes through a few rounds of bounces, each time losing what the substance absorbs. Three rules follow from depth and shape:
    - *Thin:* later rounds count for as much as there is to bounce on, 1 - exp(-1.5 depth).
    - *A thick sheet:* light cannot leave at the sides, so the share that comes through is 1 / (1 + .75 (1 - g) depth).
-   - *Cumulus and towers* keep the rule they had.
+   - *Cumulus and towers* keep the rule they had. Deep inside, the depth toward the sun is that of a coarse level of the shadow map, since light that has bounced for long comes from all around. Looked up at one point for each piece, it made a storm look like bright and dark balls.
 
    A scene adds a substance as `(substance rust (scatter ..) (absorb ..) ..)`, with the names that liquids use. `weather-dust.scene` and `weather-smoke.scene` do so.
 
-8. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So cumulus and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up.
+8. **The shadow map keeps its size and holds two layers.** A cell has three floats, depth, mean place and spread, and a fourth that was free. One mean for a cumulus and a cirrus would spread the shade over the clear air between them. So cumulus and towers keep the three, and the sheets share the fourth: 10 bits for depth, 10 for height, 12 for spread. Both lie in the same cell, so there is no second look-up. A coarse level of the heaps, 256 cells wide, takes 1 MB.
 
 9. **A scene asks for weather by name,** `(planet (weather warm-front))`. The sky is turned until the best example is above the start, and `(weather today)`, or no name, keeps the present sky. `(cover .6)` sets how much of the planet clouds cover. Seven scenes look for faults of the renderer:
 

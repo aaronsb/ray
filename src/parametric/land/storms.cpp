@@ -71,7 +71,8 @@ void Weather::Air::Storms::add(std::vector<Thunderstorm>& to, const Vec& up, con
     const Layer& l = c.layers[Towers];
     // They grow to their full height and stay there.
     const double grown = std::clamp(.30 + 1.45 * age, .34, 1.) * random.uniform(.88, 1) * size;
-    to.push_back({up, next, axis, cross(up, axis) * (dot(cross(up, axis), ahead) < 0 ? -1. : 1.), l.base, l.base + float(grown) * (l.top - l.base), float(random.normal(9)), float(age), uint32_t(2.999 * random.uniform()), l.substance, 1, room > 0, float(room)});
+    random.normal(1), random.uniform(); // storms stay where the scenes look for them
+    to.push_back({up, next, axis, cross(up, axis) * (dot(cross(up, axis), ahead) < 0 ? -1. : 1.), l.base, l.base + float(grown) * (l.top - l.base), float(age), l.substance, 1, room > 0, float(room)});
 }
 
 // Cells along a course, in stretches that each have a young and an old end.

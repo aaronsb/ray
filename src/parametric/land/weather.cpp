@@ -300,10 +300,7 @@ void Weather::Air::average() {
 namespace {
 // clouds.py explains how a cloud grows: columns of bubbles, with smaller ones
 // on their sides. A flat one has many low columns, all alike.
-// All of them rise by the same recipe, up to a thunderstorm. fine is the radius
-// of the smallest bubbles that get buds, and lid the share of the height from
-// which on they can rise no further and spread.
-struct Kind { double wide, tall; bool flat; double fine = 9, lid = 0; };
+struct Kind { double wide, tall; bool flat; };
 constexpr Kind kindsOfCloud[] = {
     {140, 110, false}, {180, 170, false}, {230, 150, false}, {290, 260, false}, {340, 210, false}, {420, 260, false}, {480, 430, false}, {600, 420, false},
     {520, 640, false}, {700, 520, false}, {900, 620, false}, {760, 900, false}, {1000, 760, false}, {1150, 1050, false}, {1300, 800, false}, {900, 1500, false},
@@ -322,7 +319,7 @@ struct Grown {
 };
 
 Weather::Model grow(const Kind& kind, int index, Footprint& foot) {
-    const auto [wide, tall, flat, fine, lid] = kind;
+    const auto [wide, tall, flat] = kind;
     Random random{tupleHash({index, 31})};
     struct Bubble { float x, y, z, r; };
     std::vector<Bubble> all, last;
@@ -341,16 +338,10 @@ Weather::Model grow(const Kind& kind, int index, Footprint& foot) {
             y += .62 * now;
         }
     }
-    if (lid > 0)
-        for (Bubble& b : last) {
-            // The higher it would like to go, the further it flows out.
-            const double over = rules::clip((b.y / tall - lid) / (1 - lid), 0, 1), out = 1 + 1.1 * over * over;
-            b.x *= float(out), b.z *= float(out), b.y -= float(.35 * over * over * (1 - lid) * tall);
-        }
     all = last;
     std::vector<Bubble> bodies = last;
     // Buds down to a size that small clouds need to look like clouds.
-    const float least = float(std::min(fine, wide / 50));
+    const float least = float(std::min(9., wide / 50));
     for (int level = 0; level < 3; ++level) {
         const auto parents = std::move(last);
         last.clear();
@@ -428,20 +419,6 @@ const Grown& grown() {
 } // namespace
 
 const std::vector<Weather::Model>& Weather::models() { return grown().models; }
-const std::vector<Weather::Model>& Weather::towers() {
-    static const std::vector<Model> all = [] {
-        std::vector<Model> out(3);
-        parallel(int(out.size()), [&](int k) {
-            // The recipe of the heaps with more energy: as wide as high, bulges
-            // on bulges down to some 50 m, and a lid.
-            Footprint unused;
-            out[size_t(k)] = grow({4300. + 350 * k, 9000. + 500 * k, false, 95, .74}, 100 + k, unused);
-            std::stable_sort(out[size_t(k)].puffs.begin(), out[size_t(k)].puffs.end(), [](const Puff& a, const Puff& b) { return a.area > b.area; });
-        });
-        return out;
-    }();
-    return all;
-}
 
 // ---- Single clouds
 

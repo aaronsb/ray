@@ -137,7 +137,7 @@ int main() {
         for (int k = 0; k < 64; ++k)
             for (const auto& s : front.storms({wide.face, 8, wide.x * 8 + k % 8, wide.z * 8 + k / 8})) {
                 ++near;
-                for (const auto& o : all) same += o.up == s.up && o.model == s.model && o.top == s.top;
+                for (const auto& o : all) same += o.up == s.up && o.age == s.age && o.top == s.top;
             }
         printf("%zu storms in a tile of 262 km, %zu in the 64 tiles below it, %zu the same\n", far, near, same);
         check(far > 5 && near == far && same == far, "storms do not depend on the level");

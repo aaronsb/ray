@@ -30,8 +30,6 @@ class Weather {
     };
     // Grown at the first call, on several threads.
     static const std::vector<Model>& models();
-    // Cumulonimbus without its anvil, three of them, the largest puffs first.
-    static const std::vector<Model>& towers();
 
     // As in Planet, so that Planet::axes tells where x, y and z of the model
     // point. The place is at the base of the cloud.
@@ -116,8 +114,7 @@ class Weather {
         Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
         Vec axis;     // the way along its row of cells, from the young ones to the old
         Vec ahead;    // across it, to the side where the warm air goes in
-        float base, top, turn, age; // the turn is in degrees, from the wind
-        uint32_t model;   // of towers()
+        float base, top, age;
         uint8_t substance;
         float anvil;      // of its size alone, where a sheet is there already
         bool line;        // one of a line along a front
