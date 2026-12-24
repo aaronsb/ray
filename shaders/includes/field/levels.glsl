@@ -1,5 +1,6 @@
 // Gaussians that stand in for whole trees and other distant copies of a mesh.
 // The CPU picks a level per instance. Pass 25 places, lights and fades them.
+#include "projected_area.glsl"
 struct LevelSplat {
     float at[3];
     float area;      // of one side, in the mesh's own units
@@ -123,7 +124,8 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     // shader widens it by the same .3 square pixels.
     vec3 dx = (right-slope.x*forward)*(focal/z), dy = (down-slope.y*forward)*(focal/z);
     float xx = dot(dx,s.cov*dx)+.3, yy = dot(dy,s.cov*dy)+.3, xy = dot(dx,s.cov*dy);
-    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*(focal/z)*(focal/z);
+    float range = length(d), facing = mix(abs(dot(s.n,d))/range,.5,s.spread);
+    float shown = projectedArea(breath*a.area*scale2,facing,range,z,focal);
     float cover = shown/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
     s.alpha = mix(min(.99,cover),1.-exp(-cover),s.spread);
     return true;
