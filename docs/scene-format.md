@@ -190,7 +190,9 @@ In this first version only diffuse materials take a set. Light that bounces off 
 (instance window (at 0 5 0) glass)
 ```
 
-A pane has to be a mesh of its own, apart from the wall. With coordinates from 0 to 1 and `(repeat 1)`, the default without a `tile`, the picture fills it once. Sunlight takes the color, blurred by the size of the sun, and so do bounced light and the lamps of a landscape. The pane does not bend light, and reflects only an even sheen. Point lights and glowing shapes shine through it without its color, and photons that cast caustics treat it as solid.
+A pane has to be a mesh of its own, apart from the wall. With coordinates from 0 to 1 and `(repeat 1)`, the default without a `tile`, the picture fills it once. Sunlight takes the color, blurred by the size of the sun, and so do bounced light and the lamps of a landscape. The pane does not bend light, and reflects only an even sheen. Photons that cast caustics treat it as solid.
+
+Still open: point lights and glowing shapes in a room shine through a pane without its color. At night that is wrong on the ground outside a lit window.
 
 ### Smoothing a mesh
 
