@@ -157,6 +157,22 @@ These points on reaches, shores, patches and styles come from Omar, who works on
 
 For forests such numbers [are published](../generated-world.md#what-a-forest-sheds). Those for houses and streets will be guesses that somebody has to look at. The fir models have sprays of needles that can lie on the ground at no cost. They have no cones, so `plants.py` has to learn to make one.
 
+### A thing, its substance and its finish
+
+A gem of diamond, a lake of water and a cloud of ice are described in the same way. Three questions stay apart:
+
+| Question | Example | Examples of what it states |
+| --- | --- | --- |
+| What is the thing? | Gem, lake, wall, cloud | Shape and size, and how it moves |
+| What is it made of? | Diamond, water, limestone, ice | Index of refraction, dispersion, absorption, scattering, density. A metal has a complex index. |
+| How is its surface? | Polished, rough, wet, worn | Roughness, relief, films |
+
+- **Solid, liquid and gas are phases of one substance.** Water, ice and vapor share a name and differ in some numbers. The phase decides how a thing moves, and the light follows the same rules in all three.
+- **Turbidity is scattering in the substance,** not a finish. A cloudy diamond scatters inside, a scratched one at its surface, and the two look different.
+- **Lakes, clouds and ground name substances already.** On main, a `material` still holds substance and finish together, and its `type` says how the light is worked out. That should follow from the numbers: a substance that lets light in is traced through, and one that scatters much is not. Scenes with `material` keep working.
+
+Open: which numbers a substance must have and which are derived, where a mixture such as muddy water stands, and whether one name may cover all phases or each has its own.
+
 ### Substances that break
 
 ```lisp
