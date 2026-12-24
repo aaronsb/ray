@@ -8,6 +8,8 @@ usage: check.py [--ground tool] [--faults]
   no surface folds back on itself.
 - Textures of masonry, plaster, roofs and paving are in meters, their courses
   are level from the floor up and meet at corners, and streets run on.
+- Each window of the cathedral has a flat pane that ends in its walls, and a
+  picture over it from 0 to 1, seen from inside.
 - No building stands on a street, over a lamp, on a tree or in another building.
 - Paving lies on the ground, and each street lamp hangs at a post.
 - Every foundation reaches the lowest ground below it, and no ground comes
@@ -26,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+import cathedral
 import generate
 import plan
 
@@ -199,6 +202,12 @@ class Town:
         assert all(s.parts for s in self.stands if not s.name.startswith("streets")), "a building that town-land.inc leaves out"
         assert len(self.stands) == text.count("(instance "), "an instance in a form that this script cannot read"
         self.names = re.findall(r"\(instance (\S+)", text)
+        text = (SCENES / "town-glass.inc").read_text()
+        self.glass = Mesh(SCENES / re.search(r'obj-mesh \S+ "([^"]+)"', text)[1])
+        self.glass_at = [float(k) for m in re.finditer(r"\((?:at|rotate 0) ([^)]+)\)", text) for k in m[1].split()[:3]][:4]
+        self.windows = {name: size for name, _, *size in cathedral.windows()}
+        self.middle = np.array([0, 9., cathedral.Z0 - (cathedral.CROSS + cathedral.CHOIR) / 2])  # of the church
+        self.tries = 12
         self.street_lamps = plan.read_lamps(SCENES / "town-streets.inc")
         self.floods = plan.read_lamps(SCENES / "town-floods.inc")
         self.rooms = plan.read_lamps(SCENES / "town-rooms.inc")
@@ -236,6 +245,68 @@ def check_meshes(town):
         s = first[path.stem]
         out += closed(s.name, mesh) + textured(s.name, mesh, s.at, [0., *(p[4] for p in s.parts)])
     return out
+
+
+def inside(mesh, points):
+    """Whether places lie in a solid of a mesh: how often a ray leaves one more
+    than it enters."""
+    way = np.array([.8138, .3527, .4619])
+    way /= np.linalg.norm(way)
+    a = np.cross(way, (0, 1, 0))
+    a /= np.linalg.norm(a)
+    flat = np.stack([a, np.cross(a, way)], 1)
+    v, deep = mesh.v @ flat, mesh.v @ way
+    p, q, r = (v[mesh.f[:, k]] for k in range(3))
+    low, high = np.minimum(np.minimum(p, q), r), np.maximum(np.maximum(p, q), r)
+    side = lambda a, b, c: (b[..., 0] - a[..., 0]) * (c[..., 1] - a[..., 1]) - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0])
+    out = []
+    for point in points:
+        x = point @ flat
+        k = np.nonzero((low <= x).all(1) & (high >= x).all(1))[0]
+        whole = side(p[k], q[k], r[k])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s, t = side(x[None], q[k], r[k]) / whole, side(p[k], x[None], r[k]) / whole
+        hit = (s >= 0) & (t >= 0) & (s + t <= 1)
+        z = s * deep[mesh.f[k, 0]] + t * deep[mesh.f[k, 1]] + (1 - s - t) * deep[mesh.f[k, 2]]
+        out.append(np.sum(np.sign(whole)[hit & (z > point @ way)]) != 0)
+    return np.array(out)
+
+
+def check_glass(town):
+    """Each window of the cathedral has a pane that ends in its walls, with one
+    picture over it, seen from inside."""
+    found, glass = [], town.glass
+    church = next(s for s in town.stands if s.name == "cathedral")
+    if not np.allclose(church.at, town.glass_at[:3]) or church.turn != town.glass_at[3]:
+        found.append("the glass is not where the cathedral is")
+    names = sorted(set(glass.material))
+    if len(names) != len(town.windows) or set(names) != set(town.windows):
+        found.append(f"{len(names)} panes for {len(town.windows)} windows")
+    for name in names:
+        mine = glass.material == name
+        p, uv = glass.v[glass.f[mine]], glass.uv[mine]
+        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+        flat = p.reshape(-1, 3)
+        facing = n.sum(0) / np.linalg.norm(n.sum(0))
+        if np.ptp(flat @ facing) > .002:
+            found.append(f"{name} is not flat")
+        if (n @ (town.middle - flat.mean(0)) <= 0).any() or (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0] <= 0).any():
+            found.append(f"the picture of {name} is not seen from inside")
+        wide, high = town.windows.get(name, (1, 1))
+        # The picture ends where the opening does, a few centimeters before the pane.
+        rim = np.ptp(flat @ np.cross((0, 1, 0), facing)) / wide - 1, np.ptp(flat[:, 1]) / high - 1
+        low, top = uv.reshape(-1, 2).min(0), uv.reshape(-1, 2).max(0)
+        if not all(0 < r < .1 for r in rim) or abs(low[0] + rim[0] / 2) > .002 or abs(top[0] - 1 - rim[0] / 2) > .002 or not -.05 < low[1] <= 0 or not 1 <= top[1] < 1.05:
+            found.append(f"the picture of {name} does not fill its window of {wide:.2f} x {high:.2f} m")
+        edges = {}
+        for t in glass.f[mine]:
+            for i, j in zip(t, np.roll(t, -1)):
+                edges[i, j] = 1
+        rim = np.array([(glass.v[i] * (1 - s) + glass.v[j] * s) for i, j in edges if (j, i) not in edges for s in (.01, .5)])
+        if town.tries and not inside(church.mesh, rim[:: max(1, len(rim) // town.tries)]).all():
+            found.append(f"{name} leaves a gap to its wall")
+    return found
 
 
 def check_copies(town):
@@ -315,7 +386,7 @@ def check_views(town):
     return found
 
 
-ALL = (check_meshes, check_copies, check_streets, check_places, check_lamps, check_views)
+ALL = (check_meshes, check_glass, check_copies, check_streets, check_places, check_lamps, check_views)
 
 
 def plant_faults(town):
@@ -369,6 +440,25 @@ def plant_faults(town):
     expect("a street 5 cm beside the last", "run on")
     mesh.uv = uv
     town.meshes = town_meshes
+
+    part, glass = check_glass, town.glass
+    rose, v, uv = glass.material == "glass-rose-west", glass.v, glass.uv
+    corners = np.unique(glass.f[rose])
+    glass.v = v.copy()
+    glass.v[corners] = v[corners].mean(0) + .9 * (v[corners] - v[corners].mean(0))
+    expect("a rose 37 cm too small", "leaves a gap")
+    tries, town.tries = town.tries, 0  # the others need no rays
+    glass.v = v.copy()
+    glass.v[corners[0], 2] += .1
+    expect("a bent pane", "not flat")
+    glass.v, glass.uv = v, uv * (-1, 1) + (1, 0)
+    expect("pictures the wrong way round", "not seen from inside")
+    glass.uv = uv * 1.1
+    expect("pictures a tenth too small", "does not fill")
+    glass.uv = uv
+    keep, glass.material = glass.material, np.where(rose, "glass-high-south-1", glass.material)
+    expect("a window without a pane", "74 panes for 75")
+    glass.material, town.tries = keep, tries
 
     part = check_places
     k = next(i for i, s in enumerate(town.stands) if s.name.startswith("gabled"))

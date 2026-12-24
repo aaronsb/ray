@@ -8,7 +8,7 @@ models. Most is built for the right side and mirrored.
 import numpy as np
 
 from buildings import Building, extruded_band
-from solids import arch, box, circle, column, extrude, lathe, lay, loft, mirror, move, opening, rect, sheet, sweep, turn, unrolled, woven
+from solids import Solid, arch, box, circle, column, cut, extrude, lathe, lay, loft, mirror, move, opening, rect, sheet, sweep, turn, unrolled, woven
 
 BAY = 6.6
 TOWER = 9.6             # side of a tower
@@ -435,4 +435,72 @@ def cathedral():
     m.add("flagstones", block(-1.15, 0, 1.3, 1.15, .03, CHOIR + .1), block(-ARM, 0, c - 1.15, ARM, .028, c + 1.15))
     furniture(m)
     m.door = (0, Z0 + 3.5)
+    return m
+
+
+# ---- Its glass
+
+def pane(shape, grown):
+    """One flat face that fills a window and reaches a little into its walls.
+    The box of the window goes from 0 to 1, with u to the right as seen from
+    inside. The outside is +z before it is put in its place."""
+    lo, hi = shape.min(0), shape.max(0)
+    f = cut([grown])[:, ::-1]
+    u = (hi[0] - grown[:, 0]) / (hi[0] - lo[0])
+    v = (grown[:, 1] - lo[1]) / (hi[1] - lo[1])
+    return Solid(np.c_[grown, np.zeros(len(grown))], f, np.stack([u, v], 1)[f])
+
+
+def lancet(sill, spring, half, rise):
+    return pane(opening(0, sill, spring, half, rise, 6), opening(0, sill - .04, spring, half + .04, rise + .06, 6)), 2 * half, spring + rise - sill
+
+
+def round_(y, r):
+    return pane(circle(0, y, r, 48), circle(0, y, r + .04, 48)), 2 * r, 2 * r
+
+
+def windows():
+    """All windows, as (name, pane, width, height). Numbers count from the west
+    front, and south is the right side."""
+    out = []
+
+    def add(name, made, place):
+        glass, wide, high = made
+        out.append((f"glass-{name}", place(glass), wide, high))
+
+    c = (CROSS + CHOIR) / 2
+    way = (FACE + WALL + AISLE) / 2
+    add("rose-west", round_(16.3, 3.7), lambda s: at(s, 0, .75))
+    add("gable-west", round_(26., .9), lambda s: at(s, 0, .75))
+    for side, name in ((1, "south"), (-1, "north")):
+        wall = lambda x, p, side=side: lambda s: at(turn(s, 90 * side), side * x, p)       # in a wall along the church
+        west = lambda x, p, side=side: lambda s: at(s, side * x, p)                        # and across, with the outside to the west
+        east = lambda x, p, side=side: lambda s: at(turn(s, 180), side * x, p)
+        add(f"rose-{name}", round_(16.4, 2.9), wall(ARM + WALL / 2, c))
+        add(f"gable-{name}", round_(26., .8), wall(ARM + WALL / 2, c))
+        bays = [NAVE + (k + .5) * BAY for k in range(BAYS)] + [CHOIR + (k + .5) * BAY for k in range(CHOIR_BAYS)]
+        for k, p in enumerate(bays, 1):
+            add(f"aisle-{name}-{k}", lancet(3., 6.3, 1.3, 2.), wall(AISLE + WALL * .55, p))
+            add(f"high-{name}-{k}", lancet(14.9, 18.2, 1.35, 2.1), wall(FACE + WALL * .55, p))
+        add(f"aisle-{name}-{len(bays) + 1}", lancet(3., 6.3, 1.1, 1.8), east(way, APSE + .45))
+        for k, p, put in ((1, CROSS - WALL / 2, west), (6, CHOIR + WALL / 2, east)):
+            add(f"transept-{name}-{k}", lancet(14.9, 18., 1.15, 1.9), put(8.9, p))
+            add(f"transept-{name}-{k + 1}", lancet(3.6, 15.2, .95, 1.8), put(14.15, p))
+        for k in (-1, 0, 1):
+            add(f"transept-{name}-{k + 4}", lancet(3.6, 8.6 + (k == 0) * .9, .95, 1.6), wall(ARM + WALL / 2, c + k * 2.6))
+        x = FACE - .05
+        add(f"tower-{name}-1", lancet(12.2, 17., 1., 1.8), west(x + TOWER / 2, .65))
+        add(f"tower-{name}-2", lancet(8.1, 8.9, .7, .7), west(x + TOWER / 2, .65))
+        add(f"tower-{name}-3", lancet(3., 6.3, 1.1, 1.8), wall(x + TOWER - .65, TOWER / 2))
+        add(f"tower-{name}-4", lancet(12.2, 17., 1., 1.8), wall(x + TOWER - .65, TOWER / 2))
+    near = 5.3 * np.cos(np.radians(18))
+    for k in range(5):
+        add(f"choir-{k + 1}", lancet(4., 16.6, .95, 1.7), lambda s, k=k: at(turn(move(s, 0, 0, near + WALL / 2), 108 + 36 * k), 0, APSE))
+    return sorted(out, key=lambda w: w[0])
+
+
+def glass():
+    m = Building(0.)
+    for name, solid, *_ in windows():
+        m.add(name, solid)
     return m

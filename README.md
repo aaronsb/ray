@@ -88,6 +88,7 @@ and the [amber studio scene](docs/examples/amber-dragon.scene).
 | [tour](scenes/planet/tour.scene) | From among the trees to 400 km and back in a minute |
 | [village](scenes/planet/village.scene), [field](scenes/planet/field.scene), [town](scenes/planet/town.scene), [snow](scenes/planet/snow.scene) | Lamps at night, up to 1,856 of them |
 | [town-built](scenes/planet/town-built.scene), [town-day](scenes/planet/town-day.scene) | The same town with houses and a cathedral to walk into, at night and in the afternoon |
+| [town-glass](scenes/planet/town-glass.scene) | Inside the cathedral, with a pane in each window |
 | [spheres](scenes/planet/spheres.scene) | A mirror, a glass ball and a lamp in the woods |
 
 Press **F7** to walk. Move with WASD and the mouse, and tap space twice to start or end flight. In flight, W goes where you look, space climbs, and shift is faster. The speed grows with the height.

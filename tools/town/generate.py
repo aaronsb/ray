@@ -7,7 +7,8 @@ usage: generate.py --models folder [--ground tool]    the meshes, as the build d
 
 buildings.py and cathedral.py shape the models from solids.py, and plan.py puts
 them beside the streets, which streets.py paves. --plan writes town-built.inc,
-town-land.inc, town-rooms.inc and town-views.inc in scenes/planet. The tool is ground.cpp,
+town-glass.inc, town-land.inc, town-rooms.inc and two files with views in
+scenes/planet. The tool is ground.cpp,
 built, which knows the heights. Without it, this script builds one.
 """
 import argparse
@@ -16,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 import buildings
+import cathedral
 import models
 import plan
 import solids
@@ -71,11 +73,20 @@ def write_plan(town, folder):
     for at, lumens, radius, *beam in town.lit:
         lines.append(f"(lamp (at {place(at)}) (lumens {lumens}) (rgb 1 0.72 0.42) (r {radius:g})" + (f" (beam {beam[0]}) (aim {place(beam[1])}))" if beam else ")"))
     (folder / "town-rooms.inc").write_text("\n".join(lines) + "\n")
-    lines = [note + "views of the town."]
-    for name, key, eye, target, lens in town.views():
-        head = f"(viewpoint {name}" if key else "(camera"
-        lines.append(f"{head} (at {place(eye)}) (target {place(target)})" + (f" (focal-length {lens}) (key {key}))" if key else ")"))
-    (folder / "town-views.inc").write_text("\n".join(lines) + "\n")
+    church = next(p for p in town.placed if p.model == "cathedral")
+    lines = [note + "a pane in each window of", "; the cathedral. The materials are glass-rose-west, glass-aisle-south-1 and so on, see", "; tools/town/cathedral.py.",
+             '(obj-mesh town-glass "models/town/cathedral-glass.obj")', f"(instance town-glass (at {church.x:g} {church.y:g} {church.z:g}) (rotate 0 {church.turn} 0) file-materials)"]
+    (folder / "town-glass.inc").write_text("\n".join(lines) + "\n")
+
+    def views(name, title, list_):
+        lines = [note + title]
+        for view, key, eye, target, lens in list_:
+            lines.append(f"(viewpoint {view} (at {place(eye)}) (target {place(target)}) (focal-length {lens}) (key {key}))" if key else
+                         f"(camera (at {place(eye)}) (target {place(target)}))")
+        (folder / name).write_text("\n".join(lines) + "\n")
+
+    views("town-views.inc", "views of the town.", town.views())
+    views("town-glass-views.inc", "views for the glass of the cathedral.", town.glass_views())
     box = lambda b: " ".join(f"{k:.2f}" for k in b)
     lines = [note + "where no plants grow.", "; Paving has a meter more on each side, as tufts of grass are up to a meter wide.",
              "; The comments give the floors of houses and halls: lowest x and z, highest x and", "; z, and the height. Ray does not read them."]
@@ -104,6 +115,8 @@ def main():
         args.models.mkdir(parents=True, exist_ok=True)
         for name, model in [*town.models.items(), *((p[0], p[4]) for p in town.pieces)]:
             solids.write(model, args.models / f"{name}.obj", buildings.COLORS)
+        panes = cathedral.glass()
+        solids.write(panes, args.models / "cathedral-glass.obj", {m: (.8, .82, .8) for m, *_ in panes.solids})
     if args.plan:
         write_plan(town, SCENES)
 

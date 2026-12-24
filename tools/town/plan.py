@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cathedral import Z0
+
 
 ROAD = 5.      # from the middle of a street to its edge
 HEAD = 7.      # height of a street lamp above the ground
@@ -338,10 +340,7 @@ class Plan:
         first = {p.model: p for p in reversed(self.placed)}
         market, hall, church = first["market"], first["town-hall"], first["cathedral"]
 
-        def within(p, x, y, z):
-            a, b = turned((x, z), p.turn)
-            return p.x + a, p.y + y, p.z + b
-
+        within = lambda p, x, y, z: self.world(p, (x, y, z))
         return [("home", None, up(838, -862, 74), up(1010, -985, 8), 30),
                 ("street", "h", up(990.6, -1071., 1.7), up(995, -1012, 8), 24),
                 ("square", "n", up(984.5, -961.5, 1.7), up(952, -986, 7), 22),
@@ -352,6 +351,16 @@ class Plan:
                 ("tower", "j", within(church, 7.2, 41., 46.9), within(church, -12, 6, 130), 26),
                 ("hall", "u", within(hall, 0, 20, 10.7), within(hall, 0, 9, 60), 22),
                 ("air", "l", up(790, -720, 175), up(985, -955, 0), 30)]
+
+    def glass_views(self):
+        """The rose from the crossing, its light on the floor and on a pillar,
+        and the front. p counts from the west front, as in cathedral.py."""
+        church = next(p for p in self.placed if p.model == "cathedral")
+        nave = lambda x, y, p: self.world(church, (x, y, Z0 - p))
+        rose = nave(.5, 1.75, 60.5), nave(0, 12.5, .75)
+        front = next(v for v in self.views() if v[0] == "front")
+        return [("home", None, *rose, 30), ("rose", "k", *rose, 45), ("patch", "n", nave(.4, 3.6, 37), nave(-1.7, 0, 27.5), 24),
+                ("pillar", "o", nave(-.6, 1.75, 19.5), nave(-5.4, 3.3, 28.8), 32), front]
 
 
 def street_side(side):
