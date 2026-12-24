@@ -24,6 +24,7 @@ const int MAX_BOUNCES = 8;
 layout(rgba8, set = 0, binding = 0) uniform image2D outputImage;
 #include "scene_buffers.glsl"
 #include "primary.glsl"
+#include "closed.glsl"
 
 // A pipeline may serve a single pass, and a scene may be bare: matte meshes
 // in the sun, without glass, mirrors, lamps, analytic shapes or a floor. The
@@ -268,7 +269,8 @@ uvec2 probeFor(uint surface) {
 vec4 cubeTexel(uint start, ivec2 xy) {
     uvec2 p = uvec2(clamp(xy,ivec2(0),ivec2(127)));
     uint at = start + 2u*(p.y*128u+p.x);
-    return vec4(unpackHalf2x16(cam.probe[at]),unpackHalf2x16(cam.probe[at+1u]));
+    // As splat_color.frag wrote it.
+    return vec4(vec3(colorRange),1.)*vec4(unpackUnorm2x16(cam.probe[at]),unpackUnorm2x16(cam.probe[at+1u]));
 }
 
 #ifndef ROOM_FIELD
