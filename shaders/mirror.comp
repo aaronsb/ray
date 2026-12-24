@@ -19,9 +19,11 @@ layout(std430,binding=3) readonly buffer Hits { float header[5]; uint primary[];
 // then the sums of its red, green and blue, and how much and how many.
 layout(std430,binding=4) buffer Cells { uint cells[]; };
 layout(binding=5) uniform sampler2D mirror;  // color times how sure it is, and that
-layout(binding=6) uniform sampler2D away;    // the same for 64 over the distance
+layout(binding=6) uniform sampler2D away;    // the same for 64 over the distance, then for that of far things
+layout(binding=9) uniform sampler2D distant; // as mirror, without what stands close behind the lake
 layout(rgba16f,binding=7) writeonly uniform image2D nextMirror;
-layout(rg16f,binding=8) writeonly uniform image2D nextAway;
+layout(rgba16f,binding=8) writeonly uniform image2D nextAway;
+layout(rgba16f,binding=10) writeonly uniform image2D nextDistant;
 #include "field/lakes.glsl"
 layout(push_constant) uniform Push {
     vec3 eye; float focal;
@@ -188,8 +190,16 @@ void fillCell(ivec2 c) {
             light += (1.-light.a)*ray/ray.a;
         }
     }
+    // How far behind the lake it is, as a share of the way of the light. Close
+    // things hardly blur. Far ones do, and must not take up the color of a bank
+    // beside them.
+    uvec2 q = min(2u*uvec2(c),uvec2(width,height)-1u);
+    float to = lakeFar(q);
+    if (to <= 0. && lakesSeen != 0u) hitLevel(eye,normalize(through(vec2(q)+.5)),lakes[findLSB(lakesSeen)].glow.w,to);
+    float far_ = smoothstep(.2,.5,1.-to*near/max(1.e-4,light.a));
     imageStore(nextMirror,c,light);
-    imageStore(nextAway,c,vec4(64.*near,light.a,0.,0.));
+    imageStore(nextAway,c,vec4(64.*near,light.a,64.*near*far_,0.));
+    imageStore(nextDistant,c,light*far_);
 }
 
 void halve(ivec2 c) {
@@ -198,6 +208,7 @@ void halve(ivec2 c) {
     vec2 at = (vec2(c)+.5)/vec2(size);
     imageStore(nextMirror,c,textureLod(mirror,at,0.));
     imageStore(nextAway,c,textureLod(away,at,0.));
+    imageStore(nextDistant,c,textureLod(distant,at,0.));
 }
 
 vec3 seen, up;       // the ray through a pixel, and away from the planet
@@ -209,14 +220,9 @@ vec2 lookAt(vec2 slope) { return film(reflect(facetMirror(slope,up,seen),up))/ve
 
 const float slack = .002; // a little more than half floats need for a distance
 
-// What a flat lake shows there, and that share of the way.
-vec4 sampleFlat(vec2 at, float lod, out float beyond) {
-    vec4 light = textureLod(mirror,at,lod);
-    vec2 near = textureLod(away,at,lod).rg;
-    if (light.a < .05) { light = textureLod(mirror,at,lod+3.); near = textureLod(away,at,lod+3.).rg; }
-    beyond = near.g > 1.e-3 ? 1.-far*near.r/near.g/64. : 1.;
-    return vec4(light.rgb/max(1.e-4,light.a),smoothstep(.1,.5,light.a));
-}
+// How far behind the lake something is, as a share of the way of its light, and
+// 1 for the sky. Below 0 it is on this side of the lake.
+float beyondOf(float near, float sure) { return sure > 1.e-3 ? 1.-far*near/sure/64. : 1.; }
 
 // What the lake sees in a direction, from the rays to all sides.
 vec3 lookAround(vec3 dir) {
@@ -231,15 +237,33 @@ vec3 lookAround(vec3 dir) {
     return sum;
 }
 
-// The same, and from all sides what the picture does not hold: what lies past
-// its lower edge and its sides, or behind other things.
-vec3 sampleSide(vec2 slope, vec2 at, float lod, out float beyond) {
-    vec4 light = sampleFlat(at,lod,beyond);
-    float known = light.a*(1.-smoothstep(.94,1.,at.y))*(1.-smoothstep(0.,.03,max(-at.x,at.x-1.)));
-    // What is nearer than this place in the lake cannot show here.
+// What facets of this slope see, and how far behind the lake that is. A flat
+// lake shows it at `at`. `gap` and `broad` are the width in cells of the step
+// between samples and of the spread of far things to the sides. `off` is the
+// share of the way to the last sample. Close things show in the first ones
+// only, since a facet would have to tilt too much for others.
+vec3 sampleSide(vec2 slope, vec2 at, float gap, float broad, float off, out float beyond) {
+    float only = smoothstep(.1,.3,off), lod = log2(max(1.,max(gap,broad)));
+    vec4 light = textureLod(distant,at,lod);
+    beyond = beyondOf(textureLod(away,at,lod).b,light.a);
+    float known = smoothstep(.1,.5,light.a);
+    vec3 color = light.rgb/max(1.e-4,light.a);
+    if (only < 1.) {
+        vec2 near = textureLod(away,at,log2(max(1.,gap))).rg;
+        float own = beyondOf(near.r,near.g), part = (1.-only)*(1.-smoothstep(.2,.5,own))*smoothstep(.1,.5,near.g);
+        if (own < -slack) part = 0.; // nearer than this place in the lake, so it cannot show here
+        if (part > 0.) {
+            own = clamp(own,1.e-4,1.);
+            light = textureLod(mirror,at,log2(max(1.,max(gap,broad*own))));
+            color = mix(color,light.rgb/max(1.e-4,light.a),part);
+            beyond = mix(beyond,own,part);
+            known = mix(known,1.,part);
+        }
+    }
+    known *= (1.-smoothstep(.94,1.,at.y))*(1.-smoothstep(0.,.03,max(-at.x,at.x-1.)));
     if (beyond < -slack) known = 0.;
     beyond = mix(1.,clamp(beyond,1.e-4,1.),known);
-    return known > .999 ? light.rgb : mix(lookAround(facetMirror(slope,up,seen)),light.rgb,known);
+    return known > .999 ? color : mix(lookAround(facetMirror(slope,up,seen)),color,known);
 }
 
 // The share of facets that are tilted less than x times the spread.
@@ -259,7 +283,7 @@ float below(float x) {
 vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, float lean) {
     float mean = dot(slope,view), across = dot(slope,side), low = asin(clamp(-dot(seen,up),0.,1.)), own = 1.;
     vec2 here = film(seen)/vec2(2u*cellGrid()), cell = vec2(cellGrid());
-    vec3 first = sampleSide(vec2(0.),here,0.,own), sum = vec3(0.);
+    vec3 first = sampleSide(vec2(0.),here,0.,broad,0.,own), sum = vec3(0.);
     float total = 0.;
     for (int way=0; way<2; ++way) {
         bool rises = way == 0;
@@ -280,7 +304,7 @@ vec3 gather(vec2 slope, vec2 view, vec2 side, float spread, float broad, float l
             float along = rises ? off : -off;
             vec2 there = along*view+(across*before+lean*(along-mean*before))*side, at = lookAt(there);
             float beyond = 1.;
-            vec3 light = sampleSide(there,at,log2(max(1.,max(.7*length((at-from)*cell),broad*before))),beyond);
+            vec3 light = sampleSide(there,at,.7*length((at-from)*cell),broad,off/most,beyond);
             // One gives way to the other halfway between them, seen as from the nearer.
             float turn = min(max(tilt,.5*(gone+off)/min(beyond,before)),end);
             float next = k == count ? end : min(max(turn,off/beyond),end);

@@ -10,14 +10,15 @@ struct RayRenderer::MirrorPass {
     const QSize size = r.m_window->swapChainImageSize();
     const uint32_t width = (size.width() + 1) / 2, height = (size.height() + 1) / 2; // in cells of 2 x 2 pixels
     const VkImageView splats, depths;
-    // The light and how far it comes from, each with all of its smaller copies.
+    // The light, how far it comes from, and the light of far things only, each
+    // with all of its smaller copies.
     struct Chain {
         VkFormat format;
         VkImage image{};
         VkDeviceMemory memory{};
         VkImageView all{};
         std::vector<VkImageView> level;
-    } chains[2]{{VK_FORMAT_R16G16B16A16_SFLOAT}, {VK_FORMAT_R16G16_SFLOAT}};
+    } chains[3]{{VK_FORMAT_R16G16B16A16_SFLOAT}, {VK_FORMAT_R16G16B16A16_SFLOAT}, {VK_FORMAT_R16G16B16A16_SFLOAT}};
     uint32_t levels = 1;
     VkBuffer cells{};
     VkDeviceMemory cellMemory{};
@@ -76,14 +77,14 @@ struct RayRenderer::MirrorPass {
         check(vk->vkCreateSampler(device, &si, nullptr, &sampler));
 
         const VkDescriptorType image = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        const std::pair<uint32_t, VkDescriptorType> kinds[] = {{0, image}, {1, image}, {2, image}, {3, buffer}, {4, buffer}, {5, sampled}, {6, sampled}, {7, image}, {8, image}, {35, buffer}, {36, buffer}};
+        const std::pair<uint32_t, VkDescriptorType> kinds[] = {{0, image}, {1, image}, {2, image}, {3, buffer}, {4, buffer}, {5, sampled}, {6, sampled}, {7, image}, {8, image}, {9, sampled}, {10, image}, {35, buffer}, {36, buffer}};
         std::vector<VkDescriptorSetLayoutBinding> binds;
         for (const auto& [at, type] : kinds) binds.push_back({at, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         li.bindingCount = uint32_t(binds.size());
         li.pBindings = binds.data();
         check(vk->vkCreateDescriptorSetLayout(device, &li, nullptr, &bindings));
-        const VkDescriptorPoolSize counts[] = {{image, 5 * levels}, {buffer, 4 * levels}, {sampled, 2 * levels}};
+        const VkDescriptorPoolSize counts[] = {{image, 6 * levels}, {buffer, 4 * levels}, {sampled, 3 * levels}};
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.maxSets = levels;
         pi.poolSizeCount = 3;
@@ -100,7 +101,7 @@ struct RayRenderer::MirrorPass {
             const auto from = [&](const Chain& chain) { return VkDescriptorImageInfo{sampler, k ? chain.level[k - 1] : chain.all, VK_IMAGE_LAYOUT_GENERAL}; };
             const auto plain = [](VkImageView view) { return VkDescriptorImageInfo{{}, view, VK_IMAGE_LAYOUT_GENERAL}; };
             const std::map<uint32_t, VkDescriptorImageInfo> images{{0, plain(r.m_storageImageView)}, {1, plain(splats)}, {2, plain(depths)}, {5, from(chains[0])},
-                                                                   {6, from(chains[1])}, {7, plain(chains[0].level[k])}, {8, plain(chains[1].level[k])}};
+                                                                   {6, from(chains[1])}, {7, plain(chains[0].level[k])}, {8, plain(chains[1].level[k])}, {9, from(chains[2])}, {10, plain(chains[2].level[k])}};
             const std::map<uint32_t, VkDescriptorBufferInfo> buffers{{3, {r.m_lensBuffer, 0, VK_WHOLE_SIZE}}, {4, {cells, 0, VK_WHOLE_SIZE}},
                                                                      {35, {r.m_lakeBuffer, 0, VK_WHOLE_SIZE}}, {36, {r.m_lakePicture, 0, VK_WHOLE_SIZE}}};
             for (const auto& [at, type] : kinds) {
@@ -167,8 +168,8 @@ struct RayRenderer::MirrorPass {
             vk->vkCmdPipelineBarrier(cmd, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
         };
         if (std::exchange(fresh, false)) {
-            VkImageMemoryBarrier b[2]{};
-            for (int k = 0; k < 2; ++k) {
+            VkImageMemoryBarrier b[3]{};
+            for (int k = 0; k < 3; ++k) {
                 b[k].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
                 b[k].dstAccessMask = read | write;
                 b[k].newLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -176,7 +177,7 @@ struct RayRenderer::MirrorPass {
                 b[k].image = chains[k].image;
                 b[k].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, 1};
             }
-            vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, compute, 0, 0, nullptr, 0, nullptr, 2, b);
+            vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, compute, 0, 0, nullptr, 0, nullptr, 3, b);
         }
         wait(compute, read | write, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
         vk->vkCmdFillBuffer(cmd, cells, 0, VK_WHOLE_SIZE, 0);
