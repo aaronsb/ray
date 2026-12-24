@@ -2747,7 +2747,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     const bool projectLens = m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture > 0;
     // Like defocus, the aa gather needs a complete neighborhood from one pose.
     const bool fringe = !m_field.room && m_lensBuffer && !preview && pc.sliceCount == 1 && m_render.aperture == 0 &&
-        !m_field.coverage && !m_field.bounce && hasDispersiveGlass();
+        !m_field.coverage && !m_field.bounce && hasDispersiveGlass() && (!m_levelPass || m_aaStorage); // see pass 34
     if (aa || fringe || projectLens) {
         if (aa) pc.fieldFlags |= 1024u;
         if (aa || fringe) pc.fieldFlags |= 256u;
@@ -2848,6 +2848,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
                 pc.fieldFlags &= ~16384u;
             }
             post(7); // combine transmission, dispersion and front reflection
+            if (m_levelPass && !aa) post(34); // splats need the depth of glass again
         }
         if (optics) post(10); // publish after all readers finish
         if (depthPass) {
