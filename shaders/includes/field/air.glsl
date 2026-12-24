@@ -89,10 +89,11 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, bool clouds, inout vec3 le
     vec3 blue = airBlue*layer.x, lost = blue+haze+airOzone*layer.z+1.e-12;
     vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
     float lit = 1.;
-    if (clouds && cloudy() && cloudBetween(p)) {
+    float between = clouds && cloudy() ? cloudsBetween(p) : 0.;
+    if (between > 0.) {
         CloudAt cloud = cloudToward(p,sun);
         // Clouds shade no air above them.
-        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
+        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-between*cloud.above),cloud.known);
     }
     if (clouds && h < 6000.) lit *= hillShade(p);
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));

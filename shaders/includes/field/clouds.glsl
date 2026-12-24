@@ -43,8 +43,9 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // second the share of the sun that reaches the land.
 float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
-bool cloudBetween(vec3 p) {
-    return cloudBetween(airHeight(p),dot(p-vec3(standColor[1].w,0.,standColor[2].w),cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
+float cloudsBetween(vec3 p) {
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
 }
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
@@ -70,11 +71,11 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         uint sheet = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(cell.w);
         if (sheet != 0u) {
             float amount = (exp2(float(sheet >> 22)/64.)-1.)/8., high = float(sheet >> 12 & 1023u)*20., wide = max(20.,(exp2(float(sheet & 4095u)/120.)-1.)*100.);
-            float t = (height-high)/(max(.06,sun.y)*wide);
+            float t = (height-high)/wide;
             float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
             a.above += lid;
             a.lid += lid;
-            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))/(2.5066*wide);
+            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))*max(.06,sun.y)/(2.5066*wide); // along the light
             a.whole += w.x*w.y*amount;
         }
         if (cell.x <= 0.) continue;
