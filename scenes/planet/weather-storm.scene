@@ -1,6 +1,6 @@
-; A tropical storm with its eye, from 450 km up.
+; Towers of a tropical storm below its shield, from 1,800 m over the ground.
 ; One of seven skies that are hard to draw, see docs/adr/ADR-025.
 (include "world.inc")
 (planet (weather storm))
-(sun (azimuth 218) (elevation 35) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
-(camera (at 22000 450000 150000) (target 22000 0 -171000))
+(sun (azimuth 58.89) (elevation 34.76) (color 1.0 0.92 0.80) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at -40011.19 1782.46 120033.57) (target -40678.91 1903.64 120768.06))

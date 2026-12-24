@@ -149,7 +149,7 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
         const double upwind = (random.normal(.10 * tall) - .5 * tall * fades * random.uniform()) * (1 - far), flare = std::exp(-std::pow(x / (.55 * tall), 2)), thick = tall * (.045 * std::exp(-3.2 * far) + .010 + .055 * flare);
         const double high = tall * (.985 - .05 * std::exp(-3.2 * far) - .07 * flare + .008 * random.normal(1));
         const Vec at = foot + along * (.12 * tall + x + upwind) + across * z + s.up * high;
-        const float wide = float(tall * (.085 + .05 * far) * size), long_ = float(wide * (1.3 + 4.5 * far));
+        const float wide = float(tall * (.07 + .04 * far) * size), long_ = float(wide * (1.25 + 3.4 * far));
         const float depth = float((6 * std::exp(-6 * far) + 1.1 * std::pow(1 - far, 1.4)) * edge * s.anvil * spread * (1 - .45 * fades) * std::exp(random.normal(.12 + .7 * far)));
         put(out, at, {along, across, s.up}, long_, wide, float(thick), depth, frozen);
     }

@@ -155,10 +155,13 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     vec3 around = day*pc.skyAmbient*vec3(.62,.80,1.08)*open + .035*color*vec3(1.,.9,.65)*(1.-rise);
     // Below a sheet that is not its own, a heap gets the light that the sheet
     // lets through in place of the sky, and the ground has less to send back.
+    // The heap itself takes that light away further in, which gives it relief.
     if (cloud.lid > 0. && level < 1.) {
-        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+.11*lid);
-        around = mix(around,around*less+.9*open*high*less*color,1.-exp(-lid));
+        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+.11*lid), own = max(0.,cloud.above-cloud.lid)*cloud.known;
+        around = mix(around,around*less+.7*open*high*less/(1.+.12*own)*color,1.-exp(-lid));
     }
+    // So much cloud as in a thunderstorm leaves its base dark.
+    if (eyeSet.w > 0.) around *= 1.-.5*(1.-level)*(1.-rise)*smoothstep(40.,90.,(cloud.whole-cloud.lid)*cloud.known);
     return .135*color*(sum+far) + tint*(around+.22*lampGlow(p)) + e.rgb;
 }
 
