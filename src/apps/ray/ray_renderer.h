@@ -676,6 +676,15 @@ private:
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
     std::string m_gaussianFile;
+    std::vector<parametric::Suspension> m_suspensions; // drops and ice, then those of the scene
+    std::vector<std::string> m_suspensionNames;
+    uint32_t suspensionRow(const std::string& name) const {
+        const auto found = std::find(m_suspensionNames.begin(), m_suspensionNames.end(), name);
+        return found == m_suspensionNames.end() ? 0 : uint32_t(found - m_suspensionNames.begin());
+    }
+    // For the shader: 0 without sheets above the heaps. Else 1, plus the row of
+    // the sheets, plus 16 times that of the heaps.
+    float sheetsAbove() const;
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
     Focus focus() const;

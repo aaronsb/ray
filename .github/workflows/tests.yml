@@ -17,12 +17,14 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.compiler }}
+    name: ${{ matrix.compiler }} ${{ matrix.part }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false # a difference between the two is worth seeing
       matrix:
+        compiler: [GCC, Clang]
+        part: [1, 2, 3] # every third test, since the slow ones stand side by side
         include:
           - {compiler: GCC, package: g++, command: g++}
           - {compiler: Clang, package: clang, command: clang++}
@@ -45,7 +47,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .ccache
-          key: tests-${{ matrix.package }}-${{ github.sha }}
+          key: tests-${{ matrix.package }}-${{ github.sha }}-${{ matrix.part }}
           restore-keys: tests-${{ matrix.package }}-
       # The usual build is for the processor at hand. The runners differ, and the
       # cache goes from one to the next, so this names one that they all have.
@@ -60,4 +62,4 @@ jobs:
           for name in play scene-planet shader-ray terminal; do
             grep -q ": $name\$" tests.txt || { echo "::error::CMake left out the test $name"; exit 1; }
           done
-      - run: ctest --test-dir build --parallel 4 --output-on-failure --no-tests=error
+      - run: ctest --test-dir build --parallel 4 --output-on-failure --no-tests=error -I ${{ matrix.part }},,3

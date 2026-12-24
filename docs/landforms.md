@@ -30,7 +30,7 @@ The 0.71 is the share of the Earth. For planets with plates it is a working assu
 
 A value out of range stops the scene with a message such as `Line 7: count of plates takes a whole number from 3 to 16, not 40`. If the line is in an included file, the message starts with the name of that file.
 
-An [address](scene-controls.md#places-on-a-planet) names the planet with all that differs from the defaults, for example `3-plates-count12-sea0.6@43.7,-10.04,500`. So an address from one planet does not open on another with the same seed.
+An [address](scene-controls.md#places-on-a-planet) names the ground and the sea of a planet with all that differs from the defaults, but not its weather, cloud cover or substance. An example is `3-plates-count12-sea0.6@43.7,-10.04,500`. So an address from one planet does not open on another with the same seed.
 
 ## Where the parts are
 

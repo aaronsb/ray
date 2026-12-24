@@ -1128,7 +1128,7 @@ vec3 hueOfHit(uint surface) {
     return showHue;
 }
 vec3 hueOfSplat(uint surface, uint material, uint merged) {
-    if (material == cloudMaterial) return show == showDetail || show == showRays ? vec3(.86,.89,.95) : showHue;
+    if (isCloud(material)) return show == showDetail || show == showRays ? vec3(.86,.89,.95) : showHue;
     uint tile = meshInstances[surface & 0x7fffffffu].flags >> 8, level = tile & 31u;
     if (show == showTiles) return tileHue(tile);
     if (show == showDetail) return level == 0u ? rampHue(min(2.,float(merged)/3.)) : level < 3u ? showRamp[2u+level] : rampHue(5.+float(level-3u)/6.);
@@ -1895,7 +1895,7 @@ void sampleLight(uint i) {
         material = placed.material;
         facingSpread = placed.spread;
         facingViewer = normalize(pc.camPos-p);
-        throughLeaf = material >= standMaterial ? (material == cloudMaterial ? 0. : .5) : materials[material].through;
+        throughLeaf = material >= standMaterial ? (isCloud(material) ? 0. : .5) : materials[material].through;
         // Light a random piece of the group on the side in view, so that
         // shadows of the group on itself come out on average.
         rngState = pcgHash(i ^ pcgHash(surface));
@@ -1903,7 +1903,7 @@ void sampleLight(uint i) {
         vec3 reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
         float toward = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
         p += placed.spread*(reach*rand()*1.5 + facingViewer*toward);
-        if (material != cloudMaterial) {
+        if (!isCloud(material)) {
             vec3 sunward, sunColor;
             // Each frame offers another piece for a ray to the sun.
             rngState = pcgHash(rngState ^ pickedFrame);
@@ -1930,19 +1930,27 @@ void sampleLight(uint i) {
         n = probeVector(lens[base+1u]);
     }
     if (levels && show != 0u) showHue = hueOfSplat(surface,material,merged);
-    if (levels && material == cloudMaterial) {
+    if (levels && isCloud(material)) {
         if (show == showTiles) { liveCenter[slot] = vec4(0.); return; } // they would hide the land
         // One Gaussian stands for each cell of a field of clouds, and merged
         // ones are narrow for their distance. The drawing works out how opaque
         // each of their pixels is, or the ground would show between them in a
         // grid. Clouds with a shape of their own stay soft.
+        float own = -log(max(3.e-4,1.-placed.alpha));
         if (meshInstances[surface & 0x7fffffffu].materialId == 0xffffffffu && eyeSet.z == 0.) placed.alpha = 1.-log(max(3.e-4,1.-placed.alpha));
         // The side in view is lit, not the middle.
-        vec3 seen = placed.p+1.2*sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)))*facingViewer;
+        // Through a flat piece that lies aslant one sees less far.
+        vec3 high = standColor[4].w > 0. ? normalize(placed.p+vec3(0.,6371000.,0.)) : vec3(0.,1.,0.);
+        float tall = sqrt(max(0.,dot(high,placed.cov*high)));
+        float reachesOut = sqrt(max(0.,dot(facingViewer,placed.cov*facingViewer)));
+        if (!isHeap(material)) reachesOut = min(reachesOut,tall/max(.02,abs(dot(facingViewer,high))));
+        vec3 seen = placed.p+1.2*reachesOut*facingViewer;
         vec3 sunward, any;
         getSunLight(sunward,any);
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
-        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick),-facingViewer,length(placed.p-pc.camPos)));
+        // A sheet is one however wide its pieces are, or tiles of two levels would
+        // meet in a line of light and dark.
+        vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick,isHeap(material) ? 0. : 1.,own,rowOf(material)),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
         storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;

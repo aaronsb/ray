@@ -321,7 +321,7 @@ Read [ADR-018](adr/ADR-018-a-planet-of-tiles.md) for how it works.
 (planet (seed 1) (landforms plates (count 12) (seed 4)) (sea 0.71 water))
 ```
 
-This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
+This planet has continents and ocean floors from 12 plates, and 71 % of its surface is under water. All but the first `seed` can be left out. A second `planet` adds to the first, so that scenes can share one, and no property may stand twice. [Continents and seas on a planet](landforms.md#what-a-scene-can-say) has the ranges and the defaults. Such a scene starts on dry land that the planet looks for.
 
 ```lisp
 (clear (box 755.6 -1266 763.6 -396) (margin 1))
@@ -345,6 +345,20 @@ are fine. Other plants, and the ground itself, stay as they were.
   at the ground. It works in landscapes, which are scenes of 32 or more
   meshes without physics or caustics, and all scenes on a land or a planet. They have the air of the Earth, where
   one unit is a meter and the air is densest at y = 0.
+- `(planet (seed 1) (weather warm-front) (cover 0.6))` gives a planet clouds of
+  all kinds. The names are `fair`, `warm-front`, `overcast`, `thunderstorm`,
+  `storm` and `wisps`, and also `high`, `trades`, `tropics`, `polar`,
+  `warm-sector`, `cold-front`, `showers` and `low`. Each puts such weather above
+  the start. Without a name, or with `today`, the sky has one layer of cumulus.
+  `cover` is the share of the planet that clouds cover, 0.6 if left out. It has
+  no effect on the sky without a name.
+- `(substance rust (scatter 0.975 0.9 0.78) (absorb 0.025 0.1 0.22) (ahead 0.889) (back 0.094) (share 0.743))`
+  is matter in suspension, such as dust or smoke. `scatter` and `absorb` are what
+  each unit of optical depth does to red, green and blue. `ahead` and `back` are
+  the mean cosines of the two lobes of a Henyey-Greenstein phase function, `share`
+  is the light in the first, and
+  `(glow r g b)` is light of its own. `(planet (weather fair) (substance rust))`
+  makes all clouds of it.
 - `(wind (speed 9) (azimuth 115))` carries the clouds of a landscape and their
   shadows along, in units per second and in degrees as for the sun. Clouds
   then also roll and change, and the view never comes to rest.

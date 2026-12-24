@@ -1,7 +1,9 @@
 // Planets of some seeds against numbers that were written down once, so that a
 // change to code they share cannot move all of them unnoticed. The numbers of
 // the planets that name no landforms come from main at 9b10e23, before there
-// were other landforms.
+// were other landforms. In the three lines of clouds the area of tiles from afar,
+// every fourth number, is that of ADR-025: small dense pieces in place of wide
+// pale ones, which showed as a grid from orbit.
 //
 // Heights may differ by a millimeter, since the last bit of a sine depends on the
 // system. `reference_test --write` prints the table of the present code. Replace the
@@ -110,7 +112,7 @@ static const std::vector<Line> reference{
     {"seed-1-grown-9", {0, 0, 1752, 9.80882001e+09}},
     {"seed-1-covers-13", {0, 1310, 508, 890, 130, 284, 378, 538, 17, 17, 24}},
     {"seed-1-colors-13", {0.122762515, 0.129532041, 0.0616985478}},
-    {"seed-1-clouds", {48, 50.2824765, 96786.4651, 18127.8654, 48, 55.4420725, 82754.3151, 15527.5989, 48, 47.1864914, 97550.9737, 2781.24944}},
+    {"seed-1-clouds", {48, 50.2824765, 96786.4651, 18100.041, 48, 55.4420725, 82754.3151, 15608.4077, 48, 47.1864914, 97550.9737, 2892.65732}},
     {"seed-7-heights-2", {451.548403, 166.830579, 808.410672, 608.604202, 46.295574, 333.028283, 345.359681, 871.713144, 263.241268}},
     {"seed-7-heights-64", {454.049508, 160.815275, 805.120318, 610.949463, 44.6829529, 329.234024, 346.836088, 879.588018, 260.887011}},
     {"seed-7-heights-4096", {432.887611, 193.483377, 577.037678, 623.430216, 36.2614181, 259.027098, 348.055756, 730.745681, 347.846147}},
@@ -129,7 +131,7 @@ static const std::vector<Line> reference{
     {"seed-7-grown-9", {0, 0, 507, 3.68232053e+09}},
     {"seed-7-covers-13", {0, 1252, 579, 788, 127, 237, 484, 596, 15, 12, 6}},
     {"seed-7-colors-13", {0.128720645, 0.133646665, 0.0615332034}},
-    {"seed-7-clouds", {48, 46.7077301, 80907.8781, 8524.14567, 48, 55.8313685, 89937.9186, 22278.9148, 48, 48.9328249, 102085.39, 9952.55015}},
+    {"seed-7-clouds", {48, 46.7077301, 80907.8781, 8544.94473, 48, 55.8313685, 89937.9186, 22266.7303, 48, 48.9328249, 102085.39, 9993.32}},
     {"plates-heights-2", {435.141122, -4265.35803, -3883.26478, 1608.88605, -5553.29094, 352.573916, 351.79231, 1324.37033, -3229.62704}},
     {"plates-heights-64", {436.280688, -4266.29094, -3883.66117, 1609.614, -5552.00961, 354.469106, 353.095485, 1338.71465, -3228.44841}},
     {"plates-heights-4096", {486.802181, -4230.83178, -3890.68871, 1552.20428, -5566.25767, 308.842895, 341.598627, 1046.96281, -3253.39585}},
@@ -148,7 +150,7 @@ static const std::vector<Line> reference{
     {"plates-grown-9", {0, 0, 3713, 2.27349783e+10}},
     {"plates-covers-13", {0, 1171, 565, 804, 74, 328, 543, 609, 2, 0, 0}},
     {"plates-colors-13", {0.131753787, 0.136035092, 0.0613157049}},
-    {"plates-clouds", {48, 49.0480029, 96786.4651, 17045.9359, 48, 55.314289, 82754.3151, 15211.3581, 48, 47.187887, 97550.9737, 2781.49549}},
+    {"plates-clouds", {48, 49.0480029, 96786.4651, 17007.42, 48, 55.314289, 82754.3151, 15288.5291, 48, 47.187887, 97550.9737, 2892.88489}},
 };
 
 int main(int argc, char** argv) {

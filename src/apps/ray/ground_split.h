@@ -12,12 +12,12 @@ using Vec = Planet::Vec;
 constexpr float fine = 2.2f; // a tile splits when it is closer than this many times its width
 constexpr int room = 1536;   // slots for tiles, those included that have given way
 
-// Below the horizon of a place.
-inline bool hidden(const Planet::Tile& tile, const Vec& from) {
+// Below the horizon of a place, also if things on it are as high as `top`.
+inline bool hidden(const Planet::Tile& tile, const Vec& from, double top = 9000) {
     using land_math::dot;
     const Vec to = tile.origin();
     const double far = std::sqrt(dot(from, from)), away = std::acos(std::clamp(dot(to, from) / (far * std::sqrt(dot(to, to))), -1., 1.));
-    constexpr double low = Planet::radius - 500, high = Planet::radius + 9000;
+    const double low = Planet::radius - 500, high = Planet::radius + top;
     return away - .85 * tile.size() / Planet::radius > std::acos(std::min(1., low / far)) + std::acos(low / high);
 }
 

@@ -484,7 +484,7 @@ struct RayRenderer::SplatPass {
 // Triangles up close and Gaussian levels further away, chosen per instance by
 // size on screen. See splat_levels.h and field/levels.glsl.
 // As in field/clouds.glsl
-static constexpr uint32_t cloudMaterial = 0xfffffff0u, standMaterial = 0xffffff00u;
+static constexpr uint32_t cloudMaterial = 0xffffffd0u, standMaterial = 0xffffff00u;
 struct RayRenderer::LevelPass {
     using Asset = LevelAsset;
     struct Picked {
@@ -689,7 +689,9 @@ struct RayRenderer::LevelPass {
         }
         if (!r.m_land || !r.m_land->weather)
             for (const auto &a : far) farGroup(a, still);
-        else // each stands for many clouds
+        else { // each stands for many clouds
+            for (const auto *n : r.m_land->shown[LiveLand::High])
+                if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
             for (const auto *n : r.m_land->shown[LiveLand::Sky]) {
                 if (n->tile.level > parametric::Weather::cloudLevel) {
                     if (!n->pages.empty()) farGroup(n->asset, r.m_land->anchor(*n));
@@ -703,6 +705,7 @@ struct RayRenderer::LevelPass {
                     if (inView(d, radius)) visible.push_back({r.m_land->skyBase(*n) + uint32_t(i), &a, .4f * scale * focal / std::max(1.f, d.length() - radius), radius, focus.at(d, radius)});
                 }
             }
+        }
         // Coarsen all trees when the splats do not fit, those toward the edges
         // of the picture first. With room for everything all are alike.
         const float finest = r.m_levelPixels, least = finest * focus.edge;

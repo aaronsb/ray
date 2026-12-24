@@ -5,7 +5,7 @@
 #include "world_tree.h"
 #include "splat_levels.h"
 #include "tile_pages.h"
-#include "../../parametric/land/weather.h"
+#include "../../parametric/land/high_clouds.h"
 #include <atomic>
 #include <condition_variable>
 #include <future>
@@ -29,7 +29,9 @@ struct RayRenderer::LiveLand {
     using Tile = Planet::Tile; // a flat land has face 0 alone
     using Vec = Planet::Vec;
     using Weather = parametric::Weather;
-    enum Kind { Ground, Forest, Sky, kinds };
+    // Sky holds the heaps, and High all clouds above them.
+    enum Kind { Ground, Forest, Sky, High, kinds };
+    static bool aloft(Kind k) { return k == Sky || k == High; }
     using Frame = LandFrame;
     struct Plant {
         uint32_t model;
@@ -73,7 +75,7 @@ struct RayRenderer::LiveLand {
 
     // Lays out the slots as meshes and instances. Before the buffers are made.
     // `ball` describes the planet, and without it the land is flat.
-    LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const std::vector<uint32_t>& models, uint32_t covers);
+    LiveLand(RayRenderer& renderer, int64_t seed, const std::optional<parametric::PlanetSpec>& ball, const std::vector<parametric::Clearing::Box>& clearing, const Weather::Look& look, const std::vector<uint32_t>& models, uint32_t covers);
     ~LiveLand();
     void createBuffers();
     void releaseBuffers(); // tiles go too, and come back with the next frame
@@ -103,7 +105,7 @@ struct RayRenderer::LiveLand {
     uint32_t anchor(const Node& n) const { return firstAnchor + uint32_t(n.slot); }
     QVector3D middle(const Node& n) const { return frameOf(n).toScene(n.origin) + frameOf(n).turned(wide(n.middle())); }
     uint32_t skyBase(const Node& n) const { return firstSky + uint32_t(n.slot) * skyEach; }
-    const Frame& frameOf(const Node& n) const { return n.kind == Sky ? sky : frame; }
+    const Frame& frameOf(const Node& n) const { return aloft(n.kind) ? sky : frame; }
     uint32_t groundBase(const Node& n) const { return firstGround + uint32_t(n.slot); }
     // The part of a buffer that holds the Gaussians of tiles.
     void lend(SplatLevels::Splat* to, uint32_t first, uint32_t count);
@@ -112,6 +114,9 @@ struct RayRenderer::LiveLand {
     Land land;
     std::optional<Planet> planet; // instead of the flat land
     std::optional<Weather> weather;
+    std::optional<parametric::HighClouds> high; // where the weather has all kinds
+    std::array<uint32_t, Weather::substances> rows{}; // of its substances in the table of suspensions
+    uint32_t heaps = 0; // the row of the low clouds
     Frame frame, start;
     Frame sky;           // of the clouds, as they were at skyTime
     double skyTime = 0;  // since then the shader moves them
@@ -156,7 +161,7 @@ struct RayRenderer::LiveLand {
     float closer(const Node& n) const;
     float magnified(const QVector3D& d, float radius) const;
     float magnified(const Node& n) const;
-    bool hidden(const Tile& tile, const Vec& from) const; // below the horizon
+    bool hidden(const Tile& tile, const Vec& from, Kind kind) const; // below the horizon
     void makeSky(Node& n) const;
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;
     void placeClouds(VkCommandBuffer cmd, Node& n);
