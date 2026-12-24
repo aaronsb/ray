@@ -46,6 +46,8 @@ class TileStore {
         Residency::Handle at, parent, grass;
         uint64_t round = 0;               // the last walk that asked for it
         bool shown = false;
+        uint64_t since = 0;               // the first frame that wanted it, until it counts in delay
+        bool foreseen = false;            // it was asked for early
         bool busy = false;                // threads have it, or it waits in their line
     };
 
@@ -101,6 +103,11 @@ class TileStore {
         follow(put);
         grass.clear();
     }
+
+    // Frames from the first that wants a tile to the one that can draw it, on
+    // average over the last dozens that had to be made and that nobody asked for
+    // early. 0 before the first.
+    float delay() const { return late; }
 
     // ---- When too much is wanted
 
@@ -193,7 +200,7 @@ class TileStore {
     std::unordered_map<uint64_t, uint32_t> before;
     int64_t open = 0;
     bool least = false, pinned = false;
-    float trading = 0;
+    float trading = 0, late = 0;
     uint64_t now = 0, round = 0, allowed = 0, fixed = 0;
     uint64_t earlier = 0; // bytes held 64 frames ago
 
