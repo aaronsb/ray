@@ -12,19 +12,19 @@ Reversibility: the rules are reversible, the split into a library is costly to u
 
 Ray draws a Cornell box and a planet, but not a box on the planet. The engine should serve both ends and everything between them: a flat plane with a few parts that fall, a box with nothing around it, a tower room with a town and a valley outside its window. Going from one to the other should not be noticed.
 
-Today one flag, `manyInstances`, decides for the whole scene. It is on for every scene with land. It then picks the tracing, the light and the air of every surface in the scene. With it on, `surfaces.glsl` gives each surface the light of a landscape, which knows leaves overhead but no roof.
+Today one flag, `manyInstances`, decides for the whole scene. It is on for every scene with land. It then picks the tracing, the light and the air of every surface in the scene. With it on, `surfaces.glsl` gives each surface the light of a landscape, which accounts for leaves overhead but not for a roof.
 
 ## Proposed decision
 
 1. **The unit is a scope.** A scope is a frame with optional parts: objects, materials, surroundings (air, gravity, wind, sun), a generator (land, weather), physics, and child scopes. A part that is absent costs no memory and no GPU time. A Cornell box is one small scope. A planet is a scope whose generator makes child scopes, its tiles, near the camera. The same scope can be placed many times.
-2. **An opening joins two scopes.** A door, a window or an arch is a part of the edge of a scope through which light and sight pass. A meadow has no walls, so its opening is everything around it. A field, a courtyard, a cloister and a closed room are therefore one model with openings of different sizes, and not two modes.
+2. **An opening joins two scopes.** Other engines call it a [portal](https://en.wikipedia.org/wiki/Portal_rendering). A door, a window or an arch is a part of the edge of a scope through which light and sight pass. A meadow has no walls, so its opening is everything around it. A field, a courtyard, a cloister and a closed room are therefore one model with openings of different sizes, and not two modes.
 3. **What a scope may cost follows from what it changes here.** For the eye that is the share of the picture it covers through the openings. For a surface it is the light it brings through them. Both are solid angles, and both fall off without a step. From the back of a room through its doorway to the open they grow from almost nothing to everything, so nothing has to switch.
-4. **Sight and light through an opening are separate questions.** The eye needs the far valley sharp, but only inside the narrow cone of the window. The walls need it blurred, but from all sides. So splats outside the cone are left out, and the light that enters is kept as Gaussians on the opening. The room then has an area light, and does not ask the valley again for every surface.
+4. **Sight and light through an opening are separate questions.** The eye needs the far valley sharp, but only inside the narrow cone of the window. The walls need it blurred, but from all sides. So splats outside the cone are left out, and the light that enters is kept as Gaussians on the opening. The room then has an area light, and its surfaces need no rays into the valley.
 5. **Sight follows its path, also by way of a mirror.** What the camera can see is not what lies inside its cone. A flat mirror is an opening too: behind it stands the same world, turned over. The camera is mirrored at its plane and looks out through its frame, with the splats, the levels and the focus of any other view. The path of openings and mirrors then decides what is loaded and how finely. Curved mirrors have no single mirrored camera. Their rays get wider and need coarser Gaussians.
 6. **The Gaussians on an opening work in both directions.** Seen from the valley at night, they are the lit window. A town of rooms can shine without loading one of them.
 7. **The outside is renewed when it would be wrong by something visible,** a pixel of place or a small step in brightness, and not in every frame. For a picture of 1,000 lines over 45 degrees and a walking pace of 1.4 m/s, a thing 1 km away moves by one pixel in .6 seconds, and one 5 km away in 3 seconds. Turning the head needs no renewal, since splats keep their place in the world. The time this frees belongs to the scope the camera is in.
 8. **What can be reached soon stays loaded, though coarse.** Leaving through the door must not show an empty valley. The detail kept depends on the time it takes to get there and not on whether it is in view.
-9. **The code gets three layers.** *World* knows scopes, places and generators and nothing of graphics. *Residency* decides what is loaded, by point 3 and one budget for all of it. *Renderer* draws and lights what is there. The editor and the viewer use the library as any other program would.
+9. **The code gets three layers.** *World* holds scopes, places and generators and does not depend on graphics. *Residency* decides what is loaded, by point 3 and one budget for all of it. *Renderer* draws and lights what is there. The editor and the viewer use the library as any other program would.
 
 ## What is Ray and what is not
 
@@ -38,17 +38,17 @@ Ray draws the reality it is given. It does not decide what that reality is. Ther
 | Draws a body of liquid with its waves, depth and mirror | Says where liquid stands, up to which level, and which one it is |
 | Draws clouds and air, and carries light through them | Says which clouds stand where, and how the wind moves them |
 | Draws a surface from its color, height and roughness | Brings the surface: limestone, bark, sand |
-| Decides what is worth its time and memory here | Answers for any place and size, and says what the answer costs |
+| Decides what gets time and memory here | Gives data for any place and size, with an estimate of its cost |
 
 The land, the weather and the climate in this repository are such generators. They are simple on purpose: they exist so that the engine has something to draw while it is built, and they are meant to be replaced. They may use nothing that another generator could not use as well. When an idea needs a better simulation, the question for Ray is only whether it could draw the result.
 
-Two tests keep this honest. One is a generator of something that is no world, without ground, sun or up. The other is a height map of a real place from a file, made by tools that know nothing of Ray. Both have to work through the same interface as our own land.
+Two tests check this separation. One is a generator of something that is no world, without ground, sun or up. The other is a height map of a real place from a file, made by tools that were not written for Ray. Both have to work through the same interface as our own land.
 
 ## Entities come in modules
 
 What a world is made of comes in modules that can be loaded or left out. A new idea is a new module, and the engine does not change for it.
 
-| Module | Brings | Reads, if somebody offers it |
+| Module | Brings | Reads, if a module publishes it |
 | --- | --- | --- |
 | Landforms | The shape of the ground: mountains, valleys, craters, dunes | How hard the rock is |
 | Geology | What the ground is made of: rock, soil, ice, sand, and how it breaks | Shape of the ground |
@@ -59,17 +59,17 @@ What a world is made of comes in modules that can be loaded or left out. A new i
 | Abstract things | Spheres, gems, teapots, solids cut from each other | Nothing |
 | Physics | How things move, fall, bounce and rest | What is solid here, gravity, wind, liquids |
 
-Landforms and geology are apart because the shape is what people will most want to replace, by a height map of a real place or by somebody's simulation of plates and erosion, while the rock and all that grows on it stay. Two modules may read from each other, as these two do. Then one of them answers first with a coarse value that does not need the other.
+Landforms and geology are apart because the shape is what people will most want to replace, by a height map of a real place or by somebody's simulation of plates and erosion, while the rock and all that grows on it stay. Two modules may read from each other, as these two do. Then one of them first gives a coarse value that does not need the other.
 
-Physics is a module of a second kind. The others say what is there, and physics says what happens to it. It asks for what is solid near a body, at the size and speed of that body, and gets it from whoever publishes it: land, houses, trunks or a teapot. It gives back where things are now and what touched what, which others can use, such as wear on a path or rings on a lake. Without it the world stands still and everything else works. Bullet is one way to do it. Something simpler for leaves and hail, or a better solver, can take its place or work beside it.
+Physics is a module of a second kind. The others say what is there, and physics says what happens to it. It reads what is solid near a body, at the size and speed of that body, from any module that publishes it: land, houses, trunks or a teapot. It publishes where things are now and what touched what, which other modules can use, such as wear on a path or rings on a lake. Without it the world stands still and everything else works. Bullet is one way to do it. Something simpler for leaves and hail, or a better solver, can take its place or work beside it.
 
-1. **A module answers the engine's two questions** for its own things: what lies in this box down to this size, and what light is around it. It brings its models, surfaces and specs along.
-2. **Modules do not know each other by name.** Vegetation needs the slope and the soil, clouds need the relief, a house needs level ground. So a module publishes fields (height, slope, soil, moisture, what is taken) and states which fields it reads. The order in which modules answer follows from that. Vegetation without a geology module stands on whatever offers a height, a teapot for example.
+1. **A module implements the engine's two queries** for its own things: what lies in this box down to this size, and what light is around it. It brings its models, surfaces and specs along.
+2. **Modules do not refer to each other by name.** Vegetation needs the slope and the soil, clouds need the relief, a house needs level ground. So a module publishes fields (height, slope, soil, moisture, what is taken) and states which fields it reads. The order in which modules run follows from that. Vegetation without a geology module stands on anything that publishes a height, a teapot for example.
 3. **A field that nobody publishes has a plain default,** so that every module works alone and can be tested alone.
-4. **The engine stays the judge of cost.** A module says what an answer costs. How much of it is made, kept and drawn is decided for all modules by the same rank.
+4. **The engine sets the priorities.** A module estimates the cost of a result. How much of it is made, kept and drawn is decided for all modules by the same priority.
 5. **Folders first, plugins later.** The first step is a folder and an interface for each module in this repository, built with Ray. Loading a module that was built elsewhere needs an interface of plain data that stays stable, and comes once three modules use it without trouble.
 
-6. **A module lists its parameters,** each with a name, a unit, a range, a default and a line on what it means in the world: how thick a liquid is, how much of the sky is covered, what the trees are made of. The scene sets them, and the panel shows them as controls without code of its own. A world is then a short text file with modules and their settings, and other settings make another world: a planet of rock candy with lakes of syrup needs no new code. Settings about cost and quality belong to the engine and not to a module.
+6. **A module lists its parameters,** each with a name, a unit, a range, a default and a line on what it means in the world: how thick a liquid is, how much of the sky is covered, what the trees are made of. The scene sets them, and the panel shows them as controls without code of its own. A world is then a short text file with modules and their settings, and other settings make another world: a planet of other materials with lakes of another liquid needs no new code. Settings about cost and quality belong to the engine and not to a module.
 
 The primitive shapes are the simplest module and the first to move, since they need no fields at all. The land of today is several modules in one: landforms, geology, plants and weather are taken apart along the fields that they read from each other.
 
@@ -86,7 +86,7 @@ The test is not how the folders are called. It is whether somebody can clone Ray
 | `app` | Viewer, editor and terminal, with Qt | All of the above, as any other program would |
 | `examples` | Programs of a page or less, built outside of the engine | `include/ray` |
 
-The engine knows no module, pattern or app by name. An example with a module of its own is built as a test, against an installed Ray and not against the source. If that fails, the folders are decoration.
+The engine refers to no module, pattern or app by name. An example with a module of its own is built as a test, against an installed Ray and not against the source. If that fails, the folders do not separate anything.
 
 **A pattern is a kind of application that works as it is.** It names the modules it needs, their defaults, how one moves in it, a first scene to open, and the views that the scheduler is tested with. To start something of their own, people copy the pattern that is nearest.
 
@@ -106,7 +106,7 @@ Patterns can stand in each other, since each is a scope. The Cornell box in the 
 
 ## One measure: the angle
 
-Every rank above is an angle, seen from the place that asks. Meters decide nothing by themselves.
+Every priority above is an angle, seen from the place that is drawn or lit. Meters decide nothing by themselves.
 
 | Question | Angle |
 | --- | --- |
@@ -123,7 +123,7 @@ Today only part of the engine works like this. The level of a tree and the width
 
 Light that has come through an opening is a source inside the room from then on. The Gaussians on the opening light the walls, the walls light each other, and no ray has to go back to the valley.
 
-The number of bounces worth following can be worked out beforehand. At each bounce the walls keep the share `k = r (1 - A / S)`, with `r` the mean reflectance of the walls, `A` the area of the openings and `S` that of all walls. The rest goes into the stone or out again. After `n` bounces `k^n` of the light is left, and its sum over all bounces is `1 / (1 - k)`. So the light field can stop where the rest is too small to see, and add that rest as an even glow.
+The number of bounces worth following can be worked out beforehand. At each bounce the walls keep the share `k = r (1 - A / S)`, with `r` the mean reflectance of the walls, `A` the area of the openings and `S` that of all walls. The rest goes into the stone or out again. After `n` bounces `k^n` of the light is left, and its sum over all bounces is `1 / (1 - k)`. So the light field can stop where the rest is too small to see, and add that rest as an even ambient light.
 
 | Walls | `k` in the closed test room | Bounces until 10 % is left | Until 1 % is left |
 | --- | ---: | ---: | ---: |
@@ -133,7 +133,7 @@ The number of bounces worth following can be worked out beforehand. At each boun
 
 The same sum says how bright the room has to be. The land outside sends back about a fifth of the light that falls on it. If all of the hole shows land, the walls of the test room get on average .5 % of the light outside, which is 7 to 8 stops darker. This assumes that light spreads evenly in the room, so it holds for the mean and not for the wall beside the hole.
 
-## Scope, rank and schedule
+## Scope, priority and schedule
 
 The rules above say what matters. These say when work is done for it. Nothing is drawn only because it exists.
 
@@ -146,15 +146,15 @@ The rules above say what matters. These say when work is done for it. Nothing is
 | In the scope of the camera | Everything | First in every frame |
 
 - **Solid has to be certain.** A wall, a rock or a bulkhead hides what is behind it. Leaves and glass do not. In doubt a thing counts as visible.
-- **Outside the view, the world is the light it sends.** A slope behind the camera needs no trees, only the light that leaves it toward here. That is a few Gaussians with a color and a direction, and it is all the walls of a room ask for.
-- **Hidden is not absent.** A tree beside the window is out of sight and still throws its shadow on the floor. Sight, light and shadow therefore have a rank each, and a thing is dropped when all three are low.
-- **A table holds the ranks for the place of the viewer.** Its key is a cell of space and the path of openings and mirrors. Its entries are what counted from there: a tree that covers part of the window, the sky behind it. Drawing fills it, since the GPU already knows which splats ended up in the picture. Coming back to a place finds the answer ready.
-- **A wrong rank shows as something coarse, never as a hole.** Everything reachable has a coarse form in memory.
-- **There are three places to keep things.** Video memory has what is drawn now and next. System memory has what can be reached soon, and the light that was worked out for it. What a seed can make again may be forgotten.
+- **Outside the view, only the light of a thing counts.** A slope behind the camera needs no trees, only the light that leaves it toward here. That is a few Gaussians with a color and a direction, and the walls of a room need no more.
+- **Hidden is not absent.** A tree beside the window is out of sight and still throws its shadow on the floor. Sight, light and shadow therefore have a priority each, and a thing is dropped when all three are low.
+- **A table caches the priorities for the place of the viewer.** Its key is a cell of space and the path of openings and mirrors. Its entries are what counted from there: a tree that covers part of the window, the sky behind it. Drawing fills it, since the GPU already records which splats ended up in the picture. A return to a place finds its entries in the cache.
+- **A wrong priority shows as something coarse, never as a hole.** Everything reachable has a coarse form in memory.
+- **There are three places to keep things.** Video memory has what is drawn now and next. System memory has what can be reached soon, and the light that was worked out for it. What a seed can make again may be dropped.
 
 Parts of this exist: splats behind others are left out, the focus of detail leads a turn by .3 seconds, light is remembered per surface and for lamp places in system memory. Each has its own list and its own limits today. One scheduler with one budget replaces them.
 
-Other engines show that the parts work. Quake stored for each place which others can be seen from it. Unreal's Nanite tests first what the last frame showed, then the rest against its depth, and Lumen renews its stored light within a budget. Virtual textures load what the last frame asked for. To our knowledge none of these ranks light, sight and shadow by one measure from a room to a planet. That is the part to prove.
+Other engines show that the parts work. Quake stored for each place which others can be seen from it, its [potentially visible set](https://en.wikipedia.org/wiki/Potentially_visible_set). Unreal's Nanite tests first what the last frame showed, then the rest against its depth, and Lumen renews its stored light within a budget. Virtual textures load what the last frame requested. To our knowledge none of these orders light, sight and shadow by one measure from a room to a planet. That is the part to prove.
 
 ## Evidence, 23 December 2026
 
@@ -169,31 +169,31 @@ A room of 8 x 8 x 4 m was put above the first valley, with two open windows to t
 
 - The view out is right: valley, clouds and shadows stand in the window without a seam.
 - The light inside is wrong. Walls are flat, corners are not darker, the red wall gives no color to the floor, and the floor has the blue of the open sky. Without the planet the same room has all of that except the sky.
-- The cost is the wrong way round. Facing the corner, nothing of the valley is seen, and the frame still costs more than the open valley.
+- The cost does not follow what is visible. Facing the corner, nothing of the valley is seen, and the frame still costs more than the open valley.
 - Most of that is one switch. A land without shapes, lamps or glass gets a small shader of its own, in which all other code is left out. One shape anywhere gives every pixel the large one. The valley with a single stone of 1 m behind the camera takes 24 to 28 ms and without it 13 to 15 ms, and the camera pass alone goes from 7 to about 20 ms.
 - The crowded ray tree is a second fault. Any shape counts as a mirror that may look anywhere, so all plants are kept. Trimming them from 80,800 to 3,200 saved 2 or 3 ms at most, which is within the spread of these readings.
 - A second test closes the room but for a hole of 1.4 x 1.8 m, with a flat mirror outside at 45 degrees. From inside, the only sight of the valley is by way of the mirror. Trees up to about 700 m are right. The hills behind them are bare, since rays from a mirror meet triangles and no Gaussians, and the clouds are grainy. The room is evenly gray where it should be nearly dark. A frame takes 32 to 35 ms, against 15 to 16 ms for the same view without room and mirror.
-- A long lens shows the limits in meters. The ridge at a focal length of 200 mm in place of 30 has trees of a few smooth blobs. The frame draws 36,000 Gaussians out of 2 million allowed and takes 10 ms, so the time for finer ones is there. A small window and a mirror far away ask the same question as this lens.
+- A long lens shows the limits in meters. The ridge at a focal length of 200 mm in place of 30 has trees of a few smooth blobs. The frame draws 36,000 Gaussians out of 2 million allowed and takes 10 ms, so the time for finer ones is there. A small window and a mirror far away have the same problem as this lens.
 - The scene uses 5.6 GB of video memory, the room alone .4 to .5 GB.
 
-### A stone costs a stone, tried on `explore/scopes`
+### A small shape adds a small cost, tried on `explore/scopes`
 
-Both shaders run over the picture. For each block of 16 x 16 pixels they ask the same question, whether a ray through it can meet the box around a shape or the shadow of that box, and only one of them goes on. The valley with the stone behind the camera takes 14 to 17 ms, against 24 to 28 before and 13 to 15 without the stone. A tower, a slab and a mirror ball in view look the same as before. Five of six GPU suites passed at once. `light_field` failed in the full run with the extra frame of issue 17, in a scene without land, and passed alone.
+Both shaders run over the picture. For each block of 16 x 16 pixels they make the same test, whether a ray through it can meet the box around a shape or the shadow of that box, and only one of them goes on. The valley with the stone behind the camera takes 14 to 17 ms, against 24 to 28 before and 13 to 15 without the stone. A tower, a slab and a mirror ball in view look the same as before. Five of six GPU suites passed at once. `light_field` failed in the full run with the extra frame of issue 17, in a scene without land, and passed alone.
 
 Facing the corner in the room still takes 15 to 18 ms, since every pixel there meets a wall.
 
 ### Light by scope, tried on `explore/scopes`
 
-Shapes in a landscape keep measured patches of light, as the walls of a room without land do. A measuring ray goes on by way of mirrors, brings back the light of land and sky, and adds what a wall already knows, so that all bounces count. The corners of the room are now dark, light falls off from the window, and the closed room with the mirror is nearly black.
+Shapes in a landscape keep measured patches of light, as the walls of a room without land do. A measuring ray goes on by way of mirrors, brings back the light of land and sky, and adds the light stored for the wall it meets, so that all bounces count. The corners of the room are now dark, light falls off from the window, and the closed room with the mirror is nearly black.
 
-| View | Without this light | With it | Walls asked first, and a shader for matte shapes |
+| View | Without this light | With it | Walls tested first, and a shader for matte shapes |
 | --- | ---: | ---: | ---: |
 | In the room, looking out | 20 to 22 ms | 28 ms | 16 to 18 ms |
 | The same without the glass ball | 20 to 22 ms | - | 11 ms |
 | Facing the corner | 15 to 18 ms | 23 to 28 ms | 13 to 14 ms |
 | The closed room, by way of the mirror | 32 to 35 ms | 30 to 33 ms | 21 to 23 ms |
 
-- Most of the time went into the order of questions. A ray searched all plants and only then asked for the wall in front of it. That is point 1 of the table above, that nothing is looked for behind something solid.
+- Most of the time went into the order of the tests. A ray searched all plants and only then tested the wall in front of it. That is the first row of the table above, occlusion: nothing is searched behind something solid.
 - Facing the corner is within 1 ms of its limit of 13 ms.
 - Not met: the walls of the closed room have .9 % of the light in the hole, and the sum above gives 1.5 %. It leaves out that the hole is .4 m deep, so a traced reference has to decide.
 - Rays from mirrors still meet no Gaussians, so far hills in the mirror are bare.
@@ -207,16 +207,16 @@ The ridge at 30 mm, then twice at 200 mm with a return to 30 mm in between. The 
 | 30 mm | 10 ms | 10 ms | 3.2 million | 3.2 million |
 | 200 mm | 3.5 ms | 10 ms | 26,000 | 3.3 million |
 
-- The long lens now shows branches where there were blobs, and costs what the ordinary view costs. The same number of pixels asks for the same number of Gaussians.
+- The long lens now shows branches where there were blobs, and takes as long as the ordinary view. The same number of pixels needs the same number of Gaussians.
 - The first look through the long lens has most of the fine trees after .3 seconds and all tiles within a second. The second look has them all at .3 seconds, since nothing else needed their place.
-- At 30 mm the choice of tiles is the same as before. The buffer keeps the fine ones, 21.5 instead of 17.7 million Gaussians of 24, until something else asks for the room.
+- At 30 mm the choice of tiles is the same as before. The buffer keeps the fine ones, 21.5 instead of 17.7 million Gaussians of 24, until something else needs the room.
 - Shadows on far ground are still as coarse as their map, which the long lens shows.
 
 ## First experiments
 
 The tower room is the test. Limits set beforehand:
 
-1. **A stone costs a stone.** Pixels are sorted by what they can meet, so that those of the valley keep the small shader. The valley with the stone behind the camera takes at most 1 ms more than without.
+1. **A small shape adds a small cost.** Pixels are sorted by what they can meet, so that those of the valley keep the small shader. The valley with the stone behind the camera takes at most 1 ms more than without.
 2. **The angle decides, also for tiles.** The ridge at 200 mm shows single branches where a camera as much closer with the normal lens would. At 30 mm the picture stays as it is, and so does the memory for tiles, since what lies outside a narrow view gives way.
 3. **Light for each surface by its scope.** Walls inside use the light field for rooms, fed by the sky and the sun through the windows. The corner is darker than the middle of the wall, the red wall colors the floor, and the valley outside stays the same picture.
 4. **Behind a wall.** Facing the corner takes at most 2 ms more than the room without the planet.
