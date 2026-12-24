@@ -70,25 +70,35 @@ The start takes about 0.7 s longer. The plates, the level of the sea and the sea
 
 ### Coasts from orbit
 
-The outline of a coast is the main thing one sees from orbit, and it needs finer tiles than the land beside it. A tile that lies partly under water and shows in the picture splits until its cells are at most 2 pixels wide. This holds for tiles 33 km wide or more. All other ground splits by its distance, and by the number of lines and the focal length once a picture needs more than 1,200 lines through a lens of 30 mm. The rules are in [ground_split.h](../src/apps/ray/ground_split.h).
+The outline of a coast is the main thing one sees from orbit, and it needs finer tiles than the land beside it. A tile that lies partly under water and shows in the picture splits until its cells are at most 2 pixels wide, except where one of the two limits below stops it. This holds for tiles 33 km wide or more. From 5,000 km it costs about .8 ms on the graphics card. All other ground splits by its distance, and by the number of lines and the focal length once a picture needs more than 1,200 lines through a lens of 30 mm. The rules are in [ground_split.h](../src/apps/ray/ground_split.h).
 
 Two limits keep that in bounds.
 
 - **Slots.** There is room for 1,536 tiles of ground, those included that have split. When a view asks for more than 1,400, coasts give way before anything else, down to the rule for all ground. They come back while fewer than 1,250 are asked for.
-- **Mountains.** They stand about 40 km apart. Cells of 4 km show them and cells of 8 km do not. Where the ground around a coast has cells of 8 km or more, the coast stops at 8 km too, or the mountains beside it would stand out as a patch of pale lines. Between about 1,200 and 2,300 km above the ground, the cells of a coast can therefore be up to 10 pixels wide.
+- **Mountains.** They stand about 40 km apart. Cells of 4 km show them and cells of 8 km do not. Where the ground around a coast has cells of 8 km or more, the coast stops at 8 km too, or the mountains beside it would stand out as a patch of pale lines. That applies to coasts more than about 1,150 km away. Cells of 8 km look 2 pixels wide from about 5,000 km, and wider from closer by.
 
-Slots that a view asks for, by [tests/ground_split.cpp](../tests/ground_split.cpp), with a lens of 30 mm:
+The widest cells of a coast, looking straight down at 997 lines through a lens of 30 mm, worked out without the viewer:
+
+| Height, km | 500 | 800 | 2,000 | 3,000 | 4,000 | 5,000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Width, pixels | 2.0 | 7.7 | 4.4 | 3.2 | 2.4 | 2.0 |
+
+A window starts with full coasts and gives some up if it has to. A picture for a file waits for all tiles in its first frame, where no slot comes free again. So it starts without finer coasts and adds them while fewer than 1,250 tiles are asked for.
+
+Slots that a view asks for once it has come to rest, counted by [tests/ground_split.cpp](../tests/ground_split.cpp), with a lens of 30 mm:
 
 | View | 997 lines, without the rule | 997 lines | 2,160 lines, without the rule | 2,160 lines |
 | --- | ---: | ---: | ---: | ---: |
-| The start, on foot | 1,049 | 1,256 | 1,421 | 1,421 |
-| The start, 900 m | 994 | 1,211 | 1,375 | 1,375 |
+| The start, on foot | 1,049 | 1,256 | 1,421 | 1,441 |
+| The start, 900 m | 994 | 1,211 | 1,375 | 1,395 |
 | 20 km | 536 | 884 | 767 | 1,384 |
 | 400 km | 264 | 645 | 417 | 1,357 |
-| The coast, **K** | 1,139 | 1,221 | 1,555 | 1,555 |
+| The coast, **K** | 1,139 | 1,221 | 1,555 | 1,559 |
 | The orbit, **O** | 51 | 355 | 149 | 375 |
 
-In the viewer no tile of ground went without a slot in these views. Two were not looked at with that count: the start on foot, and 20 km at 2,160 lines. What does run short at the start is the buffer for Gaussians, with and without the rule for coasts. At 997 lines the extra detail in the middle of the picture then comes and goes, and at 2,160 lines whole trees end at 200 m and not at 700.
+The start on foot and **K** at 2,160 lines need more than 1,400 by the rule for all ground alone.
+
+In the viewer no tile of ground went without a slot in these views, at 997 and at 2,116 lines. Two were not looked at with that count: the start on foot, and 20 km at 2,160 lines. What does run short at the start is the buffer for Gaussians, with and without the rule for coasts. At 997 lines the extra detail in the middle of the picture then comes and goes, and at 2,160 lines whole trees end at 200 m and not at 700.
 
 Tiles differ in color along a shared edge, since each takes the mean color of its own cells. From orbit that can show as a faint straight line inside a continent. It is no gap.
 

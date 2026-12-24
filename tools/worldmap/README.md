@@ -48,7 +48,7 @@ with open("earth.map", "wb") as f:
 
 ## Other classes
 
-A world where methane falls, or where nothing does, brings its own table. The line `classes titan.txt` in the climate names it, next to the map, and `--classes` names one by hand. [koppen.txt](koppen.txt) is the table for the Earth. It numbers the classes of [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) from 1 to 30 as the map of [Beck and others 2018](https://doi.org/10.1038/sdata.2018.214) does, so such a map can be read. Its colors are our own, because the files of that map state no license. Its lines are:
+A world where methane falls, or where nothing does, brings its own table. The line `classes titan.txt` in the climate names it, next to the map, and `--classes` names one by hand. [koppen.txt](koppen.txt) is the table for the Earth. It numbers the classes of [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) from 1 to 30 as the map of [Beck and others 2018](https://doi.org/10.1038/sdata.2018.214) does, so such a map can be read. Its words are the names of the classes after Peel and others, shortened, and in part put in other words, such as "wet" for "without dry season". Its colors are our own, because the files of that map state no license. Its lines are:
 
 - `title` and what the legend is called
 - `group`, letters, red, green and blue from 0 to 255, and words
