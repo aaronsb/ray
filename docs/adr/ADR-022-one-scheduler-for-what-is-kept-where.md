@@ -10,7 +10,7 @@ Reversibility: reversible, each kind of data can go back to its own rule. The in
 
 ## Context
 
-A planet needs more data than fits on a graphics card, so Ray makes a part of it, sends it and drops it again. Every kind of data has its own way of doing so today: slots for ground, a list of gaps for Gaussians, a pool for lamp places, a hash table for bounce light. No part of Ray knows the sum.
+A planet needs more data than fits on a graphics card, so Ray makes a part of it, sends it and drops it again. Every kind of data has its own way of doing so today: slots for ground, a list of gaps for Gaussians, a pool for lamp places, a hash table for bounce light. No part of Ray tracks the total.
 
 That showed when vertices and triangles, 648 MB that each ray reads, turned out to lie in system memory. In video memory a frame at the shore of a lake takes 17.4 to 18.1 ms instead of 19.9 (commit 6dee70e, which counts 632 MB because its log divides KiB by 1,000).
 
@@ -39,14 +39,14 @@ Places in the code are those of `explore/cornell` at c6279cb, in `src/apps/ray`.
 | Maps of shadow, canopy, hills and clouds | 210 MB, and the same again as a spare | Threads, 115 ms a refresh | Every frame | Video memory, written in place, then copied there | Fixed, all of it is renewed | Clean |
 | Gaussians drawn in this frame | .6 GB | The card | Within the frame | Video memory | Coarser levels | Derived |
 | Patches of bounce light | 25 MB, 43 MB with reflections, 83 MB with glass or metal | The card, 192 patches a frame | Every frame | Video memory only | A patch out of view gives way after a few frames | Dirty |
-| Which places see the sun | 84 MB | The card, by rays | Every frame | Video memory only | The answer out of use | Dirty, quick to ask again |
-| Which cells see a lamp | 18 MB | The card, by rays | Every frame | Video memory only | Cells out of use for 1,200 frames are freed | Dirty, quick to ask again |
+| Which places see the sun | 84 MB | The card, by rays | Every frame | Video memory only | The entry out of use | Dirty, quick to measure again |
+| Which cells see a lamp | 18 MB | The card, by rays | Every frame | Video memory only | Cells out of use for 1,200 frames are freed | Dirty, quick to measure again |
 | Places of lamps | 2.1 MB each, 128 on the card, 1,024 in system memory | The card | Every frame | Both. Copied out and back by the card | The place out of use for longest | Dirty, written back |
 | Materials, lights, shapes | Kilobytes | Scene file, tracks | By each hit | System memory | Fixed | Clean |
 | Textures and loaded captures | At most a quarter of video memory for textures, 144 bytes a Gaussian | Files, at the start | Every frame | Video memory | Left out, with a warning | Clean |
 | Baked sets of textures, likely to come | About 157 MB for one set of 4096 x 4096 with color, height and roughness (4, 2 and 1 bytes) and its mip levels | Files | By each hit, a few pages of one level | Not there yet | Not there yet | Clean |
-| Counts of what was asked and drawn | A few words a frame | The card | By the processor, two or three frames later | System memory | - | News |
-| Pictures | 4 bytes a pixel | The card | On request | System memory, then a file. Ray waits for the card | - | News |
+| Counts of what was asked and drawn | A few words a frame | The card | By the processor, two or three frames later | System memory | - | Feedback |
+| Pictures | 4 bytes a pixel | The card | On request | System memory, then a file. Ray waits for the card | - | Feedback |
 
 Sources: sizes from `live_land.h:66`, `splat.cpp:491` and `:162`, `light_field.h`, `light_memory.h`, `shadow_cache.cpp`, `world_tree.h`, `transform.h`, `physics_scene.h:25`, `image_textures.cpp:33`. Counts of a planet from the start of a log (12,600,393 vertices, 15,273,155 triangles, 385,025 instances). Times to make a tile were measured on one thread of the processor, on 23 December 2026, with a test program outside this repository, while the machine was partly busy. The time of a refresh is the mean of 64 in one flight from the ground to 400 km. The size of hierarchies is worked out from the formula in [RADV 26.3.1](https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-26.3.1/src/amd/vulkan/radv_acceleration_structure.c), not read from the running program. System memory follows from the order of memory types in the same driver.
 
@@ -55,9 +55,9 @@ Six things stand out:
 - **The largest item is one that nobody listed.** Hierarchies of ground reserve about 1.4 MB a slot, for the worst tree that the driver might build. The best tree would need about 1 MB.
 - **A planet uses 5.8 to 6.0 GB of video memory,** and 6.5 to 6.6 since vertices moved there (figures of `--stats`, 23 December). All buffers get their size at the start from constants. Ray asks the driver for its budget, but only to show it (`frame_stats.cpp:52`). When a buffer does not fit, Ray stops (`ray_renderer.cpp:3344`).
 - **There are three orders for one question,** all in `live_land.cpp`. Threads make the tile that looks largest first (line 421). Tiles are sent coarse ones first (642). They are dropped by last use (743 and 919).
-- **A lack in one place is answered in another.** Any tile that finds no room makes the forest coarser (lines 688 to 695). When it was ground that found no slot, this frees nothing that ground could use.
+- **A shortage of one resource is met by cutting another.** Any tile that finds no room makes the forest coarser (lines 688 to 695). When it was ground that found no slot, this frees nothing that ground could use.
 - **Free room is not always usable room.** In six logged runs with fast flights and jumps, tiles found no place in 1 to 234 frames each. In all of these frames but one, 1.2 to 1.5 million places for Gaussians were free, judging by the size that the buffer had in the code of that hour. In one run, slots for ground and trees were left too. A tile needs one gap for all its Gaussians, 23,000 on average for the largest kind, so the free room was probably in pieces. The logs do not show the gaps.
-- **System memory forgets too early.** A tile that nobody asks for is deleted after 1,200 frames, or 20 seconds at 60 frames a second (`live_land.cpp:729`), whether memory is short or not. Ray held at most 3 to 6.7 GB in the runs with `--stats`, on a machine with 130.
+- **System memory evicts too early.** A tile that nobody asks for is deleted after 1,200 frames, or 20 seconds at 60 frames a second (`live_land.cpp:729`), whether memory is short or not. Ray held at most 3 to 6.7 GB in the runs with `--stats`, on a machine with 130.
 
 ## How far paging carries
 
@@ -66,19 +66,19 @@ Six things stand out:
 | Page table | A tile knows its slot or its first Gaussian. The lists of a frame carry these numbers to the card | Yes, and tiles need no lookup for each read. Textures will, since a ray may hit any place of them |
 | Working set | All tiles the camera asks for, and their parents | Better than in paging: it follows from the camera and need not be guessed from the past |
 | Fault | A tile is wanted and not ready | No, see below. The coarser parent is drawn |
-| Prefetch | The focus leads a turn by .3 seconds, lamps look .6 seconds ahead | Yes. Movement along a path is not foretold yet |
+| Prefetch | The focus leads a turn by .3 seconds, lamps look .6 seconds ahead | Yes. Movement along a path is not predicted yet |
 | Clean and dirty | Tiles are clean, collected light is dirty | Yes, and this is the most useful idea of all |
 | Write-back | Places of lamps go to system memory and return | Yes. They are written each time, even when nothing changed since the last copy (`light_memory.h:237`) |
 | Least recent use, second chance | `used + 5 < now`, then the oldest | In part. Past use is a guess at future use. The angle at which a tile is seen is known. Last use can decide among tiles that nobody wants |
-| Thrashing, when pages are dropped just before they are needed again | Not noticed today | Yes, with another answer: a program cannot need less memory, a picture can be coarser |
+| Thrashing, when pages are dropped just before they are needed again | Not noticed today | Yes, with another remedy: a program cannot need less memory, a picture can be coarser |
 | Pinned pages, which may not leave | Roots and parents of all tiles shown | Yes. With four children each, parents add a third |
 | Huge pages | One slot for each tile of ground, one gap for each tile of Gaussians | Fixed pieces avoid gaps that nobody can use |
 | Pressure from other programs | The budget that the driver reports | Yes. On this machine other programs held 2.7 to 3.9 GiB of video memory during the runs |
-| Tiers | Video memory, system memory, the seed | In place of the disk stands a recipe |
+| Tiers | Video memory, system memory, the seed | In place of the disk, data is generated again from the seed |
 
 It breaks in four places:
 
-1. **The card cannot wait.** A processor stops a program at a fault and runs another. A frame has nothing else to run, and Microsoft's guide says plainly that [GPUs do not support page faulting yet](https://learn.microsoft.com/windows/win32/direct3d12/residency). So everything has a coarser stand-in that is always there, and a fault becomes a wish for a later frame.
+1. **The card cannot wait.** A processor stops a program at a fault and runs another. A frame has nothing else to run, and Microsoft's guide says plainly that [GPUs do not support page faulting yet](https://learn.microsoft.com/windows/win32/direct3d12/residency). So everything has a coarser **fallback level** that is always there, and a fault becomes a request for a later frame.
 2. **The slow step is another one.** Sending a tile takes 8 to 51 µs at an assumed 25 GB/s. Making it takes 6 to 55 ms, 390 to 1,840 times as long. To drop a tile from video memory costs almost nothing as long as system memory has a copy. To drop that copy is the real loss.
 3. **What is dropped is still being read.** Two or three frames are on their way at once. A place may be used again only when the last frame that reads it is done. Ray waits five frames.
 4. **Pages have a meaning.** The kernel sees bytes. Ray knows how large a tile looks, what can stand in for it and where the camera is going. That is why the choice belongs in Ray and not below it.
@@ -87,12 +87,12 @@ It breaks in four places:
 
 - **Virtual textures** draw a small picture of the pages a view needs, read it back a frame late and load what is missing. A page that is not there is replaced by a coarser one. When more pages are needed than fit, [Software Virtual Textures](https://www.quaddicted.com/webarchive/mrelusive.com_20170131/publications/papers/Software-Virtual-Textures.pdf) (van Waveren, 2012, section 3.5) makes everything a little coarser above a high mark and finer again below a low one. Its talk of [2009](https://www.quaddicted.com/webarchive/mrelusive.com_20170131/publications/presentations/2009_siggraph/05-JP_id_Tech_5_Challenges.pdf) names the difference: ordinary virtual memory has to thrash there, and this does not.
 - **[Sampler feedback](https://github.com/microsoft/DirectX-Specs/blob/master/d3d/SamplerFeedback.md)** is the same in hardware, with one map of what is wanted and one of what is there.
-- **[Nanite](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf)** (2021, section on streaming) uses pages of one size, 128 KB, to avoid gaps. A first page of each mesh always stays, so there is always something to draw. The card asks for pages with a priority from the error on the screen, also for pages it has, and also for shadows, at a lower rank. The processor reads these wishes without waiting and drops the pages of lowest priority. The tree that is searched for them is always there in full, so an object can ask for its finest level at once.
+- **[Nanite](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf)** (2021, section on streaming) uses pages of one size, 128 KB, to avoid gaps. A first page of each mesh always stays, so there is always something to draw. The card asks for pages with a priority from the error on the screen, also for pages it has, and also for shadows, at a lower priority. The processor reads these requests without waiting and drops the pages of lowest priority. The tree that is searched for them is always there in full, so an object can ask for its finest level at once.
 - **[Unreal's textures](https://dev.epicgames.com/documentation/unreal-engine/texture-streaming-configuration-in-unreal-engine)** have a pool of fixed size, one bias for all when it is too small, and a lower resolution for what is hidden.
 - **[GigaVoxels](https://maverick.inria.fr/Publications/2009/CNLE09/CNLE09.pdf)** (2009) lets rays report which bricks they used and which they missed, drops by last use, and limits the upload for each frame so that the frame rate stays even.
 - **Gaussians:** the [hierarchy of Kerbl and others](https://arxiv.org/abs/2406.12080) (2024) adds detail from system memory every two frames and cleans up every hundred, beside the drawing. [A LoD of Gaussians](https://arxiv.org/abs/2507.01110) (2025) keeps all in system memory and a cache on the card, drops by last use and writes changed ones back. It trains while it does so, which makes its Gaussians dirty. Ours are clean.
-- **Linux** notices thrashing by a [note it leaves behind for each dropped page](https://github.com/torvalds/linux/blob/v7.3/mm/workingset.c). When the page returns, the note tells how much was dropped in between. If that is less than memory holds, the page should have stayed.
-- **Simulations on the card** leave their results there. [PhysX](https://nvidia-omniverse.github.io/PhysX/physx/5.6.1/docs/DirectGPUAPI.html) switches off the copies to the processor in this mode, and what the processor sees is then out of date. [Unity's readback](https://docs.unity3d.com/ScriptReference/Rendering.AsyncGPUReadback.html) avoids any stall at the price of a few frames.
+- **Linux** notices thrashing by a [shadow entry](https://github.com/torvalds/linux/blob/v7.3/mm/workingset.c), a small record in place of each dropped page. When the page returns, the entry tells how much was dropped in between, the *refault distance*. If that is less than memory holds, the page should have stayed.
+- **Simulations on the card** leave their results there. [PhysX](https://nvidia-omniverse.github.io/PhysX/physx/5.6.1/docs/DirectGPUAPI.html) switches off the copies to the processor in this mode, and what the processor sees is then out of date. [Unity's readback](https://docs.unity3d.com/ScriptReference/Rendering.AsyncGPUReadback.html) avoids any stall with a latency of a few frames.
 
 ### What the driver and the kernel offer
 
@@ -101,7 +101,7 @@ Read from the sources of RADV 26.3.1 and Linux 7.3, which this machine runs. Not
 | Means | State | Use for Ray |
 | --- | --- | --- |
 | [VK_EXT_memory_budget](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/VK_EXT_memory_budget.adoc) | There. The budget is the size of the memory, less what all programs use, plus what this one uses | Yes, as the one number to stay below |
-| VK_EXT_memory_priority | Listed, but the number seems to go nowhere. The driver passes it on only for buffers in a list, and ordinary memory is not in that list. The kernel gives all of it the same rank | No |
+| VK_EXT_memory_priority | Listed, but the number seems to go nowhere. The driver passes it on only for buffers in a list, and ordinary memory is not in that list. The kernel gives all of it the same priority | No |
 | [VK_EXT_pageable_device_local_memory](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/VK_EXT_pageable_device_local_memory.adoc) | Not listed | No |
 | Sparse binding, which puts memory behind parts of a buffer | There for buffers and images | Later, if a buffer has to grow or shrink while Ray runs |
 | Copies by region | There. The driver makes [a command of its own from each region](https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-26.3.1/src/amd/vulkan/meta/radv_meta_buffer.c) | Yes, for some hundreds of regions, see below |
@@ -110,46 +110,46 @@ When video memory is full, the kernel moves whole allocations to system memory, 
 
 ## Proposed decision
 
-![The seed and files on the left, system memory in the middle, video memory on the right. Clean tiles are made once and sent when needed. Collected light is written back and loaded again. Ray trees are built on the card. One scheduler decides, and hears two or three frames late what was seen.](../media/streaming-tiers.svg)
+![The seed and files on the left, system memory in the middle, video memory on the right. Clean tiles are made once and sent when needed. Collected light is written back and loaded again. Ray trees are built on the card. One scheduler decides, and reads two or three frames late what was seen.](../media/streaming-tiers.svg)
 
-1. **The scheduler is the center.** Ray already ranks what is in view: by the focus, by the angle of a tile, by lists of questions for rays. What ranks high for drawing should also be there to be drawn. So one scheduler decides what is made, what is resident, what is sent next, what is written back and what is dropped.
-2. **One number ranks a piece: how wrong the picture would be with its stand-in.** For tiles this is what `LiveLand::rank` already works out, the angle at which a tile is seen, weighted by the focus, now or .3 seconds from now. Among pieces that nobody wants, the one out of use for longest goes first. For light the number is the step in brightness.
-3. **It holds all budgets:** bytes in video and in system memory, bytes sent in a frame, and time for making and sending. At the start it is told the budget of the driver and gives each kind its share, in place of the constants. Once a second it hears the budget again.
-4. **Each kind answers five questions.** How is it made? How is it sent? How is it dropped? What has to be kept? What stands in for it? The data stays in the structures it has now. The scheduler sees only keys and numbers.
-5. **Something always stands in.** Parents stay as long as a child is shown. No frame waits. Pictures for a file still do.
-6. **System memory is bounded by bytes and not by age.** A tile stays until its room is needed. Tiles cost about the same time for each byte, 37 to 74 ms of a thread for each MB, so rank alone can choose here too. A rule that weighs cost against size, such as [GreedyDual-Size](https://www.usenix.org/legacy/publications/library/proceedings/usits97/full_papers/cao/cao_html/node8.html), can wait until a kind differs by more.
+1. **The scheduler is the center.** Ray already orders what is in view by priority: by the focus, by the angle of a tile, by lists of questions for rays. What has a high priority for drawing should also be there to be drawn. So one scheduler decides what is made, what is resident, what is sent next, what is written back and what is dropped.
+2. **One number is the priority of a piece: how wrong the picture would be with its fallback level.** For tiles this is what `LiveLand::rank` already works out, the angle at which a tile is seen, weighted by the focus, now or .3 seconds from now. Among pieces that nobody wants, the one out of use for longest goes first. For light the number is the step in brightness.
+3. **It holds all budgets:** bytes in video and in system memory, bytes sent in a frame, and time for making and sending. At the start it is told the budget of the driver and gives each kind its share, in place of the constants. Once a second it reads the budget again.
+4. **Each kind implements five operations:** make it, send it, drop it, say what has to be kept, and name its fallback level. The data stays in the structures it has now. The scheduler sees only keys and numbers.
+5. **A fallback level is always resident.** Parents stay as long as a child is shown. No frame waits. Pictures for a file still do.
+6. **System memory is bounded by bytes and not by age.** A tile stays until its room is needed. Tiles cost about the same time for each byte, 37 to 74 ms of a thread for each MB, so priority alone can choose here too. A rule that weighs cost against size, such as [GreedyDual-Size](https://www.usenix.org/legacy/publications/library/proceedings/usits97/full_papers/cao/cao_html/node8.html), can wait until a kind differs by more.
 7. **Only what changed is moved, in both directions.** A piece of light carries a mark when it was measured since its last copy. Its place is used again only after the copy, in the same list of commands, as light memory does it now. Maps are sent in blocks, see below.
-8. **When too much is wanted, that kind gets coarser.** A lack of slots for ground makes ground coarser, and a lack of Gaussians makes forest coarser. It starts at a high mark and ends at a low one, so that nothing swings. A dropped tile leaves a note. If it comes back before a full budget of other data was sent, that counts as a return, and returns at rest mean that the marks are wrong.
+8. **When too much is wanted, that kind gets coarser.** A lack of slots for ground makes ground coarser, and a lack of Gaussians makes forest coarser. It starts at a high mark and ends at a low one. This hysteresis prevents oscillation. A dropped tile leaves a shadow entry, as in Linux. If it comes back before a full budget of other data was sent, that counts as a return, and returns at rest mean that the marks are wrong.
 
 ### What the scheduler has to know
 
 | It needs | Is it known today? |
 | --- | --- |
 | Where the view is, and where it turns | Yes. `Focus`, and `leading` for .3 seconds ahead |
-| Where the camera will be | No. Only turns are foretold. Speed along the path is easy to add |
+| Where the camera will be | No. Only turns are predicted. Speed along the path is easy to add |
 | How large a piece looks | Yes for tiles, by width over distance, lens and focus. Lamps have their distance. Patches of light have a score on the card |
 | What lies below the horizon | Yes, `LiveLand::hidden` |
 | What stands behind something else | Only as a sum: the card counts the Gaussians that show. It does not say which tiles they belong to |
-| Whether light, shadow or a mirror needs a piece | In part. Trees have a rule for shadows into the view. Tiles have none. ADR-020 asks for three ranks, for sight, light and shadow |
+| Whether light, shadow or a mirror needs a piece | In part. Trees have a rule for shadows into the view. Tiles have none. ADR-020 asks for three priorities, for sight, light and shadow |
 | Bytes of a piece, and where it is | Yes, but in five separate lists |
 | What it costs to make | No. It can be measured as pieces are made |
 | Room and time that are left | The budget of the driver is only shown. The time of the card already limits the Gaussians drawn at rest |
 | What was dropped and came back | No |
 
-**Two levels stay apart.** The lists of ADR-016 hold up to 524,288 questions for rays and 192 patches in a frame. The card fills and orders them itself, since the processor would hear of them too late. The scheduler sets how long these lists may be. It ranks thousands of pieces, not millions of questions. Which piece the questions came from is news for it.
+**Two levels stay apart.** The lists of ADR-016 hold up to 524,288 questions for rays and 192 patches in a frame. The card fills and orders them itself, since the processor would read them too late. The scheduler sets how long these lists may be. It orders thousands of pieces, not millions of questions. Which piece the questions came from is feedback for it.
 
 ### How late may it be
 
-ADR-020 renews a thing when it would be wrong by a pixel. The latest time is therefore its distance times the angle of a pixel, over the speed of the camera across the view. A walker at 1.4 m/s has .6 s for a thing 1 km away and 2.8 s at 5 km. In flight at 150 m/s it is 5 and 26 ms, so distance buys next to nothing.
+ADR-020 renews a thing when it would be wrong by a pixel. The latest time is therefore its distance times the angle of a pixel, over the speed of the camera across the view. A walker at 1.4 m/s has .6 s for a thing 1 km away and 2.8 s at 5 km. In flight at 150 m/s it is 5 and 26 ms, so distance adds hardly any time.
 
-**This is no new measure.** Rank is the error now, and the latest time is how long until it shows. For a missing piece it adds nothing. For one that is there and ages, such as a map, it says when to renew it. It fills the field for the deadline.
+**This is no new measure.** The priority is the error now, and the latest time is how long until it shows. For a missing piece it adds nothing. For one that is there and ages, such as a map, it says when to renew it. It fills the field for the deadline.
 
 | Case | What to do |
 | --- | --- |
 | A ball falls, a shadow moves | Add its own speed. A cloud shadow at 9 m/s, 1 km away, has 90 ms |
 | A lamp is switched on | Nobody can tell a short delay, unless they pressed the switch |
 | The camera turns | New pieces are due when they enter the view |
-| It jumps | All is due now, so stand-ins show |
+| It jumps | All is due now, so fallback levels show |
 | A lens of 200 mm, not 30 | 6.7 times less time |
 | A mirror | The whole path counts, and a curved one has its own angle |
 
@@ -157,11 +157,11 @@ ADR-020 renews a thing when it would be wrong by a pixel. The latest time is the
 
 ### The scenes it has to serve
 
-The rank is one rule for all kinds and all scenes: the size of a piece on the screen times how unsure its present state is. A wall of a nave that fills the view and was lit by a few rays ranks above a tile of far forest that is off by a pixel. "Piece" means triangles, Gaussians, maps and places for light alike. The scheduler knows where the camera is and where it is going, so the same rule also decides which blotch on a wall is settled first.
+The priority is one rule for all kinds and all scenes: the size of a piece on the screen times how unsure its present state is. A wall of a nave that fills the view and was lit by a few rays has a higher priority than a tile of far forest that is off by a pixel. "Piece" means triangles, Gaussians, maps and places for light alike. The scheduler knows where the camera is and where it is going, so the same rule also decides which blotch on a wall is settled first.
 
 A rule tuned on one scene can fail another. So every change to the scheduler runs on the same set, and each scene is there for one load:
 
-| Scene | What it asks of the scheduler |
+| Scene | What load it puts on the scheduler |
 | --- | --- |
 | Cornell box in the meadow | Exact light indoors and a whole landscape through the opening |
 | Nave of the cathedral by day | Large walls near the camera, lit only by bounces from small windows |
@@ -169,7 +169,7 @@ A rule tuned on one scene can fail another. So every change to the scheduler run
 | Lake, from the shore and from above | Reflections: the same world wanted twice |
 | Crystals | Paths that bend, so what is needed lies outside the view |
 | Tallgrass prairie | Very many thin things at every distance, all moving |
-| Pendant, swinging | Light that is never at rest: each frame moves the diamond, its shadow and its sparks, so nothing remembered near it stays right |
+| Pendant, swinging | Light that is never at rest: each frame moves the diamond, its shadow and its sparks, so no cached light near it stays valid |
 | Orbit, and the way down | The whole range of sizes, and new pieces faster than they can be made |
 
 For each scene the set keeps the time of a frame, the error against a settled picture after a tenth of a second, one second and ten, and the bytes in use. A change passes when no scene gets worse by more than its noise, or when the record says which one does and why. For the pendant, which never settles, the error is taken against a settled picture of the same moment. No scene may have a rule of its own. The prairie and the limits for each scene do not exist yet.
@@ -178,27 +178,27 @@ For each scene the set keeps the time of a frame, the error against a settled pi
 
 The scheduler follows the model of imprecise computation (summed up in [Bettati, 1992](https://people.engr.tamu.edu/bettati/Papers/rtss92.pdf)): a task has a mandatory part, which gives an acceptable result, and an optional part, which refines it and can be cut short. Almost all work in Ray is optional in this sense. A stale shadow lowers the quality of one frame, and a later frame corrects it. These deadlines are soft.
 
-Some work has a hard deadline, because a missed step loses state: a body that misses its contact with the ground falls through it. Such work gets a reserved share of the frame, outside of the ranking. The share is small, it has a name in the budget, and it covers only simulation steps near a contact and the ground they need. Drawing the body is optional work like any other.
+Some work has a hard deadline, because a missed step loses state: a body that misses its contact with the ground falls through it. Such work gets a reserved share of the frame, outside of the priorities. The share is small, it has a name in the budget, and it covers only simulation steps near a contact and the ground they need. Drawing the body is optional work like any other.
 
 Every kind of work, whatever module it comes from, reports three numbers for a piece: its cost, the screen-space error without it, and its deadline. The error is measured in pixels and in steps of brightness, so that light, land and moving bodies can be compared. The selection is a knapsack problem: the frame time is the capacity, and each piece has a cost and a benefit. [Funkhouser and Séquin, 1993](https://www.cs.princeton.edu/~funk/sig93.pdf) state it so for levels of detail and solve it approximately, since the exact solution is too expensive.
 
 ### Aggregation
 
-Many contributions below the size of a pixel are merged into one with the same total: far trees into a stand, distant lamps into a cluster, small waves into a distribution of slopes. [Lightcuts](https://www.graphics.cornell.edu/~bjw/lightcuts.pdf) does this for lamps, with a bound on the error of each cluster. Two conditions hold for every kind. The merged value has to conserve the total, of energy as of coverage, so a sample picked by chance is no substitute for the mean, and the gaps in a crown count as well as its leaves. And a cluster is ranked by its own total, since many negligible parts can add up to a visible one. It is split when its error bound grows too large.
+Many contributions below the size of a pixel are merged into one with the same total: far trees into a stand, distant lamps into a cluster, small waves into a distribution of slopes. [Lightcuts](https://www.graphics.cornell.edu/~bjw/lightcuts.pdf) does this for lamps, with a bound on the error of each cluster. Two conditions hold for every kind. The merged value has to conserve the total, of energy as of coverage, so a sample picked by chance is no substitute for the mean, and the gaps in a crown count as well as its leaves. And a cluster gets its priority from its own total, since many negligible parts can add up to a visible one. It is split when its error bound grows too large.
 
 ### Its boundary is plain data
 
-The scheduler knows nothing of Qt, Vulkan, threads or clocks. Numbers go in and orders come out, once a frame. `LightMemory` is built like this today and has tests without a card. It does not know what a piece is either. A kind is a number with a budget, and whoever asks for a piece works out its rank, from the focus, the horizon or whatever else counts there. So land, trees and clouds are examples in this record and no part of the boundary. An endless lattice of glass and lamps would use the same tables.
+The scheduler does not depend on Qt, Vulkan, threads or clocks. Numbers go in and orders come out, once a frame. `LightMemory` is built like this today and has tests without a card. It does not know what a piece is either. A kind is a number with a budget, and whoever asks for a piece works out its priority, from the focus, the horizon or whatever else counts there. So land, trees and clouds are examples in this record and no part of the boundary. An endless lattice of glass and lamps would use the same tables.
 
 | Goes in | Fields |
 | --- | --- |
-| Requests | Key, kind, rank, bytes, deadline as a number of a frame, and the key it follows from, if any |
-| News | Keys that were made and what that cost, keys that were seen, keys that changed on the card, the last frame that the card has finished |
+| Requests | Key, kind, priority, bytes, deadline as a number of a frame, and the key it follows from, if any |
+| Feedback | Keys that were made and what that cost, keys that were seen, keys that changed on the card, the last frame that the card has finished |
 | Budgets | Bytes in each memory, bytes and milliseconds for a frame |
 
 | Comes out | Fields |
 | --- | --- |
-| Make | Key, in order of rank |
+| Make | Key, in order of priority |
 | Upload | Key, place and length |
 | Write back | Key, from where, to where |
 | Evict | Key. The scheduler gives the place away again only when the frames in flight are done |
@@ -210,7 +210,7 @@ The other side turns an upload into a `memcpy` or a copy by region, and a make i
 
 | What comes back | For what | How late it may be | How |
 | --- | --- | --- | --- |
-| Which tiles were seen | A lower rank for what is hidden | Two or three frames, since hidden tiles keep a stand-in | One word for each of 4,096 tiles, 16 KB a frame |
+| Which tiles were seen | A lower priority for what is hidden | Two or three frames, since hidden tiles keep a fallback level | One word for each of 4,096 tiles, 16 KB a frame |
 | Collected light of a place that is left | To have it on return | Seconds. It has to be out before its place is used again | A copy by the card. The processor need not read it |
 | Places of bodies, if a simulation ever runs on the card | Sound, picking, a camera that follows | Two or three frames. Drawing reads them on the card at once | 28 bytes a body, 280 KB for 10,000 |
 | Pictures | Files | Any | As now, with a wait |
@@ -231,7 +231,7 @@ What can be sent in parts:
 | Data | Today | In parts? |
 | --- | --- | --- |
 | Ground, Gaussians of a tile | One run for each new tile | Done. Within a tile all is new |
-| Transforms | Ranges of a tile, in the commands. With tracks or physics all of them, even if one moved | A list of the moved ones is known already (`changedPose`). It pays with many instances, not with 48 bodies |
+| Transforms | Ranges of a tile, in the commands. With tracks or physics all of them, even if one moved | A list of the moved ones is known already (`changedPose`). It helps with many instances, not with 48 bodies |
 | Input of the instance tree | Written anew when the list changes, .2 to 5.3 MB for 2,300 to 82,700 plants | Little to gain, since the tree is built anew from all of it |
 | Map of tree shadows | All 134 MB for each refresh | Yes, see below |
 | Map of clouds | All 67 MB, after 7.5 km or when the sun turns | Yes for a flight, no for the sun |
@@ -279,11 +279,11 @@ Copies by region come first.
 
 1. **Put each buffer in the right place,** by who reads it. This needs no scheduler.
 2. **Budgets and counts.** The scheduler starts as a list of what lies where, shown by `--stats`, and sets the sizes at the start.
-3. **Tiles of ground, forest and sky.** One rank for all three steps, system memory by bytes, and coarser ground when ground is short. This replaces `makeRoom`, the rule of 1,200 frames and the shared `lacking`.
+3. **Tiles of ground, forest and sky.** One priority for all three steps, system memory by bytes, and coarser ground when ground is short. This replaces `makeRoom`, the rule of 1,200 frames and the shared `lacking`.
 4. **The map of tree shadows,** on a fixed grid in blocks.
 5. **Places of lamps,** with the mark for changed ones. `LightMemory` keeps its choice of places.
 6. **Light of a scope that is left.** The first new kind.
-7. **Pages of textures,** when baked sets arrive. A page of 128 x 128 texels takes 64 KB at 4 bytes, and a color image of 4096 x 4096 has 1,024 of them in its finest level. A coarser mip level stands in. Two things are new: the card has to report which pages its rays wanted, since the processor cannot work that out, and it needs a small table that leads from a page to its place. Files on disk then become a tier of their own.
+7. **Pages of textures,** when baked sets arrive. A page of 128 x 128 texels takes 64 KB at 4 bytes, and a color image of 4096 x 4096 has 1,024 of them in its finest level. A coarser mip level is the fallback. Two things are new: the card has to report which pages its rays wanted, since the processor cannot work that out, and it needs a small table that leads from a page to its place. Files on disk then become a tier of their own.
 
 These stay as they are: today's textures, models of plants, the tables for sun and lamps, the buffers for the Gaussians of one frame, physics and pictures. They have a fixed size or no better place to be. The scheduler only counts them.
 
@@ -302,19 +302,19 @@ Each has its limit set beforehand. GPU times are medians of 600 frames at 1833 x
 7. **Hidden tiles.** The card reports which tiles it saw. In one logged flight the median share of Gaussians in view that nothing hid was .49. The limit is a quarter fewer Gaussians kept for the same picture, and full detail .3 seconds after a hill gives way.
 8. **Only the blocks that changed.** The map of tree shadows gets a fixed grid of 1.2 m and blocks of 32 x 32 that lie together. Full and changed blocks are sent, and blocks that became empty are filled. In the flight at 150 m/s a refresh sends at most 10 MB in place of 134. Pictures may differ by .2 of 255 on average from the same grid sent whole, which finds missing blocks, and the copy takes at most .3 ms on the card. The same build copies the whole map in 100, 300, 1,000, 3,000 and 10,000 regions, which gives the line at which the whole is cheaper. With a sun that moves the gain is a factor of three to four and not eighteen.
 9. **Light that waits.** Leave a lit room for 60 seconds, fill the table with other places, and return. The first frame differs from the settled one by at most .2 of 255 over blocks of 20 pixels, which is what a tour of Sponza reached with a larger table (ADR-014). A room of 8 x 8 x 4 m has about 4,400 patches of .24 m, 284 KB with their places. To measure them again takes 2.3 seconds or more, at 192 patches a frame and at least six turns for each. To copy them back takes about 11 µs.
-10. **Error estimates that calibrate themselves.** The rank rests on an estimated error, with a factor for each kind of work that was chosen by eye. When a piece is refined, the refined value stands beside the estimate, so the true error is known at no extra cost. Correct the factor of that kind by a small step in each frame, as a feedback controller would. Low estimates are then refined less often and could never be corrected, so a small share of the pieces is sampled at random, regardless of rank. First test: the focus, which makes a turn of the camera slower today (13.8 ms against 10.1 to 12.1). Passed when no scene of the fixed set gets worse and at least one gets better without a factor set by hand, and when the factors converge and do not oscillate.
+10. **Error estimates that calibrate themselves.** The priority rests on an estimated error, with a factor for each kind of work that was chosen by eye. When a piece is refined, the refined value stands beside the estimate, so the true error is known at no extra cost. Correct the factor of that kind by a small step in each frame, as a feedback controller would. Low estimates are then refined less often and could never be corrected, so a small share of the pieces is sampled at random, regardless of priority. First test: the focus, which makes a turn of the camera slower today (13.8 ms against 10.1 to 12.1). Passed when no scene of the fixed set gets worse and at least one gets better without a factor set by hand, and when the factors converge and do not oscillate.
 
 ## Consequences
 
 - Ray fits smaller cards and leaves room for other programs. Today it needs a card with about 10 GB to be safe (a guess from the figures above).
-- One rank and one scheduler can be wrong for everything at once. Each kind therefore keeps its present rule behind a switch until its experiment has passed.
+- One priority and one scheduler can be wrong for everything at once. Each kind therefore keeps its present rule behind a switch until its experiment has passed.
 - System memory grows from about 3 GB to as much as 11.
-- Dropping by rank can starve tiles behind the camera. The rule for what can be reached soon, from ADR-020, has to hold them at a coarse level.
+- Dropping by priority can starve tiles behind the camera. The rule for what can be reached soon, from ADR-020, has to hold them at a coarse level.
 
 ## Open questions
 
 - How are an angle and a step in brightness compared? One pixel against one step of 255 is a start and has not been tried.
-- Shadow, light and mirrors need tiles that the eye does not see. A tile reported as hidden may still throw a shadow into the view. Nanite asks for shadows at a lower rank. How much lower fits here?
+- Shadow, light and mirrors need tiles that are not in view. A tile reported as hidden may still throw a shadow into the view. Nanite asks for shadows at a lower priority. How much lower fits here?
 - Patches of light are found by their place in the scene. When the scene moves with the camera on a planet, stored patches need new addresses. ADR-019 (nested frames, on `explore/coordinates`) keeps places in the frame of the body, which would serve as a lasting key.
 - The rate of the bus on this machine has not been measured. 25 GB/s is assumed, and the theoretical limit is 31.5.
 - **In which language is the scheduler written?** Rust has been raised for parts of Ray, and nothing is decided. This piece is the natural place to try it, since only plain data crosses its boundary. A trial of this one piece would settle it: both versions play the same logged flights, and are compared by time per tile, by build time and by the faults that are found. Until then it is C++ like the rest.
@@ -325,6 +325,6 @@ Each has its limit set beforehand. GPU times are medians of 600 frames at 1833 x
 ## Alternatives
 
 - **Leave it to the kernel.** No work, and it helps every program. The kernel moves whole allocations without knowing what they mean, and brings them back slowly.
-- **Real pages with sparse binding** for all data. One range of addresses, with memory only where needed. Changes go through the kernel and the page table, and a tile would still need a rank, a stand-in and a budget.
+- **Real pages with sparse binding** for all data. One range of addresses, with memory only where needed. Changes go through the kernel and the page table, and a tile would still need a priority, a fallback level and a budget.
 - **Let the card decide,** as Nanite does for clusters. It knows best what it sees. Our tiles are made on the processor, by functions that need doubles, and there are a few thousand of them and not millions.
-- **Keep one rule for each kind,** and mend each where it fails. This is the cheapest today. No part would know the sum, which is how 648 MB came to lie in the wrong place.
+- **Keep one rule for each kind,** and mend each where it fails. This is the cheapest today. No part would track the total, which is how 648 MB came to lie in the wrong place.

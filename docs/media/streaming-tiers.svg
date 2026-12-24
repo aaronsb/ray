@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 650" width="1000" height="650" role="img" aria-labelledby="title desc">
 <title id="title">Three places for data and one scheduler</title>
-<desc id="desc">On the left the seed and files, in the middle system memory, on the right video memory. Clean tiles are made from the recipe in 6 to 55 milliseconds and sent to the card in 8 to 51 microseconds. A copy stays in system memory. Collected light has no recipe, so it is written back to system memory before its place is used again, and loaded when needed. Ray trees are built on the card and never kept elsewhere. The scheduler holds one rank and all budgets, and learns two or three frames late what was seen.</desc>
+<desc id="desc">On the left the seed and files, in the middle system memory, on the right video memory. Clean tiles are generated from the seed in 6 to 55 milliseconds and sent to the card in 8 to 51 microseconds. A copy stays in system memory. Collected light cannot be regenerated, so it is written back to system memory before its place is used again, and loaded when needed. Ray trees are built on the card and never kept elsewhere. The scheduler holds one priority and all budgets, and learns two or three frames late what was seen.</desc>
 <defs><style>text{font-family:"IBM Plex Sans","DejaVu Sans",sans-serif;fill:#152e40}.b{font-weight:600}</style><marker id="violet" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#6a42a3"/></marker><marker id="ocher" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#8a5208"/></marker><marker id="teal" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#00706a"/></marker><marker id="red" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#b43d26"/></marker><marker id="ink" markerWidth="13" markerHeight="13" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10"><path d="M0 0 10 5 0 10Z" fill="#152e40"/></marker></defs>
 <rect x="0" y="0" width="1000" height="650" rx="14" fill="#f5f7f7" stroke="none" stroke-width="2"/>
 <rect x="290" y="20" width="420" height="92" rx="10" fill="#ffffff" stroke="#152e40" stroke-width="2.5"/>
-<text x="500" y="50" font-size="20" text-anchor="middle" class="b">The scheduler: one rank, all budgets</text>
+<text x="500" y="50" font-size="20" text-anchor="middle" class="b">The scheduler: one priority, all budgets</text>
 <text x="500" y="75" font-size="17" text-anchor="middle">It says what is made, sent, written back</text>
 <text x="500" y="97" font-size="17" text-anchor="middle">and dropped, a few of each per frame</text>
 <rect x="20" y="160" width="220" height="475" rx="12" fill="#eef0f2" stroke="#4c6070" stroke-width="2"/>
@@ -14,7 +14,7 @@
 <text x="500" y="190" font-size="20" text-anchor="middle" style="fill:#20599e" class="b">System memory</text>
 <text x="870" y="190" font-size="20" text-anchor="middle" style="fill:#00706a" class="b">Video memory</text>
 <rect x="32" y="208" width="196" height="100" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
-<text x="130.0" y="238" font-size="18" text-anchor="middle" style="fill:#6a42a3" class="b">Recipe</text>
+<text x="130.0" y="238" font-size="18" text-anchor="middle" style="fill:#6a42a3" class="b">Regenerable</text>
 <text x="130.0" y="264" font-size="16.5" text-anchor="middle">heights, trees,</text>
 <text x="130.0" y="287" font-size="16.5" text-anchor="middle">meshes, textures</text>
 <rect x="387" y="208" width="226" height="100" rx="8" fill="#ebe3f6" stroke="#6a42a3" stroke-width="2"/>
@@ -26,7 +26,7 @@
 <text x="870.0" y="264" font-size="16.5" text-anchor="middle">and their coarse</text>
 <text x="870.0" y="287" font-size="16.5" text-anchor="middle">parents</text>
 <rect x="32" y="360" width="196" height="100" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2" stroke-dasharray="6 5"/>
-<text x="130.0" y="390" font-size="18" text-anchor="middle" style="fill:#8a5208" class="b">No recipe</text>
+<text x="130.0" y="390" font-size="18" text-anchor="middle" style="fill:#8a5208" class="b">Not regenerable</text>
 <text x="130.0" y="416" font-size="16.5" text-anchor="middle">what is dropped here</text>
 <text x="130.0" y="439" font-size="16.5" text-anchor="middle">is measured again</text>
 <rect x="387" y="360" width="226" height="100" rx="8" fill="#f8ecd6" stroke="#8a5208" stroke-width="2"/>
