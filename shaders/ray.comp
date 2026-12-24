@@ -1892,7 +1892,7 @@ void leaveLake(ivec2 pixel, vec3 color) {
         atomicOr(lakesSeen,1u<<lakeIs);
     }
     lakeWords[at.y*size.x+at.x] = floatBitsToUint(lakeFar);
-    uint column = 256u*at.x/size.x, near = floatBitsToUint(1./lakeFar);
+    uint column = lakeColumns*at.x/size.x, near = floatBitsToUint(1./lakeFar);
     if (near > lakeShore[column]) atomicMax(lakeShore[column],near);
     uint to = lakeRecordAt(at,size);
     vec3 c = min(open*color,vec3(65000.));

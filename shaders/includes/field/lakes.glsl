@@ -30,15 +30,17 @@ bool hitLevel(vec3 o, vec3 d, float level, out float t) {
 // mirror.comp, after the splats are drawn. Until then the camera pass leaves
 // here what it knows of each pixel with a lake in it. Everything is in units of
 // the display before its curve, so that nights fit in half floats too.
+const uint lakeColumns = 4096u;
 layout(std430, binding=36) buffer LakePicture {
     float lakeExposure; // that displayRGB multiplies by
     uint lakePressed; // whether displayRGB presses bright light together
     uint lakesSeen;   // a bit for each lake
     uint lakeSpare;
     vec4 lakeSun;     // toward the sun, and how wide it is
-    // One over the distance of the nearest lake in each of 256 columns of the
-    // picture, as bits. What is nearer than that shows in no lake.
-    uint lakeShore[256];
+    // One over the distance of the nearest lake in each column of the picture, as
+    // bits. What is nearer than that shows in no lake. Columns wider than a pixel
+    // let through ground beside a shore that runs across them.
+    uint lakeShore[lakeColumns];
     // What a lake sees on all sides, one ray for each direction, for what the
     // picture does not hold. Dense at the horizon.
     uint lakeAround[2304];

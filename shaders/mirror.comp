@@ -135,7 +135,7 @@ void throwPixel(uvec2 q) {
         float near = 0.;
         if (!shownAt(i,way,z,pixel,near)) continue;
         // On this side of the lake.
-        if (z > 0. && z*length(way)*uintBitsToFloat(lakeShore[256u*uint(pixel.x)/width]) < 1.) continue;
+        if (z > 0. && z*length(way)*uintBitsToFloat(lakeShore[lakeColumns*uint(pixel.x)/width]) < 1.) continue;
         uint to = cellAt(uvec2(pixel)/2u);
         if (pass == 1u) {
             atomicMax(cells[to],floatBitsToUint(near)+1u);

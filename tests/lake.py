@@ -54,6 +54,11 @@ def test_grain(directory):
     grain = ImageStat.Stat(ImageChops.difference(water, water.filter(ImageFilter.MedianFilter(3)))).mean[0]
     print("grain of open water: %.2f of 255" % grain)
     assert grain < 2, "the water has grain"
+    # Ground beside the near shore on the left once got into what the lake shows
+    # there. It hid the sky from facets far out, and a dark arc came of it.
+    row = [image.getpixel((x, round(.499 * image.height))) for x in range(round(.08 * image.width), round(.16 * image.width))]
+    print("water at the far shore on the left: %d to %d of 255" % (min(row), max(row)))
+    assert max(row) - min(row) < 22, "something dark shows in the water at the far shore"
 
 
 if __name__ == "__main__":
