@@ -70,8 +70,7 @@ void main() {
     float reach = min(p.w > 1. && live ? 4.2 : 3.34,sqrt(2.*log(max(1.,255.*peak)))+.01);
     uv = reach*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
-    // The middle of a wide one may lie behind the camera. It hides behind nothing.
-    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(max(0.,z))) : 0.,1);
+    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(z)) : 0.,1);
     if (live) {
         uvec2 rgb;
         if (levels) rgb = levelDraw[id].rgb;
