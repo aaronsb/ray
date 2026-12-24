@@ -30,7 +30,7 @@ The repository has no record numbered 007.
 
 ## Terms
 
-Records, pages and comments use the established term where there is one. Some of our own words stay as names in code and scenes, or because they are plainer.
+Records, pages and comments use the established term where there is one. Some of our own words stay as names in code and scenes, or because they are plainer. Screen-space error, portal, potentially visible set, substance and fragments belong to records that are still in preparation.
 
 | Established term | Meaning here | Do not write |
 | --- | --- | --- |
@@ -40,12 +40,12 @@ Records, pages and comments use the established term where there is one. Some of
 | Priority | The order in which work is done within a budget. | Rank |
 | Screen-space error | How wrong a coarser version looks, in pixels. | |
 | Fallback level | The coarser version drawn until the finer one is ready. A **proxy** is another object in its place, and a **placeholder** is code that is meant to be replaced. | Stand-in |
-| [Foveated rendering](https://docs.unity.com/en-us/engine/current/manual/xr/graphics/foveated-rendering/introduction) | More detail in the middle of the picture, without eye tracking. The code calls it the **focus**, see [ADR-015](ADR-015-splat-levels-for-distant-copies.md). | Spending detail |
-| [Floating origin](https://en.wikipedia.org/wiki/Floating_origin) | The origin of the scene moves along with the camera, see [ADR-018](ADR-018-a-planet-of-tiles.md). | |
-| [Portal](https://en.wikipedia.org/wiki/Portal_rendering) | A door or window through which light and sight pass. We say **opening**. | |
-| [Potentially visible set](https://en.wikipedia.org/wiki/Potentially_visible_set) | What can be seen from a place, stored for that place. | |
+| [Fixed foveated rendering](https://docs.unity.com/en-us/engine/current/manual/xr/graphics/foveated-rendering/introduction) | More detail in the middle of the picture, without eye tracking. Usually the resolution falls toward the edges, in Ray the level of detail does. The code calls it the **focus**, see [ADR-015](ADR-015-splat-levels-for-distant-copies.md). | Spending detail |
+| [Origin shift](https://en.wikipedia.org/wiki/Floating_origin) | The origin of the scene moves to the camera in steps, each time the camera has gone far enough. A floating origin stays at the camera all the time. See [ADR-018](ADR-018-a-planet-of-tiles.md). | |
+| [Portal](https://en.wikipedia.org/wiki/Portal_rendering) | A door or window through which light and sight pass, called an **opening** in Ray. | |
+| [Potentially visible set](https://en.wikipedia.org/wiki/Potentially_visible_set) | What might be seen from anywhere in a region, worked out ahead and stored for that region. | |
 | Occlusion culling | Leaving out what is hidden behind something solid. | |
 | Automatic exposure | The brightness of the picture follows the light, see [the planet page](../planet.md#automatic-exposure). | An eye that opens and closes |
 | Linear light transport | The light of several lamps is the sum of the light of each, see [ADR-014](ADR-014-remember-light-by-lamp-position.md). | Light adds up |
-| Substance | What a thing is made of, also in scenes. | Stuff |
+| Substance | What a thing is made of. | Stuff |
 | Fragments | Pieces of broken rock or ice. | Broken stuff |

@@ -713,7 +713,7 @@ struct RayRenderer::LevelPass {
         r.m_frameMoved = false;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
-        if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the opening of the eye takes a moment too
+        if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
         // It stops where a frame would take longer than 1/60 s on the GPU, and
         // draws fewer splats again above that.
         const float half = .5f * capacity, spent = r.m_shownGpuMs;
@@ -1864,7 +1864,7 @@ void RayRenderer::levelStats(stats::Figures &to) const {
     if (m_land) to.treePlants = m_worldTree->near.size();
 }
 
-// Sends the rays that pixels or splats asked for in this frame. Pass 32 sizes
+// Sends the rays that pixels or splats queued in this frame. Pass 32 sizes
 // pass 31, and then the queue is empty again.
 void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats) {
     auto vk = m_devFuncs;
@@ -1883,7 +1883,7 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
     barrier(compute, write, compute, read | write);
     start(32);
-    vk->vkCmdDispatch(cmd, 1 + (1 << 24) / 128 / 256, 1, 1); // and forgets old answers, see sizeSun
+    vk->vkCmdDispatch(cmd, 1 + (1 << 24) / 128 / 256, 1, 1); // and drops old results, see sizeSun
     barrier(compute, write, compute | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | transfer, read | write | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
     if (m_stats) {
         const VkBufferCopy asked{12, raysAsked(m_window->currentFrame()) + (splats ? 4 : 0), 4};
@@ -1902,7 +1902,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &v = p.view.view;
     auto vk = m_devFuncs;
     if (!p.count) {
-        if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also forgets old answers
+        if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
         return;
     }
     static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();

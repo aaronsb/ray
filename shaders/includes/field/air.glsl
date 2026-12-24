@@ -114,7 +114,7 @@ vec3 airScale(out vec3 sun) {
 bool lampLit(); // lamps.glsl
 void adaptEye() {
     if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
-    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the eye closes earlier
+    bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
     int seen = 0;
@@ -136,7 +136,7 @@ void adaptEye() {
     if (mean < .085) want = min(pow(.085/mean,.75),lampLit() ? 4000. : 7.);
     else if (mean > (high ? .13 : .35)) want = max(pow((high ? .13 : .35)/mean,.75),.02);
     want *= eyeSet.x;
-    standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // eyes close sooner than they open
+    standColor[0].w = exp(mix(log(now),log(want),want < now ? .3 : .08)); // it falls faster than it rises
 }
 
 // Pass 30, for one block or one cell of the map.

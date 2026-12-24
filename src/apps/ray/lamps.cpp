@@ -130,7 +130,7 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
             l.at = narrow(r.m_land->frame.toScene(r.m_land->start.toWorld(wide(l.at))));
             l.aim = narrow(r.m_land->frame.fromScene(r.m_land->start, wide(l.aim)));
         }
-    // A new view has places without answers.
+    // A new view has places without cached rays.
     if (lampSettling) --lampSettling;
     if (!r.m_frameIndex && !all.empty()) lampSettling = std::max(lampSettling, 60);
     // Most of the time nothing has changed.

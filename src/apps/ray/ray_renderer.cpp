@@ -2656,7 +2656,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
     if (m_land) {
-        // Rays cached before a tile came late lose most of their weight. Their age
+        // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
         if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
@@ -3872,7 +3872,7 @@ bool RayRenderer::viewpoint(const std::string& name) {
 
 bool RayRenderer::setExposure(float stops, bool adapts) {
     if (!m_worldTree || m_lights.haze() <= 0) return false;
-    // An eye that adapts reads its own picture, and a white one tells it little.
+    // Automatic exposure reads its own picture, and a white one tells it little.
     m_exposure = std::clamp(stops, -10.f, adapts ? 4.f : 10.f), m_eyeAdapts = adapts, m_exposureChanged = true;
     settleLevels();
     markCameraMotion();

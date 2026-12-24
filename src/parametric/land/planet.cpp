@@ -435,7 +435,7 @@ class Sheet {
     std::array<View, 6> views;
     using Weights = std::array<std::vector<double>, 6>;
     std::vector<std::pair<double, Weights>> known; // by wave, since many layers share one
-    // Empty for a face that has nothing to say.
+    // Empty for a face without weight at all places.
     const Weights& weightsOf(double wave) {
         for (const auto& [w, list] : known)
             if (w == wave) return list;

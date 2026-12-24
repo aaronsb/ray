@@ -57,6 +57,6 @@ Threads draw it again when the camera has traveled or the sun has moved. Trees t
 
 ## Open questions
 
-- What invalidates a cached result? Splats drop all of them when a mesh moves, which suits a landscape without moving plants. Wind needs a finer rule.
+- What invalidates a cached result? Splats drop all cached results when a mesh moves, which suits a landscape without moving plants. Wind needs a finer rule.
 - How should the budget be shared between lamps, splats, mirrors and air, and who measures the time that is left?
 - Where do estimates show, for example as light that changes a frame late?

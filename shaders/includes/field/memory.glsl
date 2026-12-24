@@ -1,6 +1,6 @@
 // What a small white lamp does from a few remembered places. One state holds
 // the bounce light every patch receives from a lamp at one position, for a
-// lamp whose radiance times squared radius is one. Light adds up, so the
+// lamp whose radiance times squared radius is one. Light transport is linear, so the
 // bounce light now is a weighted sum of states over all lamps.
 // Entry: half RGB, 10 bits naming the patch, 6 bits counting visits.
 layout(std430, binding=21) buffer LightPool { uvec2 remembered[]; };

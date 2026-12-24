@@ -36,7 +36,7 @@ Each Gaussian carries a permanent ID, a surface and material ID and a position r
 
 Sharp reflections stay out of the surface color. Ray traces them live from the stored scene. For other viewers, flat mirrors may be able to use mirrored Gaussians placed behind the surface, as trained captures often do. That is untested here.
 
-The same work queue can serve both modes. Offline it ranks Gaussians by remaining error. During interactive edits it can rank them by distance and visibility, as Ray does for reflections today.
+The same work queue can serve both modes. Offline it orders Gaussians by remaining error. During interactive edits it can order them by distance and visibility, as Ray does for reflections today.
 
 ### Output
 
@@ -45,7 +45,7 @@ The same work queue can serve both modes. Offline it ranks Gaussians by remainin
 
 ### Splat assets
 
-The proposal can go past whole scenes: ship objects as reusable assets. An asset would hold three parts.
+The proposal goes past whole scenes: ship objects as reusable assets. An asset would hold three parts.
 
 - **Gaussians** for the look, in the object's own space. Copies share them and differ only in their transform.
 - **A volume**, such as a distance field or a simplified mesh. Physics collides with it, and light rays use it for shadows and bounce, so nothing has to trace the Gaussians.
@@ -239,7 +239,7 @@ Run these in order. Each has a result that would change the proposal.
 ## Open questions
 
 - Would a short optional training step, starting from the direct solve and changing only shape and opacity, be worth its time as a finishing pass?
-- Can Ray's refresh scheduler, which spends work by distance and visible change, also order updates when someone edits a Gaussian scene interactively?
+- Can Ray's refresh scheduler, which sets priorities by distance and visible change, also order updates when someone edits a Gaussian scene interactively?
 - Should Gaussians on glass store color at all, or only geometry and material?
 - How should an infinite floor be sampled?
 - How are light layers kept small in scenes with many lamps?

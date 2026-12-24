@@ -49,7 +49,7 @@ Later there may be more bodies: a moon, other planets, other stars. A double hol
 | Body and scene frame | `Planet` and `LandFrame`, for one body |
 | Address, a command to go there, and a display of where one is | `Place` and `Spot`, `goto` and `copy-address`. Pictures carry the address |
 | The body turns, and the sun is a place and not a direction | Missing. A scene gives the direction of its sun |
-| Tiles, clouds, air and light memory are stored for each body | Missing. Radius and air are constants |
+| Tiles, clouds, air and light memory store which body they belong to | Missing. Radius and air are constants |
 | A second body in the sky, first as a lit ball | Missing |
 | System and galaxy | Missing |
 
@@ -65,7 +65,7 @@ A useful order from here: a planet that turns under a sun with a place, then a m
 ## Alternatives
 
 - **One frame with bigger numbers,** 128 bits or two doubles. It holds a galaxy down to a millimeter. But every calculation costs more, and it still says nothing about turning bodies, since a place on the ground would change its numbers all the time.
-- **A floating origin,** which moves along with the camera, without a tree. That is how Ray draws, and it suffices for that. It gives no place a lasting name.
+- **An origin shift alone,** which moves the origin along with the camera, without a tree. That is how Ray draws, and it suffices for that. It gives no place a lasting name.
 - **Numbers of tiles as an address.** They are exact and short for a machine. People know latitude and longitude, and a tile says nothing about where one looks.
 - **Units that shrink with each level,** so that a float would do. This saves memory that places do not need.
 
