@@ -13,7 +13,10 @@ void main() {
     }
     // Above 1 it is how much cloud there is in the middle, see sampleLight.
     float a = exp(-.5*dot(uv,uv));
-    a = min(.99,color.a > 1. ? 1.-exp(-(color.a-1.)*a) : color.a*a);
+    // Cloud lets through as little as it does, since the sun shows through less
+    // than a thousandth. All else keeps a hundredth open.
+    float through = color.a > 1. ? exp(-(color.a-1.)*a) : max(.01,1.-color.a*a);
+    a = 1.-through;
     if (a<1./255.) discard;
     rgb = vec4(color.rgb,a);
     // The image holds half floats, which end at 65504, so far land counts in
@@ -23,4 +26,7 @@ void main() {
     // The square tells how far the depths in a pixel spread. Beyond 524 km it
     // no longer fits, and the mean has to do.
     if (surface.y < -1.5 && surface.y >= -2.5) geometry.y = min(65504.,unit*unit*surface.x*surface.x);
+    // Levels blend by the share that they let by. Half floats keep a small one,
+    // and would round what is covered to 1.
+    if (surface.y < -1.5) { rgb.a = through; geometry.a = 1.-geometry.a; }
 }

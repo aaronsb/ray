@@ -3,6 +3,7 @@
 #include "splat.glsl"
 #include "primary.glsl"
 #include "show.glsl"
+#include "display_curve.glsl"
 #include "spatial_hash.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) uniform image2D displayImage;
@@ -106,14 +107,27 @@ void main() {
         vec4 over=imageLoad(splat,pixel), under=imageLoad(displayImage,pixel);
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
-        if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
-        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*under.rgb,1.));
+        // Here alpha is written as the share that the splats let by.
+        if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*(1.-over.a)+.7*dot(over.rgb,vec3(.299,.587,.114)));
+        vec4 seen=imageLoad(geometry,pixel);
+        seen.a=1.-seen.a; // what leaves and other matter cover, without clouds
+        vec3 rgb=over.rgb+over.a*under.rgb;
+        if(primary[j+3u]!=0u && show==0u) {
+            // The sky under the splats is pressed for the display, which leaves
+            // no more of the sun than of a white wall. So add its true light.
+            rgb=pow(rgb,vec3(2.2));
+            float peak=max(rgb.r,max(rgb.g,rgb.b));
+            rgb*=freePeak(peak)/max(peak,1.e-6);
+            rgb+=discShare(over.a,seen.a)*unpackLight(primary[j+3u]);
+            peak=max(rgb.r,max(rgb.g,rgb.b));
+            rgb=pow(rgb*pressPeak(peak)/max(peak,1.e-6),vec3(1./2.2));
+        }
+        imageStore(displayImage,pixel,vec4(rgb,1.));
         if(show==showDepth) {
             uint blocks=480u*270u;
             float open=levelDepth[uint(levelDepth.length())-blocks+uint(pixel.y/8)*((view.width+7u)/8u)+uint(pixel.x/8)];
             imageStore(displayImage,pixel,vec4(open>1.e29 ? vec3(1.) : rampHue(.5*(log2(max(open,1.))-2.)),1.));
         }
-        vec4 seen=imageLoad(geometry,pixel);
         // How deep this pixel lets one see. What lies behind is not drawn in
         // the next frame, so it must not have helped to close the pixel, or it
         // would come and go. Hence the far end of the depths and not their

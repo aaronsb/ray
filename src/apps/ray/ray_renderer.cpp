@@ -2931,7 +2931,7 @@ void RayRenderer::createPresentPipeline() {
     m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present", false);
 }
 
-VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats) {
+VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats, bool share) {
     const auto dir = QCoreApplication::applicationDirPath() + "/shaders/" + name;
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
@@ -2974,6 +2974,15 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
         attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    }
+    // Alpha then is the share that a splat lets by, and in the end that of all of
+    // them, down to a millionth. What they cover would round to 1 long before,
+    // and the sun shows through that little. Both images blend alike, or the
+    // device would need one more feature.
+    if (share) {
+        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
     }
     const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
     blend.attachmentCount = splats ? 2 : 1;

@@ -122,6 +122,7 @@ struct RayRenderer::SplatPass {
     VkRenderPass pass{};
     VkFramebuffer framebuffer{};
     VkPipeline sort{}, project{}, resolve{};
+    bool share = false; // alpha is what the splats let by, not what they cover
     VkBuffer sizes{}; // holds the number of splats at byte 16 if a shader counts them
     View view{};
     RayCamera previous{};
@@ -159,6 +160,7 @@ struct RayRenderer::SplatPass {
     SplatPass(RayRenderer &renderer, uint32_t capacity) : r(renderer), vk(r.m_devFuncs), device(r.m_window->device()) {
         view.count = capacity;
         view.gain = 1;
+        share = true;
         constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         // LevelDraw in level_draw.glsl. Six floats and two packed half pairs.
         r.createBuffer(capacity * 32ull, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, shapes.handle, shapes.memory);
@@ -344,7 +346,7 @@ struct RayRenderer::SplatPass {
         rp.dependencyCount = 2;
         rp.pDependencies = deps;
         check(vk->vkCreateRenderPass(device, &rp, nullptr, &pass));
-        project = r.graphicsPipeline(pass, layout, "splat", true);
+        project = r.graphicsPipeline(pass, layout, "splat", true, share);
         auto compute = [&](QString name, VkPipeline &pipeline) {
             VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
             ci.layout = layout;
@@ -836,6 +838,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
     barrier(compute, write, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_ACCESS_INDIRECT_COMMAND_READ_BIT | read);
     VkClearValue clear[2]{};
+    if (p.share) clear[0].color.float32[3] = clear[1].color.float32[3] = 1;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = p.pass;
     begin.framebuffer = target;

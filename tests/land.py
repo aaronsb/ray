@@ -153,6 +153,28 @@ def test_cloud_before_glass(directory):
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
+def test_sun_behind_cloud(directory):
+    # A cloud lets a few in a thousand of the light by near its edge. The sun is
+    # bright enough for that. It was pressed to white first, and lost there.
+    source = Path("scenes/planet/weather-fair.scene")
+    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    turn, up = (math.radians(float(k)) for k in re.search(r"azimuth ([\d.]+)\) \(elevation ([\d.]+)", scene).groups())
+    sun = math.cos(up) * math.sin(turn), math.sin(up), math.cos(up) * math.cos(turn)
+    scene += "(render (focal-length 200))\n(wind (speed 0) (azimuth 115))\n"
+    seen = []
+    for name, eye in (("open sky", (1500, 890, 900)), ("behind the edge", (1500, 850, 900)), ("deep in the cloud", (1500, 600, 900))):
+        target = "%.2f %.2f %.2f" % tuple(e + 1000 * k for e, k in zip(eye, sun))
+        picture = capture(directory, re.sub(r"\(camera .*\)", "(camera (at %g %g %g) (target %s))" % (*eye, target), scene), 60)
+        middle, side = (picture.width // 2, picture.height // 2), picture.height // 10
+        disc = picture.getpixel(middle)[1]
+        beside = [picture.getpixel((middle[0] + k * side, middle[1]))[1] for k in (-1, 1)]
+        seen.append(disc - sum(beside) / 2)
+        print("sun, %s: %d against %s beside it" % (name, disc, beside))
+    assert seen[0] > 15, "the sun is missing from the sky"
+    assert seen[1] > 25, "a thin cloud swallows the sun"
+    assert abs(seen[2]) < 4, "the sun shows through a thick cloud"
+
+
 def cover(picture, lens):
     """The light in a picture, by how much of the view each pixel sees."""
     focal, light = picture.height * lens / 24, 0
@@ -215,5 +237,5 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_cover_at_edge):
+                     test_cloud_before_glass, test_sun_behind_cloud, test_cover_at_edge):
             test(Path(temp))
