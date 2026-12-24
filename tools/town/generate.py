@@ -114,6 +114,7 @@ def main():
     panes = cathedral.glass()
     solids.write(panes, args.folder / "cathedral-glass.obj", {m: (.8, .82, .8) for m, *_ in panes.solids})
     write_plan(town, args.folder)
+    print(f"Where the houses of the town stand is in {args.folder / 'town-built.inc'}")
 
 
 if __name__ == "__main__":
