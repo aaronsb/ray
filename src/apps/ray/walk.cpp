@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "live_fall.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -113,11 +114,13 @@ void RayRenderer::advanceWalk(double seconds) {
         now.distance != last.distance || now.azimuth != last.azimuth || now.elevation != last.elevation)
         m_walker->start(eyeOf(m_camera));
     moveWalkerScenery();
-    // Tiles have no colliders. The ground below the walker will do, and one
-    // can walk through trees.
     if (m_land) {
-        const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z);
-        m_walker->setFloor(ground);
+        const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
+        // Close to the ground, it and the trunks are solid. Until they are
+        // made, and from high up, a floor at the height of the ground will do.
+        const bool solid = above < 100 && m_falls->surround(*m_walker, m_walker->eye(), above < 10 ? 6 : 20);
+        m_walker->setFloor(solid ? ground - 1 : ground);
+        m_walker->bounce = std::max(0.f, m_falls->bounce);
         // The higher, the faster, or nobody would ever see the planet.
         m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
     }

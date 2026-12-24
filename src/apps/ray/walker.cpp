@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <vector>
 
 using namespace parametric;
@@ -68,6 +69,15 @@ struct Walker::Impl {
     btCylinderShape body{{radius, bodyMeters / 2, radius}};
     btVector3 at{0, 0, 0};
     float rise = 0; // vertical speed
+    btVector3 drift{0, 0, 0}; // and what a throw left over to the sides
+    float bounce = 0;
+    struct Ground {
+        std::unique_ptr<btTriangleMesh> mesh;
+        std::vector<std::unique_ptr<btCollisionShape>> shapes;
+        std::vector<std::unique_ptr<btCollisionObject>> objects;
+        std::vector<btTransform> own; // of each object in the piece
+    };
+    std::map<Solids::Key, Ground> ground;
     bool grounds = false;
     double spare = 0;
     bool leap = false; // a jump was asked for since the last tick
@@ -80,6 +90,8 @@ struct Walker::Impl {
     }
     ~Impl() {
         for (auto& object : objects) world.removeCollisionObject(object.get());
+        for (auto& [key, g] : ground)
+            for (auto& object : g.objects) world.removeCollisionObject(object.get());
     }
     btCollisionObject* floor = nullptr;
     btCollisionObject* add(btCollisionShape* shape, const btTransform& pose) {
@@ -200,10 +212,19 @@ struct Walker::Impl {
         if (floats) {
             grounds = false;
             rise = 0;
+            drift.setZero();
             at = slide(at, move, false);
             return;
         }
         btVector3 normal;
+        if (drift.length2() > 0) {
+            // What stops it on its way takes that part of its speed.
+            const btVector3 from = at;
+            at = slide(from, drift * tick, true);
+            drift = (at - from) / tick, drift.setY(0);
+            if (grounds) drift *= std::exp(-8 * tick);
+            if (drift.length2() < .01f) drift.setZero();
+        }
         const btVector3 start = at;
         at = slide(start, move, true);
         if (grounds) {
@@ -233,6 +254,11 @@ struct Walker::Impl {
         rise -= gravity * tick;
         const btVector3 fall(0, rise * tick, 0), from = at;
         if (!sweep(at, fall, normal)) return;
+        if (const btVector3 speed = drift + btVector3(0, rise, 0); rise < 0 && bounce > 0 && -speed.dot(normal) > 1) {
+            const btVector3 back = speed - (1 + bounce) * speed.dot(normal) * normal;
+            drift = {back.x(), 0, back.z()}, rise = back.y();
+            return;
+        }
         if (rise < 0 && normal.y() <= walkable) at = slide(from, fall, false);
         // Wedged between steep surfaces counts as standing.
         grounds = rise < 0 && (normal.y() > walkable || (at - start).length2() < 1e-10f);
@@ -333,6 +359,55 @@ void Walker::setFloor(float y) {
     impl->floor->setWorldTransform(btTransform(btQuaternion::getIdentity(), btVector3(0, impl->scale * y, 0)));
 }
 
+void Walker::addGround(Solids::Key key, const Solids::Piece& piece, const Transform& transform) {
+    auto& w = *impl;
+    removeGround(key);
+    auto& g = w.ground[key];
+    const auto scaled = [&](const std::array<float, 3>& p) { return w.scale * btVector3(p[0], p[1], p[2]); };
+    const auto add = [&](btCollisionShape* shape, const btTransform& own) {
+        g.shapes.emplace_back(shape);
+        auto object = std::make_unique<btCollisionObject>();
+        object->setCollisionShape(shape);
+        object->setCollisionFlags(btCollisionObject::CF_STATIC_OBJECT);
+        object->setWorldTransform(w.pose(transform) * own);
+        w.world.addCollisionObject(object.get(), btBroadphaseProxy::StaticFilter, btBroadphaseProxy::DefaultFilter);
+        g.objects.push_back(std::move(object)), g.own.push_back(own);
+    };
+    if (!piece.corners.empty()) {
+        g.mesh = std::make_unique<btTriangleMesh>();
+        for (size_t i = 0; i + 2 < piece.corners.size(); i += 3) g.mesh->addTriangle(scaled(piece.corners[i]), scaled(piece.corners[i + 1]), scaled(piece.corners[i + 2]));
+        auto* shape = new btBvhTriangleMeshShape(g.mesh.get(), true);
+        shape->setMargin(.01f);
+        add(shape, btTransform::getIdentity());
+    }
+    for (const auto& post : piece.posts) {
+        const btVector3 foot = scaled(post.foot), along = scaled(post.top) - foot;
+        add(new btCapsuleShape(w.scale * post.radius, along.length()), btTransform(shortestArcQuat(btVector3(0, 1, 0), along.normalized()), foot + along / 2));
+    }
+}
+void Walker::moveGround(Solids::Key key, const Transform& transform) {
+    auto& w = *impl;
+    const auto found = w.ground.find(key);
+    if (found == w.ground.end()) return;
+    auto& g = found->second;
+    for (size_t i = 0; i < g.objects.size(); ++i) {
+        g.objects[i]->setWorldTransform(w.pose(transform) * g.own[i]);
+        w.world.updateSingleAabb(g.objects[i].get());
+    }
+}
+void Walker::removeGround(Solids::Key key) {
+    auto& w = *impl;
+    const auto found = w.ground.find(key);
+    if (found == w.ground.end()) return;
+    for (auto& object : found->second.objects) w.world.removeCollisionObject(object.get());
+    w.ground.erase(found);
+}
+void Walker::push(const Vec3& v) {
+    auto& w = *impl;
+    const btVector3 speed = w.scale * btVector3(v.x, v.y, v.z);
+    w.rise = speed.y(), w.drift = {speed.x(), 0, speed.z()}, w.grounds = false;
+}
+
 void Walker::start(const Vec3& eye) {
     auto& w = *impl;
     w.at = w.scale * btVector3(eye.x, eye.y, eye.z);
@@ -341,7 +416,7 @@ void Walker::start(const Vec3& eye) {
     w.at.setY(w.at.y() - eyeMeters + bodyMeters / 2);
     // A path camera often runs lower than a person's eyes. Stand up there.
     if (drop >= 0 && drop < eyeMeters) w.at.setY(w.at.y() + eyeMeters - drop + skin);
-    w.spare = w.rise = 0;
+    w.spare = w.rise = 0, w.drift.setZero();
     w.floats = w.flies || drop < 0;
     w.grounds = w.leap = false;
 }
@@ -353,6 +428,7 @@ bool Walker::step(double seconds, const Input& in, float azimuth, float elevatio
     const btVector3 ahead(-std::sin(azimuth), 0, -std::cos(azimuth)), side(std::cos(azimuth), 0, -std::sin(azimuth));
     const btVector3 before = w.at;
     const float shown = w.shownY;
+    w.bounce = bounce;
     // A long pause must not turn into a long jump.
     w.spare += std::min(seconds, .1);
     while (w.spare >= tick) {
@@ -368,7 +444,7 @@ bool Walker::step(double seconds, const Input& in, float azimuth, float elevatio
         w.shownY += (w.eyeY() - w.shownY) * (1 - std::exp(-18 * tick));
         if (std::abs(w.shownY - w.eyeY()) < 1e-3f) w.shownY = w.eyeY();
     }
-    return in.forward || in.right || in.jump || w.leap || (w.floats && in.up) || !(w.floats || w.grounds) ||
+    return in.forward || in.right || in.jump || w.leap || w.drift.length2() > 0 || (w.floats && in.up) || !(w.floats || w.grounds) ||
            (w.at - before).length2() > 1e-8f || w.shownY != shown;
 }
 

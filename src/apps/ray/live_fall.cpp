@@ -1,0 +1,196 @@
+#include "live_fall.h"
+#include "world_tree.h"
+#include "mesh/tessellate.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+using namespace parametric;
+using namespace land_math;
+
+namespace {
+constexpr const char* names[] = {"ball", "box", "teapot"};
+void face(Mesh& m, std::initializer_list<Vec3> corners, uint32_t material) {
+    const auto base = uint32_t(m.vertices.size());
+    for (const auto& p : corners) m.vertices.push_back({p, {}, 0, 0});
+    for (uint32_t i = 2; i < corners.size(); ++i) m.triangles.push_back({base, base + i - 1, base + i, material});
+}
+// Six segments in two colors, so that one sees it roll.
+Mesh ballMesh(float radius, uint32_t light, uint32_t dark) {
+    Mesh m;
+    constexpr int around = 36, down = 18;
+    const auto at = [&](int i, int j) {
+        const float a = float(2 * M_PI) * float(i) / around, b = float(M_PI) * float(j) / down;
+        return Vec3(std::sin(b) * std::cos(a), std::cos(b), std::sin(b) * std::sin(a));
+    };
+    for (int j = 0; j <= down; ++j)
+        for (int i = 0; i <= around; ++i) {
+            const Vec3 n = at(i, j);
+            m.vertices.push_back({n * radius, n, 0, 0});
+        }
+    for (int j = 0; j < down; ++j)
+        for (int i = 0; i < around; ++i) {
+            const uint32_t k = uint32_t(j * (around + 1) + i), color = i / 6 % 2 ? dark : light;
+            if (j) m.triangles.push_back({k, k + 1, k + around + 2, color});
+            if (j + 1 < down) m.triangles.push_back({k, k + around + 2, k + around + 1, color});
+        }
+    return m;
+}
+Mesh boxMesh(float h, uint32_t wood, uint32_t frame) {
+    Mesh m;
+    for (int axis = 0; axis < 3; ++axis)
+        for (const float side : {-1.f, 1.f}) {
+            const auto at = [&](float u, float v) {
+                float p[3];
+                p[axis] = side * h, p[(axis + 1) % 3] = side * u * h, p[(axis + 2) % 3] = v * h;
+                return Vec3(p[0], p[1], p[2]);
+            };
+            constexpr float in = .8f;
+            face(m, {at(-in, -in), at(in, -in), at(in, in), at(-in, in)}, wood);
+            face(m, {at(-1, -1), at(1, -1), at(in, -in), at(-in, -in)}, frame), face(m, {at(1, -1), at(1, 1), at(in, in), at(in, -in)}, frame);
+            face(m, {at(1, 1), at(-1, 1), at(-in, in), at(in, in)}, frame), face(m, {at(-1, 1), at(-1, -1), at(-in, -in), at(-in, in)}, frame);
+        }
+    m.computeNormals();
+    return m;
+}
+Mesh teapotMesh(double size, uint32_t material) {
+    SceneData data;
+    Mesh m;
+    if (SceneLoader::loadFile(RAY_SCENE_DIR "/assets/teapot-patches.scene", data)) m = tessellatePatches(data.allPatches(), 8);
+    if (m.triangles.empty()) return m;
+    // The model has its lid on +Z.
+    Vec3 lo, hi;
+    for (auto& v : m.vertices) v.position = {v.position.x, v.position.z, -v.position.y}, v.normal = {v.normal.x, v.normal.z, -v.normal.y};
+    m.computeBounds(lo, hi);
+    float radius = 0;
+    for (auto& v : m.vertices) {
+        v.position = v.position - (lo + hi) * .5f;
+        radius = std::max(radius, std::sqrt(v.position.x * v.position.x + v.position.y * v.position.y + v.position.z * v.position.z));
+    }
+    for (auto& v : m.vertices) v.position = v.position * (float(size) / radius);
+    for (auto& t : m.triangles) t.materialId = material;
+    return m;
+}
+} // namespace
+
+RayRenderer::LiveFall::LiveFall(RayRenderer& renderer, float bounce) : r(renderer), bounce(bounce) {
+    const auto matte = [&](const char* name, float red, float green, float blue) {
+        Material m;
+        m.type = uint32_t(MaterialType::Diffuse), m.r = red, m.g = green, m.b = blue;
+        return r.m_materials.add(name, m);
+    };
+    const uint32_t red = matte("fall/red", .75f, .06f, .04f), white = matte("fall/white", .82f, .80f, .74f);
+    const uint32_t wood = matte("fall/wood", .52f, .30f, .13f), frame = matte("fall/frame", .33f, .17f, .07f), blue = matte("fall/blue", .10f, .24f, .55f);
+    const Mesh made[] = {ballMesh(float(Fall::ball), white, red), boxMesh(float(Fall::box), wood, frame), teapotMesh(Fall::teapot, blue)};
+    for (size_t k = 0; k < 3; ++k) meshes[k] = r.appendLocalMesh(made[k].triangles.empty() ? made[1] : made[k]);
+    for (const auto& v : made[2].vertices) pot.push_back({v.position.x, v.position.y, v.position.z});
+    // Until something falls, their places are like those of tiles that are not
+    // there, which nobody takes for plants.
+    first = uint32_t(r.m_meshInstances.size());
+    MeshInstanceRecord rec{};
+    rec.xform.py = -1e6f, rec.materialId = UINT32_MAX, rec.meshId = meshes[1], rec.ground = true;
+    r.m_meshInstances.insert(r.m_meshInstances.end(), Fall::capacity, rec);
+    for (const auto& part : qEnvironmentVariable("RAY_DROP").split(',', Qt::SkipEmptyParts))
+        script.emplace(part.section(':', 0, 0).toUInt(), part.section(':', 1).toStdString());
+}
+
+Transform RayRenderer::LiveFall::toScene(const Vec& at, const Quat& turn) const {
+    const auto p = r.m_land->frame.toScene(at);
+    return {p.x(), p.y(), p.z(), 1, (r.m_land->frame.turn * turn).normalized()};
+}
+
+bool RayRenderer::LiveFall::drop(const std::string& what) {
+    const auto kind = std::find(std::begin(names), std::end(names), what);
+    if (kind == std::end(names)) return false;
+    const auto& land = *r.m_land;
+    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
+    if (!fall) {
+        fall = std::make_unique<Fall>(solids, pot);
+        if (bounce >= 0) fall->bounce = bounce;
+    }
+    Vec3 eye;
+    r.m_camera.getPosition(eye.x, eye.y, eye.z);
+    auto at = QVector3D(eye.x, eye.y, eye.z) + 3 * r.m_camera.forward();
+    at.setY(std::max(at.y(), land.height(at.x(), at.z()) + .6f));
+    const Vec from = land.frame.toWorld({eye.x, eye.y, eye.z}), to = land.frame.toWorld({eye.x + r.m_camera.forward().x(), eye.y + r.m_camera.forward().y(), eye.z + r.m_camera.forward().z()});
+    // A little push away from the hand.
+    const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), {to[0] - from[0], to[1] - from[1], to[2] - from[2]});
+    rests.resize(fall->count());
+    rests[n] = false;
+    r.m_window->requestUpdate();
+    return true;
+}
+
+void RayRenderer::LiveFall::clear() {
+    if (fall) fall->clear();
+    rests.clear();
+    r.m_treeDirty = true;
+    r.markCameraMotion();
+}
+
+void RayRenderer::LiveFall::advance(double seconds) {
+    for (auto it = script.begin(); it != script.end() && it->first <= r.m_totalFrames; it = script.erase(it))
+        if (it->second == "throw") r.throwWalker();
+        else drop(it->second);
+    if (!fall || !fall->advance(r.m_capturePending ? 1. / 60 : seconds)) return;
+    // Its light and its shadow are new in every frame.
+    r.markCameraMotion();
+}
+
+void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
+    moved = false;
+    if (!count()) return;
+    const bool elsewhere = placedFor != r.m_land->frame.at;
+    placedFor = r.m_land->frame.at;
+    uint32_t low = UINT32_MAX, high = 0;
+    for (uint32_t i = 0; i < count(); ++i) {
+        const auto b = fall->body(i);
+        if (rests[i] && b.rests && !elsewhere) continue;
+        moved |= !rests[i];
+        rests[i] = b.rests;
+        auto& rec = r.m_meshInstances[first + i];
+        rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false;
+        low = std::min(low, i), high = i;
+    }
+    if (low == UINT32_MAX) return;
+    r.moveInstances(cmd, first + low, high - low + 1);
+    r.m_treeDirty = true;
+}
+
+bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reach) {
+    const auto& land = *r.m_land;
+    if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
+    if (walks != &walker) ground.clear(), walks = &walker;
+    if (walkedFor != land.frame.at)
+        for (const auto& [key, piece] : ground) walker.moveGround(key, toScene(piece->origin, {}));
+    walkedFor = land.frame.at;
+    std::vector<Solids::Key> keys;
+    solids->near(land.frame.toWorld({eye.x, eye.y, eye.z}), reach, .5, keys);
+    bool all = true;
+    for (const auto key : keys) {
+        if (ground.count(key)) continue;
+        if (const auto piece = solids->piece(key, false)) walker.addGround(key, *piece, toScene(piece->origin, {})), ground.emplace(key, piece);
+        else all = false;
+    }
+    for (auto it = ground.begin(); it != ground.end();)
+        if (std::find(keys.begin(), keys.end(), it->first) == keys.end()) walker.removeGround(it->first), it = ground.erase(it);
+        else ++it;
+    return all;
+}
+
+bool RayRenderer::drop(const std::string& what) {
+    if (!m_falls || exporting()) return false;
+    if (what == "nothing") return m_falls->clear(), true;
+    return m_falls->drop(what);
+}
+
+// Up and ahead, as from a sling.
+bool RayRenderer::throwWalker() {
+    if (!m_land || exporting() || (!m_walking && !setWalking(true))) return false;
+    if (m_flying) toggleFlight();
+    const auto ahead = m_camera.forward();
+    const float level = std::max(1e-3f, std::hypot(ahead.x(), ahead.z()));
+    m_walker->push({12 * ahead.x() / level, 9, 12 * ahead.z() / level});
+    m_window->requestUpdate();
+    return true;
+}

@@ -1,6 +1,7 @@
 #include "ray_renderer.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "live_fall.h"
 #include "stats.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
@@ -154,6 +155,7 @@ void RayRenderer::initResources() {
         std::map<uint32_t, uint32_t> copies;
         for (const auto& rec : m_meshInstances) copies[rec.meshId] += !rec.ground;
         for (auto& rec : m_meshInstances) rec.plant = !rec.ground && copies[rec.meshId] >= 8;
+        if (m_land) m_falls = std::make_shared<LiveFall>(*this, sceneData.bounce);
         if (sceneData.physics.active()) initPhysics(sceneData.physics);
         else if (m_splats && m_splats->surface) m_surfaceMesh = appendLocalMesh(*m_splats->surface);
         if (!m_meshTriangles.empty()) {
@@ -630,6 +632,7 @@ void RayRenderer::startNextFrame() {
         }
     }
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
+    if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const std::array orbit{m_camera.targetX, m_camera.targetY, m_camera.targetZ,
                            m_camera.distance, m_orbitSpeed};
@@ -732,7 +735,7 @@ void RayRenderer::startNextFrame() {
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
-        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy())) || refine) {
+        m_field.probes.pending || m_placing.valid() || (m_memoryPass && ++m_memoryRest < 120) || levelsSettling() || lampsSettling() || windy() || (m_land && (m_landChanged || m_land->busy() || m_falls->running())) || refine) {
         m_window->requestUpdate();
         // The next update comes when the screen has taken this frame. A GPU
         // that misses a refresh would then rest until the one after, and lower
@@ -2566,6 +2569,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_landChanged = m_land->replanted;
         m_landMoved |= m_land->replanted;
         m_treeDirty |= m_land->replanted;
+        m_falls->place(cmdBuf);
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }
@@ -2653,7 +2657,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_land) {
         // Light remembered from before a tile came late is in doubt. Its age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
-        if (m_land->late) m_lateFrame = pc.fieldFrame;
+        // A thing that moves takes its shadow along.
+        if (m_land->late || m_falls->moved) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
         if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
     }
@@ -3892,6 +3897,11 @@ bool RayRenderer::fieldKey(int key) {
         m_field.bounce = false;
         m_field.coverage = !m_field.coverage;
         m_field.flux = false;
+    } else if (m_land && key == Qt::Key_B) {
+        constexpr const char* turns[] = {"ball", "box", "teapot"};
+        return drop(turns[m_dropped++ % 3]);
+    } else if (m_land && key == Qt::Key_T) {
+        return throwWalker();
     } else if (key == Qt::Key_C) {
         m_field.clear = true;
     } else if (m_field.room && key == Qt::Key_Home) {

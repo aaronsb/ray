@@ -161,6 +161,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
+    src/apps/ray/live_fall.cpp
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
@@ -241,6 +242,9 @@ if(BUILD_TESTING)
     add_executable(walker_test tests/walker.cpp)
     target_link_libraries(walker_test PRIVATE ray_physics)
     add_test(NAME walker COMMAND walker_test)
+    add_executable(pendulum_test tests/pendulum.cpp)
+    target_link_libraries(pendulum_test PRIVATE ray_physics)
+    add_test(NAME pendulum COMMAND pendulum_test)
     add_executable(fall_test tests/fall.cpp)
     target_link_libraries(fall_test PRIVATE ray_physics)
     add_test(NAME fall COMMAND fall_test)
