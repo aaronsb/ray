@@ -47,6 +47,7 @@ void TileStore::clear() {
     }
     tiles.clear(), gone.clear(), asked.clear(), grass.clear(), fresh.clear();
     table = std::make_unique<Residency>(Residency::Setup{entries, 0, setup, allowed});
+    table->trade(trading);
     std::fill(named.begin(), named.end(), nullptr);
     for (auto& p : places) p = {};
     const auto all = [](std::vector<uint32_t>& to, uint32_t count) {

@@ -135,6 +135,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     rooms[TileStore::Ground] = {groundSlots}, rooms[TileStore::Trees] = {treeSlots}, rooms[TileStore::Clouds] = {skySlots}, rooms[TileStore::Grass] = {smallSlots};
     rooms[TileStore::Pages] = {tilePages, anchors};
     store = std::make_unique<TileStore>(rooms, [this](TileStore::Tile& t) { make(node(t)), weigh(node(t)); }, std::clamp(int(std::thread::hardware_concurrency()) * 3 / 4, 1, 24));
+    store->trade(trade = std::max(0.f, qEnvironmentVariable("RAY_TILE_TRADE").toFloat()));
     if (qEnvironmentVariableIsSet("RAY_LAND_MEMORY")) store->limit(uint64_t(std::max(1, qEnvironmentVariableIntValue("RAY_LAND_MEMORY"))) * 1000000);
 }
 
@@ -408,7 +409,9 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
         found = &store->add(key, std::move(fresh));
     }
     Node& n = node(*found);
-    if (store->want(n, parent) && !n.ready) {
+    const bool asked = store->want(n, parent);
+    if (asked && trade > 0 && (!n.ready || store->left(n.pool) < 64)) rank(n), n.order = n.urgency.load(std::memory_order_relaxed);
+    else if (asked && !n.ready) {
         rank(n);
         // Coarse tiles are sent first, and the four of a parent together, since only
         // all four can show.
@@ -714,7 +717,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         }
         wantGrass();
         store->ask([&](TileStore::Tile& t) {
-            plantSmall(cmd, node(t));
+            if (t.small >= 0) plantSmall(cmd, node(t));
             node(t).stamp = ++stamps;
         });
         for (auto* n : shown[Forest])

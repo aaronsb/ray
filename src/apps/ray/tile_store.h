@@ -83,11 +83,13 @@ class TileStore {
     void wantGrass(Tile& t, float urgency) { grass.push_back({&t, urgency}); }
     void mow(Tile& t); // and now they do not
     // Tells the table what the walk asked for, and starts what is missing. Calls
-    // put(tile) for each that gets its small plants.
+    // put(tile) for each that gets its small plants, or loses them.
     template <class Put> void ask(Put&& put) {
         tell();
         orders.clear();
         table->plan(64, ~0u, orders, 4096, 1u << Grass);
+        for (const auto& [t, urgency] : grass) // another tile may have got the place
+            if (t->small >= 0 && table->state(t->grass) != Residency::State::Video) t->small = -1, put(*t);
         follow(put);
     }
 
@@ -103,6 +105,10 @@ class TileStore {
     // One that was refused is not asked for again before there is plenty, or it
     // would come and go. None is kept out while detail has more to give.
     bool barred(const Tile& t) const { return t.refused && least && open < spare / 2; }
+    // Lets a wanted tile give way to one whose order is so many times as high, when
+    // there is no other room. Then the order has to be kept up for all tiles that
+    // are wanted. With 0, as it is at first, none gives way.
+    void trade(float times) { table->trade(trading = times); }
     // Places that wanted tiles leave free, or below 0 how many are missing.
     int64_t left(Pool p) const { return int64_t(setup[p].units) - demand[p]; }
 
@@ -178,6 +184,7 @@ class TileStore {
     std::unordered_map<uint64_t, uint32_t> before;
     int64_t open = 0;
     bool least = false, pinned = false;
+    float trading = 0;
     uint64_t now = 0, round = 0, allowed = 0, fixed = 0;
     uint64_t earlier = 0; // bytes held 64 frames ago
 

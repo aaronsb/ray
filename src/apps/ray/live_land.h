@@ -214,5 +214,6 @@ struct RayRenderer::LiveLand {
     void moveSky(VkCommandBuffer cmd);
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;
+    float trade = 0; // whether a tile in view gives way to one that looks so many times as large
     std::unique_ptr<TileStore> store; // last, since its threads read what stands above
 };

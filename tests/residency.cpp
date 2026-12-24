@@ -74,6 +74,31 @@ static void rules() {
         s.frame(v, 3), check(!s.count(What::Send), "also in the frame after it");
         s.frame(v, 3), check(s.gave(What::Leave, 3) && s.gave(What::Send, 1), "and then gives it to the one that waits");
     }
+    { // With trade, a wanted tile gives way to one that counts clearly more.
+        Small s(setup(16, 0, {{{2}}}, 1000));
+        s.t.trade(1.25f);
+        W w{wish(1, 4), wish(2, 8), wish(3, 4.5f)};
+        for (int k = 0; k < 4; ++k) s.frame(w);
+        w[0].rank = 5;
+        for (int k = 0; k < 4; ++k) s.frame(w), check(s.orders.empty(), "tiles of about the same rank do not take turns");
+        w[0].rank = 6;
+        for (int k = 0; k < 6; ++k) s.frame(w);
+        check(s.t.state(w[0].at) == State::Video && s.t.state(w[2].at) == State::System, "the one that counts more has taken the place");
+        w[0].rank = 4.5f;
+        for (int k = 0; k < 6; ++k) s.frame(w), check(s.orders.empty(), "and the other does not come back at the same rank");
+        w[2].rank = 6;
+        for (int k = 0; k < 6; ++k) s.frame(w);
+        check(s.t.state(w[2].at) == State::Video, "but when it counts clearly more in turn");
+    }
+    { // Parents of what is shown give way to none.
+        Small s(setup(16, 0, {{{3}}}, 1000));
+        s.t.trade(1.25f);
+        W w{wish(1, 0, 100, Residency::Held), wish(2, 0), wish(3, 1)};
+        for (int k = 0; k < 3; ++k) w[2].flags = Residency::Shown, w[1].parent = w[0].at, w[2].parent = w[1].at, s.frame(w);
+        w.push_back(wish(4, 100));
+        s.frame(w), s.frame(w);
+        check(s.t.state(w[0].at) == State::Video && s.t.state(w[1].at) == State::Video && s.t.state(w[2].at) == State::Leaving, "the shown tile goes, and not those above it");
+    }
     { // Roots stay when nobody asks for them.
         Small s(setup(16, 0, {{{3}}}, 300));
         W w{wish(1, 0, 100, Residency::Root), wish(2, 0), wish(3, 1)}, far{wish(5, 1), wish(6, 1), wish(7, 1)};
@@ -185,6 +210,7 @@ static void chance(uint32_t seed, int frames) {
     const Setup small = setup(40 + upTo(300), upTo(256), {{{20 + upTo(60)}, {100 + upTo(400), 5 + upTo(30)}, {0}, {5}}}, 8000 + upTo(60000));
     const bool early = seed % 2;
     Caller c(small, 3 + upTo(200));
+    if (seed % 3) c.table.trade(1 + one());
     struct Job { Handle at; uint64_t key; uint32_t bytes, units; };
     std::vector<Job> jobs;
     std::vector<Job> old;
@@ -326,7 +352,9 @@ struct Ask { Tile tile; uint64_t parent; float rank; bool root, shown; };
 struct Keeper {
     std::unordered_map<uint64_t, uint64_t> before; // how often each was made
     uint64_t makes = 0, again = 0, waits = 0, peak = 0;
-    uint64_t shown = 0, coarse = 0; // tiles that show, and those of them that should have given way to finer ones
+    uint64_t shown = 0; // tiles
+    double behind = 0;  // how many levels too coarse the picture is, on average over its area, summed over frames
+    uint64_t returns = 0;  // tiles that were wanted all the time, left the card and came back within 600 frames
     uint64_t unsettled = 0; // frames in which a tile was missing
     virtual ~Keeper() = default;
     virtual void begin(uint64_t now) = 0;
@@ -342,7 +370,10 @@ struct ByTable : Keeper {
     std::unordered_map<uint64_t, float> ranks;
     uint64_t done = 0;
     bool early; // sends at the start of a frame, as Ray does
-    ByTable(uint64_t slotsOfGround, uint64_t system, bool atStart) : c(setup(40000, 1, {{{uint32_t(slotsOfGround)}}}, system), 4096), early(atStart) {}
+    std::unordered_map<uint64_t, uint64_t> left; // when a tile that is wanted lost its place
+    std::unordered_map<uint64_t, std::pair<uint64_t, bool>> there; // the last frame that asked, and whether it was there
+    bool trades;
+    ByTable(uint64_t slotsOfGround, uint64_t system, bool atStart, float trade = 0) : c(setup(40000, 1, {{{uint32_t(slotsOfGround)}}}, system), 4096), early(atStart), trades(trade > 0) { if (trades) c.table.trade(trade); }
     void begin(uint64_t now) override {
         done = std::max(done, now - std::min<uint64_t>(now, 1 + now / 97 % 4)); // the card is 1 to 4 frames behind
         c.begin(now, done);
@@ -364,14 +395,24 @@ struct ByTable : Keeper {
             Handle parent{};
             if (const auto it = c.tiles.find(a.parent); a.parent && it != c.tiles.end()) parent = it->second.at;
             // As in LiveLand: coarse tiles first, and the four of a parent together, since
-            // only all four can show.
+            // only all four can show. With trade, rank decides who stays.
             const float together = a.parent ? ranks[a.parent] : a.rank;
-            wants.push_back(wish(key, float(a.tile.level) + together / (1 + together), tileBytes, (a.root ? Residency::Root : 0u) | (a.shown ? Residency::Shown : 0u), parent));
+            wants.push_back(wish(key, trades ? a.rank : float(a.tile.level) + together / (1 + together), tileBytes, (a.root ? Residency::Root : 0u) | (a.shown ? Residency::Shown : 0u), parent));
         }
         c.want(wants);
         for (const auto& a : asks) if (a.shown) c.draw(keyOf(a.tile));
         for (const auto& o : c.plan(early ? 0 : sendsEach, making)) jobs.push_back(o), count(o.key);
         peak = std::max(peak, c.system);
+        for (const auto& a : asks) {
+            const uint64_t key = keyOf(a.tile);
+            const bool is = c.state(key) == State::Video;
+            auto& [when, was] = there[key];
+            if (when + 1 != c.now) left.erase(key); // nobody wanted it in between
+            else if (was && !is) left[key] = c.now;
+            else if (!was && is)
+                if (const auto it = left.find(key); it != left.end()) returns += c.now - it->second < 600, left.erase(it);
+            when = c.now, was = is;
+        }
     }
 };
 
@@ -438,6 +479,7 @@ struct Walk {
     bool waits = false;
     std::unordered_map<uint64_t, uint64_t> split;
     std::vector<Ask> asks;
+    double area = 0, coarse = 0; // of this frame
 
     float rank(const Tile& t, const Box& n) const { // as LiveLand::rank
         const double size = double(t.size()), away = std::sqrt(dot(to(n), to(n))) - .7 * size;
@@ -470,9 +512,12 @@ struct Walk {
                     if (at[size_t(i)]) visit(t.child(i), at[size_t(i)]);
                 return;
             }
-            ++keeper.coarse;
         }
         asks[self].shown = true, ++keeper.shown;
+        if (!view.focus.covers(middle, radius)) return;
+        const double size = double(t.size()), far = std::max(double(away), .3 * size), part = size * size / (far * far);
+        const double levels = std::log2(ground_split::fine * view.lens * size / std::max(double(away), 1.));
+        area += part, coarse += part * std::clamp(levels, 0., double(t.level));
     }
     void frame(const Pose& p, float lines) {
         ++now;
@@ -486,7 +531,7 @@ struct Walk {
         view.focus.down = QVector3D::crossProduct(view.focus.forward, view.focus.right);
         view.focus.corner = .5f * film * std::hypot(1.f, 1833.f / 997), view.focus.edge = .5f;
         view.soon = now > 1 ? view.focus.leading(before, 18) : view.focus; // .3 seconds ahead
-        asks.clear(), waits = false;
+        asks.clear(), waits = false, area = coarse = 0;
         for (int face = 0; face < 6; ++face) {
             const Tile whole{face, Planet::levels - 1, 0, 0};
             if (ground_split::hidden(whole, eye)) continue;
@@ -494,6 +539,7 @@ struct Walk {
             if (ask(whole, 0, true)) visit(whole, self);
         }
         keeper.unsettled += waits;
+        if (area > 0) keeper.behind += coarse / area;
         view.share = ground_split::coastShare(view.share, int(asks.size()), waits);
         keeper.end(asks);
     }
@@ -533,7 +579,7 @@ static int flights(uint64_t system) {
         pool.emplace_back([&, i] {
             const auto& f = list[i];
             const auto fly = [&](Keeper& k) {
-                Walk w{boxes, k, {}, {}, 0, false, {}, {}};
+                Walk w{boxes, k, {}, {}, 0, false, {}, {}, 0, 0};
                 for (int n = 0; n < f.frames; ++n) w.frame(f.at(n), 2160);
             };
             ByAge age(f.room);
@@ -541,7 +587,7 @@ static int flights(uint64_t system) {
             const uint64_t same = std::max(age.peak, f.room * tileBytes);
             char line[512];
             const auto row = [&](const char* who, const Keeper& k) {
-                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, %4.0f shown, %5.1f of them too coarse, at most %5.2f GB\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.shown) / f.frames, double(k.coarse) / f.frames, double(k.peak) * 1e-9);
+                std::snprintf(line, sizeof line, "%-33s %-28s made %5llu, again %5llu, waited for %7llu tiles x frames, in %4llu frames, %4.0f shown, %.4f levels too coarse, at most %5.2f GB, %llu gave way and came back\n", f.name, who, (unsigned long long)k.makes, (unsigned long long)k.again, (unsigned long long)k.waits, (unsigned long long)k.unsettled, double(k.shown) / f.frames, k.behind / f.frames, double(k.peak) * 1e-9, (unsigned long long)k.returns);
                 said[i] += line;
             };
             row("after 1,200 frames", age);
@@ -549,6 +595,11 @@ static int flights(uint64_t system) {
                 ByTable table(f.room, memory, true);
                 fly(table);
                 row(memory == same ? "table, same memory" : "table, as asked", table);
+            }
+            for (const float times : {1.25f, 1.5f, 2.f}) {
+                ByTable table(f.room, system, true, times);
+                fly(table);
+                row(("trade at " + std::to_string(times).substr(0, 4)).c_str(), table);
             }
         });
     for (auto& t : pool) t.join();

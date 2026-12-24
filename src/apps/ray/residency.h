@@ -12,6 +12,10 @@
 // video memory is free again when the card has finished the last frame that could
 // read or write it.
 //
+// With trade, a wanted tile gives way too when its pool has no other room, the
+// lowest rank first, to one that counts so many times as much. Parents of what is
+// shown stay, so there is always something coarser to show in its place.
+//
 // The limit on system memory counts for tiles out of use only, and is no limit of
 // the whole. A wanted tile is made in any case. Else a machine with little free
 // memory would show coarser land, and a picture for a file would wait forever for
@@ -100,6 +104,10 @@ class Residency {
     // How many bytes tiles may take from now on. The next plans drop what is too
     // much, but nothing that is wanted.
     void limit(uint64_t bytes) { systemMost = bytes; }
+    // How many times the rank has to be, or 0 so that no wanted tile gives way. A
+    // tile that gave way comes back only when the ranks have changed by the square
+    // of it, so two of about the same rank do not take turns.
+    void trade(float times) { clearly = times; }
     // The tiles that this frame asks for, parents before their children. Returns
     // how many found no entry.
     uint32_t want(Want* wants, size_t count);
@@ -151,6 +159,8 @@ class Residency {
     struct Amount { uint64_t units = 0, tiles = 0; };
     struct Pool {
         Idle idle;
+        std::vector<Turn> wanted;      // of its tiles, the lowest rank first
+        bool listed = false;
         uint64_t tooMuch = 0;          // so many units could not be found in this call
         Limit most;
         Amount used, leaving, claimed; // claimed by tiles that wait until a frame is done
@@ -182,7 +192,7 @@ class Residency {
     void release();
     void forget(uint32_t i);
     void freeEntry(uint32_t i);
-    bool pick(Pool& from, Amount need);
+    bool pick(Pool& from, Amount need, float rank);
     Room videoRoom(const Entry& e);
     void dropVideo(uint32_t i);
     void makeRoom(uint64_t bytes);
@@ -194,6 +204,7 @@ class Residency {
     Idle resting; // all tiles out of use
     std::array<Pool, pools> pool;
     uint32_t making = 0, missing = 0, worn = 0;
+    float clearly = 0;
     std::vector<Entry> entries;
     std::vector<uint32_t> buckets, unused, touched, askers, before, empties; // places of entries
     std::vector<Turn> asking;
