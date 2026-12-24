@@ -393,7 +393,7 @@ public:
     std::vector<Mesh*> rough_;         // still need the normals of their creases
     bool hasStaticOnlyForms_ = false;
     bool sampling_ = false;
-    std::set<std::string> dynamicNames_;
+    std::set<std::string> dynamicNames_, planetKeys_;
 
     void bind(const std::string& name, const SceneTrack& track, double seconds) {
         auto value = track.sample(seconds);
@@ -715,6 +715,7 @@ public:
             for (size_t i = 1; i < expr.size(); ++i) {
                 PhysicsScene::arity(expr[i], 1);
                 const auto& key = expr[i].head();
+                if (!planetKeys_.insert(key).second) throw std::runtime_error("Duplicate " + key + " in " + cmd);
                 if (key == "seed" && !more) data_.land = int64_t(PhysicsScene::number(expr[i][1], 0, 1e9, "land seed"));
                 else if (key == "weather" && data_.planet) data_.weather = expr[i][1].asSymbol();
                 else if (key == "cover" && data_.planet) data_.cloudCover = PhysicsScene::number(expr[i][1], .05, .95, "cloud cover");

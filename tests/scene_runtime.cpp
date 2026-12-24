@@ -882,6 +882,21 @@ int main(int argc, char** argv) {
         const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
         CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
         CHECK(!parametric::SceneLoader::loadString(around + still + " (land (seed 3))", ball));
+        // A second planet adds what the first left open, and nothing twice.
+        {
+            const std::string stuff = "(substance ash (scatter 0.1 0.1 0.1) (absorb 0.2 0.2 0.2))", cloudy = around + " " + stuff + " (planet (weather storm) (cover 0.4) (substance ash))";
+            parametric::SceneData sky;
+            CHECK(parametric::SceneLoader::loadString(cloudy, sky) && sky.land == 3 && sky.weather == "storm" && std::abs(sky.cloudCover - .4) < 1e-9 && sky.cloudsOf == "ash" && sky.suspensions.count("ash") == 1);
+            parametric::SceneData plain;
+            CHECK(parametric::SceneLoader::loadString(around, plain) && plain.weather.empty() && plain.cloudsOf.empty());
+            const std::string covers = around.substr(0, around.find("(planet"));
+            for (const std::string& wrong : {covers + "(planet (seed 1) (seed 2))", covers + "(land (seed 1) (seed 2))", around + " (planet (seed 4))", around + " (planet (weather fair) (weather storm))",
+                                             around + " (planet (weather fair)) (planet (weather storm))", around + " (planet (cover 0.4) (cover 0.5))", around + " (planet (cover 0.99))",
+                                             around + " (planet (substance ash))", around + " " + stuff + " (planet (substance ash) (substance ash))", around + " (planet (clouds storm))", covers + "(land (seed 3) (weather storm))"}) {
+                parametric::SceneData refused;
+                CHECK(!parametric::SceneLoader::loadString(wrong, refused));
+            }
+        }
         CHECK(loads(base)); // glass casts its light on a land as well
         parametric::SceneData breeze;
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
