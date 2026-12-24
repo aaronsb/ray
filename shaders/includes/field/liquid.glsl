@@ -143,7 +143,7 @@ float lakeWet(vec3 p, uint instance) {
         float over = airHeight(p)-lakes[i].glow.w;
         if (over > .3 || over < -1. || !lakeReaches(i,p)) continue;
         float reach = .06+.16*worldNoise(at,2.,77u).w;
-        dry = min(dry,mix(.55,1.,smoothstep(.3*reach,reach,over)));
+        dry = min(dry,mix(.75,1.,smoothstep(.3*reach,reach,over)));
     }
     return dry;
 }

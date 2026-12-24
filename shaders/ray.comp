@@ -1713,7 +1713,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         if (firstDepth != before) { lakeApart = false; return throughAir(lamps,ray0,firstDepth); }
         // At its edge a lake is a film that waves come and go over. It begins
         // to mirror with the first centimeters.
-        float full = smoothstep(0.,.05,lakeDeep), share = lakeSeen.share*full;
+        float full = smoothstep(0.,.03,lakeDeep), share = lakeSeen.share*full;
         color = (color-lakeSeen.glint)*((1.-share)/max(.01,1.-lakeSeen.share))+full*lakeSeen.glint;
         lakeSeen.share = share;
         // The air before the lake takes a part of any light and adds its own.
