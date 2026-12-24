@@ -101,4 +101,4 @@ Fourteen planted faults, such as warm and cold fronts swapped, each failed their
 
 ## Open questions
 
-- **Land or sea?** With a sea, wet places should get the low clouds of the ocean.
+- **How much sea?** The rule takes the share of sea around a place, with factors from satellites. Nothing gives it one yet.

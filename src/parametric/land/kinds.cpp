@@ -36,6 +36,10 @@ constexpr float amounts[Weather::states][Weather::genera] = {
     /* low     */ {.15f, 0, .40f, .06f, .30f, .58f, .15f, .20f, 0, .012f},
     /* storm   */ {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 };
+// How much more of each kind there is over the sea, from the same satellites
+// that the shares over land follow, see tests/kinds.cpp.
+//                                       Ci     Cc     Cs     Ac    As    Ns  Sc    St    Cu     Cb
+constexpr float overSea[Weather::genera] = {1.04f, 1.04f, 1.04f, .82f, .75f, 1, 2.4f, 2.4f, 1.76f, 1};
 // What belongs to the Earth and would differ on another body. The jets and the
 // vortices are in weather.cpp and air.h, and the radius is that of the planet.
 constexpr struct {
@@ -353,6 +357,12 @@ void Weather::Air::columns(const std::vector<Vec>& up, double cell, Column* out,
                 arms[k] = float(1.3 * std::sin(2 * std::atan2(dot(at, f), dot(at, e)) + (v.center[1] > 0 ? 5.2 : -5.2) * std::log(far[k] + 40.)) * rules::step(60, 200, far[k]) * (1 - rules::step(600, 1000, far[k])));
             }
         }
+        if (look.sea) {
+            F sea;
+            for (size_t k = 0; k < lanes; ++k) sea[k] = k < n ? look.sea(up[first + k]) : 0;
+            for (int g = 0; g < genera; ++g) want[g] *= 1 + (overSea[g] - 1) * sea;
+        }
+
         // ---- The sheets
         const auto thin = 1 - airy::step(.30f, .95f, y);
         const F tropopause = earth.pole + (earth.tropics - earth.pole) * thin, climb = most(d, F{}) * (1e6f * earth.slope), slant = w[WarmFront] / (w[WarmFront] + w[ColdFront] + w[Low] + .05f);

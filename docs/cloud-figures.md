@@ -15,6 +15,10 @@ The numbers behind the clouds of the planet, for [ADR-025](adr/ADR-025-clouds-of
 
 **Chosen by eye:** the optical depth of each kind, the width of a cold front, the distances ahead of a warm front, and the shares in each state, set so that the sums fit.
 
+## Over the sea
+
+The rule for kinds takes the share of sea around a place. With sea everywhere it gives, in percent and against the satellites of Li and others: high clouds 28 (27), altostratus 9 (10), altocumulus 9 (10), stratus and stratocumulus 36 (34), cumulus 16 (13), nimbostratus 5 (6), cumulonimbus 1 (1).
+
 ## Substances
 
 | Substance | Values | Source |

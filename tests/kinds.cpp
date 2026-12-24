@@ -261,6 +261,21 @@ int main(int argc, char** argv) {
             printf("  %-11s %5.1f %% here, land %.1f, ocean %.1f\n", s.name, here, s.land, s.ocean);
             check(here > .75 * s.land && here < 1.3 * s.land, "each kind covers about as much as satellites find");
         }
+        // With sea everywhere the shares are those over the sea.
+        W::Look wet;
+        wet.sea = [](const Vec&) { return 1.f; };
+        const auto places = spread(60000);
+        std::array<double, W::genera> there{};
+        for (const auto& c : columns(W(1, wet), places, 4000))
+            for (const auto& l : c.layers) there[l.genus] += 100 * l.cover / 60000;
+        printf("Over a sea without land, percent (satellites):");
+        for (const auto& s : satellite) {
+            double here = 0;
+            for (auto g : s.kinds) here += there[g];
+            printf(" %s %.1f (%.1f)", s.name, here, s.ocean);
+            check(here > .72 * s.ocean && here < 1.3 * s.ocean, "the sea has the clouds that satellites find there");
+        }
+        printf("\n");
         printf("By latitude, percent here (over the ocean, by ships):\n             ");
         for (double lat : ships) printf("   %4.0f     ", lat);
         printf("\n");

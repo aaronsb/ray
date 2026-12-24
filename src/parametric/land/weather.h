@@ -1,5 +1,6 @@
 #pragma once
 #include "planet.h"
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -44,6 +45,8 @@ class Weather {
         std::string name;
         double cover = .6; // of the whole planet, about
         std::string of = {}; // the one substance of all clouds, if they are not of water
+        // How much of the ground around a place is sea, 0 to 1. Without it all is land.
+        std::function<float(const Vec& up)> sea = {};
         bool kinds() const { return !name.empty() && name != "today"; }
     };
     static bool knows(const std::string& name);
