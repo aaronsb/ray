@@ -18,6 +18,7 @@ using SExpList = std::vector<SExp>;
 
 struct SExp {
     std::variant<std::string, double, SExpList> value;
+    int line = 0; // where it begins in its file, from 1, or 0 if no file has it
 
     // Convenience constructors
     SExp() : value(SExpList{}) {}
@@ -94,6 +95,12 @@ public:
         return pos_;
     }
 
+    // Of the next token. Asked for in the order of the file, it reads it once.
+    int nextLine() {
+        for (const size_t to = nextOffset(); counted_ < to; ++counted_) line_ += input_[counted_] == '\n';
+        return line_;
+    }
+
     Token peek() {
         size_t saved = pos_;
         Token t = next();
@@ -164,7 +171,8 @@ private:
     }
 
     std::string input_;
-    size_t pos_;
+    size_t pos_, counted_ = 0;
+    int line_ = 1;
 };
 
 // Parser
@@ -190,7 +198,12 @@ private:
     SExp parseExpr(unsigned depth = 0) {
         if (depth > 128)
             throw std::runtime_error("Expression nesting exceeds 128 levels");
+        const int line = tokenizer_.nextLine();
         Token t = tokenizer_.next();
+        const auto placed = [line](SExp e) {
+            e.line = line;
+            return e;
+        };
 
         switch (t.type) {
             case TokenType::LParen: {
@@ -202,13 +215,13 @@ private:
                     list.push_back(parseExpr(depth + 1));
                 }
                 tokenizer_.next(); // consume ')'
-                return SExp(std::move(list));
+                return placed(SExp(std::move(list)));
             }
             case TokenType::Number:
-                return SExp(t.number);
+                return placed(SExp(t.number));
             case TokenType::String:
             case TokenType::Symbol:
-                return SExp(t.text);
+                return placed(SExp(t.text));
             case TokenType::RParen:
                 throw std::runtime_error("Unexpected )");
             case TokenType::End:

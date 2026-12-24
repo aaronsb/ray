@@ -1,5 +1,6 @@
 // Gaussians that stand in for whole trees and other distant copies of a mesh.
 // The CPU picks a level per instance. Pass 25 places, lights and fades them.
+#include "projected_area.glsl"
 struct LevelSplat {
     float at[3];
     float area;      // of one side, in the mesh's own units
@@ -12,7 +13,7 @@ struct LevelSplat {
 layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]; };
 // One tree and the groups to test for it. A group is a splat of a coarse level
 // that stands for up to 64 finer ones, or for itself if the level is coarse.
-struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before
+struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, and above the first bit alone holds the level
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
 // How far one can see into the splats of the last frame, 0 for all the way.
@@ -54,7 +55,7 @@ float litShare(vec3 n, vec3 l) {
     return mix(flatShare,2./(3.*PI)*(sin(a)+(PI-a)*c),facingSpread);
 }
 
-struct Run { uint instance, first, count; float margin; };
+struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
 layout(std430, binding=29) buffer LevelRuns {
     uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
     uint sortGroups, sortY, sortZ, levelCount; // splats in view
@@ -121,9 +122,12 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.cov *= mix(1.,pickedSharp*pickedSharp,s.spread);
     // The splat covers as many pixels as the pieces in it show. The vertex
     // shader widens it by the same .3 square pixels.
-    vec3 dx = (right-slope.x*forward)*(focal/z), dy = (down-slope.y*forward)*(focal/z);
-    float xx = dot(dx,s.cov*dx)+.3, yy = dot(dy,s.cov*dy)+.3, xy = dot(dx,s.cov*dy);
-    float shown = breath*a.area*scale2*mix(abs(dot(s.n,normalize(d))),.5,s.spread)*(focal/z)*(focal/z);
+    Flat f;
+    if (!flatten(s.cov,d,right,down,forward,focal,screen,f)) return false;
+    float xx = dot(f.dx,s.cov*f.dx)+.3, yy = dot(f.dy,s.cov*f.dy)+.3, xy = dot(f.dx,s.cov*f.dy);
+    // Its area counts where its ellipse is taken: seen along that ray.
+    float slant = length(f.ray), facing = mix(abs(dot(s.n,f.ray))/slant,.5,s.spread), along = focal/f.scale;
+    float shown = projectedArea(breath*a.area*scale2,facing,slant*along,along,focal);
     float cover = shown/(6.2831853*sqrt(max(1e-6,xx*yy-xy*xy)));
     s.alpha = mix(min(.99,cover),1.-exp(-cover),s.spread);
     return true;
@@ -143,7 +147,7 @@ void cullLevels(uint i) {
     if (!placeLevel(group,p.instance,p.margin,unused)) return;
     uint slot = atomicAdd(runCount,1u);
     if (slot >= uint(run.length())) return;
-    uint below = levelSplat[group].below;
-    run[slot] = p.alone != 0u ? Run(p.instance,group,1u,p.margin) : Run(p.instance,below >> 7,below & 127u,p.margin);
+    uint below = levelSplat[group].below, level = p.alone >> 1 << 8;
+    run[slot] = (p.alone & 1u) != 0u ? Run(p.instance,group,1u | level,p.margin) : Run(p.instance,below >> 7,below & 127u | level,p.margin);
 }
 
