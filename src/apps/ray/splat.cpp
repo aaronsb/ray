@@ -5,6 +5,7 @@
 #include "splat_levels.h"
 #include "world_tree.h"
 #include "live_land.h"
+#include "show.h"
 #include "stats.h"
 #include <future>
 #include <set>
@@ -352,8 +353,9 @@ struct RayRenderer::SplatPass {
             ci.stage.pName = "main";
             ci.stage.module =
                 r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
-            const VkSpecializationMapEntry entry{0, 0, sizeof(float)};
-            const VkSpecializationInfo spec{1, &entry, sizeof(float), &r.m_render.causticCellSize};
+            const struct { float cell; uint32_t show; } settings{r.m_render.causticCellSize, uint32_t(showing())};
+            const VkSpecializationMapEntry entries[]{{0, 0, sizeof(float)}, {20, sizeof(float), sizeof(uint32_t)}};
+            const VkSpecializationInfo spec{2, entries, sizeof(settings), &settings};
             if (name == "splat_resolve")
                 ci.stage.pSpecializationInfo = &spec;
             check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
@@ -751,15 +753,15 @@ struct RayRenderer::LevelPass {
         asked[frame % asked.size()] = wanted(used);
         if (settling) --settling;
         static const bool report = qEnvironmentVariableIsSet("RAY_LOG_LEVELS");
-        if (report) printf("levels used %.2f splats %u groups %u settling %d visible %zu share %.2f\n", used, lastSeen[0], lastSeen[1], settling, visible.size(), share);
         for (const auto &v : visible) {
             const auto &levels = v.asset->levels;
             const size_t level = pickFor(v, used);
             const bool alone = level + 3 >= levels.size();
             const auto &l = levels[alone ? level : level + 3];
-            out[drawn++] = {v.instance, l.first, count, alone, v.margin};
+            out[drawn++] = {v.instance, l.first, count, uint32_t(alone) | uint32_t(level) << 1, v.margin};
             count += l.count;
         }
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;

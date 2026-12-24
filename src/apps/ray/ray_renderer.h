@@ -534,6 +534,7 @@ private:
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
+        uint32_t tile = 0; // of a landscape: its level, and in the bit above whether it is an odd one
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;

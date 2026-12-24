@@ -93,4 +93,4 @@ Ray is an interactive Vulkan renderer and scene editor. Follow light through a s
   <a href="gallery.md#materials-under-one-sun"><img loading="lazy" src="media/material-library.png" alt="A selection of materials lit by the same sun">Browse the scene gallery →</a>
 </div>
 
-[Build Ray](start.md#quick-start) · [Read the illustrated guide to rays and splats](rays-and-splats.md)
+[Build Ray](start.md#quick-start) · [Follow one frame through the engine](how-it-works.md) · [Read the illustrated guide to rays and splats](rays-and-splats.md)
