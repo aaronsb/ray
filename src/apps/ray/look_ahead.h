@@ -13,12 +13,12 @@ class LookAhead {
     using Vec = land_math::Vec;
     static constexpr double least = .1, most = .6; // seconds
 
-    // Once a frame: where the eye is, how long the last frame took, and how high
-    // the eye is above the ground.
-    void move(const Vec& eye, double seconds, double height) {
+    // Once a frame: where the eye is and how long the last frame took. height()
+    // tells how high the eye is above the ground, and is asked only when it moved.
+    template <class Height> void move(const Vec& eye, double seconds, Height&& height) {
+        if (!begun || eye != last) above = std::max(1., double(height()));
         const Vec step{eye[0] - last[0], eye[1] - last[1], eye[2] - last[2]};
         const double far = std::sqrt(land_math::dot(step, step));
-        above = std::max(height, 1.);
         // A jump to another place is no movement, and neither is a long wait.
         const bool jumps = !begun || seconds <= 0 || seconds > .5 || far > 20 + above * seconds * 5;
         const double share = 1 - std::exp(-seconds / .1);
@@ -31,15 +31,16 @@ class LookAhead {
     std::optional<Vec> place(const Vec& up) const {
         Vec way = speed;
         for (double& v : way) v *= seconds;
-        if (std::sqrt(land_math::dot(way, way)) < std::max(.2, .005 * above)) return {};
+        if (std::sqrt(land_math::dot(way, way)) < std::max(1., .005 * above)) return {};
         // Nobody flies into the ground.
         const double down = -land_math::dot(way, up);
         const double share = down > .8 * above ? .8 * above / down : 1;
         return Vec{last[0] + way[0] * share, last[1] + way[1] * share, last[2] + way[2] * share};
     }
 
-    // A tile took this long from the first question to the picture. What four of
-    // five need counts, and not the few that waited for long.
+    // A tile that nobody had foreseen took this long from the first question to
+    // the picture. What four of five need counts, and not the few that waited for
+    // long. Tiles asked for early come last, so their time tells nothing.
     void took(double time) { seconds = std::clamp(seconds + (time > seconds ? .8 : -.2) * .02, least, most); }
     double seconds = .3;
 

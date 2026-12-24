@@ -416,7 +416,7 @@ RayRenderer::LiveLand::Node& RayRenderer::LiveLand::want(Kind kind, const Tile& 
     Node& n = known(kind, tile, parent);
     const uint64_t before = n.used;
     const bool asked = store->want(n, parent);
-    if (asked) clockIn(n, before);
+    if (asked) clockIn(n, before, false);
     if (asked && trade > 0 && (!n.ready || store->left(n.pool) < 64)) rank(n), n.order = n.urgency.load(std::memory_order_relaxed);
     else if (asked && !n.ready) {
         rank(n);
@@ -504,12 +504,17 @@ float RayRenderer::LiveLand::outside(Node& n) const {
 
 // How long tiles take from the first question to the picture. One that was not
 // asked for in the last frame begins anew.
-void RayRenderer::LiveLand::clockIn(Node& n, uint64_t before) {
+void RayRenderer::LiveLand::clockIn(Node& n, uint64_t before, bool early) {
+    if (n.ready && !n.asked) return;
     const double time = clock.nsecsElapsed() * 1e-9;
+    const bool anew = !n.asked || before + 1 < now;
     if (n.ready) {
-        if (n.asked && before + 1 >= now) ahead.took(time - n.asked);
+        if (!anew && !n.foreseen) ahead.took(time - n.asked);
         n.asked = 0;
-    } else if (!n.asked || before + 1 < now) n.asked = time;
+    } else {
+        if (anew) n.asked = time, n.foreseen = false;
+        n.foreseen |= early;
+    }
 }
 
 // Asks early for the tiles that a moving eye will need in a moment. They only
@@ -540,12 +545,15 @@ void RayRenderer::LiveLand::foresee(Node& n) {
     std::tie(n.away, n.aside) = kept;
     if (!more) return;
     const Vec& from = aloft(n.kind) ? eyeSky : eyeWorld;
+    // Only all four can show, so without room for one the others are of no use.
+    for (int i = 0; i < 4; ++i)
+        if (const auto* found = store->find(keyOf(n.kind, n.tile.child(i))); found && store->barred(*found) && !hidden(n.tile.child(i), from, n.kind)) return;
     for (int i = 0; i < 4; ++i) {
         const Tile t = n.tile.child(i);
         if (hidden(t, from, n.kind)) continue;
         Node& c = known(n.kind, t, &n);
         if (const uint64_t before = c.used; store->wantEarly(c)) {
-            clockIn(c, before);
+            clockIn(c, before, true);
             if (!c.ready) rank(c), c.order = float(t.level);
         }
         if (c.ready) foresee(c); // without it on the card finer ones cannot show
@@ -773,7 +781,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     lens = std::max(1.f, r.m_window->swapChainImageSize().height() / r.m_camera.filmScale / 1500);
     eyeWorld = frame.toWorld(at);
     eyeSky = sky.toWorld(eye - r.cloudDrift());
-    ahead.move(eyeWorld, frameTime, planet ? std::sqrt(dot(eyeWorld, eyeWorld)) - Planet::radius - planet->surface(unit(eyeWorld), 2) : at.y() - height(at.x(), at.z()));
+    ahead.move(eyeWorld, frameTime, [&] { return planet ? std::sqrt(dot(eyeWorld, eyeWorld)) - Planet::radius - planet->surface(unit(eyeWorld), 2) : at.y() - height(at.x(), at.z()); });
     ++now;
     const bool first = now == 1;
     // Rays meet the ground and whole trees, but no Gaussians.

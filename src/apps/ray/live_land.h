@@ -59,6 +59,7 @@ struct RayRenderer::LiveLand {
         uint64_t split = 0;               // the frame in which it last gave way to four
         float away = 0, aside = 0;        // from the camera, and measured along the ground
         double asked = 0;                 // since when it has been asked for, in seconds, until it is there
+        bool foreseen = false;            // and whether that was early at some time
         uint32_t bits() const { return uint32_t(tile.level) | ((tile.x + tile.z) & 1u) << 5; } // for a view of the tiles, see show.h
         QVector3D middle() const { const auto m = (lo + hi) / 2; return m.x() * axis[0] + m.y() * axis[1] + m.z() * axis[2]; }
         float radius() const { return (hi - lo).length() / 2; }
@@ -162,7 +163,7 @@ struct RayRenderer::LiveLand {
     void visit(Node& n);
     void foresee(Node& n);
     void lookAhead();
-    void clockIn(Node& n, uint64_t before);
+    void clockIn(Node& n, uint64_t before, bool early);
     float outside(Node& n) const; // how far the eye is from it, which it notes
     void logCoarse();
     void place(VkCommandBuffer cmd, Node& n);

@@ -12,34 +12,42 @@ static double apart(const Vec& a, const Vec& b) { return std::sqrt(dot({a[0] - b
 int main() {
     const double frame = 1 / 60.;
     const Vec up{0, 1, 0};
+    int asked = 0; // how often it wanted to know the height
     // Level flight at 900 m with 200 m/s, seen from far out on the ball, where
     // numbers are large.
     LookAhead level;
     Vec eye{3e6, 5.6e6, 100};
-    for (int k = 0; k < 60; ++k) eye[0] += 200 * frame, level.move(eye, frame, 900);
+    for (int k = 0; k < 60; ++k) eye[0] += 200 * frame, level.move(eye, frame, [&] { return ++asked, 900.; });
     auto there = level.place(up);
     check(there && apart(*there, {eye[0] + 200 * level.seconds, eye[1], eye[2]}) < .5, "it goes on along the way");
     // At rest it asks for nothing after a moment.
     int frames = 0;
-    while (level.place(up) && frames < 600) level.move(eye, frame, 900), ++frames;
+    asked = 0;
+    while (level.place(up) && frames < 600) level.move(eye, frame, [&] { return ++asked, 900.; }), ++frames;
     check(frames < 60, "an eye that stopped looks ahead no longer than a second");
+    check(asked == 0, "at rest it does not ask for the height");
+    // Walking changes no tiles within that time.
+    LookAhead walker;
+    Vec foot{0, 1.8, 0};
+    for (int k = 0; k < 60; ++k) foot[0] += 1.4 * frame, walker.move(foot, frame, [] { return 1.8; });
+    check(!walker.place(up), "a walker asks for nothing early");
     // A turn is followed within .3 seconds.
-    for (int k = 0; k < 20; ++k) eye[2] -= 200 * frame, level.move(eye, frame, 900);
+    for (int k = 0; k < 20; ++k) eye[2] -= 200 * frame, level.move(eye, frame, [&] { return ++asked, 900.; });
     there = level.place(up);
     check(there && there->at(2) < eye[2] - 160 * level.seconds, "a turn is followed");
     // Neither a jump nor a long wait is movement.
     eye[0] += 1e6;
-    level.move(eye, frame, 900);
+    level.move(eye, frame, [&] { return ++asked, 900.; });
     check(!level.place(up), "a jump is no movement");
-    for (int k = 0; k < 30; ++k) eye[0] += 200 * frame, level.move(eye, frame, 900);
+    for (int k = 0; k < 30; ++k) eye[0] += 200 * frame, level.move(eye, frame, [&] { return ++asked, 900.; });
     check(level.place(up).has_value(), "after a jump it begins again");
     eye[0] += 200;
-    level.move(eye, 1, 900);
+    level.move(eye, 1, [&] { return ++asked, 900.; });
     check(!level.place(up), "a second without a frame is no movement");
     // A dive ends above the ground.
     LookAhead dive;
     eye = {0, 100, 0};
-    for (int k = 0; k < 30; ++k) eye[1] -= 1000 * frame, eye[0] += 100 * frame, dive.move(eye, frame, 200);
+    for (int k = 0; k < 30; ++k) eye[1] -= 1000 * frame, eye[0] += 100 * frame, dive.move(eye, frame, [&] { return ++asked, 200.; });
     there = dive.place(up);
     check(there && there->at(1) > eye[1] - 200 && there->at(1) < eye[1] - 100, "a dive ends above the ground");
     // Four of five tiles make it in time, and the limits hold.
