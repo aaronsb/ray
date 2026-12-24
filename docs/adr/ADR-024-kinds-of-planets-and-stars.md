@@ -12,7 +12,7 @@ Reversibility: words and limits are reversible at any time. The list of values i
 
 A world made from numbers should be able to be Mars, Titan or something nobody has seen. A list of types in the code would need new code for each, and real bodies fall between types.
 
-No system for kinds of planets is official, and [six compete](../generated-world.md#systems-for-kinds-of-planets). They sort by what a telescope knows, such as mass and distance. A renderer needs to know what it is like to stand there.
+No system for kinds of planets is official, and [six compete](../generated-world.md#systems-for-kinds-of-planets). They sort by what a telescope measures, such as mass and distance. A renderer needs to know what it is like to stand there.
 
 For the Earth, Köppen did that. A map of his classes, from warmth and rain, shows at a glance what kind of world it is. His limits are the freezing point of water and the needs of plants, so they end with the Earth. The idea does not.
 
@@ -22,7 +22,7 @@ Worlds get a **standpoint classification**, after Köppen. A **standpoint** is a
 
 1. **A world is classified from the ground up.** Each standpoint gets a class from four questions. The world is the set of its classes with their shares, and a short name comes last, from the largest ones.
 2. **Köppen and Geiger's classes are the finer division** for standpoints where water falls and can be liquid. There they hold as published.
-3. **The answers are worked out from the values of the body,** in our own generator (ADR-023). Another tool may bring its own, and the engine knows nothing of it.
+3. **The answers are worked out from the values of the body,** in our own generator (ADR-023). Another tool may bring its own, and the engine does not depend on either.
 4. **The numbers behind the class also choose the cover of the ground.** So name and picture cannot disagree.
 5. **The standpoint classification map** is the sheet of a world: its heights, its classes in their colors, the shares and a legend. It is a diagnostic, drawn by a tool beside Ray, for our worlds and for those from a file.
 6. **A star is a temperature, a radius and a distance.**
@@ -58,14 +58,14 @@ The limits of 10, 50 and three are ours, and pictures have to confirm them. What
 | Neptune, at 1 bar | Methane, near its clouds | Even | Yes | Both | As above |
 | WASP-43 b, a hot Jupiter | Clouds, probably of rock, at night | By place: 1,970 K below the star, 930 K on the side of night. Measured, 1,520 and 870 K as means of a side | No | Star | Two: a glowing side, and a dark one under cloud |
 
-All of this but the Earth's classes comes out of one function that knows no body by name ([values and sources](../generated-world.md#standpoints)). "Really" marks where it differs from what is known. For the Moon 95 to 390 K are measured.
+All of this but the Earth's classes comes out of one function that names no body ([values and sources](../generated-world.md#standpoints)). "Really" marks where it differs from what is known. For the Moon 95 to 390 K are measured.
 
 ### Where it is weak
 
 - **The Earth is no evidence.** Köppen's classes come out unchanged because they are taken over.
 - **Giants.** Heat from below tells Neptune from Uranus. Jupiter and Saturn differ only by where 1 bar lies in the clouds.
 - **Ice** is wrong three times. 24 Themis is reported to have it all over, and Ganymede's caps reach further, since particles from outside spread the frost. What brings ice up or carries it around is not among the questions.
-- **Titan's poles stay dry,** because wet or dry needs to know where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
+- **Titan's poles stay dry,** because wet or dry depends on where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
 - **The Moon and Mercury** get the same name. Only the ground may tell them apart to the eye.
 
 ### Who did this before
@@ -83,7 +83,7 @@ A value is on the list only if it changes the picture.
 | Light from the star, and heat from below | What is solid, liquid or gas, and glow |
 | Air: mass above a square meter, mix, dust | Color of the sky, haze, edges of shadows, and how even the warmth is |
 | Substances that can fall, and how much of each | Lakes, coasts, frost, clouds |
-| Stuff and age of the surface | Color, broken pieces, craters |
+| Substance and age of the surface | Color, broken pieces, craters |
 | Length of a day, tilt, or locked to its star | How the sun moves, seasons, a side of endless night |
 
 **A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, strong by day*. The Earth is a *world with a sea of water, its land dry and cold*, since groups B and D have 30 and 25 % of it.

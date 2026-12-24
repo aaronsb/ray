@@ -1,6 +1,6 @@
 # Figures for generated worlds
 
-Tables behind [ADR-023](adr/ADR-023-layers-of-a-generated-world.md) on layers and [ADR-024](adr/ADR-024-kinds-of-planets-and-stars.md) on planets and stars. Both are drafts. Nothing here is built but the climate, as a first stand-in on `explore/climate` that nothing reads yet. All pages were read on 23 December 2026 unless a line says otherwise.
+Tables behind [ADR-023](adr/ADR-023-layers-of-a-generated-world.md) on layers and [ADR-024](adr/ADR-024-kinds-of-planets-and-stars.md) on planets and stars. Both are drafts. Nothing here is built but the climate, as a first placeholder on `explore/climate` that nothing reads yet. All pages were read on 23 December 2026 unless a line says otherwise.
 
 ## Names
 
@@ -11,14 +11,14 @@ Established names are used as labels wherever they exist. Ray works with the val
 | Climate | Köppen-Geiger, 5 main classes and 30 kinds | [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf), table 1 | A label on a place, shorthand in a spec, a check |
 | Sizes of broken rock | Udden-Wentworth | [Chart of the USGS after Wentworth 1922](https://pubs.usgs.gov/of/2006/1195/htmldocs/images/chart.pdf) | Names of size classes |
 | Soils | World Reference Base (WRB), 32 groups | [Fourth edition, 2022](https://www.isric.org/sites/default/files/WRB_fourth_edition_2022-12-18.pdf) | Names of soils in layer 5 |
-| Asteroids | Bus-DeMeo, 24 classes by spectrum | [DeMeo and others 2009](https://ui.adsabs.harvard.edu/abs/2009PDSS..114.....D/abstract), read as an abstract | Color of the stuff of an asteroid |
+| Asteroids | Bus-DeMeo, 24 classes by spectrum | [DeMeo and others 2009](https://ui.adsabs.harvard.edu/abs/2009PDSS..114.....D/abstract), read as an abstract | Color of the substance of an asteroid |
 | Features on other bodies | Descriptor terms of the IAU | [Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/DescriptorTerms) | Names of places: mons, vallis, chaos, linea |
 | Clouds | Ten genera of the WMO | [International Cloud Atlas](https://cloudatlas.wmo.int/en/cloud-classification-summary.html) | Names of the cloud models |
 | Plants | Two Latin names | [International Code of Nomenclature](https://www.iapt-taxon.org/nomen/main.php), not read in full | Names of kinds, beside the common name |
 | Stars | Morgan-Keenan | [Review by Maíz Apellániz and others 2024](https://arxiv.org/abs/2410.07301) | A label on a star |
 | Kinds of planets | None that is official | [Systems below](#systems-for-kinds-of-planets) | Our standpoint classification, see ADR-024 |
 
-For soils, the taxonomy of the US Department of Agriculture with its 12 orders is as well established. WRB is proposed because it is international and one open document. The two do not translate one to one. Asteroid classes are made from spectra and not from what an asteroid consists of, so they give a color and not a stuff. No system was looked for in kinds of rock, forest litter or streets.
+For soils, the taxonomy of the US Department of Agriculture with its 12 orders is as well established. WRB is proposed because it is international and one open document. The two do not translate one to one. Asteroid classes are made from spectra and not from what an asteroid consists of, so they give a color and not a substance. No system was looked for in kinds of rock, forest litter or streets.
 
 ### Sizes by Udden and Wentworth
 
@@ -60,7 +60,7 @@ The field holds four numbers: the mean warmth of a year, its swing between summe
 
 A first version is on `explore/climate`, in `climate.h` with a test, and nothing that draws reads it. The table at the end of this section says where each number comes from.
 
-**Kinds compete by how well they fit,** as trees do today in `likes`. One more competitor is needed, which is nobody. Today some tree always wins, also on an ice cap.
+**Kinds are drawn at random, weighted by how well they fit,** as trees are today in `likes`. One more choice is needed, which is no plant at all. Today some tree is always chosen, also on an ice cap.
 
 **Two grasses test the spec.** They must differ by data only:
 
@@ -86,14 +86,14 @@ The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/
 - **Place by place** the group agrees with the [measured map of Beck and others 2018](https://doi.org/10.1038/sdata.2018.214) on 57 % of the land.
 - **Deserts** lie at the right latitudes, 71 % of them between 15 and 35 degrees and 73 % on the measured map. There are half as many, 10 % of the land and not 19. The latitudes prove little, because rain by latitude is itself measured on the Earth.
 - **Too dry near the equator,** because rain fades inland everywhere. The study that gives the distance, 600 km, found it on land without forest, and no fading at all in the basins of the Amazon, the Congo and the Yenisei. If the air stays as wet inland as at sea, 15 % is tropical, but then only 9 % is arid.
-- **Too cold in the north,** because the curve of warmth knows no sea current. London gets 2 degrees and Moscow -1. High plateaus get too cold as well.
-- **No number was changed to fit.** The formulas are a stand-in, and a climate from a better model comes in as a field.
+- **Too cold in the north,** because the curve of warmth leaves out sea currents. London gets 2 degrees and Moscow -1. High plateaus get too cold as well.
+- **No number was changed to fit.** The formulas are a placeholder, and a climate from a better model comes in as a field.
 
 **The balance is an example of such a model.** On a grid of one degree it works out what the sun gives, what glows away, and how wind and storms carry warmth and vapor, mostly with published numbers. It hands its result over as a file. It fails too, by the polar group alone: northern summers come out too cool, which the [authors of the warmth part](https://doi.org/10.5194/gmd-14-2843-2021) also report of theirs. It agrees on the group for 60 % of the land. Central North America, eastern China and southern Brazil are wrongly dry, and parts of the Andes, of East Africa and of the Himalaya get 8 to 18 m of rain a year, which is too much. One number was chosen after seeing results: the sea stores heat like a layer of 70 m, as in one published model, and not of 96 m, as in another. With 96 m the cold group fails as well, by 11.3 points.
 
 **Our own planet,** which has no sea, comes out 55 % arid and 42 % cold, with hardly any tropical or polar land. This rests on one assumption: that air far from any sea is 40 % as wet as air above one. The valley of the start lies on the border between cold desert and cold steppe, with 150 mm a year, while a forest stands there today.
 
-**Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 extends his idea to such bodies by four questions.
+**Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then acts on the substance of the body at two points. Warmth and pressure decide which substance is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 extends his idea to such bodies by four questions.
 
 | Number | What the first version takes |
 | --- | --- |
@@ -136,7 +136,7 @@ The coasts are the edges of drowned valleys, and at 60 % about a fifth of the wa
 
 ### Landforms from plates
 
-`explore/landforms` has a second source of heights beside today's land. It works out what moving plates leave behind, and nothing moves. A planet asks a source for four numbers at a place: height, how mountainous, how worn, and how much fine detail. A formula, a file or another program can answer. With the map of the Earth as a source, the planet shows the continents of the Earth, and its groups of climates differ from those of the map by at most 2.4 points.
+`explore/landforms` has a second source of heights beside today's land. It works out what moving plates leave behind, and nothing moves. A planet reads four numbers for a place from a source: height, how mountainous, how worn, and how much fine detail. A formula, a file or another program can answer. With the map of the Earth as a source, the planet shows the continents of the Earth, and its groups of climates differ from those of the map by at most 2.4 points.
 
 | | Earth | Plates, seeds 1 to 3 |
 | --- | ---: | ---: |
@@ -146,7 +146,7 @@ The coasts are the edges of drowned valleys, and at 60 % about a fifth of the wa
 | Share of the land above 2,000 m | 10.8 % | 3.2 to 6.6 % |
 
 - **How it is made.** 9 to 14 plates follow from the seed, each turning in its own way. Two of three carry a continent of eight old pieces, which lies toward where the plate goes. So its front has mountains and its back a quiet coast. Ridges and rifts lie where plates part, and trenches, arcs of islands and chains of mountains where they meet. Where old pieces met inland, mountains stand that are low and worn, on about 17 % of the land.
-- **Torn coasts.** Where two continents drift apart, both get their coast from one winding line, moved to either side of the ridge between them.
+- **Coasts of a rift.** Where two continents drift apart, both get their coast from one winding line, moved to either side of the ridge between them.
 - **The sea.** The continents grow until the asked share is under water, so the level comes out within 15 m of the coasts.
 - **The start** is looked for, and is a valley with sides of 180 to 250 m and a ridge of 580 to 1,070 m near by.
 - **What is still missing:** the slope from a shelf to the floor is steeper than on the Earth, and high land is rarer. There are no islands far from the borders of plates, such as volcanoes above a hot spot. Rivers do not run from the mountains to the sea. Beaches and cliffs are not told apart.
@@ -159,7 +159,7 @@ The coasts are the edges of drowned valleys, and at 60 % about a fifth of the wa
 | The Earth, our rule | 62 | 75 | 80 | 41 | 15 |
 | Plates, seeds 1 to 3, our rule | 58 to 62 | 76 to 78 | 76 to 81 | 29 to 35 | 8 to 9 |
 
-It lets the air dry out inland at every latitude. Near the equator real air rises and rains out over the land again, and forests hand the water on. About a fifth of the land of these planets lies within 10 degrees of the equator, so this alone makes about 10 points of the share. From 30 degrees on the rule is too wet instead. Nothing was changed for it.
+It lets the air dry out inland at every latitude. Near the equator real air rises and rains out over the land again, and forests return the water to the air. About a fifth of the land of these planets lies within 10 degrees of the equator, so this alone makes about 10 points of the share. From 30 degrees on the rule is too wet instead. Nothing was changed for it.
 
 ## What a forest sheds
 
@@ -177,7 +177,7 @@ The last column is the fall divided by the middle of the rates.
 - **Cones.** Two weighed about 12 g in the study of decay. At 6 g each, 13 fall on a square meter each year and last about 15 years.
 - **Distance.** In a forest of hemlock and broad-leaved trees, nine tenths of the leaves in a trap came from within 17.1 m, and their number falls off exponentially ([Ferrari and Sugita 1996](https://doi.org/10.1139/x26-215), read as an abstract). The 8 m for cones are a guess.
 
-## Sizes of broken stuff
+## Sizes of fragments
 
 The index is the power by which the number of pieces above a size falls with that size.
 
@@ -309,7 +309,7 @@ The sun of `planet.scene` is given at the ground, as 1, .83, .58 at 31 degrees. 
 
 For color nearly, and for brightness not (table above). At 2,700 K a black body has the linear color 1, .42, .10, and a computed spectrum 1, .50, .14. At 5,200 K the two look alike.
 
-Molecules in cool stars swallow much of the visible light. Day on a planet of an M5 star would be 16 times dimmer than on Earth at the same warmth, and a black body makes it four times too bright. So Ray should take color and brightness from a small table by temperature. A whole spectrum would only pay for prisms and gems.
+Molecules in cool stars swallow much of the visible light. Day on a planet of an M5 star would be 16 times dimmer than on Earth at the same warmth, and a black body makes it four times too bright. So Ray should take color and brightness from a small table by temperature. A whole spectrum would only make a visible difference in prisms and gems.
 
 ### Two stars
 
@@ -317,7 +317,7 @@ Their light adds. Each has a direction, a color and a size, so a thing throws tw
 
 ### What looks white
 
-An eye takes the light around it as white. A common model, [CIECAM02](https://colour.readthedocs.io/en/v0.3.14/_modules/colour/appearance/ciecam02.html), puts that at 94 % for a surface of 100 candela on a square meter and at 100 % for 1,000, and daylight is brighter. Snow in the light of an M5 star, which is about that of a halogen lamp, would therefore look white after a while and not orange. Ray already adapts to brightness (`adaptEye`). The white should follow in the same way, toward the sum of all light, with a switch for a camera that keeps the white of the Sun, as from space.
+An eye takes the light around it as white, which is called chromatic adaptation. A common model, [CIECAM02](https://colour.readthedocs.io/en/v0.3.14/_modules/colour/appearance/ciecam02.html), puts that at 94 % for a surface of 100 candela on a square meter and at 100 % for 1,000, and daylight is brighter. Snow in the light of an M5 star, which is about that of a halogen lamp, would therefore look white after a while and not orange. Ray already adapts to brightness (`adaptEye`). The white should follow in the same way, toward the sum of all light, with a switch for a camera that keeps the white of the Sun, as from space.
 
 ## Bytes
 
@@ -336,7 +336,7 @@ An eye takes the light around it as white. A common model, [CIECAM02](https://co
 - **[Cordonnier and others 2017](https://cs.purdue.edu/homes/bbenes/papers/Cordonnier17ToG.pdf)** simulate rock, sand, humus, plants and dead plants acting on each other.
 - **[LayerProcGen](https://runevision.github.io/LayerProcGen/md_ContextualGeneration.html)** gives each layer a margin on the layers below it, for worlds without end.
 
-None of these lets the placed thing say what it leaves on the ground around it. The search was short, so this proves little.
+In none of these does the data of the placed thing state what it leaves on the ground around it. The search was short, so this proves little.
 
 ## Measured here
 

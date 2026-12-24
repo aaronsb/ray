@@ -10,7 +10,7 @@ Reversibility: reversible while the seeds of today keep their picture. Costly on
 
 ## Context
 
-The ground of the planet is one of eleven covers for each cell: soil, four forests, two meadows, a field, two rocks and snow. A rule picks it from height, slope and noise. Then trees come, and the ground knows nothing of them.
+The ground of the planet is one of eleven covers for each cell: soil, four forests, two meadows, a field, two rocks and snow. A rule picks it from height, slope and noise. Then trees come, and the ground does not change with them.
 
 Real ground is mostly what lies on it. Under a fir lie needles, twigs and cones. Below a cliff lies broken rock. In front of a house there is mud, and in a medieval town there is trash. So the things in a world decide what its surfaces look like, and each should bring along what it carries in the real world. What grows at all depends on the climate.
 
@@ -18,7 +18,7 @@ Three words are used below. A **layer** is one step in making the world, such as
 
 ### What stands in the way today
 
-- **The rules know their things by name.** Nine kinds of trees and three small plants are lists in `rules.h`, and the code counts on their order.
+- **The rules name their things.** Nine kinds of trees and three small plants are lists in `rules.h`, and the code counts on their order.
 - **There is no climate and no sea.** Today's heights hold [no ocean basins](../generated-world.md#a-sea), so a sea would only flood plains. A [second source of heights](../generated-world.md#landforms-from-plates) with continents exists on `explore/landforms`, and also takes a map from a file. Forest covers 64 % of the planet between the tropics and 72 % beyond the polar circles (6,000 places, seed 1).
 - **The shader guesses the material from the color.** `groundColor` calls a place soil if its color is close to one brown, and rock if it is gray. It strews the same broad leaves of 11 to 16 cm on all soil, also below firs.
 - **Towns and lakes are special cases.** `town-land.inc` on `explore/town` lists 658 houses, 43 floors, 35 paved strips and a field that plants should keep out of (commit ae14b4e), and Ray does not read it. The lake on `explore/lake` has its own rule for gravel on its shore.
@@ -26,14 +26,14 @@ Three words are used below. A **layer** is one step in making the world, such as
 
 ## Proposed decision
 
-Ray draws the reality it is given and does not decide what that reality is (ADR-020, "What is Ray and what is not"). Everything in this record belongs to **our own generator**, which is a stand-in: simple on purpose, there so that the engine has something to draw, and meant to be replaced as a whole or layer by layer. It may use nothing that another generator could not use as well, and none of it appears in [what the engine sees](#what-the-engine-sees).
+Ray draws the reality it is given and does not decide what that reality is (ADR-020, "What is Ray and what is not"). Everything in this record belongs to **our own generator**, which is a placeholder: simple on purpose, there so that the engine has something to draw, and meant to be replaced as a whole or layer by layer. It may use nothing that another generator could not use as well, and none of it appears in [what the engine sees](#what-the-engine-sees).
 
 1. **Our world is a list of layers.** Each is a function of place and seed, or a file. It publishes fields and says which ones it reads, and the order follows from that. It may read the layers before it, also beyond the edge of its tile, and never its own neighbor or a later layer.
-2. **A layer says how far it looks.** That distance is its reach, and the cells it reads are no finer than an eighth of it. So it needs about eight cells beyond each edge, whether it looks 10 m or 500 m far.
+2. **A layer states its reach,** the distance within which it reads other layers. The cells it reads are no finer than an eighth of it. So it needs about eight cells beyond each edge, whether the reach is 10 m or 500 m.
 3. **Climate is an early field.** It holds warmth and rain, and it chooses what grows. Our formulas for it stay simple. On the real heights of the Earth they miss three of five groups of climates by [8 to 13 points](../generated-world.md#climate), so a good climate comes from another tool.
 4. **A thing comes with a spec:** what it needs, what room it takes, what it keeps off, how it changes the ground, and what it sheds. The code of the layers reads specs and contains no name of a thing.
 5. **Ground is a mix.** Each cell has up to four materials with their shares, in place of one cover.
-6. **A body names its stuff,** such as silicate or ice, and how it breaks. An asteroid, an ice moon and a slope of broken rock run the same code with other numbers.
+6. **A body names its substance** (`stuff` in a scene), such as silicate or ice, and how it breaks. An asteroid, an ice moon and a slope of broken rock run the same code with other numbers.
 7. **Shed pieces are parts of the thing** where its model has them. The width of a pixel decides whether a piece is a shape, a texture, or a color with a spread of slopes.
 8. **Names come from science where it has them.** They are labels on values and never the values themselves. The [table of names](../generated-world.md#names) lists nine fields and their systems.
 
@@ -41,22 +41,22 @@ Ray draws the reality it is given and does not decide what that reality is (ADR-
 
 | Layer | Reads | Gives |
 | --- | --- | --- |
-| 1. Body | The scene | Stuff, gravity, light, air, turning |
+| 1. Body | The scene | Substance, gravity, light, air, turning |
 | 2. Height | 1, and level places set by hand | Height, slope |
 | 3. Climate | 1, 2 | Warmth and its swing over the year, rain and its season |
 | 4. Water | 1 to 3 | Level of lakes, moisture |
-| 5. Bare ground | 1 to 4 | Which stuff, depth of soil, how much broken rock and how coarse |
+| 5. Bare ground | 1 to 4 | Which substance, depth of soil, how much broken rock and how coarse |
 | 6. Ways and buildings | 1 to 5, and the scene | Roads, houses, what they level, wear and keep off |
 | 7. Large plants | 1 to 6 | Trees, the leaves above a place |
 | 8. What was shed | 5 to 7 | Amount of each kind of piece |
 | 9. Small plants | 1 to 8 | Grass, ferns, bushes |
 | 10. Mix | 4 to 9 | Shares of materials, mean color, spread of slopes |
 
-Each layer is part of a module of ADR-020: height is landforms, bare ground is geology, layers 7 to 9 are vegetation. The order costs something: trees cannot make soil that other trees then like. A simulation over many years can do that ([Cordonnier and others 2017](https://cs.purdue.edu/homes/bbenes/papers/Cordonnier17ToG.pdf)), but then no tile can be made alone.
+Each layer is part of a module of ADR-020: height is landforms, bare ground is geology, layers 7 to 9 are vegetation. The order has a limit: trees cannot make soil on which other trees then grow. A simulation over many years can do that ([Cordonnier and others 2017](https://cs.purdue.edu/homes/bbenes/papers/Cordonnier17ToG.pdf)), but then no tile can be made alone.
 
 ### What another tool can bring
 
-Any field can come from somewhere else: from other code, or from a file made by a tool that knows nothing of Ray. The layers after it read it and cannot tell the difference.
+Any field can come from somewhere else: from other code, or from a file made by a tool that was not written for Ray. The layers after it read it in the same way.
 
 | Field | What is handed over | If nobody brings it |
 | --- | --- | --- |
@@ -65,20 +65,20 @@ Any field can come from somewhere else: from other code, or from a file made by 
 | Climate | Warmth and rain for each of twelve months, or the four numbers below | One mild climate everywhere |
 | Cover | Shares of up to four materials, by name | Bare ground of one material |
 
-The last column is the plain default of ADR-020. Our own layers are one offer among others and come in only where the scene names them.
+The last column is the plain default of ADR-020. Our own layers are one source among others and are used only where the scene names them.
 
 - **A file is a grid with its place.** It states the frame, the corner, the width of a cell, the unit and the value that means "not known".
-- **It answers for any size,** as a layer in code does. For wider cells it gives the mean, and for finer ones a smooth surface between its values. It also says how fine its own cells are, so that another layer may add detail below that size, if the scene wants it.
-- **What is brought wins over what is worked out.** A cover from a file replaces the mix of layer 10, and nothing is strewn over it unless the scene asks. Slope is always worked out from the height, so the two cannot disagree.
-- **Where the file ends or does not know,** the next offer that the scene names answers, or else the default. The seam is the business of whoever makes the world. The engine only has to show no hole.
+- **It can be sampled at any size,** as a layer in code can. For wider cells it gives the mean, and for finer ones a smooth surface between its values. It also says how fine its own cells are, so that another layer may add detail below that size, if the scene wants it.
+- **Data from outside takes precedence over our own.** A cover from a file replaces the mix of layer 10, and nothing is strewn over it unless the scene asks. Slope is always worked out from the height, so the two cannot disagree.
+- **Where the file ends or has no value,** the next source that the scene names is used, or else the default. The author of the world has to hide the seam. The engine only has to show no hole.
 
 ### What the engine sees
 
-The engine asks any generator the same question: what lies in this box, down to this size? A box has a frame, a place in doubles and three edges. The answer is plain data, a list of pieces. Each has a key, a box, its form (triangles, Gaussians, copies of a shared model, texture pages), materials as numbers, its size in bytes, a guess at what it costs to make, the key of what stands in for it, and the keys of its finer parts. It asks one more thing, the light around the box: its sources with place or direction, color and size, the light from beyond the pieces, and what fills the space between, such as air. The generator also names the keys that have changed.
+The engine sends any generator the same query: what lies in this box, down to this size? A box has a frame, a place in doubles and three edges. The result is plain data, a list of pieces. Each has a key, a box, its form (triangles, Gaussians, copies of a shared model, texture pages), materials as numbers, its size in bytes, an estimate of the time to make it, the key of its coarser version, and the keys of its finer parts. A second query returns the light around the box: its sources with place or direction, color and size, the light from beyond the pieces, and what fills the space between, such as air. The generator also names the keys that have changed.
 
-**The first test is a generator of something that is no world,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. Up is a wish of the world, for walking and for land.
+**The first test is a generator of something that is no world,** an endless lattice of glass and lamps, with no ground, no sun and no up. It needs none of the ten layers, and no specs, litter or climate. A lattice splits into eight parts and land into four, so finer parts are a list of keys and no quadtree. The up direction is optional data of the world, for walking and for land.
 
-Light from beyond has to be an answer, because of [Olbers' paradox](https://math.ucr.edu/home/baez/physics/Relativity/GR/olbers.html): with endless lamps, every line of sight ends on one, so the whole sky is as bright as the surface of a lamp. Added up as points that hide nothing, as Ray adds its lamps, their light has no limit at all. There are three ways out:
+Light from beyond has to be part of the result, because of [Olbers' paradox](https://math.ucr.edu/home/baez/physics/Relativity/GR/olbers.html): with endless lamps, every line of sight ends on one, so the whole sky is as bright as the surface of a lamp. Added up as points that hide nothing, as Ray adds its lamps, their light has no limit at all. There are three ways out:
 
 | Way | What it costs |
 | --- | --- |
@@ -86,17 +86,17 @@ Light from beyond has to be an answer, because of [Olbers' paradox](https://math
 | A bound on the distance | Next to nothing. Lamps at the bound appear and vanish as the camera moves, so they need a fade, which is the first way with another curve |
 | Lamps that thin out faster than one over the distance | Nothing for each ray. The lattice gets a middle and is no longer the same everywhere |
 
-Ray would take the first. It also bounds what has to be loaded: beyond five times the length in which light falls to a third, less than 1 % is left. With lamps of .1 m radius every 4 m and a length of 100 m, the sky has 5 % of the brightness of a lamp. About 8 million lamps lie within that bound, so they have to be merged with distance, as lamps are today. The generator states the length and the light from beyond, and the engine needs no rule of its own.
+Ray would take the first, absorption. It also bounds what has to be loaded: beyond five times the length in which light falls to a third, less than 1 % is left. With lamps of .1 m radius every 4 m and a length of 100 m, the sky has 5 % of the brightness of a lamp. About 8 million lamps lie within that bound, so they have to be merged with distance, as lamps are today. The generator states the length and the light from beyond, and the engine needs no rule of its own.
 
-**The second test is a real place from a file:** a map of heights, made by tools that know nothing of Ray, without a seed and with an edge. It has to pass through the same two questions as our own land. This tests what the lattice cannot, that the ground of somebody else gets water, plants and light as ours does.
+**The second test is a real place from a file:** a map of heights, made by tools that were not written for Ray, without a seed and with an edge. It has to pass through the same two queries as our own land. This tests what the lattice cannot, that the ground of somebody else gets water, plants and light as ours does.
 
-Today the engine fails both. `LiveLand` is a part of the renderer, `m_land` appears in 30 lines of `ray_renderer.cpp` and 19 of `splat.cpp`, and seven shader files know land or its air.
+Today the engine fails both. `LiveLand` is a part of the renderer, `m_land` appears in 30 lines of `ray_renderer.cpp` and 19 of `splat.cpp`, and seven shader files depend on land or its air.
 
 ### Across the border of a tile
 
 Trees of the neighbor drop needles on this tile. There are three cases, by the size of a cell.
 
-- **Fine cells.** The layer of shed pieces asks the layer of trees for all trees within its reach. That makes those trees, and not the neighbor's ground, plants or mesh. They are kept, and the neighbor uses them too. A tree and a piece belong to the cell in which they stand or lie, so none appears twice.
+- **Fine cells.** The layer of shed pieces reads all trees within its reach from the layer of trees. That makes those trees, and not the neighbor's ground, plants or mesh. They are kept, and the neighbor uses them too. A tree and a piece belong to the cell in which they stand or lie, so none appears twice.
 - **Cells about as wide as the reach.** The layer reads how many trees are expected there, with a few cells of margin, and spreads that.
 - **Coarse cells.** Pieces stay within the cell. Amount and number of trees multiply.
 
@@ -157,14 +157,14 @@ These points on reaches, shores, patches and styles come from Omar, who works on
 
 For forests such numbers [are published](../generated-world.md#what-a-forest-sheds). Those for houses and streets will be guesses that somebody has to look at. The fir models have sprays of needles that can lie on the ground at no cost. They have no cones, so `plants.py` has to learn to make one.
 
-### Stuff that breaks
+### Substances that break
 
 ```lisp
 (stuff scree (of silicate) (sizes 0.02 1) (index 2.5) (rest 34))
 (stuff ice-blocks (of ice) (sizes 0.5 40) (index 5.1) (rest 34))
 ```
 
-How many pieces are larger than a given size mostly follows a power of that size, and `index` is that power. On four asteroids it is 2.5 to 3.05, and for blocks of ice on Enceladus 5.1 to 6.3 ([sizes and sources](../generated-world.md#sizes-of-broken-stuff)).
+How many pieces are larger than a given size mostly follows a power of that size, and `index` is the exponent. On four asteroids it is 2.5 to 3.05, and for blocks of ice on Enceladus 5.1 to 6.3 ([sizes and sources](../generated-world.md#sizes-of-fragments)).
 
 Pieces wider than about 8 pixels are shapes, placed as plants are today. Those down to 1 pixel are height, color and roughness in a baked texture. Smaller ones are a mean color and a spread of slopes. With the limit at 8 pixels, pieces from one size to its double that cover the share `c` of the ground come to about `140,000 x c` shapes around the camera, for pebbles as for boulders. At 5 % for each step that is 7,000 a step, a sixth of them in view.
 
@@ -202,7 +202,7 @@ On the processor first, then in Ray. Limits set beforehand:
 **A bare slope.** 30 x 30 m of broken rock at 34 degrees, index 2.5, pieces up to 1 m.
 
 6. Counted again from the finished tile, the index is right within .1.
-7. The same code makes a field of ice blocks by changing the stuff alone, with at most 20,000 shapes in view.
+7. The same code makes a field of ice blocks by changing the substance alone, with at most 20,000 shapes in view.
 
 **Two grasses,** as numbers, but for limit 10.
 
@@ -212,15 +212,15 @@ On the processor first, then in Ray. Limits set beforehand:
 
 **The lattice,** as a list of pieces without a picture.
 
-11. It answers both questions through the same interface as the land. No word for land, plants, climate or planets stands in that interface, which a test checks.
+11. It answers both queries through the same interface as the land. No word for land, plants, climate or planets stands in that interface, which a test checks.
 
 **A real place,** a map of heights of at least 10 x 10 km from a file, free to use and kept out of the repository.
 
-12. It is drawn without a change to the engine, and no word for a file or its format stands in the engine's two questions. At the middle of its cells the ground is within 1 cm of the file.
+12. It is drawn without a change to the engine, and no word for a file or its format stands in the engine's two queries. At the middle of its cells the ground is within 1 cm of the file.
 13. With the heights alone, our later layers put plants on it. When a map of water or of cover is added as a second file, it replaces ours, and no code changes.
 14. At its edge there is no hole, and two tiles that meet there agree on every height.
 
-If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 11 or 12 fails, the world has leaked into the engine.
+If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong and the rest can wait. If limit 11 or 12 fails, the engine still depends on our own generator.
 
 ## Open questions
 
