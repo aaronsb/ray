@@ -3,6 +3,7 @@
 #include "ray_renderer.h"
 #include "splat_place.h"
 #include "splat_levels.h"
+#include "splat_room.h"
 #include "world_tree.h"
 #include "live_land.h"
 #include "show.h"
@@ -19,6 +20,7 @@
 #include <QQuaternion>
 #include <QVector2D>
 #include <QSaveFile>
+#include <QScreen>
 #include <QVulkanFunctions>
 #include <cstring>
 #include <qfloat16.h>
@@ -504,7 +506,7 @@ struct RayRenderer::LevelPass {
     uint32_t plants = 0;              // of those instances, single plants
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
-    float room = capacity / 2;        // what the splats in view may come to
+    SplatRoom budget{float(capacity)}; // what the splats in view may come to
     int resting = 0;                  // frames since the camera last moved
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
@@ -715,21 +717,17 @@ struct RayRenderer::LevelPass {
             while (level + 1 < v.asset->levels.size() && v.asset->levels[level + 1].sigma * v.pixels <= width) ++level;
             return level;
         };
-        // A moving view has to be quick. One that rests can take its time, so it
-        // gets finer bit by bit, up to twice the splats.
+        // The room for splats follows the time on the GPU, see splat_room.h.
         const bool moved = eye != lastEye || forward != lastForward;
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
-        // It stops where a frame would take longer than 1/60 s on the GPU, and
-        // draws fewer splats again above that.
-        const float half = .5f * capacity, spent = r.m_shownGpuMs;
-        if (jumped) room = half, share = std::max(share, .7f); // nothing is known about the new view
-        else if (!resting) room = std::max(half, .95f * room);
-        else if (resting > 15 && room < capacity && spent < 15) room = std::min(float(capacity), 1.02f * room), settling = std::max(settling, blend);
-        else if (resting > 15 && room > half && spent > 18) room = std::max(half, .98f * room), settling = std::max(settling, blend);
+        if (jumped) share = std::max(share, .7f);
+        const double refresh = 1000 / std::max(30., r.m_window->screen() ? double(r.m_window->screen()->refreshRate()) : 60.);
+        if (budget.step(r.m_gpuFrameMs, float(refresh), jumped, resting)) settling = std::max(settling, blend);
+        const float room = budget.now;
         // The GPU leaves out what is hidden and tells how much an earlier frame
         // drew. With that share, the CPU can tell what a width will bring, so
         // a sudden view never asks for more than fits.
@@ -769,7 +767,7 @@ struct RayRenderer::LevelPass {
                 count += groups;
             });
         }
-        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked);
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu room %.0f ms %.2f\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, room, r.m_gpuFrameMs);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;
