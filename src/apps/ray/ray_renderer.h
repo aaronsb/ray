@@ -758,6 +758,10 @@ private:
 class RayWindow : public QVulkanWindow {
     Q_OBJECT
 public:
+    // The swapchain and the device have to go before the surface. Qt sees to it
+    // in event(), which ~QWindow no longer reaches. A widget around the window
+    // does the same, but a window of its own has none.
+    ~RayWindow() override { destroy(); }
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }

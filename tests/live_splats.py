@@ -253,9 +253,30 @@ def test_bodies_dropped_after_placing(folder):
     print(f"Bodies dropped after placing stay visible, {error:.2f} from the traced picture.")
 
 
+def test_reload(folder):
+    """A window of its own has to let go of the graphics card before its surface."""
+    scene = folder / "reload.scene"
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0))
+(light (at 0 3 2) (intensity 6))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (sphere (at 0 0 0) (r 0.5)) white)
+""")
+    with Viewer(scene) as viewer:
+        for turn in range(3):
+            viewer.send("reload")
+            shot = scene.with_suffix(f".{turn}.png")
+            viewer.send("save-image", str(shot))
+            viewer.wait(shot.exists)
+            time.sleep(1)  # the compositor lets go of the old pictures a little later
+        assert "still attached" not in viewer.output(), viewer.output()
+    print("A scene loads again three times in its own window.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_live_splats(Path(folder))
         test_bounce_light_catches_up(Path(folder))
         test_moving_mesh_keeps_bounce_light(Path(folder))
         test_bodies_dropped_after_placing(Path(folder))
+        test_reload(Path(folder))
