@@ -2,6 +2,7 @@
 // MESH_*_BINDING constants before including this file.
 #ifndef MESH_GLSL
 #define MESH_GLSL
+#include "slab.glsl"
 
 // Vertex layout matches CPU GPUVertex: px,py,pz,nx | ny,nz,u,v
 struct MeshVertex {
@@ -44,17 +45,6 @@ struct MeshInstance {
 layout(std430, set = 0, binding = MESH_INSTANCE_BINDING) readonly buffer MeshInstanceBuffer {
     MeshInstance meshInstances[];
 };
-
-bool hitAABB(vec3 bmin, vec3 bmax, vec3 ro, vec3 rd, float tMin, float tMax) {
-    vec3 invD = 1.0 / rd;
-    vec3 t0 = (bmin - ro) * invD;
-    vec3 t1 = (bmax - ro) * invD;
-    vec3 tNear = min(t0, t1);
-    vec3 tFar = max(t0, t1);
-    float tEnter = max(max(tNear.x, tNear.y), max(tNear.z, tMin));
-    float tExit = min(min(tFar.x, tFar.y), min(tFar.z, tMax));
-    return tEnter <= tExit;
-}
 
 #ifdef MESH_CUTOUTS
 bool cutAway(uint face, vec2 at); // image_texture.glsl

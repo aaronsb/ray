@@ -38,6 +38,7 @@
 //
 // ============================================================================
 
+#include "slab.glsl"
 #include "csg/interval.glsl"
 #include "csg/primitives.glsl"
 #include "csg/operations.glsl"
