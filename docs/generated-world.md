@@ -140,16 +140,26 @@ The coasts are the edges of drowned valleys, and at 60 % about a fifth of the wa
 
 | | Earth | Plates, seeds 1 to 3 |
 | --- | ---: | ---: |
-| Middle height of the ocean floor | -4,070 m | -4,580 to -4,780 m |
-| Middle height of the land | 440 m | 360 to 420 m |
-| Share of the surface between -2,000 and -300 m | 5.7 % | 1.1 to 1.4 % |
-| Share of the land above 2,000 m | 10.8 % | 3.7 to 4.9 % |
+| Middle height of the ocean floor | -4,070 m | -4,630 to -5,160 m |
+| Middle height of the land | 440 m | 400 to 440 m |
+| Share of the surface between -2,000 and -300 m | 5.7 % | 1.2 to 1.7 % |
+| Share of the land above 2,000 m | 10.8 % | 3.2 to 6.6 % |
 
-- **How it is made.** 9 to 14 plates follow from the seed, each turning in its own way. Two of three carry a continent of six round pieces, which lies toward where the plate goes. So its front has mountains and its back a quiet coast. Ridges and rifts lie where plates part, and trenches, arcs of islands and chains of mountains where they meet. Noise bends all borders.
-- **The sea.** The continents grow until the asked share is under water, so the level comes out within 14 m of the coasts.
-- **The start** is looked for, and is a valley with sides of 180 to 280 m and a ridge of 700 to 1,000 m near by.
-- **The climate gets drier,** 44 to 58 % arid by our rule, because continents are wide and the rule dries them out inland. On the Earth it makes 40 % where 30 are.
+- **How it is made.** 9 to 14 plates follow from the seed, each turning in its own way. Two of three carry a continent of eight old pieces, which lies toward where the plate goes. So its front has mountains and its back a quiet coast. Ridges and rifts lie where plates part, and trenches, arcs of islands and chains of mountains where they meet. Where old pieces met inland, mountains stand that are low and worn, on about 17 % of the land.
+- **Torn coasts.** Where two continents drift apart, both get their coast from one winding line, moved to either side of the ridge between them.
+- **The sea.** The continents grow until the asked share is under water, so the level comes out within 15 m of the coasts.
+- **The start** is looked for, and is a valley with sides of 180 to 250 m and a ridge of 580 to 1,070 m near by.
 - **What is still missing:** the slope from a shelf to the floor is steeper than on the Earth, and high land is rarer. There are no islands far from the borders of plates, such as volcanoes above a hot spot. Rivers do not run from the mountains to the sea. Beaches and cliffs are not told apart.
+
+**Why these planets are dry.** By our rule 38 to 48 % of their land is arid. The land is not too far from the sea: its mean way is 380 to 460 km, and 520 on the Earth. The rule is wrong near the equator:
+
+| Arid land by latitude, % | 0 to 10 | 10 to 20 | 20 to 30 | 30 to 40 | 40 to 50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The Earth, measured | 10 | 45 | 68 | 53 | 43 |
+| The Earth, our rule | 62 | 75 | 80 | 41 | 15 |
+| Plates, seeds 1 to 3, our rule | 58 to 62 | 76 to 78 | 76 to 81 | 29 to 35 | 8 to 9 |
+
+It lets the air dry out inland at every latitude. Near the equator real air rises and rains out over the land again, and forests hand the water on. About a fifth of the land of these planets lies within 10 degrees of the equator, so this alone makes about 10 points of the share. From 30 degrees on the rule is too wet instead. Nothing was changed for it.
 
 ## What a forest sheds
 
