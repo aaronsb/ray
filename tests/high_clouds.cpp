@@ -127,6 +127,28 @@ int main() {
         for (int l = 0; l < 4; ++l) check(std::abs(mean[l] - mean[1]) < .03 * regions && off[l] < .1, "near and far tiles hide the same");
     }
 
+    // ---- The highest storms of a sky stay below the height that others count on
+    for (const char* name : {"tropics", "fair"}) {
+        const W sky(1, {name, .6});
+        const HighClouds h({[&](const std::vector<Vec>& up, double cell, W::Column* out) { sky.columns(up, cell, out); }, [&](const Vec& up) { return sky.along(up); }, [&](const Tile& t) { return sky.storms(t); }, 1});
+        std::vector<W::Thunderstorm> all;
+        for (int face = 0; face < 6; ++face)
+            for (const auto& s : sky.storms({face, 16, 0, 0})) all.push_back(s);
+        std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.top > b.top; });
+        double top = 0;
+        for (size_t k = 0; k < std::min<size_t>(all.size(), 60); ++k)
+            for (int level : {7, 8, 10}) {
+                const Tile t = Planet::under(all[k].up, level);
+                const Vec o = t.origin();
+                for (const auto& p : h.tile(t)) {
+                    const Vec at{o[0] + p.at[0], o[1] + p.at[1], o[2] + p.at[2]};
+                    top = std::max(top, std::sqrt(dot(at, at)) - Planet::radius);
+                }
+            }
+        printf("%-10s highest storm %.0f m, highest Gaussian %.0f m\n", name, all[0].top, top);
+        check(top > 15000 && top < W::highest, "no cloud is higher than the engine expects");
+    }
+
     // ---- Close by, four tiles share the sheets of the one around them
     for (const char* name : {"fair", "wisps", "warm-front"}) {
         const W sky(1, {name, .6});

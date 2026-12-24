@@ -34,7 +34,7 @@ class Weather {
     // As in Planet, so that Planet::axes tells where x, y and z of the model
     // point. The place is at the base of the cloud.
     using Cloud = Planet::Plant;
-    static constexpr double highest = 19000; // meters. No cloud reaches higher, see also clouds.glsl
+    static constexpr double highest = 20400; // meters. No cloud reaches higher, see also clouds.glsl. The shadow map holds 20,460
     static constexpr int mostClouds = 48, cloudLevel = 6, firstDeck = 7;
 
     // Which sky to show. Without a name it is the one from before ADR-025, with

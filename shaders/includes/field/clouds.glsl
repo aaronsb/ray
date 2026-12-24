@@ -16,7 +16,7 @@ uint rowOf(uint material) { return min(material & 15u,7u); }
 const uint standMaterial = 0xffffff00u; // distant forest, plus its color
 const int cloudCells = 2048, softCells = 256; // the map, and its coarse level
 const float cloudTop = 2600.; // over the base
-const float highestCloud = 19000.; // as Weather::highest
+const float highestCloud = 20400.; // as Weather::highest
 
 // Chosen by eye on pictures of storms, see docs/cloud-figures.md. A heap is
 // taken for a tower by its depth along the light and not by a name, since the
