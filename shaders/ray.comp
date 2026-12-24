@@ -1910,9 +1910,11 @@ void sampleLight(uint i) {
             any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
             reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
             vec3 piece = placed.p+placed.spread*(reach*rand()*1.5+facingViewer*toward);
-            if (getSunLight(sunward,sunColor)) sunKnown = askSun(i,piece,sunward);
-            beyondMaps = sunKnown < 0.;
-            if (beyondMaps) sunKnown = 1.;
+            if (getSunLight(sunward,sunColor)) {
+                sunKnown = askSun(i,piece,sunward);
+                beyondMaps = sunKnown < 0.;
+                if (beyondMaps) sunKnown = 1.;
+            }
             lampKey = i | 1u;
             lampSplat = true;
             float across = sqrt(max(max(placed.cov[0][0],placed.cov[1][1]),placed.cov[2][2]))*float(pc.height)/(cam.prevCamPos.w*length(pc.camPos-placed.p));
