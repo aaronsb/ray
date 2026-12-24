@@ -387,6 +387,19 @@ private:
     std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
     std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
+    // A driver that has not seen these shaders may take minutes to compile them.
+    // They are made side by side on other threads, and the window says so.
+    struct MadePipeline {
+        std::future<VkPipeline> pipeline;
+        std::function<void(VkPipeline)> keep;
+    };
+    std::vector<MadePipeline> m_making;
+    std::vector<VkShaderModule> m_makingFrom;
+    QElapsedTimer m_makingSince;
+    void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+    bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
+    void showPreparing();
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
