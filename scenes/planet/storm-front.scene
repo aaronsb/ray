@@ -1,0 +1,6 @@
+; On the ground some 13 km before a line of thunderstorms.
+; F7 walks or flies, two taps on space start and end flight.
+(include "world.inc")
+(planet (weather thunderstorm))
+(sun (azimuth 29.52) (elevation 23.77) (color 1.0 0.90 0.76) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at -31977.57 511.96 47128.79) (target -32783.40 829.81 47628.41))

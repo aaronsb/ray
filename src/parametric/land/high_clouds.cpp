@@ -162,7 +162,11 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
         part({c.x + lean * wx * .35 * c.high, .35 * c.high, c.z + lean * wz * .35 * c.high}, {Vec{a * c.wide, 0, b * c.wide}, Vec{lean * wx * up, up, lean * wz * up}, Vec{-b * .82 * c.wide, 0, a * .82 * c.wide}});
         row = std::max(row, std::abs(c.x));
     }
-    if (s.line) part({0, .015, .60}, {Vec{row + .18, 0, 0}, Vec{0, .055, 0}, Vec{0, 0, .16}});
+    // Each low tower in front has its own piece of the shelf, a wedge that is thick
+    // at the tower and thin at its edge.
+    if (s.line)
+        for (const Cell& c : cells)
+            if (c.z > .25) part({c.x, .045, c.z + .16 + .10 * (c.high - .44)}, {Vec{c.wide * .85, 0, 0}, Vec{0, .085, 0}, Vec{0, -.03, .22}});
 
     const auto put3 = [&](const Vec& at, const Map& shape, double depth, uint8_t substance, bool heap) {
         put(out, place(at), {s.axis, s.up, s.ahead}, 1, 1, 1, 0, substance); // the shape follows
@@ -187,7 +191,7 @@ void HighClouds::raise(const Tile& t, const Weather::Thunderstorm& s, std::vecto
         const Skin skin{.065, .06, .06};
         const size_t most = near ? 6000 : 260;
         for (size_t n = 0; n < balls.size(); ++n) {
-            const bool shelf = n == cells.size();
+            const bool shelf = n >= cells.size();
             const auto& model = Weather::towers()[(s.model + n) % 3];
             const Head head = headOf(model);
             const Map map = chain(balls[n], head.map), all = chain(world, map);
