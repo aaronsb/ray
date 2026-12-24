@@ -118,6 +118,10 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     float tilt = dot(dir,up), c = dot(dir,sun);
     own *= 1.6*abs(tilt); // straight down, with what its neighbors add
     float above = mix(mix(cloudMean(0),own*(tilt > 0. ? .85 : .1),level),cloud.above,cloud.known), whole = mix(mix(2.*cloudMean(0),own,level),cloud.whole,cloud.known);
+    // The map knows one middle and one spread for a tower. The tail of that bell
+    // would lay some of its great depth before the side in the sun.
+    float mass = eyeSet.w > 0. ? (cloud.whole-cloud.lid)*cloud.known*(1.-level) : 0., bias = .035*mass*smoothstep(35.,90.,mass);
+    above *= above/max(1.e-3,above+bias);
     // Light cannot bounce often where there is little to bounce on.
     float many = 1.-level*exp(-1.5*whole), slab = level*smoothstep(4.,9.,whole);
     float all = mix(1.,min(1.,thick*thick/max(1.,cloud.spread*cloud.spread)),cloud.known);
@@ -157,11 +161,11 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     // lets through in place of the sky, and the ground has less to send back.
     // The heap itself takes that light away further in, which gives it relief.
     if (cloud.lid > 0. && level < 1.) {
-        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+.11*lid), own = max(0.,cloud.above-cloud.lid)*cloud.known;
+        float lid = cloud.lid*cloud.known*(1.-level), less = 1./(1.+.11*lid), own = max(0.,(cloud.above-cloud.lid)*cloud.known-bias);
         around = mix(around,around*less+.7*open*high*less/(1.+.12*own)*color,1.-exp(-lid));
     }
-    // So much cloud as in a thunderstorm leaves its base dark.
-    if (eyeSet.w > 0.) around *= 1.-.5*(1.-level)*(1.-rise)*smoothstep(40.,90.,(cloud.whole-cloud.lid)*cloud.known);
+    // So much cloud as in a thunderstorm leaves its base and its inner side dark.
+    if (mass > 0.) around *= 1.-.65*max(1.-rise,.85*smoothstep(4.,40.,(cloud.above-cloud.lid)*cloud.known-bias))*smoothstep(35.,90.,mass);
     return .135*color*(sum+far) + tint*(around+.22*lampGlow(p)) + e.rgb;
 }
 

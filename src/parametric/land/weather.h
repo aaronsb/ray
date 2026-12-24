@@ -115,6 +115,7 @@ class Weather {
     struct Thunderstorm {
         Vec up, next; // its place, and that of the neighbor to which its bank of low cloud reaches
         Vec axis;     // the way along its row of cells, from the young ones to the old
+        Vec ahead;    // across it, to the side where the warm air goes in
         float base, top, turn, age; // the turn is in degrees, from the wind
         uint32_t model;   // of towers()
         uint8_t substance;

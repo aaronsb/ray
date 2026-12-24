@@ -66,7 +66,7 @@ void main() {
     vec2 size=sqrt(max(vec2(.3),mid+vec2(radius,-radius)));
     // As far as splat_color.frag keeps a pixel, and thin ones end sooner.
     float peak = !live ? 1. : p.w > 1. ? p.w-1. : p.w;
-    float reach = min(3.34,sqrt(2.*log(max(1.,255.*peak)))+.01);
+    float reach = min(p.w > 1. && live ? 4.2 : 3.34,sqrt(2.*log(max(1.,255.*peak)))+.01);
     uv = reach*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
     gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),0,1);
