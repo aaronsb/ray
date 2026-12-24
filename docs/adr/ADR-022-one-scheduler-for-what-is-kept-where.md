@@ -176,11 +176,11 @@ For each scene the set keeps the time of a frame, the error against a settled pi
 
 ### Mandatory and optional work
 
-The scheduler follows the model of imprecise computation ([Shih and Liu](https://people.engr.tamu.edu/bettati/Papers/rtss92.pdf) and others): a task has a mandatory part, which gives an acceptable result, and an optional part, which refines it and can be cut short. Almost all work in Ray is optional in this sense. A stale shadow lowers the quality of one frame, and a later frame corrects it. These deadlines are soft.
+The scheduler follows the model of imprecise computation (summed up in [Bettati, 1992](https://people.engr.tamu.edu/bettati/Papers/rtss92.pdf)): a task has a mandatory part, which gives an acceptable result, and an optional part, which refines it and can be cut short. Almost all work in Ray is optional in this sense. A stale shadow lowers the quality of one frame, and a later frame corrects it. These deadlines are soft.
 
 Some work has a hard deadline, because a missed step loses state: a body that misses its contact with the ground falls through it. Such work gets a reserved share of the frame, outside of the ranking. The share is small, it has a name in the budget, and it covers only simulation steps near a contact and the ground they need. Drawing the body is optional work like any other.
 
-Every kind of work, whatever module it comes from, reports three numbers for a piece: its cost, the screen-space error without it, and its deadline. The error is measured in pixels and in steps of brightness, so that light, land and moving bodies can be compared. Choosing detail for each object so that the image is best within a frame time goes back to [Funkhouser and Séquin, 1993](https://www.cs.princeton.edu/~funk/sig93.pdf).
+Every kind of work, whatever module it comes from, reports three numbers for a piece: its cost, the screen-space error without it, and its deadline. The error is measured in pixels and in steps of brightness, so that light, land and moving bodies can be compared. The selection is a knapsack problem: the frame time is the capacity, and each piece has a cost and a benefit. [Funkhouser and Séquin, 1993](https://www.cs.princeton.edu/~funk/sig93.pdf) state it so for levels of detail and solve it approximately, since the exact solution is too expensive.
 
 ### Aggregation
 
