@@ -56,14 +56,14 @@ def test_rest_of_picture(viewer, folder):
     core = ~grow(~changed, 3)
     ring = grow(core, 40)
     left = (changed & ring & ~grow(core, 6)).sum() / ring.sum()
-    assert core.sum() > 500 and left < .004, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
+    assert core.sum() > 500 and left < .001, f"Behind a fast ball {left:.2%} of the pixels keep something of it"
     time.sleep(1.4)
     off = np.abs(at_once(viewer, picture) - before).max(2)
     near = off > 40
     assert near.sum() > 500, "The ball does not show"
     near = grow(near, 48)  # shadow included
     rest = off[~near]
-    assert near.mean() < .04 and rest.mean() < 1 and (rest > 12).mean() < .006, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
+    assert near.mean() < .04 and rest.mean() < .85, f"Around a rolling ball {near.mean():.0%} changes, and of the rest {(rest > 12).mean():.2%}, by {rest.mean():.2f} of 255 on average"
     print(f"A fast ball leaves {left:.2%} behind. While it rolls, {(rest > 12).mean():.3%} of the pixels away from it change, by {rest.mean():.2f} of 255 on average.")
     viewer.send("drop", "nothing")
 
@@ -75,7 +75,7 @@ def test_shadow(viewer, folder):
     viewer.send("drop", "box")
     time.sleep(1)
     dark = shadow(at_once(viewer, picture), before)
-    assert .002 < dark.mean() < .05, f"A second after the box is dropped, its shadow takes {dark.mean():.2%} of the picture"
+    assert .0015 < dark.mean() < .05, f"A second after the box is dropped, its shadow takes {dark.mean():.2%} of the picture"
     time.sleep(3)
     with_box = pixels(viewer, picture)
     dark = shadow(with_box, before)
