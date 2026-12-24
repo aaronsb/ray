@@ -38,7 +38,9 @@ An [address](scene-controls.md#places-on-a-planet) names the planet with all tha
 - **The planet** adds everything finer than a few kilometers, finds the level of the sea for the share, and finds the start. `planetOf()` makes it from the description in the scene.
 - **The viewer** gets that description and asks for tiles. It contains no word about plates.
 
-To add a source, add a line to `landformsKinds()` with its parameters and make it in `planetOf()`. The loader reads names, parameters and ranges from that list.
+To add a source, add a line to `landformsKinds()` with its parameters and make it in `planetOf()`, which refuses a name that it does not know. The loader and [worldmap](../tools/worldmap/README.md) read names, parameters, ranges and the usual share of sea from that list.
+
+The numbers in `plates.cpp` are of two kinds. The depths of floors, ridges and shelves and the height of continents follow means of the Earth roughly. The widths, and how high mountains and island arcs rise, were chosen by eye until the planets met the limits in [tests/landforms.cpp](../tests/landforms.cpp).
 
 ## The start
 
@@ -88,9 +90,13 @@ Judged by the share of arid land, the first version of the rule was too dry near
 - **Near the equator the rain was too low,** 735 mm a year on land from 0 to 10 degrees where 1,859 mm are measured. That version knew only wind along a circle of latitude, so air dried out over land at every latitude alike.
 - **From 30 degrees on the rain is not too high.** From 40 to 50 degrees it is 570 mm where 632 are measured. With the measured rain in its place, still only 11 % of that land comes out arid and not 43 %. What remains is warmth, because by the definition of Köppen cold land needs less rain. The rule gives London 2 degrees Celsius and Moscow -1, which is 6 to 9 degrees too cold. If all land were 6 degrees warmer, 30 % would be arid from 40 to 50 degrees and not 15 %. A measured map of warmth would settle how much of the rest it explains. The curve of warmth is unchanged.
 
-The second version adds one mechanism, the vapor that the Hadley cells carry along the meridian, after [Siler, Roe and Armour 2018](https://doi.org/10.1175/JCLI-D-18-0081.1), equations 2 and 4 to 9, with their constants. The cells bring rain to a belt of about 7 degrees on both sides of the equator and take vapor away from there to about 30 degrees. No number was fitted to the map of climates.
+The second version adds one mechanism, the vapor that the Hadley cells carry along the meridian, after [Siler, Roe and Armour 2018](https://doi.org/10.1175/JCLI-D-18-0081.1), equations 2 and 4 to 9, with their constants. The cells bring rain to a belt that ends 8.5 degrees from the equator on both sides, and take vapor away from there to about 30 degrees. No number was fitted to the map of climates.
 
-Arid land in percent, on the heights and coasts of the Earth in cells of half a degree, both hemispheres together. Measured is the map of [Beck and others 2018](https://doi.org/10.1038/sdata.2018.214):
+### Comparison with the Earth
+
+The rule gets the heights and coasts of the Earth from the ETOPO relief of NOAA, as means over a quarter of a degree, where land is all that lies above 0 m. The version of ETOPO was not noted. It then works out a climate and its class for each cell of half a degree. Two data sets stand for the measured Earth: the classes of [Beck and others 2018](https://doi.org/10.1038/sdata.2018.214), present day, half a degree, and the rain of the [Global Precipitation Climatology Project](https://psl.noaa.gov/data/gridded/data.gpcp.html), version 2.3, monthly means of 1991 to 2020 in cells of 2.5 degrees. Shares are of the area of the land that both the relief and Beck's map know. None of these files is in the repository. With the relief as a [map file](../tools/worldmap/README.md#a-map-from-another-tool), `worldmap sheet.png --heights earth.map` gives the shares of the second table to within half a point, since it looks at other cells.
+
+Arid land in percent, both hemispheres together:
 
 | Latitude, degrees | Measured | First version | With Hadley cells |
 | --- | ---: | ---: | ---: |
