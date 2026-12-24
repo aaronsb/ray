@@ -230,7 +230,7 @@ If limits 1, 2 or 9 fail, the order of layers or the form of the spec is wrong a
 - **Where does fire come from?** From dry seasons, wind and what burns, or as a number set by hand at first.
 - **What is a rule and what is a number?** Specs can grow into a language of their own. The limit proposed here is numbers, groups and three ways to travel.
 
-- **Which formats of files?** The record fixes what a file has to state and not how. One plain grid is enough for the trial, and a converter outside of Ray can make it from the usual ones.
+- **Which formats of files?** The record fixes what a file has to state and not how. One plain grid is enough for the trial, and a converter outside of Ray can make it from the usual ones. A first form is on `explore/climate`, in `tools/worldmap/README.md`: a few lines of text, then floats. It holds height, the share of sea, the four numbers of the climate, or classes from a table. Twelve months, cover, and the level and name of a liquid are still missing, and only the tool that draws maps reads it.
 
 ## Alternatives
 
