@@ -503,9 +503,52 @@ static void testRelief(const Wall& wall) {
     }
 }
 
+// Stones that cross the edges of the picture count as one on both sides.
+static void testPieces() {
+    // Three courses of 40 rows with joints of 6, two stones each, moved so that
+    // stones cross every edge.
+    const int n = 120;
+    std::vector<uint8_t> number(n*n);
+    const auto stone = [&](int x, int y) {
+        const int v = (y + 17)%n, row = v/40, u = (x + 25 + 13*row)%n, col = u/60;
+        return v%40 < 6 || u%60 < 6 ? 0 : 1 + 2*row + col;
+    };
+    for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) number[y*n + x] = uint8_t(stone(x, y));
+    const auto found = pieces(number, n, n);
+    require(found.count == 6 && std::abs(found.size - 1/std::sqrt(6.f)) < 1e-5 && found.map.width == n, "the pieces of a picture");
+    require(found.bed > 0 && stone(3, int(found.bed*n)) == 0 && stone(77, int(found.bed*n)) == 0, "a joint all the way across");
+    // Walk from each texel to its right and lower neighbor, also into the next
+    // copy. Within a stone nothing may change.
+    const auto who = [&](int x, int y) {
+        const auto* t = &found.map.level[0][(y%n*n + x%n)*2];
+        return std::array<int, 3>{t[0], x/n + t[1]%3 - 1, y/n + t[1]/3 - 1};
+    };
+    int same = 0, across = 0;
+    for (int y = 0; y < 2*n; ++y) for (int x = 0; x < 2*n; ++x) for (auto [i, j] : {std::pair(1, 0), {0, 1}}) {
+        const auto a = who(x, y), b = who(x + i, y + j);
+        if (!a[0] || !b[0]) continue;
+        require(a == b, "a stone is one on both sides of an edge");
+        ++same;
+        across += x/n != (x + i)/n || y/n != (y + j)/n;
+    }
+    require(same > 40000 && across > 150, "stones that cross an edge");
+    // Two copies are different stones.
+    require(who(30, 30) != who(30 + n, 30), "copies differ");
+    const auto finer = pieces(std::vector<uint8_t>(2048*2048, 7), 2048, 2048);
+    require(finer.map.width == 1024 && finer.map.bytes() == 2097152 && finer.bed == -1, "the size of the map of pieces");
+    // The colors to choose from have a mean of one.
+    const auto colors = palette({{.6f, .5f, .4f}, {.7f, .6f, .5f}, {.5f, .55f, .3f}});
+    for (int k = 0; k < 3; ++k) {
+        double sum = 0;
+        for (int i = 0; i < 3; ++i) sum += colors.level[0][4*i + k]/128./3;
+        require(std::abs(sum - 1) < .004, "the mean of a palette");
+    }
+}
+
 int main() {
     testBlocks();
     testLevels();
+    testPieces();
     testAxes();
     testFootprint();
     testPane();

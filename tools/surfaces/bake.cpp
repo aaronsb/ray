@@ -175,16 +175,17 @@ void save(const string &path, const vector<uint8_t> &data, int channels, int bit
 #include "tiles.h"
 
 void bake(const string &kind, const char *grain, const string &out) {
-    const bool stone = kind == "ashlar", roof = kind == "rooftile";
-    if (!stone && !roof && kind != "plaster")
-        throw invalid_argument("Expected ashlar, plaster or rooftile");
+    const bool stone = kind == "ashlar", roof = kind == "rooftile", single = kind == "stone";
+    if (!stone && !roof && !single && kind != "plaster")
+        throw invalid_argument("Expected ashlar, stone, plaster or rooftile");
     Sample source(grain);
     filesystem::create_directories(out);
-    Maps maps(stone ? rangeMM : roof ? 20 : 6);
+    Maps maps(stone ? rangeMM : roof ? 20 : single ? 3 : 6);
     for (int y = 0; y < N; ++y)
         for (int x = 0; x < N; ++x) {
             const Material m = stone  ? material(source, x + 217.5, y + 145.5)
                                : roof ? clay(source, x + 51.5, y + 65.5)
+                               : single ? cut(source, x + .5, y + .5)
                                       : plaster(source, x + .5, y + .5);
             maps.put(y * N + x, m);
         }

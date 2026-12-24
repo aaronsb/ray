@@ -209,15 +209,22 @@ foreach(SURFACE IN LISTS SURFACES)
         continue() # it brings its pictures
     endif()
     string(REGEX REPLACE ".*\\(recipe ([a-z]+)\\).*" "\\1" RECIPE "${RECIPE}")
-    if(NOT TARGET bake_surfaces OR NOT EXISTS ${FROM}/grain.png)
+    # Sets may share a grain, as (grain "../ashlar/grain.png").
+    set(GRAIN ${FROM}/grain.png)
+    file(STRINGS ${SURFACE} OTHER REGEX "\\(grain ")
+    if(OTHER)
+        string(REGEX REPLACE ".*\\(grain \"([^\"]+)\"\\).*" "\\1" OTHER "${OTHER}")
+        get_filename_component(GRAIN ${FROM}/${OTHER} ABSOLUTE)
+    endif()
+    if(NOT TARGET bake_surfaces OR NOT EXISTS ${GRAIN})
         message(WARNING "The build leaves out the texture set ${NAME}, since tools/surfaces or its grain.png is missing. Surfaces that name it get its mean color.")
         continue()
     endif()
     set(TO ${CMAKE_BINARY_DIR}/surfaces/${NAME})
     add_custom_command(OUTPUT ${TO}/surface.txt
-        COMMAND bake_surfaces ${RECIPE} ${FROM}/grain.png ${TO}
+        COMMAND bake_surfaces ${RECIPE} ${GRAIN} ${TO}
         COMMAND ${CMAKE_COMMAND} -E copy ${SURFACE} ${TO}/surface.txt
-        DEPENDS bake_surfaces ${SURFACE} ${FROM}/grain.png COMMENT "Baking the texture set ${NAME}" VERBATIM)
+        DEPENDS bake_surfaces ${SURFACE} ${GRAIN} COMMENT "Baking the texture set ${NAME}" VERBATIM)
     add_custom_target(surface_${NAME} DEPENDS ${TO}/surface.txt)
     add_dependencies(surfaces surface_${NAME})
 endforeach()

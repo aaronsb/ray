@@ -213,7 +213,8 @@ inline void valueBlock(const float* texel, bool negative, uint8_t* out) {
 }
 
 // Normal holds two values from -1 to 1, Pair two and Value one from 0 to 1.
-enum class Kind { Color, Normal, Pair, Value };
+// Pieces and Palette stay as they are: two bytes a texel, and four.
+enum class Kind { Color, Normal, Pair, Value, Pieces, Palette };
 inline int blockBytes(Kind kind) { return kind == Kind::Value ? 8 : 16; }
 
 // All blocks of one level. Colors arrive in linear light and leave as sRGB.
@@ -283,6 +284,64 @@ inline Relief relief(const Plane& height, float depth, float repeat) {
 inline Plane paired(const Plane& a, const Plane& b) {
     Plane out(a.width, a.height, 2);
     for (size_t i = 0; i < a.data.size(); ++i) { out.data[2*i] = a.data[i]; out.data[2*i + 1] = b.data[i]; }
+    return out;
+}
+
+// The pieces of a picture that repeats, such as stones in a wall, by a map of
+// their numbers, 0 for the joints. A piece may cross the edge of the picture.
+// So each texel also knows on which side of the edge the middle of its piece
+// lies, and both halves of a stone can choose the same color.
+struct Pieces {
+    Compressed map;       // the number, and (1 + side across) + 3 (1 + side down)
+    int count = 0;
+    float bed = -1;       // a joint that runs all the way across, down from the top, or -1
+    float size = 1;       // of a piece, against the picture
+};
+inline Pieces pieces(const std::vector<uint8_t>& number, int w, int h, int most = 1024) {
+    Pieces out;
+    std::array<double, 256> x{}, y{};
+    std::array<int, 256> n{}, x0{}, y0{};
+    const auto near = [](int d, int size) { return d > size/2 ? d - size : d < -size/2 ? d + size : d; };
+    int widest = 0;
+    for (int j = 0; j < h; ++j) {
+        int joint = 0;
+        for (int i = 0; i < w; ++i) {
+            const int id = number[size_t(j)*w + i];
+            if (!id) { ++joint; continue; }
+            if (!n[id]++) { x0[id] = i; y0[id] = j; }
+            x[id] += near(i - x0[id], w);
+            y[id] += near(j - y0[id], h);
+        }
+        if (joint > widest) { widest = joint; out.bed = (j + .5f)/h; }
+    }
+    if (widest < w*7/10) out.bed = -1;
+    std::array<double, 256> u{}, v{};
+    for (int id = 1; id < 256; ++id) if (n[id]) {
+        ++out.count;
+        u[id] = (x0[id] + x[id]/n[id] + .5)/w; u[id] -= std::floor(u[id]);
+        v[id] = (y0[id] + y[id]/n[id] + .5)/h; v[id] -= std::floor(v[id]);
+    }
+    if (out.count) out.size = 1/std::sqrt(float(out.count));
+    // Half as fine is enough, since a joint is wider than two texels.
+    const int step = std::max(1, (std::max(w, h) + most - 1)/most);
+    out.map = {Kind::Pieces, w/step, h/step, {std::vector<uint8_t>(size_t(w/step)*(h/step)*2)}};
+    for (int j = 0; j < h/step; ++j) for (int i = 0; i < w/step; ++i) {
+        const int sx = i*step + step/2, sy = j*step + step/2, id = number[size_t(sy)*w + sx];
+        uint8_t* to = &out.map.level[0][(size_t(j)*(w/step) + i)*2];
+        to[0] = uint8_t(id);
+        const int across = int(std::floor((sx + .5)/w - u[id] + .5)), down = int(std::floor((sy + .5)/h - v[id] + .5));
+        to[1] = uint8_t(id ? 1 + across + 3*(1 + down) : 4);
+    }
+    return out;
+}
+
+// Colors to choose from, as factors with a mean of exactly one. 128 stands for one.
+inline Compressed palette(std::vector<std::array<float, 3>> colors) {
+    std::array<double, 3> mean{};
+    for (const auto& c : colors) for (int k = 0; k < 3; ++k) mean[k] += c[k]/colors.size();
+    Compressed out{Kind::Palette, int(colors.size()), 1, {std::vector<uint8_t>(colors.size()*4, 255)}};
+    for (size_t i = 0; i < colors.size(); ++i) for (int k = 0; k < 3; ++k)
+        out.level[0][4*i + k] = uint8_t(std::clamp(std::lround(128*colors[i][k]/mean[k]), 0l, 255l));
     return out;
 }
 

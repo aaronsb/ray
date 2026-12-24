@@ -432,11 +432,12 @@ int main(int argc, char** argv) {
                 (instance house (at 0 0 0) file-materials)
                 (surface "stone" (repeat 2) (for "lime-wall"))
                 (surface "brick" (for "lime"))
+                (surface "stone" (repeat 9) (for "house/wood"))
             )", town, root));
             const auto of = [&](const char* name) { return town.materials.materials()[town.materials.find(std::string("house/") + name)]; };
             const auto& sets = town.materials.surfaces();
-            CHECK(sets.size() == 2 && sets.at(of("lime-wall-a").surface - 1).path == root + "stone" && sets.at(of("lime-sill").surface - 1).path == root + "brick");
-            CHECK(of("wood").surface == 0 && of("lime-wall-a").g == .6f && sets[0].tinted && sets[1].tinted);
+            CHECK(sets.size() == 3 && sets.at(of("lime-wall-a").surface - 1).path == root + "stone" && sets.at(of("lime-sill").surface - 1).path == root + "brick");
+            CHECK(sets.at(of("wood").surface - 1).repeat == 9 && of("lime-wall-a").g == .6f && sets[0].tinted && sets[1].tinted);
             for (const char* wrong : {"(surface \"stone\")", "(surface \"stone\" (for \"a\"))(surface \"brick\" (for \"a\"))", "(material m (surface \"stone\" (for \"a\")))"}) {
                 parametric::SceneData none;
                 CHECK(!parametric::SceneLoader::loadString(std::string("(physics off)") + wrong, none, root));

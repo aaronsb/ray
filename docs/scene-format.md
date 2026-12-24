@@ -159,7 +159,7 @@ A diffuse material can name a set of pictures that repeats over its surface.
   (license "MIT") (source "..."))
 ```
 
-A set with a `recipe` and a picture `grain.png` gets its maps from [tools/surfaces](../tools/surfaces/bake.cpp) during the build. Without `surface.txt`, `"wall"` stands for `wall-color.png`, `wall-height.png` and `wall-rough.png` beside the scene.
+A set with a `recipe` and a picture `grain.png`, or the one of another set named by `grain`, gets its maps from [tools/surfaces](../tools/surfaces/bake.cpp) during the build. Without `surface.txt`, `"wall"` stands for `wall-color.png`, `wall-height.png` and `wall-rough.png` beside the scene.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
@@ -170,9 +170,11 @@ A set with a `recipe` and a picture `grain.png` gets its maps from [tools/surfac
 
 The height turns the surface toward or away from the light, without moving it. Outlines stay straight, and stones neither cover each other nor cast shadows. Relief that is finer than a pixel does not vanish: the mip levels store how far the normals spread, so a wall under a low sun is as bright from 200 m as from close by. The sun also leaves a glint on the wall, as wide as the roughness and the unseen relief make it. In the shade the relief shows by the sky, in landscapes only.
 
+Pieces such as stones or tiles need not repeat. `(block "block.png")` in `surface.txt` is a map of their numbers, 0 for the joints, and `(palette "palette.csv")` lists colors, one in a line after a number and two places: `7,0.5,0.2,0.65,0.57,0.44`, in linear light. Each piece then takes one of these colors by its place in the world, divided by the mean of all, so the wall keeps its color. Where a joint runs all the way across the picture, each layer of copies also begins at a different place.
+
 A mesh with texture coordinates uses them as meters, u along the wall and v up. Other meshes and shapes need none. Ray measures along the face from the origin of the scene, so courses of stone stay level on a wall that faces any way and go on from one box to the next. On floors the picture lies with its right along x. Around an upright or leaning cylinder it follows the curve, and its width changes a little so that a whole number of copies goes around. Other curved shapes, such as spheres and domes, show it warped. A mesh with curves needs coordinates. What moves takes its picture along.
 
-A form of its own applies a set to the materials of OBJ files whose names start with a word. The longest one that fits counts, and the color of the file stays the mean.
+A form of its own applies a set to the materials of OBJ files whose names start with a word. The longest one that fits counts, and the color of the file stays the mean. The name of the mesh may stand before it, as in `(for "cathedral/plaster")`, for this mesh only.
 
 ```lisp
 (surface "ashlar" (repeat 2) (for "limestone-wall"))

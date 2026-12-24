@@ -1,5 +1,6 @@
 // The scene's pictures: read, given smaller copies, compressed and sent.
 #include "ray_renderer.h"
+#include <QFile>
 #include <QImage>
 #include <QVulkanFunctions>
 #include <array>
@@ -64,6 +65,21 @@ static texture::Plane shares(const QImage& gray) {
     return plane;
 }
 
+// Colors for pieces: lines of a number, two places and three linear values.
+static std::vector<std::array<float, 3>> readPalette(const QString& path) {
+    std::vector<std::array<float, 3>> colors;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return colors;
+    while (!file.atEnd()) {
+        const auto cell = file.readLine().trimmed().split(',');
+        bool ok[3]{};
+        if (cell.size() < 6) continue;
+        const std::array<float, 3> c{cell[3].toFloat(&ok[0]), cell[4].toFloat(&ok[1]), cell[5].toFloat(&ok[2])};
+        if (ok[0] && ok[1] && ok[2]) colors.push_back(c); // not the head
+    }
+    return colors;
+}
+
 void RayRenderer::createImageBuffer() {
     // The buffer tells which pictures a material uses. The pictures themselves
     // are sampled images, a third of the size they had as plain texels.
@@ -105,9 +121,11 @@ void RayRenderer::createImageBuffer() {
         float perMeter = 1, tint[3] = {1, 1, 1};
         uint32_t normal = 0, squares = 0, rest = 0;
         float allNormal[2] = {}, allSquares[3] = {};
+        uint32_t pieces = 0, palette = 0, colors = 0;
+        float bed = -1, pieceSize = 1;
         uint32_t spare = 0;
     };
-    static_assert(sizeof(PictureUse) == 64);
+    static_assert(sizeof(PictureUse) == 84);
     std::vector<PictureUse> uses(paths.size() + sets.size() + 1);
     for (size_t i = 0; i < paths.size() && limit; ++i) {
         const auto path = QString::fromStdString(paths[i].color), cut = QString::fromStdString(paths[i].mask);
@@ -128,6 +146,7 @@ void RayRenderer::createImageBuffer() {
     // Materials may share the files of a set.
     std::map<std::string, std::pair<uint32_t, std::array<float, 3>>> known;
     std::map<std::pair<std::string, float>, std::optional<PictureUse>> reliefs;
+    std::map<std::string, std::optional<PictureUse>> numbered;
     m_surfaceColors.assign(sets.size(), {.8f, .8f, .8f});
     for (size_t i = 0; i < sets.size(); ++i) {
         auto& use = uses[paths.size() + i];
@@ -158,6 +177,31 @@ void RayRenderer::createImageBuffer() {
             continue;
         }
         for (int k = 0; k < 3 && color; ++k) use.tint[k] = 1 / mean[k];
+
+        if (sets[i].files.count("block")) {
+            auto& own = numbered[sets[i].path];
+            if (!own && limit) {
+                own.emplace();
+                const auto name = QString::fromStdString(sets[i].file("block"));
+                const auto map = QImage(name).convertToFormat(QImage::Format_Grayscale8);
+                const auto colors = readPalette(QString::fromStdString(sets[i].file("palette")));
+                if (map.isNull() || colors.empty()) qWarning("Cannot read %s and its palette, leaving all pieces alike", qPrintable(name));
+                else {
+                    std::vector<uint8_t> number;
+                    for (int y = 0; y < map.height(); ++y) number.insert(number.end(), map.constScanLine(y), map.constScanLine(y) + map.width());
+                    auto found = texture::pieces(number, map.width(), map.height());
+                    own->bed = found.bed;
+                    own->pieceSize = found.size;
+                    own->colors = uint32_t(colors.size());
+                    own->palette = keep(texture::palette(colors), name);
+                    own->pieces = own->palette ? keep(std::move(found.map), name) : 0;
+                }
+            }
+            if (own) {
+                use.pieces = own->pieces; use.palette = own->palette; use.colors = own->colors;
+                use.bed = own->bed; use.pieceSize = own->pieceSize;
+            }
+        }
 
         // Slopes depend on how large the set is made.
         auto& raised = reliefs[{sets[i].path, sets[i].depth / sets[i].repeat}];
@@ -229,6 +273,8 @@ static VkFormat formatOf(texture::Kind kind) {
         case texture::Kind::Normal: return VK_FORMAT_BC5_SNORM_BLOCK;
         case texture::Kind::Pair: return VK_FORMAT_BC5_UNORM_BLOCK;
         case texture::Kind::Value: return VK_FORMAT_BC4_UNORM_BLOCK;
+        case texture::Kind::Pieces: return VK_FORMAT_R8G8_UNORM;
+        case texture::Kind::Palette: return VK_FORMAT_R8G8B8A8_UNORM;
     }
     return VK_FORMAT_UNDEFINED;
 }

@@ -79,6 +79,31 @@ SetPlace placeInSet(PictureUse set, vec3 p, vec3 n, uint surface, uint face) {
     return s;
 }
 
+// A color for each piece, chosen by its number and its place in the world. at
+// is the place in the picture, a and b what a pixel sees of it. Numbers cannot
+// be averaged, so four places in a pixel choose their colors, and the mean of
+// these is what a pixel shows. All colors together have a mean of one, and a
+// pixel that is as large as a piece takes that, long before it could flicker.
+vec3 pieceTint(PictureUse set, vec2 at, vec2 a, vec2 b, uint seed) {
+    float wide = max(length(a),length(b))/set.pieceSize;
+    if (set.pieces == 0u || set.colors == 0u || wide >= 1.) return vec3(1.);
+    vec3 sum = vec3(0.);
+    int taps = wide < .01 ? 1 : 4;
+    for (int i=0; i<taps; ++i) {
+        // Down from the top, as in the picture.
+        vec2 p = at+(taps == 1 ? vec2(0.) : (i == 0 ? .125*a+.375*b : i == 1 ? .375*a-.125*b : i == 2 ? -.125*a-.375*b : -.375*a+.125*b));
+        p.y = -p.y;
+        vec2 cell = floor(p);
+        ivec2 size = textureSize(sampler2D(pictures[nonuniformEXT(set.pieces)],pictureSampler),0);
+        uvec2 piece = uvec2(texelFetch(sampler2D(pictures[nonuniformEXT(set.pieces)],pictureSampler),min(ivec2((p-cell)*vec2(size)),size-1),0).rg*255.+.5);
+        if (piece.x == 0u) { sum += vec3(1.); continue; }
+        uvec2 copy = uvec2(ivec2(cell)+ivec2(piece.y%3u,piece.y/3u)-1);
+        uint pick = pcgHash(copy.x ^ pcgHash(copy.y ^ pcgHash(piece.x ^ pcgHash(seed))));
+        sum += texelFetch(sampler2D(pictures[nonuniformEXT(set.palette)],pictureSampler),ivec2(pick%set.colors,0),0).rgb*(255./128.);
+    }
+    return mix(sum/float(taps),vec3(1.),smoothstep(.4,1.,wide));
+}
+
 vec3 onWall(SetPlace s, vec3 n, vec3 local) { return local.x*s.u+local.y*s.v+local.z*n; }
 
 // The color of the material, varied as in the set, and the relief there. A ray
@@ -86,6 +111,16 @@ vec3 onWall(SetPlace s, vec3 n, vec3 local) { return local.x*s.u+local.y*s.v+loc
 vec3 wearSet(Material m, vec3 p, vec3 n, vec3 d, float width, uint surface, uint face) {
     PictureUse set = pictureUse[firstSet+m.surface-1u];
     SetPlace s = placeInSet(set,p,n,surface,face);
+    // Walls of one building go on from each other, so all of it has one seed.
+    uint seed = 0u;
+    if ((surface & 0x80000000u) != 0u) {
+        MeshInstance inst = meshInstances[surface & 0x7fffffffu];
+        seed = pcgHash(floatBitsToUint(inst.l2w0.w) ^ pcgHash(floatBitsToUint(inst.l2w2.w)));
+        if ((inst.flags & 2u) != 0u) seed = 1u; // it moves
+    }
+    // Each layer of pictures begins somewhere else, or the eye would find the
+    // grid. The step hides in a joint that runs all the way across.
+    if (set.bed >= 0.) s.at.x += float(pcgHash(uint(int(floor(s.at.y+set.bed))) ^ pcgHash(seed)) >> 16)/65536.;
     vec3 across, along;
     footprint(n,d,width,across,along);
     vec2 a = vec2(dot(s.perU,across),dot(s.perV,across)), b = vec2(dot(s.perU,along),dot(s.perV,along));
@@ -104,5 +139,6 @@ vec3 wearSet(Material m, vec3 p, vec3 n, vec3 d, float width, uint surface, uint
         wallRelief.roughness = rest.y;
         wallSeen = d;
     }
+    texel *= pieceTint(set,s.at,a,b,seed);
     return min(vec3(m.r,m.g,m.b)*vec3(set.tint[0],set.tint[1],set.tint[2])*texel,vec3(1.));
 }

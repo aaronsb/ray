@@ -18,6 +18,10 @@ struct PictureUse {
     // The relief, 0 for none. relief.glsl tells what these hold.
     uint normal, squares, rest;
     float allNormal[2], allSquares[3]; // over the whole set
+    // Pieces such as stones, 0 for none, and colors for them.
+    uint pieces, palette, colors;
+    float bed;       // a joint that runs all the way across, or -1
+    float pieceSize; // against the picture
     uint spare;
 };
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {

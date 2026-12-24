@@ -72,3 +72,18 @@ Material clay(const Sample &s, double x, double y) {
             mix(.91, .77 + .04 * kiln - .05 * fleck + .022 * grit + .028 * rand(4), mask),
             edge > 0 ? id : 0};
 }
+
+// The same limestone without joints, for what a mason cuts from one piece, such
+// as sills, ribs and shafts: the grain, a soft wear and the marks of a chisel.
+Material cut(const Sample &s, double x, double y) {
+    auto n = [=](int period, int key) { return noise(x, y, period, key); };
+    auto color = lime(s, x, y);
+    const double grain = (color[1] - 202) / 40., pit = max(0., -grain - .48);
+    const double cloud = n(128, 139) + .62 * n(64, 131) + .38 * n(32, 132);
+    const double wear = n(16, 137) + .64 * n(8, 102) + .46 * n(4, 111), grit = n(2, 148) + .65 * n(1, 151);
+    constexpr RGB tint = {211, 199, 178}, mean = {218, 202, 176};
+    for (int c = 0; c < 3; c++)
+        color[c] = tint[c] + 4.5 * cloud + 2.2 * wear + .82 * (color[c] - mean[c]) + 3 * grit;
+    const double mm = 1.9 + .3 * cloud + .24 * wear + .14 * grain - .53 * pit + .055 * grit;
+    return {color, mm, .762 - .065 * grain + .023 * wear + .019 * grit};
+}

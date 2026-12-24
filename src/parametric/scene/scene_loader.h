@@ -1191,6 +1191,8 @@ public:
             const MaterialLibrary::Surface* fits = nullptr;
             for (const auto& [start, surface] : dress_)
                 if (m.name.compare(0, start.size(), start) == 0) fits = &surface; // longer ones come later
+            for (const auto& [start, surface] : dress_) // the name of the mesh may stand before it
+                if (const auto whole = name + "/" + m.name; start.find('/') != std::string::npos && whole.compare(0, start.size(), start) == 0) fits = &surface;
             if (fits && glow <= 0) {
                 auto surface = *fits;
                 surface.tinted = !surface.through; // the file knows a color of glass, not of lead
