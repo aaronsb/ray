@@ -1,6 +1,6 @@
 # Figures for generated worlds
 
-Tables behind [ADR-023](adr/ADR-023-layers-of-a-generated-world.md) on layers and [ADR-024](adr/ADR-024-kinds-of-planets-and-stars.md) on planets and stars. Both are drafts. Nothing here is built. All pages were read on 23 December 2026 unless a line says otherwise.
+Tables behind [ADR-023](adr/ADR-023-layers-of-a-generated-world.md) on layers and [ADR-024](adr/ADR-024-kinds-of-planets-and-stars.md) on planets and stars. Both are drafts. Nothing here is built but the climate, as a first stand-in on `explore/climate` that nothing reads yet. All pages were read on 23 December 2026 unless a line says otherwise.
 
 ## Names
 
@@ -58,7 +58,7 @@ Layer 3 of ADR-023. The rules of the classes and two stations worked out are [ab
 
 The field holds four numbers: the mean warmth of a year, its swing between summer and winter, the rain of a year, and the share of it that falls in the warmer half. These are what the classes of Köppen and Geiger are made from, so a class is a name worked out from the field. A spec may ask for a range of the numbers, or name a class as shorthand.
 
-Ray has none of them yet. The clouds know a wet belt, dry belts and fronts, which gives the pattern of rain and not its amount. There is no season, and no sea that would soften the swing. The table at the end of this section lists what is missing and how to start.
+A first version is on `explore/climate`, in `climate.h` with a test, and nothing that draws reads it. The table at the end of this section says where each number comes from.
 
 **Kinds compete by how well they fit,** as trees do today in `likes`. One more competitor is needed, which is nobody. Today some tree always wins, also on an ice cap.
 
@@ -73,17 +73,34 @@ Ray has none of them yet. The clouds know a wet belt, dry belts and fronts, whic
 
 The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/about/site-description.html), class Dfa, and of the [plains of northern Colorado](https://www.ars.usda.gov/ARSUserFiles/np211/Cheyenne%20CPER%20LTAR%20Proposal.pdf), class BSk. The spreads are guesses. The first place also shows the limit of climate: its rain would be enough for woodland, and drought, fire and grazing keep it grass. So how often a place burns has to be a field too, or forest wins wherever tallgrass could grow. How grass is drawn is not part of this record.
 
-**A check without pictures.** On the land of the Earth, [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) find 30.2 % arid, 24.6 % cold, 19.0 % tropical, 13.4 % temperate and 12.8 % polar climates. Measured warmth and rain of the Earth test the names, and our formulas on its real heights and coasts test the field. Our own planet has no sea and need not match. If the check fails, the result is written down and the formulas stay: they are a stand-in, and a climate from a better model comes in as a field.
+**The check against the Earth failed.** The same code got the real heights and coasts of the Earth, a quarter of a degree wide. The limit, set before, was 8 points for each group.
+
+| Share of the land, % | Tropical | Arid | Temperate | Cold | Polar |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Peel and others 2007](https://hess.copernicus.org/articles/11/1633/2007/hess-11-1633-2007.pdf) | 19.0 | 30.2 | 13.4 | 24.6 | 12.8 |
+| Our code | 5.8 | 39.9 | 8.9 | 24.3 | 21.2 |
+| Off by | -13.2 | +9.7 | -4.5 | -.3 | +8.4 |
+
+- **Place by place** the group agrees with the [measured map of Beck and others 2018](https://doi.org/10.1038/sdata.2018.214) on 57 % of the land.
+- **Deserts** lie at the right latitudes, 71 % of them between 15 and 35 degrees and 73 % on the measured map. There are half as many, 10 % of the land and not 19. The latitudes prove little, because rain by latitude is itself measured on the Earth.
+- **Too dry near the equator,** because rain fades inland everywhere. The study that gives the distance, 600 km, found it on land without forest, and no fading at all in the basins of the Amazon, the Congo and the Yenisei. If the air stays as wet inland as at sea, 15 % is tropical, but then only 9 % is arid.
+- **Too cold in the north,** because the curve of warmth knows no sea current. London gets 2 degrees and Moscow -1. High plateaus get too cold as well.
+- **No number was changed to fit.** The formulas are a stand-in, and a climate from a better model comes in as a field. An earlier try, a balance of heat and vapor on a grid with 363 lines, missed by up to 18 points.
+
+**Our own planet,** which has no sea, comes out 55 % arid and 42 % cold, with hardly any tropical or polar land. This rests on one assumption: that air far from any sea is 40 % as wet as air above one. The valley of the start lies on the border between cold desert and cold steppe, with 150 mm a year, while a forest stands there today.
 
 **Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then meets the stuff of the body at two points. Warmth and pressure say which stuff is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 extends his idea to such bodies by four questions.
 
-| What it needs | What Ray has |
+| Number | What the first version takes |
 | --- | --- |
-| Mean warmth | Nothing. A curve over latitude fits the Earth, `15 - 28 P2(sin latitude)` in degrees Celsius with the second Legendre polynomial ([North and others 1981](https://eisenman.ucsd.edu/courses/2024-sioc224/files/north-1981.pdf)). It loses 6.5 degrees for each kilometer of height, as in the standard atmosphere |
-| Its swing | Nothing. It grows with latitude and with the distance from a sea, and there is no sea |
-| Rain | The pattern, not the amount. `weather.cpp` has a wet belt near the equator, dry belts at about 24 degrees and fronts at about 45 |
-| Season of rain | Nothing. The weather is one day that never changes |
-| Rain on the near side of mountains, and dry land behind them | Nothing. The wind that would tell is there |
+| Mean warmth | A curve over latitude that fits the Earth, `15 - 28 P2(sin latitude)` in degrees Celsius with the second Legendre polynomial ([North and others 1981](https://eisenman.ucsd.edu/courses/2024-sioc224/files/north-1981.pdf)). It loses 6.5 degrees for each kilometer of height, as in the standard atmosphere |
+| Its swing | The measure of Conrad 1946 for how far a place is from the sea, turned around. How much land the wind has crossed gives that measure |
+| Rain | Means by latitude over the sea, 1991 to 2020, from the [Global Precipitation Climatology Project](https://psl.noaa.gov/data/gridded/data.gpcp.html). Inland it falls to a third within 600 km ([Makarieva and Gorshkov 2007](https://hess.copernicus.org/articles/11/1013/2007/), table 1), down to the 40 % that rises from land ([van der Ent and others 2010](https://doi.org/10.1029/2010WR009127)) |
+| Season of rain | The same means, for sea and for land |
+| Mountains | Air that rises drops vapor, and behind the range it is dry |
+| Wind | The jet and trade winds of `weather.cpp`, now one function for both |
+
+Water, the length of the day and the substance that falls are inputs. One call takes about 95 microseconds, and a height with cells of 2 m about 130.
 
 ## What a forest sheds
 
@@ -185,6 +202,9 @@ For the table in ADR-024. The first group is our own calculation, on 23 December
 | 24 Themis | .03 | 20 | 8.4 | 104, 217 | |
 
 - The reflections and inertias are round numbers from memory. The three comparisons are what supports them.
+- **Holes without sun** at the poles of the Moon go down to [25 K](https://www.diviner.ucla.edu/science), with next to no swing. They are a class of their own, bare and without heat from a star.
+- **Mars** has frost of carbon dioxide down to about 50 degrees of latitude in winter, where it freezes at about 148 K ([a review of 2024](https://link.springer.com/article/10.1007/s11214-024-01128-4), read as a search result). That is up to 23 % of the ground.
+- **Dunes on Titan** cover 17 % of it, mostly within 30 degrees of the equator ([Lopes and others 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7271969), read as a search result).
 - **Ice on an asteroid** lasts for billions of years below a little dust where the mean is under about 145 K ([Schörghofer, told here](https://www.jpl.nasa.gov/news/scientists-say-ice-lurks-in-asteroids-cold-heart/)). On 24 Themis the calculation gives 151 K at the equator and 145 at 35 degrees. Two teams [found ice over all of it](https://www.sciencenews.org/article/ice-confirmed-asteroid).
 - **How long air keeps its warmth:** the heat in the air above a square meter, divided by four times its glow over its temperature, at the temperature at which the body glows into space. The Earth: 32 of its days. Mars: .7. Venus: 40. Titan: 730 of its days, about one of its years. At 1 bar on Jupiter it is about 3 of our years, so days leave no trace.
 - **Heat from below:** what a giant gives off, divided by what it takes in, is 2.13 for Jupiter, 2.39 for Saturn, .98 to 1.14 for Uranus and 2.61 for Neptune ([Irwin and others 2025](https://arxiv.org/abs/2502.18971), with older values of 1.67 and 1.78 for the first two). Io takes in about 5 W/m² and gives at least 1.2 from below [near its poles](https://arxiv.org/abs/2602.15261).

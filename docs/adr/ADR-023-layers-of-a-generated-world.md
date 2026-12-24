@@ -1,6 +1,6 @@
 # ADR-023: Layers of a generated world, and what its things carry
 
-> Working draft from research. Nothing of it is built. No GPU was used for it. Tables of figures, sources and names are on a page of their own, [figures for generated worlds](../generated-world.md).
+> Working draft from research. Nothing of it is built but a first climate, which nothing reads yet. No GPU was used for it. Tables of figures, sources and names are on a page of their own, [figures for generated worlds](../generated-world.md).
 
 Status: Draft
 Date: 2026-12-23
@@ -30,7 +30,7 @@ Ray draws the reality it is given and does not decide what that reality is (ADR-
 
 1. **Our world is a list of layers.** Each is a function of place and seed, or a file. It publishes fields and says which ones it reads, and the order follows from that. It may read the layers before it, also beyond the edge of its tile, and never its own neighbor or a later layer.
 2. **A layer says how far it looks.** That distance is its reach, and the cells it reads are no finer than an eighth of it. So it needs about eight cells beyond each edge, whether it looks 10 m or 500 m far.
-3. **Climate is an early field.** It holds warmth and rain, and it chooses what grows. Our formulas for it stay simple. A check against the Earth is to say how far off they are, and a better climate comes from another tool.
+3. **Climate is an early field.** It holds warmth and rain, and it chooses what grows. Our formulas for it stay simple. On the real heights of the Earth they miss three of five groups of climates by [8 to 13 points](../generated-world.md#climate), so a good climate comes from another tool.
 4. **A thing comes with a spec:** what it needs, what room it takes, what it keeps off, how it changes the ground, and what it sheds. The code of the layers reads specs and contains no name of a thing.
 5. **Ground is a mix.** Each cell has up to four materials with their shares, in place of one cover.
 6. **A body names its stuff,** such as silicate or ice, and how it breaks. An asteroid, an ice moon and a slope of broken rock run the same code with other numbers.
