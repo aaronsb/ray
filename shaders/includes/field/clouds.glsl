@@ -31,6 +31,7 @@ const float underLid = .7;      // sunlight that spreads below a sheet
 const float lidLoss = .11, heapLoss = .12; // for each unit of depth, in the sheet and in the heap
 const vec2 fromAbove = vec2(9000.,16000.); // eye heights at which all clouds show their lit tops
 
+#include "cloud_between.glsl"
 vec3 airGain(vec3 p, vec3 sun);
 vec3 airDay(float mu);
 float airMu(vec3 p, vec3 sun);
@@ -41,6 +42,11 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // free: the first cell holds the cloud that a droplet has before it, the
 // second the share of the sun that reaches the land.
 float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
+
+float cloudsBetween(vec3 p) {
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
+}
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
@@ -53,7 +59,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5;
     ivec2 c = ivec2(floor(at));
     vec2 f = at-vec2(c);
-    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., all = 0.;
+    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., low = lowestInLight(height,place+6371000.*sun.y), all = 0.;
     CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
     vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
     a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
@@ -65,11 +71,13 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         uint sheet = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(cell.w);
         if (sheet != 0u) {
             float amount = (exp2(float(sheet >> 22)/64.)-1.)/8., high = float(sheet >> 12 & 1023u)*20., wide = max(20.,(exp2(float(sheet & 4095u)/120.)-1.)*100.);
-            float t = (height-high)/(max(.06,sun.y)*wide);
-            float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
+            float t = (height-high)/wide;
+            // Light that has dipped below a sheet on its way has crossed it, though
+            // the place itself lies over it.
+            float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*(low-high)/wide,-40.,40.)));
             a.above += lid;
             a.lid += lid;
-            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))/(2.5066*wide);
+            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))*max(.06,sun.y)/(2.5066*wide); // along the light
             a.whole += w.x*w.y*amount;
         }
         if (cell.x <= 0.) continue;
