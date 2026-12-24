@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">How long a thing may wait</title>
+  <desc id="desc">A chart with the distance from 10 meters to 10 kilometers across and the time until a thing is wrong by one pixel upward, both in steps of ten. For a walker the time reaches one frame at 29 meters, for a flight at 150 meters per second at 3.1 kilometers.</desc>
+  <defs>
+    <style>
+      text { font-family:"IBM Plex Sans","DejaVu Sans",sans-serif; fill:#152e40 }
+      .b { font-weight:600 }
+    </style>
+  </defs>
+  <rect width="1000" height="560" rx="14" fill="#f5f7f7"/>
+  <text x="24" y="36" font-size="20" class="b">Time until a thing beside the way is wrong by one pixel</text>
+  <rect x="120" y="60" width="640" height="222.3" fill="#dcf0ec"/>
+  <path d="M120 60.0h640" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="108" y="66" font-size="18" style="fill:#4c6070" text-anchor="end">10 s</text>
+  <path d="M120 140.0h640" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="108" y="146" font-size="18" style="fill:#4c6070" text-anchor="end">1 s</text>
+  <path d="M120 220.0h640" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="108" y="226" font-size="18" style="fill:#4c6070" text-anchor="end">100 ms</text>
+  <path d="M120 300.0h640" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="108" y="306" font-size="18" style="fill:#4c6070" text-anchor="end">10 ms</text>
+  <path d="M120 380.0h640" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="108" y="386" font-size="18" style="fill:#4c6070" text-anchor="end">1 ms</text>
+  <path d="M120 460.0h640" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="108" y="466" font-size="18" style="fill:#4c6070" text-anchor="end">0.1 ms</text>
+  <path d="M120.0 60v400" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="120" y="488" font-size="18" style="fill:#4c6070" text-anchor="middle">10 m</text>
+  <path d="M333.3 60v400" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="333.333" y="488" font-size="18" style="fill:#4c6070" text-anchor="middle">100 m</text>
+  <path d="M546.7 60v400" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="546.667" y="488" font-size="18" style="fill:#4c6070" text-anchor="middle">1 km</text>
+  <path d="M760.0 60v400" stroke="#c9d3d8" stroke-width="1"/>
+  <text x="760" y="488" font-size="18" style="fill:#4c6070" text-anchor="middle">10 km</text>
+  <text x="440" y="520" font-size="18" style="fill:#4c6070" text-anchor="middle">distance</text>
+  <path d="M120 282.3h640" stroke="#b43d26" stroke-width="2" stroke-dasharray="7 6"/>
+  <text x="774" y="288.252" font-size="18">one frame, 16.7 ms</text>
+  <path d="M120.0 319.3L760.0 79.3" stroke="#152e40" stroke-width="2.5" fill="none"/>
+  <circle cx="218.9" cy="282.3" r="6" fill="#152e40" stroke="#f5f7f7" stroke-width="2"/>
+  <path d="M178.0 460.0L760.0 241.7" stroke="#152e40" stroke-width="2.5" fill="none"/>
+  <circle cx="652.0" cy="282.3" r="6" fill="#152e40" stroke="#f5f7f7" stroke-width="2"/>
+  <text x="774" y="81.3387" font-size="18" class="b">a walker</text>
+  <text x="774" y="105.339" font-size="18">1.4 m/s</text>
+  <text x="774" y="227.736" font-size="18" class="b">a flight, 150 m/s</text>
+  <text x="230.645" y="308.252" font-size="18" class="b">29 m</text>
+  <text x="657.789" y="310.252" font-size="18" class="b">3.1 km</text>
+  <text x="136.892" y="94" font-size="18" style="fill:#00706a" class="b">may wait for a later frame</text>
+  <text x="24" y="548" font-size="18" style="fill:#4c6070">Worked out for a picture of 997 lines through a lens of 30 mm.</text>
+</svg>

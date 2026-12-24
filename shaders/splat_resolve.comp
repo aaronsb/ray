@@ -2,6 +2,7 @@
 #extension GL_EXT_ray_query : require
 #include "splat.glsl"
 #include "primary.glsl"
+#include "show.glsl"
 #include "spatial_hash.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) uniform image2D displayImage;
@@ -102,10 +103,17 @@ void main() {
         return;
     }
     if(view.pass==7u) {
-        vec4 over=imageLoad(splat,pixel);
-        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*imageLoad(displayImage,pixel).rgb,1.));
-        vec4 seen=imageLoad(geometry,pixel);
+        vec4 over=imageLoad(splat,pixel), under=imageLoad(displayImage,pixel);
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
+        // The alpha tells which shader drew the block below these splats.
+        if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
+        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*under.rgb,1.));
+        if(show==showDepth) {
+            uint blocks=480u*270u;
+            float open=levelDepth[uint(levelDepth.length())-blocks+uint(pixel.y/8)*((view.width+7u)/8u)+uint(pixel.x/8)];
+            imageStore(displayImage,pixel,vec4(open>1.e29 ? vec3(1.) : rampHue(.5*(log2(max(open,1.))-2.)),1.));
+        }
+        vec4 seen=imageLoad(geometry,pixel);
         // How deep this pixel lets one see. What lies behind is not drawn in
         // the next frame, so it must not have helped to close the pixel, or it
         // would come and go. Hence the far end of the depths and not their

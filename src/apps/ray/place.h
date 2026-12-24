@@ -2,6 +2,7 @@
 // A place on a planet as people write it: latitude, longitude, height, and
 // where one looks. One line of text brings back the same view.
 #include "land_frame.h"
+#include "../../parametric/land/globe.h"
 #include <cctype>
 #include <charconv>
 #include <optional>
@@ -10,7 +11,7 @@
 
 struct Place {
     using Vec = parametric::Planet::Vec;
-    std::string body = "1";                       // for now the seed of the planet
+    std::string body = "1";                       // the name of the planet, see PlanetSpec::name()
     double latitude = 0, longitude = 0;           // degrees, north and east are positive
     double height = 0;                            // meters above the ball, not above the ground
     double heading = 0, pitch = 0;                // degrees, clockwise from north, and up from the horizon
@@ -32,7 +33,7 @@ struct Axes {
     Place::Vec east, up, north;
     explicit Axes(const Place& p) {
         const double a = p.latitude * degree, o = p.longitude * degree;
-        up = {std::cos(a) * std::sin(o), std::sin(a), std::cos(a) * std::cos(o)};
+        up = parametric::globe::direction(a, o);
         east = {std::cos(o), 0, -std::sin(o)};
         north = land_math::cross(up, east);
     }
@@ -44,9 +45,9 @@ inline Place Place::of(std::string body, const Vec& at, const Vec& ahead) {
     using land_math::dot;
     Place p;
     p.body = std::move(body);
-    const double away = std::sqrt(dot(at, at)), aside = std::hypot(at[0], at[2]);
-    p.latitude = std::atan2(at[1], aside) / degree;
-    p.longitude = aside > 0 ? std::atan2(at[0], at[2]) / degree : 0;
+    const double away = std::sqrt(dot(at, at));
+    p.latitude = parametric::globe::latitude(at) / degree;
+    p.longitude = parametric::globe::longitude(at) / degree;
     p.height = away - parametric::Planet::radius;
     const Axes axes(p);
     const double east = dot(ahead, axes.east), north = dot(ahead, axes.north), up = dot(ahead, axes.up), level = std::hypot(east, north);

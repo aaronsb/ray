@@ -1,0 +1,65 @@
+name: Processor tests
+
+# Builds Ray and runs ctest with two compilers. No runner has a graphics card, so
+# the image tests in tests/*.py stay with a person who has one.
+on:
+  pull_request:
+  push:
+    branches: [main] # which fills the compiler cache that every pull request starts from
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.compiler }} ${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # a difference between the two is worth seeing
+      matrix:
+        compiler: [GCC, Clang]
+        part: [1, 2, 3] # every third test, since the slow ones stand side by side
+        include:
+          - {compiler: GCC, package: g++, command: g++}
+          - {compiler: Clang, package: clang, command: clang++}
+    env:
+      CXX: ${{ matrix.command }}
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 100M # a full build takes 5 MB, and every run saves a copy
+      LANG: C.UTF-8 # Qt warns about any other encoding, on the screen that the test of the terminal reads
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install what the README lists
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            ${{ matrix.package }} cmake ninja-build ccache \
+            qt6-base-dev libvulkan-dev glslc spirv-tools libbullet-dev python3-numpy
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: tests-${{ matrix.package }}-${{ github.sha }}-${{ matrix.part }}
+          restore-keys: tests-${{ matrix.package }}-
+      # The usual build is for the processor at hand. The runners differ, and the
+      # cache goes from one to the next, so this names one that they all have.
+      - run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Runner
+          -DCMAKE_CXX_FLAGS_RUNNER="-O3 -march=x86-64-v3 -DNDEBUG"
+      - run: cmake --build build --parallel
+      # CMake leaves tests out when it misses a tool, and says little about it.
+      - name: Check that no group of tests is missing
+        run: |
+          ctest --test-dir build -N > tests.txt
+          for name in play scene-planet shader-ray terminal; do
+            grep -q ": $name\$" tests.txt || { echo "::error::CMake left out the test $name"; exit 1; }
+          done
+      - run: ctest --test-dir build --parallel 4 --output-on-failure --no-tests=error -I ${{ matrix.part }},,3
