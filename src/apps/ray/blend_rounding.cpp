@@ -10,7 +10,10 @@
 bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
     static int known = -1; // a card keeps its way
     if (known >= 0) return known;
-    if (qEnvironmentVariableIsSet("RAY_BLEND_ROUNDING")) return known = qEnvironmentVariable("RAY_BLEND_ROUNDING") == "zero"; // to try the other way
+    if (const auto told = qEnvironmentVariable("RAY_BLEND_ROUNDING"); !told.isEmpty()) { // to try the other way
+        if (told != "zero" && told != "nearest") qFatal("RAY_BLEND_ROUNDING is zero or nearest");
+        return known = told == "zero";
+    }
     const auto vk = m_devFuncs;
     const auto dev = m_window->device();
     const auto check = [](VkResult r) { if (r != VK_SUCCESS) qFatal("Cannot test how the card blends"); };
@@ -59,10 +62,11 @@ bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     vk->vkCmdDraw(cmd, 3, 1, 0, 0);
     vk->vkCmdEndRenderPass(cmd);
+    // The pass ends by changing the layout for compute shaders, see SplatPass.
     VkMemoryBarrier drawn{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     drawn.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     drawn.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &drawn, 0, nullptr, 0, nullptr);
+    vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &drawn, 0, nullptr, 0, nullptr);
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {1, 1, 1};

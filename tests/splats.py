@@ -10,8 +10,8 @@ from PIL import Image, ImageChops, ImageStat
 import gpu
 
 
-def render(scene, output, views=1):
-    args = ["./build/ray", "--scene", str(scene), "--debug", "--frames", "16"]
+def render(scene, output, views=1, frames=16):
+    args = ["./build/ray", "--scene", str(scene), "--debug", "--frames", str(frames)]
     if output.suffix == ".ply":
         args += ["--splat-out", str(output), "--splat-views", str(views)]
     else:
@@ -148,9 +148,29 @@ def test_thin_layers(folder):
         assert max(abs(f-r) for f, r in zip(found, right)) < 1.5, "Thin layers do not add up"
 
 
+def test_reflected_layers(folder):
+    # A chrome ball shows the wall behind the camera through its probe, which
+    # also needs the transmittance. Many thin layers must look like a solid wall.
+    seen = []
+    for name, alpha, count in (("thin", .04, 225), ("solid", .99, 4), ("none", .01, 1)):
+        write(folder / f"{name}.ply", [((0, 0, 9+.01*k), (.8, .5, .2), alpha, (100, 100, .001)) for k in range(count)])
+        scene = folder / f"{name}.scene"
+        scene.write_text(f"""(splat-set "{name}.ply")
+            (material mirror (type metal) (rgb 0.9 0.9 0.9) (roughness 0))
+            (shape (sphere (at 0 0 0) (r 1.2)) mirror)
+        """)
+        render(scene, folder / f"{name}.png", frames=60)
+        seen.append(middle(folder / f"{name}.png"))
+        print(f"chrome ball before a {name} wall: {', '.join(f'{c:.1f}' for c in seen[-1])}")
+    thin, solid, none = seen
+    assert max(abs(a-b) for a, b in zip(solid, none)) > 20, "The ball does not show the wall"
+    assert max(abs(a-b) for a, b in zip(thin, solid)) < 3, "Thin layers look different in a reflection"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_thin_layers(Path(folder))
+        test_reflected_layers(Path(folder))
         test_round_trip(Path(folder))
         test_camera_hint(Path(folder))
         test_sweep(Path(folder))

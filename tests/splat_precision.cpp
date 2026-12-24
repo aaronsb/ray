@@ -77,7 +77,7 @@ int main() {
                           {"even 1/255 x 1024", 1024, even(1 / 255.f)}};
     for (const bool zero : {true, false}) {
         double open[2]{};
-        printf("half floats rounded %s\n%-28s %24s %34s %10s\n", zero ? "toward zero" : "to the nearest", "of 255: worst, spread, mean", "before", "now", "not asked");
+        printf("half floats rounded %s\n%-28s %24s %34s %10s\n", zero ? "toward zero" : "to the nearest", "of 255: worst, spread, mean", "before", "now", "wrong share");
         for (const auto& kind : kinds) {
             double worst[3]{}, mean[3]{}, spread[3]{};
             constexpr int pixels = 1500;
@@ -105,9 +105,34 @@ int main() {
             // The share for one kind of card is wrong on the other.
             if (kind.count == 400) check(spread[2] > 2 * spread[1], kind.name, "it matters how the card rounds", spread[2]);
         }
+        // Colors that differ hide what layers that are all alike get wrong: 400 of
+        // .01 with a constant share come out 1.7 of 255 too dark.
+        if (zero) {
+            constexpr int pixels = 4000;
+            double mean = 0;
+            for (int k = 0; k < pixels; ++k) {
+                std::vector<Layer> layers;
+                for (int i = 0; i < 400; ++i) layers.push_back({.8f, .01f, between(-3, 3), between(-3, 3)});
+                mean += 255 * (now(layers, true, true).color - exact(layers).color) / pixels;
+            }
+            printf("400 layers of .01, all of color .8: %+.2f\n", mean);
+            check(std::abs(mean) < 1, "alike", "layers that are all alike come out right on average", mean);
+        }
         // 225 layers of .04 stopped at an alpha of .988 where cards round toward zero.
         check(open[1] < .5 * open[0], "all", "alpha reaches what the layers give", open[1]);
         printf("most that still passes and should not: %.4f before, %.4f now\n", open[0], open[1]);
     }
+    // The shares of a pixel and its neighbors, in splats of many sizes.
+    double sum = 0, square = 0, beside = 0, below = 0;
+    constexpr int pairs = 200000;
+    for (int k = 0; k < pairs; ++k) {
+        const float width = std::pow(10.f, between(0, 4)), x = between(-3, 3), y = between(-3, 3);
+        const auto share = [](float x, float y) { return splatShare(bits<uint>(x), bits<uint>(y)) / splatStep; };
+        const double a = share(x, y) - .5;
+        sum += a, square += a * a, beside += a * (share(x + 1 / width, y) - .5), below += a * (share(x, y + 1 / width) - .5);
+    }
+    printf("shares: mean %.3f, square %.4f of .0833, like the pixel beside %.3f and below %.3f\n", .5 + sum / pairs, square / pairs, 12 * beside / pairs, 12 * below / pairs);
+    check(std::abs(sum / pairs) < .01 && std::abs(square / pairs - 1 / 12.) < .002, "shares", "they are even between 0 and 1", square / pairs);
+    check(std::abs(12 * beside / pairs) < .03 && std::abs(12 * below / pairs) < .03, "shares", "neighbors have nothing in common", 12 * std::max(std::abs(beside), std::abs(below)) / pairs);
     return bad != 0;
 }
