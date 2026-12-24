@@ -63,8 +63,8 @@ class Land {
     };
 
     // As a row of stands.py: place, shape (xx, xy, xz, yy, yz, zz), leaf area,
-    // and 1 up for one of forestColors. Those are COLORS of stands.py and two
-    // more for stands with some gold trees in them.
+    // and 1 up for one of forestColors. Those are the mean colors of the models of
+    // trees, leaves and bark, and two more for stands with some gold trees in them.
     struct Gaussian { float at[3], shape[6], area, kind; };
     static const std::array<std::array<float, 3>, 8> forestColors;
 

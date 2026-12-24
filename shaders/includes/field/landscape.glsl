@@ -43,6 +43,7 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
+vec2 crownOpen = vec2(0.); // for far trees the share of open sky, and how much it counts against the map
 vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
@@ -57,7 +58,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         sunward -= (dot(sunward,over)-mu)*over;
     }
     // A little outside its own twig, a leaf sees what lies in front of it.
-    float open = skyShare(p+2.*n), up = .5+.5*dot(n,over), high = dot(sunward,over);
+    float open = crownOpen.y < 1. ? mix(skyShare(p+2.*n),crownOpen.x,crownOpen.y) : crownOpen.x, up = .5+.5*dot(n,over), high = dot(sunward,over);
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     // The sky is brighter toward the sun, which gives form to trunks in shade.
     float toward = dot(n,normalize(sunward+(.3-high)*over));
