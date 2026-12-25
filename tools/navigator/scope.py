@@ -5,6 +5,7 @@ The figure knows a root, majors and minors, and nothing of stars or planets.
 """
 import math
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -57,19 +58,38 @@ def kind_of(body):
     return {"rock": "air" if keeps_air(body) else "rock", "ice and rock": "ice", "hulled": "hull", "giant": "giant"}.get(body.get("class"), "none")
 
 
-def strokes(g, x, y, n, way, step, inside, color):
-    """Slanted lines wherever a place is inside, up to n pixels from the middle."""
+def in_circle(u, v, limit):
+    return u * u + v * v <= limit * limit
+
+
+def in_ring(u, v, angle, side, inner, outer):
+    """Whether a place lies on one half of a ring that leans by this angle."""
+    c, s = math.cos(angle), math.sin(angle)
+    along, up = c * u + s * v, s * u - c * v
+    return up * side >= 0 and inner * inner <= along * along + (up / OPEN) ** 2 <= outer * outer
+
+
+@lru_cache(4096)
+def runs(n, way, step, phase, inside, *shape):
+    """Slanted lines wherever a place is inside, up to n pixels from the middle. They come again in every picture, so they are kept."""
+    out = []
     for c in range(-2 * n, 2 * n + 1):
-        if (c + x + way * y) % step:
+        if (c + phase) % step:
             continue
         run = []
         for u in range(-n, n + 2):
-            if u <= n and inside(u, way * (c - u)):
+            if u <= n and inside(u, way * (c - u), *shape):
                 run.append(u)
                 continue
             if len(run) > 1:
-                g.line(x + run[0], y + way * (c - run[0]), x + run[-1], y + way * (c - run[-1]), color)
+                out.append((run[0], way * (c - run[0]), run[-1], way * (c - run[-1])))
             run = []
+    return out
+
+
+def strokes(g, x, y, n, way, step, color, inside, *shape):
+    for a, b, c, d in runs(n, way, step, (x + way * y) % step, inside, *shape):
+        g.line(x + a, y + b, x + c, y + d, color)
 
 
 def hatch(g, x, y, radius, kind):
@@ -80,7 +100,7 @@ def hatch(g, x, y, radius, kind):
         return
 
     def slanted(way, step, limit):
-        strokes(g, x, y, n, way, step, lambda u, v: u * u + v * v <= limit * limit, kind)
+        strokes(g, x, y, n, way, step, kind, in_circle, limit)
 
     if kind in ("rock", "air"):
         slanted(1, gap, radius - 1)
@@ -172,17 +192,13 @@ def draw_ring(g, ring, body, x, y, radius, front, invented=False):
             out.append((x + s * up + c * along, y - c * up + s * along))
         return out
 
-    def inside(u, v):
-        along, up = c * u + s * v, s * u - c * v
-        return up * side >= 0 and (inner + 1) ** 2 <= along * along + (up / OPEN) ** 2 <= (outer - 1) ** 2
-
     if outer - inner < 3:
         g.path(arc((inner + outer) / 2), kind, dash)
         return
     if ring.through < .9:  # a thin one keeps its edges only
         g.path(arc(outer) + arc(inner)[::-1], kind + " tint", fill=kind + " tint")
         for way in {"rock": (1,), "ice": (1, -1)}.get(kind, ()):
-            strokes(g, x, y, int(outer), way, 6 if radius > 12 else 4, inside, kind)
+            strokes(g, x, y, int(outer), way, 6 if radius > 12 else 4, kind, in_ring, lean(body), side, inner + 1, outer - 1)
     for size in (inner, outer):
         g.path(arc(size), kind, dash)
 
@@ -244,7 +260,7 @@ class Scope:
         self.minors = {b.id: [m for m in system.around(b) if m.id not in hide] for b in self.majors}
         inside = [m for b in found[1:] for m in system.around(b)]
         self.hidden = len(found) - 1 + len(inside) - len(self.majors) - sum(map(len, self.minors.values()))
-        self.back = back
+        self.back = set(back) - {self.root.id}  # all else is seen from the root, so it never steps back
         self.chain = [self.root]
         while self.chain[0].parent in by_id:
             self.chain.insert(0, by_id[self.chain[0].parent])
@@ -263,6 +279,8 @@ class Scope:
         self.count = min(len(self.majors), (self.right - COLUMNS) / self.column)  # of the columns in view
         self.start = min(max(0, start), len(self.majors) - self.count)
         self.is_strip = self.count < len(self.majors)
+        if self.is_strip:
+            self.start = round(self.start * self.column) / self.column  # by whole pixels, as the painter sets them
         self.xs = [COLUMNS + self.column * (i + .5 - self.start) for i in range(len(self.majors))]
         self.seen = [(body, x) for body, x in zip(self.majors, self.xs) if COLUMNS - self.column / 2 < x < self.right + self.column / 2]
         self.scale = min(ROOT_RADIUS, (COLUMNS - ROOT - 20) / self.reach(self.root)[0]) / self.root.get("radius") ** POWER
