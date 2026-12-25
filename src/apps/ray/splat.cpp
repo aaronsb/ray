@@ -346,7 +346,10 @@ struct RayRenderer::SplatPass {
         rp.dependencyCount = 2;
         rp.pDependencies = deps;
         check(vk->vkCreateRenderPass(device, &rp, nullptr, &pass));
-        project = r.graphicsPipeline(pass, layout, "splat", true);
+        const VkBool32 towardZero = r.blendsTowardZero(pass, layout); // see splat_share.glsl
+        const VkSpecializationMapEntry roundingEntry{1, 0, sizeof towardZero};
+        const VkSpecializationInfo rounding{1, &roundingEntry, sizeof towardZero, &towardZero};
+        project = r.graphicsPipeline(pass, layout, "splat_vertex", "splat_color", true, &rounding);
         auto compute = [&](QString name, VkPipeline &pipeline) {
             VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
             ci.layout = layout;
@@ -842,6 +845,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
     barrier(compute, write, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_ACCESS_INDIRECT_COMMAND_READ_BIT | read);
     VkClearValue clear[2]{};
+    for (auto& c : clear) c.color.float32[3] = 1; // all passes
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = p.pass;
     begin.framebuffer = target;

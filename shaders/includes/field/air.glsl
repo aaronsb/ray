@@ -373,8 +373,8 @@ void adaptEye() {
         // What displayRGB pressed together comes apart again, or a white picture
         // would seem darker than it is.
         vec3 c = pow(imageLoad(outputImage,ivec2(at*vec2(pc.width,pc.height))).rgb,vec3(2.2));
-        float peak = max(c.r,max(c.g,c.b)), over = min(4.*peak-3.,.97);
-        if (over > 0. && lights[0].intensity > 0.) c *= (.75-.5*over)/(1.-over)/peak;
+        float peak = max(c.r,max(c.g,c.b));
+        if (peak > .75 && lights[0].intensity > 0.) c *= freePeak(peak)/peak;
         c /= now;
         float bright = dot(c,vec3(.25,.65,.10));
         // The dark of space tells nothing about the light.
@@ -505,11 +505,24 @@ vec3 throughAir(vec3 color, vec3 dir, float far) {
     float ozone = .25*(airLayers(a).z+2.*airLayers(.5*(a+b)).z+airLayers(b).z);
     return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozone))+airLight(dir,far);
 }
+// The sun in the last airSeen(), and how much cloud the map has between it and
+// the camera, for discShare().
+vec3 discSeen = vec3(0.);
+float discDepth = 0.;
 // What the camera sees where no mesh is: the sky, or far land beyond the last
 // piece of ground, in the mean color of forest and fields.
 vec3 airSeen(vec3 dir) {
     float h = airHeight(pc.camPos), fall = -airRadius*dir.y-dot(pc.camPos,dir), inside = fall*fall-h*(2.*airRadius+h);
-    if (fall <= 0. || h <= 0. || inside <= 0.) return airLight(dir,1.e9)+airDisk(dir);
+    if (fall <= 0. || h <= 0. || inside <= 0.) {
+        vec3 disc = airDisk(dir);
+        discSeen = disc;
+        discDepth = 0.;
+        if (disc != vec3(0.) && cloudy()) {
+            CloudAt cloud = cloudToward(pc.camPos,cloudSun.xyz);
+            discDepth = cloud.known*cloud.above;
+        }
+        return airLight(dir,1.e9)+disc;
+    }
     float far = h*(2.*airRadius+h)/(fall+sqrt(inside));
     vec3 sun, color, p = pc.camPos+far*dir;
     getSunLight(sun,color);

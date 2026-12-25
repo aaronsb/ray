@@ -63,6 +63,7 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    blend_probe_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -163,6 +164,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/blend_rounding.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
@@ -353,6 +355,9 @@ if(BUILD_TESTING)
     add_test(NAME focus COMMAND focus_test)
     add_executable(splat_room_test tests/splat_room.cpp)
     add_test(NAME splat_room COMMAND splat_room_test)
+    add_executable(splat_precision_test tests/splat_precision.cpp)
+    target_link_libraries(splat_precision_test PRIVATE Qt6::Core)
+    add_test(NAME splat_precision COMMAND splat_precision_test)
     add_executable(show_test tests/show.cpp)
     target_link_libraries(show_test PRIVATE Qt6::Core)
     add_test(NAME show COMMAND show_test ${CMAKE_SOURCE_DIR}/shaders/includes/show.glsl)
@@ -361,6 +366,8 @@ if(BUILD_TESTING)
     add_test(NAME projected_area COMMAND projected_area_test)
     add_executable(shafts_test tests/shafts.cpp)
     add_test(NAME shafts COMMAND shafts_test)
+    add_executable(sun_disc_test tests/sun_disc.cpp)
+    add_test(NAME sun_disc COMMAND sun_disc_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
