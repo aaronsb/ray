@@ -47,8 +47,7 @@ void Ray::leave() {
 // it does not know, and when it says so, the scene is there.
 static const QString question = "is-the-scene-there", no = "Rejected scene command: ";
 void Ray::probe() {
-    ready = false;
-    load(QFileInfo(scene).completeBaseName());
+    ready = false, ++unanswered;
     process->write(QJsonDocument(QJsonArray{question}).toJson(QJsonDocument::Compact) + "\n");
     expose();
 }
@@ -84,10 +83,11 @@ QString Ray::lacks(const QString& setting, const QString& value) {
 // Ray prints a lot while it starts. An answer is what follows a command.
 void Ray::hear(const QString& text) {
     if (text.startsWith(no) && text.contains(question)) {
+        if (--unanswered > 0) return; // another scene comes after this one
         ready = true;
-        said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
-        load({});
+        if (!stays) said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
         if (!next.file.isEmpty()) show(next.file, next.place, next.stay);
+        else finish(stays ? "refused" : "shows");
         return;
     }
     if (locating) {
@@ -96,7 +96,10 @@ void Ray::hear(const QString& text) {
         if (found.hasMatch() || text.startsWith(no)) return open(found.captured(1));
     }
     if (exposed(text)) return printed(text);
-    if (text.startsWith(no)) return refused(text.mid(no.size()));
+    if (text.startsWith(no)) {
+        if (!ready && text.contains(scene)) stays = true;
+        return refused(text.mid(no.size()));
+    }
     if (text.contains("error", Qt::CaseInsensitive)) trouble = text;
     printed(text);
     if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
@@ -115,11 +118,27 @@ void Ray::show(const QString& file, const QString& place, bool stay) {
     write({"copy-address"});
 }
 
+QJsonObject Ray::loading() const {
+    return since.isValid() ? QJsonObject{{"of", QFileInfo(scene).completeBaseName()}, {"for", since.elapsed()}} : QJsonObject();
+}
+void Ray::begin(const QString& file) {
+    if (!since.isValid()) since.start();
+    scene = file, stays = false;
+    loads(loading());
+}
+void Ray::finish(const QString& how) {
+    if (!since.isValid()) return;
+    auto end = loading();
+    end.remove("for"), end["done"] = how;
+    since.invalidate();
+    loads(end);
+}
+
 // Without an address the camera goes to the named place.
 void Ray::open(const QString& address) {
     const auto [file, place, stay] = std::exchange(next, {});
     locating = false;
-    scene = file;
+    begin(file);
     if (running()) write({"scene", scene}), probe();
     else start();
     address.isEmpty() ? write({"viewpoint", place}) : write({"goto", address});
@@ -133,11 +152,12 @@ QStringList Ray::places(const QString& text) {
 }
 
 void Ray::start() {
-    asked.invalidate(), locating = false, trouble.clear();
+    asked.invalidate(), locating = false, trouble.clear(), unanswered = 0;
     process = child([this](const QString& text) { hear(text); }, [this](const QString& how) {
         said("Ray " + how + (how.contains("code") && !trouble.isEmpty() ? " It said: " + trouble : QString()));
         next = {}, locating = false;
-        load({}), runs(false);
+        finish(how);
+        runs(false);
     });
     process->start(program, {"--view", "--control-stdin", "--scene", scene});
     probe();
@@ -153,13 +173,14 @@ QString Ray::run(const QString& typed) {
     if (args[0] == "scene" && args.size() > 1) {
         const auto found = findScene(args[1].toString(), QDir(QStringLiteral(RAY_SCENE_DIR)));
         if (found.file.isEmpty()) return found.problem;
-        scene = found.file, next = {}, locating = false;
+        next = {}, locating = false;
+        begin(found.file);
         if (!running()) return start(), QString();
     }
     if (scene.isEmpty()) return "Ray is not here. scene NAME starts it.";
     // It reads what waits for it once the scene shows.
     const bool here = running();
-    if (!here) start();
+    if (!here) begin(scene), start();
     const bool other = args[0] == "scene" && args.size() > 1;
     if (here && !ready) said("Ray does this once it has loaded.");
     else if (!other) asked.start();
