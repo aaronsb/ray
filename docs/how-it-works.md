@@ -151,6 +151,15 @@ The last one has numbers. Before 22 December 2026 the splats of such a scene lay
 
 Radeon RX 7900 XTX, PCI Express 4.0 with 16 lanes, 800 × 600, from [pull request 14](https://github.com/aaronsb/ray/pull/14), commit bbaafbb. What the direct way saves for tiles against a staging copy has not been measured.
 
+Meshes moved on 24 December 2026, which costs 618 MiB on the card. Medians in milliseconds, two starts each, with the spread between the two starts of one side up to 1.7 ms (Radeon RX 7900 XTX, screen of 1920 × 1200, commit aa09e8d):
+
+| Scene | Frame, meshes in system memory | Frame, meshes on the card |
+| --- | ---: | ---: |
+| `forest.scene` | 16.4 and 14.7 | 13.4 and 14.0 |
+| `town.scene` | 25.8 and 26.9 | 26.4 and 25.5 |
+
+The forest gains, though two starts do not tell how much. The town shows no difference beyond the spread.
+
 This way has limits of its own. Writing one long run is fast, so a tile is finished in system memory and then goes over in one piece. Reading back is very slow, so Ray only writes and keeps its own copy of what it still needs.
 
 Other things take other ways:
