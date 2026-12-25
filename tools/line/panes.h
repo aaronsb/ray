@@ -81,6 +81,7 @@ class FigurePane : public QWidget {
     QTemporaryDir folder;
     QProcess drawing;
     QTimer soon;
+    QString asked;       // the body of the picture that is on its way, or came last
     bool busy = false, stale = false, written = false; // written: its data are those of now
     QString title;       // in these data
     // While somebody moves along the strip, only this pane knows where it is.
