@@ -98,7 +98,7 @@ int testLoader() {
     }
     SceneData data;
     CHECK(read("(clear (box 1 2 3 4))", data) == "clear needs a land or a planet");
-    CHECK(read("(planet (seed 1))\n(clear (box a 2 3 4))", data) == "Line 2: expected a number, not a");
+    CHECK(read("(planet (seed 1))\n(clear (box a 2 3 4))", data) == "Line 2: expected a number, not \"a\"");
     CHECK(read("(planet (seed 1)) (clear (box 3 2 1 4))", data).find("(clear (box x0 z0 x1 z1) (margin m))") != std::string::npos);
     return 0;
 }

@@ -62,8 +62,11 @@ struct SExp {
         return asList()[0].asSymbol();
     }
 
-    // As a person would name it in a message.
-    std::string shown() const {
+    // As a message names it: words and numbers in quotes, lists by their brackets.
+    std::string shown() const { return isList() ? plain() : '"' + plain() + '"'; }
+
+private:
+    std::string plain() const {
         if (isSymbol()) return std::get<std::string>(value);
         if (isNumber()) {
             std::ostringstream out;
@@ -71,10 +74,8 @@ struct SExp {
             return out.str();
         }
         const auto& list = std::get<SExpList>(value);
-        return list.empty() ? "()" : "(" + list[0].shown() + (list.size() > 1 ? " ...)" : ")");
+        return list.empty() ? "()" : "(" + list[0].plain() + (list.size() > 1 ? " ...)" : ")");
     }
-
-private:
     template <class T> static const T& as(const SExp& e, const char* expected) {
         if (const T* found = std::get_if<T>(&e.value)) return *found;
         throw Misplaced(e.line, std::string("expected ") + expected + ", not " + e.shown());
@@ -184,7 +185,7 @@ private:
         const size_t start = pos_;
         const auto text = word();
         const auto number = parametric::readNumber(text);
-        if (!number) throw Misplaced(int(1 + std::count(input_.begin(), input_.begin() + std::ptrdiff_t(start), '\n')), text + " is no number");
+        if (!number) throw Misplaced(int(1 + std::count(input_.begin(), input_.begin() + std::ptrdiff_t(start), '\n')), '"' + text + "\" is no number");
         return {TokenType::Number, text, *number};
     }
 

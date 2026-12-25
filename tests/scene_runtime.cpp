@@ -951,10 +951,10 @@ int main(int argc, char** argv) {
             if (std::setlocale(LC_ALL, "de_DE.utf8") || std::setlocale(LC_ALL, "fr_FR.utf8")) CHECK(numbers() == 0);
             else std::puts("No German or French locale here, so nobody checks that numbers keep their point there");
             std::setlocale(LC_ALL, before.c_str());
-            for (const auto& [text, expected] : {std::pair{"low", "Line 3: expected a number, not low"}, {"\"0.5\"", "Line 3: expected a number, not 0.5"},
-                                                 {"-.", "Line 3: expected a number, not -."}, {"1.2.3", "Line 3: 1.2.3 is no number"},
-                                                 {".5e1", "Line 3: .5e1 is no number"}, {"1e-3", "Line 3: 1e-3 is no number"}, {"5deg", "Line 3: 5deg is no number"},
-                                                 {"+5x", "Line 3: +5x is no number"}, {"5-3", "Line 3: 5-3 is no number"}, {"0,5", "Line 3: 0,5 is no number"}}) {
+            for (const auto& [text, expected] : {std::pair{"low", "Line 3: expected a number, not \"low\""}, {"\"0.5\"", "Line 3: expected a number, not \"0.5\""},
+                                                 {"-.", "Line 3: expected a number, not \"-.\""}, {"1.2.3", "Line 3: \"1.2.3\" is no number"},
+                                                 {".5e1", "Line 3: \".5e1\" is no number"}, {"1e-3", "Line 3: \"1e-3\" is no number"}, {"5deg", "Line 3: \"5deg\" is no number"},
+                                                 {"+5x", "Line 3: \"+5x\" is no number"}, {"5-3", "Line 3: \"5-3\" is no number"}, {"0,5", "Line 3: \"0,5\" is no number"}}) {
                 CHECK(rises(text, &why) == -1e9);
                 if (why != expected) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
                 CHECK(why == expected);
@@ -964,14 +964,14 @@ int main(int argc, char** argv) {
             std::ofstream(folder + "/broken.inc") << "\n\n(let up 1.2.3)\n";
             std::ofstream(folder + "/word.inc") << "\n\n(let up low)\n";
             std::ofstream(folder + "/kinds.inc") << "\n\n\n\n(choice kind low high)\n";
-            for (const auto& [text, expected] : {std::pair<std::string, std::string>{"\n(camera (at low 1 2) (target 0 0 0))", "Line 2: expected a number, not low"},
-                                                 {"\n(let up low)", "Line 2: expected a number, not low"},
-                                                 {"\n(let up\n (+ 1 low))", "Line 3: expected a number, not low"},
-                                                 {"\n(material 5 (type diffuse))", "Line 2: expected a name, not 5"},
-                                                 {"\n(sun (5 3))", "Line 2: expected a name, not 5"},
-                                                 {"(include \"" + folder + "/broken.inc\")", "broken.inc, line 3: 1.2.3 is no number"},
-                                                 {"(include \"" + folder + "/word.inc\")", "word.inc, line 3: expected a number, not low"},
-                                                 {"(include \"" + folder + "/kinds.inc\")\n\n(sun (elevation $kind))", "Line 3: expected a number, not low"}}) {
+            for (const auto& [text, expected] : {std::pair<std::string, std::string>{"\n(camera (at low 1 2) (target 0 0 0))", "Line 2: expected a number, not \"low\""},
+                                                 {"\n(let up low)", "Line 2: expected a number, not \"low\""},
+                                                 {"\n(let up\n (+ 1 low))", "Line 3: expected a number, not \"low\""},
+                                                 {"\n(material 5 (type diffuse))", "Line 2: expected a name, not \"5\""},
+                                                 {"\n(sun (5 3))", "Line 2: expected a name, not \"5\""},
+                                                 {"(include \"" + folder + "/broken.inc\")", "broken.inc, line 3: \"1.2.3\" is no number"},
+                                                 {"(include \"" + folder + "/word.inc\")", "word.inc, line 3: expected a number, not \"low\""},
+                                                 {"(include \"" + folder + "/kinds.inc\")\n\n(sun (elevation $kind))", "Line 3: expected a number, not \"low\""}}) {
                 parametric::SceneData scene;
                 why.clear();
                 CHECK(!parametric::SceneLoader::loadString(text, scene, "", &why));
