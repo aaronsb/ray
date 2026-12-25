@@ -55,7 +55,8 @@ def test_distant_forest(directory):
         band = lambda a, b: ImageStat.Stat(image.crop([round(.25 * image.width), round(horizon + a * pixel), round(.33 * image.width), round(horizon + b * pixel)])).mean[0]
         above, below = band(-high, -low), band(low, high)
         print("forest and clouds %.0f, their image %.0f" % (above, below))
-        assert .8 < below / above < 1.2, "the water shows splats that differ from those above it"
+        # Within 5 % here. With the share of the splats turned around it is 11 to 14 %.
+        assert .92 < below / above < 1.08, "the water shows splats that differ from those above it"
 
 
 def test_grain(directory):
