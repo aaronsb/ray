@@ -3,9 +3,9 @@
 // Triangle mesh primitive with vertex/index buffers
 // Supports loading from OBJ files
 
+#include "../number.h"
 #include "../types.h"
 #include <algorithm>
-#include <cstdlib>
 #include <vector>
 #include <string>
 #include <fstream>
@@ -231,11 +231,7 @@ public:
             trim();
             return true;
         };
-        auto number = [](const std::string& word) {
-            char* end = nullptr;
-            std::strtof(word.c_str(), &end);
-            return *end == 0;
-        };
+        auto number = [](const std::string& word) { return readNumber(word, std::chars_format::general).has_value(); };
         static const std::map<std::string, int> words{
             {"-blendu", 1}, {"-blendv", 1}, {"-cc", 1}, {"-clamp", 1}, {"-imfchan", 1}, {"-type", 1},
             {"-bm", 0}, {"-boost", 0}, {"-mm", 0}, {"-o", 0}, {"-s", 0}, {"-t", 0}, {"-texres", 0}};

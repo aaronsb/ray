@@ -86,6 +86,7 @@ struct RayRenderer::LiveLand {
     // what to know about the place.
     std::optional<Place> place() const;
     std::optional<Spot> spot() const;
+    Vec camera() const; // on the planet, and it may have moved since the last frame
     bool go(const Place& to, std::string* remark);
     void sunFromStart();
     float height(float x, float z) const;
@@ -201,7 +202,6 @@ struct RayRenderer::LiveLand {
     std::optional<Place> going;
     std::string body;          // its name in an address
     bool movable() const;      // nothing holds the scene to its start
-    Vec camera() const;        // on the planet, and it may have moved since the last frame
     void arrive(VkCommandBuffer cmd);
     bool mappedEarly = false; // tiles were still missing
     QVector3D mappedSun, cloudSun;

@@ -41,7 +41,7 @@ jobs:
       - name: Install what the README lists
         run: |
           packages="${{ matrix.package }} cmake ninja-build ccache
-            qt6-base-dev libvulkan-dev glslc spirv-tools libbullet-dev python3-numpy"
+            qt6-base-dev libvulkan-dev glslc spirv-tools libbullet-dev python3-numpy locales"
           # Half a minute in all, but a download has stood still for 16. Only the
           # download has a limit, since nothing may stop apt while it unpacks.
           for try in 1 2 3; do
@@ -49,6 +49,7 @@ jobs:
             [ $try != 3 ] || { echo "::error::The packages could not be downloaded in three tries, see the messages of apt above"; exit 1; }
           done
           sudo apt-get install -y -qq --no-install-recommends $packages
+          sudo locale-gen de_DE.UTF-8 # numbers in scenes keep their point there too
       - uses: actions/cache@v6
         with:
           path: .ccache

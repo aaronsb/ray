@@ -3,18 +3,29 @@
 // S-expression parser for scene description language
 // Minimal implementation: tokenize + recursive descent
 
+#include "../number.h"
 #include <string>
 #include <vector>
 #include <variant>
 #include <stdexcept>
+#include <algorithm>
 #include <cctype>
 #include <sstream>
+#include <utility>
 
 namespace parametric {
 
 // S-expression: either an atom (symbol/number/string) or a list
 struct SExp;
 using SExpList = std::vector<SExp>;
+
+// Something else stands where a number, a name or a list has to be. Who knows
+// the file names it too, see SceneLoader::refuse().
+struct Misplaced : std::runtime_error {
+    int line; // 0 if no file has it
+    std::string text;
+    Misplaced(int line, const std::string& text) : std::runtime_error((line ? "Line " + std::to_string(line) + ": " : "") + text), line(line), text(text) {}
+};
 
 struct SExp {
     std::variant<std::string, double, SExpList> value;
@@ -32,21 +43,42 @@ struct SExp {
     bool isList() const { return std::holds_alternative<SExpList>(value); }
 
     // Accessors (throw if wrong type)
-    const std::string& asSymbol() const { return std::get<std::string>(value); }
-    double asNumber() const { return std::get<double>(value); }
-    const SExpList& asList() const { return std::get<SExpList>(value); }
-    SExpList& asList() { return std::get<SExpList>(value); }
+    const std::string& asSymbol() const { return as<std::string>(*this, "a name"); }
+    double asNumber() const { return as<double>(*this, "a number"); }
+    const SExpList& asList() const { return as<SExpList>(*this, "a list in parentheses"); }
+    SExpList& asList() { return const_cast<SExpList&>(std::as_const(*this).asList()); }
 
     // List helpers
     size_t size() const { return isList() ? asList().size() : 0; }
-    const SExp& operator[](size_t i) const { return asList().at(i); }
+    const SExp& operator[](size_t i) const {
+        const auto& list = asList();
+        if (i >= list.size()) throw Misplaced(line, "something is missing at the end of " + shown());
+        return list[i];
+    }
 
     // Get first element as symbol (common pattern for (op args...))
     const std::string& head() const {
-        if (!isList() || asList().empty() || !asList()[0].isSymbol()) {
-            throw std::runtime_error("Expected (symbol ...)");
-        }
+        if (!isList() || asList().empty()) throw Misplaced(line, "expected a form such as (name ...), not " + shown());
         return asList()[0].asSymbol();
+    }
+
+    // As a message names it: words and numbers in quotes, lists by their brackets.
+    std::string shown() const { return isList() ? plain() : '"' + plain() + '"'; }
+
+private:
+    std::string plain() const {
+        if (isSymbol()) return std::get<std::string>(value);
+        if (isNumber()) {
+            std::ostringstream out;
+            out << std::get<double>(value);
+            return out.str();
+        }
+        const auto& list = std::get<SExpList>(value);
+        return list.empty() ? "()" : "(" + list[0].plain() + (list.size() > 1 ? " ...)" : ")");
+    }
+    template <class T> static const T& as(const SExp& e, const char* expected) {
+        if (const T* found = std::get_if<T>(&e.value)) return *found;
+        throw Misplaced(e.line, std::string("expected ") + expected + ", not " + e.shown());
     }
 };
 
@@ -83,10 +115,7 @@ public:
         if (c == '"') {
             return readString();
         }
-        if (isdigit(c) || (c == '-' && pos_ + 1 < input_.size() &&
-                           (isdigit(input_[pos_ + 1]) || input_[pos_ + 1] == '.'))) {
-            return readNumber();
-        }
+        if (startsNumber()) return readNumber();
         return readSymbol();
     }
 
@@ -109,6 +138,13 @@ public:
     }
 
 private:
+    // 5, .5, -5, -.5 and the same with a plus. Without a digit it is a name.
+    bool startsNumber() const {
+        size_t at = pos_ + (input_[pos_] == '-' || input_[pos_] == '+');
+        if (at < input_.size() && input_[at] == '.') ++at;
+        return at < input_.size() && isdigit(static_cast<unsigned char>(input_[at]));
+    }
+
     void skipWhitespaceAndComments() {
         while (pos_ < input_.size()) {
             char c = input_[pos_];
@@ -146,20 +182,18 @@ private:
     }
 
     Token readNumber() {
-        size_t start = pos_;
-        if (input_[pos_] == '-') pos_++;
-        while (pos_ < input_.size() && (isdigit(input_[pos_]) || input_[pos_] == '.')) {
-            pos_++;
-        }
-        std::string text = input_.substr(start, pos_ - start);
-        size_t used;
-        double num = std::stod(text, &used);
-        if (used != text.size()) throw std::runtime_error("Invalid number " + text);
-        return {TokenType::Number, text, num};
+        const size_t start = pos_;
+        const auto text = word();
+        const auto number = parametric::readNumber(text);
+        if (!number) throw Misplaced(int(1 + std::count(input_.begin(), input_.begin() + std::ptrdiff_t(start), '\n')), '"' + text + "\" is no number");
+        return {TokenType::Number, text, *number};
     }
 
-    Token readSymbol() {
-        size_t start = pos_;
+    Token readSymbol() { return {TokenType::Symbol, word(), 0}; }
+
+    // Up to the next space, bracket, quote or comment.
+    std::string word() {
+        const size_t start = pos_;
         while (pos_ < input_.size()) {
             char c = input_[pos_];
             if (isspace(c) || c == '(' || c == ')' || c == '"' || c == ';') {
@@ -167,7 +201,7 @@ private:
             }
             pos_++;
         }
-        return {TokenType::Symbol, input_.substr(start, pos_ - start), 0};
+        return input_.substr(start, pos_ - start);
     }
 
     std::string input_;
