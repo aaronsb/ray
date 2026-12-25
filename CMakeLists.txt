@@ -47,6 +47,8 @@ set(OPTIMIZE
     --simplify-instructions --if-conversion --copy-propagate-arrays --reduce-load-size
     --eliminate-dead-code-aggressive --merge-blocks --redundancy-elimination --eliminate-dead-branches
     --merge-blocks --simplify-instructions --compact-ids --strip-debug)
+set(NOINLINE ${OPTIMIZE})
+list(REMOVE_ITEM NOINLINE --inline-entry-points-exhaustive)
 
 set(SHADER_SOURCE_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_BINARY_DIR ${CMAKE_BINARY_DIR}/shaders)
@@ -81,7 +83,9 @@ foreach(SHADER ${SHADERS})
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
     if(SPIRV_OPT AND SHADER STREQUAL "ray.comp")
         set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV}.raw
-            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV}
+            COMMAND ${CMAKE_COMMAND} -E copy ${SHADER_SPV}.raw ${SHADER_BINARY_DIR}/raw.spv
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${NOINLINE} ${SHADER_SPV}.raw -o ${SHADER_BINARY_DIR}/noinline.spv)
     endif()
     add_custom_command(
         OUTPUT ${SHADER_SPV}
