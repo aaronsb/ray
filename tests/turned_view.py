@@ -20,20 +20,27 @@ from PIL import Image, ImageChops, ImageFilter
 
 import gpu
 
-SCENE = Path("scenes/planet/continents.scene")
-EYE = (0, 900, 0)
+HIGH, AMONG = Path("scenes/planet/continents.scene"), Path("scenes/planet/forest.scene")
+EYES = {HIGH: (0, 900, 0), AMONG: (0, 200, 40)}  # over the forest, and between its crowns
+LOOKS = {HIGH: (0, 0), AMONG: (8, 20)}  # up and right in degrees, there at crowns before the sky
 QUARTER = 11  # degrees, about a quarter of the height of the picture
 WALK, FLY = 5 / 120, 270 / 120  # meters in one frame
-# From the first view to the second: up and right in degrees, forward in meters.
-MOVES = {"up": (QUARTER, 0, 0), "down": (-QUARTER, 0, 0), "left": (QUARTER, -QUARTER, 0), "right": (QUARTER, QUARTER, 0),
-         "up-walking": (QUARTER, 0, WALK), "up-flying": (QUARTER, 0, FLY), "flying": (0, 0, FLY), "small": (1, 1, 0)}
+# From the first view to the second: up and right in degrees, forward and to the side in meters.
+MOVES = {"up": (QUARTER, 0, 0, 0), "down": (-QUARTER, 0, 0, 0), "left": (QUARTER, -QUARTER, 0, 0), "right": (QUARTER, QUARTER, 0, 0),
+         "up-walking": (QUARTER, 0, WALK, 0), "up-flying": (QUARTER, 0, FLY, 0), "flying": (0, 0, FLY, 0), "small": (1, 1, 0, 0),
+         "among-beside": (0, 0, 0, -2 * FLY), "among-ahead": (0, 0, 2 * FLY, 0), "among-walking": (0, 0, WALK, 0)}  # 60 frames a second
 LOW = {"up", "left", "right", "up-walking", "up-flying"}  # these begin with a view down, the others level
 
 
-def camera(up, right, forward):
+def place(name):
+    return AMONG if name.startswith("among") else HIGH
+
+
+def camera(scene, up, right, forward, beside):
     a, b = math.radians(up), math.radians(right)
     way = math.cos(a) * math.sin(b), math.sin(a), -math.cos(a) * math.cos(b)
-    eye = EYE[0], EYE[1], EYE[2] - forward
+    x, y, z = EYES[scene]
+    eye = x + beside, y, z - forward
     return "(at {} {} {}) (target {} {} {})".format(*eye, *(e + 1000 * w for e, w in zip(eye, way)))
 
 
@@ -101,7 +108,7 @@ class Viewer:
     def load(self, path):
         """The file is there before all of it is."""
         for _ in range(100):
-            with contextlib.suppress(OSError), Image.open(path) as shot:
+            with contextlib.suppress(OSError, SyntaxError), Image.open(path) as shot:
                 return shot.convert("RGB")
             time.sleep(.1)
         raise AssertionError(f"{path} was never whole")
@@ -140,7 +147,7 @@ def dark_sky(first, rest, last, seen):
     """Pixels of the sky that are darker by more than 40 in the first frame.
 
     First those darker than in the last picture and at rest, then those darker
-    than at rest that the last picture did not show, then all of the sky.
+    than at rest where the last picture cannot tell, then all of the sky.
     Clouds get sharper at rest, so some of their edges differ from it."""
     def count(*masks):
         out = masks[0]
@@ -153,14 +160,30 @@ def dark_sky(first, rest, last, seen):
     return count(sky, seen, than_rest, than_last), count(sky, ImageChops.invert(seen), than_rest), count(sky)
 
 
+def dark_spots(first, rest):
+    """Pixels darker than at rest by more than 20 over 7 x 7 of them, which takes out single leaves.
+
+    Among crowns there is no telling what the last picture knew about a place."""
+    a, b = (image.convert("L").filter(ImageFilter.BoxBlur(3)) for image in (first, rest))
+    return ImageChops.subtract(b, a).point(lambda v: 255 * (v > 20)).histogram()[255]
+
+
 def test_first_frame(folder, moves=tuple(MOVES)):
-    text = SCENE.read_text().replace('"plants.inc"', f'"{SCENE.with_name("plants.inc").resolve()}"') + "(wind (speed 0) (azimuth 115))\n"
+    for scene in EYES:
+        if mine := [name for name in moves if place(name) == scene]:
+            check(folder, scene, mine)
+
+
+def check(folder, source, moves):
+    text = re.sub(r"\(viewpoint .*\n", "", source.read_text())
+    text = re.sub(r'include "(.*)"', lambda m: f'include "{source.with_name(m[1]).resolve()}"', text) + "(wind (speed 0) (azimuth 115))\n"
     # No two views are the same, or going from one to the other would be no change.
-    views = {"level": (.5, 0, 0), "low": (-QUARTER - .5, 0, 0)}
-    for name, (up, right, forward) in MOVES.items():
-        views[name] = up - QUARTER * (name in LOW), right, forward
+    views = {"level": (.5, 0, 0, 0), "low": (-QUARTER - .5, 0, 0, 0)} if source == HIGH else {"level": (*LOOKS[AMONG], 0, 0)}
+    for name in moves:
+        up, right, forward, beside = MOVES[name]
+        views[name] = up - QUARTER * (name in LOW) + LOOKS[source][0], right + LOOKS[source][1], forward, beside
     for key, (name, view) in zip("abcdefhilm", views.items()):
-        text += f"(viewpoint {name} {camera(*view)} (focal-length 30) (key {key}))\n"
+        text += f"(viewpoint {name} {camera(source, *view)} (focal-length 30) (key {key}))\n"
     scene = folder / "turned.scene"
     scene.write_text(text)
     viewer, bad = Viewer(scene, folder / "first.png"), []
@@ -177,9 +200,17 @@ def test_first_frame(folder, moves=tuple(MOVES)):
             viewer.settle(begin)  # the first frame takes a while to fade
             rest = viewer.picture(folder / f"{name}-rest.png")
             splats = [n for n, _ in viewer.levels(begin)]
-            dark, new, sky = dark_sky(first, rest, *turned(before, views["low" if name in LOW else "level"][:2], views[name][:2]))
-            print(f"{name}: {dark} dark pixels where the last view had sky, {new} beyond it, {sky} in the sky, splats of the frames after it {splats[:10]}", flush=True)
-            if dark or new > sky / 200:
+            last, seen = turned(before, views["low" if name in LOW else "level"][:2], views[name][:2])
+            if any(MOVES[name][2:]):  # sky beside a tree that the step has moved away was dark in the last picture
+                seen = Image.new("L", first.size)
+            dark, new, sky = dark_sky(first, rest, last, seen)
+            print(f"{name}: {dark} dark pixels where the last view had sky, {new} that it cannot tell, {sky} in the sky, splats of the frames after it {splats[:10]}", flush=True)
+            if place(name) == AMONG:
+                spots = dark_spots(first, rest)
+                print(f"{name}: {spots} pixels in dark spots", flush=True)
+                if spots > first.width * first.height / 50000:
+                    bad.append(f"{name} leaves dark spots of {spots} pixels")
+            elif dark or new > sky / 200:
                 bad.append(f"{name} leaves {dark} and {new} dark pixels in the sky")
             assert sky > .02 * rest.width * rest.height or name == "down", f"{name} shows no sky"
     finally:

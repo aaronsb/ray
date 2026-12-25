@@ -2680,7 +2680,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
-    if (levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ})) pc.fieldFlags |= 1048576u;
+    pc.fieldFlags |= levelsSeen({pc.camPosX, pc.camPosY, pc.camPosZ});
     if (m_land) {
         // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.

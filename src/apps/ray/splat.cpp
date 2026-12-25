@@ -503,7 +503,7 @@ struct RayRenderer::LevelPass {
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t plants = 0;              // of those instances, single plants
     uint32_t seenFrame = UINT32_MAX;  // that wrote how far one can see through the splats
-    float seenLens = 0;
+    RayCamera seenView;               // of that frame, without the shift of a view at rest
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
     float room = capacity / 2;        // what the splats in view may come to
@@ -1911,10 +1911,12 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
 }
 
 // Whether the frame before this one tells how far one can see through its
-// splats, in a view that m_prevCam holds. Not after a jump or another lens.
-bool RayRenderer::levelsSeen(const QVector3D &eye) const {
-    return m_levelPass && m_prevCamValid && m_levelPass->seenFrame + 1 == uint32_t(m_totalFrames) && m_levelPass->seenLens == m_camera.filmScale &&
-           (eye - QVector3D(m_prevCam[0], m_prevCam[1], m_prevCam[2])).length() < 50;
+// splats, in a view that m_prevCam holds, as flags for the shaders. Not after a
+// jump or another lens. The second says that the camera rests.
+uint32_t RayRenderer::levelsSeen(const QVector3D &eye) const {
+    if (!m_levelPass || !m_prevCamValid || m_levelPass->seenFrame + 1 != uint32_t(m_totalFrames)) return 0;
+    if (m_levelPass->seenView == m_restView) return 1048576 | 2097152;
+    return m_levelPass->seenView.filmScale == m_restView.filmScale && (eye - QVector3D(m_prevCam[0], m_prevCam[1], m_prevCam[2])).length() < 50 ? 1048576 : 0;
 }
 
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
@@ -1973,6 +1975,6 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.pass = 7;
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
-    p.seenFrame = uint32_t(m_totalFrames), p.seenLens = m_camera.filmScale;
+    p.seenFrame = uint32_t(m_totalFrames), p.seenView = m_restView;
     mark(cmd, "resolve");
 }

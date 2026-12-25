@@ -696,7 +696,7 @@ private:
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
-    bool levelsSeen(const QVector3D& eye) const;
+    uint32_t levelsSeen(const QVector3D& eye) const;
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
     void recordWorldTree(VkCommandBuffer cmd);
