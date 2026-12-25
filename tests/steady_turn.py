@@ -74,10 +74,12 @@ def test_small_turns_keep_detail(folder):
             settle(viewer)
     assert times(text), "no frame came in the turns"
     refresh = float((re.findall(r" ms [\d.]+ of ([\d.]+)", text) or [REFRESH])[0])
-    spent = statistics.median(times(text))
+    spent, before = statistics.median(times(text)), statistics.median(times(still)[-60:])
     widths = [w for w, _ in frames(text)]
-    print(f"at rest {splats} splats of {width} px, in turns {min(widths)} to {max(widths)} px and {spent:.2f} ms of {refresh:.2f}, {switched(text)} changes of level")
-    if spent > 15:  # as in SplatRoom::step(), for an eye that stays in its place
+    print(f"at rest {splats} splats of {width} px, in turns {min(widths)} to {max(widths)} px, {before:.2f} ms at rest and {spent:.2f} in turns of {refresh:.2f}, {switched(text)} changes of level")
+    # As in SplatRoom::step(), for an eye that stays in its place. A card that is
+    # too slow at rest has given up detail before the turns, and is quick in them.
+    if max(before, spent) > 15:
         print("not tested: this card has no time left in this view")
         return
     assert len(widths) >= FRAMES, f"only {len(widths)} frames came in the turns"
