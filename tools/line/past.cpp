@@ -97,7 +97,7 @@ void Past::arrange() {
         if (d.contains("text")) at += text(x, at, d["text"].toString(), d.contains("rows") ? thin : ink, small) + u(small);
         if (d.contains("rows")) {
             const auto heads = d["columns"].toVariant().toStringList();
-            const auto rows = d["rows"].toArray();
+            const auto rows = d["rows"].toArray(), clicks = d["clicks"].toArray();
             const int first = d["first"].toInt(int(rows.size())), all = int(rows.size()), count = i.rest ? all : first;
             std::vector<int> wide;
             for (const auto& h : heads) wide.push_back(int(h.size()));
@@ -105,18 +105,23 @@ void Past::arrange() {
                 for (int c = 0; c < int(wide.size()); ++c) wide[c] = std::max(wide[c], int(rows[k].toArray()[c].toString().size()) + (paints.contains(rows[k].toArray()[c].toString()) ? 2 : 0));
             if (count) {
                 int total = x;
-                std::vector<int> begin;
-                for (const int w : wide) begin.push_back(total), total += (std::min(w, 40) + 3) * cell;
+                std::vector<int> begin, most;
+                for (const int w : wide) { // the last column has what is left
+                    most.push_back(begin.size() + 1 < wide.size() ? 40 : std::max(40, (right - total) / cell - 1));
+                    begin.push_back(total), total += (std::min(w, most.back()) + 3) * cell;
+                }
                 for (int c = 0; c < int(heads.size()); ++c) put(begin[c], at, heads[c], thin);
                 rule(x, at + u(9), std::min(total, right), at + u(9));
                 at += u(small + 3);
-                for (int k = 0; k < count; ++k, at += u(small))
+                for (int k = 0; k < count; ++k, at += u(small)) {
+                    if (k < clicks.size()) spots.push_back({QRect(x - cell, at - u(small) / 2, std::min(total, right) - x, u(small)), item, 3, clicks[k].toString()});
                     for (int c = 0; c < int(heads.size()); ++c) {
                         const auto cell_ = rows[k].toArray()[c].toString();
                         const bool paint = paints.contains(cell_);
                         if (paint) pieces.push_back({Piece::Swatch, QRect(begin[c], at - u(4), u(8), u(8)), {}, QColor(paints[cell_]), false, item});
-                        put(begin[c] + (paint ? 2 * cell + cell / 2 : 0), at, cell_.size() > 40 ? cell_.left(38) + ".." : cell_, ink);
+                        put(begin[c] + (paint ? 2 * cell + cell / 2 : 0), at, cell_.size() > most[c] ? cell_.left(most[c] - 2) + ".." : cell_, ink);
                     }
+                }
             }
             if (first < all) {
                 at += u(4);
@@ -216,7 +221,7 @@ void Past::paintEvent(QPaintEvent* event) {
     painter.translate(0, -verticalScrollBar()->value());
     const auto seen = event->rect().translated(0, verticalScrollBar()->value());
     painter.setFont(font());
-    if (hover >= 0 && hover < int(spots.size()) && spots[hover].what < 2) {
+    if (hover >= 0 && hover < int(spots.size()) && spots[hover].what != 2) {
         auto back = QColor(look.faint);
         back.setAlpha(70), painter.fillRect(spots[hover].at, back);
     }
@@ -257,6 +262,7 @@ void Past::mouseReleaseEvent(QMouseEvent* e) {
     const auto* s = e->button() == Qt::LeftButton ? spot(e->position().toPoint()) : nullptr;
     if (!s) return;
     if (s->what == 2) return copy ? copy(s->text) : void();
+    if (s->what == 3) return send ? send(QString(s->text)) : void(); // a copy, since an answer moves the rows
     auto& i = items[s->item];
     const bool rest = s->what;
     (rest ? i.rest : i.open) ^= true;

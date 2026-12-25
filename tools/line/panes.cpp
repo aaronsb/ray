@@ -248,6 +248,7 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
     past->installEventFilter(entry);
     past->setMinimumHeight(past->lines(2));
     past->copy = [this](const QString& text) { QGuiApplication::clipboard()->setText(text), note("Copied: " + text); };
+    past->send = [this](const QString& text) { this->link.send(text); };
     if (link.tell) past->tell = [this, last = QString()](const QString& text) mutable { if (std::exchange(last, text) != text) this->link.tell(QJsonDocument(QJsonObject{{"past", text}}).toJson(QJsonDocument::Compact)); };
     choices->setFont(letters::font(look.small, look.scale)), choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
     choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->setContentsMargins(4, 2, 4, 2), choices->hide();

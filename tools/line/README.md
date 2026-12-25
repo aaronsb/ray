@@ -31,6 +31,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
 | `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
+| `list [WHAT]` | what is here: what circles the body, or `places`, `systems`, `settings`, `mappings`, `changes`, `scenes`, `commands`. With a body, what circles that one |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `navigator` | open a window. There can be several |
@@ -43,6 +44,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
 - **A stated value overrules its cause.** The answer names what it no longer follows from, and what else changed for this body and for the one that Ray shows.
+- **A list can be clicked.** Each row of `list` stands for a command, such as `at p4` or `load 1797`. Its names are those that Tab offers for the same thing.
 - **A filter** has conditions such as `class=ice`, `mass>1` and `air`, in the usual unit of a value. A name alone means that a body has some of it. A word such as `ice` finds `ice and rock` too, unless a body has just that word. The table leaves out what the filter holds back.
 - **Filter and position belong to the view.** Everybody sees the same, and `undo` leaves them alone.
 - **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.
@@ -170,7 +172,7 @@ Around all that a command says stands its entry, once when it begins and once wh
  "details":{"columns":["body","value","before","after"],"rows":[["star","class","G","K"]],"first":11,"bodies":16}},"from":"terminal"}
 ```
 
-`by` is the pane, or empty if it was typed. `command` has whole names, so that it means the same from everywhere, and `typed` is what somebody wrote if that was shorter. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
+`by` is the pane, or empty if it was typed. `command` has whole names, so that it means the same from everywhere, and `typed` is what somebody wrote if that was shorter. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. If rows stand for commands, `clicks` has one for each. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
 
 A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","of":"at p4","offers":["p4","p4.m1"]}`. `of` is the text that was asked about, since somebody may have typed on. Without `offers`, there is only one way to go on, or none if nothing was added.
 

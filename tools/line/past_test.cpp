@@ -81,6 +81,14 @@ int main(int argc, char** argv) {
     past.verticalScrollBar()->setValue(past.find("a short table").top() - 30), check(click("a short table"), "no row to click");
     past.showing("all"), past.entry(object(R"({"id":705,"by":"","command":"state p12.mass 3","done":true,"summary":"nothing else follows"})"));
     check(seen("state p12.mass 3") && seen("nothing else follows"), "a command stays out of sight after a click above");
+    // A row that stands for a command sends it, and says so before the click.
+    QString sent;
+    past.send = [&](const QString& text) { sent = text; };
+    past.entry(object(R"({"id":800,"by":"","command":"list","done":true,"open":true,"summary":"2 planets","details":{"columns":["body","kind"],"rows":[["p1","rock planet"],["p4","giant planet"]],"clicks":["at p1","at p4"]}})"));
+    past.verticalScrollBar()->setValue(past.verticalScrollBar()->maximum());
+    check(click("giant planet") && sent == "at p4", "a click on a row does not send its command");
+    check(seen("p1") && seen("giant planet"), "a click on a row shuts the list");
+    sent.clear(), click("kind"), check(sent.isEmpty(), "a click on the heads sends something");
     printf("%s\n", bad ? "failed" : "The history opens, shuts and keeps its place.");
     return bad != 0;
 }

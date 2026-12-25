@@ -66,6 +66,7 @@ class Line {
         bool operator==(const State&) const = default;
     };
     struct Body { QString id, parent, kind; QJsonObject data; };
+    QString what(const Body& body) const; // rock planet, star of class G
     struct Ask { QString question, kind; QStringList options; }; // kind: body, property, value, place, or nothing
     enum class Takes { Nothing, Body, Value, Place }; // what a name after it can be
     struct Word {
@@ -125,6 +126,14 @@ class Line {
     QStringList names() const;            // of all commands, those of Ray too
     QMap<QString, QString> kept() const;  // the files in systems, by a short name
     std::vector<QJsonObject> values() const;
+    // Lists (lists.cpp). offered: the names of a kind, for the list and for Tab alike.
+    static const std::vector<std::pair<QString, QString>>& lists(); // each with what it is
+    QStringList offered(const QString& what, const QString& at = {}) const;
+    QStringList listsHere() const;        // those first that have something here
+    QString list(const QString& of, QString& said);
+    QString around(const QString& id, QString& said);
+    // Rows as the answer. A click on one sends the command of the same place in clicks.
+    void rowsAre(const QString& summary, const QStringList& columns, const std::vector<QStringList>& rows, const QStringList& clicks, int first, QString& said);
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well
     Ran make(const State& of, const QStringList& more = {}) const;
     static QString read(State& to, const QString& file);

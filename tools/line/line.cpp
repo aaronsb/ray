@@ -56,10 +56,13 @@ Line::Line() {
              next.at = here->parent;
              return change(next, said);
          }},
+        {"list", "list [WHAT]", "What is here: what circles the body. Or places, systems, settings, mappings, changes, scenes, commands. With a body, what circles that one.", none,
+         [this](const QStringList& w, QString& said) { return list(w.value(1), said); },
+         [this](const QStringList& w, const QString& start) { return w.size() > 1 ? QStringList() : start.isEmpty() ? listsHere() : listsHere() + idsFromHere(); }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
          [this](const QStringList& w) {
              if (w.size() < 2) return Ask{"go to which body?", "body", reachable()}; // Tab offers the places here too
-             const auto there = worlds[w[1]].toVariant().toStringList();
+             const auto there = offered("places", w[1]);
              return w.size() < 3 && !there.isEmpty() ? Ask{"go where on " + w[1] + "?", "place", there} : Ask{};
          },
          [this](const QStringList& w, QString& said) -> QString {
@@ -118,7 +121,7 @@ Line::Line() {
              const auto* k = Settings::find(w[1]);
              if (!k || k->quiet) return Ask{};
              const auto is = settings ? settings->value(w[1]) : QString();
-             return Ask{"set " + w[1] + ", now " + (is.isEmpty() ? "as at first" : is) + ". To what?", "setting", w[1] == "mapping" ? mappings.names() : k->options};
+             return Ask{"set " + w[1] + ", now " + (is.isEmpty() ? "as at first" : is) + ". To what?", "setting", w[1] == "mapping" ? offered("mappings") : k->options};
          },
          [this](const QStringList& w, QString& said) -> QString {
              if (!settings) return "Nothing here keeps settings.";
@@ -146,12 +149,7 @@ Line::Line() {
              if (w[1] == "exposure" && ray) ray->expose(true);
              return {};
          },
-         [](const QStringList& w, const QString&) {
-             QStringList names;
-             for (const auto& k : Settings::known())
-                 if (w.size() < 2 && !k.quiet) names << k.name;
-             return names;
-         }},
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? offered("settings") : QStringList(); }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
@@ -197,7 +195,7 @@ Line::Line() {
              return ran.code ? QString::fromUtf8(ran.error).trimmed() : QString();
          }},
         {"load", "load FILE", "Look at a system from a file, one body on a line as JSON. The kept ones have short names, such as 1797.",
-         [this](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", kept().keys()} : Ask{}; },
+         [this](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", offered("systems")} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
              State next;
              next.sort = state.sort;
@@ -266,9 +264,9 @@ Line::Line() {
              said = help(w.mid(1));
              return said.isEmpty() ? "There is no word " + w.mid(1).join(' ') + "." : QString();
          },
-         [this](const QStringList& w, const QString&) { return w.size() < 2 ? names() : QStringList(); }},
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? offered("commands") : QStringList(); }},
     };
-    for (auto& w : words) w.takes = QStringList{"at", "snapshot"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
+    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "list"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
 }
 
 QString Line::prompt() const { return question.isEmpty() ? question : question + choices(asked.options); }
@@ -299,7 +297,8 @@ QStringList Line::reachable() const {
 QStringList Line::names() const {
     QStringList all;
     for (const auto& w : words) all << w.name;
-    return all + Ray::words();
+    all += Ray::words();
+    return all.removeDuplicates(), all; // a word of Ray's that is one here too goes through `ray`
 }
 std::vector<QJsonObject> Line::values() const {
     std::vector<QJsonObject> all;
@@ -614,7 +613,7 @@ QStringList Line::offers(Takes takes, const QString& start) const {
     QStringList all;
     const auto add = [&](const QStringList& names, const QString& before) { for (const auto& n : names) all << before + n; };
     if (slash >= 0) add(near(here), start.left(slash + 1));
-    else if (takes == Takes::Place) add(worlds[here].toVariant().toStringList(), {});
+    else if (takes == Takes::Place) add(offered("places", here), {});
     if (takes == Takes::Value && body(here)) add(properties[body(here)->kind], start.left(slash + 1));
     if (takes == Takes::Value && dot > 0)
         if (const auto* b = body(reach(start.left(dot)))) add(properties[b->kind], start.left(dot + 1));

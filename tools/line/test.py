@@ -302,6 +302,46 @@ def completes(folder):
         until(lambda: any(a.get("changed") == "seed" and a["to"].endswith("kept-1797.jsonl") for a in one.heard()), "a short name does not load")
 
 
+def lists(folder):
+    """What a list prints is what Tab offers, and what one can do with it."""
+    with Whole(folder) as whole:
+        one = Visitor(folder / "s", "one")
+        until(lambda: one.heard(), "silence")
+
+        def tab(text):
+            before = sum("completed" in a for a in one.heard())
+            one.send("\t" + text)
+            return until(lambda: [a for a in one.heard() if "completed" in a][before:], f"no answer to {text}")[0]["offers"]
+
+        def answer(text):
+            before = len(ended(one.heard()))
+            one.send(text)
+            return until(lambda: ended(one.heard())[before:], f"no answer to {text}")[0]
+
+        def names(text):
+            return [row[0] for row in answer(text)["details"]["rows"]]
+
+        assert tab("list ") == ["systems", "settings", "mappings", "scenes", "commands", "places", "changes"], "the lists that fit do not come first"
+        around = answer("list")
+        assert around["summary"] == "10 planets, 4 with air" and around["open"] and around["details"]["columns"][0] == "body", around
+        rows = {row[0]: row for row in around["details"]["rows"]}
+        assert rows["p12"] == ["p12", "rock planet", "0.993 au", "can stay", "", "coast, orbit, home"] and rows["p4"][-2:] == ["3", ""], rows
+        assert around["details"]["clicks"] == [f"at {name}" for name in rows]
+        assert answer("filter class=giant") and names("list") == ["p4"] and "9 held back by the filter class=giant" in answer("list")["summary"]
+        answer("filter"), answer("at p4")
+        assert names("list") == ["m1", "m3", "m2"] == tab("at m") and names("list p4") == ["m1", "m3", "m2"] and names("list ..") == list(rows)
+        assert "Ray cannot show p4" in answer("list places")["summary"] and answer("list m1")["summary"] == "Nothing circles p4.m1."
+        answer("at p12"), answer("state mass 2 earth")
+        assert tab("list ")[0] == "places" and tab("list ")[4] == "changes" and tab("list se") == [] and tab("list p")[:2] == ["places", "p9"]
+        for what, asks in {"places": "go p12 ", "systems": "load ", "settings": "set ", "mappings": "set mapping ", "scenes": "scene ", "commands": "help "}.items():
+            assert names("list " + what) == tab(asks) != [], f"list {what} and Tab differ"
+        assert answer("list changes")["details"]["rows"] == [["p12.mass", "2 earth"]] and "no list of nothing" in answer("list nothing")["refused"]
+        # Each row does what it says.
+        for what in ("changes", "places", "mappings", "commands", "scenes", "systems"):
+            click = answer("list " + what)["details"]["clicks"][-1]
+            assert "refused" not in answer(click), click
+
+
 def ended(lines):
     """The entries for people, once their commands are done, each as it was last."""
     return list({e["id"]: e for e in all_of(lines, "entry") if e["done"]}.values())
@@ -719,7 +759,7 @@ def main():
     names_from_here()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, completes, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):
+    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")
