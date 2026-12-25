@@ -45,6 +45,11 @@ target_link_libraries(light_test PRIVATE Qt6::Widgets Qt6::Network)
 add_executable(figure_test figure_test.cpp card.cpp globe.cpp ball.cpp panes.cpp past.cpp)
 target_link_libraries(figure_test PRIVATE Qt6::Widgets Qt6::Network)
 
+add_executable(globe_test globe_test.cpp globe.cpp ball.cpp)
+target_link_libraries(globe_test PRIVATE Qt6::Widgets Qt6::Network)
+set(KEPT_AT ${ROOT}/tools/system)
+add_test(NAME globe COMMAND sh -c "for b in '190 p12' '1797 p4' '190 p1'; do set -- $b; $<TARGET_FILE:system> - --with climate < ${KEPT_AT}/kept-$1.jsonl | $<TARGET_FILE:regions> $2 > globe-$2.json; done; $<TARGET_FILE:globe_test> globe-p12.json globe-p4.json globe-p1.json")
+
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
     add_test(NAME line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test.py ${CMAKE_BINARY_DIR})

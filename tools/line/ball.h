@@ -13,6 +13,7 @@ class Ball {
     ~Ball();
     std::function<void()> changed;
     std::function<void(const QString&)> tell; // for tests
+    std::function<void(const QString& line)> send;
     void put(const QJsonArray& places, double fine); // where, in pixels of the picture, fine for one of Qt's
     void ask(const QString& body, const QString& file); // of which body, and the bodies as JSON lines
     void paint(QPainter& g, bool resting);
@@ -29,7 +30,8 @@ class Ball {
     const Look& look;
     globe::Globe globe;
     QString of, asked; // the body that is drawn, and for whom an answer comes
-    QRectF at, map, legend;
+    QRectF at, map, legend, handle;
+    bool open = false, others = false; // the drawer with the map, and what circles the body
     QJsonObject about;
     QProcess regions;
     std::optional<QPointF> held, clicked; // the hand, and the last place that was clicked

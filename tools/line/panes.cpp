@@ -218,6 +218,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
         if (this->link.now["asks"].toString() == "body") return page->chosen(id);
         page->open = id, page->update();
     };
+    page->ball.send = [this](const QString& line) { this->link.send(line, "system"); };
     page->goes = [this](const QString& line) { this->link.send(line, "system"); };
     page->draws = [this](QPainter& g, const QString& id, const QRectF& at) {
         for (const auto& b : this->link.now["bodies"].toArray()) {
@@ -258,7 +259,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
         const auto key = o["changed"].toString();
         if (key == "at" || key == "seed") page->close();
         if (o.contains("now") || key == "at" || key == "bodies" || key == "passing" || key == "seed" || key == "about") written = false;
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from" || key == "seed" || key == "about") QTimer::singleShot(0, this, [this] { draw(); });
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from" || key == "seed" || key == "about" || key == "settings") QTimer::singleShot(0, this, [this] { draw(); });
     });
 }
 
@@ -311,7 +312,10 @@ void FigurePane::draw() {
     if (moving) now["from"] = from; // the line hears of it when the move is over
     auto words = figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")).mid(1);
     if (valued) words << "--valued";
-    words << "--turning";
+    // The map beside a body: open where nothing circles it, unless somebody has decided otherwise.
+    const auto all = now["bodies"].toArray();
+    const bool others = std::any_of(all.begin(), all.end(), [&](const auto& b) { const auto o = b.toObject(); return o["parent"] == now["at"] && o["kind"] != "ring"; });
+    words << "--turning" << "--atlas" << now["settings"].toObject()[others ? "atlas-with-others" : "atlas"].toString(others ? "closed" : "open");
     // Bare bytes are faster than a PNG, but there are only dark ones.
     if (look.mode == "dark") words.replace(words.indexOf("--draw"), "--raw");
     if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});

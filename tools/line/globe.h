@@ -16,7 +16,7 @@ namespace globe {
 
 QPointF flat(QPointF place, double middle = 0);                 // on the map: across from -1 to 1, up from -height to height
 std::optional<QPointF> unflat(QPointF at, double middle = 0);   // the place there, or nothing beside the map
-constexpr double height = .486627;                              // half of the map's height, for half its width
+constexpr double height = .486717;                              // half of the map's height, for half its width
 
 // How one looks at the ball: at which place, and how far its north leans to the right.
 struct View {

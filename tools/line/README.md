@@ -123,6 +123,12 @@ Another system (`seed`, `load`) leaves Ray as it is, until `go` names a body of 
 
 ## The window
 
+**A body at the left of the figure is a ball that turns.** Pull it and it goes with the hand. In place of the cross hatching it shows the regions of its climate, its coasts, the edge of the snow that lasts, and lines of latitude and longitude. Giants show their bands. Beside it lies its whole surface in the [Equal Earth projection](https://en.wikipedia.org/wiki/Equal_Earth_projection), which keeps areas true, so the share of a region can be seen. A line on that map marks what the ball shows, a place below the pointer shows on both, and a click or a pull on the map turns the ball there. Rings are surfaces of their own.
+
+The map is a drawer with a handle. It is open for a body that nothing circles, and closed for one with others around it, until somebody decides otherwise: `set atlas closed` and `set atlas-with-others open` do the same as the handle. Below it stand the regions with their share of the surface, and in words what all this is based on. The program [regions](../regions/README.md) works it out from the climate of the body. The heights are still those of Ray's own planet for every body with ground, and how dry a place is, is not known. A body without air has no regions, and none are made up.
+
+[globe.h](globe.h) holds the ball and the map and knows no window, and [ball.h](ball.h) puts them into the figure.
+
 **A click on a body in the figure keeps a card about it**, the same as in the orbits, with the places to go to. The path in the first line and the sign for the way up lead there at once, and while the line asks for a body, a click is the answer. Esc or a click beside the card closes it.
 
 A figure that does not fit can be pulled along with the mouse, or moved with the wheel turned sideways or with Shift.

@@ -18,7 +18,7 @@ Ball::~Ball() {
 }
 
 void Ball::put(const QJsonArray& places, double fine) {
-    at = map = legend = {};
+    at = map = legend = handle = {};
     const auto area = [&](const QJsonObject& o) { return QRectF(o["x"].toDouble() / fine, o["y"].toDouble() / fine, o["width"].toDouble() / fine, o["height"].toDouble() / fine); };
     for (const auto& v : places) {
         const auto o = v.toObject();
@@ -26,6 +26,7 @@ void Ball::put(const QJsonArray& places, double fine) {
         if (what == "globe") at = area(o), about = o;
         if (what == "atlas") map = area(o);
         if (what == "legend") legend = area(o);
+        if (what == "drawer") handle = area(o), open = o["open"].toBool(), others = o["others"].toBool();
     }
     if (at.isNull()) return;
     globe.air = about["kind"] == "air", globe.bands = about["kind"] == "giant" || about["kind"] == "hull";
@@ -75,11 +76,12 @@ QString Ball::words(QPointF p) const {
 }
 
 bool Ball::press(QPointF p) {
-    if (at.isNull() || !place(p)) return false;
+    if (at.isNull() || (!place(p) && !handle.contains(p))) return false;
     held = before = p, turned = false;
     return true;
 }
 bool Ball::move(QPointF p) {
+    if (held && handle.contains(*held)) return true;
     if (held) {
         if (!turned && std::hypot(p.x() - held->x(), p.y() - held->y()) <= 4) return true;
         turned = true, below.clear(), globe.pointed.reset();
@@ -94,13 +96,16 @@ bool Ball::move(QPointF p) {
     const auto ring = at.isNull() ? std::nullopt : globe.onRing(p, at.center(), at.width() / 2);
     const auto now = ring ? std::nullopt : place(p);
     const auto text = ring ? ring->first->id + "  " + QString::number(ring->second, 'f', 2) + " radii" : now ? words(*now) : QString();
+    if (handle.contains(p)) return leave(), on->setCursor(Qt::PointingHandCursor), true;
     if (text.isEmpty() && below.isEmpty()) return false;
     globe.pointed = now, below = text, pointer = p, on->update();
     if (now) on->setCursor(Qt::OpenHandCursor);
     return now.has_value();
 }
 bool Ball::release(QPointF p) {
-    if (!std::exchange(held, {})) return false;
+    const auto from = std::exchange(held, {});
+    if (!from) return false;
+    if (handle.contains(*from)) return handle.contains(p) ? send(QString("set atlas%1 %2").arg(others ? "-with-others" : "", open ? "closed" : "open")) : void(), true;
     if (!turned) {
         clicked = place(p);
         if (!map.isNull() && map.contains(p) && clicked) return globe.view.at = *clicked, on->update(), true; // a click on the map turns the ball there
