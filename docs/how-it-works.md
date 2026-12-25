@@ -83,7 +83,7 @@ Each queue has a fixed length, its budget. What does not fit is dropped and come
 | Sun, seen from splats | 524,288 rays | [levels.glsl](../shaders/includes/field/levels.glsl) |
 | Lamps of a land, seen from pixels | 524,288 rays | [lamps.glsl](../shaders/includes/field/lamps.glsl) |
 | One more ray for a pixel on an edge | 32,768 pixels | [lens.glsl](../shaders/includes/field/lens.glsl) |
-| Splats drawn | 2 million in motion, up to 4 million at rest | [splat.cpp](../src/apps/ray/splat.cpp) |
+| Splats drawn | 2 to 4 million, by the time on the card | [splat_room.h](../src/apps/ray/splat_room.h) |
 | Placing finished tiles | 3 ms on the processor | [live_land.cpp](../src/apps/ray/live_land.cpp) |
 
 Not every query goes through a queue. A pixel on the ground sends its own ray to the sun during the `camera` step. There one random number is drawn for each block of 16 × 16 pixels and not for each pixel, so again whole groups send rays together.
