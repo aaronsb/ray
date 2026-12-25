@@ -28,6 +28,7 @@ For today’s implementation see [architecture](../architecture.md),
 | [023 · Layers of a generated world](ADR-023-layers-of-a-generated-world.md) | Working draft, not built. Height, climate, water, ways, trees and litter as layers that read each other, and things with data on what they need, keep off and shed. Its [tables](../generated-world.md) are on a page of their own. |
 | [024 · Worlds classified from where one stands, and stars](ADR-024-kinds-of-planets-and-stars.md) | Working draft, all of it later work. The standpoint classification, after Köppen: four questions at each place give its class, and a world is the set of its classes with their shares. A star is a temperature, a radius and a distance |
 | [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. Built and measured. Storms cost more than the limit until hidden pieces are skipped. |
+| [027 · Worlds as graphs of modules](ADR-027-worlds-as-graphs-of-modules.md) | Working draft, not built. A class of planet as modules joined by named fields, each with a seed of its own, changes stored as differences, and windows that modules bring along. Tests the thought that classes follow from phases of matter. |
 
 The repository has no record numbered 007.
 
