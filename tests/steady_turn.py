@@ -14,6 +14,7 @@ from live_splats import Viewer
 SCENE = Path("scenes/planet/continents.scene")
 DEGREES, SECONDS, STEPS = 6, .4, 48
 SWITCHES = 1500  # in all six turns: about 400 where things keep their level, over 4,000 where they do not
+FRAMES = 200  # that the turns have to show at least, of about 400
 REFRESH = 1000 / 120  # ms, where the log does not name it
 
 
@@ -57,21 +58,27 @@ def test_small_turns_keep_detail(folder):
     scene.write_text(SCENE.read_text().replace('"plants.inc"', f'"{SCENE.with_name("plants.inc").resolve()}"'))
     with Viewer(scene, RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1") as viewer:
         settle(viewer)
-        still = viewer.output()
-        width, splats = frames(still)[-1]
-        for back in (False, True) * 3:
-            turn(viewer, DEGREES if back else -DEGREES)
-            time.sleep(.3)
-        text = viewer.output()[len(still):]
+        for _ in range(4):  # a display may take no picture for some seconds, and then the turns are over
+            still = viewer.output()
+            width, splats = frames(still)[-1]
+            for back in (False, True) * 3:
+                turn(viewer, DEGREES if back else -DEGREES)
+                time.sleep(.3)
+            text = viewer.output()[len(still):]
+            if len(frames(text)) >= FRAMES:
+                break
+            settle(viewer)
+    assert len(frames(text)) >= FRAMES, f"only {len(frames(text))} frames came in the turns"
     refresh = float((re.findall(r" ms [\d.]+ of ([\d.]+)", text) or [REFRESH])[0])
-    spent = statistics.median(times(text) or [float("inf")])
-    widths = [w for w, _ in frames(text)] or [width]
+    spent = statistics.median(times(text))
+    widths = [w for w, _ in frames(text)]
     print(f"at rest {splats} splats of {width} px, in turns {min(widths)} to {max(widths)} px and {spent:.2f} ms of {refresh:.2f}, {switched(text)} changes of level")
     if spent > 15:  # as in SplatRoom::step(), for an eye that stays in its place
         print("not tested: this card has no time left in this view")
         return
     assert splats > 2.2e6, "the window is too small for the limit to matter"
     assert max(widths) <= 1.05 * width, f"splats grew from {width} to {max(widths)} px in a turn on the spot"
+    assert min(widths) >= width / 1.05, f"splats shrank from {width} to {min(widths)} px in a turn on the spot, and may have to grow again"
     assert switched(text) <= SWITCHES, f"trees and clouds changed their level {switched(text)} times"
 
 
