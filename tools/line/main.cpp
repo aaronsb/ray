@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
                         {"shown", "The body that Ray will show first. What changes there is told from the beginning.", "id"},
                         {"plates", "A folder with pictures of the bodies, as ID.png, or with one such folder for each system, named by its number.", "folder"},
                         {"settings", "The folder with what lasts from one time to the next: the file navigator, and mappings.", "folder", Settings::usual()},
+                        {"plate", "The program that draws a picture of a body that has none (tools/plate).", "file"},
                         {"socket", "Where other programs can connect.", "file"},
                         {"json", "Print the lines that go to the socket, and not those for people."},
                         {"draw", "The program that draws the figure.", "file", QStringLiteral(LINE_ROOT "/tools/navigator/navigator.py")},
@@ -113,11 +114,25 @@ int main(int argc, char** argv) {
     // A folder says in its system.jsonl how the bodies were that it shows. A
     // picture fits a body that is like that now, to 1 %. Without such a file it
     // fits the bodies of which nobody has stated anything.
+    // The others are drawn one after another, the body that Ray shows first.
+    QProcess drawer;
+    QByteArray before; // the bodies of the last time. Looking elsewhere changes none
+    QObject::connect(&drawer, &QProcess::readyReadStandardOutput, [&] {
+        drawer.readAllStandardOutput();
+        line.tell({{"changed", "plates"}, {"to", own.filePath("plates")}});
+    });
     line.pictures = [&](const QString& seed, const QJsonArray& bodies, const QStringList& same) {
-        if (pictures.isEmpty()) return QString();
+        if (pictures.isEmpty() && !options.isSet("plate")) return QString();
         const QDir to(own.filePath("plates"));
+        QByteArray data;
+        for (const auto& b : bodies) data += json(b.toObject());
+        if (std::exchange(before, data) == data) return to.path();
+        if (drawer.state() != QProcess::NotRunning) { // or it puts old pictures among the new ones
+            drawer.blockSignals(true), drawer.kill(), drawer.waitForFinished();
+            drawer.readAllStandardOutput(), drawer.blockSignals(false);
+        }
         for (const auto& old : to.entryList(QDir::Files | QDir::System)) QFile::remove(to.filePath(old));
-        for (const auto& from : foldersOf(seed)) {
+        for (const auto& from : pictures.isEmpty() ? QStringList() : foldersOf(seed)) {
             QMap<QString, QJsonObject> shown;
             QFile file(from + "/system.jsonl");
             const bool says = file.open(QIODevice::ReadOnly);
@@ -131,23 +146,32 @@ int main(int argc, char** argv) {
                 QFile::link(picture.filePath(), to.filePath(id + ".png")); // the first one stays
             }
         }
+        QStringList missing;
+        for (const auto& b : bodies)
+            if (const auto id = b.toObject().value("id").toString(); b.toObject().value("kind") != "ring" && !id.contains('/') && !to.exists(id + ".png")) id == line.shown ? missing.prepend(id) : missing.append(id);
+        if (options.isSet("plate") && !missing.isEmpty()) {
+            drawer.start(options.value("plate"), QStringList{"--fill", to.path()} + missing);
+            drawer.write(data), drawer.closeWriteChannel();
+        }
         return to.path();
     };
     // tools/looks says what a body looks like, in the words of a scene file.
     line.places = [](const QJsonArray& bodies, const QString& of) {
-        const auto made = looks::scene(bodies, of, Ray::scenes());
+        const auto made = looks::scene(bodies, of, Ray::scenes(), false);
         return made.refused.isEmpty() ? Ray::places(made.text) : QStringList();
     };
     int scenes = 0;
-    QHash<QString, QString> written; // the file with this text
+    QHash<QString, QString> written; // the file with this text and this snow
     line.scene = [&](const QJsonArray& bodies, const QString& of) -> Line::Scene {
         const auto made = looks::scene(bodies, of, Ray::scenes());
         if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
-        auto& file = written[made.text];
+        auto& file = written[made.text + made.snow];
         if (file.isEmpty()) {
             const QDir to(own.filePath(QString("scene-%1").arg(++scenes)));
-            QFile next(to.filePath(of + ".scene"));
-            if (!to.mkpath(".") || !next.open(QIODevice::WriteOnly) || next.write(made.text.toUtf8()) < 0 || !next.flush()) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
+            QFile next(to.filePath(of + ".scene")), snow(to.filePath(looks::snowFile));
+            const auto write = [](QFile& f, const QString& text) { return f.open(QIODevice::WriteOnly) && f.write(text.toUtf8()) >= 0 && f.flush(); };
+            if (!to.mkpath(".") || !write(next, made.text)) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
+            if (!made.snow.isEmpty() && !write(snow, made.snow)) return {{}, {}, {}, {}, snow.fileName() + ": " + snow.errorString()};
             file = next.fileName();
         }
         return {file, made.ground, Ray::places(made.text), made.said, {}};
@@ -243,7 +267,7 @@ int main(int argc, char** argv) {
     QFileSystemWatcher arrivals; // pictures may come one after another
     QTimer soon;
     soon.setSingleShot(true), soon.setInterval(150);
-    soon.callOnTimeout([&] { line.renew(); });
+    soon.callOnTimeout([&] { before.clear(), line.renew(); });
     if (!pictures.isEmpty()) {
         arrivals.addPath(pictures);
         for (const auto& one : QDir(pictures).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) arrivals.addPath(pictures + "/" + one);

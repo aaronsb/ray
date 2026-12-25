@@ -1,5 +1,7 @@
 # A command line over a generated system
 
+[WALK.md](WALK.md) leads through it in six steps.
+
 `ray_line` is the program. It holds a system that [`system`](../system/README.md) has generated, and everybody talks to it in lines of text: somebody at a terminal, a script, the navigator's window, another program. It is a trial, apart from Ray's build.
 
 ![Two pictures of the navigator's window: the system of seed 190 with the menu of p12, and p4 with its moons](../../docs/media/command-line-navigator.png)
@@ -48,7 +50,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 ## Who holds what
 
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
-- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %.
+- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %. With `--plate PROGRAM` tools/plate draws the missing ones after each change, the body that Ray shows first.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## What it remembers
@@ -102,6 +104,8 @@ It opens with the figure above and the line below, and the border between them c
 - **Values** shows the values of the body one looks at, the best known and the stated ones first, and the others after "more". A click on one asks why.
 - **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window.
 - **All on the desktop** takes every pane out at once and leaves the line in the window. The same again brings them back, and "As at first" does so from anywhere.
+
+**system** and **light** at the top are two panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
 
 Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
 

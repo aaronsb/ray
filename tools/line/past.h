@@ -55,6 +55,7 @@ class Past : public QAbstractScrollArea {
     void reveal(const Item& item);        // as much of it as there is room for, its beginning first
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override { arrange(); }
+    void changeEvent(QEvent* e) override { QAbstractScrollArea::changeEvent(e), e->type() == QEvent::StyleChange ? arrange() : void(); } // other colors
     void scrollContentsBy(int, int) override { viewport()->update(); }
     void mousePressEvent(QMouseEvent* e) override { e->accept(); } // or the release goes elsewhere
     void mouseReleaseEvent(QMouseEvent*) override;

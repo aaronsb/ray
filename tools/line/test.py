@@ -111,7 +111,7 @@ def by_text():
     assert all_of(script("pan 3\npan 4\npan 5\n"), "line")[-1] == "pan 5"
 
     # What is wrong is refused with a reason, and changes nothing.
-    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
+    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "wants a number and a unit, such as 1.1 earth", "seed x": "whole number",
                           "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
@@ -402,14 +402,14 @@ def two_navigators(folder):
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
-            until(lambda: two.panes() == ["Figure Line"], "a new window does not look as it should")
+            until(lambda: two.panes() == ["Figure Light Line"], "a new window does not look as it should")
             one = Navigator(folder, "--values")
             one.follows("p4.m1")
-            until(lambda: one.panes() == ["Figure Line Values"], "the values do not open")
+            until(lambda: one.panes() == ["Figure Light Line Values"], "the values do not open")
             until(lambda: one.width("figure") > one.width("values") > 100, "the values take the room of the figure")
             one.close()
             one = Navigator(folder)
-            until(lambda: one.panes() == ["Figure Line Values"], "the arrangement is not remembered")
+            until(lambda: one.panes() == ["Figure Light Line Values"], "the arrangement is not remembered")
             one.follows("p4.m1")
             assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
             whole.type("snapshot p4")
@@ -434,6 +434,64 @@ def two_navigators(folder):
             one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
         finally:
             one.close(), two.close()
+
+
+def light(folder):
+    """The pane for the light follows the body and its star, and what is set."""
+    with Whole(folder) as whole:
+        whole.type("set panes Light Line")  # alone, or it lies behind the figure and draws nothing
+        until(lambda: (kept := Path(REMEMBERED.name) / "navigator").exists() and "panes Light Line\n" in kept.read_text(), "the line does not keep the panes")
+        one = Navigator(folder)
+        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "light" in (t := json.loads(line))]
+        shows = lambda why, **those: until(lambda: (last := told()[-1:]) and all(last[0]["light"].get(k) == v for k, v in those.items()) and last[0], f"the light does not {why}: {[t['light'] for t in told()[-1:]]}", 20)
+        try:
+            star = shows("begin at the star", star="star", body="", air="none", mapping="eye", exposure="eye", stops=0)
+            whole.type("at p4.m1")
+            there = shows("follow the body", star="star", body="p4.m1")["light"]
+            assert there["kelvin"] == star["light"]["kelvin"] and there["light"] > 0
+            whole.type("state star.mass .6 sun")
+            until(lambda: told()[-1]["light"]["kelvin"] < there["kelvin"] and told()[-1]["light"]["light"] < there["light"], "the light does not follow the star", 20)
+            whole.type("undo")
+            shows("follow undo", kelvin=there["kelvin"], light=there["light"])
+            whole.type("set mapping vegetation")
+            whole.type("set exposure camera -1.5")
+            places = shows("follow the settings", mapping="vegetation", exposure="camera", stops=-1.5, drawn="eye")["places"]
+            # What one can click is what the line takes.
+            assert {p["to"] for p in places if p["what"] == "mapping"} == {"eye", "near-infrared", "vegetation", "titan", "h-alpha"}, places
+            assert {p["to"] for p in places if p["what"] == "exposure"} == {"eye", "camera", "fixed"} and [(p["from"], p["to"]) for p in places if p["what"] == "stops"] == [(-10, 10)], places
+            # And what somebody clicks there stands in the history under the name of the pane.
+            Visitor(folder / "s", "navigator").send("@light set exposure camera 2")
+            until(lambda: any("[>] light exposure camera, 2 stops" in json.loads(line).get("past", "") for line in Path(one.log.name).read_text().splitlines()), "the history does not say what the light pane did")
+            whole.type("set exposure camera -1.5")
+            whole.type("set mode light")
+            until(lambda: told()[-1]["mode"] == "light", "the light keeps its dark picture", 20)
+            whole.type("set mode dark")
+            until(lambda: told()[-1]["mode"] == "dark", "the light keeps its light picture", 20)
+            assert not [line for line in Path(one.log.name).read_text().splitlines() if "shows" in json.loads(line)], "a figure that nobody sees is drawn"
+        finally:
+            one.close()
+
+
+def draws_what_is_missing(folder):
+    """A program draws the bodies without a picture, the shown one first, and again after a change."""
+    drawer = folder / "drawer.py"
+    drawer.write_text(f"""#!/usr/bin/env python3
+import json, sys
+mass = {{b["id"]: b["mass"]["value"] for b in map(json.loads, sys.stdin) if "mass" in b}}
+with open("{folder}/drawn", "a") as f: print(*sys.argv[3:], file=f)
+for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str(mass.get(body))), print(body, flush=True)
+""")
+    drawer.chmod(0o755)
+    with Whole(folder, "--plate", drawer) as whole:
+        one = Visitor(folder / "s", "one")
+        plates = Path(until(lambda: one.heard(), "silence")[0]["now"]["plates"])
+        drawn = lambda: [line.split() for line in whole.read("drawn").splitlines()]
+        until(lambda: (plates / "p4.m1.png").exists() and len(list(plates.iterdir())) == 16, "not all bodies are drawn")
+        assert drawn()[0][0] == "p12" and len(drawn()[0]) == 16
+        one.send("at p4"), one.send("state p12.mass 3")
+        until(lambda: (plates / "p12.png").exists() and (plates / "p12.png").read_text() == "3", "a changed body keeps its old picture")
+        assert len(drawn()) == 2, "looking elsewhere draws anew"
+        assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
 
 
 def killed(folder):
@@ -504,7 +562,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, entries, with_windows, two_navigators, killed):
+    for part in (by_socket, entries, with_windows, two_navigators, light, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

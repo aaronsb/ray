@@ -152,6 +152,8 @@ Line::Line() {
              const auto* b = body(w[1]);
              if (!b) return "There is no body " + w[1] + ".";
              if (!properties[b->kind].contains(w[2])) return "A " + b->kind + " has no " + w[2] + ". It has " + properties[b->kind].join(", ") + ".";
+             if (const auto old = b->data[w[2]].toObject(); old["value"].isDouble() && w[3] != "none" && !w[3].contains(QRegularExpression("^[-+]?\\.?\\d")))
+                 return w[2] + " wants a number" + (old.contains("unit") ? " and a unit" : "") + ", such as " + (QString::number(old["value"].toDouble(), 'g', 2) + " " + old["unit"].toString()).trimmed() + ".";
              auto next = state;
              next.stated[w[1] + "." + w[2]] = w.mid(3).join(' ');
              const auto was = now(w[1], w[2]);
