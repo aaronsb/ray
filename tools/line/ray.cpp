@@ -49,6 +49,25 @@ static const QString question = "is-the-scene-there";
 void Ray::probe() {
     ready = false;
     process->write(QJsonDocument(QJsonArray{question}).toJson(QJsonDocument::Compact) + "\n");
+    tellAgain();
+}
+
+void Ray::tellAgain() {
+    repeated.clear();
+    if (!running() || !standing) return;
+    for (const auto& command : standing()) write(command), repeated << command[0];
+}
+
+// The only place that knows how Ray calls what the navigator remembers.
+std::vector<QStringList> Ray::words(const QString& setting, const QString& value) {
+    if (setting != "exposure" || value.isEmpty()) return {};
+    const auto mode = value.section(' ', 0, 0), stops = value.section(' ', 1);
+    return {{"exposure", stops.isEmpty() ? "0" : stops, mode == "fixed" ? "off" : "on"}};
+}
+QString Ray::lacks(const QString& setting, const QString& value) {
+    if (setting == "exposure" && value.startsWith("camera")) return "Ray has no camera of its own yet, and adapts like the eye.";
+    if (setting == "mapping" && !value.isEmpty() && value != "eye") return "Ray cannot draw other light yet, and shows what an eye sees.";
+    return {};
 }
 
 // Ray prints a lot while it starts. An answer is what follows a command.
@@ -65,6 +84,9 @@ void Ray::hear(const QString& text) {
         const auto found = address.match(text);
         if (found.hasMatch() || text.startsWith(no)) return open(found.captured(1));
     }
+    if (text.startsWith(no))
+        for (const auto& word : std::as_const(repeated))
+            if (text.contains(word)) return repeated.removeOne(word), printed(text);
     if (text.startsWith(no)) return refused(text.mid(no.size()));
     printed(text);
     if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
@@ -113,6 +135,7 @@ void Ray::start() {
 }
 
 QString Ray::run(const QString& typed) {
+    repeated.clear();
     const auto [args, wrong] = commands::parse(typed);
     if (!wrong.isEmpty()) return wrong;
     if (const auto why = commands::refusal(args); !why.isEmpty()) return why;

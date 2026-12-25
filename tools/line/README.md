@@ -29,6 +29,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
+| `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `navigator` | open a window. There can be several |
 | `ray COMMAND` | a command of Ray |
 | `help [WORD]`, `quit` | |
@@ -48,6 +49,39 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
 - The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
+
+## What it remembers
+
+`~/.config/splativerse/navigator` holds what lasts from one time to the next, a name and its value on each line:
+
+```
+mode dark                # dark, light, or desktop
+lines summary            # quiet, summary, or all: how much the line prints
+exposure eye -1          # eye, camera or fixed, and stops
+mapping near-infrared    # a file in the folder mappings
+panes Figure Line        # those that are open
+```
+
+- **`set mode light`** does the same as an edit, and a control in a window sends just this line. `set` alone shows all, and `set mode none` forgets a value. The line writes the file soon after a change.
+- **Two more lines, `arrangement` and `window`,** say where the panes and the window are. Qt writes them, and they are not for people. Without them all stands as at first.
+- **Whoever edits the file loses nothing.** A line that is unknown or wrong is named with its number, does not count, and stays. So do remarks. An edit made while the navigator runs stays too, and counts from the next change or start on.
+- **Ray remembers nothing.** It hears the exposure again whenever it starts and after each scene. Today it knows no camera mode, and the line says so.
+- **Nothing about a system stands there.** What somebody stated goes into a file with `keep`.
+- **Another folder:** `--settings FOLDER`, or `SPLATIVERSE_SETTINGS` in the environment. The tests use it always.
+
+### Mappings
+
+A mapping says which light becomes which color, in nanometers. It is a file `NAME.mapping` in the folder `mappings` beside the settings:
+
+```
+; what follows a semicolon is a remark
+(mapping near-infrared "Near infrared, compressed"
+  (range (from 700 1000) (to 450 640)))
+(mapping vegetation "As satellites see plants"
+  (band (at 850) (width 100) (falloff 20) (to 610)))
+```
+
+Five come along in [mappings](mappings): `eye`, `near-infrared`, `vegetation`, `titan` and `h-alpha`. Nothing writes over them. A copy in one's own folder with the same name stands before them. A file with a fault is left out, and the line names the file, the line and the word. The windows get all of them as data. **They are to look at:** Ray cannot draw other light yet.
 
 ## What Ray shows
 
@@ -74,7 +108,7 @@ Qt's docks do this, and the arrangement is remembered. Each pane is a view that 
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
 ```json
-{"now":{"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"plates":"","running":false}}
+{"now":{"settings":{"mode":"dark"},"mappings":[],"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"plates":"","running":false}}
 {"line":"at p4","from":"navigator"}
 {"changed":"at","to":"p4"}
 {"prompt":"state which body?","asks":"body","options":["star","p9"]}

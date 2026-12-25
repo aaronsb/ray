@@ -30,6 +30,9 @@
 bool Link::open(const QString& path) {
     socket.connectToServer(path);
     if (!socket.waitForConnected(5000)) return false;
+    // The first line says all there is. It stays, and the panes hear it later.
+    while (!socket.canReadLine() && socket.waitForReadyRead(5000)) {}
+    first = QJsonDocument::fromJson(socket.peek(socket.bytesAvailable()).split('\n')[0]).object()["now"].toObject();
     QObject::connect(&socket, &QLocalSocket::readyRead, &socket, [this] { hear(); });
     QObject::connect(&socket, &QLocalSocket::disconnected, qApp, &QCoreApplication::quit);
     send("hello navigator");
@@ -224,7 +227,7 @@ void FigurePane::take(const QString& error) {
     if (drawn) drawn(page->size());
     if (!link.tell) return;
     const auto plates = std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); });
-    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
+    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"mode", look.mode}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
                                                  {"back", int(std::count_if(bodies.begin(), bodies.end(), [](const auto& b) { return b.toObject()["back"].toBool(); }))}}).toJson(QJsonDocument::Compact));
 }
 

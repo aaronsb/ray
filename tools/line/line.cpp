@@ -99,6 +99,43 @@ Line::Line() {
              const bool on = w[1].startsWith('+') || w[1].startsWith('-');
              return look([&] { from = std::clamp(on ? from + to : to, 0., double(bodies.size())); }, said);
          }},
+        {"set", "set [NAME VALUE]", "How the navigator looks and what it tells Ray, kept for the next time. Alone, it shows all. A name with none forgets its value.",
+         [this](const QStringList& w) {
+             if (w.size() != 2) return Ask{};
+             const auto* k = Settings::find(w[1]);
+             if (!k || k->quiet) return Ask{};
+             const auto is = settings ? settings->value(w[1]) : QString();
+             return Ask{"set " + w[1] + ", now " + (is.isEmpty() ? "as at first" : is) + ". To what?", "setting", w[1] == "mapping" ? mappings.names() : k->options};
+         },
+         [this](const QStringList& w, QString& said) -> QString {
+             if (!settings) return "Nothing here keeps settings.";
+             if (w.size() < 2) {
+                 for (const auto& k : Settings::known())
+                     if (!k.quiet) said += k.usage.leftJustified(40) + (settings->value(k.name).isEmpty() ? "as at first" : settings->value(k.name)) + "\n";
+                 said += "They stand in " + settings->file();
+                 return {};
+             }
+             const auto to = w.mid(2).join(' ');
+             if (w[1] == "mapping" && to != "none") {
+                 findMappings();
+                 if (Settings::find(w[1])->wrong(w.mid(2)).isEmpty() && !mappings.find(to)) return "There is no mapping " + to + ". There are " + mappings.names().join(", ") + ".";
+             }
+             const auto was = settings->value(w[1]);
+             if (const auto why = settings->set(w[1], to == "none" ? QString() : to); !why.isEmpty()) return why;
+             const auto is = settings->value(w[1]);
+             if (is == was) return {};
+             if (keep) keep();
+             if (tell) tell({{"changed", "settings"}, {"to", remembered()}});
+             if (Settings::find(w[1])->quiet) return {};
+             said = w[1] + ": " + (was.isEmpty() ? "as at first" : was) + " -> " + (is.isEmpty() ? "as at first" : is);
+             if (w[1] == "exposure") {
+                 if (const auto lacks = Ray::lacks("exposure", is); !lacks.isEmpty()) said += "\n" + lacks;
+                 if (ray) ray->tellAgain();
+             }
+             if (w[1] == "mapping")
+                 if (const auto lacks = Ray::lacks("mapping", is); !lacks.isEmpty()) said += "\n" + lacks;
+             return {};
+         }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
@@ -364,6 +401,25 @@ void Line::findPlates() {
         if (first[state.seed].value(b.id) == b.data) same << b.id;
     if (pictures) plates = pictures(state.seed, data(), same);
 }
+void Line::findMappings() {
+    const auto was = mappings;
+    if (readMappings) mappings = readMappings();
+    if (mappings.json() != was.json() && tell) tell({{"changed", "mappings"}, {"to", mappings.json()}});
+    for (const auto& f : mappings.faults)
+        if (!was.faults.contains(f)) news << f;
+}
+QJsonObject Line::remembered() const {
+    QJsonObject all;
+    if (settings)
+        for (auto it = settings->all().begin(); it != settings->all().end(); ++it) all[it.key()] = it.value();
+    return all;
+}
+void Line::remember(const QStringList& remarks) {
+    news << remarks;
+    findMappings();
+    if (const auto name = settings ? settings->value("mapping") : QString(); !name.isEmpty() && !mappings.find(name)) news << "The mapping " + name + " of the settings is not there any more.";
+    if (const auto all = std::exchange(news, {}); !all.isEmpty() && tell) tell({{"said", all.join('\n')}, {"from", "settings"}});
+}
 void Line::renew() {
     findPlates();
     if (tell) tell({{"changed", "plates"}, {"to", plates}});
@@ -400,7 +456,7 @@ QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["running"] = ray && ray->running(), o["plates"] = plates;
+    o["running"] = ray && ray->running(), o["plates"] = plates, o["settings"] = remembered(), o["mappings"] = mappings.json();
     return {{"now", o}};
 }
 
@@ -469,10 +525,18 @@ bool Line::finish(const QStringList& all, const QString& from) {
     const auto* word = find(all[0]);
     // As one would type it, so that the history is a script.
     auto written = all;
+    // What a window sets by itself is no command that somebody gave.
+    if (const auto* k = all[0] == "set" ? Settings::find(all.value(1)) : nullptr; k && k->quiet && all.size() > 2) {
+        QString said;
+        const auto why = word->run(all, said);
+        if (!why.isEmpty() && tell) tell({{"refused", why}, {"from", from}});
+        return why.isEmpty();
+    }
     if ((all[0] == "state" || all[0] == "why") && all.size() > 2) written[1] += "." + written.takeAt(2);
     last = written.join(' ');
     // Many small moves are one.
     if (all[0] == "pan" && !history.isEmpty() && history.last().startsWith("pan ") && !last.contains('+') && !last.contains('-')) history.last() = last;
+    else if (all[0] == "set" && all.size() > 2 && !history.isEmpty() && history.last().startsWith("set " + all[1] + " ")) history.last() = last;
     else history << last;
     if (tell) tell({{"line", last}, {"from", from}});
     QString said, why;

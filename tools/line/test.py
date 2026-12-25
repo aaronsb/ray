@@ -17,6 +17,8 @@ from pathlib import Path
 BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else "build-line").absolute()
 ROOT = Path(__file__).resolve().parents[2]
 KEPT = ROOT / "tools/system/kept-190.jsonl"
+REMEMBERED = tempfile.TemporaryDirectory()  # never the folder of whoever runs this
+os.environ["SPLATIVERSE_SETTINGS"] = REMEMBERED.name
 STAND_IN = """#!/usr/bin/env python3
 import os, sys, time
 here = "{folder}/{name}"
@@ -25,6 +27,7 @@ with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
 for line in sys.stdin:
     with open(here + ".in", "a") as f: f.write(line)
     if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
+    if line.startswith('["exposure"') and os.path.exists("{folder}/a-room"): print("Rejected scene command: exposure works only on a planet.", flush=True)
     if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
     if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more
@@ -299,7 +302,7 @@ class Navigator:
     def __init__(self, folder, *options):
         self.log = open(folder / f"navigator-{time.monotonic_ns()}", "w+")
         self.run = subprocess.Popen([BUILD / "ray_navigator", "--socket", folder / "s", "--draw", ROOT / "tools/navigator/navigator.py", "--tell", *options],
-                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=str(folder / "settings")))
+                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
     def shows(self):
         return [told for line in Path(self.log.name).read_text().splitlines() if "shows" in (told := json.loads(line))]
@@ -324,10 +327,11 @@ def two_navigators(folder):
     with Whole(folder, "--plates", str(plates)) as whole:
         one, two = Navigator(folder), Navigator(folder)
         try:
-            assert one.follows("star", plates=0)["places"] == two.follows("star", plates=0)["places"] > 20
+            one.follows("star", plates=0), two.follows("star", plates=0)
+            until(lambda: one.shows()[-1]["places"] == two.shows()[-1]["places"] > 20, "two windows show different things")
             whole.type("at p4")
-            places = one.follows("p4")["places"]
-            assert places == two.follows("p4")["places"]
+            one.follows("p4"), two.follows("p4")
+            until(lambda: one.shows()[-1]["places"] == two.shows()[-1]["places"], "two windows show different things")
             # As wide as its place, next to the scroll bar, or as narrow as it can be.
             until(lambda: all(w.shows()[-1]["width"] in (960, w.shows()[-1]["room"]) for w in (one, two)), "the figure does not fit its window")
             one.close()

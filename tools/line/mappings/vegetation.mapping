@@ -1,0 +1,5 @@
+; Leaves send back far more light beyond 700 nm than below, so plants turn red.
+(mapping vegetation "As satellites see plants"
+  (band (at 850) (width 100) (falloff 20) (to 610))
+  (band (at 660) (width 40)  (falloff 10) (to 549))
+  (band (at 560) (width 40)  (falloff 10) (to 465)))

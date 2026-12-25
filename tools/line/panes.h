@@ -30,6 +30,7 @@ class Link {
   public:
     QLocalSocket socket;
     QJsonObject now;      // the last that is known of everything
+    QJsonObject first;    // the same when it opened, before anybody listens
     QStringList history;
     std::vector<std::function<void(const QJsonObject& change)>> listeners;
     std::function<void(const QString&)> tell; // for tests
@@ -49,6 +50,7 @@ class FigurePane : public QWidget {
     std::function<void(QMenu&)> more;              // for a menu beside a body
     std::function<void(const QSize&)> drawn;       // the size of a new figure
     std::function<void(const QString&)> trouble;
+    void draw();
 
   private:
     struct Page;
@@ -67,7 +69,6 @@ class FigurePane : public QWidget {
     QTimer settle;
     void move(double to, bool over);
     void wheelEvent(QWheelEvent*) override;
-    void draw();
     void take(const QString& error);
     void ask(const QPoint& at, const QString& id);
     void resizeEvent(QResizeEvent*) override { soon.start(); }
