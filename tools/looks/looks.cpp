@@ -49,6 +49,11 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (!file.open(QIODevice::ReadOnly)) return {{}, {}, {}, "Cannot read " + file.fileName() + "."};
     auto text = QString::fromUtf8(file.readAll());
     text.replace("\"plants.inc\"", "\"" + scenes + "/planet/plants.inc\"");
+    // Another coast than in that scene, where few clouds stand before a low sun
+    // over the sea, so that its color and strength show at a glance.
+    static const QRegularExpression coast(R"(\(viewpoint coast .*\))");
+    if (!coast.match(text).hasMatch()) return {{}, {}, {}, "continents.scene has no coast any more."};
+    text.replace(coast, "(viewpoint coast (at 1040358.63 -9890966.04 -5207420.87) (target 1039626.55 -9890531.97 -5207945.88) (focal-length 30) (key k))");
     // The sun of that scene is the Sun at the Earth, low and a little warm.
     static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
     const auto m = form.match(text);

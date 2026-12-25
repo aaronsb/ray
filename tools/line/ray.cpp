@@ -88,6 +88,7 @@ void Ray::hear(const QString& text) {
         for (const auto& word : std::as_const(repeated))
             if (text.contains(word)) return repeated.removeOne(word), printed(text);
     if (text.startsWith(no)) return refused(text.mid(no.size()));
+    if (text.contains("error", Qt::CaseInsensitive)) trouble = text;
     printed(text);
     if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
 }
@@ -122,9 +123,9 @@ QStringList Ray::places(const QString& text) {
 }
 
 void Ray::start() {
-    asked.invalidate(), locating = false;
+    asked.invalidate(), locating = false, trouble.clear();
     process = child([this](const QString& text) { hear(text); }, [this](const QString& how) {
-        said("Ray " + how);
+        said("Ray " + how + (how.contains("code") && !trouble.isEmpty() ? " It said: " + trouble : QString()));
         next = {}, locating = false;
         runs(false);
     });

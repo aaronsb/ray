@@ -371,6 +371,28 @@ def two_navigators(folder):
             one.close(), two.close()
 
 
+def draws_what_is_missing(folder):
+    """A program draws the bodies without a picture, the shown one first, and again after a change."""
+    drawer = folder / "drawer.py"
+    drawer.write_text(f"""#!/usr/bin/env python3
+import json, sys
+mass = {{b["id"]: b["mass"]["value"] for b in map(json.loads, sys.stdin) if "mass" in b}}
+with open("{folder}/drawn", "a") as f: print(*sys.argv[3:], file=f)
+for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str(mass.get(body))), print(body, flush=True)
+""")
+    drawer.chmod(0o755)
+    with Whole(folder, "--plate", drawer) as whole:
+        one = Visitor(folder / "s", "one")
+        plates = Path(until(lambda: one.heard(), "silence")[0]["now"]["plates"])
+        drawn = lambda: [line.split() for line in whole.read("drawn").splitlines()]
+        until(lambda: (plates / "p4.m1.png").exists() and len(list(plates.iterdir())) == 16, "not all bodies are drawn")
+        assert drawn()[0][0] == "p12" and len(drawn()[0]) == 16
+        one.send("at p4"), one.send("state p12.mass 3")
+        until(lambda: (plates / "p12.png").exists() and (plates / "p12.png").read_text() == "3", "a changed body keeps its old picture")
+        assert len(drawn()) == 2, "looking elsewhere draws anew"
+        assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
+
+
 def killed(folder):
     with Whole(folder, "--navigator", "--scene", "continents") as whole:
         until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
@@ -430,7 +452,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, with_windows, two_navigators, killed):
+    for part in (by_socket, with_windows, two_navigators, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")
