@@ -569,6 +569,7 @@ struct RayRenderer::LevelPass {
     int resting = 0;                  // frames since the camera last moved
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
+    std::array<float, 8> steps{};     // of the eye in the last frames, in meters
     int settling = 60;                // frames to go on drawing in a still view
     // Smoothing adds 1/16 of each frame, and after this many 1 % of an old
     // picture is left.
@@ -683,12 +684,14 @@ struct RayRenderer::LevelPass {
             return z >= -radius && std::abs(QVector3D::dotProduct(d, right)) <= wide * z + radius * sx &&
                    std::abs(QVector3D::dotProduct(d, down)) <= high * z + radius * sy;
         };
+        float closest = 1e9f; // to a tree
         const auto consider = [&](Spot &spot) {
             const uint32_t i = spot.instance;
             if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
             const auto &a = *spot.asset;
             const float scale = spot.scale, radius = a.radius * scale, vary = spot.vary;
             const auto d = spot.at - eye;
+            closest = std::min(closest, d.length());
             const float pixels = scale * focal / std::max(.01f, d.length() - radius);
             const bool far = a.levels[0].sigma * pixels * vary < r.m_levelNear;
             changed |= bool(asSplats[i]) != far;
@@ -779,14 +782,23 @@ struct RayRenderer::LevelPass {
         // A moving view has to be quick. One that rests can take its time, so it
         // gets finer bit by bit, up to twice the splats.
         const bool moved = eye != lastEye || forward != lastForward;
+        // A step opens gaps between trees that the last view did not see through.
+        // The share knows those of steady flight, once its frames have been drawn.
+        const uint32_t ago = r.m_window->concurrentFrameCount();
+        const float step = r.m_frameMoved ? steps[(frame - 1) % steps.size()] : (eye - lastEye).length();
+        float usual = step;
+        for (uint32_t k = 1; k <= ago; ++k) usual = std::min(usual, steps[(frame - k) % steps.size()]);
+        steps[frame % steps.size()] = step;
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
         // Nothing is known to be hidden in the part of the picture that the last
         // view did not show, so there all splats count. This is roughly that
-        // part: a roll is left out. With another lens it is the whole picture.
+        // part: a roll is left out. With another lens it is the whole picture. A
+        // sudden step adds what it opens, the more the closer the trees are.
         const float ahead = std::max(.1f, QVector3D::dotProduct(lastForward, forward));
         const float across = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, right)) / (ahead * 2 * wide)), along = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, down)) / (ahead * 2 * high));
-        const float fresh = seenView.filmScale == r.m_camera.filmScale ? 1 - (1 - across) * (1 - along) : 1;
+        const float opened = std::min(1.f, (step - usual) / std::max(15.f, closest));
+        const float fresh = seenView.filmScale == r.m_camera.filmScale ? 1 - (1 - across) * (1 - along) * (1 - opened) : 1;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
@@ -806,7 +818,6 @@ struct RayRenderer::LevelPass {
             for (const auto &v : visible) sum += v.asset->levels[pickFor(v, at)].count;
             return float(sum);
         };
-        const uint32_t ago = r.m_window->concurrentFrameCount();
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
             const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.f);
             share = std::max(now, share + .25f * (now - share)); // quick to grow
@@ -837,7 +848,7 @@ struct RayRenderer::LevelPass {
                 count += groups;
             });
         }
-        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked);
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu fresh %.2f closest %.0f\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, fresh, closest);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;
