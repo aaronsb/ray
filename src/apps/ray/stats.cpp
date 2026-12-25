@@ -108,6 +108,7 @@ std::string logLine(const Figures& f) {
     count("lamps", f.lamps), count("lit-ground", f.litGround);
     count("pixel-rays", f.pixelRays), count("splat-rays", f.splatRays), count("ray-budget", f.rayBudget);
     count("vram-mib", f.vram, 1 << 20), count("vram-budget-mib", f.vramBudget, 1 << 20), count("ram-mib", f.ram, 1 << 20);
+    count("tiles-mib", f.tiles, 1 << 20), count("tiles-budget-mib", f.tilesBudget, 1 << 20);
     real("cpu", f.cpu, 0), count("threads", f.threads);
     if (f.spot) real("latitude", f.spot->latitude, 7), real("longitude", f.spot->longitude, 7), real("height-m", f.spot->height, 2), real("above-ground-m", f.spot->above, 2);
     return line;
@@ -138,6 +139,7 @@ std::vector<std::string> layout(const Figures& f, int width, bool color) {
     count(f.treePlants, " plants"), count(f.treeMeshes, " meshes in all");
     done("ray tree");
     count(f.ground, " ground"), count(f.forest, " forest"), count(f.sky, " sky"), count(f.waiting, " waiting");
+    if (f.tiles && f.tilesBudget) parts.push_back({"hold " + gib(*f.tiles) + " of " + gib(*f.tilesBudget) + " GiB of RAM"});
     done("tiles");
     if (f.busy && f.workers) parts.push_back({grouped(*f.busy) + " of " + grouped(*f.workers) + " busy"});
     done("workers");
