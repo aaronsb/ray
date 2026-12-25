@@ -78,16 +78,18 @@ void main() {
         uint shown = past.a < 0. ? uint(round(128.*fract(-past.a))) : 0u;
         if (moves) {
             vec3 low = now.rgb, high = now.rgb;
-            uint other = bodyIn(now.a);
+            uint here = bodyIn(now.a), other = here;
             bool stays = shown == 0u;
             for (int k=0; k<9; ++k) {
                 vec4 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1));
                 low = min(low,c.rgb), high = max(high,c.rgb);
                 uint body = bodyIn(c.a);
-                if (body == shown) stays = true;
+                if (body == shown || body == 1u) stays = true;
                 if (other == 0u) other = body;
             }
             past.rgb = clamp(past.rgb,low,high);
+            // Another body shows here now, though the last one is still next to it.
+            if (here > 1u && shown > 1u && here != shown) stays = false;
             // Nothing of a body may stay, neither in its shadow nor on another
             // body that moves.
             frames = stays ? min(frames,4.) : 1.;

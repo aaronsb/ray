@@ -432,6 +432,11 @@ Fall::~Fall() = default;
 void Fall::clear() { impl->clear(); }
 size_t Fall::count() const { return impl->items.size(); }
 
+bool Fall::full(Kind kind) const {
+    const auto& all = impl->items;
+    return all.size() == capacity || (kind == Kind::Lamp && size_t(std::count_if(all.begin(), all.end(), [](const auto& i) { return i.kind == Kind::Lamp; })) >= mostLamps);
+}
+
 size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin) {
     auto& f = *impl;
     size_t number = f.items.size();

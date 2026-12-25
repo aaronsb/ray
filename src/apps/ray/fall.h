@@ -59,6 +59,7 @@ class Fall {
     std::function<double(const Vec& at)> unseen;
 
     size_t drop(Kind kind, const Vec& at, const Vec& velocity = {}, const Vec& spin = {}); // its number
+    bool full(Kind kind) const; // whether a body gives way to the next one of this kind
     void clear();
     // Goes on by some time and returns whether anything has moved.
     bool advance(double seconds);

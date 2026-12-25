@@ -296,6 +296,17 @@ int main() {
             if (strays >= .005) printf("%.4f m off at %.0f m/s\n", strays, double(fast));
             check(strays < .005, "and goes there");
         }
+    // A frame that hangs moves the walker by no more than Walker::longest.
+    for (const double pause : {1. / 60, .2, 1.}) {
+        const QVector3D pace(3, -1, 8);
+        QVector3D speed;
+        for (int i = 0; i < 60; ++i) speed = carriedSpeed(speed, pace / 60, 1. / 60, .1);
+        check((speed - pace).length() < .01f, "a thing takes along the speed of who throws it");
+        speed = carriedSpeed(speed, pace * float(std::min(pause, .1)), pause, .1);
+        check((speed - pace).length() < .01f, "also after a frame that took long");
+        for (int i = 0; i < 60; ++i) speed = carriedSpeed(speed, {}, 1. / 60, .1);
+        check(speed.isNull(), "and nothing once they stand");
+    }
     // A sea is as solid as it looks. Nothing sinks to the ground below it.
     {
         const std::optional<Planet> wet(std::in_place, 1, .5);

@@ -339,7 +339,7 @@ The light on a land comes from [cached rays](planet.md). Falling bodies are left
 ### Limits
 
 - Bodies do not hit meshes and solids that the scene brings itself, nor the walker.
-- A thrown lamp needs a sun with `haze`, as other [lamps](scene-format.md) do. The ground below it gives none of its light back, and it casts no shadow of its own.
+- A thrown lamp needs a sun with `haze`, as other [lamps](scene-format.md) do. Without it, `toss lamp` and `drop lamp` do nothing and say so. The ground below it gives none of its light back, and it casts no shadow of its own.
 - Trunks are solid, branches and leaves are not.
 - The surface of a [sea](landforms.md) is solid too. Nothing floats or sinks.
 - The light field of solids and meshes that a scene brings itself does not know of bodies, so no shadow of them shows in its indirect light.

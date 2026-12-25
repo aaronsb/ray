@@ -400,7 +400,12 @@ int main() {
         Fall f(flat);
         f.wait = true;
         f.drop(Kind::Ball, {0, 5, 0});
-        for (size_t i = 0; i < Fall::mostLamps + 3; ++i) f.drop(Kind::Lamp, {2. + double(i), 5, 0});
+        bool tells = true;
+        for (size_t i = 0; i < Fall::mostLamps + 3; ++i) {
+            tells &= f.full(Kind::Lamp) == (i >= Fall::mostLamps) && !f.full(Kind::Ball);
+            f.drop(Kind::Lamp, {2. + double(i), 5, 0});
+        }
+        check(tells, "a lamp gives way from the 17th on, and other bodies do not yet");
         size_t lamps = 0, first = 0;
         for (size_t i = 0; i < f.count(); ++i) lamps += f.body(i).kind == Kind::Lamp, first += f.body(i).at[0] < 5;
         check(lamps == Fall::mostLamps && f.count() == lamps + 1 && first == 1, "of too many lamps the oldest go, and nothing else");

@@ -436,8 +436,7 @@ bool Walker::step(double seconds, const Input& in, float azimuth, float elevatio
     const btVector3 before = w.at;
     const float shown = w.shownY;
     w.bounce = bounce;
-    // A long pause must not turn into a long jump.
-    w.spare += std::min(seconds, .1);
+    w.spare += std::min(seconds, longest);
     while (w.spare >= tick) {
         w.spare -= tick;
         btVector3 move = in.forward * ahead + in.right * side;
