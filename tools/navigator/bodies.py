@@ -79,8 +79,6 @@ class Value:
             value, self.sign = data[limits[0]], LIMITS[limits[0]]
         elif origin in SIGNS:
             self.sign = SIGNS[origin]
-            if "how" in data:  # a source has worked it out from a limit, and passes it on as given
-                self.sign = FROM_LEAST if str(data["how"]).startswith("least mass") else SIGNS["drawn"]
         else:
             raise ValueError(f"{what} comes from {origin!r}, and only stated, drawn and follows are known")
         if what in WORDS:
