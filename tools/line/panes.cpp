@@ -3,6 +3,7 @@
 #include "known.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QKeyEvent>
@@ -56,10 +57,9 @@ void Link::menu(QMenu& menu, const QString& id) {
     menu.addSection(id);
     const auto shown = now["shown"].toString();
     const auto places = now["places"].toArray();
-    if (id == shown) no("Ray's own planet stands in for " + id);
     if (shown.isEmpty()) no("Go there: Ray shows none of these bodies");
     else if (id != shown) no("Go there: Ray shows only " + shown + " so far");
-    else if (places.isEmpty()) no("Go there: no scene is open, and scene NAME opens one");
+    else if (places.isEmpty()) no("Go there: there is nothing to see");
     else {
         auto* there = menu.addMenu("Go there");
         for (const auto& p : places) word(there, p.toString() == "home" ? "where the scene starts" : p.toString(), "go " + id + " " + p.toString());
@@ -129,13 +129,15 @@ struct FigurePane::Page : QWidget {
     }
 };
 
-FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : link(link), look(look), program(program), page(new Page), scroll(new QScrollArea) {
+FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : link(link), look(look), program(program), page(new Page), scroll(new QScrollArea),
+      // In memory, where there is such a folder.
+      folder((QFileInfo("/dev/shm").isWritable() ? QString("/dev/shm") : QDir::tempPath()) + "/navigator-XXXXXX") {
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->addWidget(scroll);
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
     page->chosen = [this](const QString& id) { this->link.send(this->link.now["asks"].toString() == "body" ? id : "at " + id); };
     page->pulled = [this](double columns, bool over) {
-        if (!moving) moving = true, begun = this->link.now["from"].toDouble();
+        if (!moving) moving = true, begun = page->strip["from"].toDouble();
         move(begun + columns, over);
     };
     // The wheel moves the strip along, if it is turned sideways or with Shift.
@@ -147,9 +149,17 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     connect(&drawing, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) trouble("The figure needs python3: " + drawing.errorString());
     });
-    connect(&drawing, &QProcess::finished, this, [this](int code) { take(code); });
+    // It stays and draws one picture after another. It ends with this window.
+    connect(&drawing, &QProcess::readyReadStandardOutput, this, [this] {
+        while (drawing.canReadLine()) take(QJsonDocument::fromJson(drawing.readLine()).object()["error"].toString());
+    });
+    connect(&drawing, &QProcess::finished, this, [this] {
+        busy = false;
+        trouble("The figure is no longer drawn: " + QString::fromUtf8(drawing.readAllStandardError()).trimmed().section('\n', -1));
+    });
     link.listeners.push_back([this](const QJsonObject& o) {
         const auto key = o["changed"].toString();
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "passing" || key == "seed") written = false;
         if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from") QTimer::singleShot(0, this, [this] { draw(); });
     });
 }
@@ -166,7 +176,7 @@ void FigurePane::wheelEvent(QWheelEvent* e) {
     const auto turned = e->angleDelta();
     const double notches = (turned.x() ? turned.x() : e->modifiers() & Qt::ShiftModifier ? turned.y() : 0) / 120.;
     if (!notches || page->strip.isEmpty()) return e->ignore();
-    if (!moving) moving = true, from = link.now["from"].toDouble();
+    if (!moving) moving = true, from = page->strip["from"].toDouble();
     settle.start();
     move(from - notches, false);
 }
@@ -180,23 +190,35 @@ void FigurePane::ask(const QPoint& at, const QString& id) {
 
 void FigurePane::draw() {
     if (!link.now.contains("bodies") || !isVisible()) return;
-    if (drawing.state() != QProcess::NotRunning) return void(stale = true);
+    if (busy) return void(stale = true);
     stale = false;
     // An upright scroll bar takes room, and always has it.
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     const auto data = folder.filePath("system.jsonl");
-    if (const auto why = figure::write(data, link.now, link.now["at"].toString()); !why.isEmpty()) return trouble(why);
+    if (!std::exchange(written, true))
+        if (const auto why = figure::write(data, link.now, link.now["at"].toString()); !why.isEmpty()) return trouble(why);
     auto now = link.now;
     if (moving) now["from"] = from; // the line hears of it when the move is over
-    drawing.start("python3", figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")));
+    auto words = figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")).mid(1);
+    // Bare bytes are faster than a PNG, but there are only dark ones.
+    if (look.mode == "dark") words.replace(words.indexOf("--draw"), "--raw");
+    if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});
+    drawing.write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n");
+    busy = true;
 }
 
-void FigurePane::take(int code) {
-    if (stale) return draw(); // something changed meanwhile
-    if (code) return trouble(QString::fromUtf8(drawing.readAllStandardError()).trimmed().section('\n', -1));
-    QFile map(folder.filePath("map"));
-    if (!map.open(QIODevice::ReadOnly) || !page->picture.load(folder.filePath("figure-" + look.mode + ".png"))) return trouble("The figure cannot be read.");
+void FigurePane::take(const QString& error) {
+    busy = false;
+    if (stale) QTimer::singleShot(0, this, [this] { draw(); }); // something changed meanwhile
+    if (!error.isEmpty()) return trouble(error);
+    QFile map(folder.filePath("map")), bare(folder.filePath("figure"));
+    if (!map.open(QIODevice::ReadOnly)) return trouble("The figure cannot be read.");
     const auto what = QJsonDocument::fromJson(map.readAll()).object();
+    if (const int wide = what["width"].toInt(), high = what["height"].toInt(); look.mode != "dark") page->picture.load(folder.filePath("figure-light.png"));
+    else if (bare.open(QIODevice::ReadOnly) && wide > 0 && bare.size() == qint64(wide) * high * 4) {
+        const auto bytes = bare.readAll();
+        page->picture = QPixmap::fromImage(QImage(reinterpret_cast<const uchar*>(bytes.constData()), wide, high, QImage::Format_RGBX8888).copy());
+    } else return trouble("The figure cannot be read.");
     page->places = what["places"].toArray(), page->strip = what["strip"].toObject();
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     page->resize(page->picture.deviceIndependentSize().toSize());

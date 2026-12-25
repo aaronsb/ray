@@ -48,17 +48,21 @@ Line::Line() {
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
          [this, which](const QStringList& w) {
              if (const auto first = which(w); !first.question.isEmpty()) return first;
-             return w.size() < 3 && w[1] == shown && !places().isEmpty() ? Ask{"go where on " + w[1] + "?", "place", places()} : Ask{};
+             return w.size() < 3 && w[1] == shown && !world.places.isEmpty() ? Ask{"go where on " + w[1] + "?", "place", world.places} : Ask{};
          },
          [this](const QStringList& w, QString& said) -> QString {
              if (!body(w[1])) return "There is no body " + w[1] + ".";
              if (shown.isEmpty()) return "Ray shows none of these bodies.";
              if (w[1] != shown) return "Ray shows only " + shown + " so far.";
-             if (places().isEmpty()) return "Ray is not here. scene NAME starts it.";
-             const auto place = pick(w.value(2), places());
-             if (place.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + places().join(", ") + ".";
-             if (!std::exchange(explained, true)) said = "Ray's own planet stands in for " + shown + ".";
-             return ray->go(place);
+             if (!ray) return "Ray is not here.";
+             if (!world.refused.isEmpty()) return world.refused;
+             const auto to = pick(w.value(2), world.places);
+             if (to.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + world.places.join(", ") + ".";
+             place = to, explain();
+             if (ray->shows(world.file)) return ray->go(place);
+             if (ray->running()) news << "Ray loads the scene, some ten seconds.";
+             ray->show(world.file, place, false);
+             return {};
          }},
         {"snapshot", "snapshot [BODY] [> FILE]", "Put the figure of a body into the history, as things are now. It stays as it was. > FILE keeps the picture.", none,
          [this](const QStringList& w, QString&) -> QString {
@@ -117,11 +121,13 @@ Line::Line() {
              next.stated[w[1] + "." + w[2]] = w.mid(3).join(' ');
              const auto was = now(w[1], w[2]);
              const auto from = causes(w[1], w[2]);
+             const auto old = bodies;
              QString table;
              if (const auto why = change(next, table); !why.isEmpty()) return why;
              said = w[1] + "." + w[2] + ": " + was + " -> " + now(w[1], w[2]);
              if (!from.isEmpty()) said += "\nIt no longer follows from " + from.join(", ") + ", so the two can contradict each other. undo lets it follow again.";
              if (!body(w[1])) said = w[1] + " has no room any more.";
+             for (const auto& row : differences(old, {w[1], shown}, w[1] + "." + w[2])) said += "\n" + row;
              return {};
          }},
         {"why", "why BODY.PROPERTY", "Where a value comes from.", value,
@@ -161,7 +167,16 @@ Line::Line() {
              if (before.empty()) return "There is nothing to take back.";
              const auto old = before.back();
              const auto kept = before;
+             const auto now = state;
+             const auto were = bodies;
              if (const auto why = change(old, said); !why.isEmpty()) return why;
+             if (old.seed == now.seed && old.stated != now.stated) { // the same bodies, so what differs says more than the table
+                 QStringList of{shown};
+                 for (const auto& stated : {old.stated, now.stated})
+                     for (auto it = stated.begin(); it != stated.end(); ++it)
+                         if (old.stated.value(it.key()) != now.stated.value(it.key())) of.prepend(it.key().section('.', 0, -2));
+                 if (const auto rows = differences(were, of); !rows.isEmpty()) said = rows.join('\n');
+             }
              before = kept;
              before.pop_back();
              return {};
@@ -254,12 +269,43 @@ QString Line::change(const State& wanted, QString& said) {
     findPlates();
     letThrough();
     said = table(state, state.at);
+    follow();
     // One line for each thing that is not as it was.
     const auto is = json();
     for (const auto& key : is.keys())
         if (is[key] != was[key] && tell) tell({{"changed", key}, {"to", is[key]}});
     if (const auto remarks = QString::fromUtf8(ran.error).trimmed(); !remarks.isEmpty()) said += "\n" + remarks;
     return {};
+}
+
+void Line::explain() {
+    for (const auto& s : world.said)
+        if (!explained.contains(s)) news << s;
+    explained = world.said;
+}
+
+void Line::follow() {
+    if (!scene || shown.isEmpty()) return;
+    const auto was = world;
+    world = body(shown) ? scene(data(), shown) : Scene{{}, {}, {}, {}, "There is no " + shown + " any more."};
+    if (!ray || !ray->shows(was.file)) return;
+    if (!world.refused.isEmpty()) {
+        const auto why = std::exchange(world.refused, {});
+        world = was, world.refused = why; // Ray still shows it
+        news << why + " Ray stays as it is.";
+        return;
+    }
+    if (world.file == was.file) return;
+    const bool stay = world.ground == was.ground;
+    ray->show(world.file, world.places.contains(place) ? place : world.places.value(0), stay);
+    explain();
+    news << (stay ? "Ray loads it again, some ten seconds, and brings you back to where you stand." : "Ray loads it again, some ten seconds. The ground is another one, so you begin at " + place + ".");
+}
+
+QJsonArray Line::data() const {
+    QJsonArray all;
+    for (const auto& b : bodies) all << b.data;
+    return all;
 }
 
 void Line::letThrough() {
@@ -313,6 +359,18 @@ void Line::renew() {
     if (tell) tell({{"changed", "plates"}, {"to", plates}});
 }
 
+QStringList Line::differences(const std::vector<Body>& old, const QStringList& of, const QString& without) const {
+    QStringList rows;
+    const auto bare = [](const QString& v) { return v == "none" ? v : v.section(", ", 0, -2); };
+    for (const auto& b : old) {
+        const auto* is = body(b.id);
+        if (!is || !of.contains(b.id)) continue;
+        for (const auto& name : known)
+            if (const auto from = bare(text(b, name)), to = bare(text(*is, name)); from != to && b.id + "." + name != without) rows << b.id + "." + name + ": " + from + " -> " + to;
+    }
+    return rows;
+}
+
 // What a value follows from, or nothing if somebody stated it or it was drawn.
 QStringList Line::causes(const QString& id, const QString& property) const {
     QStringList names;
@@ -326,22 +384,23 @@ QStringList Line::causes(const QString& id, const QString& property) const {
 QJsonObject Line::json() const {
     QJsonObject stated;
     for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
-    QJsonArray all;
-    for (const auto& b : bodies) all << b.data;
-    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", all}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}};
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"places", QJsonArray::fromStringList(world.places)}};
 }
 QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["shown"] = shown, o["places"] = QJsonArray::fromStringList(places());
+    o["shown"] = shown;
     o["running"] = ray && ray->running(), o["plates"] = plates;
     return {{"now", o}};
 }
 
 QString Line::now(const QString& id, const QString& property) const {
     const auto* b = body(id);
-    const auto v = b ? b->data[property].toObject() : QJsonObject();
+    return b ? text(*b, property) : "none";
+}
+QString Line::text(const Body& of, const QString& property) {
+    const auto v = of.data[property].toObject();
     if (v["value"].isUndefined() || v["value"].isNull()) return "none";
     return (v["value"].isString() ? v["value"].toString() : QString::number(v["value"].toDouble(), 'g', 4)) + (v.contains("unit") ? " " + v["unit"].toString() : QString()) + ", " + v["origin"].toString();
 }
@@ -413,6 +472,7 @@ bool Line::finish(const QStringList& all, const QString& from) {
     else why = ray ? ray->run(last) : "Ray is not here.";
     if (!why.isEmpty() && tell) tell({{"refused", why}, {"from", from}});
     if (!said.isEmpty() && tell) tell({{"said", said}, {"from", from}});
+    if (const auto more = std::exchange(news, {}); !more.isEmpty() && tell) tell({{"said", more.join('\n')}, {"from", from}});
     return why.isEmpty();
 }
 

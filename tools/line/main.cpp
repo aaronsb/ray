@@ -4,6 +4,7 @@
 // their own: they can end, or be ended, without this one.
 #include "figure.h"
 #include "line.h"
+#include "looks.h"
 #include "ray.h"
 #include "screen.h"
 #include <QCommandLineParser>
@@ -39,7 +40,7 @@ int main(int argc, char** argv) {
     options.addOptions({{"generator", "The program that makes a system (tools/system).", "file", beside + "system"},
                         {"navigator", "Open the navigator's window at once."},
                         {"scene", "Open Ray with this scene at once.", "name"},
-                        {"shown", "The body for which the scene in Ray stands in.", "id"},
+                        {"shown", "The body that Ray can show, with its own planet standing in for it.", "id"},
                         {"plates", "A folder with pictures of the bodies, as ID.png.", "folder"},
                         {"socket", "Where other programs can connect.", "file"},
                         {"json", "Print the lines that go to the socket, and not those for people."},
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
     line.shown = options.value("shown");
     line.generate = [&](const QStringList& arguments, const QByteArray& input) {
         QProcess run;
-        run.start(options.value("generator"), arguments);
+        run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate"}));
         if (!run.waitForStarted()) return Line::Ran{1, {}, run.errorString().toUtf8()};
         run.write(input);
         run.closeWriteChannel();
@@ -77,6 +78,20 @@ int main(int argc, char** argv) {
         for (const auto& id : bodies)
             if (const QFileInfo file(pictures + "/" + id + ".png"); !id.contains('/') && file.isFile()) QFile::link(file.filePath(), to.filePath(id + ".png"));
         return to.path();
+    };
+    // tools/looks says what a body looks like, in the words of a scene file.
+    int scenes = 0;
+    QString written, file;
+    line.scene = [&](const QJsonArray& bodies, const QString& of) -> Line::Scene {
+        const auto made = looks::scene(bodies, of, Ray::scenes());
+        if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
+        if (made.text != written) {
+            const QDir to(own.filePath(QString("scene-%1").arg(++scenes)));
+            QFile next(to.filePath(of + ".scene"));
+            if (!to.mkpath(".") || !next.open(QIODevice::WriteOnly) || next.write(made.text.toUtf8()) < 0 || !next.flush()) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
+            written = made.text, file = next.fileName();
+        }
+        return {file, made.ground, Ray::places(made.text), made.said, {}};
     };
     int snapshots = 0;
     line.snapshot = [&](const QJsonObject& now, const QString& of, QString& png) -> QString {
@@ -127,7 +142,7 @@ int main(int argc, char** argv) {
     ray.printed = [&](const QString& text) { hear({{"ray", text}}); };
     ray.said = [&](const QString& text) { hear({{"said", text}, {"from", "ray"}}), done(); };
     ray.refused = [&](const QString& why) { hear({{"refused", why}, {"from", "ray"}}); };
-    ray.changed = [&](const QString& what, const QJsonValue& to) { hear({{"changed", what}, {"to", to}}); };
+    ray.runs = [&](bool now) { hear({{"changed", "running"}, {"to", now}}); };
     line.openNavigator = [&]() -> QString {
         if (!server.isListening()) return "There is no socket for it: " + server.errorString();
         windows.push_back(child({}, [&](const QString& how) { hear({{"said", "The navigator " + how}, {"from", "navigator"}}), done(); }));

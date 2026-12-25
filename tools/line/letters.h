@@ -1,5 +1,5 @@
 #pragma once
-#include "../../src/apps/ray/picture_text.h"
+#include "../navigator/picture_text.h"
 #include <QByteArray>
 #include <QFont>
 #include <QFontDatabase>

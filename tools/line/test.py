@@ -25,6 +25,7 @@ with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
 for line in sys.stdin:
     with open(here + ".in", "a") as f: f.write(line)
     if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
+    if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
     if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more
 """
@@ -71,6 +72,7 @@ def by_text():
     assert "no longer follows from mass, iron" in all_of(script("state p12.radius 1\n"), "said")[-1]
     back = script("state p12.mass 2 jupiter\nundo\n")
     assert changed(back, "bodies")[-1] == changed(before, "bodies")[-1] and changed(back, "stated")[-1] == {}
+    assert "p12.mass: 635.6 earth -> 1.089 earth" in all_of(back, "said")[-1] and "body" not in all_of(back, "said")[-1], "undo does not say what it brought back"
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
     # A word that lacks something asks, takes the first letters, and ends with an empty line.
@@ -231,6 +233,27 @@ def with_windows(folder):
         until(lambda: any(a.get("said") == "Ray shows continents." for a in click.heard()), "nobody hears that the scene is there")
         assert not any("is-the-scene" in str(a) for a in click.heard() if "ray" not in a), "the question to Ray is heard"
         until(lambda: any("stands in for p12" in a.get("said", "") for a in click.heard()), "nothing says that this is not p12")
+        # The scene comes from what is known about p12, and changes with it. Who stands there stays there.
+        scene = lambda: [json.loads(a)[1] for a in whole.read("ray.in").splitlines() if a.startswith('["scene"')]
+        until(lambda: any(a.get("said") == "Ray shows p12." for a in click.heard()), "the scene of p12 does not come")
+        first = Path(scene()[0]).read_text()
+        click.send("state star.mass 0.6 sun")
+        until(lambda: '["goto","terra@1,2,3,4,5"]\n' in whole.read("ray.in"), "the camera does not come back")
+        sent = [json.loads(a)[0] for a in whole.read("ray.in").splitlines()]
+        assert sent[-4:] == ["copy-address", "scene", "is-the-scene-there", "goto"] and len(scene()) == 2 and Path(scene()[1]).read_text() != first, sent
+        said = lambda: "\n".join(a.get("said", "") for a in click.heard())
+        until(lambda: "back to where you stand" in said(), "nothing says that Ray loads")
+        assert "star.class: G -> K\n" in said() and "p12.water: may be liquid -> frozen" in said(), said()
+        # Several changes while Ray loads are one, and a change that p12 does not feel is none.
+        click.send("undo")
+        until(lambda: len(scene()) == 3, "undo does not reach Ray")
+        click.send("state star.mass 0.7 sun"), click.send("state star.mass 0.8 sun"), click.send("undo")
+        until(lambda: len(scene()) == 4, "a change while Ray loads gets lost")
+        time.sleep(1), click.send("undo")
+        until(lambda: len(scene()) == 5, "undo does not reach Ray")
+        click.send("state p4.mass 200")
+        time.sleep(1)
+        assert len(scene()) == 5 and Path(scene()[4]).read_text() == first != Path(scene()[3]).read_text(), "Ray loads for nothing"
         whole.type("turn 90")
         until(lambda: '["turn",90]\n' in whole.read("ray.in"), "Ray's own words do not reach it")
         whole.type("ray turn 70")
@@ -245,7 +268,7 @@ def with_windows(folder):
         until(lambda: {"changed": "running", "to": False} in click.heard(), "nobody hears that Ray has ended")
         assert alive(whole.pids("window")[0]) and whole.run.poll() is None
         click.send("go p12 orbit")
-        until(lambda: any("still loading" in a.get("said", "") for a in click.heard()), "nothing says that Ray has to load first")
+        until(lambda: any("Ray starts" in a.get("said", "") for a in click.heard()), "nothing says that Ray has to load first")
         until(lambda: len(whole.pids("ray")) == 2 and '["viewpoint","orbit"]\n' in whole.read("ray.in"), "Ray does not come back")
 
         # The window ends, and another one opens.
@@ -301,7 +324,7 @@ def two_navigators(folder):
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
-            assert two.panes() == ["Figure Line"], "a new window does not look as it should"
+            until(lambda: two.panes() == ["Figure Line"], "a new window does not look as it should")
             one = Navigator(folder, "--values")
             one.follows("p4.m1")
             until(lambda: one.panes() == ["Figure Line Values"], "the values do not open")

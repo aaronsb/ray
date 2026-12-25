@@ -8,7 +8,7 @@
 cmake -S tools/line -B build-line && cmake --build build-line
 ./build-line/ray_line 190                                  # alone, in the terminal
 ./build-line/ray_line 190 --navigator                      # with the window of the navigator
-./build-line/ray_line tools/system/kept-190.jsonl --navigator --scene continents --shown p12
+./build-line/ray_line tools/system/kept-190.jsonl --navigator --shown p12 # with Ray after go p12 coast
 printf 'at p4\nup\nstate p4.mass 2 jupiter\n' | ./build-line/ray_line 190 --json
 ctest --test-dir build-line
 ```
@@ -37,7 +37,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - **An empty line repeats** the last command. Tab completes words, bodies and properties. In the window, the answers to a question can be clicked.
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
-- **A stated value overrules its cause.** The answer names what it no longer follows from.
+- **A stated value overrules its cause.** The answer names what it no longer follows from, and what else changed for this body and for the one that Ray shows.
 - **A filter** has conditions such as `class=ice`, `mass>1` and `air`, in the usual unit of a value. A name alone means that a body has some of it. A word such as `ice` finds `ice and rock` too, unless a body has just that word. The table leaves out what the filter holds back.
 - **Filter and position belong to the view.** Everybody sees the same, and `undo` leaves them alone.
 - **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.
@@ -48,6 +48,12 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
 - The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body of the system at the beginning. They may arrive later. A body that has changed since shows none.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
+
+## What Ray shows
+
+`--shown p12` names the one body that Ray can show, with its own planet standing in for it. [tools/looks](../looks) turns the bodies into a scene file and says in words what Ray cannot show. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs.
+
+After each change of the system the scene is made again. If it is another one and Ray shows p12, Ray loads it, which takes about ten seconds. If only the light and the air changed, the line asks Ray for the address of its camera first (`copy-address`) and sends the camera back there (`goto`), so somebody stays where they stand, but has to press F7 again to walk. If the ground changed too, the camera goes to the last named place. Several changes while Ray loads are one.
 
 ## The window
 
@@ -83,7 +89,7 @@ A line that begins with a tab asks what Tab would make of the rest. Only who ask
 
 ## What ties it to Ray
 
-[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [screen.cpp](screen.cpp) borrows the prompt from `terminal.cpp`, and [letters.h](letters.h) the letters of the figure from `picture_text.h`, as the navigator does. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
+[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [screen.cpp](screen.cpp) borrows the prompt from `terminal.cpp`, and [letters.h](letters.h) shares the letters of the figure with `tools/navigator`. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
 
 ## What it does not do yet
 

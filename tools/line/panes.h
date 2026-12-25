@@ -60,7 +60,7 @@ class FigurePane : public QWidget {
     QTemporaryDir folder;
     QProcess drawing;
     QTimer soon;
-    bool stale = false;
+    bool busy = false, stale = false, written = false; // written: its data are those of now
     // While somebody moves along the strip, only this pane knows where it is.
     bool moving = false;
     double from = 0, begun = 0;
@@ -68,7 +68,7 @@ class FigurePane : public QWidget {
     void move(double to, bool over);
     void wheelEvent(QWheelEvent*) override;
     void draw();
-    void take(int code);
+    void take(const QString& error);
     void ask(const QPoint& at, const QString& id);
     void resizeEvent(QResizeEvent*) override { soon.start(); }
 };

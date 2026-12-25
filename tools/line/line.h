@@ -20,6 +20,13 @@ class Line {
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
     QString shown;                                      // the body for which the scene in Ray stands in
+    // What Ray can show of a body, as a file for it that is new whenever something in it is.
+    struct Scene {
+        QString file, ground; // ground: is the same as long as somebody can stay where they stand
+        QStringList places, said;
+        QString refused; // why there is nothing to see
+    };
+    std::function<Scene(const QJsonArray& bodies, const QString& of)> scene;
     // A folder with pictures of these bodies, as ID.png, or nothing.
     std::function<QString(const QStringList&)> pictures;
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
@@ -67,21 +74,29 @@ class Line {
     QJsonArray about;                      // lines of the data that speak of the whole system
     QMap<QString, QJsonObject> first;      // the bodies as they were at the beginning
     QString plates;
-    bool explained = false; // that Ray's planet stands in for another
+    Scene world;   // of the body that Ray can show
+    QString place; // the last one that somebody went to
+    QStringList explained; // what was said about it
+    QStringList news;      // for people, once a command is done
+    void explain();        // what is new about it
+    void follow();         // Ray shows the world as it is now
     void findPlates();
     QMap<QString, QStringList> properties; // by kind
     QStringList history, waiting; // waiting: the words of a command that lacks something
     QString question, last;
     Ask asked;
 
-    QStringList places() const { return ray ? ray->places() : QStringList(); }
     const Body* body(const QString& id) const;
     QStringList ids() const;
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well
     Ran make(const State& of, const QStringList& more = {}) const;
     static QString read(State& to, const QString& file);
     QStringList split(const QString& text) const;
+    QJsonArray data() const;
+    static QString text(const Body& of, const QString& property);
     QString now(const QString& id, const QString& property) const;
+    // What one asks for first, where these bodies have another value than before.
+    QStringList differences(const std::vector<Body>& old, const QStringList& of, const QString& without = {}) const;
     QStringList causes(const QString& id, const QString& property) const;
     QJsonObject json() const;
     void ask(const Ask& next);

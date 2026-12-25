@@ -4,6 +4,7 @@
 #include "../../src/apps/ray/scene_files.h"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QFile>
 #include <QRegularExpression>
 #include <csignal>
 #ifdef Q_OS_LINUX
@@ -55,22 +56,60 @@ void Ray::hear(const QString& text) {
     static const QString no = "Rejected scene command: ";
     if (text.startsWith(no) && text.contains(question)) {
         ready = true;
-        return said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
+        said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
+        if (!next.file.isEmpty()) show(next.file, next.place, next.stay);
+        return;
+    }
+    if (locating) {
+        static const QRegularExpression address("^(?:Copied|The address is) (.+)$");
+        const auto found = address.match(text);
+        if (found.hasMatch() || text.startsWith(no)) return open(found.captured(1));
     }
     if (text.startsWith(no)) return refused(text.mid(no.size()));
     printed(text);
     if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
 }
 
+void Ray::write(const QStringList& words) { process->write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n"); }
+
+void Ray::show(const QString& file, const QString& place, bool stay) {
+    // Once it is lost where somebody stands, it stays lost.
+    next = {file, place, stay && (next.file.isEmpty() || next.stay)};
+    if (!running()) return open();
+    if (!ready || locating) return;
+    if (!next.stay) return open();
+    locating = true;
+    write({"copy-address"});
+}
+
+// Without an address the camera goes to the named place.
+void Ray::open(const QString& address) {
+    const auto [file, place, stay] = std::exchange(next, {});
+    locating = false;
+    scene = file;
+    if (running()) write({"scene", scene}), probe();
+    else start();
+    address.isEmpty() ? write({"viewpoint", place}) : write({"goto", address});
+}
+
+QStringList Ray::places(const QString& text) {
+    static const QRegularExpression form(R"re(^\s*\(viewpoint\s+([^\s()"]+))re", QRegularExpression::MultilineOption);
+    QStringList names;
+    for (auto all = form.globalMatch(text); all.hasNext();) names << all.next().captured(1);
+    return names << "home";
+}
+
 void Ray::start() {
-    asked.invalidate();
+    asked.invalidate(), locating = false;
     process = child([this](const QString& text) { hear(text); }, [this](const QString& how) {
         said("Ray " + how);
-        changed("running", false);
+        next = {}, locating = false;
+        runs(false);
     });
     process->start(program, {"--view", "--control-stdin", "--scene", scene});
     probe();
-    changed("running", true);
+    said("Ray starts, and shows its scene in some ten seconds.");
+    runs(true);
 }
 
 QString Ray::run(const QString& typed) {
@@ -78,22 +117,17 @@ QString Ray::run(const QString& typed) {
     if (!wrong.isEmpty()) return wrong;
     if (const auto why = commands::refusal(args); !why.isEmpty()) return why;
     if (args[0] == "scene" && args.size() > 1) {
-        const auto next = findScene(args[1].toString(), QDir(QStringLiteral(RAY_SCENE_DIR)));
-        if (next.file.isEmpty()) return next.problem;
-        scene = next.file;
-        names.clear();
-        static const QRegularExpression form(R"re(^\s*\(viewpoint\s+([^\s()"]+))re", QRegularExpression::MultilineOption);
-        if (QFile file(scene); file.open(QIODevice::ReadOnly))
-            for (auto all = form.globalMatch(QString::fromUtf8(file.readAll())); all.hasNext();) names << all.next().captured(1);
-        names << "home";
-        changed("places", QJsonArray::fromStringList(names));
+        const auto found = findScene(args[1].toString(), QDir(QStringLiteral(RAY_SCENE_DIR)));
+        if (found.file.isEmpty()) return found.problem;
+        scene = found.file, next = {}, locating = false;
         if (!running()) return start(), QString();
     }
     if (scene.isEmpty()) return "Ray is not here. scene NAME starts it.";
     // It reads what waits for it once the scene shows.
-    if (!running()) start();
+    const bool here = running();
+    if (!here) start();
     const bool other = args[0] == "scene" && args.size() > 1;
-    if (!ready) said("Ray is still loading, and does this once its scene shows.");
+    if (here && !ready) said("Ray is still loading, and does this once its scene shows.");
     else if (!other) asked.start();
     process->write(QJsonDocument(args).toJson(QJsonDocument::Compact) + "\n");
     if (other) probe();
@@ -101,8 +135,12 @@ QString Ray::run(const QString& typed) {
 }
 
 // A jump. A flight there would only need another word here.
-QString Ray::go(const QString& place) { return run("viewpoint " + place); }
+QString Ray::go(const QString& place) {
+    if (!next.file.isEmpty()) next.place = place;
+    return run("viewpoint " + place);
+}
 
+QString Ray::scenes() { return QStringLiteral(RAY_SCENE_DIR); }
 bool Ray::knows(const QString& word) { return commands::find(word); }
 QStringList Ray::words() { return commands::names(); }
 QString Ray::help(const QString& about) { return commands::help(about.isEmpty() ? "help" : "help " + about, 100).trimmed(); }
