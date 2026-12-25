@@ -33,6 +33,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
+| `mapping NAME CHANGE` | change which light becomes which color, or `copy`, `save`, `rename` and `remove` one |
 | `navigator` | open a window. There can be several |
 | `ray COMMAND` | a command of Ray |
 | `help [WORD]`, `quit` | |
@@ -85,7 +86,21 @@ A mapping says which light becomes which color, in nanometers. It is a file `NAM
   (band (at 850) (width 100) (falloff 20) (to 610)))
 ```
 
-Five come along in [mappings](mappings): `eye`, `near-infrared`, `vegetation`, `titan` and `h-alpha`. Nothing writes over them. A copy in one's own folder with the same name stands before them. A file with a fault is left out, and the line names the file, the line and the word. The windows get all of them as data. **They are to look at:** Ray cannot draw other light yet.
+Five come along in [mappings](mappings): `eye`, `near-infrared`, `vegetation`, `titan` and `h-alpha`. Nothing writes over them. One in one's own folder with the same name stands before them. A file with a fault is left out, and the line names the file, the line and the word. The windows get all of them as data. **They are to look at:** Ray cannot draw other light yet.
+
+The word `mapping` changes them:
+
+| Word | What it does |
+| --- | --- |
+| `mapping NAME band 1 at 860` | also `width`, `falloff` and `to`, several in a row if you like |
+| `mapping NAME range 1 to 450 640` | or `from` |
+| `mapping NAME add band 700 40 10 610`, `add range 700 1000 450 640` | at, width, falloff, to, or both ends of from and to |
+| `mapping NAME drop band 2` | or a range |
+| `mapping copy NAME [NEW]` | a copy to change |
+| `mapping save [NAME]` | writes it, the chosen one without a name |
+| `mapping rename NAME NEW`, `mapping remove NAME` | for one's own |
+
+An edit of one that comes along makes a copy, such as `vegetation-2`, and that one is looked at from then on. An edit counts at once, and `save` writes `NAME.mapping`, whole or not at all. What else stands in a file stays word for word. A file with a fault, or with remarks in the mapping that would get lost, is not written, and the line offers another name. `undo` takes back each of these steps, `remove` and `save` too, unless somebody has changed the file since. What is not saved is gone when the program ends.
 
 ## What Ray shows
 
@@ -107,7 +122,7 @@ It opens with the figure above and the line below, and the border between them c
 
 **One pane is the active one, and it alone gets the keys.** A click into a pane or on its tab makes it so, and F6 changes between the line and the pane that was active before it. The active pane has a rule along its top edge and the accent color. In the others the accent is gray: the underline of the tab, the marks in the figure, the prompt and its cursor. A refused command keeps its color. In the system and light panes the arrows move a figure that does not fit. "State a value" in a menu makes the line the active one, since it asks for something to type. [active.h](active.h) does this for all panes alike.
 
-**system**, **light** and **orbits** at the top are panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, or at the one that Ray shows while no planet is chosen, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
+**system**, **light** and **orbits** at the top are panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, or at the one that Ray shows while no planet is chosen, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. One can take hold of a mapping there: of a band at its middle, its edges and its corners, of its end above, and of both ends of a range. A label at the hand says the wavelength or the width, and the colors follow at once. The numbers in the table can be typed, and the words at the upper right are those of [the line](#mappings). The line hears one command when the hand lets go. A mark at the name says that it is not saved. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
 
 The orbits pane ([orbits.h](orbits.h)) shows the system in space, with the axes of Ray: x to the right, y up, z toward the viewer.
 

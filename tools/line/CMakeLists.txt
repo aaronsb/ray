@@ -17,7 +17,7 @@ add_subdirectory(${LOOKS} looks)
 
 # These three files are Ray's. README.md says what else ties this folder to it.
 set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp ${ROOT}/src/apps/ray/stats.cpp)
-add_executable(ray_line main.cpp line.cpp entries.cpp filter.cpp mapping.cpp settings.cpp ray.cpp screen.cpp ${SHARED})
+add_executable(ray_line main.cpp line.cpp entries.cpp filter.cpp mapping.cpp edits.cpp settings.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")
 target_link_libraries(ray_line PRIVATE looks Qt6::Gui Qt6::Network)
 add_executable(ray_navigator window.cpp active.cpp panes.cpp past.cpp light.cpp loading.cpp orbits.cpp)
@@ -36,9 +36,14 @@ add_executable(entry_test entry_test.cpp)
 target_link_libraries(entry_test PRIVATE Qt6::Widgets)
 add_test(NAME entry COMMAND entry_test)
 
+add_executable(light_test light_test.cpp light.cpp panes.cpp past.cpp)
+target_link_libraries(light_test PRIVATE Qt6::Widgets Qt6::Network)
+
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
     add_test(NAME line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test.py ${CMAKE_BINARY_DIR})
+    add_test(NAME light COMMAND light_test ${ROOT}/tools/navigator/spectrum.py)
+    add_test(NAME mapping COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mapping.py ${CMAKE_BINARY_DIR})
     add_test(NAME settings COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_settings.py ${CMAKE_BINARY_DIR})
     add_test(NAME amount COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_amount.py ${CMAKE_BINARY_DIR})
 endif()

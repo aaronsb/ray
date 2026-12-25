@@ -152,6 +152,22 @@ Line::Line() {
                  if (w.size() < 2 && !k.quiet) names << k.name;
              return names;
          }},
+        {"mapping", "mapping NAME CHANGE", "Change which light becomes which color: band 1 at 860, range 1 to 450 640, add band 700 40 10 610, drop band 2. Or mapping copy, save, rename, remove NAME. One that comes along stays as it is, and a copy of it changes.",
+         [this](const QStringList& w) {
+             const auto next = MappingEdits::next(w.mid(1), mappings);
+             return Ask{next.question, "mapping", next.options};
+         },
+         [this](const QStringList& w, QString& said) -> QString {
+             if (!settings) return "Nothing here keeps mappings.";
+             findMappings();
+             auto chosen = settings->value("mapping");
+             MappingEdits::Step step;
+             if (const auto why = edits.run(w.mid(1), mappings, chosen, said, step); !why.isEmpty()) return why;
+             findMappings();
+             choose(chosen);
+             before.push_back({state, step});
+             return {};
+         }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
@@ -226,7 +242,16 @@ Line::Line() {
         {"undo", "undo", "Take back the last change.", none,
          [this](const QStringList&, QString& said) -> QString {
              if (before.empty()) return "There is nothing to take back.";
-             const auto old = before.back();
+             if (const auto step = before.back().mapping) {
+                 if (const auto why = edits.back(*step); !why.isEmpty()) return why;
+                 findMappings();
+                 // Whoever looks at another one meanwhile goes on looking at it.
+                 if (const auto is = settings->value("mapping"); is == step->then || (!is.isEmpty() && !mappings.find(is))) choose(step->chosen);
+                 before.pop_back();
+                 said = "taken back: " + step->what;
+                 return {};
+             }
+             const auto old = before.back().state;
              const auto kept = before;
              const auto now = state;
              const auto were = bodies;
@@ -361,7 +386,7 @@ QString Line::change(const State& wanted, QString& said) {
     // A statement can push away the body that one looks at.
     if (std::none_of(made.begin(), made.end(), [&](const auto& b) { return b.id == next.at; })) next.at = made[0].id;
     const auto was = json();
-    if (!(next == state)) before.push_back(state);
+    if (!(next == state)) before.push_back({state});
     if (next.at != state.at || next.seed != state.seed) from = 0;
     // The same name is another body in another system. Ray goes on showing the old one.
     if (next.seed != state.seed && !bodies.empty()) {
@@ -472,10 +497,15 @@ void Line::findPlates() {
 }
 void Line::findMappings() {
     const auto was = mappings;
-    if (readMappings) mappings = readMappings();
+    if (readMappings) mappings = readMappings(), edits.over(mappings);
     if (mappings.json() != was.json() && tell) tell({{"changed", "mappings"}, {"to", mappings.json()}});
     for (const auto& f : mappings.faults)
         if (!was.faults.contains(f)) news << f;
+}
+void Line::choose(const QString& mapping) {
+    if (settings->value("mapping") == mapping || !settings->set("mapping", mapping).isEmpty()) return;
+    if (keep) keep();
+    if (tell) tell({{"changed", "settings"}, {"to", remembered()}});
 }
 QJsonObject Line::remembered() const {
     QJsonObject all;
