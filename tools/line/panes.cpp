@@ -441,7 +441,7 @@ void LinePane::note(const QString& text) { past->note(text); }
 // Drawn here once more, for the width of the history, since letters of whole
 // pixels do not shrink well. It stays as it was.
 void LinePane::put(const QString& of) {
-    if (!pictures++ && grow) grow();
+    if (!pictures++ && past->sight() < past->lines(12) && grow) grow();
     const auto file = folder.filePath(QString("snapshot-%1").arg(pictures));
     if (const auto why = figure::write(file + ".jsonl", link.now, of); !why.isEmpty()) return note(why);
     const int place = past->note("the figure is being drawn"); // more lines may come before it is there
@@ -461,15 +461,18 @@ void LinePane::put(const QString& of) {
 
 // A body drawn large is there already, and only gets smaller here.
 void LinePane::paste(const QString& file, const QString& of) {
-    if (!pictures++ && grow) grow();
+    if (!pictures++ && past->sight() < past->lines(12) && grow) grow();
     QImage picture(file);
     if (picture.isNull()) return note("The picture of " + of + " cannot be read.");
-    const double fine = devicePixelRatioF() / letters::whole(devicePixelRatioF());
-    const QSize room(int(past->room() * fine), int(std::max(past->sight(), past->lines(8)) * fine));
-    if (picture.width() > room.width() || picture.height() > room.height()) picture = picture.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    picture.setDevicePixelRatio(fine);
-    past->picture(past->note(of), picture);
-    if (link.tell) link.tell(QString("{\"pasted\":\"%1\",\"width\":%2}").arg(of).arg(picture.width()));
+    const int place = past->note(of);
+    QTimer::singleShot(100, this, [=, this]() mutable { // the pane has its new height then
+        const double fine = devicePixelRatioF() / letters::whole(devicePixelRatioF());
+        const QSize room(int(past->room() * fine), int(std::max(past->sight(), past->lines(8)) * fine));
+        if (picture.width() > room.width() || picture.height() > room.height()) picture = picture.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        picture.setDevicePixelRatio(fine);
+        past->picture(place, picture);
+        if (link.tell) link.tell(QString("{\"pasted\":\"%1\",\"width\":%2}").arg(of).arg(picture.width()));
+    });
 }
 
 // ---- The values
