@@ -15,7 +15,7 @@ Ray **traces** what is large on the screen. For each pixel it sends a ray from t
 
 This fails for a tree far away. Its leaves are smaller than a pixel, so a ray hits or misses a leaf by chance, and the tree flickers. There Ray draws **splats**: soft, see-through ellipsoids whose thickness falls off along a bell curve, a Gaussian. One splat stands for one leaf or for thousands, and it covers its pixels smoothly.
 
-A **land** is a landscape that Ray makes from a number, such as the planet. These pages call every other scene a **room**. A room uses rays alone. A land uses both, and both end up in the same picture, sorted by **depth**, which is how far away a thing is along the view. Splats of another kind, from a photographed scene, are described in the [rendering pipeline](splats/pipeline.md).
+A **land** is a landscape that Ray makes from a few numbers, such as the planet. These pages call every other scene a **room**. A room uses rays alone. A land uses both, and both end up in the same picture, sorted by **depth**, which is how far away a thing is along the view. Splats of another kind, from a photographed scene, are described in the [rendering pipeline](splats/pipeline.md).
 
 ## One frame from start to end
 
@@ -100,9 +100,9 @@ Vulkan has a remedy, the specialization constant. It is a number that is filled 
 
 The small one draws land without shapes. The matte one also knows the shadows of shapes, and shapes that are matte, which means without gloss, mirror or glass, and the whole one knows everything. The small one counts 17,064 lines of SPIR-V, the language between source and driver, against 39,161 for the whole one. These numbers are for the camera step of commit c6279cb, with all constants filled in by `spirv-opt`.
 
-At first one stone anywhere in a scene brought back the whole shader for every pixel. Now the `air` step works out for each block of 16 × 16 pixels what its rays could meet: a shape, only the shadow of one, or neither. All three programs run over the picture, and each skips the blocks that belong to the others. A land without any shape needs no blocks. There the small program draws everything.
+At first one stone anywhere in a scene brought back the whole shader for every pixel. Now the `air` step works out for each block of 16 × 16 pixels what its rays could meet: a shape, only the shadow of one, or neither. All three programs run over the picture, and each skips the blocks that belong to the others. A land without any shape or mesh of its own needs no blocks. There the small program draws everything.
 
-Ray makes the small programs only for a land without a floor, glowing shapes, point lights or spotlights. The lamps of a land are none of these, so the small one draws the whole [town](how-light-gathers.md#a-town-of-lamps).
+Ray makes the small programs for a land without a floor, glowing shapes, point lights or spotlights. A room gets one too if it has at least 32 meshes, all of them matte, and no shapes, physics, caustics or any of those lights. The lamps of a land are none of these, so the small one draws the whole [town](how-light-gathers.md#a-town-of-lamps).
 
 | The box in the meadow | Who draws what |
 | --- | --- |
@@ -137,7 +137,7 @@ There is a shorter way. A card shows a part of its memory to the processor throu
 
 | What | Size | How it is used |
 | --- | ---: | --- |
-| Splats of models and of all tiles | 24 million of 56 bytes for tiles, 1.3 GB | The buffer is divided into pages of 256 splats, and a finished tile is written straight into any free ones. Pages become free once no frame that the card still works on can read them. See [tile_pages.h](../src/apps/ray/tile_pages.h) |
+| Splats of models and of all tiles | 24 million of 56 bytes for tiles, 1.3 GB | The buffer is divided into pages of 256 splats, and a finished tile is written straight into any free ones. When room gets short, the tiles that have been out of use longest give their pages back, but only once no frame that the card still works on can read them. See [tile_pages.h](../src/apps/ray/tile_pages.h) |
 | Maps of shadows, leaves, hills and clouds | 128 MiB for the shadows of plants alone | Threads draw a new map and write it into a spare buffer on the card. When it is done, the card copies it over the old one. See `refreshMaps` |
 | Photographed scenes | 144 bytes for each splat | Written once when the scene loads. See `createDirectBuffer` |
 

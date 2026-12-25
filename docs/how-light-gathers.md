@@ -99,7 +99,7 @@ A new splat has sent no ray yet. It starts with an estimate. The first source is
 
 New rays follow the same idea. A splat without a ray queues one at once. One with a few rays does so in every eighth frame on average, and from 12 rays on in every 128th. When 15 rays are reached, the oldest lose weight, so a slow change still gets through. The [step `sunrays`](how-it-works.md#one-frame-from-start-to-end) sends up to 524,288 of these rays per frame.
 
-Beyond 250 m a splat sends no rays and takes its share from the map, which costs nothing more. The map is coarser than rays. In a test on 24 December 2026, with the view from the ridge toward the sun and no light of the sky, trees traced as triangles came out up to 28 % brighter in green with the map than with rays at every distance.
+Beyond 250 m a splat sends no rays and takes its share from the map, which costs nothing more. The map is coarser than rays. In a test on 24 December 2026, without the light of the sky, trees traced as triangles came out 9 to 28 % brighter in green on average with the map than with rays at every distance, depending on the view and the sun. Such trees go over to the map between 120 and 280 m.
 
 | In the second frame | After some seconds |
 | --- | --- |

@@ -30,7 +30,7 @@ The planet starts in a wooded valley at 43.7 degrees north. Open land lies to th
 
 ## Land in tiles
 
-The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from the seed and its place alone, and tiles of the same size agree on the points along their shared edge.
+The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from its place and the numbers in the scene alone, and tiles of the same size agree on the points along their shared edge.
 
 [live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile, and coasts earlier when seen from high up. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
 
@@ -62,7 +62,7 @@ Bushes, ferns and grass only grow up to 230 m from the camera.
 
 The air reaches up to 100 km. Molecules scatter blue light, haze near the ground scatters all colors, and ozone takes away some orange. [air.glsl](../shaders/includes/field/air.glsl) adds up that light along the view, which gives the blue sky, the red of a low sun and the thin blue edge seen from orbit. Hills and clouds cast shadows into the air, so shafts of light show between clouds.
 
-[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. In a scene that does not name its weather, all are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds of clouds and storms, see [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
+[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. In a scene that does not name its weather, all are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds of clouds, storms among them, see [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
 
 ## Light
 
@@ -121,7 +121,7 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Limits
 
-- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the sun, the haze and the wind.
+- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
 - **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics.** The loader refuses a planet together with physics.
