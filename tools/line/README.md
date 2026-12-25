@@ -111,7 +111,7 @@ The word `mapping` changes them:
 | `mapping save [NAME]` | writes it, the chosen one without a name |
 | `mapping rename NAME NEW`, `mapping remove NAME` | for one's own |
 
-An edit of one that comes along makes a copy, such as `vegetation-2`, and that one is looked at from then on. An edit counts at once, and `save` writes `NAME.mapping`, whole or not at all. What else stands in a file stays word for word. A file with a fault, or with remarks in the mapping that would get lost, is not written, and the line offers another name. `undo` takes back each of these steps, `remove` and `save` too, unless somebody has changed the file since. What is not saved is gone when the program ends.
+An edit of one that comes along makes a copy, such as `vegetation-2`, and that one is looked at from then on. An edit counts at once, and `save` writes `NAME.mapping`, whole or not at all. What else stands in a file stays word for word. A file with a fault, or with remarks in the mapping that would get lost, is not written, and the line offers another name. `undo` takes back each of these steps, `remove` and `save` too, unless somebody has changed the file since. What is not saved stays for the next time, as `NAME.draft` beside the mappings.
 
 ## What Ray shows
 
@@ -129,9 +129,11 @@ A figure that does not fit can be pulled along with the mouse, or moved with the
 
 It opens with the figure above and the line below, and the border between them can be dragged. A right click offers what one can do with a body, and under "Panes":
 
-- **Values** shows the values of the body one looks at, the best known and the stated ones first, and the others after "more". A click on one asks why.
+- **Values** shows the values of the body one looks at, the best known and the stated ones first, and the others after "more". A click on one asks why. While it is open, the figure of a body that nothing circles leaves out its table of values.
 - **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window.
 - **All on the desktop** takes every pane out at once and leaves the line in the window. The same again brings them back, and "As at first" does so from anywhere.
+
+**`set size 1.5`** makes the letters and figures of the window larger, from 1 to 3 in steps of a quarter, and the line remembers it. Ctrl and +, Ctrl and - and Ctrl and 0 do the same, and so does Ctrl with the wheel over the line. Without the setting the size follows the screen: 1.5 on one with 130 pixels per inch or 2000 pixels of height at a scale of 1. A figure is drawn for its size, and where the pane is too narrow for it, the window grows, and the pane scrolls once the screen is full. All text has one size, and a heading twice that. In between whole sizes the letters have smooth edges, since their stems would be uneven otherwise. Ray's own window stays as it is. In the code, `letters::font()` and `letters::unit()` in [letters.h](letters.h) know the size.
 
 **One pane is the active one, and it alone gets the keys.** A click into a pane or on its tab makes it so, and F6 changes between the line and the pane that was active before it. The active pane has a rule along its top edge and the accent color. In the others the accent is gray: the underline of the tab, the marks in the figure, the prompt and its cursor. A refused command keeps its color. In the system and light panes the arrows move a figure that does not fit. "State a value" in a menu makes the line the active one, since it asks for something to type. [active.h](active.h) does this for all panes alike.
 

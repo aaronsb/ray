@@ -132,8 +132,7 @@ def locked(body):
 
 def arrow_left(g, x, y):
     """The sign for a body that always turns one side to what it circles."""
-    for i in range(5):
-        g.line(x + i, y - i, x + i, y + i)
+    g.path([(x, y), (x + 4, y - 4), (x + 4, y + 4), (x, y)], fill="ink")
 
 
 def draw_body(g, body, x, y, radius, invented=False):
@@ -252,14 +251,20 @@ def round_step(v):
     return min((k * power for k in (1, 2, 5, 10)), key=lambda step: abs(step - v))
 
 
+SHOWN = ("class", "air", "water", "radius", "light", "day", "tilt")  # in the table
+
+
 class Scope:
     """The figure. Bodies in `hide` are left out, and those in `back` step back: they stay in their places, but pale.
 
     If the majors do not all fit, the figure shows a part of a longer strip, from the place `start` on, which counts
     in columns. Sizes and heights follow from the whole strip, so that nothing jumps while somebody pans.
+
+    valued: something beside the figure shows the values, so a body that stands alone does without its table. Several
+    keep theirs, since it compares them.
     """
 
-    def __init__(self, system, at=None, plates=None, above=False, width=1280, start=0, hide=(), back=()):
+    def __init__(self, system, at=None, plates=None, above=False, width=1280, start=0, hide=(), back=(), valued=False):
         if width < NARROWEST:
             raise ValueError(f"the figure needs a width of {NARROWEST} pixels or more")
         self.right = width - LEFT
@@ -319,7 +324,8 @@ class Scope:
         y = self.lines(y) + 10
         if not above:
             y = self.squares(y) + 6
-        y = self.table(y)
+        self.shown = [what for what in SHOWN if what != "water" or any(what in b.values for b in (self.root, *self.majors))]
+        y = self.table(y) if self.majors or not valued else y + 20
         if self.is_strip:
             self.edges(74, y - 27)
         self.g.height = int(self.legend(y) + 16)
@@ -564,9 +570,6 @@ class Scope:
         g = self.g
         g.line(LEFT, y + 4, self.right, y + 4)
         y += 18
-        self.shown = ["class", "air", "water", "radius", "light", "day", "tilt"]
-        if not any("water" in body.values for body in (self.root, *self.majors)):
-            self.shown.remove("water")
 
         def write(said, x, body, plain):
             g.text(x, y, said, "middle", "faint" if body.id in self.back else "thin" if plain else "ink")

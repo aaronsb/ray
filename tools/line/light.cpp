@@ -86,8 +86,9 @@ struct LightPane::Page : QWidget {
         p.fillRect(QRectF(x, within.top(), 1, within.height()), QColor(look.accent));
         p.setFont(letters::font(look.small, look.scale));
         const QFontMetricsF size(p.font(), this);
-        QRectF box(x + 6, std::clamp(hand.y() - 24, within.top(), within.bottom() - 20), size.horizontalAdvance(label) + 10, size.height() + 4);
-        if (box.right() > width()) box.moveRight(x - 6);
+        const double u = letters::unit(look.small, look.scale), high = size.height() + 4 * u;
+        QRectF box(x + 6 * u, std::clamp(hand.y() - high - 4 * u, within.top(), within.bottom() - high), size.horizontalAdvance(label) + 10 * u, high);
+        if (box.right() > width()) box.moveRight(x - 6 * u);
         p.fillRect(box, QColor(look.page)), p.setPen(QColor(look.ink));
         p.drawText(box, Qt::AlignCenter, label);
     }
@@ -126,7 +127,7 @@ struct LightPane::Page : QWidget {
         field->setFont(letters::font(look.small, look.scale)), field->setAlignment(Qt::AlignCenter);
         field->setStyleSheet(QString("QLineEdit { background: %1; color: %2; border: 1px solid %3 }").arg(look.page, look.ink, look.accent));
         auto room = out(area(place)).toAlignedRect();
-        const int wide = std::max(room.width(), 120), high = field->sizeHint().height();
+        const int wide = std::max(room.width(), int(120 * letters::unit(look.small, look.scale))), high = field->sizeHint().height();
         field->setGeometry(std::min(room.center().x() - wide / 2, width() - wide), room.center().y() - high / 2, wide, high);
         QObject::connect(field, &QLineEdit::returnPressed, this, [this, place] {
             const auto text = field->text().trimmed();
@@ -316,7 +317,7 @@ void LightPane::draw() {
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     auto all = question();
     asked = all, asked.remove("mappings");
-    all["width"] = std::max(figure::least, width), all["mode"] = look.mode;
+    all["width"] = std::max(int(std::ceil(figure::least * letters::size)), width), all["mode"] = look.mode, all["size"] = letters::size;
     // The program remembers what it was asked, so the other one has to go.
     all["raw"] = QJsonValue(), all["draw"] = QJsonValue(), all["map"] = folder.filePath("map");
     all[look.mode == "dark" ? "raw" : "draw"] = folder.filePath("light");

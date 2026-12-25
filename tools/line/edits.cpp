@@ -48,8 +48,57 @@ QString open(const Mapping& m, const QString& form, Read& to) {
     if (!form.isEmpty() && to.text.mid(it->begin, it->end - it->begin) != form) return "Somebody has changed " + m.name + " in " + m.file + " meanwhile, so it stays as it is.";
     return {};
 }
+// A draft as a file: the mapping, and what stood in the mapping's own file when the edit began.
+const QString origin = "; It changes this one, in ";
+QByteArray draftText(const MappingEdits::Draft& d) {
+    auto text = "; Not saved yet. mapping save " + d.mapping.name + " makes a mapping of it.\n" + written(d.mapping) + "\n";
+    if (!d.form.isEmpty()) text += origin + d.mapping.file + "\n" + d.form;
+    return text.toUtf8();
+}
 QString nm(double v) { return QString::number(v, 'g', 9) + " nm"; }
 } // namespace
+
+QStringList MappingEdits::load() {
+    QStringList faults;
+    for (const auto& file : QDir(folder).entryInfoList({"*.draft"}, QDir::Files, QDir::Name)) {
+        const auto name = file.completeBaseName(), path = file.filePath();
+        const auto raw = bytes(path).value_or(QByteArray());
+        const auto text = QString::fromUtf8(raw);
+        const auto cut = text.indexOf("\n" + origin);
+        QStringList wrong;
+        const auto all = readMappings(cut < 0 ? text : text.left(cut), path, wrong);
+        if (wrong.isEmpty() && (all.size() != 1 || all[0].name != name)) wrong << path + ": it does not hold the mapping " + name + ".";
+        if (!wrong.isEmpty()) {
+            faults << wrong[0], broken << name;
+            continue;
+        }
+        Draft d{all[0], {}};
+        d.mapping.own = d.mapping.unsaved = true, d.mapping.file.clear();
+        if (cut >= 0) {
+            const auto rest = text.mid(cut + 1 + origin.size());
+            d.mapping.file = rest.section('\n', 0, 0), d.form = rest.section('\n', 1);
+        }
+        drafts[name] = d, kept[name] = raw;
+    }
+    return faults;
+}
+
+void MappingEdits::keep() {
+    problem.clear();
+    for (const auto& name : kept.keys())
+        if (!drafts.contains(name)) {
+            if (const auto why = put(folder + "/" + name + ".draft", {}); !why.isEmpty()) problem = why;
+            else kept.remove(name);
+        }
+    for (auto it = drafts.begin(); it != drafts.end(); ++it) {
+        const auto path = folder + "/" + it.key() + ".draft";
+        const auto text = draftText(*it);
+        if (kept.value(it.key()) == text) continue;
+        if (broken.contains(it.key())) problem = path + " has a fault and stays as it is, so " + it.key() + " is not kept for the next time.";
+        else if (const auto why = put(path, text); !why.isEmpty()) problem = why + " So " + it.key() + " is not kept for the next time.";
+        else kept[it.key()] = text;
+    }
+}
 
 void MappingEdits::over(Mappings& read) const {
     for (const auto& d : drafts) {
@@ -64,7 +113,8 @@ QString MappingEdits::fresh(const QString& name, const Mappings& now) const {
     if (!form.match(name).hasMatch()) return "A name has small letters, digits and -.";
     if (verbs.contains(name) || name == "none") return name + " cannot be a name, since it is a word here.";
     if (now.find(name)) return "There is a mapping " + name + " already.";
-    if (QFileInfo::exists(folder + "/" + name + ".mapping")) return "There is a file " + folder + "/" + name + ".mapping already, and it stays as it is.";
+    for (const char* kind : {".mapping", ".draft"})
+        if (const auto path = folder + "/" + name + kind; QFileInfo::exists(path)) return "There is a file " + path + " already, and it stays as it is.";
     return {};
 }
 QString MappingEdits::free(const QString& name, const Mappings& now) const {
@@ -104,7 +154,7 @@ QString MappingEdits::run(const QStringList& w, const Mappings& now, QString& ch
     else if (verbs.contains(verb)) why = "mapping " + verb + " takes " + (verb == "copy" ? "NAME, and a new name if you like." : verb == "save" ? "NAME, or nothing for the chosen one." : verb == "rename" ? "NAME and the new name." : "NAME.");
     else why = edit(w, now, chosen, said);
     step.then = chosen, step.what = said.section('\n', 0, 0);
-    if (why.isEmpty()) return {};
+    if (why.isEmpty()) return keep(), QString();
     // Half of a change to several files is none.
     for (auto it = step.files.rbegin(); it != step.files.rend(); ++it) put(it->path, it->was);
     drafts = step.drafts, chosen = step.chosen, step.files.clear();
@@ -120,7 +170,7 @@ QString MappingEdits::back(const Step& step) {
             for (auto d = done.rbegin(); d != done.rend(); ++d) put(d->path, d->was);
             return why;
         }
-    drafts = step.drafts;
+    drafts = step.drafts, keep();
     return {};
 }
 

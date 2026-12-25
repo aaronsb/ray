@@ -26,7 +26,7 @@ class Line {
     std::function<void(const QJsonObject&)> tell;       // one change
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
     std::function<Mappings()> readMappings;             // the files as they are now
-    void keepMappings(const QString& folder) { edits.folder = folder; } // where the user's own ones stand
+    void keepMappings(const QString& folder) { edits.folder = folder, news << edits.load(); } // where the user's own ones stand
     std::function<void()> keep;                         // the settings have changed
     std::function<bool()> watched;                      // whether a window says that Ray loads
     void showing();                                     // Ray shows something else, or nothing

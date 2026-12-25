@@ -9,6 +9,7 @@
 #include <QLocalServer>
 #include <QMouseEvent>
 #include <QScrollArea>
+#include <cmath>
 #include <cstdio>
 
 int main(int argc, char** argv) {
@@ -135,6 +136,17 @@ int main(int argc, char** argv) {
     // However narrow a band is, each of its parts can be taken.
     hears(drag(place("pin", "width", 1, 1), 10, 1), "@light mapping mine band 1 width 21"), answered();
     before = heard.size(), click(place("verb", "save")), hears(next(before), "@light mapping save mine");
+    // With larger letters the places grow along, and a drag means the same.
+    for (const double size : {1.5, 2.}) {
+        const auto high = [&] { return shown["scales"].toArray()[1].toObject()["height"].toDouble(); }; // 196 at first
+        letters::size = size, pane.draw();
+        check(until([&] { return std::abs(high() - 196 * size) < 2; }), "the figure does not grow with the letters");
+        still = shown["places"].toArray();
+        hears(drag(place("pin", "width", 1, 1), 10, 1), "@light mapping mine band 1 width 21"), answered();
+        hears(drag(place("pin", "from 0", 1), -100, 1), "@light mapping mine range 1 from 900 1600"), answered();
+        hears(type(place("number", "at", 1), "600"), "@light mapping mine band 1 at 600");
+        if (argc > 2) mouse(QEvent::MouseMove, place("pin", "at", 1)), pane.grab().save(argv[2]);
+    }
     tell({{"changed", "settings"}, {"to", QJsonObject{{"mapping", "gone"}}}});
     check(until([&] { return shown["light"].toObject()["mapping"] == "eye"; }), "a mapping that is gone leaves no picture");
     check(troubles.isEmpty(), "trouble: " + troubles.join(", "));
