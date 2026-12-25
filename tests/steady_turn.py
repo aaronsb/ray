@@ -1,11 +1,12 @@
 """Vulkan check that small turns of the view keep the detail of clouds and forest.
 
 Run it from the project root, with the graphics card to itself, on a display of
-about 2500 by 1200 pixels. It says so when the card is too slow to tell.
+about 2500 by 1200 pixels. It ends with 77 when the card is too slow to tell.
 """
 from pathlib import Path
 import re
 import statistics
+import sys
 import tempfile
 import time
 
@@ -80,8 +81,8 @@ def test_small_turns_keep_detail(folder):
     # As in SplatRoom::step(), for an eye that stays in its place. A card that is
     # too slow at rest has given up detail before the turns, and is quick in them.
     if max(before, spent) > 15:
-        print("not tested: this card has no time left in this view")
-        return
+        print("not tested: this card has no time left in this view", flush=True)
+        sys.exit(77)  # skipped, neither passed nor failed
     assert len(widths) >= FRAMES, f"only {len(widths)} frames came in the turns"
     assert splats > 2.2e6, "the window is too small for the limit to matter"
     assert max(widths) <= 1.05 * width, f"splats grew from {width} to {max(widths)} px in a turn on the spot"
