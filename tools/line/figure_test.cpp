@@ -104,11 +104,11 @@ int main(int argc, char** argv) {
     link.now["at"] = "star", link.now["paints"] = false;
     for (const auto& l : link.listeners) l({{"changed", "at"}, {"to", "star"}});
     check(until([&] { return shows == "star" && places > 30; }), "the figure does not come back");
-    find("p4");
+    const auto there = find("p4"); // in this picture, which is another one than before
     check(names() == "near", "without a program that draws bodies it offers: " + names());
     // While the line asks for a body, a click is the answer.
     escape(), heard.clear();
-    link.now["asks"] = "body", click(p4);
+    link.now["asks"] = "body", click(there);
     check(until([&] { return !heard.isEmpty(); }) && heard[0] == "p4" && card.isEmpty(), "a click does not answer: " + heard.join(", "));
     if (!bad) printf("A click into the figure keeps a card, and its words lead on.\n");
     return bad ? 1 : 0;
