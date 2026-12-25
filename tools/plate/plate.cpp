@@ -44,7 +44,17 @@ static Body read(const std::string& line) {
     const auto skip = [&] { while (at < line.size() && (line[at] == ' ' || line[at] == ',' || line[at] == ':' || line[at] == '\t')) ++at; };
     const auto token = [&] {
         std::string out;
-        if (at < line.size() && line[at] == '"') {
+        if (at < line.size() && line[at] == '[') {
+            // A list, such as an error in both directions. Nothing here needs one.
+            bool quoted = false;
+            for (int deep = 0; at < line.size();) {
+                const char c = line[at++];
+                if (quoted && c == '\\') ++at;
+                else if (c == '"') quoted = !quoted;
+                else if (!quoted && c == '[') ++deep;
+                else if (!quoted && c == ']' && !--deep) break;
+            }
+        } else if (at < line.size() && line[at] == '"') {
             for (++at; at < line.size() && line[at] != '"'; ++at) out += line[at] == '\\' && at + 1 < line.size() ? line[++at] : line[at];
             ++at;
         } else while (at < line.size() && line[at] != ',' && line[at] != '}' && line[at] != ' ') out += line[at++];

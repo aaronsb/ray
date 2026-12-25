@@ -53,6 +53,11 @@ assert run({**EARTH, "id": "b"}, EARTH, STAR).stdout == earth.file, "the order o
 assert run({**STAR, "seed": 8}, EARTH).stdout != earth.file
 assert run(STAR, {**EARTH, "id": "b"}, name="b").stdout != earth.file
 
+# What stands beside a value does not disturb, lists and nested things least of all.
+beside = {**EARTH, "mass": {"value": 1, "error": [-0.1, [0.2, "]\\"}"]], "source": "Doe {2020}, [1]", "at": "https://example.org/?a={b}"}, "names": ["x", {"y": [1]}]}
+out = subprocess.run([sys.argv[1], "a", "96"], input=(json.dumps(STAR) + "\n" + json.dumps(beside)).encode(), capture_output=True)
+assert out.stdout == earth.file, out.stderr
+
 # A giant that turns in 10 hours is flat by about 7 %, and one that hardly turns is round.
 flat = 1 - giant.height() / giant.width()
 assert .05 < flat < .09, "flattened by %.3f" % flat
