@@ -254,7 +254,6 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
     n.asset.soft = true;
 }
 
-// Levels over the Gaussians of a tile.
 // Pieces of trees in a tile face any way, so their normal says nothing. It holds
 // what crownSky and crownSun in field/levels.glsl need instead: the area of
 // leaves over a unit of ground in steps of 1/16, how high the piece lies above
@@ -313,6 +312,7 @@ void RayRenderer::LiveLand::crowns(SplatLevels& splats, const QVector3D& up, boo
     }
 }
 
+// Levels over the Gaussians of a tile.
 void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const {
     if (pieces.empty()) return;
     QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
