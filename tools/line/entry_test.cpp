@@ -54,8 +54,26 @@ int main(int argc, char** argv) {
     press(Qt::Key_Return, "\r");
     check(sent == "se", "Enter takes the gray rest too");
     press(Qt::Key_Up), check(entry.text() == "at p4", "the history does not come back");
-    press(Qt::Key_Down), check(entry.text() == "se", "what one was typing is lost");
-    press(Qt::Key_Up);
+    press(Qt::Key_Down), check(entry.text() == "se", "what one was typing does not come back");
+    // After a click into the history its keys come here, but those that scroll stay there.
+    QWidget past;
+    past.installEventFilter(&entry);
+    const auto there = [&](int key, const QString& text = {}) {
+        QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier, text);
+        QApplication::sendEvent(&past, &e);
+    };
+    there(Qt::Key_Up), check(entry.text() == "at p4", "Up in the history does not recall");
+    there(Qt::Key_PageUp), check(entry.text() == "at p4", "Page Up does not stay with the history");
+    // The cursor has the color of whoever gets the keys.
+    const auto count = [&](const QColor& of) {
+        const auto image = drawn();
+        int all = 0;
+        for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) all += image.pixelColor(x, y) == of;
+        return all;
+    };
+    entry.cursor = [&] { return QColor(entry.resting ? "#102030" : "#ff6b4a"); };
+    check(count("#ff6b4a") > 5, "the cursor has not its color");
+    entry.resting = true, check(count("#102030") > 5 && !count("#ff6b4a"), "a cursor without the keys looks as if it had them");
     press(Qt::Key_Escape), check(entry.text().isEmpty() && entry.rest().isEmpty(), "Escape leaves something behind");
     // Ctrl+L empties the view and leaves the line alone, also when a click has gone into the history.
     int tidied = 0;

@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     Settings settings(options.value("settings"));
     line.settings = &settings;
     line.systems = QStringLiteral(LINE_ROOT "/tools/system");
+    line.keepMappings(settings.folder() + "/mappings");
     line.readMappings = [&] { return Mappings(QStringLiteral(LINE_ROOT "/tools/line/mappings"), settings.folder() + "/mappings"); };
     // Soon after a change, and at the end.
     QTimer writing;

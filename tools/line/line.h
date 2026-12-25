@@ -1,4 +1,5 @@
 #pragma once
+#include "edits.h"
 #include "entries.h"
 #include "filter.h"
 #include "mapping.h"
@@ -25,6 +26,7 @@ class Line {
     std::function<void(const QJsonObject&)> tell;       // one change
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
     std::function<Mappings()> readMappings;             // the files as they are now
+    void keepMappings(const QString& folder) { edits.folder = folder; } // where the user's own ones stand
     std::function<void()> keep;                         // the settings have changed
     std::function<bool()> watched;                      // whether a window says that Ray loads
     void showing();                                     // Ray shows something else, or nothing
@@ -88,7 +90,9 @@ class Line {
     std::vector<Word> words;
     const Word* find(const QString& name) const;
     State state;
-    std::vector<State> before;
+    // What undo takes back: another state, or what somebody did with a mapping.
+    struct Past { State state; std::optional<MappingEdits::Step> mapping = {}; };
+    std::vector<Past> before;
     // How everybody looks at it. It changes nothing, so undo leaves it alone.
     Filter filter;
     QStringList passing; // the bodies that the filter lets through
@@ -105,7 +109,9 @@ class Line {
     QString told;  // the body that Ray shows, as everybody has heard
     Scene world;   // of the body that Ray can show
     QString place; // the last one that somebody went to
-    Mappings mappings;
+    Mappings mappings; // also those that are not saved
+    MappingEdits edits;
+    void choose(const QString& mapping);
     void findMappings();
     QStringList explained; // what was said about it
     QStringList news;      // for people, once a command is done

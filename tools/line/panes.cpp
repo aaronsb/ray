@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QStyle>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QUrl>
@@ -71,7 +72,7 @@ void Link::menu(QMenu& menu, const QString& id) {
         for (const auto& p : places) word(there, p.toString() == "home" ? "where the scene starts" : p.toString(), "go " + id + " " + p.toString());
     }
     word(&menu, "Snapshot", "snapshot " + id);
-    word(&menu, "State a value", "state " + id);
+    menu.addAction("State a value", [this, id] { send("state " + id, "system"); if (typing) typing(); });
     word(&menu, "Why a value", "why " + id);
     no("Standpoint map: not made for a generated body yet");
     menu.addAction("Copy its data", [this, id] {
@@ -80,10 +81,39 @@ void Link::menu(QMenu& menu, const QString& id) {
     });
 }
 
+// ---- What is gray in a pane that is not the active one
+
+void rest(QWidget* w, bool is) {
+    w->setProperty("rest", is);
+    w->style()->unpolish(w), w->style()->polish(w), w->update();
+}
+
+QPixmap rested(const QPixmap& picture, const QJsonArray& where, const Look& look) {
+    auto image = picture.toImage().convertToFormat(QImage::Format_RGB32);
+    const QColor page(look.page), accent(look.accent), thin(look.thin);
+    const auto mixed = [&](const QColor& to, double part) { return qRgb(int(std::lround(page.red() + part * (to.red() - page.red()))), int(std::lround(page.green() + part * (to.green() - page.green()))), int(std::lround(page.blue() + part * (to.blue() - page.blue())))); };
+    for (const auto& w : where) {
+        const auto box = w.toArray();
+        const auto at = QRect(QPoint(box[0].toInt(), box[1].toInt()), QPoint(box[2].toInt(), box[3].toInt())) & image.rect();
+        for (int y = at.top(); y <= at.bottom(); ++y)
+            for (auto* p = reinterpret_cast<QRgb*>(image.scanLine(y)) + at.left(), *end = p + at.width(); p < end; ++p) {
+                // The edges of a line on the light page are mixed with it.
+                const double part = std::clamp(double(qRed(*p) - page.red()) / (accent.red() - page.red()), 0., 1.), green = std::clamp(double(qGreen(*p) - page.green()) / (accent.green() - page.green()), 0., 1.);
+                const double share = std::max(part, green);
+                const auto is = mixed(accent, share);
+                if (std::abs(qRed(is) - qRed(*p)) < 8 && std::abs(qGreen(is) - qGreen(*p)) < 8 && std::abs(qBlue(is) - qBlue(*p)) < 8) *p = mixed(thin, share);
+            }
+    }
+    auto done = QPixmap::fromImage(image);
+    done.setDevicePixelRatio(picture.devicePixelRatio());
+    return done;
+}
+
 // ---- The figure
 
 struct FigurePane::Page : QWidget {
-    QPixmap picture;
+    QPixmap picture, gray;
+    bool resting = false;
     QJsonArray places;
     std::function<void(const QString&)> chosen;
     std::function<void(const QString&, QPoint)> asked;
@@ -99,7 +129,7 @@ struct FigurePane::Page : QWidget {
     }
 
     Page() { setMouseTracking(true); }
-    void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, picture); }
+    void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, resting ? gray : picture); }
     // The smallest place that holds the point, a little wider than it is drawn.
     QString body(QPointF p) const {
         p *= picture.devicePixelRatio(); // the map counts the pixels of the picture
@@ -141,6 +171,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->addWidget(scroll);
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
+    setFocusProxy(scroll); // the arrows move it, if it is larger than the pane
     page->chosen = [this](const QString& id) { this->link.now["asks"].toString() == "body" ? this->link.send(id) : this->link.send("at " + id, "system"); };
     page->pulled = [this](double columns, bool over) {
         if (!moving) moving = true, begun = page->strip["from"].toDouble();
@@ -171,6 +202,8 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
 }
 
 FigurePane::~FigurePane() { figure::end(drawing); }
+
+void FigurePane::active(bool is) { page->resting = !is, page->update(); }
 
 void FigurePane::move(double to, bool over) {
     const double most = std::max(0., page->strip["of"].toDouble() - page->strip["columns"].toDouble());
@@ -231,6 +264,7 @@ void FigurePane::take(const QString& error) {
     } else return trouble("The figure cannot be read.");
     page->places = what["places"].toArray(), page->strip = what["strip"].toObject();
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
+    page->gray = rested(page->picture, what["accents"].toArray(), look);
     page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
     const auto bodies = what["bodies"].toArray();
@@ -245,6 +279,7 @@ void FigurePane::take(const QString& error) {
 
 LinePane::LinePane(Link& link, const Look& look, const QString& program)
     : link(link), look(look), program(program), past(new Past(look)), prompt(new QLabel(">")), choices(new QLabel), entry(new Entry) {
+    entry->cursor = [this] { return QColor(entry->resting ? this->look.thin : this->look.accent); };
     past->installEventFilter(entry);
     past->setMinimumHeight(past->lines(2));
     past->copy = [this](const QString& text) { QGuiApplication::clipboard()->setText(text), note("Copied: " + text); };
@@ -287,6 +322,11 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
         menu.exec(past->mapToGlobal(at));
     });
     link.listeners.push_back([this](const QJsonObject& change) { hear(change); });
+}
+
+void LinePane::active(bool is) {
+    past->active(is), rest(prompt, !is);
+    entry->resting = !is, entry->update();
 }
 
 int LinePane::lowest() const { return past->lines(8) + 12 + entry->sizeHint().height() + 4; }
@@ -347,6 +387,7 @@ void LinePane::put(const QString& of) {
 // ---- The values
 
 ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), title(new QLabel), rows(new QTreeWidget) {
+    setFocusProxy(rows);
     title->setFont(letters::font(look.large, look.scale)), title->setContentsMargins(8, 8, 8, 4);
     rows->setFont(letters::font(look.small, look.scale)), rows->setColumnCount(3), rows->setHeaderHidden(true), rows->setRootIsDecorated(false), rows->setIndentation(0);
     rows->setFrameShape(QFrame::NoFrame), rows->setFocusPolicy(Qt::NoFocus), rows->setSelectionMode(QAbstractItemView::NoSelection), rows->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -363,7 +404,7 @@ ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), t
         const auto name = this->link.now["at"].toString() + "." + row->text(0);
         QMenu menu(this);
         menu.addSection(name);
-        menu.addAction("State it", [this, name] { this->link.send("state " + name, "values"); });
+        menu.addAction("State it", [this, name] { this->link.send("state " + name, "values"); if (this->link.typing) this->link.typing(); });
         menu.addAction("Why", [this, name] { this->link.send("why " + name, "values"); });
         menu.exec(rows->viewport()->mapToGlobal(at));
     });
@@ -372,6 +413,8 @@ ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), t
         if (o.contains("now") || key == "at" || key == "bodies") show();
     });
 }
+
+void ValuesPane::active(bool is) { resting = !is, rest(title, resting), show(); }
 
 void ValuesPane::show() {
     const auto at = link.now["at"].toString();
@@ -393,7 +436,7 @@ void ValuesPane::show() {
             row->setToolTip(1, none ? v["none"].toString() : origin);
         }
         auto* more = new QTreeWidgetItem(rows, {whole ? "fewer" : "more", whole ? QString() : QString::number(left)});
-        more->setData(0, Qt::UserRole, true), more->setForeground(0, QColor(look.accent)), more->setForeground(1, QColor(look.accent));
+        more->setData(0, Qt::UserRole, true), more->setForeground(0, QColor(resting ? look.thin : look.accent)), more->setForeground(1, more->foreground(0));
         int wide = rows->verticalScrollBar()->sizeHint().width() + 8;
         for (int k = 0; k < 3; ++k) rows->resizeColumnToContents(k), wide += rows->columnWidth(k);
         rows->setMinimumWidth(std::max(rows->minimumWidth(), wide)); // so that it does not jump from body to body

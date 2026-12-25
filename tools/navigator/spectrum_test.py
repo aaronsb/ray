@@ -89,16 +89,47 @@ def test_mappings(folder):
 def test_places(folder):
     drawn = light(mapping="vegetation", exposure="camera", stops=-2.5)
     where = drawn.map()
-    assert [(p["what"], p.get("to")) for p in where["places"] if p["what"] != "stops"] == [("mapping", m["name"]) for m in ASKED["mappings"]] + [("exposure", e) for e in spectrum.EXPOSURES]
+    assert [(p["what"], p.get("to")) for p in where["places"] if p["what"] in ("mapping", "exposure")] == [("mapping", m["name"]) for m in ASKED["mappings"]] + [("exposure", e) for e in spectrum.EXPOSURES]
     scale, = (p for p in where["places"] if p["what"] == "stops")
     assert (scale["from"], scale["to"]) == (-10, 10)
     square, = (step for step in drawn.g.steps if step[0] == "mark" and step[1] == "square")
     assert abs(scale["x"] + scale["width"] * (-2.5 + 10) / 20 - square[2]) < 1, "the mark does not stand where a click would put it"
-    for i, a in enumerate(where["places"]):
+    pins = [p for p in where["places"] if p["what"] == "pin"]  # these may lie over each other
+    where["places"] = [p for p in where["places"] if p["what"] != "pin"]
+    for i, a in enumerate(where["places"] + pins):
         assert 0 <= a["x"] and a["x"] + a["width"] <= where["width"] and 0 <= a["y"] and a["y"] + a["height"] <= where["height"], a
-        for b in where["places"][i + 1:]:
+        for b in where["places"][i + 1:] if a["what"] != "pin" else ():
             assert a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"] or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"], ("two places for one click", a, b)
     assert "Ray draws what the eye sees." in words(drawn) and "Ray draws" not in words(light())
+
+
+def test_pins(folder):
+    """One can take hold of each part of a pin, however narrow it is, at the place where it is drawn."""
+    band = lambda at, width, falloff, to: {"at": at, "width": width, "falloff": falloff, "to": to}
+    drawn = light(mapping="mine", mappings=[{"name": "mine", "own": True, "unsaved": True, "ranges": [{"from": [1000, 1600], "to": [640, 450]}], "bands": [band(656.28, 1, 0, 610), band(850, 100, 20, 549)]}])
+    where = drawn.map()
+    screen, lower = where["scales"]
+    nm = lambda scale, x: scale["from"] + (x - scale["x"]) / scale["width"] * (scale["to"] - scale["from"])
+    places = [p for p in where["places"] if p["what"] == "pin"]
+
+    def at(kind, number, part, side=1):
+        """The middle of its place that no other one covers."""
+        own, = (p for p in places if (p["kind"], p["number"], p["to"], p["side"]) == (kind, number, part, side))
+        free = [x for x in range(own["x"], own["x"] + own["width"] + 1) for y in range(own["y"], own["y"] + own["height"] + 1)
+                if [p for p in places if p["x"] <= x < p["x"] + p["width"] and p["y"] <= y < p["y"] + p["height"]][-1:] == [own]]
+        assert free, (kind, number, part, side)
+        return (min(free) + max(free) + 1) / 2
+
+    for scale, kind, number, part, side, there in ((lower, "band", 1, "at", 1, 656.28), (lower, "band", 2, "at", 1, 850), (lower, "band", 2, "width", 1, 900), (lower, "band", 2, "width", -1, 800), (screen, "band", 2, "to", 1, 549),
+                                                   (lower, "range", 1, "from 0", 1, 1000), (lower, "range", 1, "from 1", 1, 1600), (screen, "range", 1, "to 0", 1, 640), (screen, "range", 1, "to 1", 1, 450), (lower, "range", 1, "from", 1, 1300)):
+        assert abs(nm(scale, at(kind, number, part, side)) - there) < 5, (kind, number, part, nm(scale, at(kind, number, part, side)))
+    order = [at("band", 1, "falloff", -1), at("band", 1, "width", -1), at("band", 1, "at"), at("band", 1, "width"), at("band", 1, "falloff")]
+    assert order == sorted(order) and min(np.diff(order)) >= 4, order
+    does = lambda drawn, what: [p["to"] for p in drawn.places if p["what"] == what]
+    assert does(drawn, "verb") == ["remove", "rename", "save", "copy"] and does(light(mapping="vegetation"), "verb") == ["remove", "rename", "copy"] and does(light(mapping="h-alpha"), "verb") == ["copy"]
+    assert sorted(does(drawn, "do"))[2:] == ["drop band 1", "drop band 2", "drop range 1"] and all(w.split()[0] == "add" for w in does(light(mapping="h-alpha"), "do")), "the last one can be taken out"
+    typed = [(p["kind"], p["number"], p["to"], p["says"]) for p in drawn.places if p["what"] == "number"]
+    assert ("band", 1, "at", "656.28") in typed and ("range", 1, "from", "1,000-1,600") in typed and len(typed) == 10
 
 
 def test_unseen_is_never_filled(folder):

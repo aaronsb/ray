@@ -1,5 +1,4 @@
 #include "orbits.h"
-#include <QApplication>
 #include <QContextMenuEvent>
 #include <QJsonDocument>
 #include <QKeyEvent>
@@ -75,11 +74,11 @@ std::optional<QPointF> View::project(const Vec& p) const {
     // The eye sees 40 degrees from top to bottom.
     const double far = height / scale / (2 * std::tan(pi / 9)), less = 1 - depth * dot(q, toward()) / far;
     if (less < .05) return {};
-    return QPointF(width / 2 + scale * dot(q, right()) / less, height / 2 - scale * dot(q, up()) / less);
+    return QPointF(width / 2 + scale * dot(q, right()) / less, (height + above - below) / 2 - scale * dot(q, up()) / less);
 }
 void View::spin(double x, double y) { yaw = std::remainder(yaw - x * .008, 2 * pi), pitch = std::clamp(pitch + y * .008, -pi / 2, pi / 2); }
 void View::zoom(double by, QPointF at) {
-    const double x = at.x() - width / 2, y = height / 2 - at.y(), change = 1 / scale - 1 / (scale * by);
+    const double x = at.x() - width / 2, y = (height + above - below) / 2 - at.y(), change = 1 / scale - 1 / (scale * by);
     target = target + right() * (x * change) + up() * (y * change);
     scale *= by;
 }
@@ -95,7 +94,6 @@ double value(const QJsonObject& of, const char* name, double otherwise) {
     return v.isDouble() ? v.toDouble() : otherwise;
 }
 constexpr double kilometers = 149597870.7; // in an au
-constexpr int strip = 62;                  // pixels at the top for the words
 
 const QLocale& english() {
     static const QLocale one(QLocale::English, QLocale::UnitedStates); // with commas between thousands
@@ -183,7 +181,7 @@ OrbitsPane::OrbitsPane(Link& link, const Look& look) : link(link), look(look) {
     setMouseTracking(true), setMinimumHeight(160);
     send = [this](const QString& text) { this->link.send(text, "orbits"); };
     now.view.yaw = sides.back().yaw, now.view.pitch = sides.back().pitch;
-    qApp->installEventFilter(this);
+    setFocusPolicy(Qt::ClickFocus);
     soon.setSingleShot(true), soon.setInterval(0);
     soon.callOnTimeout(this, [this] { follow(); });
     moving.setInterval(16);
@@ -292,7 +290,7 @@ double OrbitsPane::reachOf(const QString& id, double mix, bool all) const {
 double OrbitsPane::scaleFor(double reach, double pitch) const {
     // Orbits lie almost in one plane, so from the side they are not high.
     const double high = std::max(.3, std::abs(std::sin(pitch)));
-    return .5 * std::max(100., std::min(width() - 40., (height() - 50) / high)) / (reach > 0 ? reach : 1);
+    return .5 * std::max(100., std::min(width() - 40., (height() - strip() - foot() - 12 * look.small) / high)) / (reach > 0 ? reach : 1);
 }
 double OrbitsPane::fit(const State& s, const QString& id, bool all) const {
     double reach = 1.2 * reachOf(id, s.mix, all); // a fifth beyond, for what points out of the system
@@ -381,7 +379,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     const QFontMetrics letter(g.font());
     spots.clear();
     auto& view = now.view;
-    view.width = width(), view.height = height(), view.target = placeOf(stand, now.mix) + now.away;
+    view.width = width(), view.height = height(), view.above = strip(), view.below = foot(), view.target = placeOf(stand, now.mix) + now.away;
 
     // A line in space, broken where it goes behind the eye.
     const auto trace = [&](int pieces, const std::function<Vec(double)>& where, const std::function<QColor(const Vec&)>& color, bool dashed = false) {
@@ -534,12 +532,13 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
 
     // Words to click, on a strip of their own, so that no orbit runs through them.
     // The ones that hold are underlined, as in the figure.
-    g.fillRect(QRect(0, 0, width(), strip), page);
+    const int big = look.small;
+    g.fillRect(QRect(0, 0, width(), strip()), page);
     const auto write = [&](double x, double y, const QString& text, const QString& id, const QString& word, bool on) {
         const QRectF box(x, y - letter.ascent(), letter.horizontalAdvance(text), letter.height());
         g.fillRect(box.adjusted(-3, -1, 3, 3), page);
         g.setPen(on ? ink : thin), g.drawText(QPointF(x, y), text);
-        if (on) g.setPen(accent), g.drawLine(QPointF(x, y + 5), QPointF(x + box.width() - 1, y + 5));
+        if (on) g.setPen(accent), g.drawLine(QPointF(x, y + 3 + 2 * big), QPointF(x + box.width() - 1, y + 3 + 2 * big));
         spots.push_back({id, word, {}, {}, 0, box.adjusted(-6, -5, 6, 7)});
         return box.right();
     };
@@ -547,25 +546,27 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     for (QString id = at; index.contains(id) && path.size() < 8; id = bodies[index[id]].parent) path.prepend(id);
     double x = 24;
     for (const auto& id : path) {
-        if (x > 24) g.setPen(faint), g.drawText(QPointF(x, 24), ">"), x += 16;
-        x = write(x, 24, id, id, {}, id == at) + 10;
+        if (x > 24) g.setPen(faint), g.drawText(QPointF(x, 7 + 17 * big), ">"), x += 16 * big;
+        x = write(x, 7 + 17 * big, id, id, {}, id == at) + 10 * big;
     }
     x = 24;
     const auto& goal = moving.isActive() ? to : now;
     for (const auto& side : sides) {
         const bool on = std::abs(std::remainder(goal.view.yaw - side.yaw, 2 * pi)) < 1e-6 && std::abs(goal.view.pitch - side.pitch) < 1e-6;
-        x = write(x, 48, side.name, {}, side.name, on) + 16;
+        x = write(x, 7 + 41 * big, side.name, {}, side.name, on) + 16 * big;
     }
     double right = width() - 24;
     for (const auto& [word, on] : {std::pair{"true scale", goal.mix > .5}, {"even scale", goal.mix < .5}, {"perspective", goal.view.depth > .5}, {"ortho", goal.view.depth < .5}}) {
         right -= letter.horizontalAdvance(word);
-        write(right, 24, word, {}, word, on), right -= QString(word) == "even scale" ? 32 : 16;
+        write(right, 7 + 17 * big, word, {}, word, on), right -= (QString(word) == "even scale" ? 32 : 16) * big;
     }
-    g.setPen(thin), g.drawText(QPointF(24, height() - 16), "Made up: where each body stands, and which way its orbit and its axis lean.");
+    const QString made = "Made up: where each body stands, and which way its orbit and its axis lean.";
+    g.setPen(thin), g.drawText(QPointF(24, height() - 16), made);
     const auto measure = now.mix > .99 ? "cell " + rounded(real) + (planet ? " km" : " au") : QString();
-    g.drawText(QPointF(width() - 110 - letter.horizontalAdvance(measure), height() - 16), measure);
+    const double from_ = width() - 20 - 90. * big - letter.horizontalAdvance(measure);
+    g.drawText(QPointF(from_, height() - 16 - (from_ < 44 + letter.horizontalAdvance(made) ? 17 * big : 0)), measure);
     // The axes, as they lie in the picture.
-    const QPointF corner(width() - 52, height() - 46);
+    const QPointF corner(width() - 12 - 40 * big, height() - 6 - 40 * big);
     const std::pair<const char*, Vec> axes[] = {{"x", {1, 0, 0}}, {"y", {0, 1, 0}}, {"z", {0, 0, 1}}};
     for (const auto& [name, axis] : axes) {
         const QPointF tip(26 * dot(axis, view.right()), -26 * dot(axis, view.up()));
@@ -618,7 +619,7 @@ void OrbitsPane::card(QPainter& g, const Body& b, QPointF at_, double size) {
     const double line = letters::line * look.small, wide = std::max({left + 14. + right, all - 16, double(letter.horizontalAdvance(b.id))}) + 20, high = line * (double(rows.size()) + 1 + (ways.empty() ? 0 : 1.4)) + 14;
     QRectF box(std::round(at_.x() + size + 12), std::round(at_.y() - 20), wide, high);
     if (box.right() > width() - 8) box.moveRight(std::round(at_.x() - size - 12));
-    box.moveTop(std::clamp(box.top(), 64., std::max(64., height() - high - 28)));
+    box.moveTop(std::clamp(box.top(), strip() + 2., std::max(strip() + 2., height() - high - 28)));
     g.setPen(QColor(look.faint)), g.setBrush(QColor(look.page)), g.drawRect(box), g.setBrush(Qt::NoBrush);
     if (b.id == held) spots.push_back({{}, {}, {}, {}, 0, box}); // nobody clicks through it
     double y = box.top() + 6 + letter.ascent();
@@ -648,15 +649,14 @@ const OrbitsPane::Spot* OrbitsPane::hit(QPointF p) const {
     double least = 1e9;
     for (const auto& s : spots) {
         const double far = std::hypot(p.x() - s.middle.x(), p.y() - s.middle.y());
-        if (s.box.isNull() && s.middle.y() > strip && far <= std::max(16., s.size + 10) && far <= least) found = &s, least = far;
+        if (s.box.isNull() && s.middle.y() > strip() && far <= std::max(16., s.size + 10) && far <= least) found = &s, least = far;
     }
     return found;
 }
 
-bool OrbitsPane::eventFilter(QObject*, QEvent* e) {
-    if (e->type() != QEvent::KeyPress || static_cast<QKeyEvent*>(e)->key() != Qt::Key_Escape || held.isEmpty() || !seen) return false;
-    held.clear(), update();
-    return true;
+void OrbitsPane::keyPressEvent(QKeyEvent* e) {
+    if (e->key() != Qt::Key_Escape || held.isEmpty()) return e->ignore();
+    held.clear(), under.clear(), update(); // also where the pointer still is, until it moves
 }
 
 void OrbitsPane::mousePressEvent(QMouseEvent* e) {
@@ -696,7 +696,11 @@ void OrbitsPane::mouseReleaseEvent(QMouseEvent* e) {
     if (!spot) return held.clear(), update();
     const auto one = *spot; // sending may draw anew
     if (one.box.isNull()) {
-        if (link.now["asks"].toString() == "body") return send(one.id);
+        if (link.now["asks"].toString() == "body") {
+            send(one.id);
+            if (link.typing) link.typing(); // the next answer may be a word to type
+            return;
+        }
         held = under = one.id;
         return update();
     }

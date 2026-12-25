@@ -14,6 +14,9 @@
 struct Entry : QLineEdit {
     QStringList* history = nullptr;
     qsizetype back = 0;
+    QString begun;        // what one was typing, before Up
+    bool resting = false; // another pane gets the keys
+    std::function<QColor()> cursor;
     std::function<void()> escape;
     std::function<void()> tidy; // Ctrl+L: an empty view of the history, and nothing else changes
     std::function<void(const QString& text)> ask;
@@ -58,22 +61,23 @@ struct Entry : QLineEdit {
             return ask(text());
         }
         if (e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) return QLineEdit::keyPressEvent(e);
-        if (!back) begun = text(); // what one was typing comes back at the end
+        if (!back) begun = text(); // it comes back at the end
         back = std::clamp<qsizetype>(back + (e->key() == Qt::Key_Up ? 1 : -1), 0, history->size());
         setText(back ? (*history)[history->size() - back] : begun);
     }
     void paintEvent(QPaintEvent* e) override {
         QLineEdit::paintEvent(e);
+        QPainter p(this);
+        // The cursor of Qt has the color of the text, and is not there without the keys.
+        if (const auto at = cursorRect(); cursor) p.fillRect(QRect(at.center().x() - 1, at.top(), 2, at.height()), cursor());
         const auto more = rest();
         if (more.isEmpty()) return;
-        QPainter p(this);
         p.setFont(font()), p.setPen(palette().color(QPalette::PlaceholderText));
         const int high = fontMetrics().height(), x = cursorRect().center().x() + 1;
         p.drawText(QRect(x, contentsRect().top() + (contentsRect().height() - high + 1) / 2, width() - x, high), Qt::AlignLeft | Qt::AlignTop, more);
     }
 
   private:
-    QString begun;
     QString of, whole;   // whole: the only thing that `of` can become
     bool wanted = false; // Tab waits for the answer
 };
