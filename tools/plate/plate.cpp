@@ -163,7 +163,7 @@ struct Look {
     bool veiled = false; // clouds all around
     double thick = 1;    // how much the edge of the air shows, 1 for ours
     // From the climate, if the data have one: warmth in K from the south pole to the
-    // north, and the shares of the ball under ice and cloud.
+    // north, both included, and the shares of the ball under ice and cloud.
     std::vector<double> warm;
     double white = 0, cloud = 0, freezes = 271, thins = 9, haze = 0, meters = 1, lapse = 0;
     bool known = false, loose = false; // loose: its years do not repeat
@@ -187,9 +187,9 @@ struct Look {
         veiled = air && !icy && pressure > 10 && b.number("carbon-dioxide", 0) > .5;
         // Above clouds all around about a tenth of a bar is left, as over Venus.
         thick = air ? std::min(1.3, std::pow(std::max(0., veiled ? .1 : pressure), .25)) : 0;
-        // Where the climate doubts itself, the body lies outside of what its model
-        // was tried on, and the guess for a body without a climate stays.
-        known = air && !veiled && b.word("doubt").empty() && b.list("latitudes").size() > 1;
+        // Where the model of the climate does not hold, `outside` says why and there
+        // are no numbers. The guess for a body without a climate stays.
+        known = air && !veiled && b.word("outside").empty() && b.list("latitudes").size() > 1;
         if (known) warm = b.list("latitudes"), white = b.number("white", 0), cloud = std::clamp(b.number("cloud", 0), 0., 1.);
         loose = known && (b.word("settled") == "false" || b.word("settled") == "no");
         lapse = .0065 * b.number("gravity", 9.8) / 9.8; // K per meter: grows with the pull
@@ -295,7 +295,7 @@ struct Look {
     }
     // How warm a place is for ice: lower on heights, and water freezes later.
     double cold(const V& p, double rock) const {
-        const double at = std::clamp((std::asin(std::clamp(p[1], -1., 1.)) / M_PI + .5) * double(warm.size()) - .5, 0., double(warm.size()) - 1.001);
+        const double at = std::clamp((std::asin(std::clamp(p[1], -1., 1.)) / M_PI + .5) * double(warm.size() - 1), 0., double(warm.size()) - 1.001);
         const double t = warm[size_t(at)] + (at - std::floor(at)) * (warm[size_t(at) + 1] - warm[size_t(at)]);
         return t + 9 * rough(p * 4, 4, grain + 50) + (rock < level ? 4 : -lapse * std::max(0., rock - std::max(level, -2.)) * meters);
     }

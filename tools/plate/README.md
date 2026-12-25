@@ -35,7 +35,7 @@ Everything else is odds from the seed of the star and the name of the body, so a
 
 If a guess decides the look, the program says so in one line on its error output, such as `guessed: warmth from air, depth of the water, clouds`. The picture carries the same words as PNG text under the name `guessed`, so a figure can mark it.
 
-- **Warmth from air.** Without a climate in the data, rock that can keep air gets 33 K on top, as on Earth. The same holds where the climate says in `doubt` that the body lies outside of what its model was tried on. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
+- **Warmth from air.** Without a climate in the data, rock that can keep air gets 33 K on top, as on Earth. The same holds where the climate says in `outside` why its model does not hold for the body. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
 - **Climate.** With `settled` false the years of the climate do not repeat, and the picture shows the last one.
 - **Water.** Without `sea`, the share of ice stands for all water, and all of it lies outside, in the lowest places.
 - **Frost** of the air itself lies where the year is darkest, unless a climate says where.

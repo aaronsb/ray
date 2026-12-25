@@ -112,21 +112,22 @@ def share(p, test):  # of the middle of the disc, where the ground shows plainly
     spots = [p.at(x / 20, y / 20) for x in range(-14, 15) for y in range(-14, 15) if x * x + y * y < 200]
     return sum(map(test, spots)) / len(spots)
 pale = lambda c: .9 < c[0] / c[2] < 1.15
-POLES = [230 + 70 * (1 - abs(k - 8.5) / 8.5) for k in range(18)]
-CLIMATE = {**EARTH, "ice": 0, "warmth": 288, "latitudes": POLES, "white": 0, "cloud": 0, "settled": True, "doubt": ""}
+POLES = [230 + 70 * (1 - abs(k - 9) / 9) for k in range(19)]
+CLIMATE = {**EARTH, "ice": 0, "warmth": 288, "latitudes": POLES, "white": 0, "cloud": 0, "settled": True, "outside": "", "note": "a mean of day and night"}
 plain, white, capped = (Picture(STAR, {**CLIMATE, "white": w}) for w in (0, 1, .15))
 assert share(plain, pale) < .05 and share(white, pale) > .95, "%.2f %.2f" % (share(plain, pale), share(white, pale))
 assert hue(capped, 0, .82) < 1.15 and hue(capped, 0, 0) > 1.25, "caps of ice: %.2f, middle %.2f" % (hue(capped, 0, .82), hue(capped, 0, 0))
 belt = Picture(STAR, {**CLIMATE, "white": .3, "latitudes": [530 - t for t in POLES]})
 assert hue(belt, 0, 0) < 1.15 and hue(belt, 0, .75) > 1.25, "a belt of ice: %.2f, at the pole %.2f" % (hue(belt, 0, 0), hue(belt, 0, .75))
-north = Picture(STAR, {**CLIMATE, "white": .15, "latitudes": [300 - 3 * k for k in range(18)]})
+north = Picture(STAR, {**CLIMATE, "white": .15, "latitudes": [300 - 3 * k for k in range(19)]})
 assert hue(north, 0, .82) < 1.15 and hue(north, 0, -.75) > hue(plain, 0, -.75) - .02, "the list begins in the south: %.2f %.2f" % (hue(north, 0, .82), hue(north, 0, -.75))
 half, full = (share(Picture(STAR, {**CLIMATE, "cloud": c}), pale) for c in (.5, 1))
 assert .3 < half < .7 and full > .95, "cloud covers %.2f and %.2f" % (half, full)
-# What the climate gives is no guess. Where it doubts itself, the old guess stays, and says so.
+# What the climate gives is no guess. Where it does not hold, the old guess stays, and says so.
 wet = {**CLIMATE, "ice": EARTH["ice"]}
 assert plain.said == "" and Picture(STAR, wet).said == "guessed: depth of the water\n" and Picture(STAR, {**wet, "sea": .7}).said == ""
-assert Picture(STAR, {**wet, "doubt": "too dense", "white": 1, "cloud": 1}).file == earth.file
+assert Picture(STAR, {**wet, "outside": "too dense", "white": 1, "cloud": 1}).file == earth.file
+assert Picture(STAR, {**EARTH, "outside": "too dense", "latitudes": None, "white": None, "cloud": None}).file == earth.file
 assert "climate" in Picture(STAR, {**wet, "settled": False}).said
 # A sea covers the share that the data gives it.
 seas = [share(Picture(STAR, {**wet, "sea": s}), lambda c: c[2] > c[0]) for s in (0, .5, 1)]
