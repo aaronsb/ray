@@ -78,6 +78,8 @@ def while_it_runs(folder):
         until(lambda: "mapping titan" in (own / "navigator").read_text(), "the second change is not written")
         assert "lines quiet\n# by hand\n" in (own / "navigator").read_text(), (own / "navigator").read_text()
 
+        until(lambda: changed(one.heard(), "settings")[-1].get("lines") == "quiet", "an edit by hand does not count from then on")
+
         # Ray hears the exposure each time it starts, and after each scene.
         exposures = lambda: [line for line in whole.read("ray.in").splitlines() if line.startswith('["exposure"')]
         one.send("scene continents")

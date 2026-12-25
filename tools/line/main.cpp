@@ -78,7 +78,12 @@ int main(int argc, char** argv) {
     QTimer writing;
     writing.setSingleShot(true), writing.setInterval(400);
     const auto write = [&] {
+        const auto was = settings.all();
         if (const auto why = settings.write(); !why.isEmpty() && line.tell) line.tell({{"said", "The settings are not kept: " + why}, {"from", "settings"}});
+        if (settings.all() == was) return;
+        // Somebody has edited the file meanwhile, and that counts from now on.
+        if (line.tell) line.tell({{"changed", "settings"}, {"to", line.remembered()}});
+        if (line.ray && settings.value("exposure") != was.value("exposure")) line.ray->tellAgain();
     };
     writing.callOnTimeout(write);
     line.keep = [&] { writing.start(); };
