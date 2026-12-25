@@ -6,7 +6,7 @@
 #include <random>
 
 // What the shader has built in.
-static double max(double a, double b) { return std::max(a, b); }
+static float max(float a, float b) { return std::max(a, b); }
 static float clamp(float x, float a, float b) { return std::clamp(x, a, b); }
 using std::abs;
 #include "../shaders/includes/ozone.glsl"
@@ -32,12 +32,13 @@ int main() {
         worst = std::max(worst, std::fabs(left - right));
     }
     if (worst > 1e-4) printf("FAILED: the light that is left is wrong by %.5f\n", worst), ++bad;
-    // Thin clouds of ice lie between 10 and 16 km. However far away the camera is,
-    // they keep at least 97 % of their red.
-    for (const float away : {4e5f, 5e6f, 1.2742e7f, 8.5e7f, 1e9f})
-        for (const float cloud : {9000.f, 11000.f, 12000.f, 14000.f, 16000.f})
-            if (const double left = std::exp(-(away - cloud) * 1.9e-6 * ozoneBetween(away, cloud)); left < .97 || left > .98)
-                printf("FAILED: from %.0f km a cloud at %.0f km keeps %.3f of its red\n", away / 1000, cloud / 1000, left), ++bad;
+    // High clouds, seen from their own height up to a million kilometers.
+    for (const double cloud : {9000., 11000., 12000., 14000., 16000.})
+        for (double away = 12000; away < 1.1e9; away *= 1.2) {
+            if (std::fabs(away - cloud) < 1) continue;
+            const double far = std::fabs(away - cloud), left = std::exp(-far * 1.9e-6 * ozoneBetween(float(away), float(cloud))), right = std::exp(-far * 1.9e-6 * summed(away, cloud));
+            if (std::fabs(left - right) > 1e-4) printf("FAILED: from %.0f km a cloud at %.0f km keeps %.3f of its red, not %.3f\n", away / 1000, cloud / 1000, left, right), ++bad;
+        }
     printf("ozone: the light that is left is right to %.6f\n", worst);
     return bad != 0;
 }
