@@ -37,6 +37,7 @@ std::vector<Way> waysOf(const Link& link, const QString& id) {
 Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObject& body, QPointF at, double size, const QRectF& room, std::vector<Way> ways) {
     g.setFont(letters::font(look.small, look.scale));
     const QFontMetrics letter(g.font());
+    const auto u = [&](double figure) { return figure * letters::unit(look.small, look.scale); }; // all lengths follow the letters
     std::vector<std::pair<QString, QString>> rows;
     const auto row = [&](const QString& name, const QString& value) { if (!value.isEmpty()) rows.push_back({name, value}); };
     row(body["kind"].toString(), said(body, "class"));
@@ -50,28 +51,28 @@ Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObjec
     int left = 0, right = 0;
     double all = 0;
     for (const auto& [of, value] : rows) left = std::max(left, letter.horizontalAdvance(of)), right = std::max(right, letter.horizontalAdvance(value));
-    for (const auto& way : ways) all += letter.horizontalAdvance(way.name) + 16;
-    const double line = std::round(letters::line * letters::unit(look.small, look.scale)), wide = std::max({left + 14. + right, all - 16, double(letter.horizontalAdvance(name))}) + 20, high = line * (double(rows.size()) + 1 + (ways.empty() ? 0 : 1.4)) + 14;
-    QRectF box(std::round(at.x() + size + 12), std::round(at.y() - 20), wide, high);
-    if (box.right() > room.right()) box.moveRight(std::round(at.x() - size - 12));
+    for (const auto& way : ways) all += letter.horizontalAdvance(way.name) + u(16);
+    const double line = u(letters::line), wide = std::max({left + u(14) + right, all - u(16), double(letter.horizontalAdvance(name))}) + u(20), high = line * (double(rows.size()) + 1 + (ways.empty() ? 0 : 1.4)) + u(14);
+    QRectF box(std::round(at.x() + size + u(12)), std::round(at.y() - u(20)), wide, high);
+    if (box.right() > room.right()) box.moveRight(std::round(at.x() - size - u(12)));
     box.moveTop(std::clamp(box.top(), room.top(), std::max(room.top(), room.bottom() - high)));
     g.setPen(QColor(look.faint)), g.setBrush(QColor(look.page)), g.drawRect(box), g.setBrush(Qt::NoBrush);
-    double y = box.top() + 6 + letter.ascent();
-    const double x = box.left() + 10;
+    double y = box.top() + u(6) + letter.ascent();
+    const double x = box.left() + u(10);
     g.setPen(QColor(look.ink)), g.drawText(QPointF(x, y), name);
     for (const auto& [of, value] : rows) {
         y += line;
         g.setPen(QColor(look.thin)), g.drawText(QPointF(x, y), of);
-        g.setPen(QColor(look.ink)), g.drawText(QPointF(x + left + 14, y), value);
+        g.setPen(QColor(look.ink)), g.drawText(QPointF(x + left + u(14), y), value);
     }
     y += line * 1.4;
     double from = x;
     for (auto& way : ways) {
         const double end = from + letter.horizontalAdvance(way.name);
         g.setPen(QColor(look.ink)), g.drawText(QPointF(from, y), way.name);
-        g.setPen(accent), g.drawLine(QPointF(from, y + 4), QPointF(end - 1, y + 4));
-        way.box = QRectF(from - 7, y - letter.ascent() - 5, end - from + 14, letter.height() + 10);
-        from = end + 16;
+        g.setPen(accent), g.drawLine(QPointF(from, y + u(4)), QPointF(end - 1, y + u(4)));
+        way.box = QRectF(from - u(7), y - letter.ascent() - u(5), end - from + u(14), letter.height() + u(10));
+        from = end + u(16);
     }
     return {box, std::move(ways)};
 }
