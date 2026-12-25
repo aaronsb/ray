@@ -19,8 +19,3 @@ def reports(text):
 def check(run, output):
     found = reports(run.stdout)
     assert run.returncode == 0 and output.exists() and not found, (found, run.stdout)
-
-
-def written(path):
-    """Whether a PNG is there to its last byte. The program makes the file first and fills it then."""
-    return path.exists() and path.read_bytes()[-8:-4] == b"IEND"
