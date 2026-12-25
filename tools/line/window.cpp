@@ -105,8 +105,6 @@ int main(int argc, char** argv) {
     auto* order = new QVBoxLayout(lower);
     order->setContentsMargins(0, 0, 0, 0), order->setSpacing(0);
     auto* loading = new LoadingStrip(link, look);
-    const auto strip = [&] { loading->setFont(letters::font(look.small, look.scale)), loading->setFixedHeight(loading->fontMetrics().height() + px(10)); };
-    strip();
     const auto low = [&] { return line->lowest() + loading->height(); }; // the height for a short answer
     order->addWidget(loading), order->addWidget(line, 1);
     lower->setFocusProxy(line);
@@ -294,7 +292,7 @@ int main(int argc, char** argv) {
         const auto settings = link.now.contains("settings") ? link.now["settings"].toObject() : remembered; // until the line has said more
         const bool other = sizes(settings["size"].toString());
         if (!dress(settings["mode"].toString()) && !other) return;
-        names(), line->resized(), values->resized(), strip();
+        names(), line->resized(), values->resized(), loading->resized();
         drawing->draw(), light->draw(), space->update();
         if (!other) return;
         hand.dragged = false; // the panes fit again once the figures have the new size
