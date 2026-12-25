@@ -13,6 +13,7 @@
 #include "ray_renderer.h"
 #include "scene_session.h"
 #include "scene_files.h"
+#include "shader_preparer.h"
 #include "console.h"
 #include <QDir>
 #include <QDateTime>
@@ -84,6 +85,7 @@ int main(int argc, char* argv[]) {
     parser.addOption({"collection", "Open the first scene in a directory.", "directory"});
     parser.addOption({"stats", "Show performance figures, keys and a prompt in the terminal: live stays in place, log adds a line of figures each time, off shows none (default live in a terminal, but off for captures and with --control-stdin).", "live|log|off"});
     parser.addOption({"commands", "List all commands and keys, then exit."});
+    parser.addOption({"prepare-shaders", "Build the shaders of all kinds of scenes for a graphics card, then exit. Ray does this by itself.", "card"});
     parser.addPositionalArgument("scene", "A scene file, or the name of one below the scene folder, for the viewer alone.", "[scene]");
     // The parser knows no values that may be left out.
     const QStringList modes{"live", "log", "off"};
@@ -179,6 +181,12 @@ int main(int argc, char* argv[]) {
         printf("Vulkan validation layers enabled\n");
     }
 
+    if (parser.isSet("prepare-shaders")) {
+        if (!inst.create()) return fprintf(stderr, "Failed to create Vulkan instance: %d\n", inst.errorCode()), 1;
+        return prepareShaders(inst, parser.value("prepare-shaders").toLatin1());
+    }
+
+    ShaderPreparer preparer;
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (console) {
         console->run = [&](const QString& line) { return session.run(line); };
@@ -195,12 +203,7 @@ int main(int argc, char* argv[]) {
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
     // Qt creates the logical device after the window is exposed. Keep the
     // extension feature chain alive throughout the session, including reloads.
-    VkPhysicalDeviceBufferDeviceAddressFeatures address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
-    VkPhysicalDeviceRayQueryFeaturesKHR queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-    // Neighboring pixels read different pictures. Every device that offers
-    // descriptor indexing, as ray queries require, can do that.
-    VkPhysicalDeviceDescriptorIndexingFeatures pictures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};
+    CardFeatures cardFeatures;
     session.createWindow = [&](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
         if (!inst.isValid() && !inst.create()) {
             qWarning("Failed to create Vulkan instance: %d", inst.errorCode());
@@ -221,29 +224,11 @@ int main(int argc, char* argv[]) {
         window.setFlags(QVulkanWindow::PersistentResources);
 
         // Enable ray tracing extensions for hardware-accelerated BVH traversal
-        window.setDeviceExtensions({
-            "VK_KHR_acceleration_structure", "VK_KHR_ray_query",
-            "VK_KHR_deferred_host_operations", // Required by acceleration_structure
-            "VK_KHR_buffer_device_address"     // Required by acceleration_structure
-        });
+        auto extensions = CardFeatures::extensions();
+        if (window.supportedDeviceExtensions().contains(CardFeatures::tells)) extensions << CardFeatures::tells;
+        window.setDeviceExtensions(extensions);
 
-        window.setEnabledFeaturesModifier([&](VkPhysicalDeviceFeatures2& features) {
-            address.bufferDeviceAddress = VK_TRUE;
-            acceleration.accelerationStructure = VK_TRUE;
-            queries.rayQuery = VK_TRUE;
-            address.pNext = features.pNext;
-            acceleration.pNext = &address;
-            queries.pNext = &acceleration;
-            pictures.runtimeDescriptorArray = VK_TRUE;
-            pictures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-            pictures.pNext = &queries;
-            features.pNext = &pictures;
-            VkPhysicalDeviceFeatures offered{};
-            inst.functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &offered);
-            features.features.textureCompressionBC |= offered.textureCompressionBC;
-            features.features.samplerAnisotropy |= offered.samplerAnisotropy;
-            features.features.shaderSampledImageArrayDynamicIndexing |= offered.shaderSampledImageArrayDynamicIndexing;
-        });
+        window.setEnabledFeaturesModifier([&](VkPhysicalDeviceFeatures2& features) { cardFeatures.ask(features, inst, window.physicalDevice()); });
 
         // Set scene file if specified
         const float spread = parser.isSet(dispersionOption) ? dispersion : scene->physics.dispersion;
@@ -406,7 +391,16 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::placeChanged, &session, &SceneSession::moved);
         QObject::connect(&window, &RayWindow::walkChanged, &session, &SceneSession::updateWalk);
         QObject::connect(&window, &RayWindow::bodiesChanged, &session, &SceneSession::updateBodies);
-        QObject::connect(&window, &RayWindow::firstFrame, &window, [&session] { session.ready(); });
+        QObject::connect(&window, &RayWindow::firstFrame, &window, [&, w = &window] {
+            session.ready();
+            if (w->stays() && !w->renderer()->pipelinesComplete()) preparer.start(w->renderer()->pipelineKey());
+        });
+        QPointer<RayWindow> titled = &window;
+        preparer.tell = [titled, tells = parser.isSet("control-stdin")](int done, int of) {
+            if (titled && titled->renderer()) titled->renderer()->showPreparing(of ? QCoreApplication::translate("RayWindow", "Preparing shaders, %1 of %2").arg(done).arg(of) : QString());
+            // For the program that drives this one, in the form of its commands.
+            if (tells) of ? printf("[\"preparing-shaders\",%d,%d]\n", done, of) : printf("[\"preparing-shaders\"]\n"), fflush(stdout);
+        };
         // The frame that arrives is still being recorded.
         QObject::connect(&window, &RayWindow::arrived, &window, [&session] { session.arrived(); }, Qt::QueuedConnection);
         if (direct) {

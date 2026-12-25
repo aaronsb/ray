@@ -17,7 +17,7 @@ bool RayRenderer::blendsTowardZero(VkPipelineLayout layout) {
     const auto vk = m_devFuncs;
     const auto dev = m_window->device();
     const auto check = [](VkResult r) { if (r != VK_SUCCESS) qFatal("Cannot test how the card blends"); };
-    constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    constexpr auto format = Pipelines::splatFormat;
     VkImage image[2];
     VkDeviceMemory memory[2], readMemory;
     VkImageView view[2];
@@ -27,32 +27,7 @@ bool RayRenderer::blendsTowardZero(VkPipelineLayout layout) {
     }
     VkBuffer read;
     createBuffer(8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, read, readMemory);
-    VkAttachmentDescription targets[2]{};
-    VkAttachmentReference refs[2]{};
-    for (uint32_t i = 0; i < 2; ++i) {
-        targets[i].format = format;
-        targets[i].samples = VK_SAMPLE_COUNT_1_BIT;
-        targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        targets[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        targets[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        targets[i].finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        refs[i] = {i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    }
-    VkSubpassDescription sub{};
-    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    sub.colorAttachmentCount = 2;
-    sub.pColorAttachments = refs;
-    const VkSubpassDependency copy{0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                   VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, 0};
-    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-    rp.attachmentCount = 2;
-    rp.pAttachments = targets;
-    rp.subpassCount = rp.dependencyCount = 1;
-    rp.pSubpasses = &sub;
-    rp.pDependencies = &copy;
-    VkRenderPass pass;
-    check(vk->vkCreateRenderPass(dev, &rp, nullptr, &pass));
+    const auto pass = m_pipelines->probePass();
     VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fb.renderPass = pass;
     fb.attachmentCount = 2;

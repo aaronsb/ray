@@ -191,7 +191,8 @@ void RayRenderer::LiveFall::advance(double seconds) {
 }
 
 void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
-    const auto tell = [&](const BodyGroups& bodies) {
+    const auto tell = [&](BodyGroups bodies) {
+        bodies.own = uint32_t(r.ownInstances());
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(bodies), &bodies, WorldTree::bodiesStart);
         shown = count();
     };

@@ -172,6 +172,7 @@ void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
     struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; BodyGroups bodies; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.m_eyeAdapts ? 0.f : 1.f, r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
     static_assert(sizeof(head) == canopyHead);
+    head.bodies.own = r.m_land ? uint32_t(r.ownInstances()) : 0;
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
     if (r.m_land && r.m_land->planet) {

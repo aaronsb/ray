@@ -42,7 +42,8 @@ layout(constant_id = 7) const bool bare = false;
 layout(constant_id = 8) const bool shares = false;
 layout(constant_id = 9) const bool matteShapes = false;
 const bool matteOnly = bare || matteShapes;
-layout(constant_id = 10) const uint ownMeshes = 0u; // of the scene itself, before those of the land
+layout(constant_id = 10) const bool bringsMeshes = false; // on a land. How many it is stands in bodyRange.w, since a number here would make a shader for each scene
+uint ownMeshes(); // in field/landscape.glsl
 layout(constant_id = 11) const bool hasLand = false; // not just many meshes
 layout(constant_id = 12) const bool shapesMove = false;
 #define thisPass (onlyPass != 0xffffffffu ? onlyPass : pc.updateGI)
@@ -617,7 +618,7 @@ int nearsShapes(ivec2 block) {
             if (type != MAT_DIFFUSE && type < MAT_CHECKER) return 2;
         }
     }
-    for (uint i=0u; i<ownMeshes; ++i) {
+    for (uint i=0u; i<ownMeshes(); ++i) {
         MeshInstance inst = meshInstances[i];
         MeshBounds box = meshBounds[inst.meshId];
         vec4 middle = vec4(.5*(box.low+box.high),1.);
