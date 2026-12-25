@@ -143,6 +143,27 @@ def by_text():
         assert "exists" in all_of(script(f"keep {kept}\n", code=1), "refused")[-1] and kept.stat().st_size == size, "keep has written over a file"
 
 
+def names_from_here():
+    """Short names go from the body that one looks at, and the history has the whole ones."""
+    lines = script("at p4\nat m1\nwhy mass\nwhy ../mass\nat ..\nwhy m1.mass\nstate m1 mass 2\nat p12\nwhy water\nstate mass 2 earth\nat p4/m1\nat ../m2\nat .\nat /p12\nwhy ..\nmass\n")
+    whole = ["at p4", "at p4.m1", "why p4.m1.mass", "why p4.mass", "at p4", "why p4.m1.mass", "state p4.m1.mass 2", "at p12", "why p12.water", "state p12.mass 2 earth", "at p4.m1", "at p4.m2", "at p4.m2", "at p12", "why star.mass"]
+    assert all_of(lines, "line") == whole, all_of(lines, "line")
+    typed = [e.get("typed") for e in ended(lines)]
+    assert typed[:4] == [None, "at m1", "why mass", "why ../mass"] and typed[-1] is None, typed
+    # The same script says the same again, from wherever one begins.
+    assert changed(script("at p8\n" + "\n".join(whole) + "\n"), "bodies")[-1] == changed(lines, "bodies")[-1]
+    # A whole name comes before a short one.
+    assert all_of(script("at p12\nwhy p4.mass\nat p4.m1\nat p4\n"), "line")[1:] == ["why p4.mass", "at p4.m1", "at p4"]
+    for wrong, reason in {"at m1": "no body m1", "at p12\nwhy watr": "no body watr, and p12 has no value", "at ..": "star circles nothing", "at p4\ngo coast": "p4 is none", "at p4\nat m9": "no body m9"}.items():
+        assert reason in all_of(script(wrong + "\n", code=1), "refused")[-1], wrong
+    with tempfile.TemporaryDirectory() as folder:
+        twice = Path(folder, "twice.jsonl")
+        twice.write_text((ROOT / "tools/system/sun.jsonl").read_text() + '{"id":"earth.mass","parent":"earth","mass":0.001,"orbit":"200000 km"}\n')
+        run = subprocess.run([BUILD / "ray_line", twice, "--json"], input="at earth\nstate mass 3\n", capture_output=True, text=True, timeout=60)
+        lines = [json.loads(line) for line in run.stdout.splitlines()]
+        assert "earth.mass" in (why := all_of(lines, "refused")[-1]) and " or " in why and len(changed(lines, "bodies")) == 1, why
+
+
 class Visitor:
     def __init__(self, path, name):
         self.link = socket.socket(socket.AF_UNIX)
@@ -263,6 +284,16 @@ def completes(folder):
         for word, passing in (("air=stay", "p12"), ("class=ice", "p4.m1")):
             one.send("filter " + word)
             until(lambda: any(a.get("changed") == "passing" and passing in (a["to"] or []) for a in one.heard()), f"{word} finds nothing")
+        # From a planet its moons and its values have short names, which come first.
+        one.send("at p4")
+        until(lambda: {"changed": "at", "to": "p4"} in one.heard(), "nobody goes to p4")
+        assert tab("at ")[1][:4] == ["m1", "m3", "m2", "star"] and tab("at m1") == ("at m1", []) and tab("why m1.wat")[1] == ["m1.water", "m1.water-by-light"]
+        assert "class" in tab("why ")[1] and tab("state rad") == ("state radius ", []) and tab("at ../p1")[1] == ["../p13", "../p1", "../p12"]
+        assert "m1" in tab("go ")[1] and tab("go m1 co") == ("go m1 coast", [])
+        one.send("at p12")
+        until(lambda: {"changed": "at", "to": "p12"} in one.heard(), "nobody goes to p12")
+        assert tab("go ")[1][:3] == ["coast", "orbit", "home"] and tab("go co") == ("go coast", [])
+        one.send("at star")
         # An answer goes on with the word that waits.
         one.send("go")
         until(lambda: any(a.get("asks") == "body" and set(a["options"]) == set(worlds) for a in one.heard()), "go asks for bodies where one cannot go")
@@ -576,9 +607,9 @@ for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str
         assert len(drawn()) == 2, "looking elsewhere draws anew"
         assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
         # One body large comes when it is ready, and shows what is stated now.
-        one.send("picture p12"), one.send("picture"), one.send("picture p9"), one.send("picture p99")
+        one.send("picture p12"), one.send("picture"), one.send("picture m1"), one.send("picture p9"), one.send("picture p99")
         large = lambda: {a["of"]: a for a in one.heard() if "picture" in a}
-        until(lambda: large().keys() == {"p12", "p4"}, "no large picture")
+        until(lambda: large().keys() == {"p12", "p4", "p4.m1"}, "no large picture")
         assert Path(large()["p12"]["picture"]).read_text() == "['p12', '900'] 3" and large()["p12"]["text"] == "p12 guessed: wind", large()
         refused = lambda: [a["refused"] for a in one.heard() if "refused" in a]
         until(lambda: sorted(refused()) == ["The picture of p9 cannot be drawn. no light", "There is no body p99."], f"a picture that fails: {refused()}")
@@ -704,6 +735,7 @@ def in_a_terminal(pictures):
 
 def main():
     by_text()
+    names_from_here()
     in_a_terminal(True)
     in_a_terminal(False)
     for part in (by_socket, completes, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):

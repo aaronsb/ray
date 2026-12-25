@@ -50,7 +50,7 @@ void Answer::read(const QString& said) {
     details["text"] = rows.size() == 1 ? said : rows.mid(1).join('\n');
 }
 
-QJsonObject Entries::begin(const QStringList& words, const QString& command, const QString& pane) {
+QJsonObject Entries::begin(const QStringList& words, const QString& command, const QString& pane, const QString& typed) {
     word = words.value(0);
     const bool view = !pane.isEmpty() && QStringList{"at", "up", "pan"}.contains(word);
     // What a hand does in one go is one entry: the settings of one pane in a row, also
@@ -71,6 +71,7 @@ QJsonObject Entries::begin(const QStringList& words, const QString& command, con
     auto e = kept[at].toObject();
     e["command"] = command, e["done"] = false;
     if (view) e["view"] = true;
+    if (pane.isEmpty() && !typed.isEmpty() && typed != command) e["typed"] = typed;
     kept[at] = e;
     return e;
 }

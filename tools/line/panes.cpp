@@ -42,18 +42,21 @@ bool Link::open(const QString& path) {
     return true;
 }
 
+namespace {
+QString written(const QJsonObject& entry) { return entry[entry.contains("typed") ? "typed" : "command"].toString(); }
+}
 void Link::hear() {
     while (socket.canReadLine()) {
         const auto o = QJsonDocument::fromJson(socket.readLine()).object();
         if (o.contains("now")) {
             now = o["now"].toObject();
             for (const auto& e : now["entries"].toArray())
-                if (e.toObject()["by"].toString().isEmpty()) history << e.toObject()["command"].toString();
+                if (e.toObject()["by"].toString().isEmpty()) history << written(e.toObject());
         }
         if (const auto key = o["changed"].toString(); !key.isEmpty()) now[key] = o["to"];
         if (o.contains("prompt")) now["prompt"] = o["prompt"], now["asks"] = o["asks"], now["options"] = o["options"];
         // What the arrow up brings back is what somebody typed.
-        if (const auto e = o["entry"].toObject(); !e.isEmpty() && !e["done"].toBool() && e["by"].toString().isEmpty()) history << e["command"].toString();
+        if (const auto e = o["entry"].toObject(); !e.isEmpty() && !e["done"].toBool() && e["by"].toString().isEmpty()) history << written(e);
         for (const auto& listener : listeners) listener(o);
     }
 }
@@ -394,7 +397,7 @@ void LinePane::hear(const QJsonObject& o) {
         for (const auto& e : link.now["entries"].toArray()) past->entry(e.toObject());
     }
     if (o["changed"] == "settings") past->showing(o["to"].toObject()["lines"].toString());
-    if (o.contains("now") || o.contains("prompt")) ask();
+    if (o.contains("now") || o.contains("prompt") || o["changed"] == "at" || o["changed"] == "bodies") ask();
     if (o.contains("entry")) past->entry(o["entry"].toObject()), inside = !o["entry"].toObject()["done"].toBool();
     for (const char* key : {"said", "refused"}) // the entry says it, unless no command did
         if (!inside && o.contains(key)) note(o[key].toString());
@@ -404,7 +407,9 @@ void LinePane::hear(const QJsonObject& o) {
 
 void LinePane::ask() {
     const auto question = link.now["prompt"].toString();
-    prompt->setText(question.isEmpty() ? ">" : question);
+    // Where one is, from where short names go.
+    const auto at = link.now["at"].toString();
+    prompt->setText(!question.isEmpty() ? question : at.isEmpty() || at == link.now["bodies"].toArray()[0].toObject()["id"].toString() ? ">" : at + " >");
     entry->setPlaceholderText(question.isEmpty() ? "type a word, or help" : "");
     offer(link.now["options"].toArray());
 }

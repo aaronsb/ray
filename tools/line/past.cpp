@@ -157,7 +157,7 @@ void Past::arrange() {
         const int top = y;
         if (typed) {
             put(u(sign) - cell / 2, middle, ">", resting ? thin : accent);
-            middle += text(u(words), middle, e["command"].toString(), ink, small) + u(more ? row : under);
+            middle += text(u(words), middle, e[e.contains("typed") ? "typed" : "command"].toString(), ink, small) + u(more ? row : under);
         }
         if (e.contains("refused")) middle += text(typed ? u(words) : u(words + name), middle, e["refused"].toString(), accent, small) + u(under);
         else if (e.contains("summary") || more || !typed) {

@@ -241,6 +241,7 @@ int main(int argc, char** argv) {
         for (auto* one : listeners) one->write(json(change));
         if (plain) printf("%s", json(change).constData()), fflush(stdout);
         if (change.contains("refused")) refused = true;
+        if (change["changed"] == "at" || change["changed"] == "bodies") screen.where = line.here(); // before all that is printed below
         if (plain) return;
         const auto from = change["from"].toString();
         // At a terminal, entries stand for all that commands say. A script gets every answer whole.
