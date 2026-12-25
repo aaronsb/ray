@@ -520,7 +520,7 @@ void RayRenderer::LiveLand::visit(Node& n) {
             if (const auto* found = store->find(keyOf(n.kind, n.tile.child(i))); found && store->barred(*found)) all &= hidden(n.tile.child(i), from, n.kind);
         for (int i = 0; i < 4 && all; ++i)
             if (!hidden(n.tile.child(i), from, n.kind)) child[i] = &want(n.kind, n.tile.child(i), &n);
-        for (auto* c : child) all &= !c || c->ready;
+        for (auto* c : child) all &= !c || (c->ready && !(holdsTrees && n.kind == Forest && !c->tile.level));
         if (all) {
             n.split = now;
             for (auto* c : child)
@@ -696,6 +696,9 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
     if (picture) coasts = 0;
     static const int early = qEnvironmentVariableIsSet("RAY_LAND_WAIT") ? qEnvironmentVariableIntValue("RAY_LAND_WAIT") : 600;
     int placedNow = 0;
+    static const auto treesLate = uint64_t(std::max(0, qEnvironmentVariableIntValue("RAY_TREES_LATE")));
+    if (pending || first) othersCame = now;
+    holdsTrees = treesLate && (first || (holdsTrees && now < othersCame + treesLate));
     for (;;) {
         r.m_frameLog.step("place");
         // Bring what the threads made to the GPU, coarse tiles first.
@@ -779,6 +782,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
             late |= !first && !n->tile.level && n->away < 250 && n->seen + 1 < now;
             n->seen = now;
         }
+    if (late && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land tiles came late\n");
     for (int k = 0; k < kinds; ++k) {
         for (auto& a : after) a.clear();
         list(k, after);

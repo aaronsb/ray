@@ -6,7 +6,7 @@ layout(std430, set = 0, binding = 5) readonly buffer CameraHistory {
     uint lensSampling; // 0 full, 1 meshes, 2 meshes and analytic objects
     uint lensSamples;
     uint pose; // last geometry change, independent of camera motion
-    vec4 camUp, prevCamUp; // xyz = up, which with the direction gives the right and the top of the picture
+    vec4 camUp, prevCamUp; // xyz = up, which with the direction gives the right and the top of the picture. In camUp w = how often trees came late, see cellSun
     vec4 gridOrigin; // w holds the bits of one plus the field frame of the last light change
     vec4 gridScale;
     uint changedCells[16];

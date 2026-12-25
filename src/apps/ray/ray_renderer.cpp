@@ -2751,6 +2751,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         if (m_land->late) m_lateFrame = pc.fieldFrame;
         else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
         if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
+        // Places on the ground forget them altogether, see cellSun there. When
+        // many tiles come one after the other they get some frames in between,
+        // or none would ever have more than a ray or two.
+        m_forgets |= m_land->late;
+        if (m_forgets && m_totalFrames - m_forgotFrame >= 16) ++m_forgot, m_forgotFrame = m_totalFrames, m_forgets = false;
     }
     pc.numMeshes = uint32_t(m_meshRanges.size());
     pc.causticPasses = m_field.room ? m_field.glassFrame : m_causticPasses;
@@ -2778,6 +2783,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         hist.pose = m_field.pose;
         hist.changes = m_field.changes;
         memcpy(&hist.changes.origin[3], &m_field.lightFrame, sizeof(uint32_t));
+        hist.up[3] = float(m_forgot);
         hist.source = m_physics ? m_physics->scene().sourcePrimitive : UINT32_MAX;
         if (m_physics) {
             const auto& s = m_physics->scene();

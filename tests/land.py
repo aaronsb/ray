@@ -181,14 +181,14 @@ def test_traced_depth(directory):
 
 
 def test_trees_come_late(directory):
-    # For 60 frames the ground has no trees, and the sun lights it. Rays from
-    # that time must not count once the trees are there. In still air Ray stops
-    # drawing, so what is wrong then stays wrong.
+    # The view rests on bare ground for 40 frames, and the sun lights it. Rays
+    # from that time must not count once the trees are there. In still air Ray
+    # stops drawing, so what is wrong then stays wrong.
     scene = directory / "late.scene"
     scene.write_text(MEADOW.with_name("forest.scene").read_text()
                      .replace('"world.inc"', f'"{MEADOW.with_name("world.inc").resolve()}"') + "\n(wind (speed 0) (azimuth 115))\n")
     floors = []
-    for more in ({"RAY_TREES_LATE": "60", "RAY_LAND_WAIT": "0"}, {"RAY_LAND_WAIT": "250000"}):
+    for more in ({"RAY_TREES_LATE": "40", "RAY_LAND_WAIT": "0"}, {"RAY_LAND_WAIT": "250000"}):
         with Viewer(scene, RAY_LOG_LAND="1", **more) as viewer:
             last, same = None, 0
             for _ in range(240):
