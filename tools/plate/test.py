@@ -75,6 +75,12 @@ assert .95 < warm(frozen) < 1.15 and sum(frozen.mean(0, 0, .4)[:3]) > sum(earth.
 for boils in ({"water": "boils away"}, {"balance": 499}):
     p = Picture(STAR, {**EARTH, **boils})
     assert warm(p) > 1.1 and p.said == "guessed: no clouds\n", "seas where water boils: %.2f" % warm(p)
+# Under 90 bar of carbon dioxide lie clouds, and nothing below them shows. Thin air has a faint edge.
+veiled = Picture(STAR, {**EARTH, "water": "boils away", "pressure": 90, "carbon-dioxide": .96})
+assert veiled.said == "guessed: clouds\n" and min(veiled.mean(0, 0, .5)[:3]) > max(dry.mean(0, 0, .5)[:3]) - 20 and veiled.file != dry.file
+assert Picture(STAR, {**EARTH, "pressure": 90, "carbon-dioxide": .01}).said != veiled.said, "it takes both"
+rim = lambda p: sum(row[3::4].count(0) for row in p.rows)
+assert rim(Picture(STAR, {**EARTH, "pressure": .0001})) > rim(earth), "the edge has to fade"
 # The word of the data goes before the guess.
 said = Picture(STAR, {**EARTH, "water": "frozen"})
 assert warm(said) > warm(earth) + .1 and "warmth" not in said.said, "%.2f %.2f" % (warm(said), warm(earth))

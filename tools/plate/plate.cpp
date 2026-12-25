@@ -134,6 +134,8 @@ struct Look {
     std::string made, state; // state: what the data says of water
     double warmth, tilt, flat = 0, age, water = 0, level = -9, bands = 0;
     bool air, hot, icy; // icy: ice lies outside
+    bool veiled = false; // clouds all around
+    double thick = 1;    // how much the edge of the air shows, 1 for ours
     std::vector<Crater> craters;
     std::vector<V> cracks; // the axes of the great circles that they follow
     V pale{}, dark{};
@@ -148,6 +150,11 @@ struct Look {
         // Flattened by its turning: Radau and Darwin, with the share of the
         // moment of inertia of Jupiter for hulls of gas and of Earth for the rest.
         const double radius = b.number("radius", 1) * 6.371e6, turn = 2 * M_PI / (3600 * std::max(1., b.number("day", 1e6))), pull = turn * turn * radius / std::max(.01, b.number("gravity", 9.8));
+        // A thick air of carbon dioxide has clouds all around, if Venus is a rule.
+        // One case is no rule, so this counts as a guess.
+        const double pressure = b.number("pressure", 1);
+        veiled = air && !icy && pressure > 10 && b.number("carbon-dioxide", 0) > .5;
+        thick = air ? std::min(1.3, std::pow(std::max(0., pressure), .25)) : 0;
         const bool gas = made == "giant" || made == "hulled";
         flat = std::min(.4, 2.5 * pull / (1 + 6.25 * std::pow(1 - 1.5 * (gas ? .26 : .33), 2)));
         // Jets as wide as eddies grow on a turning ball (Rhines 1975). The wind
@@ -162,6 +169,7 @@ struct Look {
     std::string guessed() const {
         if (bands > 0) return "wind";
         if (!air || icy) return air ? "frost" : "";
+        if (veiled) return "clouds";
         return std::string(state == "boils away" ? "" : state == "frozen" ? "depth of the water, " : "warmth from air, depth of the water, ") + "no clouds";
     }
 
@@ -240,6 +248,11 @@ struct Look {
     // What a place sends back of the light. The axis of the ball is its y.
     V color(const V& p, double toStar, double& smooth) const {
         smooth = 0;
+        if (veiled) {
+            // Drops of acid, pale yellow, drawn out along the turning.
+            smooth = 1;
+            return V{.80, .72, .53} * (1 + .16 * rough({p[0] * 1.6, p[1] * 5 + .8 * std::abs(p[0]), p[2] * 1.6}, 4, grain + 95));
+        }
         return bands > 0 ? gas(p) : ground(p, toStar, smooth);
     }
 
@@ -410,13 +423,13 @@ int main(int count, char** words) {
             }
         }
         if (air) {
-            // Any clear gas throws blue light around most (Rayleigh). How much air
-            // there is nobody has worked out yet, so the edge is only a sign of it.
+            // Any clear gas throws blue light around most (Rayleigh). The edge is
+            // wider than true, or nobody would see it, and fades with the pressure.
             const double r = std::sqrt(px * px + py * py), day = ramp(-.35, .5, (px * sun[0] + py * sun[1]) / std::max(.01, r) * .6 + sun[2] * std::sqrt(std::max(0., 1 - r * r)));
             const V blue = V{.20, .38, .80} * glow;
             const double haze = q > 0 ? .10 + .55 * std::pow(std::min(1., r), 14) : .75 * std::exp(-(r - 1) / .014);
-            if (q > 0) light = light + blue * (.30 * haze * day);
-            else opaque = haze * day, light = blue * (.6 * opaque);
+            if (q > 0) light = light + blue * (.30 * haze * day * look.thick);
+            else opaque = std::min(1., haze * day * look.thick), light = blue * (.6 * opaque);
         }
         const size_t at = size_t(y) * size + x;
         seen[at] = seen[at] + light, cover[at] += opaque;

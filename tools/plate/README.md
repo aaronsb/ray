@@ -20,6 +20,7 @@ Without a name it draws the last body it reads. The background is transparent. T
 | `balance` | The clouds of giants and hulls, melted rock, frozen seas, frost |
 | `day`, `gravity`, `radius` | How flat the ball is, and how many bands a giant has |
 | `water` | Seas, ice, or neither where it boils away. Without this word the warmth decides |
+| `pressure`, `carbon-dioxide` | How much the blue edge shows. Above 10 bar and one half of carbon dioxide, clouds all around |
 | `tilt` | Which way bands and caps lie. Beyond 54 degrees the ice moves to the equator |
 | `air` | A thin blue edge, brown rock, few craters |
 | `age` of the star | The number of craters |
@@ -33,6 +34,7 @@ If a guess decides the look, the program says so in one line on its error output
 
 - **Warmth from air.** `system` does not work out the mix of the air. Rock that can keep air gets 33 K on top, as on Earth. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
 - **Water.** The share of ice stands for all water, and all of it lies outside, in the lowest places.
-- **Air.** The blue edge only says that air can stay. It has the same width for all.
-- **Life, weather, rings.** Nothing is known about them, so there is no green, no cloud on rock, and no ring.
+- **Clouds.** Thick air of carbon dioxide lies under clouds, after the one case of Venus.
+- **Air.** The blue edge is wider than true, or nobody would see it.
+- **Life, weather, rings.** Nothing is known about them, so there is no green, no weather, and no ring.
 - **Wind on giants** is drawn between 20 and 150 m/s.
