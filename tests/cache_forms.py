@@ -87,5 +87,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
         times(folder, "pictures", pictures(folder))
-        for scene in ("town", "cornell-meadow"):
+        for scene in ("town-built", "cornell-meadow"):
             times(folder, scene)
