@@ -480,5 +480,33 @@ int main() {
         printf("Storm, sun at %2.0f degrees, %2d steps read the map: median %.2f of 255, 99 %% %.1f, mean %+.2f\n", elevation, glsl::shaftDirect(float(sky.sun[1])), middle, most, mean / error.size());
         check(middle < 1 && most < 3, "a sky full of high clouds is as dark as it should be");
     }
+    // The same storm from 20 km, where each pixel has a few steps of its own.
+    for (const double elevation : {31., 8.}) {
+        const Sky sky(elevation * M_PI / 180, Storm);
+        const Vec eye{0, 20000, 0};
+        std::vector<double> error;
+        for (const double beside : {0., 40., 180.}) {
+            const Camera camera({std::sin(beside * M_PI / 180), -.6, std::cos(beside * M_PI / 180)});
+            for (int k = 0; k < 96; ++k) {
+                const Vec dir = camera.at((k % 12 + .5) / 12, (k / 12 + .5) / 8);
+                if (dir[1] > -.3) continue;
+                const double far = eye[1] / -dir[1], truth = many(sky, eye, dir, far);
+                double light = 0, left = 1;
+                for (int q = 0; q < glsl::highSteps; ++q) {
+                    const double a = 1 - double(q) / glsl::highSteps, b = 1 - double(q + 1) / glsl::highSteps;
+                    light += follow(eye, dir, far * (1 - a * a), far * (1 - b * b), left, [&](double from, double to) {
+                        double lit = 0;
+                        for (int p = 0; p < glsl::highPoints; ++p) lit += sky.light(along(eye, dir, from + (to - from) * (p + .5) / glsl::highPoints)) / glsl::highPoints;
+                        return lit;
+                    });
+                }
+                error.push_back(std::abs(shown(light) - truth));
+            }
+        }
+        std::sort(error.begin(), error.end());
+        const double most = error[error.size() * 99 / 100];
+        printf("Storm from 20 km, sun at %2.0f degrees: 99 %% within %.1f of 255\n", elevation, most);
+        check(most < .6, "a storm seen from above is as dark as it should be");
+    }
     return bad != 0;
 }

@@ -417,14 +417,11 @@ vec3 airLight(vec3 dir, float far) {
         bool ground = level < 0. && square > over;
         if (ground) last = min(last,over/(-level+sqrt(square-over)));
         vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
-        const int steps = 24;
         AirPath path = airPath(dir,first);
-        bool direct = directNow() == airSlices;
-        if (!direct) path.shaft = shaftAlong(dir);
-        for (int k=0; k<steps; ++k) {
-            float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
+        for (int k=0; k<highSteps; ++k) {
+            float a = 1.-float(k)/float(highSteps), b = 1.-float(k+1)/float(highSteps);
             if (ground) { a *= a; b *= b; } // closer steps near the ground
-            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,direct ? 1 : 0,path,left);
+            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,highPoints,path,left);
         }
         return scale*light;
     }
