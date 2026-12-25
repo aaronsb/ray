@@ -31,8 +31,8 @@ bool hasBlocks() { return pc.width*pc.height <= levelPixels() && blockGrid().x*b
 struct LastView { mat3 turn; vec3 step; };
 LastView lastView() {
     if ((pc.fieldFlags & 2097152u) != 0u) return LastView(mat3(1.),vec3(0.)); // at rest nobody asks
-    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.)));
-    vec3 before = normalize(cam.prevCamTarget.xyz-cam.prevCamPos.xyz), side = normalize(cross(before,vec3(0.,1.,0.)));
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz));
+    vec3 before = normalize(cam.prevCamTarget.xyz-cam.prevCamPos.xyz), side = normalize(cross(before,cam.prevCamUp.xyz));
     mat3 last = transpose(mat3(side,cross(before,side),before));
     return LastView(last*mat3(right,cross(forward,right),forward),last*(pc.camPos-cam.prevCamPos.xyz));
 }
@@ -143,7 +143,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.cov = turn*mat3(a.shape[0],a.shape[1],a.shape[2],a.shape[1],a.shape[3],a.shape[4],a.shape[2],a.shape[4],a.shape[5])*transpose(turn);
     vec3 d = s.p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
     if (dot(d,s.n) > 0.) s.n = -s.n;
-    vec3 right = normalize(cross(forward,vec3(0.,1.,0.))), down = cross(forward,right);
+    vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), focal = float(pc.height)/cam.prevCamPos.w;
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (z < .1) return false;
