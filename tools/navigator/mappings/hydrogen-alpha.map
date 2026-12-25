@@ -1,0 +1,3 @@
+(mapping hydrogen-alpha "Hydrogen alpha"
+  (note "One line of glowing hydrogen. It shows something new only where gas shines, as on a star.")
+  (band (at 656.28) (width 1) (to 610)))

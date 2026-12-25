@@ -93,3 +93,20 @@ Between rows of one system a line joins each body with itself, and it stands upr
 - The rows for tuning leave out rings.
 - The figure needs a radius for each body and takes distance as the order along the line. Data without them, such as a family over some generations, get a table only.
 - At most eight minors stand in a column, and the figure says how many more there are.
+
+## The light at a body
+
+`spectrum.py` draws which part of the light becomes which color on the screen. It takes the same system files, and `--serve`, `--raw`, `--map`, `--draw` and `--width` as `navigator.py` does.
+
+```sh
+python3 tools/navigator/spectrum.py system.jsonl --at p12 --mapping vegetation --exposure camera --stops 1 --draw light --mode dark
+```
+
+- **Above** lies the spectrum that a screen can show, **below** the light of the star from 300 to 2,500 nm. Pins join what a mapping takes with the color it becomes.
+- **What an eye sees is filled, everything else is lines.** Each range beyond has a pattern and a color of its own.
+- **The air** is known for Earth only, from the table ASTM G173-03 in [air.csv](air.csv). For another body with air the figure shows the light of the star and says that the air is not known.
+- **Mappings** are files in [mappings](mappings), or in the folder that `--mappings` names. A `band` goes to one wavelength of the screen, and a `range` to as many as lie between two. `falloff` is the slope on both sides, in nm.
+- `--drawn` names the mapping that Ray draws. If another one is chosen, the figure says so.
+- `--map` says what can be clicked: `{"what": "mapping", "to": "titan", "x": ..., "y": ..., "width": ..., "height": ...}`, and the same with `exposure` and `stops`.
+
+`python3 tools/navigator/spectrum_test.py` checks it.

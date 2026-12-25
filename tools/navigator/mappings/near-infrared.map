@@ -1,0 +1,3 @@
+(mapping near-infrared "Near infrared"
+  (note "The long end stays red, so the order is that of the rainbow.")
+  (range (from 700 1000) (to 450 640)))
