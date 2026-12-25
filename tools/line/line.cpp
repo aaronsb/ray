@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace {
@@ -75,9 +76,23 @@ Line::Line() {
              QString png;
              if (const auto why = snapshot(everything()["now"].toObject(), of, png); !why.isEmpty()) return why;
              if (!file.isEmpty() && !QFile::copy(png, file)) return file + " cannot be written.";
-             const auto table = make(state, {"--table", "--at", of});
-             if (tell) tell({{"picture", png}, {"of", of}, {"text", QString::fromUtf8(table.out).trimmed()}});
+             if (tell) tell({{"picture", png}, {"of", of}, {"text", table(state, of)}});
              return {};
+         }},
+        {"filter", "filter [CONDITION ...]", "Let the bodies step back that do not meet all of these: class=ice, mass>1, air. Alone, it takes the filter away.", none,
+         [this](const QStringList& w, QString& said) -> QString {
+             Filter next;
+             if (const auto why = next.read(w.mid(1), allProperties()); !why.isEmpty()) return why;
+             return look([&] { filter = next; }, said);
+         }},
+        {"pan", "pan COLUMNS", "Move along a figure that does not fit, to so many columns from its beginning, or on by +3 or -3.",
+         [this](const QStringList& w) { return w.size() < 2 ? Ask{"pan to which column, now " + QString::number(from) + "?", "", {}} : Ask{}; },
+         [this](const QStringList& w, QString& said) -> QString {
+             bool number = false;
+             const double to = w[1].toDouble(&number);
+             if (!number || !std::isfinite(to)) return w[1] + " is no number.";
+             const bool on = w[1].startsWith('+') || w[1].startsWith('-');
+             return look([&] { from = std::clamp(on ? from + to : to, 0., double(bodies.size())); }, said);
          }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
@@ -230,22 +245,61 @@ QString Line::change(const State& wanted, QString& said) {
     if (made.empty()) return "The generator made nothing.";
     // A statement can push away the body that one looks at.
     if (std::none_of(made.begin(), made.end(), [&](const auto& b) { return b.id == next.at; })) next.at = made[0].id;
-    QStringList show{"--table", "--at", next.at};
-    if (next.sort == "orbit") show << "--orbit";
-    said = QString::fromUtf8(make(next, show).out);
-    while (said.endsWith('\n')) said.chop(1);
     const auto was = json();
     if (!(next == state)) before.push_back(state);
+    if (next.at != state.at || next.seed != state.seed) from = 0;
     state = next, bodies = std::move(made), about = speaks;
     if (first.isEmpty())
         for (const auto& b : bodies) first[b.id] = b.data;
     findPlates();
+    letThrough();
+    said = table(state, state.at);
     // One line for each thing that is not as it was.
     const auto is = json();
     for (const auto& key : is.keys())
         if (is[key] != was[key] && tell) tell({{"changed", key}, {"to", is[key]}});
     if (const auto remarks = QString::fromUtf8(ran.error).trimmed(); !remarks.isEmpty()) said += "\n" + remarks;
     return {};
+}
+
+void Line::letThrough() {
+    std::vector<QJsonObject> all;
+    for (const auto& b : bodies) all.push_back(b.data);
+    passing = filter.passing(all);
+}
+
+QString Line::look(const std::function<void()>& other, QString& said) {
+    const auto was = json();
+    const auto text = filter.text();
+    other();
+    letThrough();
+    const auto is = json();
+    for (const char* key : {"filter", "passing", "from"})
+        if (is[key] != was[key] && tell) tell({{"changed", key}, {"to", is[key]}});
+    if (filter.text() != text) said = filter.empty() ? "All " + QString::number(bodies.size()) + " bodies show." : QString("%1 of %2 bodies%3%4").arg(passing.size()).arg(bodies.size()).arg(passing.isEmpty() ? "." : ": ", passing.join(", "));
+    return {};
+}
+
+// The generator's table for people, without the bodies that the filter holds back.
+QString Line::table(const State& of, const QString& at) const {
+    QStringList show{"--table", "--at", at};
+    if (of.sort == "orbit") show << "--orbit";
+    auto rows = QString::fromUtf8(make(of, show).out).split('\n');
+    if (!filter.empty())
+        rows.removeIf([&](const QString& row) {
+            const auto id = row.section(' ', 0, 0);
+            return id != at && body(id) && !passing.contains(id);
+        });
+    while (!rows.isEmpty() && rows.last().isEmpty()) rows.removeLast();
+    return rows.join('\n');
+}
+
+QStringList Line::allProperties() const {
+    QStringList all{"kind"};
+    for (const auto& names : properties)
+        for (const auto& name : names)
+            if (!all.contains(name)) all << name;
+    return knownFirst(all);
 }
 
 void Line::findPlates() {
@@ -274,7 +328,7 @@ QJsonObject Line::json() const {
     for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
     QJsonArray all;
     for (const auto& b : bodies) all << b.data;
-    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", all}};
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", all}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}};
 }
 QJsonObject Line::everything() const {
     auto o = json();
@@ -349,7 +403,9 @@ bool Line::finish(const QStringList& all, const QString& from) {
     auto written = all;
     if ((all[0] == "state" || all[0] == "why") && all.size() > 2) written[1] += "." + written.takeAt(2);
     last = written.join(' ');
-    history << last;
+    // Many small moves are one.
+    if (all[0] == "pan" && !history.isEmpty() && history.last().startsWith("pan ") && !last.contains('+') && !last.contains('-')) history.last() = last;
+    else history << last;
     if (tell) tell({{"line", last}, {"from", from}});
     QString said, why;
     if (word) why = word->run(all, said);

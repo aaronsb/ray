@@ -83,10 +83,28 @@ def by_text():
     assert all_of(script("state\nat p4\n"), "line") == ["at p4"], "a whole command does not end one that asks"
     assert all_of(script("at p4\n\n"), "line") == ["at p4", "at p4"], "an empty line does not repeat"
 
+    # A filter holds bodies back in the table, and changes nothing.
+    lines = script("filter class=giant\nat p4\nat star\n")
+    assert changed(lines, "passing")[-1] == ["p4"] and len(changed(lines, "bodies")) == 1
+    rows = [row.split()[0] for row in all_of(lines, "said")[-1].splitlines()[4:]]
+    assert rows == ["star", "p4"], rows
+    some = {what: changed(script(f"filter {what}\n"), "passing")[-1] for what in ("class=rock", "class=ice", "mass>1", "mass>1 class=rock", "air", "kind=moon", "kind!=moon", "mass<=0")}
+    masses = {b["id"]: b["mass"]["value"] for b in changed(lines, "bodies")[0]}
+    assert some["mass>1"] == [i for i, m in masses.items() if m > 1] and some["mass<=0"] == []
+    assert "p9" in some["class=rock"] and "p8" in some["class=ice"] and "p8" not in some["class=rock"]
+    assert some["mass>1 class=rock"] == [i for i in some["mass>1"] if i in some["class=rock"]]
+    assert "p12" in some["air"] and "p9" not in some["air"] and len(some["kind=moon"]) + len(some["kind!=moon"]) == len(masses)
+    lines = script("state p12.mass 3\nfilter mass>2\npan 3.5\nundo\nfilter\n")
+    assert changed(lines, "filter") == ["mass>2", ""] and changed(lines, "from") == [3.5], "undo has touched the view"
+    assert "p12" in changed(lines, "passing")[0] and "p12" not in changed(lines, "passing")[1], "the filter does not follow a change"
+    assert changed(script("pan 3\npan +2\npan -1\nat p4\n"), "from") == [3, 5, 4, 0]
+    assert all_of(script("pan 3\npan 4\npan 5\n"), "line")[-1] == "pan 5"
+
     # What is wrong is refused with a reason, and changes nothing.
     for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
                           "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go p12 coast": "none of these", "undo": "nothing to take back",
-                          "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png"}.items():
+                          "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
+                          "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
         lines = script(wrong + "\n", code=1)
         assert reason in all_of(lines, "refused")[-1] and all_of(lines, "refused")[-1], (wrong, lines)
         assert len(changed(lines, "bodies")) == 1, wrong

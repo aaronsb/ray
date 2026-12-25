@@ -1,4 +1,5 @@
 #pragma once
+#include "filter.h"
 #include "ray.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -54,6 +55,14 @@ class Line {
     const Word* find(const QString& name) const;
     State state;
     std::vector<State> before;
+    // How everybody looks at it. It changes nothing, so undo leaves it alone.
+    Filter filter;
+    QStringList passing; // the bodies that the filter lets through
+    double from = 0;     // columns of the figure before the ones that show
+    QString look(const std::function<void()>& other, QString& said); // change it, and tell what is new
+    void letThrough();
+    QString table(const State& of, const QString& at) const;
+    QStringList allProperties() const;
     std::vector<Body> bodies;
     QJsonArray about;                      // lines of the data that speak of the whole system
     QMap<QString, QJsonObject> first;      // the bodies as they were at the beginning
