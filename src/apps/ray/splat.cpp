@@ -726,6 +726,11 @@ struct RayRenderer::LevelPass {
         const bool moved = eye != lastEye || forward != lastForward;
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
+        // Nothing is known to be hidden in the part of the picture that the last
+        // view did not show, so there all splats count.
+        const float ahead = std::max(.1f, QVector3D::dotProduct(lastForward, forward));
+        const float across = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, right)) / (ahead * 2 * wide)), along = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, down)) / (ahead * 2 * high));
+        const float fresh = 1 - (1 - across) * (1 - along);
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
@@ -751,15 +756,16 @@ struct RayRenderer::LevelPass {
             share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
         used = std::max(used, least);
-        float expected = share * wanted(used);
+        const float shown = share + fresh * (1 - share);
+        float expected = shown * wanted(used);
         if (expected > .9f * room || (expected < .72f * room && used > least)) {
             float low = least, high = 40;
             for (int k = 0; k < 10; ++k) {
                 const float middle = std::sqrt(low * high);
-                (share * wanted(middle) > .8f * room ? low : high) = middle;
+                (shown * wanted(middle) > .8f * room ? low : high) = middle;
             }
             // Finer again only bit by bit, which hides the change.
-            const float next = share * wanted(least) <= .8f * room ? least : high;
+            const float next = shown * wanted(least) <= .8f * room ? least : high;
             if (std::abs(next / used - 1) > .01f) settling = std::max(settling, blend);
             used = std::max(next, .9f * used);
         }

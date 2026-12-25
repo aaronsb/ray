@@ -146,7 +146,8 @@ def turned(before, old, new):
 def dark_sky(first, rest, last, seen):
     """Pixels of the sky that are darker by more than 40 in the first frame.
 
-    First those darker than in the last picture and at rest, then those darker
+    First those in patches of 5 x 5 that are darker than in the last picture and
+    at rest, as the edge of a cloud on a coarser level is not, then those darker
     than at rest where the last picture cannot tell, then all of the sky.
     Clouds get sharper at rest, so some of their edges differ from it."""
     def count(*masks):
@@ -157,7 +158,8 @@ def dark_sky(first, rest, last, seen):
     first, gray = first.convert("L"), rest.convert("L")
     sky = gray.filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v > 100))
     than_rest, than_last = (ImageChops.subtract(image, first).point(lambda v: 255 * (v > 40)) for image in (gray, last))
-    return count(sky, seen, than_rest, than_last), count(sky, ImageChops.invert(seen), than_rest), count(sky)
+    patches = ImageChops.multiply(ImageChops.multiply(than_rest, than_last), seen).filter(ImageFilter.MinFilter(5))
+    return count(sky, patches), count(sky, ImageChops.invert(seen), than_rest), count(sky)
 
 
 def dark_spots(first, rest):
