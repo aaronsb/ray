@@ -6,9 +6,8 @@
 LoadingStrip::LoadingStrip(Link& link, const Look& look) : link(link), look(look) {
     setFont(letters::font(look.small, look.scale));
     setFixedHeight(fontMetrics().height() + 10);
-    hide();
     steps.setInterval(150), steps.callOnTimeout(this, [this] { update(); });
-    leave.setSingleShot(true), leave.callOnTimeout(this, [this] { hide(); });
+    leave.setSingleShot(true), leave.callOnTimeout(this, [this] { wrong.clear(), update(); });
     link.listeners.push_back([this](const QJsonObject& o) {
         if (o.contains("now") || o["changed"].toString() == "loading") take(this->link.now["loading"].toObject());
     });
@@ -23,16 +22,15 @@ void LoadingStrip::take(const QJsonObject& loading) {
         before = loading["for"].toInteger(), since.start();
         steps.start(), leave.stop();
     } else {
-        const bool ground = !link.now["worlds"].toObject()[of].toArray().isEmpty(); // to walk on
-        end = how == "shows" ? "Ray shows " + of + "." + (ground ? " F7 walks." : "") : how == "refused" ? "Ray did not open " + of + ", and shows what it showed before." : "Ray " + how + " It was loading " + of + ".";
-        steps.stop(), leave.start(how == "shows" ? 6000 : 12000);
+        wrong = how == "shows" ? "" : how == "refused" ? "Ray did not open " + of + "." : how.startsWith("has ") ? "Ray " + how.chopped(1) + " while it was loading " + of + "." : "Ray " + how;
+        steps.stop(), leave.start(12000);
     }
-    show(), update();
+    update();
     if (link.tell) link.tell(QJsonDocument(QJsonObject{{"loading", busy}, {"strip", text()}}).toJson(QJsonDocument::Compact));
 }
 
 QString LoadingStrip::text() const {
-    if (!busy) return end;
+    if (!busy) return wrong;
     const auto seconds = (before + since.elapsed()) / 1000;
     return "Ray is loading " + of + (seconds ? ", " + QString::number(seconds) + " s" : "");
 }
@@ -40,7 +38,6 @@ QString LoadingStrip::text() const {
 void LoadingStrip::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.fillRect(rect(), QColor(look.page));
-    p.fillRect(0, 0, width(), 1, QColor(look.faint));
     int x = 6;
     if (busy) { // a mark that goes to and fro
         constexpr int size = 5, gap = 4, count = 5;

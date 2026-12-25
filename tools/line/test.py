@@ -319,7 +319,8 @@ def with_windows(folder):
         sent = [json.loads(a)[0] for a in whole.read("ray.in").splitlines()]
         assert sent[-4:] == ["copy-address", "scene", "is-the-scene-there", "goto"] and len(scene()) == 2 and Path(scene()[1]).read_text() != first, sent
         said = lambda: "\n".join(a.get("said", "") for a in click.heard())
-        until(lambda: "Ray loads it again." in said(), "nothing says that Ray loads")
+        until(lambda: "p12.water: may be liquid -> frozen" in said(), "nothing says what the change did")
+        assert "Ray loads it again." not in said(), "the line says what a window shows by itself"
         assert "star.class: G -> K\n" in said() and "p12.water: may be liquid -> frozen" in said(), said()
         # Several changes while Ray loads are one, and a change that p12 does not feel is none.
         click.send("undo")
@@ -441,6 +442,10 @@ def two_navigators(folder):
             one.follows("p4.m1", plates=0), two.follows("p4.m1", plates=0)
             whole.type("undo")
             one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
+            # The heading is that of the system which shows.
+            for text, title in ((f"load {ROOT}/tools/system/kept-1797.jsonl", "Seed 1797"), ("seed 5", "Seed 5"), (f"load {KEPT}", "Seed 190, as it was shown on 25 December 2026"), (f"load {ROOT}/tools/system/kept-1797.jsonl", "Seed 1797")):
+                whole.type(text)
+                one.follows("star", title=title), two.follows("star", title=title)
         finally:
             one.close(), two.close()
 
@@ -455,6 +460,9 @@ def light(folder):
         shows = lambda why, **those: until(lambda: (last := told()[-1:]) and all(last[0]["light"].get(k) == v for k, v in those.items()) and last[0], f"the light does not {why}: {[t['light'] for t in told()[-1:]]}", 20)
         try:
             star = shows("begin at the star", star="star", body="", air="none", mapping="eye", exposure="eye", stops=0)
+            # As long as nobody has chosen a planet, it is the one that Ray shows.
+            whole.type("go p12 coast")
+            shows("take the body that Ray shows", star="star", body="p12", air=None)
             whole.type("at p4.m1")
             there = shows("follow the body", star="star", body="p4.m1")["light"]
             assert there["kelvin"] == star["light"]["kelvin"] and there["light"] > 0
@@ -536,7 +544,7 @@ def loading(folder):
             whole.type("go p12 coast")
             until(lambda: ends() == [{"of": "p12", "done": "shows"}], "nobody hears that Ray shows")
             assert len(heard()) == 2 and heard()[0]["of"] == "p12" and heard()[0]["for"] < 300, heard()
-            until(lambda: strip() == ["Ray is loading p12", "Ray shows p12. F7 walks."], f"the strip: {strip()}")
+            until(lambda: strip() == ["Ray is loading p12", ""], f"the strip: {strip()}")
             # Two changes in a row are one load that goes on.
             (folder / "slow").touch()
             whole.type("state star.mass .6 sun")
@@ -555,13 +563,19 @@ def loading(folder):
             until(lambda: len(ends()) == 3, "a refused scene loads for ever")
             assert ends()[-1]["done"] == "refused" and said() == shown, ends()
             (folder / "refuses").unlink()
-            until(lambda: strip()[-1].startswith("Ray did not open p12"), f"the strip: {strip()}")
+            until(lambda: strip()[-1] == "Ray did not open p12.", f"the strip: {strip()}")
             (folder / "dies").touch()
             whole.type("undo")
             until(lambda: len(ends()) == 4, "Ray has ended and still loads")
-            until(lambda: strip()[-1] == "Ray has ended with code 3. It was loading p12.", f"the strip: {strip()}")
+            until(lambda: strip()[-1] == "Ray has ended with code 3 while it was loading p12.", f"the strip: {strip()}")
         finally:
             one.close()
+        # Without a window the line says it in words.
+        (folder / "dies").unlink()
+        whole.type("go p12 coast")
+        until(lambda: len(ends()) == 5, "Ray does not start again")
+        whole.type("state star.mass .6 sun")
+        until(lambda: any("Ray loads it again." in str(a) for a in other.heard()), "nobody says that Ray loads")
 
 
 def killed(folder):

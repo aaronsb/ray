@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStringList>
 #include <algorithm>
 
@@ -12,6 +13,16 @@
 // command line both draw this way, so a snapshot is the figure of the window.
 namespace figure {
 constexpr int least = 960; // pixels, the narrowest one
+
+// A system with a title of its own keeps it.
+inline QString title(const QJsonObject& now) {
+    const auto name = QFileInfo(now["seed"].toString()).fileName();
+    static const QRegularExpression numbered("^(?:kept-)?(\\d+)(?:\\.jsonl)?$");
+    auto title = numbered.match(name).hasMatch() ? "Seed " + numbered.match(name).captured(1) : name;
+    for (const auto& o : now["about"].toArray()) // the last one counts
+        if (const auto own = o.toObject().value("title").toString(); !own.isEmpty()) title = own;
+    return title;
+}
 
 // What the line says there is, as the file that the navigator reads, and beside
 // it the bodies that the filter lets step back. The one at the left never does.
@@ -26,11 +37,7 @@ inline QString write(const QString& path, const QJsonObject& now, const QString&
     QFile data(path);
     if (!data.open(QIODevice::WriteOnly)) return data.errorString();
     const auto add = [&](const QJsonObject& o) { data.write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n"); };
-    // The last title counts, so a system with one of its own keeps it.
-    const auto seed = now["seed"].toString();
-    bool number = false;
-    seed.toULongLong(&number);
-    add({{"title", number ? "Seed " + seed : QFileInfo(seed).fileName()}});
+    add({{"title", title(now)}});
     for (const char* key : {"about", "bodies"})
         for (const auto& o : now[key].toArray()) add(o.toObject());
     return data.flush() ? QString() : data.errorString();

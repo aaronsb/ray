@@ -61,7 +61,7 @@ Line::Line() {
              shown = w[1], world = next, place = to;
              explain();
              if (ray->shows(world.file)) return ray->go(place);
-             if (ray->running()) news << "Ray loads " + shown + ".";
+             if (ray->running() && !(watched && watched())) news << "Ray loads " + shown + ".";
              ray->show(world.file, place, false);
              return {};
          }},
@@ -318,6 +318,7 @@ QString Line::change(const State& wanted, QString& said) {
     if (next.seed != state.seed && !bodies.empty()) {
         if (ray && ray->shows(world.file)) news << "Ray still shows " + shown + " of the system before.";
         shown.clear(), world = {};
+        showing();
     }
     state = next, bodies = std::move(made), about = speaks;
     if (state.stated.isEmpty() && !first.contains(state.seed))
@@ -344,6 +345,12 @@ void Line::explain() {
     explained = world.said;
 }
 
+// The body that Ray shows or loads, since somebody may look at another one.
+void Line::showing() {
+    const auto is = ray && ray->shows(world.file) ? shown : QString();
+    if (std::exchange(told, is) != is && tell) tell({{"changed", "shown"}, {"to", is}});
+}
+
 void Line::follow() {
     if (!scene || shown.isEmpty()) return;
     const auto was = world;
@@ -359,7 +366,9 @@ void Line::follow() {
     const bool stay = world.ground == was.ground;
     ray->show(world.file, world.places.contains(place) ? place : world.places.value(0), stay);
     explain();
-    news << (stay ? "Ray loads it again." : "Ray loads it again. The ground is another one, so you begin at " + place + ".");
+    // A window shows by itself that Ray loads.
+    if (!watched || !watched()) news << "Ray loads it again.";
+    if (!stay) news << "The ground is another one, so you begin at " + place + ".";
 }
 
 QJsonArray Line::data() const {
@@ -469,7 +478,7 @@ QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["running"] = ray && ray->running(), o["loading"] = ray ? ray->loading() : QJsonObject(), o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
+    o["running"] = ray && ray->running(), o["loading"] = ray ? ray->loading() : QJsonObject(), o["shown"] = told, o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
     return {{"now", o}};
 }
 

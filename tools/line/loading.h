@@ -2,8 +2,9 @@
 #include "panes.h"
 #include <QElapsedTimer>
 
-// One quiet line while Ray loads, since its own window says nothing then. It
-// comes when Ray begins, and goes soon after Ray shows, refuses or ends.
+// One quiet line while Ray loads, since its own window says nothing then. It is
+// empty once Ray shows, and says for a while when that went wrong. Its room is
+// always there, so nothing moves.
 class LoadingStrip : public QWidget {
   public:
     LoadingStrip(Link& link, const Look& look);
@@ -14,7 +15,7 @@ class LoadingStrip : public QWidget {
     QElapsedTimer since;
     qint64 before = 0; // milliseconds that Ray had loaded when this window opened
     bool busy = false;
-    QString of, end; // the scene, and how it went
+    QString of, wrong; // the scene, and what happened to it
     QTimer steps, leave;
     void take(const QJsonObject& loading);
     QString text() const;
