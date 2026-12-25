@@ -745,6 +745,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
         store->wait();
     }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first tiles %lld ms\n", begun.elapsed());
+    r.m_frameLog.step("list"); // comes again below, and both count together
     wantGrass();
     store->askGrass([&](TileStore::Tile& t) {
         if (t.small >= 0) plantSmall(cmd, node(t));
