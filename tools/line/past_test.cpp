@@ -61,6 +61,13 @@ int main(int argc, char** argv) {
     check(past.verticalScrollBar()->value() == past.verticalScrollBar()->maximum() && past.text().contains("at p699") && !past.text().contains("go p12"), "the end shows, and very old entries go");
     past.verticalScrollBar()->setValue(100), past.entry({{"id", 700}, {"by", ""}, {"command", "why"}, {"done", true}});
     check(past.verticalScrollBar()->value() == 100, "somebody who reads above is torn to the end");
+    // What opens comes into view, its beginning first.
+    past.resize(1230, 150), past.verticalScrollBar()->setValue(past.verticalScrollBar()->maximum());
+    past.entry(object(R"({"id":701,"by":"","command":"state","done":true,"summary":"a short table","details":{"columns":["body"],"rows":[["p1"],["p2"]]}})"));
+    const auto seen = [&](const char* word) { return past.viewport()->rect().translated(0, past.verticalScrollBar()->value()).contains(past.find(word).center()); };
+    check(click("a short table") && seen("p2") && seen("a short table"), "a table opens below the edge");
+    past.entry(object(R"({"id":702,"by":"","command":"help","done":true,"open":true,"summary":"all words","details":{"text":"first\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\nlast"}})"));
+    check(seen("all words") && seen("first") && !seen("last"), "a long answer does not show from its beginning");
     printf("%s\n", bad ? "failed" : "The history opens, shuts and keeps its place.");
     return bad != 0;
 }

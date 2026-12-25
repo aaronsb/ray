@@ -128,13 +128,9 @@ Line::Line() {
              if (tell) tell({{"changed", "settings"}, {"to", remembered()}});
              if (Settings::find(w[1])->quiet) return {};
              answer.setting = {w[1], was, is};
-             said = w[1] + ": " + (was.isEmpty() ? "as at first" : was) + " -> " + (is.isEmpty() ? "as at first" : is);
-             if (w[1] == "exposure") {
-                 if (const auto lacks = Ray::lacks("exposure", is); !lacks.isEmpty()) said += "\n" + lacks;
-                 if (ray) ray->tellAgain();
-             }
-             if (w[1] == "mapping")
-                 if (const auto lacks = Ray::lacks("mapping", is); !lacks.isEmpty()) said += "\n" + lacks;
+             said = Settings::text(w[1], is);
+             if (const auto lacks = Ray::lacks(w[1], is); !lacks.isEmpty()) said += "\n" + lacks;
+             if (w[1] == "exposure" && ray) ray->expose(true);
              return {};
          }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
@@ -156,6 +152,8 @@ Line::Line() {
              const auto* b = body(w[1]);
              if (!b) return "There is no body " + w[1] + ".";
              if (!properties[b->kind].contains(w[2])) return "A " + b->kind + " has no " + w[2] + ". It has " + properties[b->kind].join(", ") + ".";
+             if (const auto old = b->data[w[2]].toObject(); old["value"].isDouble() && w[3] != "none" && !w[3].contains(QRegularExpression("^[-+]?\\.?\\d")))
+                 return w[2] + " wants a number" + (old.contains("unit") ? " and a unit" : "") + ", such as " + (QString::number(old["value"].toDouble(), 'g', 2) + " " + old["unit"].toString()).trimmed() + ".";
              auto next = state;
              next.stated[w[1] + "." + w[2]] = w.mid(3).join(' ');
              const auto was = now(w[1], w[2]);
@@ -233,11 +231,11 @@ Line::Line() {
              if (!Ray::knows(w[1])) return "Ray has no word " + w[1] + ". help ray lists them.";
              return ray ? ray->run(w.mid(1).join(' ')) : "Ray is not here.";
          }},
-        {"show", "show [NUMBER]", "All that an answer holds, by the number behind it. Alone, it takes the last one that has more to say. With a word it is Ray's own show.", none,
+        {"show", "show [NUMBER]", "All that an answer holds, by the number behind it. Alone, it takes the last one that has more to say.", none,
          [this](const QStringList& w, QString& said) -> QString {
              bool number = w.size() < 2;
              const int id = w.value(1).toInt(&number) * (w.size() > 1);
-             if (w.size() > 1 && !number) return !Ray::knows(w[0]) ? w[1] + " is no number." : ray ? ray->run(w.join(' ')) : "Ray is not here."; // Ray has a word like this, too
+             if (w.size() > 1 && !number) return w[1] + " is no number.";
              said = entries.text(id);
              answer.open = true;
              return said.isEmpty() ? w.size() > 1 ? "There is no answer " + w[1] + "." : "No answer has more to say." : QString();

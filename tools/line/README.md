@@ -1,5 +1,7 @@
 # A command line over a generated system
 
+[WALK.md](WALK.md) leads through it in six steps.
+
 `ray_line` is the program. It holds a system that [`system`](../system/README.md) has generated, and everybody talks to it in lines of text: somebody at a terminal, a script, the navigator's window, another program. It is a trial, apart from Ray's build.
 
 ![Two pictures of the navigator's window: the system of seed 190 with the menu of p12, and p4 with its moons](../../docs/media/command-line-navigator.png)
@@ -28,6 +30,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
 | `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
+| `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `navigator` | open a window. There can be several |
@@ -47,7 +50,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 ## Who holds what
 
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
-- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %.
+- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %. With `--plate PROGRAM` tools/plate draws the missing ones after each change, the body that Ray shows first.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## What it remembers
@@ -64,8 +67,8 @@ panes Figure Line        # those that are open
 
 - **`set mode light`** does the same as an edit, and a control in a window sends just this line. `set` alone shows all, and `set mode none` forgets a value. The line writes the file soon after a change.
 - **Two more lines, `arrangement` and `window`,** say where the panes and the window are. Qt writes them, and they are not for people. Without them all stands as at first.
-- **Whoever edits the file loses nothing.** A line that is unknown or wrong is named with its number, does not count, and stays. So do remarks. An edit made while the navigator runs stays too, and counts from the next change or start on.
-- **Ray remembers nothing.** It hears the exposure again whenever it starts and after each scene. Today it knows no camera mode, and the line says so.
+- **Whoever edits the file loses nothing.** A line that is unknown or wrong is named with its number, does not count, and stays. So do remarks. An edit made while the navigator runs stays too, and counts from the next change on.
+- **Ray remembers nothing.** It hears the exposure again whenever it starts and after each scene. One that does not know the three modes gets it in the older words, and the line says that it has no camera.
 - **Nothing about a system stands there.** What somebody stated goes into a file with `keep`.
 - **Another folder:** `--settings FOLDER`, or `SPLATIVERSE_SETTINGS` in the environment. The tests use it always.
 
@@ -76,6 +79,7 @@ A mapping says which light becomes which color, in nanometers. It is a file `NAM
 ```
 ; what follows a semicolon is a remark
 (mapping near-infrared "Near infrared, compressed"
+  (note "The long end stays red.")   ; a sentence for people, if you like
   (range (from 700 1000) (to 450 640)))
 (mapping vegetation "As satellites see plants"
   (band (at 850) (width 100) (falloff 20) (to 610)))
@@ -101,9 +105,27 @@ It opens with the figure above and the line below, and the border between them c
 - **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window.
 - **All on the desktop** takes every pane out at once and leaves the line in the window. The same again brings them back, and "As at first" does so from anywhere.
 
+**system** and **light** at the top are two panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
+
 Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
 
+## How much shows
+
+Each command is an entry in the history. A long answer is a summary there, such as `star G to K, p12 light 0.99 to 0.13, water frozen   190 more`, and in the window a caret opens the rest: a table of what changed, with the bodies that matter first. In a terminal the summary ends with `show 12`, which prints it. What a pane does has an entry too, with the name of the pane in front. While a hand drags something, that entry changes, and settings from one pane in a row are one entry.
+
+`set lines` says how much shows, and a right click on the history does the same:
+
+| `set lines` | What shows |
+| --- | --- |
+| `quiet` | what somebody typed, with its answers, and faults |
+| `summary` | also what the panes did, if nothing else is set |
+| `all` | also how the view moved, and in a terminal every answer whole |
+
+A script, or `--json`, gets every answer whole in any case.
+
 ## Over the socket
+
+A line that a pane sends begins with `@` and its name: `@light set exposure camera -1`. The line cuts that off, and the entry says that nobody typed it.
 
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
@@ -118,6 +140,18 @@ Qt's docks do this, and the arrangement is remembered. Each pane is a view that 
 {"said":"Ray has crashed.","from":"ray"}
 {"ray":"any line of Ray's output, which neither the terminal nor the window shows"}
 ```
+
+Around all that a command says stands its entry, once when it begins and once when it is done. `now` has the last 400 of them as `entries`:
+
+```json
+{"entry":{"id":2,"by":"","command":"state star.mass 0.6 sun","done":false},"from":"terminal"}
+{"line":"state star.mass 0.6 sun","from":"terminal"}
+{"said":"star.mass: 3.306e+05 earth, drawn -> 1.998e+05 earth, stated\n...","from":"terminal"}
+{"entry":{"id":2,"by":"","command":"state star.mass 0.6 sun","done":true,"summary":"star G to K, p12 light 0.99 to 0.13, water frozen","more":190,
+ "details":{"columns":["body","value","before","after"],"rows":[["star","class","G","K"]],"first":11,"bodies":16}},"from":"terminal"}
+```
+
+`by` is the pane, or empty if it was typed. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
 
 A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","offers":["p4","p4.m1"]}`.
 

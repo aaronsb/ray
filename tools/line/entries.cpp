@@ -1,5 +1,6 @@
 #include "entries.h"
 #include "known.h"
+#include "settings.h"
 #include <QHash>
 #include <QLocale>
 #include <algorithm>
@@ -10,7 +11,7 @@ constexpr int most = 400;
 
 QString figures(double v) {
     const double size = std::abs(v);
-    if (size >= 1000 && size < 1e7) return QLocale::c().toString(v, 'f', 0);
+    if (size >= 1000 && size < 1e7) return QLocale(QLocale::English, QLocale::UnitedStates).toString(v, 'f', 0); // 690,948
     return QString::number(v, 'g', size < 1000 && size >= 1 ? 4 : 3);
 }
 // A value as a table shows it. A star is measured by the sun, and in km.
@@ -35,13 +36,6 @@ QString phrase(const QJsonObject& a, const QJsonObject& b, const QString& name) 
     if (name == "class") return shown(a, name) + " to " + shown(b, name);
     if (x.isDouble() && y.isDouble()) return name + " " + QString::number(x.toDouble(), 'g', 2) + " to " + QString::number(y.toDouble(), 'g', 2);
     return shown(b, name) == "none" ? "no " + name : name + " " + shown(b, name);
-}
-QString setting(const QString& name, const QString& value) {
-    if (value.isEmpty()) return name + " as at first";
-    const auto stops = name == "exposure" ? value.section(' ', 1) : QString();
-    if (stops.isEmpty()) return name + " " + value;
-    const double k = stops.toDouble();
-    return name + " " + value.section(' ', 0, 0) + ", " + (k > 0 && !stops.startsWith('+') ? "+" : "") + stops + (std::abs(k) == 1 ? " stop" : " stops");
 }
 } // namespace
 
@@ -104,7 +98,9 @@ QJsonObject Entries::end(const Answer& a) {
             QJsonArray commands;
             for (const auto& r : rows) {
                 const auto name = r.toArray()[0].toString(), now = r.toArray()[2].toString();
-                all << setting(name, now == "as at first" ? QString() : now);
+                auto says = Settings::text(name, now == "as at first" ? QString() : now); // "Exposure: camera", and here several in a row
+                says[0] = says[0].toLower();
+                all << says.remove(says.indexOf(':'), 1);
                 commands.append("set " + name + " " + (now == "as at first" ? "none" : now));
             }
             summary = all.size() > 3 ? QString("%1 settings").arg(all.size()) : all.join(", ");
