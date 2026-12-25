@@ -154,7 +154,17 @@ int main(int argc, char** argv) {
             QObject::connect(one, &QLocalSocket::disconnected, [&, one] { std::erase(listeners, one), one->deleteLater(); });
             QObject::connect(one, &QLocalSocket::readyRead, [&, one] {
                 while (one->canReadLine()) {
-                    const auto text = QString::fromUtf8(one->readLine()).trimmed();
+                    const auto raw = QString::fromUtf8(one->readLine());
+                    const auto text = raw.trimmed();
+                    if (raw.startsWith('\t')) { // Tab after this text. Only who asked hears the answer
+                        auto to = raw.mid(1);
+                        while (to.endsWith('\n') || to.endsWith('\r')) to.chop(1);
+                        const auto [completed, offers] = line.complete(to.toStdString());
+                        QJsonArray names;
+                        for (const auto& name : offers) names << QString::fromStdString(name);
+                        one->write(json({{"completed", QString::fromStdString(completed)}, {"offers", names}}));
+                        continue;
+                    }
                     // The first line may say who is there.
                     if (!one->property("spoken").toBool() && text.startsWith("hello ")) one->setProperty("name", text.mid(6).left(40));
                     else if (text == "\x1b") line.cancel(one->property("name").toString());

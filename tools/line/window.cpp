@@ -86,7 +86,8 @@ struct Resized : QObject {
 struct Entry : QLineEdit {
     QStringList* history = nullptr;
     qsizetype back = 0;
-    std::function<void()> escape;
+    std::function<void()> escape, tab;
+    bool focusNextPrevChild(bool) override { return false; } // Tab completes
     bool eventFilter(QObject*, QEvent* e) override {
         if (e->type() != QEvent::KeyPress || static_cast<QKeyEvent*>(e)->text().isEmpty() || static_cast<QKeyEvent*>(e)->modifiers() & Qt::ControlModifier) return false;
         setFocus();
@@ -94,6 +95,7 @@ struct Entry : QLineEdit {
     }
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_Escape) return clear(), back = 0, escape();
+        if (e->key() == Qt::Key_Tab) return tab();
         if (e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) return QLineEdit::keyPressEvent(e);
         back = std::clamp<qsizetype>(back + (e->key() == Qt::Key_Up ? 1 : -1), 0, history->size());
         setText(back ? (*history)[history->size() - back] : QString());
@@ -146,15 +148,17 @@ int main(int argc, char** argv) {
     both->addWidget(scroll), both->addWidget(past);
     both->setStretchFactor(0, 1), both->setStretchFactor(1, 0), both->setChildrenCollapsible(false);
     both->setSizes({10000, lines});
-    rows->addWidget(both, 1), rows->addWidget(below);
+    // What one can answer, each to click.
+    auto* choices = new QLabel;
+    choices->setFont(letters::font(small)), choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
+    choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->setContentsMargins(4, 2, 4, 2), choices->hide();
+    rows->addWidget(both, 1), rows->addWidget(choices), rows->addWidget(below);
     window.setCentralWidget(all);
     entry->setFocus();
 
     QProcess drawing;
     bool stale = false;
-    // An upright scroll bar takes room, so a tall figure is drawn that much
-    // narrower. Each figure can change that once, or it could go on for ever.
-    bool tall = false, settled = false, first = true;
+    bool first = true;
     // All that is here comes from the line, and is only kept to draw it.
     QJsonObject now;
     QStringList history;
@@ -196,7 +200,8 @@ int main(int argc, char** argv) {
     const auto draw = [&] {
         if (drawing.state() != QProcess::NotRunning) return void(stale = true);
         stale = false;
-        const int width = scroll->maximumViewportSize().width() - (tall ? scroll->verticalScrollBar()->sizeHint().width() : 0);
+        // An upright scroll bar takes room, and always has it.
+        const int width = scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width();
         const auto data = folder.filePath("system.jsonl");
         if (const auto why = figure::write(data, now); !why.isEmpty()) return note(why);
         drawing.start("python3", figure::arguments(options.value("draw"), data, now["at"].toString(), mode, width, now["plates"].toString(), folder.filePath("figure"), folder.filePath("map")));
@@ -213,21 +218,22 @@ int main(int argc, char** argv) {
         const auto most = window.screen()->availableSize() * .95;
         if (std::exchange(first, false) && !window.isMaximized() && !window.isFullScreen())
             window.resize(window.size().expandedTo(page->picture.size() + QSize(0, both->handleWidth() + past->height() + below->sizeHint().height())).boundedTo(most));
-        else if (const bool taller = page->picture.height() > scroll->maximumViewportSize().height(); taller != tall && !settled)
-            return tall = taller, settled = true, draw();
-        settled = false;
         page->places = QJsonDocument::fromJson(map.readAll()).object()["places"].toArray();
         page->resize(page->picture.size());
         page->update();
         if (options.isSet("tell")) printf("%s\n", QJsonDocument(QJsonObject{{"shows", now["at"]}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()},
                                                  {"plates", int(std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); }))}}).toJson(QJsonDocument::Compact).constData()), fflush(stdout);
     });
+    const auto offer = [&](const QJsonArray& options) {
+        QStringList links;
+        for (const auto& o : options) links << QString("<a href=\"%1\" style=\"color:%2; text-decoration:none\">%3</a>").arg(QString::fromLatin1(QUrl::toPercentEncoding(o.toString())), light ? "#707070" : "#8b939e", o.toString().toHtmlEscaped());
+        choices->setText(links.join("&nbsp; ")), choices->setVisible(!links.isEmpty());
+    };
     const auto ask = [&] {
         const auto question = now["prompt"].toString();
         prompt->setText(question.isEmpty() ? ">" : question);
-        QStringList some;
-        for (const auto& o : now["options"].toArray()) some << o.toString();
-        entry->setPlaceholderText(question.isEmpty() ? "type a word, or help" : some.mid(0, 10).join("  "));
+        offer(now["options"].toArray());
+        entry->setPlaceholderText(question.isEmpty() ? "type a word, or help" : "");
     };
     QTimer soon;
     soon.setSingleShot(true), soon.setInterval(150);
@@ -251,6 +257,7 @@ int main(int argc, char** argv) {
             // The figure shows what a table would say.
             if (const auto said = o["said"].toString(); !said.isEmpty() && !said.contains("\nbody ")) note(said);
             if (o.contains("picture")) put(o["of"].toString());
+            if (o.contains("completed")) entry->setText(o["completed"].toString()), offer(o["offers"].toArray());
             if (o.contains("refused")) note(o["refused"].toString());
         }
         if (other) draw();
@@ -258,6 +265,15 @@ int main(int argc, char** argv) {
     QObject::connect(&line, &QLocalSocket::readyRead, &window, hear);
     entry->history = &history;
     entry->escape = [&] { send("\x1b"); };
+    entry->tab = [&] { send("\t" + entry->text()); };
+    // An answer goes off at once. A name that Tab has offered only completes the line.
+    QObject::connect(choices, &QLabel::linkActivated, &window, [&](const QString& link) {
+        const auto option = QUrl::fromPercentEncoding(link.toLatin1());
+        if (!now["prompt"].toString().isEmpty() && entry->text().isEmpty()) return send(option);
+        const auto text = entry->text();
+        entry->setText(text.left(text.lastIndexOf(' ') + 1) + option + " ");
+        entry->setFocus(), offer(now["options"].toArray());
+    });
     QObject::connect(entry, &QLineEdit::returnPressed, &window, [&] { send(entry->text()), entry->clear(), entry->back = 0; });
 
     // A click is a word, or the answer if the line asks for a body.

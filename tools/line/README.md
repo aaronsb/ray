@@ -32,7 +32,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `help [WORD]`, `quit` | |
 
 - **A word that lacks something asks for it.** `state` asks for the body, the property and the value, and the first letters are enough for an answer. A click on a body answers as well. An empty line or Escape ends the question.
-- **An empty line repeats** the last command. Tab completes words, bodies and properties in the terminal.
+- **An empty line repeats** the last command. Tab completes words, bodies and properties. In the window, the answers to a question can be clicked.
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
 - **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.
@@ -60,6 +60,8 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 {"ray":"any line of Ray's output, which neither the terminal nor the window shows"}
 ```
 
+A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","offers":["p4","p4.m1"]}`.
+
 `now` comes once, to whoever connects. `--json` prints the same lines on standard output.
 
 ## What ties it to Ray
@@ -70,4 +72,3 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 
 - `go` jumps. Ray shows only its own planet, which stands in for the body that `--shown` names.
 - There is no standpoint map of a generated body.
-- In the window, the options of a question are shown and cannot be clicked, and Tab does not complete.

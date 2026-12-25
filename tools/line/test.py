@@ -186,6 +186,9 @@ def by_socket(folder):
         until(lambda: {"line": "state p12.mass 2", "from": "one"} in one.heard() and {"line": "state p12.mass 2", "from": "one"} in two.heard(), "the two do not hear the same")
         whole.type("at p4")
         until(lambda: {"changed": "at", "to": "p4"} in one.heard() and {"line": "at p4", "from": "terminal"} in two.heard(), "typing does not reach the visitors")
+        two.send("\tat p4.m")
+        done = until(lambda: next((a for a in two.heard() if "completed" in a), None), "Tab has no answer over the socket")
+        assert done == {"completed": "at p4.m", "offers": ["p4.m1", "p4.m3", "p4.m2"]} and not any("completed" in a for a in one.heard()), done
         late = Visitor(folder / "s", "late")
         now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
         assert now["at"] == "p4" and now["stated"] == {"p12.mass": "2"} and now["history"] == ["state p12.mass 2", "at p4"], now["history"]
@@ -263,6 +266,8 @@ def two_navigators(folder):
             whole.type("at p4")
             places = one.follows("p4")["places"]
             assert places == two.follows("p4")["places"]
+            # As wide as its place, next to the scroll bar, or as narrow as it can be.
+            until(lambda: all(w.shows()[-1]["width"] in (960, w.shows()[-1]["room"]) for w in (one, two)), "the figure does not fit its window")
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
