@@ -47,14 +47,16 @@ void Past::showing(const QString& to) {
 
 void Past::entry(const QJsonObject& e) {
     auto it = std::find_if(items.rbegin(), items.rend(), [&](const Item& i) { return i.entry["id"] == e["id"] && !i.entry.isEmpty(); });
-    if (it == items.rend()) items.push_back({}), it = items.rbegin();
+    const bool fresh = it == items.rend();
+    if (fresh) items.push_back({}), it = items.rbegin();
     if (e["open"].toBool() && !it->entry["open"].toBool()) it->open = true;
     it->entry = e;
-    const bool last = it == items.rbegin(), end = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - u(row);
+    const bool last = it == items.rbegin();
     if (items.size() > most) items.erase(items.begin());
+    // Who types wants to see what comes of it. What a pane does tears nobody away who reads above.
+    if (fresh && shows(items.back())) holds = false, follows |= e["by"].toString().isEmpty();
     arrange();
-    // A long answer shows from its beginning, unless somebody reads above.
-    if (last && end) reveal(items.back());
+    if (last && follows && shows(items.back())) reveal(items.back()), holds = items.back().bottom - items.back().top > viewport()->height();
 }
 
 int Past::note(const QString& text) {
@@ -69,9 +71,8 @@ void Past::picture(int place, const QImage& of) {
 }
 
 // Everything gets its place here, and painting only looks it up.
-void Past::arrange(bool follow) {
+void Past::arrange() {
     auto* bar = verticalScrollBar();
-    const bool end = follow && bar->value() >= bar->maximum() - u(row);
     const QFontMetrics metrics(font());
     const int cell = std::max(1, metrics.horizontalAdvance('m')), right = viewport()->width() - u(8);
     const QColor ink(look.ink), thin(look.thin), faint(look.faint), accent(look.accent);
@@ -181,8 +182,10 @@ void Past::arrange(bool follow) {
     }
     tall = y + u(4);
     bar->setPageStep(viewport()->height()), bar->setSingleStep(u(small));
+    own = true;
     bar->setRange(0, std::max(0, tall - viewport()->height()));
-    if (end) bar->setValue(bar->maximum());
+    own = false;
+    if (follows && !holds) to(bar->maximum());
     viewport()->update();
     if (tell) tell(this->text());
 }
@@ -257,10 +260,18 @@ void Past::mouseReleaseEvent(QMouseEvent* e) {
     auto& i = items[s->item];
     const bool rest = s->what;
     (rest ? i.rest : i.open) ^= true;
-    arrange(false);
+    follows = false; // the row under the hand stays where it is
+    arrange();
     if (rest ? i.rest : i.open) reveal(i);
+    follows = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - u(row);
+}
+void Past::to(int value) {
+    own = true, verticalScrollBar()->setValue(value), own = false;
+}
+void Past::scrollContentsBy(int, int) {
+    if (!own) follows = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - u(row), holds = false;
+    viewport()->update();
 }
 void Past::reveal(const Item& i) {
-    auto* bar = verticalScrollBar();
-    bar->setValue(std::min(i.top, std::max(bar->value(), i.bottom + u(4) - viewport()->height())));
+    to(std::min(i.top, std::max(verticalScrollBar()->value(), i.bottom + u(4) - viewport()->height())));
 }
