@@ -155,7 +155,7 @@ struct RayRenderer::SplatPass {
         VkDescriptorSet set{};
         VkQueryPool passed{}, shaded{}; // see countBatches
         Image last; // the mean color of the splats in each pixel, in 8 bits
-        bool empty = true;
+        bool empty = true, stale = true; // it holds nothing yet, or another view or brightness. Then one draw does better
     } batched;
     SplatBatches plan;
     // What the queries of each frame in flight belong to.
@@ -492,7 +492,7 @@ struct RayRenderer::SplatPass {
         if (batched.pass) {
             r.createImage(view.width, view.height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, batched.last.image, batched.last.memory);
             batched.last.view = r.createImageView(batched.last.image, VK_FORMAT_R8G8B8A8_UNORM);
-            batched.empty = true;
+            batched.empty = batched.stale = true;
             fb.renderPass = batched.pass;
             check(vk->vkCreateFramebuffer(device, &fb, nullptr, &batched.framebuffer));
             fb.renderPass = pass;
@@ -1020,7 +1020,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
     static const uint32_t fixed = std::min(qEnvironmentVariable("RAY_SPLAT_BATCHES").toUInt(), mostBatches);
     static const bool marking = qEnvironmentVariable("RAY_SPLAT_MARKS") != "0";
     // What a mark drops is no wrong drop of the depth buffer, so there are none while these are counted.
-    const bool may = p.batched.pass && !p.wrong, plans = may && p.canCount && !fixed;
+    const bool may = p.batched.pass && !p.wrong && !std::exchange(p.batched.stale, false), plans = may && p.canCount && !fixed;
     const uint32_t batches = !may ? 1 : fixed ? fixed : plans && p.plan.next() ? mostBatches : 1;
     auto cuts = p.plan.cuts;
     if (batches != mostBatches || fixed)
@@ -2131,7 +2131,9 @@ void RayRenderer::pickLevels() {
 
 bool RayRenderer::levelsSettling() const { return m_levelPass && m_levelPass->settling; }
 void RayRenderer::settleLevels() {
-    if (m_levelPass) m_levelPass->settling = std::max(m_levelPass->settling, LevelPass::blend);
+    if (!m_levelPass) return;
+    m_levelPass->settling = std::max(m_levelPass->settling, LevelPass::blend);
+    m_levelPass->view.batched.stale = true;
 }
 
 QString RayRenderer::levelStatus() const {
@@ -2238,11 +2240,13 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     }
     sendRays(cmd, pc, true);
     if (stopAfter == 31) return;
-    v.eye = {pc.camPosX, pc.camPosY, pc.camPosZ};
+    const QVector3D eye(pc.camPosX, pc.camPosY, pc.camPosZ), forward = m_camera.forward();
+    if ((eye - v.eye).length() > 1000 || QVector3D::dotProduct(forward, v.forward) < .9f) p.view.batched.stale = true;
+    v.eye = eye;
     v.focal = pc.height / m_camera.filmScale;
     v.right = m_camera.right();
     v.down = -m_camera.up();
-    v.forward = m_camera.forward();
+    v.forward = forward;
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
     rasterSplats(cmd, p.view, p.view.framebuffer);
