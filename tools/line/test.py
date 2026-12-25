@@ -442,6 +442,10 @@ def two_navigators(folder):
             one.follows("p4.m1", plates=0), two.follows("p4.m1", plates=0)
             whole.type("undo")
             one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
+            # The heading is that of the system which shows.
+            for text, title in ((f"load {ROOT}/tools/system/kept-1797.jsonl", "Seed 1797"), ("seed 5", "Seed 5"), (f"load {KEPT}", "Seed 190, as it was shown on 25 December 2026"), (f"load {ROOT}/tools/system/kept-1797.jsonl", "Seed 1797")):
+                whole.type(text)
+                one.follows("star", title=title), two.follows("star", title=title)
         finally:
             one.close(), two.close()
 

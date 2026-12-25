@@ -65,6 +65,7 @@ class FigurePane : public QWidget {
     QProcess drawing;
     QTimer soon;
     bool busy = false, stale = false, written = false; // written: its data are those of now
+    QString title;       // in these data
     // While somebody moves along the strip, only this pane knows where it is.
     bool moving = false;
     double from = 0, begun = 0;

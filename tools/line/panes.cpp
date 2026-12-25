@@ -161,8 +161,8 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     });
     link.listeners.push_back([this](const QJsonObject& o) {
         const auto key = o["changed"].toString();
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "passing" || key == "seed") written = false;
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from") QTimer::singleShot(0, this, [this] { draw(); });
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "passing" || key == "seed" || key == "about") written = false;
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from" || key == "seed" || key == "about") QTimer::singleShot(0, this, [this] { draw(); });
     });
 }
 
@@ -199,8 +199,10 @@ void FigurePane::draw() {
     // An upright scroll bar takes room, and always has it.
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     const auto data = folder.filePath("system.jsonl");
-    if (!std::exchange(written, true))
+    if (!std::exchange(written, true)) {
+        title = figure::title(link.now);
         if (const auto why = figure::write(data, link.now, link.now["at"].toString()); !why.isEmpty()) return trouble(why);
+    }
     auto now = link.now;
     if (moving) now["from"] = from; // the line hears of it when the move is over
     auto words = figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")).mid(1);
@@ -231,7 +233,7 @@ void FigurePane::take(const QString& error) {
     if (drawn) drawn(page->size());
     if (!link.tell) return;
     const auto plates = std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); });
-    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"mode", look.mode}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
+    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"title", title}, {"mode", look.mode}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
                                                  {"back", int(std::count_if(bodies.begin(), bodies.end(), [](const auto& b) { return b.toObject()["back"].toBool(); }))}}).toJson(QJsonDocument::Compact));
 }
 
