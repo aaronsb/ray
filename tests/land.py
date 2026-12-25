@@ -474,6 +474,8 @@ def test_same_light_at_every_start(directory):
     # Only the middle, where merged trees stand. Around it are ground and leaves
     # drawn as triangles, which differ from start to start by themselves, on an
     # RTX 4060 Ti by more than all that this test is about.
+    # The limit: with the light tied to the number, the larger share is 24.1 or
+    # more on that card and on AMD graphics. Without that tie it is 8.9 at most.
     wide, high = shots["first"][drawn].size
     shots = {name: seen[drawn].crop((wide // 5, high // 5, wide * 4 // 5, high * 3 // 5)) for name, seen in shots.items()}
     share = {name: 1000 * sum(max(p) > 8 for p in ImageChops.difference(shots["first"], shots[name]).getdata()) /
