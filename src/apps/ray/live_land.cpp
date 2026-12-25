@@ -139,7 +139,9 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
     if (qEnvironmentVariableIsSet("RAY_LAND_MEMORY")) store->limit(uint64_t(std::max(1, qEnvironmentVariableIntValue("RAY_LAND_MEMORY"))) * 1000000);
 }
 
-RayRenderer::LiveLand::~LiveLand() = default;
+RayRenderer::LiveLand::~LiveLand() {
+    for (auto& m : maps) m.wait(); // they read tiles
+}
 
 void RayRenderer::LiveLand::releaseBuffers() {
     idle.reset();
@@ -945,6 +947,7 @@ void RayRenderer::LiveLand::rebuild(VkCommandBuffer cmd) {
 void RayRenderer::LiveLand::lend(SplatLevels::Splat* to, uint32_t first, uint32_t count) {
     splatMap = to, firstPage = first;
     if (!to) return;
+    for (auto& m : maps) m.wait(); // they read tiles, and resize can drop all
     // Nearly all of it fits, unless the scene brings a great many Gaussians of its own.
     if (store->resize(TileStore::Pages, std::min(tilePages, count / PageLayout::size)))
         for (auto& s : shown) s.clear();
