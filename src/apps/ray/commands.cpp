@@ -400,6 +400,11 @@ Press pressedInView(QKeyCombination key, const Here& here) {
     return press && press.command->example ? press : Press{};
 }
 
+bool meansPlain(QKeyCombination key, Qt::Key plain, const Here& here) {
+    if (key == QKeyCombination(plain)) return true;
+    return here.walking && key == (Qt::SHIFT | plain) && !pressed(QKeySequence(key), here);
+}
+
 QJsonArray pressArguments(const Press& press, const QJsonArray& now) {
     const auto& [command, key] = press;
     QJsonArray args{command->name};
