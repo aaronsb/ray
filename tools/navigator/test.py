@@ -303,6 +303,17 @@ class OneFigure(unittest.TestCase):
                     picture[top:bottom + 1, left:right + 1] = 0
                 self.assertFalse((picture == orange).all(axis=2).any())
 
+    def test_the_number_of_bodies_behind_stands_beside_the_cuts(self):
+        for width in range(960, 1240, 20):
+            scope = Scope(kept(), width=width)
+            words = {t: (x, anchor) for kind, *step in scope.g.steps if kind == "text" for x, _, t, anchor, *_ in [step] if t.endswith(" more") or t == "cut"}
+            more = next((t for t in words if t.endswith(" more")), None)
+            if more:
+                end = words[more][0]
+                for kind, *step in scope.g.steps:
+                    if kind == "text" and step[2] == "cut":
+                        self.assertFalse(step[0] - 12 < end and end - Figure.wide(more) < step[0] + 12, (width, step[0], end))
+
     def test_every_place_on_the_map_can_be_hit(self):
         for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True), Scope(kept(), width=960), Scope(kept(), width=2560)):
             made, ids = scope.map(), {b.id for b in scope.system.bodies}
