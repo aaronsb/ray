@@ -2779,8 +2779,23 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 16);
         }
+        float fromFile = -1; // the meter by its number
+        { // PROTOTYPE, until the operator has chosen
+            const qint64 now = m_frameTimer.nsecsElapsed();
+            static qint64 before = now;
+            // RAY_SWITCHES names a file with the meter, the glare, the curve and the toe, so that one run can show all modes.
+            static const QString file = qEnvironmentVariable("RAY_SWITCHES");
+            static QStringList words{"", "", "", ""};
+            if (QFile text(file); !file.isEmpty() && text.open(QIODevice::ReadOnly))
+                if (const auto found = QString::fromLatin1(text.readAll()).split(' '); found.size() == 4 && found != words) words = found, m_exposureChanged = true;
+            const auto value = [](int k, const char *name) { return file.isEmpty() ? qEnvironmentVariable(name).toFloat() : words[k].toFloat(); };
+            if (!file.isEmpty()) fromFile = words[0].toFloat();
+            const float how[4] = {std::clamp(float(now - before) * 1e-9f, 1e-4f, .1f), value(1, "RAY_GLARE"), value(2, "RAY_CURVE"), value(3, "RAY_TOE")};
+            before = now;
+            updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(how), how, 32 + 33 * 16);
+        }
         if (m_exposureChanged) {
-            const float eye[4] = {std::exp2(m_exposure), m_eyeAdapts ? 0.f : 1.f, m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
+            const float eye[4] = {std::exp2(m_exposure), fromFile >= 0 ? fromFile : meterMode(), m_land && m_land->weather ? 0.f : 1.f, sheetsAbove()};
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(eye), eye, 32 + 8 * 16);
             m_exposureChanged = false;
         }

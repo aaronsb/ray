@@ -218,6 +218,11 @@ public:
     void setInitialExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
     float exposure() const { return m_exposure; }
     bool eyeAdapts() const { return m_eyeAdapts; }
+    // PROTOTYPE: 0 for the average, 1 fixed, 2 the eye, 3 a camera that favors the center, 4 its spot.
+    float meterMode() const {
+        const auto name = qEnvironmentVariable("RAY_METER");
+        return !m_eyeAdapts ? 1.f : name == "eye" ? 2.f : name == "center" ? 3.f : name == "spot" ? 4.f : 0.f;
+    }
     void setLevelPixels(float near, float pixels, float margin, float sharp, float edge) {
         m_levelNear = near, m_levelPixels = pixels, m_levelMargin = margin, m_levelSharp = sharp, m_focusEdge = edge;
         markCameraMotion(); }

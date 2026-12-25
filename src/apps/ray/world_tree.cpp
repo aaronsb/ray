@@ -168,7 +168,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
 
 void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
-    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.m_eyeAdapts ? 0.f : 1.f, r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
+    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; float how[4], seen[4]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.meterMode(), r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
     static_assert(sizeof(head) == canopyHead);
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
@@ -519,6 +519,7 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
         for (uint32_t i = 0; i < t.count; ++i)
             if (!t.left[i]) out[count++] = t.instances[i];
     }
+    if (m_land && m_land->late) t.sunStale = true; // PROTOTYPE, for clean pictures: the ground forgets rays from before the trees came
     t.traced = count;
     auto geometry = t.geometry(t.inputAddress + frame * VkDeviceSize(t.count) * sizeof(t.instances[0]));
     auto build = t.buildInfo(geometry);

@@ -1724,6 +1724,9 @@ void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
         showHue = showRamp[int(4.*kind)-1+int(!bare)];
     }
     if (show != 0u && showHue.x >= 0.) displayColor = shown(showHue,displayColor);
+#ifndef ROOM_FIELD
+    if (manyInstances && canopyPlace.w > 0. && eyeHow.z > 0.) displayColor += dither(vec2(pixel),float(pc.fieldFrame & 1023u));
+#endif
     for (int y = 0; y < extent.y; ++y)
         for (int x = 0; x < extent.x; ++x)
             imageStore(outputImage, pixel + ivec2(x,y), vec4(displayColor, kind));

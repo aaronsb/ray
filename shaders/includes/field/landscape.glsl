@@ -6,6 +6,8 @@ layout(std430, binding=30) buffer Canopy {
     vec4 standColor[8]; // of distant forest, and in w the exposure, how far the wind took the clouds along x and z, the time, on a planet the sine of the height the sun had at first, and the place of the scene in its world, in meters below 4096
     vec4 eyeSet; // the exposure set by hand, as a factor, 1 where the exposure does not adapt, 1 when the map of clouds holds all there are, and for sheets above the cumulus 1, plus the row of their substance, plus 16 times that of the cumulus
     vec4 suspension[24]; // three for each of 8 substances, see clouds.glsl
+    vec4 eyeHow;  // seconds since the last frame, how strong the glare is, 1 for the long curve, how deep shadows get
+    vec4 eyeSeen; // written by adaptEye(): the veil of the sun one degree away from it, and how much of the sun is seen
     vec4 canopy[];    // leaf area over a unit of ground, its mean height and spread, then the clouds, then the air
 };
 const int canopyCells = 512;
