@@ -84,7 +84,7 @@ class LinePane : public QWidget {
     std::function<void()> grow; // the first snapshot asks for room
     std::function<void(QMenu&)> more; // for the menu of the history
     void note(const QString& text);
-    int lowest() const; // the height for five lines
+    int lowest() const; // the height for a short answer
 
   private:
     struct Entry;

@@ -73,11 +73,12 @@ int main(int argc, char** argv) {
     };
     auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
     auto* second = pane("Light", light, Qt::TopDockWidgetArea);
-    // The strip takes its room from the history, so the figure stays as it is.
     auto* lower = new QWidget;
     auto* order = new QVBoxLayout(lower);
     order->setContentsMargins(0, 0, 0, 0), order->setSpacing(0);
-    order->addWidget(new LoadingStrip(link, look)), order->addWidget(line, 1);
+    auto* loading = new LoadingStrip(link, look);
+    const int low = line->lowest() + loading->height();
+    order->addWidget(loading), order->addWidget(line, 1);
     auto* below = pane("Line", lower, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
@@ -106,7 +107,7 @@ int main(int argc, char** argv) {
     show(false);
     // The narrowest figure has to fit.
     window.resize(std::max(1280, int(figure::least * letters::whole(look.scale) / look.scale) + 40), 860);
-    window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
+    window.resizeDocks({top, below}, {window.height() - low, low}, Qt::Vertical);
     const auto first = window.saveState();
 
     // The line remembers the arrangement. Which panes are open stands there in words too,
@@ -175,7 +176,7 @@ int main(int argc, char** argv) {
                 show(true);
                 for (auto* dock : panes)
                     if (dock != below && !dock->isHidden()) dock->setFloating(true);
-                QTimer::singleShot(200, &window, [&] { if (!together.isEmpty()) window.resize(window.width(), line->lowest() + 30); });
+                QTimer::singleShot(200, &window, [&] { if (!together.isEmpty()) window.resize(window.width(), low + 30); });
             } else
                 back(QByteArray(together));
         });
@@ -191,9 +192,9 @@ int main(int argc, char** argv) {
         int tabs = 0; // the row of tabs above the figure
         for (const auto* bar : window.findChildren<QTabBar*>())
             if (bar->isVisible()) tabs = std::max(tabs, bar->sizeHint().height() + 8); // 8: the margins in the style
-        const int wanted = size.height() + 1 + tabs + line->lowest();
+        const int wanted = size.height() + 1 + tabs + low;
         window.resize(QSize(window.width(), std::max(window.height(), wanted)).boundedTo(window.screen()->availableSize() * .95));
-        window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
+        window.resizeDocks({top, below}, {window.height() - low, low}, Qt::Vertical);
     };
     line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
     const auto again = [&] {

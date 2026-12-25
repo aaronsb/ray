@@ -93,7 +93,7 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
     link.listeners.push_back([this](const QJsonObject& o) {
         const auto key = o["changed"].toString();
         if (key == "settings" && page->scale.isEmpty()) held.reset();
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "settings" || key == "mappings") QTimer::singleShot(0, this, [this] { draw(); });
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "shown" || key == "settings" || key == "mappings") QTimer::singleShot(0, this, [this] { draw(); });
     });
 }
 
@@ -112,7 +112,9 @@ std::pair<QString, double> LightPane::exposure() const {
 QJsonObject LightPane::question() const {
     QHash<QString, QJsonObject> bodies;
     for (const auto& b : link.now["bodies"].toArray()) bodies[b.toObject()["id"].toString()] = b.toObject();
-    const auto body = bodies.value(link.now["at"].toString());
+    auto body = bodies.value(link.now["at"].toString());
+    // As long as nobody has chosen a planet, it is the one that Ray shows.
+    if (const auto shown = link.now["shown"].toString(); !bodies.contains(body["parent"].toString()) && bodies.contains(shown)) body = bodies.value(shown);
     auto star = body;
     for (qsizetype k = 0; k < bodies.size() && bodies.contains(star["parent"].toString()); ++k) star = bodies.value(star["parent"].toString());
     const auto value = [](const QJsonObject& of, const char* name) { return of[name].toObject()["value"]; };

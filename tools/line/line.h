@@ -25,6 +25,8 @@ class Line {
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
     std::function<Mappings()> readMappings;             // the files as they are now
     std::function<void()> keep;                         // the settings have changed
+    std::function<bool()> watched;                      // whether a window says that Ray loads
+    void showing();                                     // Ray shows something else, or nothing
     QString shown;                                      // the body that Ray shows, or will show first
     // What Ray can show of a body, as a file for it that is new whenever something in it is.
     struct Scene {
@@ -86,6 +88,7 @@ class Line {
     QMap<QString, QMap<QString, QJsonObject>> first; // by seed: the bodies before anybody stated anything
     QJsonObject worlds;                    // where Ray can go: the places by body
     QString plates;
+    QString told;  // the body that Ray shows, as everybody has heard
     Scene world;   // of the body that Ray can show
     QString place; // the last one that somebody went to
     Mappings mappings;

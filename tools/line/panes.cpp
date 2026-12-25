@@ -301,7 +301,7 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
     link.listeners.push_back([this](const QJsonObject& change) { hear(change); });
 }
 
-int LinePane::lowest() const { return past->lines(7) + 12 + entry->sizeHint().height() + 4; }
+int LinePane::lowest() const { return past->lines(8) + 12 + entry->sizeHint().height() + 4; }
 
 void LinePane::hear(const QJsonObject& o) {
     if (o.contains("now")) {

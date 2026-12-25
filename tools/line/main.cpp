@@ -257,8 +257,9 @@ int main(int argc, char** argv) {
     ray.printed = [&](const QString& text) { hear({{"ray", text}}); };
     ray.said = [&](const QString& text) { line.aside(text), hear({{"said", text}, {"from", "ray"}}), done(); };
     ray.refused = [&](const QString& why) { line.aside(why), hear({{"refused", why}, {"from", "ray"}}); };
-    ray.loads = [&](const QJsonObject& how) { hear({{"changed", "loading"}, {"to", how}}); };
-    ray.runs = [&](bool now) { hear({{"changed", "running"}, {"to", now}}); };
+    ray.loads = [&](const QJsonObject& how) { hear({{"changed", "loading"}, {"to", how}}), line.showing(); };
+    ray.runs = [&](bool now) { hear({{"changed", "running"}, {"to", now}}), line.showing(); };
+    line.watched = [&] { return std::any_of(listeners.begin(), listeners.end(), [](const auto* one) { return one->property("name") == "navigator"; }); };
     line.openNavigator = [&]() -> QString {
         if (!server.isListening()) return "There is no socket for it: " + server.errorString();
         windows.push_back(child({}, [&](const QString& how) { hear({{"said", "The navigator " + how}, {"from", "navigator"}}), done(); }));
