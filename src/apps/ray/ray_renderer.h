@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "focus.h"
+#include "frame_log.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
@@ -601,6 +602,7 @@ private:
     bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
+    FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
@@ -633,9 +635,6 @@ private:
     Focus focus() const;
     bool shapesReflect() const; // so that things outside the view show in them
     uint32_t m_lateFrame = 0;
-    void doubtShadows(VkCommandBuffer cmd, RayPushConstants& pc);
-    bool m_treesLate = false;     // and rays from before they came still count
-    uint32_t m_forgotFrame = 0;   // when they last made all places ask again
     void pickLevels();
     bool levelsSettling() const;
     void settleLevels(); // go on drawing until a change has blended in

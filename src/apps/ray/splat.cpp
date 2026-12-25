@@ -549,7 +549,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = 24000000;
+    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = LiveLand::tileSplats;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;

@@ -694,6 +694,7 @@ void RayRenderer::startNextFrame() {
     }
     // The first frame of a land takes seconds of its own.
     if (m_land && !std::exchange(m_toldGrowing, true)) return showNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."));
+    m_frameLog.step("scene");
     // Temporary repro hook: force repeated swapchain recreations mid-run
     if (getenv("RAY_TEST_RESIZE") && m_frameIndex > 0 && m_frameIndex % 20 == 0) {
         static const QSize sizes[] = {{1100, 800}, {1920, 1200}, {2400, 1500},
@@ -709,7 +710,6 @@ void RayRenderer::startNextFrame() {
     }
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
-    static const bool logFrames = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
     const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
@@ -810,6 +810,7 @@ void RayRenderer::startNextFrame() {
     }
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     const auto recording = m_frameTimer.nsecsElapsed();
+    m_frameLog.step("begin");
     recordComputeCommands(cmdBuf);
     m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
     m_outdated = false;
@@ -818,10 +819,13 @@ void RayRenderer::startNextFrame() {
     m_totalFrames++;
 
     const auto recorded = m_frameTimer.nsecsElapsed();
+    m_frameLog.step("submit");
     m_window->frameReady();
-    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU.
-    if (logFrames) printf("frame %.2f %.2f %.2f %.2f %.2f %s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
-                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes));
+    m_frameLog.step("between"); // until the next frame, in whose line it shows
+    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU,
+    // which is that of an earlier frame. Then the steps of frame_log.h.
+    if (m_frameLog) printf("frame %.2f %.2f %.2f %.2f %.2f %s%s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
+                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes), m_frameLog.take().c_str());
     m_frameNotes.clear();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) {
@@ -2656,8 +2660,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }
+    m_frameLog.step("pick");
     if (m_levelPass) pickLevels();
     if (m_levelPass) reopenView(cmdBuf);
+    m_frameLog.step("tree");
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
     if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
@@ -2665,6 +2671,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
     m_treeDirty = false;
     m_frameNotes += parts;
+    m_frameLog.step("record");
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
     if (m_splatPass && !probes.table.empty()) {
@@ -2738,7 +2745,13 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
-    if (m_land) doubtShadows(cmdBuf, pc);
+    if (m_land) {
+        // Rays cached before a tile came late count as 4 at most. Their age
+        // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.
+        if (m_land->late) m_lateFrame = pc.fieldFrame;
+        else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
+        if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
+    }
     pc.numMeshes = uint32_t(m_meshRanges.size());
     pc.causticPasses = m_field.room ? m_field.glassFrame : m_causticPasses;
 
@@ -3118,29 +3131,6 @@ bool RayRenderer::moveMesh(int index,float x,float y,float z) {
     m_causticsNeedUpdate = true;
     markCameraMotion();
     return true;
-}
-
-// Rays that went out before a tile came late went past its trees.
-void RayRenderer::doubtShadows(VkCommandBuffer cmd, RayPushConstants& pc) {
-    float x, up, z;
-    m_lights.sun.getDirection(x, up, z);
-    const bool day = m_lights.sun.intensity >= .001f && up > -.05f;
-    m_treesLate = day && (m_treesLate || m_land->late);
-    // By day they no longer count at all. Bare ground has about 4 for each
-    // place, all of them lit, and at rest Ray stops drawing before new ones
-    // outweigh those. Where many tiles come one after the other, places need
-    // some frames in between, or none would ever have more than a ray or two.
-    if (m_treesLate && m_totalFrames - m_forgotFrame >= 16) {
-        m_worldTree->forgetSun(cmd);
-        m_forgotFrame = m_totalFrames;
-        m_treesLate = false;
-    }
-    // At night the table holds rays to lamps, which few trees come between.
-    // There the old ones count as 4 at most. Their age is known in steps of
-    // 128 frames, see sunSlot in field/landscape.glsl.
-    if (m_land->late && !day) m_lateFrame = pc.fieldFrame;
-    else if (pc.fieldFrame < m_lateFrame) m_lateFrame = 1; // frames count from 0 again
-    if (const uint32_t steps = (pc.fieldFrame >> 7) - (m_lateFrame >> 7); m_lateFrame && steps < 15) pc.fieldFlags |= (steps + 1) << 24;
 }
 
 void RayRenderer::rotateFirstMeshInstance(float ax, float ay, float az, float degrees) {

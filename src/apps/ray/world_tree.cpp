@@ -136,6 +136,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
     std::vector<std::vector<std::array<float, 4>>> sheets(parts);
     std::vector<std::future<void>> work;
     for (size_t part = 0; part < parts; ++part) work.push_back(std::async(std::launch::async, [&, part] {
+    nameThread("ray canopy");
     auto& cells = sheets[part];
     cells.assign(n * n, {});
     for (size_t k = list.size() * part / parts; k < list.size() * (part + 1) / parts; ++k) {
@@ -306,6 +307,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     const int strips = std::clamp(int(std::thread::hardware_concurrency()), 1, 32);
     for (int strip = 0; strip < strips && head.on; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
+            nameThread("ray shade");
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
             auto draw = [&](const SplatLevels::Splat& p, const QVector3D& lu, const QVector3D& lv, const QVector3D& ls, float bu, float bv, float bs, float scale2) {
                 const QVector3D at(p.at[0], p.at[1], p.at[2]);
@@ -485,17 +487,6 @@ void RayRenderer::WorldTree::write(uint32_t i) {
     inst.accelerationStructureReference = levels[r.m_meshLevels[rec.meshId]];
 }
 
-void RayRenderer::WorldTree::forgetSun(VkCommandBuffer cmd) {
-    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
-    r.m_devFuncs->vkCmdPipelineBarrier(cmd, compute, transfer, 0, 1, &b, 0, nullptr, 0, nullptr);
-    r.m_devFuncs->vkCmdFillBuffer(cmd, sun, 0, VK_WHOLE_SIZE, 0);
-    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    r.m_devFuncs->vkCmdPipelineBarrier(cmd, transfer, compute, 0, 1, &b, 0, nullptr, 0, nullptr);
-    sunStale = false;
-}
-
 void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     auto& t = *m_worldTree;
     const int frame = m_window->currentFrame();
@@ -544,7 +535,15 @@ void RayRenderer::recordWorldTree(VkCommandBuffer cmd) {
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     constexpr auto building = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
     m_devFuncs->vkCmdPipelineBarrier(cmd, compute | building, building, 0, 1, &b, 0, nullptr, 0, nullptr);
-    if (t.sunStale || m_meshDirty) t.forgetSun(cmd);
+    if (t.sunStale || m_meshDirty) {
+        VkMemoryBarrier forget{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmd, compute, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &forget, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdFillBuffer(cmd, t.sun, 0, VK_WHOLE_SIZE, 0);
+        forget.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        forget.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        m_devFuncs->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, compute, 0, 1, &forget, 0, nullptr, 0, nullptr);
+        t.sunStale = false;
+    }
     m_vkCmdBuildAccelerationStructuresKHR(cmd, 1, &build, &ranges);
     b.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     b.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
