@@ -71,6 +71,7 @@ static Vec along(const Vec& o, const Vec& d, double t) { return {o[0] + t * d[0]
 // place, heaps in two banks before the sun, one far behind the other, or a storm
 // with towers up to 11 km and a sheet above them.
 enum Kind { Heaps, Banks, Storm };
+struct Tower { double beside, away, top; }; // meters
 struct Sky {
     static constexpr int side = 1024;
     static constexpr double cell = 80, half = side * cell / 2;
@@ -116,6 +117,15 @@ private:
     }
 public:
     static Sky empty(double elevation) { return Sky(elevation); }
+    // Dense towers and nothing else.
+    Sky(double elevation, const std::vector<Tower>& towers) : Sky(elevation) {
+        cells.resize(size_t(side) * side), sheets.resize(cells.size());
+        std::vector<Gauss> all;
+        for (const auto& w : towers)
+            for (double y = 1500; y <= w.top - 700; y += 500)
+                for (const double x : {-1200., 0., 1200.}) all.push_back({{w.beside + x, y, w.away}, 700, 700, 20});
+        fill(cells, all);
+    }
     // Four cells around a place on the map, and their weights.
     template <class Each> static bool around(const std::vector<Cell>& cells, double pu, double pv, Each&& each) {
         const double a = (pu + half) / cell - .5, b = (pv + half) / cell - .5;
@@ -198,15 +208,19 @@ struct Lines {
     double light(const Vec& eye, const Vec& dir, double a, double b) const {
         const double du = dot(dir, sky.u), dv = dot(dir, sky.v), across = std::hypot(du, dv);
         const double line = glsl::shaftLine(fan, onMap(sky, dir));
+        double sheets = 0, seen = 0;
+        for (int k = 0; k < glsl::sheetPoints; ++k) {
+            const Vec p = along(eye, dir, a + (b - a) * (k + .5) / glsl::sheetPoints);
+            sheets += sky.light(p, {&sky.sheets}) / glsl::sheetPoints, seen += sky.light(p) / glsl::sheetPoints;
+        }
         double r0 = a * across, r1 = b * across;
         if (r1 - r0 < Sky::cell) r0 = std::max(0., (r0 + r1 - Sky::cell) / 2), r1 = r0 + Sky::cell;
         const auto p = upTo(line, r0), q = upTo(line, r1);
         const float size = float(r1 - r0), low = float(eye[1] + a * dir[1]) - base, high = float(eye[1] + b * dir[1]) - base;
         const auto w = glsl::shadeWeights(low, high, 18900);
         const float heaps = std::clamp((glsl::dot(w.low, q.low - p.low) + glsl::dot(w.high, q.high - p.high)) / size, 0.f, 1.f);
-        double sheets = 0;
-        for (int k = 0; k < glsl::sheetPoints; ++k) sheets += sky.light(along(eye, dir, a + (b - a) * (k + .5) / glsl::sheetPoints), {&sky.sheets}) / glsl::sheetPoints;
-        return (1 - heaps) * sheets;
+        const double up = glsl::shaftUp(low, high);
+        return (1 - up) * (1 - heaps) * sheets + up * seen;
     }
 };
 
@@ -426,6 +440,23 @@ int main() {
             else check(e > 3 && c > 1, "one point for each step shows puffs, so this test can see them");
         }
     }
+    // The clear sky beside dense towers. Their shade ends at their tops, which lie
+    // anywhere between the two upper heights.
+    for (const double top : {4500., 6500., 8500., 10500.}) {
+        const Sky sky(6.8 * M_PI / 180, {{5000, 14000, top}, {9000, 17000, top}, {-6000, 24000, top}});
+        const Vec eye{0, 4873, 0};
+        const Camera camera({std::sin(.4), .02, std::cos(.4)});
+        const Lines lines(sky, eye, camera);
+        double worst = 0;
+        for (int k = 0; k < 400; ++k) {
+            const double x = (k % 20 + .5) / 20, up = (2 + 9. * (k / 20 + .5) / 20) * M_PI / 180, turn = .4 + (x - .5) * 1.2;
+            const Vec dir = unit({std::sin(turn), std::tan(up), std::cos(turn)});
+            const double truth = many(sky, eye, dir, end), off = summed(lines, eye, dir, end) - truth;
+            if (std::abs(off) > std::abs(worst)) worst = off;
+        }
+        printf("Towers up to %.1f km: the sky beside them is off by at most %+.1f of 255\n", top / 1000, worst);
+        check(std::abs(worst) < 1.5, "the shade of a tower ends at its top");
+    }
     // Under a storm nearly all light is gone. The upper heights have to say how far
     // up, and the sheet above the towers takes its share too.
     for (const double elevation : {31., 8., 5., 3.}) {
@@ -447,7 +478,7 @@ int main() {
         std::sort(error.begin(), error.end());
         const double middle = error[error.size() / 2], most = error[error.size() * 99 / 100];
         printf("Storm, sun at %2.0f degrees, %2d steps read the map: median %.2f of 255, 99 %% %.1f, mean %+.2f\n", elevation, glsl::shaftDirect(float(sky.sun[1])), middle, most, mean / error.size());
-        check(middle < 1 && most < 6, "a sky full of high clouds is as dark as it should be");
+        check(middle < 1 && most < 3, "a sky full of high clouds is as dark as it should be");
     }
     return bad != 0;
 }

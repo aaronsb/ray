@@ -17,7 +17,7 @@ const uint airTable = airStart+airMost.x*airMost.y*uint(airSlices/2), skyStart =
 // the finest cell, and the height of the highest shadow, or 0 if there is none.
 const int hillSide = 256, hillGrids = 4;
 const uint hillStart = skyStart+skyGrid.x*skyGrid.y;
-// Last the running sums of the shade, three cells for each place on a line.
+// Last the running sums of the shade, two cells for each place on a line.
 const uint shaftStart = hillStart+1u+uint(hillSide*hillSide*hillGrids);
 struct HillTop { float height, cell, beyond; }; // beyond: 0 where the map knows it, 1 past its end
 HillTop hillTop(vec2 p) {
@@ -203,28 +203,29 @@ ShadeSum shaftSum(Shaft s, float r) {
     }
     return sum;
 }
-Shaft shaftAlong(vec3 dir, float from) {
+Shaft shaftAlong(vec3 dir) {
     Shaft s;
     if (!cloudy()) return s;
     s.all = shaftsNow();
     vec2 way = vec2(dot(dir,s.all.u),dot(dir,s.all.v));
     s.line = shaftLine(s.all.fan,way);
     s.across = length(way);
-    s.at = from*s.across;
-    s.sum = shaftSum(s,s.at);
+    s.at = -1.; // no sum yet
+    s.sum = ShadeSum(vec4(0.),vec4(0.));
     return s;
 }
-// The mean share of the sun that heaps leave on the ray from the last place asked
-// for up to t, between two heights.
-float shaftLight(inout Shaft s, float t, float from, float to) {
+// The mean share of the sun that heaps leave on the ray from a to b, between two
+// heights. It keeps the sum at b for the next stretch.
+float shaftLight(inout Shaft s, float a, float b, float from, float to) {
     if (!cloudy()) return 1.;
-    float r = t*s.across, least = cloudPlace.z, size = r-s.at;
+    float first = a*s.across, r = b*s.across, least = cloudPlace.z, size = r-first;
+    if (s.at != first) s.sum = shaftSum(s,first);
     ShadeSum end = shaftSum(s,r), start = s.sum;
     s.sum = end;
     s.at = r;
     if (size < least) {
         // Too short to tell from rounding, as in views along the light.
-        float first = max(0.,r-.5*(size+least));
+        first = max(0.,r-.5*(size+least));
         start = shaftSum(s,first);
         end = shaftSum(s,first+least);
         size = least;
@@ -282,28 +283,23 @@ float hillsAlong(vec3 dir, float a, float b, inout AirPath path) {
     }
     return lit;
 }
-// The mean share of the sun between two places, from points on the way.
-float cloudsAt(vec3 dir, float a, float b, vec3 sun, int points) {
-    float lit = 0.;
+// The mean share of the sun that clouds leave between two places, from points on
+// the way: all clouds, and the sheets alone.
+vec2 cloudsAt(vec3 dir, float a, float b, vec3 sun, int points) {
+    vec2 lit = vec2(0.);
     for (int k=0; k<points; ++k) lit += sunThroughClouds(pc.camPos+mix(a,b,(float(k)+.5)/float(points))*dir,sun)/float(points);
-    return lit;
-}
-// The same for the sheets alone.
-float sheetsAt(vec3 dir, float a, float b, vec3 sun) {
-    if (eyeSet.w <= 0.) return 1.;
-    float lit = 0.;
-    for (int k=0; k<sheetPoints; ++k) {
-        vec3 p = pc.camPos+mix(a,b,(float(k)+.5)/float(sheetPoints))*dir;
-        CloudAt cloud = cloudToward(p,sun);
-        lit += mix(1.,exp(-cloudsBetween(p)*cloud.lid),cloud.known)/float(sheetPoints);
-    }
     return lit;
 }
 // The light of a stretch of the ray in that shade, from so many points on it, or
 // from the sums with none.
 vec3 airShaded(vec3 dir, float a, float b, vec3 sun, int points, inout AirPath path, inout vec3 left) {
     float height = airHeight(pc.camPos+b*dir), lit = 1.;
-    if (cloudy()) lit = points > 0 ? cloudsAt(dir,a,b,sun,points) : shaftLight(path.shaft,b,path.height,height)*sheetsAt(dir,a,b,sun);
+    if (cloudy()) {
+        float up = points > 0 ? 1. : shaftUp(path.height-cloudPlace.w,height-cloudPlace.w);
+        vec2 seen = up > 0. || eyeSet.w > 0. ? cloudsAt(dir,a,b,sun,points > 0 ? points : sheetPoints) : vec2(1.);
+        lit = seen.x;
+        if (up < 1.) lit = mix(shaftLight(path.shaft,a,b,path.height,height)*seen.y,seen.x,up);
+    }
     lit *= hillsAlong(dir,a,b,path);
     path.height = height;
     return airBetween(dir,a,b,sun,lit,left);
@@ -371,7 +367,7 @@ void airBlocks(uint i) {
         vec2 kept;
         for (int k=0; k<airSlices; ++k) {
             float b = airPlace(float(k+1)/float(airSlices),span.y);
-            if (k == direct) path.shaft = shaftAlong(dir,a);
+            if (k == direct) path.shaft = shaftAlong(dir);
             light += airShaded(dir,a,b,sun,k < direct ? directPoints : 0,path,left);
             a = b;
             if ((k & 1) == 0) kept = airPack(scale*light);
@@ -424,7 +420,7 @@ vec3 airLight(vec3 dir, float far) {
         const int steps = 24;
         AirPath path = airPath(dir,first);
         bool direct = directNow() == airSlices;
-        if (!direct) path.shaft = shaftAlong(dir,first);
+        if (!direct) path.shaft = shaftAlong(dir);
         for (int k=0; k<steps; ++k) {
             float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
             if (ground) { a *= a; b *= b; } // closer steps near the ground

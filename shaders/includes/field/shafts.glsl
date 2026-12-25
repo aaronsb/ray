@@ -35,10 +35,15 @@ float airWhere(float t, float end) {
 // light. low has the lower four heights.
 //
 // That is for the heaps. Sheets above them are wide and soft, so a few points in
-// each step find their shade.
+// each step find their shade. The same points stand for all clouds from the seventh
+// height on: only towers reach that far up, and sums that know nothing between
+// there and the eighth height would let their shade fade out far above their tops.
 struct ShadeSum { vec4 low, high; };
 const int sheetPoints = 2;
 const vec4 shadeLow = vec4(-1500.,-100.,400.,900.), shadeHigh = vec4(1500.,2300.,4000.,10000.);
+
+// How much points count in place of the sums on a stretch between two heights.
+float shaftUp(float from, float to) { return smoothstep(shadeHigh.y,shadeHigh.z,min(from,to)); }
 
 // How much of a cloud of some depth is over a height, if its middle lies under
 // it by so many times its spread. Of the light, 1-exp(-depth) is gone.

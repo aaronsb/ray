@@ -90,15 +90,16 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     return a;
 }
 
-// The share of direct sun that clouds let through to a place in the haze. Matte
-// land also gets light that clouds pass on, see cloudShade().
-float sunThroughClouds(vec3 p, vec3 sun) {
-    if (!cloudy()) return 1.;
-    float between = cloudsBetween(p);
-    if (between <= 0.) return 1.;
+// The share of direct sun that clouds let through to a place in the haze: all of
+// them, and the sheets alone. Matte land also gets light that clouds pass on, see
+// cloudShade().
+vec2 sunThroughClouds(vec3 p, vec3 sun) {
+    float between = cloudy() ? cloudsBetween(p) : 0.;
+    if (between <= 0.) return vec2(1.);
     CloudAt cloud = cloudToward(p,sun);
     // Clouds shade no air above them.
-    return mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-between*cloud.above),cloud.known);
+    float beyond = mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.));
+    return mix(vec2(beyond,1.),exp(-between*vec2(cloud.above,cloud.lid)),cloud.known);
 }
 
 // Light that has bounced for long inside a heap comes from all around, and the
