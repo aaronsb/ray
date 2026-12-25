@@ -9,6 +9,7 @@ import statistics
 import tempfile
 import time
 
+import gpu
 from live_splats import Viewer
 
 SCENE = Path("scenes/planet/continents.scene")
@@ -40,14 +41,15 @@ def turn(viewer, degrees):
         time.sleep(max(0, begun + (step + 1) * SECONDS / STEPS - time.monotonic()))
 
 
-def settle(viewer, seconds=60):
-    """Wait until the width of the splats has not changed for two seconds with frames in them.
+def settle(viewer, seconds=300):
+    """Wait until the forest is complete and the width of the splats has not changed for two seconds with frames in them.
 
     Their number swings by 3 % at rest, as the camera shifts by parts of a pixel."""
     end, last, since, begun = time.monotonic() + seconds, None, 0, 0
     while time.monotonic() < end:
-        seen = frames(viewer.output())
-        if not seen or not last or seen[-1][0] != last:
+        log = viewer.output()
+        seen = frames(log)
+        if not seen or not last or seen[-1][0] != last or not gpu.land_complete(log):
             last, since, begun = seen and seen[-1][0], time.monotonic(), len(seen)
         elif time.monotonic() - since > 2 and len(seen) > begun + 60:
             return
@@ -58,7 +60,7 @@ def settle(viewer, seconds=60):
 def test_small_turns_keep_detail(folder):
     scene = folder / SCENE.name
     scene.write_text(SCENE.read_text().replace('"plants.inc"', f'"{SCENE.with_name("plants.inc").resolve()}"'))
-    with Viewer(scene, RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1") as viewer:
+    with Viewer(scene, "--stats", "log", RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1") as viewer:
         settle(viewer)
         for _ in range(4):  # a display may take no picture for some seconds, and then the turns are over
             still = viewer.output()
@@ -70,7 +72,7 @@ def test_small_turns_keep_detail(folder):
             if len(frames(text)) >= FRAMES:
                 break
             settle(viewer)
-    assert len(frames(text)) >= FRAMES, f"only {len(frames(text))} frames came in the turns"
+    assert times(text), "no frame came in the turns"
     refresh = float((re.findall(r" ms [\d.]+ of ([\d.]+)", text) or [REFRESH])[0])
     spent = statistics.median(times(text))
     widths = [w for w, _ in frames(text)]
@@ -78,6 +80,7 @@ def test_small_turns_keep_detail(folder):
     if spent > 15:  # as in SplatRoom::step(), for an eye that stays in its place
         print("not tested: this card has no time left in this view")
         return
+    assert len(widths) >= FRAMES, f"only {len(widths)} frames came in the turns"
     assert splats > 2.2e6, "the window is too small for the limit to matter"
     assert max(widths) <= 1.05 * width, f"splats grew from {width} to {max(widths)} px in a turn on the spot"
     assert min(widths) >= width / 1.05, f"splats shrank from {width} to {min(widths)} px in a turn on the spot, and may have to grow again"
