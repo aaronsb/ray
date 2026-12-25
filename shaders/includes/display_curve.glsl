@@ -35,8 +35,10 @@ float discOpen(float solid) { return solid < .97 ? 1.-solid/.97 : 0.; }
 // share that all Gaussians let by, leaves among them. They draw the edge of a
 // cloud, but none covers more than .99, so a few of them let more by than a
 // thick cloud does. `depth` is that of the map of cloud shadows, which is right
-// there and too coarse for the edge. The darker one counts.
+// there. Its cells are wider than a gap between clouds, though, so it only
+// counts where the Gaussians see cloud too, from a depth of 1 on and fully at 3.
 float discShare(float through, float depth, float solid) {
-    float mapped = exp(-depth), cloud = through/(solid < .97 ? 1.-solid : .03);
-    return discBehind*(mapped < cloud ? mapped : cloud);
+    float cloud = through/(solid < .97 ? 1.-solid : .03);
+    float seen = -log(cloud > 1.e-9 ? cloud : 1.e-9), trust = seen < 1. ? 0. : seen > 3. ? 1. : .5*(seen-1.);
+    return discBehind*exp(-seen-(depth > seen ? trust*(depth-seen) : 0.));
 }

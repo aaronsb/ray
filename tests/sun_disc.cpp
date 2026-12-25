@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <initializer_list>
 
-using std::exp;
+using std::exp, std::log;
 #include "../shaders/includes/display_curve.glsl"
 
 using Color = std::array<float, 3>;
@@ -55,7 +55,13 @@ int main() {
         check(stands(13) < 1, "a depth of 13 leaves nothing", stands(13));
         check(stands(4.6f, 30) < 1, "a storm hides the sun, however few splats draw it", stands(4.6f, 30));
     }
-    check(discShare(.01f, 2, 0) == discBehind * .01f, "splats draw the edge", discShare(.01f, 2, 0));
+    check(std::abs(discShare(.01f, 2, 0) / discBehind - .01f) < 1e-4f, "splats draw the edge", discShare(.01f, 2, 0));
+    check(std::abs(discShare(1, 30, 0) / discBehind - 1) < 1e-4f, "the sun shows in a gap that the map is too coarse for", discShare(1, 30, 0));
+    for (float depth = 0, last = 1e9f; depth < 12; depth += .1f) {
+        const float now = discShare(std::exp(-depth), 9, 0);
+        check(now <= last * 1.0001f, "the sun fades evenly from the gap into the cloud", now);
+        last = now;
+    }
 
     // Leaves: the more they cover, the less is left, evenly and without glitter.
     printf("behind leaves that cover 0, .1 to 1:");

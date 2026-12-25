@@ -112,7 +112,10 @@ void main() {
         if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
         vec4 seen=gathered(imageLoad(geometry,pixel)); // here clouds do not count
         vec3 rgb=over.rgb+(1.-over.a)*under.rgb;
-        if(view.gain>0. && primary[j+3u]!=0u) {
+        // The plane says where the sun is in the picture and how far it reaches,
+        // so that no other pixel has to look up its light.
+        vec2 away=vec2(pixel)+.5-view.plane.xy;
+        if(dot(away,away)<view.plane.z && primary[j+3u]!=0u) {
             // The sky under the splats came without the sun. Add its true light
             // to the light from before the curve, and press it again before
             // leaves take their part of the pixel. A gap of a tenth then is a
