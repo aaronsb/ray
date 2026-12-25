@@ -316,7 +316,7 @@ void LightPane::draw() {
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     auto all = question();
     asked = all, asked.remove("mappings");
-    all["width"] = std::max(figure::least, width), all["mode"] = look.mode;
+    all["width"] = std::max(int(std::ceil(figure::least * letters::size)), width), all["mode"] = look.mode, all["size"] = letters::size;
     // The program remembers what it was asked, so the other one has to go.
     all["raw"] = QJsonValue(), all["draw"] = QJsonValue(), all["map"] = folder.filePath("map");
     all[look.mode == "dark" ? "raw" : "draw"] = folder.filePath("light");

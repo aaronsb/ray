@@ -2,16 +2,18 @@
 #include "letters.h"
 #include <QJsonDocument>
 #include <QPainter>
+#include <cmath>
 
 LoadingStrip::LoadingStrip(Link& link, const Look& look) : link(link), look(look) {
-    setFont(letters::font(look.small, look.scale));
-    setFixedHeight(fontMetrics().height() + 10);
+    resized();
     steps.setInterval(150), steps.callOnTimeout(this, [this] { update(); });
     leave.setSingleShot(true), leave.callOnTimeout(this, [this] { wrong.clear(), update(); });
     link.listeners.push_back([this](const QJsonObject& o) {
         if (o.contains("now") || o["changed"].toString() == "loading") take(this->link.now["loading"].toObject());
     });
 }
+
+void LoadingStrip::resized() { setFont(letters::font(look.small, look.scale)), setFixedHeight(fontMetrics().height() + int(std::lround(10 * letters::unit(look.small, look.scale)))); }
 
 void LoadingStrip::take(const QJsonObject& loading) {
     if (loading.isEmpty()) return;
@@ -38,12 +40,14 @@ QString LoadingStrip::text() const {
 void LoadingStrip::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.fillRect(rect(), QColor(look.page));
-    int x = 6;
+    const auto u = [this](int figure) { return int(std::lround(figure * letters::unit(look.small, look.scale))); };
+    int x = u(6);
     if (busy) { // a mark that goes to and fro
-        constexpr int size = 5, gap = 4, count = 5;
+        constexpr int count = 5;
+        const int size = u(5), gap = u(4);
         const int step = int(since.elapsed() / steps.interval() % (2 * count - 2)), lit = step < count ? step : 2 * count - 2 - step;
         for (int k = 0; k < count; ++k) p.fillRect(x + k * (size + gap), (height() - size) / 2, size, size, QColor(k == lit ? look.accent : look.faint));
-        x += count * (size + gap) + 6;
+        x += count * (size + gap) + u(6);
     }
     p.setPen(QColor(busy ? look.ink : look.thin));
     p.drawText(QRect(x, 0, width() - x, height()), Qt::AlignLeft | Qt::AlignVCenter, text());

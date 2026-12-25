@@ -8,6 +8,7 @@
 class LoadingStrip : public QWidget {
   public:
     LoadingStrip(Link& link, const Look& look);
+    void resized();
 
   private:
     Link& link;
