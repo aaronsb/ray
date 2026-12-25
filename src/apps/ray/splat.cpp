@@ -803,6 +803,11 @@ void RayRenderer::initSplatPass() {
     emit static_cast<RayWindow*>(m_window)->splatOverlayChanged(m_splatPass->geometry,
                                                                m_splatPass->view.gain > 0);
 }
+// Without a pipeline for photons nobody clears the buffer that a capture would read.
+void RayRenderer::dropSplatCaustics() {
+    if (m_splatPass) m_splatPass->view.gain = 0;
+}
+
 void RayRenderer::releaseSplatPassImages() {
     for (auto &pass : {m_splatPass, m_livePass})
         if (pass) pass->releaseImages();

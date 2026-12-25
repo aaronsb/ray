@@ -62,7 +62,27 @@ void SceneSession::ready() {
     if (resumed) resumed();
 }
 
+// Closing a viewer waits for the driver to finish its shaders, with a window
+// that no longer answers. So a wish for another scene waits instead, the last
+// one if there are several.
+bool SceneSession::postpone(std::function<void()> wish) {
+    if (!window || !busy || !busy()) return false;
+    postponed = std::move(wish);
+    if (!later) {
+        later = new QTimer(this);
+        connect(later, &QTimer::timeout, this, [this] {
+            if (busy && busy()) return;
+            later->stop();
+            if (const auto wish = std::exchange(postponed, {})) wish();
+        });
+    }
+    later->start(100);
+    say(tr("The scene changes when the shaders are ready."));
+    return true;
+}
+
 bool SceneSession::open(QString file) {
+    if (postpone([this, file] { open(file); })) return true;
     if (!confirmDiscard())
         return false;
     QString text = untitledSource;
@@ -106,6 +126,7 @@ bool SceneSession::open(QString file) {
 }
 
 bool SceneSession::preview(const Values& overrides) {
+    if (postpone([this, overrides] { preview(overrides); })) return true;
     if (editor)
         refreshGraphs();
     return render(path, editor ? sources.front().document->toPlainText() : renderedSource, overrides, true);
