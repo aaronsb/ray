@@ -1,0 +1,33 @@
+# A picture of any body
+
+`plate` draws one body of a star system as a small picture, nearly full, from the data that [`system`](../system/README.md) prints. It uses the processor alone and takes about a quarter of a second, so a window can start one for each body and let the pictures fill in.
+
+```sh
+cmake -S tools/plate -B build-plate && cmake --build build-plate
+./build-system/system 190 | ./build-plate/plate p4 > p4.png        # 192 pixels
+./build-system/system 190 | ./build-plate/plate p4.m1 96 > m1.png  # any size from 8 to 2048
+```
+
+Without a name it draws the last body it reads. The background is transparent. The ball fills 92 % of the width at its equator, whatever its true size. The tilt leans to the right, and the light comes from the upper left.
+
+## What a look rests on
+
+| Property | What it does |
+| --- | --- |
+| `class`, `ice`, `iron` | Rock, ice with dust, a hull, or a giant, and how dark it is |
+| `balance` | The clouds of giants and hulls, melted rock, frozen seas, frost |
+| `day`, `gravity`, `radius` | How flat the ball is, and how many bands a giant has |
+| `tilt` | Which way bands and caps lie. Beyond 54 degrees the ice moves to the equator |
+| `air` | A thin blue edge, brown rock, few craters |
+| `age` of the star | The number of craters |
+| `color` of the star | The color of all light |
+
+Everything else is odds from the seed of the star and the name of the body, so a body always looks the same.
+
+## What is guessed
+
+- **Warmth from air.** `system` does not work out the mix of the air. Rock that can keep air gets 33 K on top, as on Earth, and that decides whether its sea is frozen.
+- **Water.** The share of ice stands for all water, and all of it lies outside, in the lowest places.
+- **Air.** The blue edge only says that air can stay. It has the same width for all.
+- **Life, weather, rings.** Nothing is known about them, so there is no green, no cloud on rock, and no ring.
+- **Wind on giants** is drawn between 20 and 150 m/s.
