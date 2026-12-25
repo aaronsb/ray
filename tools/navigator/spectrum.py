@@ -504,7 +504,7 @@ class Light:
         return y + 2
 
     def map(self):
-        return {"width": self.g.width, "height": self.g.height, "places": self.places, "scales": self.scales}
+        return {"width": self.g.width, "height": self.g.height, "places": self.places, "scales": self.scales, "accents": self.g.accents()}
 
 
 @lru_cache(4)
@@ -521,13 +521,18 @@ def draw(asked):
     if not files["raw"] and not files["draw"] or files["raw"] and mode == "light":
         raise ValueError("a line needs raw, for the dark picture alone, or draw")
     moving = {what: asked.pop(what, WANTED[what]) for what in ("exposure", "stops")}
+    size = asked.pop("size", 1)
+    if size not in painters.SIZES:
+        refuse("size", "is 1 to 3 in steps of a quarter")
+    if size != 1 and isinstance(asked.get("width"), (int, float)):
+        asked["width"] = int(asked["width"] / size)
     figure = light(json.dumps(asked, sort_keys=True)).set(**moving)
     if files["raw"]:
-        navigator.put(files["raw"], lambda part: part.write_bytes(figure.g.pixels().convert("RGBA").tobytes()))
+        navigator.put(files["raw"], lambda part: part.write_bytes(figure.g.pixels(size).convert("RGBA").tobytes()))
     if files["draw"]:
-        navigator.save(figure.g, files["draw"], [mode])
+        navigator.save(figure.g, files["draw"], [mode], size)
     if files["map"]:
-        navigator.put(files["map"], lambda part: part.write_text(json.dumps(figure.map()) + "\n", encoding="utf-8"))
+        navigator.put(files["map"], lambda part: part.write_text(json.dumps(painters.larger(figure.map(), size)) + "\n", encoding="utf-8"))
     return files["raw"] or files["draw"]
 
 

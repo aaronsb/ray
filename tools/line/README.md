@@ -25,7 +25,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `state BODY.PROPERTY VALUE` | state one value, and what depends on it follows |
 | `why BODY.PROPERTY` | where a value comes from |
 | `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
-| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file |
+| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, and `load sun` for our own system |
 | `sort well`, `sort orbit` | the order of the table |
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
 | `pan COLUMNS` | move along a figure that does not fit |
@@ -39,7 +39,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `help [WORD]`, `quit` | |
 
 - **A word that lacks something asks for it.** `state` asks for the body, the property and the value, and the first letters are enough for an answer. A click on a body answers as well. An empty line or Escape ends the question.
-- **An empty line repeats** the last command. Tab completes words, bodies and properties. In the window, the answers to a question can be clicked.
+- **An empty line repeats** the last command. Tab completes words, bodies, places, properties, settings, conditions of a filter, and files folder by folder. If there are several, it shows them. In the window, the rest of a word stands in gray behind the cursor as soon as only one fits, and Tab takes it. There, the answers to a question can be clicked.
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
 - **A stated value overrules its cause.** The answer names what it no longer follows from, and what else changed for this body and for the one that Ray shows.
@@ -116,11 +116,31 @@ A figure that does not fit can be pulled along with the mouse, or moved with the
 
 It opens with the figure above and the line below, and the border between them can be dragged. A right click offers what one can do with a body, and under "Panes":
 
-- **Values** shows the values of the body one looks at, the best known and the stated ones first, and the others after "more". A click on one asks why.
+- **Values** shows the values of the body one looks at, the best known and the stated ones first, and the others after "more". A click on one asks why. While it is open, the figure of a body that nothing circles leaves out its table of values.
 - **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window.
 - **All on the desktop** takes every pane out at once and leaves the line in the window. The same again brings them back, and "As at first" does so from anywhere.
 
-**system** and **light** at the top are two panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, or at the one that Ray shows while no planet is chosen, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. One can take hold of a mapping there: of a band at its middle, its edges and its corners, of its end above, and of both ends of a range. A label at the hand says the wavelength or the width, and the colors follow at once. The numbers in the table can be typed, and the words at the upper right are those of [the line](#mappings). The line hears one command when the hand lets go. A mark at the name says that it is not saved. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
+**`set size 1.5`** makes the letters and figures of the window larger, from 1 to 3 in steps of a quarter, and the line remembers it. Ctrl and +, Ctrl and - and Ctrl and 0 do the same, and so does Ctrl with the wheel over the line. Without the setting the size follows the screen: 1.5 on one with 130 pixels per inch or 2000 pixels of height at a scale of 1. A figure is drawn for its size, and where the pane is too narrow for it, the window grows, and the pane scrolls once the screen is full. All text has one size, and a heading twice that. In between whole sizes the letters have smooth edges, since their stems would be uneven otherwise. Ray's own window stays as it is. In the code, `letters::font()` and `letters::unit()` in [letters.h](letters.h) know the size.
+
+**One pane is the active one, and it alone gets the keys.** A click into a pane or on its tab makes it so, and F6 changes between the line and the pane that was active before it. The active pane has a rule along its top edge and the accent color. In the others the accent is gray: the underline of the tab, the marks in the figure, the prompt and its cursor. A refused command keeps its color. In the system and light panes the arrows move a figure that does not fit. "State a value" in a menu makes the line the active one, since it asks for something to type. [active.h](active.h) does this for all panes alike.
+
+**system**, **light** and **orbits** at the top are panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, or at the one that Ray shows while no planet is chosen, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. One can take hold of a mapping there: of a band at its middle, its edges and its corners, of its end above, and of both ends of a range. A label at the hand says the wavelength or the width, and the colors follow at once. The numbers in the table can be typed, and the words at the upper right are those of [the line](#mappings). The line hears one command when the hand lets go. A mark at the name says that it is not saved. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
+
+The orbits pane ([orbits.h](orbits.h)) shows the system in space, with the axes of Ray: x to the right, y up, z toward the viewer.
+
+| With the mouse | What happens |
+| --- | --- |
+| drag | the view spins |
+| wheel | it zooms toward the pointer, and back until the whole system shows |
+| Shift and drag | it moves in the plane of the picture |
+| Ctrl and drag | it moves along the plane of reference, x and z |
+| point at a body | a card says what one asks for first, with the signs of the figure: `*` for drawn, `=` for what follows |
+| click on it | the card stays and offers the places to go to: `near` sends `at p12`, and the moons come up on the way. The others are those that `go` knows. Esc or a click beside it closes the card |
+| Ctrl and click on a body | it zooms to the body with what circles it |
+| Shift and click, anywhere | it zooms out one step: to what circles the body where the view stands, then to what circles its parent, and so on until all shows |
+| right click | what one can do with the body |
+
+The words at the top turn the view to a side, switch between `ortho` and `perspective`, and between two scales. In the true one the outer planets leave no room for the inner ones. In the even one the orbits stand in equal steps, and each keeps its shape and its lean, so two of them may seem to cross that do not. In the true scale the cells of the grid are round in au, or in km around a planet, and a label says how large they are. In the even one dashed rings stand at round distances, bent like the orbits. The view opens on the main group of orbits, so one body very far out does not make the others small. Among the moons of a planet an arrow points to the star. What lies below the plane of reference is drawn fainter. The bands of a giant are circles of latitude, and a ring lies above the equator, so both turn with the view. **The data do not say where a body stands, nor which way its orbit and its axis lean.** The pane makes these up from the name of the body, the same each time.
 
 **While Ray loads,** a strip above the history says so and counts the seconds, since Ray's own window says nothing then. It is empty again once Ray shows the scene, and says for a while if Ray refused it or ended. Without a window the line says it in words. Several changes in a row are one load. The line tells it as `{"changed":"loading","to":{"of":"p12","for":0}}`, and at the end with `"done"` in place of `"for"`: `"shows"`, `"refused"`, or how Ray ended.
 
@@ -170,7 +190,7 @@ Around all that a command says stands its entry, once when it begins and once wh
 
 `by` is the pane, or empty if it was typed. The same `id` again changes an entry. Of the `rows`, the `first` ones matter most. Instead of them, or beside them, `details` can have a `text` and `commands` to copy. An entry can also have `notes`, `refused` in place of a summary, `open` if its details are what one asked for, and `view` if it only moved the view.
 
-A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","offers":["p4","p4.m1"]}`.
+A line that begins with a tab asks what Tab would make of the rest. Only who asked hears the answer: `{"completed":"at p4","of":"at p4","offers":["p4","p4.m1"]}`. `of` is the text that was asked about, since somebody may have typed on. Without `offers`, there is only one way to go on, or none if nothing was added.
 
 `now` comes once, to whoever connects. `--json` prints the same lines on standard output.
 

@@ -56,6 +56,20 @@ def ring(x, y, radius, pieces=80):
     return [(x + radius * math.cos(2 * math.pi * i / pieces), y + radius * math.sin(2 * math.pi * i / pieces)) for i in range(pieces + 1)]
 
 
+SIZES = [k / 4 for k in range(4, 13)]  # 1 to 3 in quarters
+
+
+def larger(map_, size):
+    """The map of a figure for a picture that is larger than the figure by this factor."""
+    by = lambda o, *names: o | {n: round(o[n] * size, 2) for n in names if isinstance(o.get(n), (int, float))}
+    out = by(map_, "width", "height") | {what: [by(p, "x", "y", "width", "height") for p in map_[what]] for what in ("places", "scales") if what in map_}
+    out["accents"] = [[math.floor(left * size), math.floor(top * size), math.ceil((right + 1) * size), math.ceil((bottom + 1) * size)] for left, top, right, bottom in map_["accents"]]
+    out["width"], out["height"] = round(out["width"]), round(out["height"])
+    if out.get("strip"):
+        out["strip"] = by(out["strip"], "column", "left", "right")
+    return out
+
+
 class Figure:
     def __init__(self, width, height):
         self.width, self.height, self.steps = width, height, []
@@ -79,6 +93,19 @@ class Figure:
     def mark(self, kind, x, y, color="ink"):
         self.steps.append(("mark", kind, x, y, color))
 
+    def accents(self):
+        """Where lines and marks have the accent color: left, top, right and bottom of each, with a pixel around it."""
+        boxes = []
+        for kind, *step in self.steps:
+            if kind == "path" and "accent" in (step[1], step[3]):
+                x, y = zip(*step[0])
+            elif kind == "mark" and step[3] == "accent":
+                x, y = (step[1] - 3, step[1] + 3), (step[2] - 3, step[2] + 3)
+            else:
+                continue
+            boxes.append([math.floor(min(x)) - 1, math.floor(min(y)) - 1, math.ceil(max(x)) + 1, math.ceil(max(y)) + 1])
+        return boxes
+
     def image(self, x, y, width, height, path):
         self.steps.append(("image", x, y, width, height, Path(path).read_bytes()))
 
@@ -100,9 +127,9 @@ class Figure:
             y += step
         return y
 
-    def paper(self):
+    def paper(self, size=1):
         page = LIGHT["page"]
-        out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" width="{self.width}" height="{self.height}" '
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" width="{round(self.width * size)}" height="{round(self.height * size)}" '
                f'font-family="Libertinus Serif,serif"><rect width="{self.width}" height="{self.height}" fill="{page}"/>']
         for number, (kind, *step) in enumerate(self.steps):
             if kind == "only":
@@ -131,9 +158,12 @@ class Figure:
                 out.append(f'<image x="{x}" y="{y}" width="{width}" height="{height}" href="data:image/png;base64,{base64.b64encode(data).decode()}"/>')
         return "\n".join(out) + "</svg>"
 
-    def pixels(self):
+    def pixels(self, size=1):
+        """The dark picture. With a size it is larger by this factor, and everything is drawn for it: the letters get smooth
+        edges where a pixel of theirs is no whole number of pixels, and lines stay sharp."""
         colors = {name: tuple(int(value[i:i + 2], 16) for i in (1, 3, 5)) for name, value in DARK.items()}
-        canvas = np.zeros((self.height, self.width, 3), np.uint8)
+        wide, high = round(self.width * size), round(self.height * size)
+        canvas = np.zeros((high, wide, 3), np.uint8)
         canvas[:] = colors["page"]
         before = None
         for kind, *step in self.steps:
@@ -141,41 +171,51 @@ class Figure:
                 if step[0] is None:
                     canvas[:, :span[0]], canvas[:, span[1]:] = before[:, :span[0]], before[:, span[1]:]
                 else:
-                    before, span = canvas.copy(), step
+                    before, span = canvas.copy(), [round(v * size) for v in step]
                 continue
-            {"path": self._path, "text": self._text, "mark": self._mark, "image": self._image}[kind](canvas, colors, *step)
+            {"path": self._path, "text": self._text, "mark": self._mark, "image": self._image}[kind](canvas, colors, size, *step)
         return Image.fromarray(canvas)
 
-    def _path(self, canvas, colors, points, color, dash, fill):
+    def _path(self, canvas, colors, size, points, color, dash, fill):
+        high, wide, _ = canvas.shape
+        if size != 1:
+            points = [(x * size, y * size) for x, y in points]
+            dash = dash and tuple(round(d * size) for d in dash)
         left, top = (math.floor(v) for v in points[0])
         shape = tuple((round(x - left, 6), round(y - top, 6)) for x, y in points)
         if fill:
             for y, a, b in rows(shape):
-                if 0 <= y + top < self.height:
-                    canvas[y + top, max(0, a + left):max(0, min(self.width, b + left))] = colors[fill]
+                if 0 <= y + top < high:
+                    canvas[y + top, max(0, a + left):max(0, min(wide, b + left))] = colors[fill]
         x, y = outline(shape, dash)
         x, y = x + left, y + top
-        on = (x >= 0) & (x < self.width) & (y >= 0) & (y < self.height)
-        canvas[y[on], x[on]] = colors[color]
+        for k in range(int(size)):  # as thick as the pixels are whole
+            for u, v in ((x + k, y + i) for i in range(int(size))):
+                on = (u >= 0) & (u < wide) & (v >= 0) & (v < high)
+                canvas[v[on], u[on]] = colors[color]
 
-    def _text(self, canvas, colors, x, y, text, anchor, color, _, big):
+    def _text(self, canvas, colors, size, x, y, text, anchor, color, _, big):
         text = plain(text)
         wide = (6 * len(text) - 1) * big
-        left = round(x) - {"start": 0, "middle": wide // 2, "end": wide}[anchor]
-        top = round(y) - 7 * big
+        left = round((round(x) - {"start": 0, "middle": wide // 2, "end": wide}[anchor]) * size)
+        top = round((round(y) - 7 * big) * size)
         if big == 1:  # lines stop before a word
-            canvas[max(0, top - 1):max(0, top + 9), max(0, left - 2):max(0, left + wide + 2)] = colors["page"]
-        y, x = word(text, big)
+            canvas[max(0, top - round(size)):max(0, top + round(9 * size)), max(0, left - round(2 * size)):max(0, left + round((wide + 2) * size))] = colors["page"]
+        if size * 4 % 4:
+            blend(canvas, smooth(text, round(big * size * 4)), left, top, colors[color])
+            return
+        y, x = word(text, round(big * size))
         x, y = x + left, y + top
-        on = (x >= 0) & (x < self.width) & (y >= 0) & (y < self.height)
+        on = (x >= 0) & (x < canvas.shape[1]) & (y >= 0) & (y < canvas.shape[0])
         canvas[y[on], x[on]] = colors[color]
 
-    def _mark(self, canvas, colors, kind, x, y, color):
-        shape = MARKS[kind]
-        left, top = round(x) - len(shape[0]) // 2, round(y) - len(shape) // 2
-        canvas[max(0, top):max(0, top + len(shape)), max(0, left):max(0, left + len(shape[0]))] = colors[color]
+    def _mark(self, canvas, colors, size, kind, x, y, color):
+        n = max(1, round(len(MARKS[kind]) * size))
+        left, top = round(round(x) * size) - n // 2, round(round(y) * size) - n // 2
+        canvas[max(0, top):max(0, top + n), max(0, left):max(0, left + n)] = colors[color]
 
-    def _image(self, canvas, _, x, y, width, height, data):
+    def _image(self, canvas, _, size, x, y, width, height, data):
+        x, y, width, height = (round(v * size) for v in (x, y, width, height))
         picture = scaled(data, width, height)
         place = (slice(y, y + height), slice(x, x + width))
         under = Image.fromarray(canvas[place]).convert("RGBA")
@@ -211,6 +251,24 @@ def word(text, big):
         return np.zeros((2, 0), int)
     letters = np.concatenate([np.pad(GLYPHS[letter], ((0, 0), (0, 6 - GLYPHS[letter].shape[1]))) for letter in text], 1)
     return np.nonzero(letters.repeat(big, 0).repeat(big, 1))
+
+
+@lru_cache(8192)
+def smooth(text, quarters):
+    """How much of each pixel a text covers, 0 to 1, for letters whose pixels are so many quarters wide."""
+    letters = np.concatenate([np.pad(GLYPHS[letter], ((0, 0), (0, 6 - GLYPHS[letter].shape[1]))) for letter in text] or [np.zeros((9, 0), bool)], 1)
+    fine = letters.repeat(quarters, 0).repeat(quarters, 1).astype(np.float32)
+    fine = np.pad(fine, [(0, -n % 4) for n in fine.shape])
+    return fine.reshape(fine.shape[0] // 4, 4, fine.shape[1] // 4, 4).mean((1, 3))
+
+
+def blend(canvas, cover, left, top, color):
+    """Puts a color on the canvas where and as far as something covers it."""
+    x0, y0 = max(0, -left), max(0, -top)
+    cover = cover[y0:max(y0, canvas.shape[0] - top), x0:max(x0, canvas.shape[1] - left), None]
+    if cover.size:
+        place = (slice(top + y0, top + y0 + cover.shape[0]), slice(left + x0, left + x0 + cover.shape[1]))
+        canvas[place] = np.rint(canvas[place] + (np.array(color) - canvas[place]) * cover).astype(np.uint8)
 
 
 @lru_cache(256)

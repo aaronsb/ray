@@ -29,6 +29,7 @@ class Line {
     std::function<void()> keep;                         // the settings have changed
     std::function<bool()> watched;                      // whether a window says that Ray loads
     void showing();                                     // Ray shows something else, or nothing
+    QString systems;                                    // the folder with the kept ones, for load
     QString shown;                                      // the body that Ray shows, or will show first
     // What Ray can show of a body, as a file for it that is new whenever something in it is.
     struct Scene {
@@ -72,6 +73,8 @@ class Line {
         // What is missing from the words so far, or a question that is empty.
         std::function<Ask(const QStringList&)> missing;
         std::function<QString(const QStringList&, QString& said)> run; // a reason, or nothing
+        // What Tab offers though nothing is missing, after these words and the beginning of the next.
+        std::function<QStringList(const QStringList&, const QString& start)> more = {};
     };
     std::vector<Word> words;
     const Word* find(const QString& name) const;
@@ -111,6 +114,10 @@ class Line {
 
     const Body* body(const QString& id) const;
     QStringList ids() const;
+    QStringList reachable() const;        // the bodies that Ray can show
+    QStringList names() const;            // of all commands, those of Ray too
+    QMap<QString, QString> kept() const;  // the files in systems, by a short name
+    std::vector<QJsonObject> values() const;
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well
     Ran make(const State& of, const QStringList& more = {}) const;
     static QString read(State& to, const QString& file);

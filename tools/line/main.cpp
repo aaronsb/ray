@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
     line.shown = options.value("shown");
     Settings settings(options.value("settings"));
     line.settings = &settings;
+    line.systems = QStringLiteral(LINE_ROOT "/tools/system");
     line.keepMappings(settings.folder() + "/mappings");
     line.readMappings = [&] { return Mappings(QStringLiteral(LINE_ROOT "/tools/line/mappings"), settings.folder() + "/mappings"); };
     // Soon after a change, and at the end.
@@ -298,7 +299,7 @@ int main(int argc, char** argv) {
                         const auto [completed, offers] = line.complete(to.toStdString());
                         QJsonArray names;
                         for (const auto& name : offers) names << QString::fromStdString(name);
-                        one->write(json({{"completed", QString::fromStdString(completed)}, {"offers", names}}));
+                        one->write(json({{"completed", QString::fromStdString(completed)}, {"of", to}, {"offers", names}}));
                         continue;
                     }
                     // The first line may say who is there.

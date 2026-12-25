@@ -12,7 +12,9 @@ class LightPane : public QWidget {
     ~LightPane() override;
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> trouble;
+    std::function<void(const QSize&)> drawn; // the size of a new figure
     void draw();
+    void active(bool is); // of all panes the one that gets the keys
     void front(bool is); // Qt calls a pane behind another one visible, too
 
   private:

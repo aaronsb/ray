@@ -1,4 +1,5 @@
 #pragma once
+#include "letters.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -45,7 +46,7 @@ inline QString write(const QString& path, const QJsonObject& now, const QString&
 
 // Writes NAME-dark.png or NAME-light.png, and the map if somebody wants one.
 inline QStringList arguments(const QString& program, const QString& data, const QJsonObject& now, const QString& at, const QString& mode, int width, const QString& name, const QString& map = {}) {
-    QStringList all{program, data, "--at", at, "--mode", mode, "--draw", name, "--width", QString::number(std::max(least, width))};
+    QStringList all{program, data, "--at", at, "--mode", mode, "--draw", name, "--width", QString::number(std::max(int(std::ceil(least * letters::size)), width)), "--size", QString::number(letters::size)};
     if (!map.isEmpty()) all << "--map" << map;
     if (const auto plates = now["plates"].toString(); QFileInfo(plates).isDir()) all << "--plates" << plates;
     if (now["passing"].isArray()) all << "--back" << data + ".back";

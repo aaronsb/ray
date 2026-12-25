@@ -1,0 +1,124 @@
+#pragma once
+#include "panes.h"
+#include <QElapsedTimer>
+#include <QHash>
+#include <QPointF>
+#include <array>
+#include <optional>
+
+// Orbits in space, and an eye that looks at them. Axes as in Ray: x to the
+// right, y up, z toward the viewer. The plane of reference is y = 0.
+namespace orbits {
+using Vec = std::array<double, 3>;
+inline Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+inline Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+inline Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+inline double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// An ellipse with what it goes around in one focus, at the origin. Seen from
+// above a body goes around against the clock. Angles in radians.
+struct Path {
+    double size = 1, eccentricity = 0, lean = 0; // size: half of the long axis
+    double node = 0, nearest = 0, place = 0;     // where it rises through the plane, its nearest point from there, and where the body is
+    double axis = 0;                             // which way the axis of the body leans
+    Vec at(double turn) const;                   // turn: around the middle of the ellipse, 0 at the nearest point
+    Vec body() const { return at(place); }
+};
+// What the data do not say: node, nearest, place and axis, from the name alone.
+void invent(Path& path, const QString& id);
+Vec axisOf(const Path& path, double tilt); // of the body's own turning, one long
+std::vector<Vec> around(const Vec& axis, double radius, double up); // a circle of latitude, or a ring, from the middle of the body
+
+struct View {
+    double yaw = 0, pitch = 0; // of the eye around the target
+    Vec target{};
+    double scale = 100;        // pixels for a length of 1 at the target
+    double depth = 0;          // 0 without perspective, 1 with it
+    double width = 1, height = 1, above = 0, below = 0; // above, below: pixels that are not for the drawing
+    Vec right() const, up() const, toward() const;
+    std::optional<QPointF> project(const Vec& p) const; // nothing for what lies behind the eye
+    View from(const Vec& p) const;                      // how the eye sees a small thing at this place
+    void spin(double x, double y);                 // by a move of the mouse in pixels, as all of these
+    void zoom(double by, QPointF at);              // what lies at this point of the picture stays there
+    void slide(double x, double y);                // in the plane of the picture
+    void push(double x, double y);                 // to the side, and away or closer, along the plane of reference
+};
+struct Side { const char* name; double yaw, pitch; };
+extern const std::array<Side, 7> sides;
+} // namespace orbits
+
+// The orbits of the system in three dimensions, to spin and to travel in. The
+// pointer brings up a card with what one asks for first, a click keeps it and
+// offers the places to go to. Each is a word of the line, and the view goes to
+// wherever the line is.
+class OrbitsPane : public QWidget {
+  public:
+    OrbitsPane(Link& link, const Look& look);
+    std::function<void(QMenu&)> more;
+    std::function<void(const QString&)> send; // a line. As long as nobody says otherwise, to the command line
+    void front(bool is);
+    void active(bool is) { awake = is, update(); } // only the pane that gets the keys has its accent
+
+  private:
+    struct Body {
+        QString id, parent, kind;
+        double radius = 1, even = 0, truly = 0; // the size of its orbit in both scales, 1 for the outermost of the star
+        double au = 0;
+        QJsonObject data;
+        orbits::Path path;
+        double tilt = 0;
+        bool air = false;
+    };
+    struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
+    struct Spot { QString id, word, line; QPointF middle; double size = 0; QRectF box; }; // line: what a click sends
+    Link& link;
+    const Look& look;
+    QTimer soon, moving;
+    bool seen = false, fresh = true; // fresh: another system, or none so far
+    std::vector<Body> bodies;
+    QHash<QString, size_t> index;
+    struct Ring { double from, to; QString kind; }; // in radii of the Earth
+    QHash<QString, std::vector<Ring>> rings;        // by the body they lie around
+    double most = 1; // au for a length of 1 in the true scale
+    QHash<QString, std::vector<std::pair<double, double>>> steps; // au and the even size, for what circles a body
+    // The view stands at a body, and `away` from it once somebody has moved it.
+    // That is the one where the line is, until somebody zooms to another. mix: 0 for even orbits, 1 for the true scale.
+    QString at, stand;
+    State now, from, to;
+    bool fitted = true; // as `fit` says, until somebody zooms or moves it
+    QElapsedTimer clock;
+    int lasts = 300;
+    std::vector<Spot> spots;
+    std::optional<QPointF> pressed, last;
+    bool dragging = false, awake = true;
+    QString under, held, told; // the body below the mouse, and the one whose card stays
+    QElapsedTimer closing;     // of the reticle
+
+    void read();   // the bodies, from what the line says
+    void follow(); // the line is somewhere, or knows something new
+    double sizeOf(const Body& b, double mix) const;
+    orbits::Vec placeOf(const QString& id, double mix) const;
+    double lengthOf(const QString& parent, double au, double mix) const; // a distance from a body, as orbits of that size are drawn
+    double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
+    double extents(const State& s) const;                                // the scale that shows the whole system
+    double scaleFor(double reach, double pitch) const;
+    int strip() const { return 14 + 48 * look.small; } // for the words at the top
+    int foot() const { return 8 + 17 * look.small; }   // and for the line below
+    void card(QPainter& g, const Body& b, QPointF at, double size);
+    double fit(const State& s, const QString& id, bool all = false) const; // the scale that shows a body with what circles it
+    void visit(const QString& id, bool all = false);
+    void stepOut();
+    void glide(const State& there, int milliseconds);
+    void step();
+    void act(const QString& word);
+    const Spot* hit(QPointF p) const;
+    void paintEvent(QPaintEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override; // Esc closes the card
+    void wheelEvent(QWheelEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+    void contextMenuEvent(QContextMenuEvent*) override;
+};

@@ -221,13 +221,54 @@ def by_socket(folder):
         until(lambda: {"changed": "at", "to": "p4"} in one.heard() and {"line": "at p4", "from": "terminal"} in two.heard(), "typing does not reach the visitors")
         two.send("\tat p4.m")
         done = until(lambda: next((a for a in two.heard() if "completed" in a), None), "Tab has no answer over the socket")
-        assert done == {"completed": "at p4.m", "offers": ["p4.m1", "p4.m3", "p4.m2"]} and not any("completed" in a for a in one.heard()), done
+        assert done == {"completed": "at p4.m", "of": "at p4.m", "offers": ["p4.m1", "p4.m3", "p4.m2"]} and not any("completed" in a for a in one.heard()), done
         late = Visitor(folder / "s", "late")
         now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
         assert now["at"] == "p4" and now["stated"] == {"p12.mass": "2"} and now["history"] == ["state p12.mass 2", "at p4"], now["history"]
         one.link.close()
         two.send("up")
         until(lambda: {"changed": "at", "to": "star"} in late.heard(), "one who leaves takes the others along")
+
+
+def completes(folder):
+    """Tab knows what each word takes."""
+    with Whole(folder) as whole:
+        one = Visitor(folder / "s", "one")
+        worlds = until(lambda: one.heard(), "silence")[0]["now"]["worlds"]
+
+        def tab(text):
+            before = sum("completed" in a for a in one.heard())
+            one.send("\t" + text)
+            answer = until(lambda: [a for a in one.heard() if "completed" in a][before:], f"no answer to {text}")[0]
+            assert answer["of"] == text, answer
+            return answer["completed"], answer["offers"]
+
+        assert tab("set ") == ("set ", ["mode", "size", "lines", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
+        assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
+        # Kept systems have short names, and any other file goes folder by folder.
+        assert tab("load ") == ("load ", ["1797", "190", "sun"]) and tab("load 17") == ("load 1797", [])
+        assert tab(f"load {ROOT}/tools/sys") == (f"load {ROOT}/tools/system/", [])
+        assert tab(f"load {ROOT}/tools/system/kept-1") == (f"load {ROOT}/tools/system/kept-1", [f"{ROOT}/tools/system/kept-{n}.jsonl" for n in (1797, 190)])
+        # Only where one can go.
+        there = tab("go ")[1]
+        assert "p12" in there and not {"star", "p4"} & set(there) and set(there) == set(worlds), there
+        assert tab("go p12 c") == ("go p12 coast", []) and tab("go sta") == ("go sta", [])
+        assert {"p4", "p12"} < set(tab("at p")[1]) and tab("at p12") == ("at p12", []) and tab("state p12.mas") == ("state p12.mass ", [])
+        assert {"class", "mass", "water"} < set(tab("filter ")[1]) and tab("filter mass>1 wate")[0] == "filter mass>1 water"
+        assert set(tab("filter class=")[1]) == {"class=G", "class=rock", "class=giant", "class=ice"} and tab("filter class!=r") == ("filter class!=rock", [])
+        assert {"set", "state", "scene"} < set(tab("help s")[1]) and tab("help fil") == ("help filter", [])
+        assert tab("loa") == ("load ", []) and tab("und") == ("undo", []) and tab("scen") == ("scene ", [])
+        assert tab("scene pend") == ("scene pendant", ["pendant", "pendant-tour"]) and tab("ray scene pend")[0] == "ray scene pendant"
+        # What a value offers, the filter understands, also for values of several words.
+        for word, passing in (("air=stay", "p12"), ("class=ice", "p4.m1")):
+            one.send("filter " + word)
+            until(lambda: any(a.get("changed") == "passing" and passing in (a["to"] or []) for a in one.heard()), f"{word} finds nothing")
+        # An answer goes on with the word that waits.
+        one.send("go")
+        until(lambda: any(a.get("asks") == "body" and set(a["options"]) == set(worlds) for a in one.heard()), "go asks for bodies where one cannot go")
+        assert tab("p12 co") == ("p12 coast", []) and tab("undo") == ("undo", [])
+        one.send("load"), one.send("1797")
+        until(lambda: any(a.get("changed") == "seed" and a["to"].endswith("kept-1797.jsonl") for a in one.heard()), "a short name does not load")
 
 
 def ended(lines):
@@ -412,14 +453,14 @@ def two_navigators(folder):
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
-            until(lambda: two.panes() == ["Figure Light Line"], "a new window does not look as it should")
+            until(lambda: two.panes() == ["Figure Light Orbits Line"], "a new window does not look as it should")
             one = Navigator(folder, "--values")
             one.follows("p4.m1")
-            until(lambda: one.panes() == ["Figure Light Line Values"], "the values do not open")
+            until(lambda: one.panes() == ["Figure Light Orbits Line Values"], "the values do not open")
             until(lambda: one.width("figure") > one.width("values") > 100, "the values take the room of the figure")
             one.close()
             one = Navigator(folder)
-            until(lambda: one.panes() == ["Figure Light Line Values"], "the arrangement is not remembered")
+            until(lambda: one.panes() == ["Figure Light Orbits Line Values"], "the arrangement is not remembered")
             one.follows("p4.m1")
             assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
             whole.type("snapshot p4")
@@ -460,6 +501,7 @@ def light(folder):
         shows = lambda why, **those: until(lambda: (last := told()[-1:]) and all(last[0]["light"].get(k) == v for k, v in those.items()) and last[0], f"the light does not {why}: {[t['light'] for t in told()[-1:]]}", 20)
         try:
             star = shows("begin at the star", star="star", body="", air="none", mapping="eye", exposure="eye", stops=0)
+            assert [t["active"] for line in Path(one.log.name).read_text().splitlines() if "active" in (t := json.loads(line))] == ["Line"], "the keys do not go to the line at first"
             # As long as nobody has chosen a planet, it is the one that Ray shows.
             whole.type("go p12 coast")
             shows("take the body that Ray shows", star="star", body="p12", air=None)
@@ -487,6 +529,50 @@ def light(folder):
             assert not [line for line in Path(one.log.name).read_text().splitlines() if "shows" in json.loads(line)], "a figure that nobody sees is drawn"
         finally:
             one.close()
+
+
+def sizes(folder):
+    """Letters and figures get larger while the window is open, and the next window has them so too."""
+    with Whole(folder) as whole:
+        one = Navigator(folder)
+        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().splitlines() if "size" in (t := json.loads(line))]
+        try:
+            before = one.follows("star")["width"]
+            whole.type("set size 1.5")
+            until(lambda: told(one)[-1:] == [1.5] and one.shows()[-1]["width"] >= 1.5 * 960 > before * .9, f"the figure does not get larger: {before}, {one.shows()[-1:]}", 20)
+            whole.type("set size 1.3")
+            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().splitlines()), "a size between the quarters is not refused")
+            assert told(one)[-1] == 1.5
+            two = Navigator(folder)
+            try:
+                until(lambda: two.shows() and two.shows()[-1]["width"] >= 1.5 * 960, "the next window forgets the size", 20)
+                assert all(s["width"] >= 1.5 * 960 for s in two.shows()) and not told(two), "the next window begins with another size"
+            finally:
+                two.close()
+            whole.type("set size none")
+            until(lambda: told(one)[-1] == 1 and one.shows()[-1]["width"] < 1.5 * 960, "the size does not go back", 20)
+        finally:
+            one.close()
+
+
+def orbits(folder):
+    """The pane with the orbits goes where the line goes. orbits_test.cpp clicks into it."""
+    with Whole(folder) as whole:
+        whole.type("set panes Orbits Line")  # alone, or it lies behind the figure and draws nothing
+        until(lambda: (kept := Path(REMEMBERED.name) / "navigator").exists() and "panes Orbits Line\n" in kept.read_text(), "the line does not keep the panes")
+        one = Navigator(folder)
+        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "orbits" in (t := json.loads(line))]
+        shows = lambda at, *bodies: until(lambda: (last := told()[-1:]) and last[0]["orbits"] == at and not last[0]["moving"] and {*bodies} <= {p.get("body") for p in last[0]["places"]}, f"the orbits do not show {at} with {bodies}", 20)
+        try:
+            shows("star", "p12", "p4")
+            whole.type("at p4")
+            shows("p4", "p4.m1")
+            whole.type(f"load {KEPT.with_name('kept-1797.jsonl')}")
+            shows("star", "p16")
+        finally:
+            one.close()
+        whole.type("set panes none"), whole.type("set arrangement none")
+        until(lambda: "panes" not in (Path(REMEMBERED.name) / "navigator").read_text(), "the line does not forget the panes")
 
 
 def draws_what_is_missing(folder):
@@ -626,7 +712,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, entries, with_windows, two_navigators, loading, light, draws_what_is_missing, killed):
+    for part in (by_socket, completes, entries, with_windows, two_navigators, loading, light, orbits, sizes, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

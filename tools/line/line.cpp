@@ -1,5 +1,6 @@
 #include "line.h"
 #include "known.h"
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -18,6 +19,16 @@ QString pick(const QString& text, const QStringList& options) {
     if (options.contains(text)) return text;
     const auto like = options.filter(QRegularExpression("^" + QRegularExpression::escape(text), QRegularExpression::CaseInsensitiveOption));
     return like.size() == 1 ? like[0] : QString();
+}
+// The folders and systems that a path can go on with, one folder at a time.
+QStringList files(const QString& start) {
+    const auto folder = start.left(start.lastIndexOf('/') + 1), begun = start.mid(folder.size());
+    const auto hidden = begun.startsWith('.') ? QDir::Hidden : QDir::Filters();
+    const QDir in(folder.isEmpty() ? "." : folder);
+    QStringList all;
+    for (const auto& name : in.entryList(QDir::Dirs | QDir::NoDotAndDotDot | hidden, QDir::Name)) all << folder + name + "/";
+    for (const auto& name : in.entryList({"*.jsonl"}, QDir::Files | hidden, QDir::Name)) all << folder + name;
+    return all;
 }
 } // namespace
 
@@ -46,8 +57,8 @@ Line::Line() {
              return change(next, said);
          }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
-         [this, which](const QStringList& w) {
-             if (const auto first = which(w); !first.question.isEmpty()) return first;
+         [this](const QStringList& w) {
+             if (w.size() < 2) return Ask{"go to which body?", "body", reachable()};
              const auto there = worlds[w[1]].toVariant().toStringList();
              return w.size() < 3 && !there.isEmpty() ? Ask{"go where on " + w[1] + "?", "place", there} : Ask{};
          },
@@ -83,13 +94,15 @@ Line::Line() {
              if (!file.isEmpty() && !QFile::copy(png, file)) return file + " cannot be written.";
              if (tell) tell({{"picture", png}, {"of", of}, {"text", table(state, of)}});
              return {};
-         }},
+         },
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? ids() : QStringList(); }},
         {"filter", "filter [CONDITION ...]", "Let the bodies step back that do not meet all of these: class=ice, mass>1, air. Alone, it takes the filter away.", none,
          [this](const QStringList& w, QString& said) -> QString {
              Filter next;
              if (const auto why = next.read(w.mid(1), allProperties()); !why.isEmpty()) return why;
              return look([&] { filter = next; }, said);
-         }},
+         },
+         [this](const QStringList&, const QString& start) { return Filter::offers(start, allProperties(), values()); }},
         {"pan", "pan COLUMNS", "Move along a figure that does not fit, to so many columns from its beginning, or on by +3 or -3.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"pan to which column, now " + QString::number(from) + "?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
@@ -132,6 +145,12 @@ Line::Line() {
              if (const auto lacks = Ray::lacks(w[1], is); !lacks.isEmpty()) said += "\n" + lacks;
              if (w[1] == "exposure" && ray) ray->expose(true);
              return {};
+         },
+         [](const QStringList& w, const QString&) {
+             QStringList names;
+             for (const auto& k : Settings::known())
+                 if (w.size() < 2 && !k.quiet) names << k.name;
+             return names;
          }},
         {"mapping", "mapping NAME CHANGE", "Change which light becomes which color: band 1 at 860, range 1 to 450 640, add band 700 40 10 610, drop band 2. Or mapping copy, save, rename, remove NAME. One that comes along stays as it is, and a copy of it changes.",
          [this](const QStringList& w) {
@@ -194,14 +213,16 @@ Line::Line() {
              said = QString::fromUtf8(ran.out).trimmed();
              return ran.code ? QString::fromUtf8(ran.error).trimmed() : QString();
          }},
-        {"load", "load FILE", "Look at a system from a file, one body on a line as JSON.",
-         [](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", {}} : Ask{}; },
+        {"load", "load FILE", "Look at a system from a file, one body on a line as JSON. The kept ones have short names, such as 1797.",
+         [this](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", kept().keys()} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
              State next;
              next.sort = state.sort;
-             if (const auto why = read(next, w.mid(1).join(' ')); !why.isEmpty()) return why;
+             const auto name = w.mid(1).join(' ');
+             if (const auto why = read(next, QFile::exists(name) ? name : kept().value(name, name)); !why.isEmpty()) return why;
              return change(next, said);
-         }},
+         },
+         [](const QStringList& w, const QString& start) { return w.size() < 2 && !start.isEmpty() ? files(start) : QStringList(); }},
         {"keep", "keep FILE", "Write this system into a new file, so that it stays as it is when the generator changes.",
          [](const QStringList& w) { return w.size() < 2 ? Ask{"keep in which file?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
@@ -271,7 +292,8 @@ Line::Line() {
          [this](const QStringList& w, QString& said) -> QString {
              said = help(w.mid(1));
              return said.isEmpty() ? "There is no word " + w.mid(1).join(' ') + "." : QString();
-         }},
+         },
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? names() : QStringList(); }},
     };
 }
 
@@ -288,6 +310,33 @@ const Line::Body* Line::body(const QString& id) const {
 QStringList Line::ids() const {
     QStringList all;
     for (const auto& b : bodies) all << b.id;
+    return all;
+}
+
+QStringList Line::reachable() const {
+    if (!places) return ids();
+    auto all = ids();
+    all.removeIf([&](const QString& id) { return !worlds.contains(id); });
+    return all;
+}
+QStringList Line::names() const {
+    QStringList all;
+    for (const auto& w : words) all << w.name;
+    return all + Ray::words();
+}
+std::vector<QJsonObject> Line::values() const {
+    std::vector<QJsonObject> all;
+    for (const auto& b : bodies) all.push_back(b.data);
+    return all;
+}
+// kept-1797.jsonl is 1797. The path is as somebody would type it from here.
+QMap<QString, QString> Line::kept() const {
+    QMap<QString, QString> all;
+    if (systems.isEmpty()) return all;
+    for (const auto& file : QDir(systems).entryInfoList({"*.jsonl"}, QDir::Files, QDir::Name)) {
+        const auto name = file.completeBaseName(), near = QDir::current().relativeFilePath(file.absoluteFilePath());
+        all[name.startsWith("kept-") ? name.mid(5) : name] = near.startsWith("..") ? file.absoluteFilePath() : near;
+    }
     return all;
 }
 
@@ -405,9 +454,7 @@ QJsonArray Line::data() const {
 }
 
 void Line::letThrough() {
-    std::vector<QJsonObject> all;
-    for (const auto& b : bodies) all.push_back(b.data);
-    passing = filter.passing(all);
+    passing = filter.passing(values());
 }
 
 QString Line::look(const std::function<void()>& other, QString& said) {
@@ -657,20 +704,31 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
     const auto text = QString::fromStdString(typed);
     const auto cut = text.lastIndexOf(' ') + 1;
     const auto head = text.left(cut), start = text.mid(cut);
-    const auto done = split(head);
+    // An answer goes on with the command that waits, unless a whole one begins.
+    auto done = split(head);
+    if (!waiting.isEmpty() && (done.isEmpty() || !(find(done[0]) || Ray::knows(done[0])))) done = waiting + done;
+    const auto ofRay = [](const QString& what) {
+        auto [all, offers] = Ray::complete(what.toStdString());
+        if (offers.empty() && all != what.toStdString()) offers = Ray::complete(all).second; // the way ends here, but not at one name
+        return std::pair{all, offers};
+    };
     QStringList options;
-    if (!waiting.isEmpty() && done.isEmpty()) options = asked.options;
-    else if (done.isEmpty()) {
-        for (const auto& w : words) options << w.name;
-        options << Ray::words();
-    } else if (const auto* word = find(done[0])) {
+    const auto* word = done.isEmpty() ? nullptr : find(done[0]);
+    if (done.isEmpty()) options = names();
+    else if (!word) return ofRay(text);
+    else if (done[0] == "ray" && done.size() > 1) {
+        const auto before = text.left(text.indexOf(done[1]));
+        const auto [all, offers] = ofRay(text.mid(before.size()));
+        return {before.toStdString() + all, offers};
+    } else {
         options = word->missing(done).options;
+        if (word->more) options << word->more(done, start);
         if (done.size() == 1 && (done[0] == "state" || done[0] == "why")) // p3.mass in one piece
             if (const auto dot = start.lastIndexOf('.'); dot > 0)
                 if (const auto* b = body(start.left(dot)))
                     for (const auto& p : properties[b->kind]) options << b->id + "." + p;
-    } else
-        return Ray::complete(typed);
+    }
+    options.removeDuplicates();
     std::vector<std::string> like;
     QString common;
     for (const auto& o : options)
@@ -680,6 +738,12 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
             like.push_back(o.toStdString());
         }
     if (like.empty()) return {typed, {}};
-    if (like.size() == 1) return {(head + common + (find(common) || body(common) ? " " : "")).toStdString(), {}};
-    return {(head + common).toStdString(), like};
+    if (like.size() > 1) return {(head + common).toStdString(), like};
+    // A space, if something has to come next, or can come after the word itself.
+    bool on = false;
+    if (done.isEmpty()) {
+        const auto* w = find(common);
+        on = w ? w->more || !w->missing({common}).question.isEmpty() : Ray::complete(common.toStdString()).first.ends_with(' ');
+    } else if (!common.endsWith('/')) on = !word->missing(split((done + QStringList{common}).join(' '))).question.isEmpty();
+    return {(head + common + (on ? " " : "")).toStdString(), {}};
 }

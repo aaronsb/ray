@@ -23,7 +23,8 @@ static const QString plain = "eye"; // what Ray draws, and what counts as long a
 // The picture, what one can take hold of in it, and what follows the hand.
 struct LightPane::Page : QWidget {
     const Look& look;
-    QPixmap picture;
+    QPixmap picture, gray;
+    bool resting = false;
     QJsonArray places, scales; // scales: the two spectra, from the left to the right in nm
     std::function<void(const QJsonObject& place)> clicked;
     std::function<void(double stops, bool over)> dragged;
@@ -75,7 +76,7 @@ struct LightPane::Page : QWidget {
     }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.drawPixmap(0, 0, picture);
+        p.drawPixmap(0, 0, resting ? gray : picture);
         if (label.isEmpty()) return;
         QRectF within;
         for (const auto& s : scales)
@@ -152,6 +153,7 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->addWidget(scroll);
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
+    setFocusProxy(scroll);
     page->clicked = [this](const QJsonObject& place) {
         const auto what = place["what"].toString(), to = place["to"].toString();
         if (what == "mapping") this->link.send("set mapping " + to, "light");
@@ -300,6 +302,8 @@ QJsonObject LightPane::question() const {
 
 LightPane::~LightPane() { figure::end(drawing); }
 
+void LightPane::active(bool is) { page->resting = !is, page->update(); }
+
 void LightPane::front(bool is) {
     seen = is;
     if (is) soon.start();
@@ -335,8 +339,10 @@ void LightPane::take(const QString& error) {
     } else return trouble("The light cannot be read.");
     page->places = what["places"].toArray(), page->scales = what["scales"].toArray();
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
+    page->gray = rested(page->picture, what["accents"].toArray(), look);
     page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
+    if (drawn) drawn(page->size());
     if (!link.tell) return;
     link.tell(QJsonDocument(QJsonObject{{"light", asked}, {"mode", look.mode}, {"places", page->places}, {"scales", page->scales}}).toJson(QJsonDocument::Compact));
 }
