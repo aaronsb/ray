@@ -120,8 +120,11 @@ def test_goto_on_foot(folder):
                 viewer.send("walk", False)
                 viewer.send("goto", address(low))
                 viewer.send("walk", True)
-                time.sleep(.6)
-                fallen = here(viewer, picture)
+                # One frame moves a walker by .1 s at most, so with few frames a
+                # fall takes longer. Wait for its height and not for a time.
+                end = time.monotonic() + 30
+                while (fallen := here(viewer, picture))[2] >= low[2] - .5 and time.monotonic() < end:
+                    time.sleep(.05)
                 assert ground[2] + .5 < fallen[2] < low[2] - .5, f"Not falling at {fallen[2]}"
             viewer.send("goto", address(high))
             for wait in (0, 1, 3):
