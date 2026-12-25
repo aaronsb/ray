@@ -155,6 +155,69 @@ def test_cloud_before_glass(directory):
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
+def test_glass_in_the_open(directory):
+    # The pass for glass that splits colors keeps them in the words that tell a
+    # later pass of the sun. Colors left there lit the crystals from behind. The
+    # cloud in the test above hides that.
+    source = Path("scenes/planet/crystals.scene")
+    shutil.copy(source.with_name("shard.obj"), directory)
+    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    scene = re.sub(r"\(viewpoint .*\)\n", "", scene) + "(wind (speed 0) (azimuth 115))\n"
+    found = blocks(*(capture(directory, scene.replace("(dispersion 0.03)", "(dispersion %s)" % d), 80) for d in ("0", "0.0001")))
+    high = found[len(found) * 99 // 100]
+    print("glass in the open: mean %.2f, one in 100 above %.1f, worst %.1f" % (sum(found) / len(found), high, found[-1]))
+    assert high < 5 and found[-1] < 8, "glass that splits colors has light of its own"
+
+
+def test_sun_behind_cloud(directory):
+    # A cloud lets a few in a thousand of the light by near its edge. The sun is
+    # bright enough for that. It was pressed to white first, and lost there.
+    source = Path("scenes/planet/weather-fair.scene")
+    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    turn, up = (math.radians(float(k)) for k in re.search(r"azimuth ([\d.]+)\) \(elevation ([\d.]+)", scene).groups())
+    sun = math.cos(up) * math.sin(turn), math.sin(up), math.cos(up) * math.cos(turn)
+    scene += "(render (focal-length 200))\n(wind (speed 0) (azimuth 115))\n"
+    seen = []
+    for name, eye in (("open sky", (1500, 890, 900)), ("behind the edge", (1500, 850, 900)), ("deep in the cloud", (1500, 600, 900))):
+        target = "%.2f %.2f %.2f" % tuple(e + 1000 * k for e, k in zip(eye, sun))
+        picture = capture(directory, re.sub(r"\(camera .*\)", "(camera (at %g %g %g) (target %s))" % (*eye, target), scene), 60)
+        middle, side = (picture.width // 2, picture.height // 2), picture.height // 10
+        disc = picture.getpixel(middle)[1]
+        beside = [picture.getpixel((middle[0] + k * side, middle[1]))[1] for k in (-1, 1)]
+        seen.append(disc - sum(beside) / 2)
+        print("sun, %s: %d against %s beside it" % (name, disc, beside))
+    assert seen[0] > 15, "the sun is missing from the sky"
+    assert seen[1] > 25, "a thin cloud swallows the sun"
+    assert abs(seen[2]) < 4, "the sun shows through a thick cloud"
+
+
+def test_sun_in_haze(directory):
+    # A low sun is orange, and thick haze around it glows white. The disc lost
+    # green and blue to fit the display, and came out darker than the glow.
+    world = Path("scenes/planet/world.inc").resolve()
+    eye = 0, 3000, 900  # above the hills, and next to no clouds
+    for up in (2, 5, 10, 20):
+        turn, lift = math.radians(218), math.radians(up)
+        target = tuple(e + 1000 * k for e, k in zip(eye, (math.cos(lift) * math.sin(turn), math.sin(lift), math.cos(lift) * math.cos(turn))))
+        picture = capture(directory, """(include "%s")
+(planet (weather fair) (cover 0.05))
+(sun (azimuth 218) (elevation %g) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.0001))
+(camera (at %g %g %g) (target %.3f %.3f %.3f))
+(render (focal-length 200))
+""" % (world, up, *eye, *target), 60)
+        x, y, degree = picture.width // 2, picture.height // 2, picture.height * 200 / 24 * math.pi / 180
+        disc, ring = [], []
+        for j in range(-int(.6 * degree), int(.6 * degree) + 1):
+            for i in range(-int(.6 * degree), int(.6 * degree) + 1):
+                off = math.hypot(i, j) / degree
+                if off < .23 or .33 < off < .5:
+                    (disc if off < .23 else ring).append(picture.getpixel((x + i, y + j)))
+        darkest = [min(p[k] for p in disc) for k in range(3)]
+        beside = [sum(p[k] for p in ring) / len(ring) for k in range(3)]
+        print("sun in haze, %d degrees up: darkest %s, its glow %.0f %.0f %.0f" % (up, darkest, *beside))
+        assert all(d > b - 2 for d, b in zip(darkest, beside)), "the sun is darker than its own glow"
+
+
 def test_traced_depth(directory):
     # The depth buffer drops splats that the comparison in splat_color.frag would
     # drop too, and no others: under trees, from orbit, in a storm with wide
@@ -241,5 +304,6 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_cover_at_edge, test_traced_depth):
+                     test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
+                     test_sun_in_haze, test_cover_at_edge, test_traced_depth):
             test(Path(temp))
