@@ -159,7 +159,7 @@ inline Lights sorted(const parametric::FarLights& far) {
             // A flat white thing in a light of 1 shines with .85, and its light over
             // all angles is pi times that. 30,000 lux are 1, as for lamp_tree::lux.
             const float bright = .2126f * l.color[0] + .7152f * l.color[1] + .0722f * l.color[2];
-            const double light = .85 * pi / 30000 * l.lux * far.gain / bright;
+            const double light = .85 * pi / 30000 * l.lux / bright;
             out.rows.push_back(rowOf(float(l.toward[0]), float(l.toward[1]), float(l.toward[2]), 0));
             out.rows.push_back(rowOf(float(light * l.color[0]), float(light * l.color[1]), float(light * l.color[2]), 0));
             ++count;

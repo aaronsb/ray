@@ -972,17 +972,11 @@ public:
         data_.distant.push_back(std::move(d));
     }
 
-    // (far-lights "file" (gain n))
+    // (far-lights "file")
     void processFarLights(const SExp& expr) {
         if (data_.farLights) refuse(expr, "a scene has one far-lights");
-        if (expr.size() < 2 || expr.size() > 3 || !expr[1].isSymbol() || (expr.size() == 3 && (!expr[2].isList() || expr[2].size() != 2 || !expr[2][0].isSymbol() || expr[2].head() != "gain" || !expr[2][1].isNumber())))
-            refuse(expr, "far-lights takes the name of a file and, if wanted, (gain n)");
+        if (expr.size() != 2 || !expr[1].isSymbol()) refuse(expr, "far-lights takes the name of a file and nothing else");
         FarLights far;
-        if (expr.size() == 3) {
-            const double gain = expr[2][1].asNumber();
-            if (!(gain >= 0 && gain <= 1e9)) refuse(expr[2], "the gain of far-lights is from 0 to 1000000000");
-            far.gain = float(gain);
-        }
         const auto path = fileBeside(expr[1], "file of far lights");
         std::ifstream file(path);
         try {

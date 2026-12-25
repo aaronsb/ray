@@ -123,7 +123,7 @@ void RayRenderer::recordDistant(VkCommandBuffer cmd, const RayPushConstants& pc)
         view.resize(distant::mostBodies);
     }
     std::sort(view.begin(), view.end(), [](const auto& a, const auto& b) { return a.far < b.far; });
-    const bool lights = !d.lights.lights.empty() && d.lights.gain > 0;
+    const bool lights = !d.lights.lights.empty();
     if (view.empty() && !lights) return;
 
     distant::Head head;

@@ -53,7 +53,6 @@ struct FarLights {
     };
     static constexpr size_t most = 65536;
     std::vector<Light> lights;
-    float gain = 1; // makes all of them brighter than they are
 
     // One line for each light: a direction, its lux, and red, green and blue.
     // What follows a # is left out.

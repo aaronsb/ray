@@ -348,7 +348,6 @@ int main() {
         std::mt19937 random(5);
         std::normal_distribution<double> any;
         FarLights far;
-        far.gain = 3;
         for (int i = 0; i < 5000; ++i) far.lights.push_back({unit(Vec{any(random), any(random), any(random)}), 1, {1, 1, 1}});
         // Also at the seams of the square, and at its corners.
         for (double a : {0., 1e-5, -1e-5}) far.lights.push_back({unit(Vec{a, 1, -a}), 1, {1, .2f, .2f}}), far.lights.push_back({unit(Vec{a, a, -1}), 1, {1, 1, 1}}), far.lights.push_back({unit(Vec{1, a, a}), 1, {1, 1, 1}});
@@ -372,10 +371,10 @@ int main() {
             }
         check(missing == 0, "each pixel finds the lights near it", missing);
         check(other < 20, "shader and processor agree on the cells", other);
-        // One lux three times over, against the 30,000 lux that make a white wall shine with .85.
+        // One lux against the 30,000 lux that make a white wall shine with .85.
         double light = 0;
         for (int k = 0; k < 3; ++k) light += std::array<double, 3>{.2126, .7152, .0722}[size_t(k)] * number(sorted.first + 1, k);
-        check(std::abs(light / (3 * .85 * distant::pi / 30000) - 1) < 1e-5, "lux become light, and the gain counts", light);
+        check(std::abs(light / (.85 * distant::pi / 30000) - 1) < 1e-5, "lux become light", light);
     }
 
     // ---- What a scene says
@@ -395,7 +394,7 @@ int main() {
         // The models of the planet are not here, which only the renderer asks for.
         parametric::SceneData data;
         std::string said;
-        const bool ok = parametric::SceneLoader::loadString("(planet (seed 1)) (obj-mesh covers \"covers.obj\") (distant gray (at 384400000.5 0 -12) (r 1737400) (axis 0 0 2) (turn 90) (color .1 .2 .3) (picture \"a.png\") (rings (inner 2000000) (outer 3000000) (picture \"b.png\"))) (far-lights \"some.lights\" (gain 300))", data, base, &said);
+        const bool ok = parametric::SceneLoader::loadString("(planet (seed 1)) (obj-mesh covers \"covers.obj\") (distant gray (at 384400000.5 0 -12) (r 1737400) (axis 0 0 2) (turn 90) (color .1 .2 .3) (picture \"a.png\") (rings (inner 2000000) (outer 3000000) (picture \"b.png\"))) (far-lights \"some.lights\")", data, base, &said);
         if (!ok) printf("  said: %s\n", said.c_str());
         check(ok && data.distant.size() == 1 && data.farLights, "a scene names a body and lights", data.distant.size());
         if (ok && data.distant.size() == 1 && data.farLights) {
@@ -405,7 +404,7 @@ int main() {
             // The shortest turn from y to z takes +z to -y, and east of that lies +x.
             check(std::abs(dot(d.zero(), x) - 1) < 1e-9, "a quarter turn goes east", dot(d.zero(), x));
             const auto& f = *data.farLights;
-            check(f.gain == 300 && f.lights.size() == 2 && f.lights[1].toward[1] == -1 && f.lights[0].lux == 2.5e-6f, "a file of lights", f.lights.size());
+            check(f.lights.size() == 2 && f.lights[1].toward[1] == -1 && f.lights[0].lux == 2.5e-6f, "a file of lights", f.lights.size());
         }
         Distant upright;
         check(upright.zero() == z, "without a turn longitude 0 lies as on the planet", upright.zero()[2]);
@@ -420,6 +419,7 @@ int main() {
         check(refused(planet + body + "(rings (inner 100) (outer 200) (picture \"a.png\")))", base, "outside of the ball"), "rings inside the ball", 0);
         check(refused(planet + "(far-lights \"bad.lights\")", base, "line 2: a light takes seven numbers"), "too few numbers", 0);
         check(refused(planet + "(far-lights \"word.lights\")", base, "seven numbers"), "a word after the numbers", 0);
+        check(refused(planet + "(far-lights \"some.lights\" (gain 300))", base, "nothing else"), "lights are as bright as the file says", 0);
         check(refused(planet + "(far-lights \"none.lights\")", base, "needs a direction"), "no direction", 0);
         std::filesystem::remove_all(folder);
     }
