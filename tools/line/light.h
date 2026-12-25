@@ -23,11 +23,11 @@ class LightPane : public QWidget {
     QTemporaryDir folder;
     QProcess drawing;
     QTimer soon;
-    bool busy = false, stale = false, seen = false, written = false; // written: its data are those of now
+    bool busy = false, stale = false, seen = false;
     std::optional<double> held; // stops, while somebody drags along the scale
     QString chosen(const QString& name, const QString& otherwise) const; // a setting
     std::pair<QString, double> exposure() const;                         // the mode, and stops from it
-    QStringList mappings();  // all of them as files in one folder
+    QJsonObject question() const; // what the program has to know
     void draw();
     void take(const QString& error);
     void resizeEvent(QResizeEvent*) override { soon.start(); }

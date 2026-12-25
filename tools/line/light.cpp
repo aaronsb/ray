@@ -2,6 +2,7 @@
 #include "figure.h"
 #include <QContextMenuEvent>
 #include <QDir>
+#include <QHash>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QMenu>
@@ -13,7 +14,7 @@
 #include <algorithm>
 #include <cmath>
 
-static const QString plain = "human-eye"; // what Ray draws, and what counts as long as nobody has chosen
+static const QString plain = "eye"; // what Ray draws, and what counts as long as nobody has chosen
 
 struct LightPane::Page : QWidget {
     QPixmap picture;
@@ -72,8 +73,9 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
         if (!over && held == stops) return;
         const auto before = exposure();
         held = stops;
-        if (over && stops != before.second) this->link.send("set exposure " + before.first + " " + QString::number(stops));
-        if (over) held.reset();
+        // Until the line has answered, or the old value would come up once more.
+        if (over && stops == before.second) held.reset();
+        else if (over) this->link.send("set exposure " + before.first + " " + QString::number(stops)), QTimer::singleShot(1000, this, [this] { if (page->scale.isEmpty() && held) held.reset(), draw(); });
         draw();
     };
     soon.setSingleShot(true), soon.setInterval(50);
@@ -90,7 +92,7 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
     });
     link.listeners.push_back([this](const QJsonObject& o) {
         const auto key = o["changed"].toString();
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "seed") written = false;
+        if (key == "settings" && page->scale.isEmpty()) held.reset();
         if (o.contains("now") || key == "at" || key == "bodies" || key == "settings" || key == "mappings") QTimer::singleShot(0, this, [this] { draw(); });
     });
 }
@@ -105,16 +107,23 @@ std::pair<QString, double> LightPane::exposure() const {
     return {words.value(0, "eye"), words.value(1).toDouble()};
 }
 
-// The line says where each file is. The program wants a folder.
-QStringList LightPane::mappings() {
-    const auto all = link.now["mappings"].toArray();
-    if (all.isEmpty()) return {};
-    const QDir to(folder.filePath("mappings"));
-    to.mkpath(".");
-    for (const auto& old : to.entryList(QDir::Files | QDir::System)) QFile::remove(to.filePath(old));
-    for (const auto& m : all)
-        if (const auto name = m.toObject()["name"].toString(); !name.contains('/')) QFile::link(m.toObject()["file"].toString(), to.filePath(name + ".map"));
-    return {"--mappings", to.path()};
+// All in numbers: the star that the body circles in the end, how much of its
+// light arrives, and how it becomes a picture.
+QJsonObject LightPane::question() const {
+    QHash<QString, QJsonObject> bodies;
+    for (const auto& b : link.now["bodies"].toArray()) bodies[b.toObject()["id"].toString()] = b.toObject();
+    const auto body = bodies.value(link.now["at"].toString());
+    auto star = body;
+    for (qsizetype k = 0; k < bodies.size() && bodies.contains(star["parent"].toString()); ++k) star = bodies.value(star["parent"].toString());
+    const auto value = [](const QJsonObject& of, const char* name) { return of[name].toObject()["value"]; };
+    const bool alone = star["id"] == body["id"];
+    // What the air of a generated body takes away is not known.
+    const auto air = body["id"] == "earth" ? QJsonValue("earth") : alone || value(body, "air") == "lost" ? QJsonValue("none") : QJsonValue();
+    auto mappings = link.now["mappings"].toArray();
+    if (mappings.isEmpty()) mappings = {QJsonObject{{"name", plain}, {"title", "human eye"}, {"ranges", QJsonArray{QJsonObject{{"from", QJsonArray{400, 700}}, {"to", QJsonArray{400, 700}}}}}, {"bands", QJsonArray{}}}};
+    const auto [mode, stops] = exposure();
+    return {{"body", alone ? QJsonValue("") : body["id"]}, {"star", star["id"]}, {"kelvin", value(star, "temperature")}, {"light", alone ? QJsonValue() : value(body, "light")}, {"air", air},
+            {"mapping", chosen("mapping", plain)}, {"mappings", mappings}, {"drawn", plain}, {"exposure", mode}, {"stops", held.value_or(stops)}};
 }
 
 void LightPane::front(bool is) {
@@ -126,16 +135,12 @@ void LightPane::draw() {
     if (!link.now.contains("bodies") || !seen) return;
     if (busy) return void(stale = true);
     stale = false;
-    const auto data = folder.filePath("system.jsonl");
-    if (!std::exchange(written, true))
-        if (const auto why = figure::write(data, link.now, link.now["at"].toString()); !why.isEmpty()) return trouble(why);
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
-    const auto [mode, stops] = exposure();
-    QStringList words{data, "--at", link.now["at"].toString(), "--mapping", chosen("mapping", plain), "--drawn", plain, "--exposure", mode, "--stops=" + QString::number(held.value_or(stops)),
-                      "--width", QString::number(std::max(figure::least, width)), "--mode", look.mode, look.mode == "dark" ? "--raw" : "--draw", folder.filePath("light"), "--map", folder.filePath("map")};
-    words << mappings();
+    auto all = question();
+    all["width"] = std::max(figure::least, width), all["mode"] = look.mode;
+    all[look.mode == "dark" ? "raw" : "draw"] = folder.filePath("light"), all["map"] = folder.filePath("map");
     if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});
-    drawing.write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n");
+    drawing.write(QJsonDocument(all).toJson(QJsonDocument::Compact) + "\n");
     busy = true;
 }
 
@@ -156,8 +161,9 @@ void LightPane::take(const QString& error) {
     page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
     if (!link.tell) return;
-    const auto [mode, stops] = exposure();
-    link.tell(QJsonDocument(QJsonObject{{"light", link.now["at"]}, {"mapping", chosen("mapping", plain)}, {"exposure", mode}, {"stops", held.value_or(stops)}, {"places", page->places}}).toJson(QJsonDocument::Compact));
+    auto asked = question();
+    asked.remove("mappings");
+    link.tell(QJsonDocument(QJsonObject{{"light", asked}, {"places", page->places}}).toJson(QJsonDocument::Compact));
 }
 
 void LightPane::contextMenuEvent(QContextMenuEvent* e) {
