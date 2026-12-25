@@ -129,7 +129,7 @@ struct Look {
     uint64_t grain;
     std::string made;
     double warmth, tilt, flat = 0, age, water = 0, level = -9, bands = 0;
-    bool air, hot;
+    bool air, hot, icy; // icy: ice lies outside
     std::vector<Crater> craters;
     std::vector<V> cracks; // the axes of the great circles that they follow
     V pale{}, dark{};
@@ -137,6 +137,10 @@ struct Look {
     Look(const Body& b, const Body& star, uint64_t seed) : body(b), odds{seed}, grain(stir(seed)), made(b.word("class")) {
         warmth = b.number("balance", 250), tilt = b.number("tilt", 0) * M_PI / 180, age = star.number("age", 4.5);
         air = b.word("air") == "can stay", hot = std::abs(b.number("day", 0) / 24 / b.number("period", 1e9) - 1) < .01;
+        // Ice is light and rises. A few parts in a hundred cover a cold body of
+        // rock, as on Europa.
+        const double ice = b.number("ice", 0);
+        icy = made != "rock" || (ice > .02 && warmth < 170);
         // Flattened by its turning: Radau and Darwin, with the share of the
         // moment of inertia of Jupiter for hulls of gas and of Earth for the rest.
         const double radius = b.number("radius", 1) * 6.371e6, turn = 2 * M_PI / (3600 * std::max(1., b.number("day", 1e6))), pull = turn * turn * radius / std::max(.01, b.number("gravity", 9.8));
@@ -166,7 +170,7 @@ struct Look {
 
     void solid() {
         const double iron = body.number("iron", .3), mine = odds("hue");
-        if (made == "rock") {
+        if (!icy) {
             // Basalt and dust, darker with more iron, brown where air has let it rust.
             const V gray = mix(V{.20, .185, .17}, V{.12, .11, .10}, std::clamp(iron * 1.5, 0., 1.)), brown{.21, .155, .11};
             pale = mix(gray, brown, air ? .5 + .4 * mine : .6 * mine), dark = pale * .55;
@@ -174,21 +178,21 @@ struct Look {
         } else {
             // Ice with the dark dust of its rock. Old ice in strong cold turns red
             // under the light of its star, as on Pluto.
-            const double clean = std::clamp(1.3 * body.number("ice", .4) + .35 * (mine - .5), .1, 1.);
+            const double clean = std::clamp(1.3 * (made == "rock" ? .5 : body.number("ice", .4)) + .35 * (mine - .5), .1, 1.);
             pale = mix(V{.36, .33, .30}, V{.74, .76, .78}, clean), dark = mix(pale * .5, V{.42, .24, .15}, warmth < 70 ? .6 * odds("red") : .12);
         }
         // Craters: as many as the age has left. Air and a young surface wipe them away.
-        const double worn = air ? .12 : 1, fresh = made == "rock" ? 1 : .25 + .75 * odds("old ice");
+        const double worn = air ? .12 : 1, fresh = !icy ? 1 : .25 + .75 * odds("old ice");
         const int count = int(260 * std::clamp(age / 4.5, .1, 2.) * worn * fresh);
         for (int k = 0; k < count; ++k) {
             // The number above a size falls with its square.
             const double wide = std::min(.33, .022 / std::sqrt(std::max(1e-4, odds("crater", k))));
             craters.push_back({odds.way("crater", k), wide, wide > .12 ? .14 : .27, odds("rays", k) < .035 && wide < .1 ? .5 : 0});
         }
-        if (made != "rock" && !air) for (int k = 0; k < int(3 + 16 * odds("cracks") * (body.word("kind") == "moon" ? 1 : .5)); ++k) cracks.push_back(odds.way("crack", k));
+        if (icy && !air) for (int k = 0; k < int(3 + 16 * odds("cracks") * (body.word("kind") == "moon" ? 1 : .5)); ++k) cracks.push_back(odds.way("crack", k));
         // Water as deep as its share of the body makes it, in the lowest places.
         // No data says how much of it lies outside, so all of it does here.
-        if (made == "rock" && air) {
+        if (!icy && air) {
             water = body.number("ice", 0) * body.number("mass", 1) * 5.97e24 / (4 * M_PI * std::pow(body.number("radius", 1) * 6.371e6, 2) * 1000); // meters
             std::vector<double> heights;
             for (int k = 0; k < 3000; ++k) heights.push_back(land(odds.way("sound", k)));
@@ -207,7 +211,7 @@ struct Look {
     }
 
     double height(const V& p) const {
-        double h = air ? .10 * std::max(land(p), level) : made == "rock" ? .05 * rough(p * 2.2, 6, grain + 20) : .035 * rough(p * 3, 6, grain + 20);
+        double h = air ? .10 * std::max(land(p), level) : !icy ? .05 * rough(p * 2.2, 6, grain + 20) : .035 * rough(p * 3, 6, grain + 20);
         for (const auto& c : craters) {
             const double near = dot(p, c.at);
             if (near < 1 - 1.3 * c.wide * c.wide) continue;
@@ -249,7 +253,7 @@ struct Look {
             const double off = std::abs(dot(p, axis) + .05 * rough(p * 4, 3, grain + 70)), far = noise(p * 1.3 + axis * 5, grain + 71);
             c = mix(c, dark * .75, .7 * ramp(-.1, .3, far) * (1 - ramp(.004, .016, off)));
         }
-        if (made == "rock" && hot) {
+        if (!icy && hot) {
             // One side always faces the star. Where the light alone keeps rock
             // above 1400 K it is melted, dark and smooth. It glows, but at 1700 K
             // with less than a hundredth of the light that falls on it.
@@ -262,7 +266,7 @@ struct Look {
         const double sunny = std::pow(std::max(.02, yearly(p[1], tilt)), .25);
         const V ice{.72, .75, .78};
         // Frost of the air itself, where the year is darkest.
-        if (made != "rock") return mix(c, ice * 1.1, .75 * (1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
+        if (icy) return mix(c, ice * 1.1, .75 * (1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
         // Air holds back some warmth. How much is not known without its mix, so
         // 33 K stand here, as on Earth. Air also carries warmth to the poles.
         const double here = (warmth + 33) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50), rock = land(p);

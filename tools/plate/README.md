@@ -14,7 +14,7 @@ Without a name it draws the last body it reads. The background is transparent. T
 
 | Property | What it does |
 | --- | --- |
-| `class`, `ice`, `iron` | Rock, ice with dust, a hull, or a giant, and how dark it is |
+| `class`, `ice`, `iron` | Rock, ice with dust, a hull, or a giant, and how dark it is. Cold rock with more than 2 % of ice wears a crust of it |
 | `balance` | The clouds of giants and hulls, melted rock, frozen seas, frost |
 | `day`, `gravity`, `radius` | How flat the ball is, and how many bands a giant has |
 | `tilt` | Which way bands and caps lie. Beyond 54 degrees the ice moves to the equator |
