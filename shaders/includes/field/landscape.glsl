@@ -144,6 +144,7 @@ float sunShareNow(vec3 p, vec3 sun) {
     return lit/float(n);
 }
 
+#include "lamp_rays.glsl"
 // Where the rays for a key are stored, in one of four places. A new key takes
 // one that has been out of use for a while, or else the one with the fewest
 // rays. A word holds 20 bits of the key, the time of its last use in steps of
@@ -152,8 +153,8 @@ float sunShareNow(vec3 p, vec3 sun) {
 // moved is the frame in which a lamp last moved plus 1, or 0. Rays from
 // before that count as 4 at most, so new ones soon outweigh them.
 uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
-bool moves(uint moved) { return moved != 0u && pc.fieldFrame+1u-moved < 16u; }
-uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
+bool moves(uint moved) { return sinceMove(pc.fieldFrame,moved) < lampFollows; }
+uint sunSlot(uint key, vec3 sun, uint moved, uint keep, out uint tag, out uvec2 rays) {
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
     tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
     uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
@@ -163,13 +164,13 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
         if (word >> 12 == tag && (word & 0xf0u) != 0u) {
             rays = uvec2(word >> 4 & 15u,word & 15u);
             // Ground or trees came late, and rays from before went past them,
-            // or a lamp has moved. Such rays count as 4 at most, so new ones
-            // soon outweigh them.
+            // or a lamp has moved. Such rays count as `keep` at most, so new
+            // ones soon outweigh them.
             uint late = pc.fieldFlags >> 24 & 15u;
             bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
             // Random rounding needs a new number in every frame, which rand()
             // does not give, or the same share would come out forever.
-            if (old = old && rays.x > 4u) rays = uvec2(4u,(4u*rays.y+pcgHash(tag ^ pcgHash(pc.fieldFrame))%rays.x)/rays.x);
+            if (old = old && rays.x > keep) rays = keepRays(rays,keep,pcgHash(tag ^ pcgHash(pc.fieldFrame)));
             if (age != 0u || old) sunSeen[slot] = tag << 12 | now << 8 | rays.x << 4 | rays.y;
             return slot;
         }
@@ -181,11 +182,20 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
     }
     return best;
 }
-uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
-void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
-    // The old ones count for less. Random rounding lets a share reach 0 and 1.
-    if (rays.x == 15u) rays = uvec2(12u,(12u*rays.y+min(14u,uint(15.*rand())))/15u);
-    sunSeen[slot] = tag << 12 | sunTime() << 8 | (rays.x+1u) << 4 | (rays.y+(blocked ? 0u : 1u));
+uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,4u,tag,rays); }
+uint rayWord(uint tag, uvec2 rays) { return tag << 12 | sunTime() << 8 | rays.x << 4 | rays.y; }
+void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) { sunSeen[slot] = rayWord(tag,addRay(rays,!blocked,min(14u,uint(15.*rand())))); }
+// The same for rays that were queued. Those of neighbors lie side by side in the
+// queue and come at the same time, also for one wide cell. Each has to count, or
+// a cell that keeps many old rays would fall behind. In each round one of them
+// gets through, and what is left after eight is spare.
+void countRay(uint slot, uint tag, bool blocked) {
+    uint word = sunSeen[slot], dice = min(14u,uint(15.*rand()));
+    for (int i=0; i<8; ++i) {
+        uint was = atomicCompSwap(sunSeen[slot],word,rayWord(tag,addRay(word >> 12 == tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),!blocked,dice)));
+        if (was == word) return;
+        word = was;
+    }
 }
 
 uint cellKey(vec3 p, vec3 n, uint surface, int level) {
@@ -324,11 +334,8 @@ void sendSun(uint i) {
     getSunLight(sun,color);
     rngState = pcgHash(a.tag ^ pcgHash(pc.fieldFrame ^ a.slot));
     bool blocked = a.lamp == 0u ? sunBlocked(p,sun) : lampBlocked(p,a.lamp-1u);
-    uint word = sunSeen[a.slot];
-    storeSun(a.slot,a.tag,word >> 12 == a.tag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
-    if (a.broadSlot == noSlot) return;
-    word = sunSeen[a.broadSlot];
-    storeSun(a.broadSlot,a.broadTag,word >> 12 == a.broadTag ? uvec2(word >> 4 & 15u,word & 15u) : uvec2(0u),blocked);
+    countRay(a.slot,a.tag,blocked);
+    if (a.broadSlot != noSlot) countRay(a.broadSlot,a.broadTag,blocked);
 }
 
 float groundNoise(vec2 p) {
