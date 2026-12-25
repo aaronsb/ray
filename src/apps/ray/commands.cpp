@@ -4,6 +4,7 @@
 #include "closest.h"
 #include "columns.h"
 #include "place.h"
+#include "scene_files.h"
 #include <QJsonDocument>
 #include <QKeyCombination>
 #include <QRegularExpression>
@@ -50,6 +51,11 @@ Argument address() {
         std::string why;
         return ::Place::read(text.toStdString(), &why) ? QString() : QString::fromStdString(why);
     };
+    return a;
+}
+Argument scene() {
+    Argument a = word("NAME", 1);
+    a.choices = [] { return sceneNames(QDir(QStringLiteral(RAY_SCENE_DIR))); };
     return a;
 }
 Argument optional(Argument a) { return a.optional = true, a; }
@@ -148,6 +154,8 @@ const std::vector<Command>& table() {
         {"impulse", "physics", "Apply impulse", "Push a body by its number from 0.",
          {whole("BODY", 0, maxInt), number("X", -1e8, 1e8), number("Y", -1e8, 1e8), number("Z", -1e8, 1e8)}, "impulse 0 0 2 0", {}, &physics},
 
+        {"scene", "files", "Change the scene", "Open a scene by its name or a part of it, or list the scenes.", {optional(scene())}, "scene pendant", {}, nullptr,
+         "A whole name wins over a part. The name of a file works too. Without a name, the terminal lists the scenes by folder and marks the open one."},
         {"set", "files", "Set a variable", "Set a variable of the scene, or a choice by its number from 0, and rebuild the scene.",
          {word("NAME"), number("VALUE")}, "set radius 1.2"},
         {"reload", "files", "Reload from disk", "Load the scene again from its files.", {}, "reload", {{"Ctrl+R", "reload"}}},
@@ -158,7 +166,7 @@ const std::vector<Command>& table() {
          {file(".ply"), optional(whole("VIEWS", 2, 64)), optional(whole("FRAMES", 1, 4096))}, "export-ply sweep.ply 24 64", {}, nullptr, nullptr, true},
         {"cancel-export", "files", "Cancel the export", "Stop the export that is running.", {}, "cancel-export"},
 
-        {"open", "files", "Open", "Open a scene file.", {}, nullptr, {{"Ctrl+O", "open"}}},
+        {"open", "files", "Open", "Open a scene file.", {}, nullptr, {{"Ctrl+O", "open"}}, nullptr, "At the prompt, scene NAME opens one."},
         {"quick-open", "files", "Quick open", "Choose a scene of the folder, in the editor a file of the project.", {}, nullptr, {{"Ctrl+P", "quick open"}}},
         {"previous", "files", "Previous file", "Open the previous scene of the folder.", {}, nullptr, {{"Ctrl+PgUp", "previous"}}},
         {"next", "files", "Next file", "Open the next scene of the folder.", {}, nullptr, {{"Ctrl+PgDown", "next"}}},
@@ -316,14 +324,26 @@ Parsed parse(const QString& line) {
 }
 
 std::pair<std::string, std::vector<std::string>> complete(const std::string& line) {
-    const bool helping = line.rfind("help ", 0) == 0;
-    const std::string before = helping ? "help " : "", start = line.substr(before.size());
+    const auto space = line.find(' ');
+    const std::string before = space == std::string::npos ? "" : line.substr(0, space + 1), start = line.substr(before.size());
     if (start.find(' ') != std::string::npos) return {line, {}};
+    QStringList all = names();
+    const bool value = !before.empty() && before != "help ";
+    if (value) {
+        const auto* c = find(QString::fromStdString(line.substr(0, space)));
+        if (!c || c->arguments.empty() || !c->arguments[0].choices) return {line, {}};
+        all = c->arguments[0].choices();
+    } else if (before.empty()) all.append("help");
     std::vector<std::string> fit;
-    for (const auto& name : names() + QStringList(helping ? QStringList() : QStringList("help")))
+    for (const auto& name : all)
         if (name.toStdString().rfind(start, 0) == 0) fit.push_back(name.toStdString());
+    if (fit.empty() && value) { // a part of a name does as well
+        for (const auto& name : all)
+            if (name.contains(QString::fromStdString(start), Qt::CaseInsensitive)) fit.push_back(name.toStdString());
+        if (fit.size() > 1) return {line, fit};
+    }
     if (fit.empty()) return {line, {}};
-    if (fit.size() == 1) return {before + fit[0] + (helping ? "" : " "), {}};
+    if (fit.size() == 1) return {before + fit[0] + (before.empty() ? " " : ""), {}};
     std::string common = fit[0];
     for (const auto& name : fit)
         common.resize(size_t(std::mismatch(common.begin(), common.end(), name.begin(), name.end()).first - common.begin()));
@@ -485,7 +505,7 @@ QString help(const QString& line, int width) {
                 if (group == c.group && typed(c)) parts.push_back({c.name});
             columns::row(lines, group.toStdString(), parts, width, false, 1);
         }
-        QString out;
+        QString out = wrapped("scene lists the scenes and scene NAME opens one. On a planet, goto ADDRESS goes to a place and copy-address gives the address of this one.", 0, width) + "\n";
         for (const auto& l : lines) out += QString::fromStdString(l) + "\n";
         return out + wrapped("help NAME explains one, such as help exposure. Tab completes a name.", 0, width);
     }

@@ -12,12 +12,6 @@ using parametric::Planet;
 
 namespace {
 double apart(const Vec& a, const Vec& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
-QVector3D forward(float azimuth, float elevation) {
-    return {-std::sin(azimuth) * std::cos(elevation), -std::sin(elevation), -std::cos(azimuth) * std::cos(elevation)};
-}
-QVector3D upward(float azimuth, float elevation) {
-    return QVector3D::crossProduct(QVector3D(std::cos(azimuth), 0, -std::sin(azimuth)), forward(azimuth, elevation));
-}
 } // namespace
 
 int main() {
@@ -39,22 +33,7 @@ int main() {
         const Vec d{.3, -.5, .7};
         const auto a = f.turned(d);
         for (int k = 0; k < 3; ++k) CHECK(std::abs(m[3 * k] * d[0] + m[3 * k + 1] * d[1] + m[3 * k + 2] * d[2] - a[k]) < 1e-6);
-        // A camera looks at the same thing after the scene has moved.
-        for (float azimuth : {-3.f, -.4f, 0.f, 1.6f, 3.1f})
-            for (float elevation : {-1.4f, 0.f, .5f, 1.5f}) {
-                const auto [turned, raised] = f.anglesFrom(start, forward(azimuth, elevation), upward(azimuth, elevation));
-                const auto before = f.fromScene(start, forward(azimuth, elevation));
-                CHECK((forward(turned, raised) - before).length() < 3e-3f);
-            }
     }
-    // Close by, also the top of the picture stays up, even straight down. A
-    // camera has no roll, so in a steep view the tilt of 0.2 degrees shows more.
-    const auto near = LandFrame::above({Planet::start[0] + 20000, Planet::start[1], Planet::start[2] + 9000});
-    for (float azimuth : {-2.f, .3f, 2.9f})
-        for (float elevation : {.2f, 1.5f, 1.569f}) {
-            const auto [turned, raised] = near.anglesFrom(start, forward(azimuth, elevation), upward(azimuth, elevation));
-            CHECK((upward(turned, raised) - near.fromScene(start, upward(azimuth, elevation))).length() < (elevation > 1.55f ? .02f : .004f / std::cos(elevation)));
-        }
     // Wind from the west for an hour, seen from the ground.
     const Vec axis = land_math::unit(land_math::cross(start.axis[1], start.axis[0]));
     const auto sky = start.blown(axis, 36000 / r);

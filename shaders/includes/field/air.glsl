@@ -89,10 +89,11 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, bool clouds, inout vec3 le
     vec3 blue = airBlue*layer.x, lost = blue+haze+airOzone*layer.z+1.e-12;
     vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
     float lit = 1.;
-    if (clouds && cloudy()) {
+    float between = clouds && cloudy() ? cloudsBetween(p) : 0.;
+    if (between > 0.) {
         CloudAt cloud = cloudToward(p,sun);
         // Clouds shade no air above them.
-        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
+        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-between*cloud.above),cloud.known);
     }
     if (clouds && h < 6000.) lit *= hillShade(p);
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
@@ -205,7 +206,7 @@ vec3 airLight(vec3 dir, float far) {
         }
         return scale*light;
     }
-    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.))), up = cross(right,forward);
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz)), up = cross(right,forward);
     vec2 film = vec2(dot(dir,right),-dot(dir,up))/max(1.e-3,dot(dir,forward))/cam.prevCamPos.w*float(pc.height)+.5*vec2(pc.width,pc.height);
     vec2 at = clamp(film/8.,vec2(0.),vec2(airGrid())-1.001), span = airSpan();
     uvec2 c = uvec2(at);
