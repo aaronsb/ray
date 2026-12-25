@@ -137,9 +137,11 @@ vec3 lampGlow(vec3 p); // lamps.glsl
 float lobe(float g, float c) { return (1.-g*g)/pow(1.+g*g-2.*g*c,1.5); }
 
 #ifdef LAKES
-// A rough mirror shows clouds that merge into each other, see cloudsAround().
+// A rough mirror shows clouds that merge into each other, see cloudsAround(). It
+// also spreads the light that they throw forward, by this factor on its cosine.
 bool cloudsMerge = false;
 CloudAt cloudMerged;
+float cloudsRough = 1.;
 #endif
 
 // Light that a piece of a cloud sends to the camera. Particles throw most light
@@ -184,6 +186,12 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
     if (eyeSet.w > 0.) above = mix(above,min(above,1.),mix(.7,1.,level)*smoothstep(0.,.25,-tilt)*smoothstep(fromAbove.x,fromAbove.y,airHeight(pc.camPos)));
     vec3 sum = vec3(0.), left = kept, seen = lost*above;
     float back = lobe(b.w,c), g = a.w, part = 1., depth = 1.;
+#ifdef LAKES
+    if (cloudsMerge) {
+        g *= cloudsRough;
+        back = lobe(b.w*cloudsRough,c);
+    }
+#endif
     for (int i=0; i<5; ++i) {
         sum += left*part*exp(-depth*seen)*min(6.,mix(back,lobe(g,c),e.w));
         part *= i == 0 ? .62*many : .62;

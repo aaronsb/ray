@@ -53,22 +53,37 @@ CloudAt cloudsAround(vec3 p, out float hides) {
     return a;
 }
 
-// What clouds add to that. They lie at the height where heaps are thickest. The
-// facets of a pixel throw its rays apart by about as much as that is high, times
-// twice their slope, so a mirrored cloud has no edges, and the coarse level of
-// the map is sharp enough.
-vec3 cloudsOver(vec3 sky, vec3 p, vec3 up, vec3 d) {
-    if (!cloudy()) return sky;
-    float rise = max(.03,dot(d,up)), far = max(0.,cloudPlace.w+.35*cloudTop-airHeight(p))/rise, hides;
+// Clouds in a mirror of many facets, gathered over their tilts. They count as
+// lying at the height where heaps are thickest. The facets of a pixel throw its
+// rays apart by about as much as that is high, times twice their slope, so a
+// mirrored cloud has no edges, and the coarse level of the map is sharp enough.
+struct Overcast { float hides; vec3 at, along; CloudAt cloud; };
+// Returns the share of the sky toward d that clouds leave open.
+float gatherClouds(inout Overcast o, float share, vec3 p, vec3 up, vec3 d) {
+    float far = max(0.,cloudPlace.w+.35*cloudTop-airHeight(p))/max(.03,dot(d,up)), hides;
     vec3 q = p+far*d;
     CloudAt cloud = cloudsAround(q,hides);
     hides *= exp(-far/60000.);
-    if (hides < .01) return sky;
+    share *= hides;
+    o.hides += share;
+    o.at += share*q;
+    o.along += share*d;
+    o.cloud.above += share*cloud.above;
+    o.cloud.whole += share*cloud.whole;
+    o.cloud.spread += share*cloud.spread;
+    o.cloud.known += share*cloud.known;
+    return 1.-hides;
+}
+// Their light, once for all facets. Particles throw light forward in a narrow
+// lobe, and a few tilts one by one would each show it as a bright line.
+vec3 lightOf(Overcast o, vec3 spread) {
+    if (o.hides < 1.e-5) return vec3(0.);
+    cloudMerged = CloudAt(o.cloud.above/o.hides,0.,o.cloud.spread/o.hides,o.cloud.known/o.hides,o.cloud.whole/o.hides,0.,0.);
+    cloudsRough = exp(-2.*(spread.x+spread.y)); // a mirror turns twice as far as it tilts
     cloudsMerge = true;
-    cloudMerged = cloud;
-    vec3 light = cloudLight(q,d,0.,0.,8.,uint(max(0.,eyeSet.w-1.)) >> 4);
+    vec3 light = cloudLight(o.at/o.hides,normalize(o.along),0.,0.,8.,uint(max(0.,eyeSet.w-1.)) >> 4);
     cloudsMerge = false;
-    return mix(sky,light,hides);
+    return o.hides*light;
 }
 
 struct Surface {
@@ -93,18 +108,20 @@ vec3 facetLight(Surface s, vec3 p, vec3 d, float lit, float low) {
     float mean = dot(s.slope,view), aside = dot(s.slope,side);
     // Facets along the view, by the area that they show to the eye. Those that
     // look away from it are hidden.
+    Overcast over = Overcast(0.,vec3(0.),vec3(0.),CloudAt(0.,0.,0.,0.,0.,0.,0.));
+    bool clouds = cloudy();
     const int count = 6;
     float first = max(-edge,mean-2.8*along), last = max(first+1.e-4,mean+2.8*along), all = 0., share = 0.;
     for (int k=0; k<count; ++k) {
         float a = mix(first,last,(float(k)+.5)/float(count)), off = (a-mean)/along, area = (edge+a)*exp(-.5*off*off);
         float mirrors = area*lakeFresnel((edge+a)*flat_/sqrt(1.+a*a+aside*aside+across*across),s.ior);
         vec3 to = facetMirror(a*view+aside*side,s.normal,d);
-        light += mirrors*cloudsOver(skyOver(p,up,to,low),p,up,to);
+        light += mirrors*(clouds ? gatherClouds(over,mirrors,p,up,to) : 1.)*skyOver(p,up,to,low);
         share += mirrors;
         all += area;
     }
     all = max(1.e-9,all);
-    light /= all;
+    light = (light+lightOf(over,s.spread))/all;
     share /= all;
     // The sun, by the share of facets that send it here (Cox and Munk 1954),
     // over the area that all of them show.
