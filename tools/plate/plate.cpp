@@ -422,11 +422,18 @@ struct Ring {
     }
     // How deep it is at a radius, straight through. A ring thinner than a pixel is
     // drawn as wide as one, or nobody would see it. `step` is how far the radius
-    // goes on from one look to the next: over that the thin ring is spread.
+    // goes on from one look to the next: a narrow ring is spread over that, and the
+    // bands of a broad one are averaged, or they would break into dashes.
     double at(double r, double pixel, double step) const {
         if (to <= from) return 0;
         const double wide = std::max(pixel, to - from), spread = std::max(wide, step);
         if (to - from < 2 * pixel) return std::abs(r - (from + to) / 2) < spread / 2 ? deep * wide / spread : 0;
+        constexpr int looks = 6;
+        double sum = 0;
+        for (int k = 0; k < looks; ++k) sum += band(r + step * ((k + .5) / looks - .5));
+        return sum / looks;
+    }
+    double band(double r) const {
         if (r < from || r > to) return 0;
         // Many fine bands in a few broad ones.
         const double x = (r - from) / (to - from);
