@@ -34,7 +34,9 @@ for line in sys.stdin:
         elif len(words) > 2 and not isinstance(words[2], (bool, int, float)): print("Rejected scene command: ADAPTS must be on or off.", flush=True)
         elif isinstance(words[1], str): print("The exposure is " + words[1] + ", " + str(words[2]) + " stops.", flush=True)
     if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
-    if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
+    if line.startswith('["scene"') and os.path.exists("{folder}/refuses"): print("Rejected scene command: " + line.split('"')[3] + " did not open, and the scene stays as it was.", flush=True)
+    if line.startswith('["scene"') and os.path.exists("{folder}/dies"): sys.exit(3)
+    if line == '["is-the-scene-there"]\\n': time.sleep(2 if os.path.exists("{folder}/slow") else .3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more
 """
 
@@ -284,9 +286,15 @@ def entries(folder):
         # An empty line repeats what somebody typed, and not what a pane did.
         whole.type("")
         until(lambda: len(ended(other.heard())) == 5 and ended(other.heard())[4]["command"] == "set exposure eye", "an empty line repeats what a pane did")
+        # What Ray says to a command stands in its entry, once, and a script hears it as well.
+        whole.type("go p12 coast"), whole.type("go p12 orbit")
+        until(lambda: len(ended(other.heard())) == 7, "going somewhere is no entry")
+        first, second = ended(other.heard())[5:]
+        assert first["notes"].count("Ray starts.") == 1 and second["notes"].count("Ray does this once it has loaded.") == 1, (first, second)
+        assert {"said": "Ray does this once it has loaded.", "from": "ray"} in other.heard()
         late = Visitor(folder / "s", "late")
         now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
-        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
+        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5, 6, 7] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
 
 
 def with_windows(folder):
@@ -311,7 +319,7 @@ def with_windows(folder):
         sent = [json.loads(a)[0] for a in whole.read("ray.in").splitlines()]
         assert sent[-4:] == ["copy-address", "scene", "is-the-scene-there", "goto"] and len(scene()) == 2 and Path(scene()[1]).read_text() != first, sent
         said = lambda: "\n".join(a.get("said", "") for a in click.heard())
-        until(lambda: "back to where you stand" in said(), "nothing says that Ray loads")
+        until(lambda: "Ray loads it again." in said(), "nothing says that Ray loads")
         assert "star.class: G -> K\n" in said() and "p12.water: may be liquid -> frozen" in said(), said()
         # Several changes while Ray loads are one, and a change that p12 does not feel is none.
         click.send("undo")
@@ -515,6 +523,47 @@ for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str
         assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
 
 
+def loading(folder):
+    """Everybody hears that Ray loads, and how that ends, and the window shows it."""
+    with Whole(folder) as whole:
+        one, other = Navigator(folder), Visitor(folder / "s", "other")
+        heard = lambda: [a["to"] for a in other.heard() if a.get("changed") == "loading"]
+        ends = lambda: [a for a in heard() if "done" in a]
+        strip = lambda: [t["strip"] for line in Path(one.log.name).read_text().splitlines() if "strip" in (t := json.loads(line))]
+        said = lambda: sum(a.get("said") == "Ray shows p12." for a in other.heard())
+        try:
+            one.follows("star")
+            whole.type("go p12 coast")
+            until(lambda: ends() == [{"of": "p12", "done": "shows"}], "nobody hears that Ray shows")
+            assert len(heard()) == 2 and heard()[0]["of"] == "p12" and heard()[0]["for"] < 300, heard()
+            until(lambda: strip() == ["Ray is loading p12", "Ray shows p12. F7 walks."], f"the strip: {strip()}")
+            # Two changes in a row are one load that goes on.
+            (folder / "slow").touch()
+            whole.type("state star.mass .6 sun")
+            until(lambda: len(heard()) == 3, "nobody hears that it loads again")
+            whole.type("state star.mass .7 sun")
+            late = Visitor(folder / "s", "late")
+            now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]["loading"]
+            assert now["of"] == "p12" and "done" not in now, now
+            until(lambda: len(ends()) == 2, "the second load does not end")
+            assert len(heard()) == 5 and heard()[3]["for"] > 1500, f"two loads: {heard()}"
+            (folder / "slow").unlink()
+            # Ray refuses the scene, and shows the one before.
+            (folder / "refuses").touch()
+            shown = said()
+            whole.type("undo")
+            until(lambda: len(ends()) == 3, "a refused scene loads for ever")
+            assert ends()[-1]["done"] == "refused" and said() == shown, ends()
+            (folder / "refuses").unlink()
+            until(lambda: strip()[-1].startswith("Ray did not open p12"), f"the strip: {strip()}")
+            (folder / "dies").touch()
+            whole.type("undo")
+            until(lambda: len(ends()) == 4, "Ray has ended and still loads")
+            until(lambda: strip()[-1] == "Ray has ended with code 3. It was loading p12.", f"the strip: {strip()}")
+        finally:
+            one.close()
+
+
 def killed(folder):
     with Whole(folder, "--navigator", "--scene", "continents") as whole:
         until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
@@ -583,7 +632,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, entries, with_windows, two_navigators, light, orbits, draws_what_is_missing, killed):
+    for part in (by_socket, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

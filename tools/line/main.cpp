@@ -255,8 +255,9 @@ int main(int argc, char** argv) {
         if (alone()) QTimer::singleShot(0, &app, &QCoreApplication::quit);
     };
     ray.printed = [&](const QString& text) { hear({{"ray", text}}); };
-    ray.said = [&](const QString& text) { hear({{"said", text}, {"from", "ray"}}), done(); };
-    ray.refused = [&](const QString& why) { hear({{"refused", why}, {"from", "ray"}}); };
+    ray.said = [&](const QString& text) { line.aside(text), hear({{"said", text}, {"from", "ray"}}), done(); };
+    ray.refused = [&](const QString& why) { line.aside(why), hear({{"refused", why}, {"from", "ray"}}); };
+    ray.loads = [&](const QJsonObject& how) { hear({{"changed", "loading"}, {"to", how}}); };
     ray.runs = [&](bool now) { hear({{"changed", "running"}, {"to", now}}); };
     line.openNavigator = [&]() -> QString {
         if (!server.isListening()) return "There is no socket for it: " + server.errorString();

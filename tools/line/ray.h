@@ -1,6 +1,7 @@
 #pragma once
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QProcess>
 #include <QStringList>
@@ -24,6 +25,7 @@ class Ray {
     std::function<void(const QString&)> said;                             // what somebody at the line wants to know: an answer, or that it ended
     std::function<void(const QString&)> refused;                          // a command
     std::function<void(bool)> runs;                                       // it has started or ended
+    std::function<void(const QJsonObject&)> loads;                        // it begins to load a scene, or that is over
 
     ~Ray();
     bool running() const { return process && process->state() != QProcess::NotRunning; }
@@ -35,6 +37,9 @@ class Ray {
     // While Ray loads, only the last of several counts.
     void show(const QString& file, const QString& place, bool stay);
     bool shows(const QString& file) const { return running() && !file.isEmpty() && (next.file.isEmpty() ? scene : next.file) == file; }
+    // Nothing, or what it loads and for how many milliseconds: {"of": "p12", "for": 4000}. At the end
+    // {"of": "p12", "done": "shows"}, or "refused", or in what way it ended. Several in a row are one.
+    QJsonObject loading() const;
     void leave(); // end it, without a word
     // Ray remembers nothing. It hears this again whenever it starts or opens a scene:
     // eye, camera or fixed, and stops, or nothing if nobody has chosen.
@@ -52,6 +57,11 @@ class Ray {
 
   private:
     QString scene, trouble; // trouble: the last error that it printed
+    bool stays = false;     // it has refused the scene, and shows the one before
+    int unanswered = 0;     // questions whether the scene is there
+    QElapsedTimer since;    // it loads
+    void begin(const QString& file);
+    void finish(const QString& how);
     std::unique_ptr<QProcess> process;
     bool ready = false; // its scene shows, so it does what one asks
     struct Next { QString file, place; bool stay = false; } next; // waits until Ray has loaded, or has said where the camera is

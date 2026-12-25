@@ -2,6 +2,7 @@
 // line: it sends lines of text and draws what it hears. Qt does the rest.
 #include "figure.h"
 #include "light.h"
+#include "loading.h"
 #include "orbits.h"
 #include "panes.h"
 #include <QAction>
@@ -10,15 +11,19 @@
 #include <QDockWidget>
 #include <QFileInfo>
 #include <QMainWindow>
+#include <QLoggingCategory>
 #include <QMenu>
 #include <QPalette>
 #include <QScreen>
 #include <QStyleHints>
 #include <QTabBar>
+#include <QVBoxLayout>
 #include <cstdio>
 #include <utility>
 
 int main(int argc, char** argv) {
+    // Remarks of Qt about the desktop would write over the prompt in the terminal.
+    QLoggingCategory::setFilterRules("qt.qpa.wayland.warning=false\nqt.qpa.services.warning=false");
     QApplication app(argc, argv);
     QCommandLineParser options;
     options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"light", "The one that draws the light. Without it, spectrum.py beside the other.", "file"}, {"tell", "For tests: print what each pane shows."},
@@ -71,7 +76,12 @@ int main(int argc, char** argv) {
     auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
     auto* second = pane("Light", light, Qt::TopDockWidgetArea);
     auto* third = pane("Orbits", space, Qt::TopDockWidgetArea);
-    auto* below = pane("Line", line, Qt::BottomDockWidgetArea);
+    // The strip takes its room from the history, so the figure stays as it is.
+    auto* lower = new QWidget;
+    auto* order = new QVBoxLayout(lower);
+    order->setContentsMargins(0, 0, 0, 0), order->setSpacing(0);
+    order->addWidget(new LoadingStrip(link, look)), order->addWidget(line, 1);
+    auto* below = pane("Line", lower, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     window.splitDockWidget(top, side, Qt::Horizontal);

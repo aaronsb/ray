@@ -61,7 +61,7 @@ Line::Line() {
              shown = w[1], world = next, place = to;
              explain();
              if (ray->shows(world.file)) return ray->go(place);
-             if (ray->running()) news << "Ray loads the scene, some ten seconds.";
+             if (ray->running()) news << "Ray loads " + shown + ".";
              ray->show(world.file, place, false);
              return {};
          }},
@@ -359,7 +359,7 @@ void Line::follow() {
     const bool stay = world.ground == was.ground;
     ray->show(world.file, world.places.contains(place) ? place : world.places.value(0), stay);
     explain();
-    news << (stay ? "Ray loads it again, some ten seconds, and brings you back to where you stand." : "Ray loads it again, some ten seconds. The ground is another one, so you begin at " + place + ".");
+    news << (stay ? "Ray loads it again." : "Ray loads it again. The ground is another one, so you begin at " + place + ".");
 }
 
 QJsonArray Line::data() const {
@@ -469,7 +469,7 @@ QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["running"] = ray && ray->running(), o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
+    o["running"] = ray && ray->running(), o["loading"] = ray ? ray->loading() : QJsonObject(), o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
     return {{"now", o}};
 }
 
@@ -565,6 +565,7 @@ bool Line::finish(const QStringList& all, const QString& from, const QString& pa
     answer = {};
     if (const auto e = entries.begin(all, command, pane); tell) tell({{"entry", e}, {"from", from}});
     hear("line", command);
+    runs = true, asides.clear();
     QString said, why;
     if (word) why = word->run(all, said);
     else if (!Ray::knows(all[0])) why = "There is no word " + all[0] + ". help lists them.";
@@ -572,6 +573,7 @@ bool Line::finish(const QStringList& all, const QString& from, const QString& pa
     hear("refused", why), hear("said", said);
     answer.refused = why, answer.notes = std::exchange(news, {});
     hear("said", answer.notes.join('\n'));
+    runs = false, answer.notes = asides + answer.notes; // these have been heard already
     const auto kind = all[0];
     if (why.isEmpty() && answer.summary.isEmpty()) {
         if (kind != "show" && said.contains("\nbody ")) { // the figure shows what this table says
