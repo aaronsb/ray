@@ -860,9 +860,9 @@ struct RayRenderer::LevelPass {
             // A thing keeps its level until another suits it clearly better, or
             // a small turn would switch it back and forth. Only a finer one goes
             // at once when much new comes into view.
-            if (const size_t last = lastLevel[v.id]; last < levels.size() && !(opens && level > last)) {
+            if (const size_t last = lastLevel[v.id]; last < levels.size()) {
                 const float width = std::max(finest, used / v.focus), at = levels[std::max(level, last)].sigma * v.pixels;
-                if (last + 1 == level ? at * hold > width : last == level + 1 && at < width * hold) level = last;
+                if (last + 1 == level ? !opens && at * hold > width : last == level + 1 && at < width * hold) level = last;
                 switched += level != last;
             }
             lastLevel[v.id] = uint8_t(level);
