@@ -6,7 +6,7 @@ struct LevelSplat {
     float area;      // of one side, in the mesh's own units
     float shape[6];
     uint normal;
-    float spread;    // 0 all pieces face one way, 1 any way
+    float spread;    // 0 all pieces face one way, 1 any way, and above 1 normal holds a crown, see placeLevel
     uint material;
     uint below;      // first splat three levels finer times 128, plus how many
 };
@@ -99,6 +99,30 @@ float litShare(vec3 n, vec3 l) {
     return mix(flatShare,2./(3.*PI)*(sin(a)+(PI-a)*c),facingSpread);
 }
 
+// What a forest lets through, for trees that no map of shadows holds. crown is
+// the area of leaves over a unit of ground, the height of a piece above the mean
+// height of the leaves in units of their spread, and that spread. Both functions
+// are fitted to what the maps give on average for the trees in view, on eight
+// places of the planet, for a sun 5 to 57 degrees high and views 10 and 26
+// degrees down. up is the height of the viewer as the sine of its angle, high
+// that of the sun, along the cosine between the two.
+float crownSky(vec3 crown, float up) {
+    up = max(0.,up);
+    return exp(-.339*crown.x/(1.+exp(1.888*(crown.y-.285+(12.*up-3.91)*up/max(.5,crown.z)))));
+}
+float crownSun(vec3 crown, float up, float high, float along) {
+    high = max(.05,high);
+    float depth = .814*crown.y*high+.548*along+.344*sqrt(max(0.,1.-along*along))+2.678-.175*up+(.233*along-1.76)*high;
+    float leaves = 12.*crown.x/pow(high,1.197)/(1.+exp(1.7*depth));
+    return 1./sqrt(1.+2.*leaves); // crowns leave gaps, so more comes through than an even spread lets by
+}
+// A few Gaussians for a tree send back less light than its leaves, whose best
+// lit ones also face the light. This makes up for it, with the maps as without,
+// by the angle between viewer and sun. Measured against whole trees 700 m away.
+float mergedCost(float along) { float turned = .5-.5*along; return turned*(1.-.45*turned); }
+float mergedSun(float along) { return 1.03+.34*mergedCost(along); }
+vec3 mergedSky(float along) { return vec3(1.005,1.06,1.085)+vec3(.24,.28,.24)*mergedCost(along); }
+
 struct Run { uint instance, first, count; float margin; }; // count in 8 bits, then the level
 layout(std430, binding=29) buffer LevelRuns {
     uint runGroups, runY, runZ, runCount;      // groups in view, 4 per workgroup
@@ -124,7 +148,7 @@ layout(std430, binding=31) buffer SunSeen {
 };
 
 vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
-struct PlacedLevel { vec3 p, n; mat3 cov; float alpha, spread; uint surface, material; };
+struct PlacedLevel { vec3 p, n, crown; mat3 cov; float alpha, spread; uint surface, material; };
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
@@ -135,8 +159,11 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     mat3 turn = transpose(mat3(inst.l2w0.xyz,inst.l2w1.xyz,inst.l2w2.xyz)); // rotation times scale
     s.p = turn*vec3(a.at[0],a.at[1],a.at[2]) + vec3(inst.l2w0.w,inst.l2w1.w,inst.l2w2.w);
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
-    s.n = normalize(turn*primaryNormal(a.normal));
-    s.spread = a.spread;
+    s.spread = min(1.,a.spread);
+    // Trees of a tile face any way. In place of a direction they tell where in
+    // the forest they are, see forest_density.h.
+    s.crown = a.spread > 1. ? vec3(a.normal & 1023u,(a.normal >> 10 & 2047u),a.normal >> 21)*vec3(1./16.,1./128.,1./64.)-vec3(0.,8.,0.) : vec3(0.);
+    s.n = s.crown.z > 0. ? normalize(pc.camPos-s.p) : normalize(turn*primaryNormal(a.normal));
     s.surface = 0x80000000u | instance;
     s.material = inst.materialId == 0xffffffffu ? a.material : inst.materialId;
     float scale2 = dot(inst.l2w0.xyz,inst.l2w0.xyz);

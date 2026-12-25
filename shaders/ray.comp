@@ -1907,6 +1907,7 @@ void sampleLight(uint i) {
     vec3 p, n;
     PlacedLevel placed;
     bool beyondMaps = false; // too far for a map of shadows
+    vec3 merging = vec3(1.);
     if (levels) {
         if (i/64u >= runCount) return;
         Run r = run[i/64u];
@@ -1939,8 +1940,18 @@ void sampleLight(uint i) {
             any = normalize(vec3(rand(),rand(),rand())-.5+1e-4);
             reach = placed.cov*any/sqrt(max(1e-12,dot(any,placed.cov*any)));
             vec3 piece = placed.p+placed.spread*(reach*rand()*1.5+facingViewer*toward);
-            if (getSunLight(sunward,sunColor)) {
-                sunKnown = askSun(i,piece,sunward);
+            bool sunny = getSunLight(sunward,sunColor);
+            if (sunny) sunKnown = askSun(i,piece,sunward);
+            if (placed.crown.z > 0.) {
+                vec3 above = standColor[4].w > 0. ? normalize(placed.p+vec3(0.,airRadius,0.)) : vec3(0.,1.,0.);
+                float up = dot(facingViewer,above);
+                crownOpen = vec2(crownSky(placed.crown,up),shadePlace.w > 0. ? leftMaps(placed.p,.5) : 1.);
+                if (sunny) {
+                    float along = dot(facingViewer,sunward), share = crownSun(placed.crown,up,dot(sunward,above),along);
+                    sunKnown = (sunKnown < 0. ? share : mix(sunKnown,share,crownOpen.y))*mergedSun(along);
+                    merging = mergedSky(along);
+                }
+            } else if (sunny) {
                 beyondMaps = sunKnown < 0.;
                 if (beyondMaps) sunKnown = 1.;
             }
@@ -2011,15 +2022,19 @@ void sampleLight(uint i) {
     }
     if (averaging) return;
     if (!levels) rngState = pcgHash(i ^ pcgHash(living ? i : floatBitsToUint(p.x)) ^ (living ? 0u : floatBitsToUint(p.z)));
-    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,n,surface,false),causticLight(p,n,surface));
+    vec3 layers[3] = vec3[](directDiffuse(p,n,vec3(1.)),gatherLight(p,levels && placed.crown.z > 0. ? .667*n : n,surface,false),causticLight(p,n,surface));
     if (levels) {
         MeshInstance inst = meshInstances[instance];
         vec4 wp = vec4(p,1.);
-        // Single trees also show their wood, which stands leave out.
+        // Single trees also show their wood, which the colors of a scene's own stands leave out.
+        bool inTile = placed.crown.z > 0.;
         vec3 grown = stand ? standColor[material-standMaterial].rgb : vec3(0.);
-        vec3 base = stand ? grown*(grown.g > grown.r ? vec3(1.50,1.28,1.08) : vec3(1.)) : m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp))) : vec3(m.r,m.g,m.b);
-        // Trees of a stand shade each other, which no ray here can see.
-        if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
+        vec3 base = stand ? grown*(!inTile && grown.g > grown.r ? vec3(1.50,1.28,1.08) : vec3(1.)) : m.type >= MAT_CHECKER ? surfaceColor(m,vec3(dot(inst.w2l0,wp),dot(inst.w2l1,wp),dot(inst.w2l2,wp))) : vec3(m.r,m.g,m.b);
+        layers[1] *= merging;
+        // Stands of one Gaussian differ from each other as trees do, around the same mean.
+        if (stand && inTile) { float x = float(i & 1023u)/1023.; layers[0] *= (.12+1.25*x*x)/.537; layers[1] *= (.35+.5*x)/.6; }
+        // Elsewhere trees of a stand shade each other, which no ray here can see.
+        else if (stand || beyondMaps) { float x = float(i & 1023u)/1023.; layers[0] *= .12+1.25*x*x; layers[1] *= .35+.5*x; }
         vec3 rgb = displayRGB(throughAir(base*(layers[0]+layers[1]+layers[2]),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
         storeLevel(slot,placed,rgb,0.);

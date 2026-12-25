@@ -41,8 +41,17 @@ float skyShare(vec3 p) { return exp(-.5*leafAbove(p)); }
 // A good guess at the share of the sun, whose light comes in at a slant.
 float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,sun.y)); }
 
+// The maps reach as far around the place where the camera was when they were
+// made. All that stands or lies far off leaves them before that, slowly and by
+// its distance from here, so neither their edge nor a new map shows. Trees have
+// a function to go over to and start early. Ground has none, so it keeps the
+// shadows of trees as long as the maps are sure to hold them.
+float leftMaps(vec3 p, float from) { return shadePlace.w > 1. ? smoothstep(from,.85,length(p-pc.camPos)/shadePlace.w) : 0.; }
+float leftMaps(vec3 p) { return leftMaps(p,.72); }
+
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
+vec2 crownOpen = vec2(0.); // for far trees the share of open sky, and how much it counts against the map
 vec3 landscapeLight(vec3 p, vec3 n) {
     vec3 sunward, sun, over = vec3(0.,1.,0.), day = vec3(1.), night = vec3(0.);
     getSunLight(sunward,sun);
@@ -57,7 +66,7 @@ vec3 landscapeLight(vec3 p, vec3 n) {
         sunward -= (dot(sunward,over)-mu)*over;
     }
     // A little outside its own twig, a leaf sees what lies in front of it.
-    float open = skyShare(p+2.*n), up = .5+.5*dot(n,over), high = dot(sunward,over);
+    float left = crownOpen.y > 0. ? crownOpen.y : leftMaps(p), open = left < 1. ? mix(skyShare(p+2.*n),crownOpen.y > 0. ? crownOpen.x : 1.,left) : crownOpen.y > 0. ? crownOpen.x : 1., up = .5+.5*dot(n,over), high = dot(sunward,over);
     vec3 sky = mix(vec3(.45,.55,.70),vec3(.75,1.,1.45),up);
     // The sky is brighter toward the sun, which gives form to trunks in shade.
     float toward = dot(n,normalize(sunward+(.3-high)*over));
@@ -202,7 +211,8 @@ vec3 rayHue(uint rays, bool asks) { return rays == 0u ? showRamp[3] : asks ? vec
 // The share of the sun for a splat: from its rays so far, or a guess. It is
 // -1 for what is far away and outside the map.
 float askSun(uint splat, vec3 p, vec3 sun) {
-    // From afar the map of shadows is as good, and it costs no ray.
+    // From afar the map of shadows has to do, since it costs no ray. It lets more
+    // light through than rays do, 9 to 28 % on two views of whole trees.
     float mapped = treeShade(p,sun);
     if (length(p-pc.camPos) > 250.) {
         if (show == showRays) showHue = showRamp[6];
@@ -238,6 +248,7 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     // only use their rays.
     bool shape = hasLand && !ofLand(surface);
     float mapped = shape ? -1. : treeShade(p,sun), away = length(p-pc.camPos), far = mapped < 0. ? 0. : smoothstep(120.,280.,away);
+    if (mapped >= 0.) mapped = mix(mapped,1.,leftMaps(p));
     // The map holds no hills. Another tells where they surely shade or not,
     // and rays that meet ground alone find the edges. No tree casts a shadow
     // further away than the map reaches.

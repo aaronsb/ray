@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "forest_density.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -255,13 +256,14 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
 }
 
 // Levels over the Gaussians of a tile.
-void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const {
+void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces, const std::vector<QVector3D>& ground) const {
     if (pieces.empty()) return;
     QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
     for (const auto& [material, list] : pieces)
         for (const auto& p : list)
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
+    if (n.kind == Forest) forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
@@ -408,7 +410,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
             add(p, standMaterial + uint32_t(g.kind) - 1);
         }
-    pack(n, pieces);
+    pack(n, pieces, point);
 }
 
 // ---- The quadtrees

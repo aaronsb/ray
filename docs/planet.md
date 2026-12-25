@@ -71,7 +71,7 @@ Hills and clouds cast shadows into the air, so shafts of light show between clou
 The [light field](light-field.md) of a room stores light in patches of 0.24 units, far too small for a landscape. Only solids and meshes that a scene brings itself use them, near the camera. For ground and plants Ray uses maps, and it remembers rays.
 
 - **Sun nearby.** Rays test whether a leaf or a piece of ground sees the sun. Ray caches the results from frame to frame and sends only a few new rays for each, so an edge gets smoother while you watch.
-- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Beyond that, the shade inside a forest is a guess. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
+- **Sun further away.** From about 280 m to 1.7 km, a map seen from the sun tells how much leaf the light crosses. Further out, trees follow one function of how dense the forest is, how high they reach in it, the sun and the view. They go over to it between about 850 m and 1.4 km, so the end of the map does not show. On the ground, shadows of trees fade out between about 1.2 and 1.4 km. Two more maps hold the shadows of hills and of clouds, and rays find the edges of hill shadows on the ground. Threads draw them again as the camera travels.
 - **Sky.** A map of the leaves over the ground tells how much of the sky a place sees. Light that trees and slopes pass on to each other is estimated and not traced.
 - **Leaves.** They pass on a part of the sunlight that falls on their far side.
 
@@ -130,7 +130,7 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.
 - **You walk through trees.** Only the ground stops you, and solids or meshes that the scene brings itself.
 - **Some scenes stay at the start.** A scene with solids, meshes, a floor, point lights or spotlights of its own does not move along with the camera. Far away, up is then wrong and places get inexact. Scenes that only use `lamp` do move.
-- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once.
+- **Detail changes in steps.** Trees and ground switch from one level to the next without a fade. Up to 700 m, trees do so at slightly different distances, which hides the line and not the switch. Further away, a whole tile of forest switches at once. The new trees have other outlines, while the mean color of the forest changes by at most about 6 percent up to 7 km away.
 - **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.
 - **Whole clouds do not form or vanish.** They only drift with the wind.
 - **The haze does not catch the light of lamps.** A beam shows where it lands and not on its way. Ground in the shadow of a tree still sends light back, because the thread that follows this light does not see the trees. On its last way to what you see, trees do block it.

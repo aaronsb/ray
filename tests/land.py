@@ -200,9 +200,12 @@ def test_cloud_before_glass(directory):
         scene.replace("(dispersion 0.03)", "(dispersion 0)"), scene.replace("(dispersion 0.03)", "(dispersion 0.0001)"),
         re.sub(r"\(instance shard .*\)\n", "", scene)))
     found, seen = blocks(clear, split), blocks(clear, bare)
-    print("cloud before glass: worst block %.1f, with and without crystals %.1f" % (found[-1], seen[-1]))
-    # The largest one shimmers through a thin place by 6. In the open it would be more than 100.
-    assert 3 < seen[-1] < 12, "no cloud stands before the crystals, or they are not there"
+    # The largest one shimmers through a thin edge of the cloud, in about 210 pixels, whatever color the forest
+    # behind has. Two equal pictures differ that much in up to 14. In the open a block would differ by more than 100.
+    through = sum(max(p) > 8 for p in ImageChops.difference(clear, bare).getdata())
+    print("cloud before glass: worst block %.1f, with and without crystals %.1f and %d pixels" % (found[-1], seen[-1], through))
+    assert through > 100, "the crystals are not there"
+    assert seen[-1] < 12, "no cloud stands before the crystals"
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
