@@ -110,13 +110,14 @@ class RayCamera {
         m_body = Body{at, Attitude::to(cross(ahead, top), top, {-ahead[0], -ahead[1], -ahead[2]}), frame};
     }
     // A camera of the scene file stands in the frame of the start. It looks
-    // where the file says, with a level horizon.
+    // where the file says, with the y of the scene up. Near the ground, which may
+    // be anywhere on the ball, its horizon is level instead.
     void onPlanet(const LandFrame& start, const LandFrame& now) {
         if (!m_body) {
             const auto side = right(), look = forward();
             const Vec at = start.toWorld(position());
             stand(start, at, outward(start, look), outward(start, side));
-            level(1, 1);
+            level(1, 1 - freedom(height()));
         }
         follow(now);
     }
@@ -319,10 +320,11 @@ class RayCamera {
         const double steep = std::sqrt(dot(wanted, wanted));
         if (hold <= 0 || steep < 1e-6) return;
         const double lean = std::atan2(dot(look, cross(side, wanted)), dot(side, wanted));
-        const double held = share < 1 ? std::clamp((steep - .07) / .2, 0., 1.) : 1;
+        const double held = std::clamp((steep - .07) / .2, 0., 1.);
         // While the camera moves, no faster than about 33 degrees a second, also
         // from upside down. The mouse levels it by a share of its own turn.
-        const double gentle = std::clamp(lean, -.35, .35) * share * held, by = (std::abs(lean) < 1e-3 && steep > .07 ? lean : share < 1 ? gentle : lean) * hold;
+        const double gentle = share < 1 ? std::clamp(lean, -.35, .35) * share * held : lean * held;
+        const double by = (std::abs(lean) < 1e-3 && steep > .07 ? lean : gentle) * hold;
         if (by != 0) m_body->turn = (Attitude::about(look, by) * m_body->turn).unit();
     }
 };

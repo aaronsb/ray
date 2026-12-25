@@ -180,6 +180,35 @@ int main() {
     check(lean < 1e-4, "the horizon is level near the ground");
     check(jerk < 1 * degree && drift < 1e-5, "it levels itself gently, around the direction of the view");
 
+    // A camera of the scene file, with a target close by and one far ahead in the
+    // same direction. The first looks almost at the center of the ball from
+    // 22,000 km, where there is no horizon to be level with, and the next ones
+    // stand near the ground, far from the start and close to it.
+    {
+        const auto start = LandFrame::above(Planet::start);
+        const auto from = [&](const Vec& eye, const Vec& look, double ahead) {
+            const Vec way = unit(look);
+            double target[3], d[3]; // as the file has it, and as RayRenderer::applyCamera takes it
+            for (int k = 0; k < 3; ++k) target[k] = std::round((eye[k] + ahead * way[k]) * 1000) / 1000, d[k] = eye[k] - target[k];
+            RayCamera camera;
+            camera.circle(QVector3D(float(target[0]), float(target[1]), float(target[2])), float(std::hypot(d[0], d[1], d[2])), float(std::atan2(d[0], d[2])), float(std::atan2(d[1], std::hypot(d[0], d[2]))));
+            camera.onPlanet(start, start);
+            return camera;
+        };
+        const auto apart = [&](const Vec& eye, const Vec& look, const char* what) {
+            const auto near = from(eye, look, 6.4), far = from(eye, look, 4e6);
+            const double turned = between(near.worldForward(), far.worldForward()) / degree, rolled = between(near.worldUp(), far.worldUp()) / degree;
+            printf("%s: a target far ahead turns the view by %.3f degrees and the top of the picture by %.3f\n", what, turned, rolled);
+            check(turned < .1 && rolled < .1, "the distance of the target does not turn the view");
+            return near;
+        };
+        const auto out = apart({11.23e6, 3.84e6, 13.27e6}, {-.5571, -.5065, -.6583}, "From 22,000 km");
+        check(std::abs(out.right().y()) < 1e-3f, "far out the y of the scene is up");
+        const auto coast = apart({-809065.24, -225594.89, -1472798.11}, {.518, -.1165, -.8468}, "At a coast");
+        check(std::abs(dot(coast.worldUp(), cross(unit(coast.world()), coast.worldForward()))) < 1e-4, "near the ground the horizon is level");
+        apart({0, 900, 0}, {.001, -1, .0005}, "Straight down at the start");
+    }
+
     // A camera that rests keeps every bit, also when the scene follows it.
     {
         const auto f = LandFrame::above(Planet::start);
