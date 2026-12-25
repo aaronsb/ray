@@ -1,4 +1,4 @@
-# A walk of six steps
+# A walk of seven steps
 
 You look at a star, change it, and then stand on one of its planets in the new light. `undo` takes back every change, and `help` lists all words.
 
@@ -53,7 +53,7 @@ With masses in between, the climate can still get colder with more light, which 
 
 ## 5. Go there, and change the star again
 
-Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in much weaker light. `undo` brings the old star back.
+Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in much weaker light. Leave it like that for the next step.
 
 .13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. On this shore clouds lie before it.
 
@@ -63,7 +63,21 @@ To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two
 
 **What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. After the change you should stand in snow beside a frozen sea, and you see grass and open water. The line names what differs each time.
 
-## 6. To orbit, and back
+## 6. Look at the light itself
+
+Click on **light** at the top of the navigator, beside **system**. The curve shows how the star's light is spread over the wavelengths, from ultraviolet at the left to infrared at the right. The peak lies at 682 nm, a deep red. An eye sees only the part in colors, now 26 % of the light in the figure. The peak has the same height for every star, so how much light arrives stands beside it as a number.
+
+Below the star at the left is a scale of stops. Each stop doubles the light in Ray's picture, or halves it. Drag the mark to **+3**, which is eight times the light. The shore gets about as bright as it was under the old star, but it stays more orange: exposure brings back the brightness, and not the color. Drag the mark back to 0.
+
+Type `undo`, and watch the curve while Ray loads. The peak moves back to 504 nm, and the eye sees 39 % again.
+
+The names in the first line, such as **vegetation**, show how other light could become a picture, for example the infrared that leaves send back. **This is to look at here only.** Ray still draws what an eye sees.
+
+*Why:* the curve needs nothing but the temperature of the star, which you have changed by changing its weight.
+
+**What stands in for something else:** a real star has dark lines in its curve, and air takes some of the light away. Neither is drawn here, and the pane says "air not known".
+
+## 7. To orbit, and back
 
 Type `go p12 orbit`, and you see the same planet from space. `go p12 coast` leads down again.
 

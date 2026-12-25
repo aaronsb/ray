@@ -1,6 +1,6 @@
 # A command line over a generated system
 
-[WALK.md](WALK.md) leads through it in six steps.
+[WALK.md](WALK.md) leads through it in seven steps.
 
 `ray_line` is the program. It holds a system that [`system`](../system/README.md) has generated, and everybody talks to it in lines of text: somebody at a terminal, a script, the navigator's window, another program. It is a trial, apart from Ray's build.
 
