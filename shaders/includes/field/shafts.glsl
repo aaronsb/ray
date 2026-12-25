@@ -19,11 +19,7 @@ const float airKnee = .625, airNear = 60000., airBend = 1.6;
 // the shade of one cloud after the other, which eight heights cannot tell. Points
 // on the ray can, and it crosses hardly any shadows there. All steps do so below
 // 2 degrees, and the first few from 4 degrees on. mu is the sine of the sun's height.
-//
-// From above 15 km each pixel has 24 steps of its own, and all clouds lie far off
-// and below. Two points in each step find their shade there, and better than sums
-// at eight heights do under a storm.
-const int directSteps = 6, directPoints = 4, highSteps = 24, highPoints = 2;
+const int directSteps = 6, directPoints = 4;
 int shaftDirect(float mu) { return directSteps+int(round(float(airSlices-directSteps)*(1.-smoothstep(.035,.07,mu)))); }
 float airPlace(float x, float end) {
     return x < airKnee ? airNear*pow(x/airKnee,airBend) : airNear*pow(x/airKnee,log(end/airNear)/log(1./airKnee));

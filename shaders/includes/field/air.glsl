@@ -422,11 +422,17 @@ vec3 airLight(vec3 dir, float far) {
         bool ground = level < 0. && square > over;
         if (ground) last = min(last,over/(-level+sqrt(square-over)));
         vec3 sun, scale = airScale(sun), light = vec3(0.), left = vec3(1.);
-        AirPath path = airPath(dir,first);
-        for (int k=0; k<highSteps; ++k) {
-            float a = 1.-float(k)/float(highSteps), b = 1.-float(k+1)/float(highSteps);
+        const int steps = 24;
+        for (int k=0; k<steps; ++k) {
+            float a = 1.-float(k)/float(steps), b = 1.-float(k+1)/float(steps);
             if (ground) { a *= a; b *= b; } // closer steps near the ground
-            light += airShaded(dir,mix(last,first,a),mix(last,first,b),sun,highPoints,path,left);
+            a = mix(last,first,a);
+            b = mix(last,first,b);
+            // One look at the shade in each step. A second one takes 2 ms more there.
+            vec3 p = pc.camPos+.5*(a+b)*dir;
+            float lit = sunThroughClouds(p,sun).x;
+            if (airHeight(p) < 6000.) lit *= hillShade(p);
+            light += airBetween(dir,a,b,sun,lit,left);
         }
         return scale*light;
     }
