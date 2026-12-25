@@ -39,9 +39,9 @@ def words(folder):
     copy = now["vegetation-2"]
     assert copy["bands"][0] == {"at": 860, "width": 100, "falloff": 20, "to": 610} and copy["bands"][1:] == now["vegetation"]["bands"][1:], copy
     assert copy["own"] and copy["unsaved"] and copy["file"] == "" and changed(lines, "settings")[-1]["mapping"] == "vegetation-2", copy
-    assert "vegetation stays as it is" in "".join(all_of(lines, "said")) and not (folder / "mappings").exists(), "it writes before somebody saves"
+    assert "vegetation stays as it is" in "".join(all_of(lines, "said")) and [f.name for f in (folder / "mappings").iterdir()] == ["vegetation-2.draft"], "it writes more than a draft before somebody saves"
     # The next one gets another number, and what goes on changes the same.
-    now = last(at(folder, "mapping vegetation band 1 at 860\nmapping vegetation-2 band 1 at 870 width 30\nmapping vegetation drop band 3\n"))
+    now = last(at(folder, "mapping vegetation-2 band 1 at 870 width 30\nmapping vegetation drop band 3\n"))
     assert now["vegetation-2"]["bands"][0]["at"] == 870 and now["vegetation-2"]["bands"][0]["width"] == 30 and len(now["vegetation-3"]["bands"]) == 2, now
 
     now = last(at(folder, "mapping copy eye mine\nmapping mine add band 1600 40 10 610\nmapping mine range 1 from 400 700\nmapping mine range 1 to 700 400\nmapping mine band 1 falloff 0\nmapping mine drop range 1\nmapping mine add range 700 900 450 640\n"))["mine"]
@@ -53,7 +53,7 @@ def words(folder):
                         ("mapping copy eye Mine", "small letters"), ("mapping copy eye titan", "already"), ("mapping copy eye save", "a word here"), ("mapping rename eye mine", "comes along"), ("mapping remove eye", "comes along"),
                         ("mapping save eye", "comes along"), ("set mapping none\nmapping save", "eye comes along"), ("mapping save a b c", "takes NAME")):
         refused(folder, text + "\n", *what)
-    assert not (folder / "mappings").exists()
+    assert {f.suffix for f in (folder / "mappings").iterdir()} == {".draft"}
 
 
 def files(folder):
@@ -67,8 +67,11 @@ def files(folder):
     assert again == last(lines)["mine"] and again["bands"][0]["at"] == 860.5 and again["note"] == "Made from vegetation.", again
     refused(folder, "mapping save mine\n", "saved already")
 
+    was = kept.read_bytes()
     at(folder, "mapping mine band 1 at 700\n")
-    assert last(at(folder, ""))["mine"]["bands"][0]["at"] == 860.5, "it writes before somebody saves"
+    assert kept.read_bytes() == was and last(at(folder, "undo\n"))["mine"]["bands"][0]["at"] == 700, "it writes before somebody saves, or forgets what is not saved"
+    at(folder, "mapping mine band 1 at 860.5\nmapping save mine\n")
+    assert kept.read_bytes() == was and len(list(own.iterdir())) == 1, "the draft stays although it is saved"
     now = last(at(folder, "mapping rename mine leaves\nmapping leaves band 1 at 900\nmapping save leaves\n"))
     assert "mine" not in now and now["leaves"]["bands"][0]["at"] == 900 and [f.name for f in own.iterdir()] == ["leaves.mapping"], now
     lines = at(folder, "mapping remove leaves\n")
@@ -107,6 +110,36 @@ def files(folder):
         own.chmod(0o700)
 
 
+def drafts(folder):
+    """What is not saved is there the next time, with all that save has to know."""
+    own = folder / "mappings"
+    own.mkdir()
+    mine = own / "mine.mapping"
+    mine.write_text("(mapping mine\n  ; why\n  (band (at 500) (width 3) (to 500)))\n")
+    at(folder, "mapping mine band 1 at 510\nmapping vegetation band 2 to 560\n")
+    lines = at(folder, "")
+    now = last(lines)
+    assert now["mine"]["bands"][0]["at"] == 510 and now["mine"]["unsaved"] and now["mine"]["file"] == str(mine) and now["vegetation-2"]["bands"][1]["to"] == 560 and now["vegetation-2"]["file"] == "", now
+    assert "mapping vegetation-2" in (folder / "navigator").read_text() and not [s for s in all_of(lines, "said") if "not there" in s], "the chosen one is lost"
+    refused(folder, "mapping save mine\n", "remarks")
+    mine.write_text("(mapping mine (band (at 505) (width 3) (to 500)))\n")
+    refused(folder, "mapping save mine\n", "meanwhile")
+    # A new name takes the draft along, and undo leaves nothing behind.
+    at(folder, "mapping rename vegetation-2 leaves\n")
+    assert sorted(f.name for f in own.iterdir()) == ["leaves.draft", "mine.draft", "mine.mapping"]
+    at(folder, "mapping copy eye other\nmapping remove leaves\nundo\nundo\n")
+    assert sorted(f.name for f in own.iterdir()) == ["leaves.draft", "mine.draft", "mine.mapping"]
+    at(folder, "mapping save leaves\nmapping remove leaves\n")
+    assert sorted(f.name for f in own.iterdir()) == ["mine.draft", "mine.mapping"]
+    # One that nobody can read stays, and the line names it.
+    (own / "mine.draft").write_text("(mapping mine (band))")
+    lines = at(folder, "mapping mine band 1 at 520\n")
+    said = "".join(all_of(lines, "said"))
+    assert "mine.draft, line 1" in said and "not kept for the next time" in said and last(lines)["mine"]["bands"][0]["at"] == 520, said
+    assert (own / "mine.draft").read_text() == "(mapping mine (band))"
+    refused(folder, "mapping copy eye mine\n", "already")
+
+
 def undo(folder):
     own = folder / "mappings"
     own.mkdir()
@@ -117,7 +150,7 @@ def undo(folder):
     with Whole(folder, "--settings", str(folder)) as whole:
         one = Visitor(folder / "s", "one")
         state = until(one.heard, "silence")[0]["now"]
-        now = lambda: ((changed(one.heard(), "mappings") or [state["mappings"]])[-1], (changed(one.heard(), "settings") or [state["settings"]])[-1].get("mapping"), {f.name: f.read_bytes() for f in own.iterdir()})
+        now = lambda: ((changed(one.heard(), "mappings") or [state["mappings"]])[-1], (changed(one.heard(), "settings") or [state["settings"]])[-1].get("mapping"), {f.name: f.read_bytes() for f in own.glob('*.mapping')})
         done = lambda: sum(a["entry"]["done"] for a in one.heard() if "entry" in a)
 
         def tell(text):
@@ -152,7 +185,7 @@ def undo(folder):
 
 def main():
     ours = {f.name: f.read_bytes() for f in OURS.iterdir()}
-    for part in (words, files, undo):
+    for part in (words, files, drafts, undo):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
         assert ours == {f.name: f.read_bytes() for f in OURS.iterdir()}, "it has written over what comes along"
