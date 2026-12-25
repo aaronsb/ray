@@ -1,4 +1,5 @@
 """How much the line prints in a terminal: quiet, summary and all. What a script or a window hears is the same in each."""
+import errno
 import fcntl
 import os
 import pty
@@ -31,6 +32,9 @@ class Terminal:
             self.seen += os.read(self.screen, 1 << 16)
         except BlockingIOError:
             pass
+        except OSError as gone:  # how Linux says that the program at the other end has ended
+            if gone.errno != errno.EIO:
+                raise
         return text.encode() in self.seen
 
     def type(self, text):
