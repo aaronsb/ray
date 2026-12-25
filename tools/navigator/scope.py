@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 import painters
-from bodies import AU, digits, explained, label
+from bodies import AU, across, digits, explained, label
 from painters import Figure, ring
 
 # Kinds, each with a color for the light page and one for the dark. Color alone does not tell six kinds apart for
@@ -32,6 +32,8 @@ POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no cir
 TEAR = 64                    # pixels for a cut in the scale
 INVENTED = (4, 4)            # the outline of a body that is made up, as technical drawings show what is assumed
 MOST_MINORS = 8
+OPEN = .3                    # how far a ring is opened toward the viewer, as the share of its width
+WIDEST = 4                   # a ring that reaches further than so many radii is named and not drawn
 
 
 def mix(a, b, share):
@@ -53,6 +55,21 @@ def kind_of(body):
     return {"rock": "air" if keeps_air(body) else "rock", "ice and rock": "ice", "hulled": "hull", "giant": "giant"}.get(body.get("class"), "none")
 
 
+def strokes(g, x, y, n, way, step, inside, color):
+    """Slanted lines wherever a place is inside, up to n pixels from the middle."""
+    for c in range(-2 * n, 2 * n + 1):
+        if (c + x + way * y) % step:
+            continue
+        run = []
+        for u in range(-n, n + 2):
+            if u <= n and inside(u, way * (c - u)):
+                run.append(u)
+                continue
+            if len(run) > 1:
+                g.line(x + run[0], y + way * (c - run[0]), x + run[-1], y + way * (c - run[-1]), color)
+            run = []
+
+
 def hatch(g, x, y, radius, kind):
     """Lines of whole pixels inside of a circle, so that both painters show the same."""
     x, y, n = round(x), round(y), int(radius)
@@ -61,13 +78,7 @@ def hatch(g, x, y, radius, kind):
         return
 
     def slanted(way, step, limit):
-        for c in range(-2 * n, 2 * n + 1):
-            if (c + x + way * y) % step:
-                continue
-            inside = [u for u in range(-n, n + 1) if u * u + (c - u) ** 2 <= limit * limit]
-            if len(inside) > 1:
-                a, b = inside[0], inside[-1]
-                g.line(x + a, y + way * (c - a), x + b, y + way * (c - b), kind)
+        strokes(g, x, y, n, way, step, lambda u, v: u * u + v * v <= limit * limit, kind)
 
     if kind in ("rock", "air"):
         slanted(1, gap, radius - 1)
@@ -134,6 +145,46 @@ def draw_turning(g, body, x, y, radius):
         g.path([at(edge + 10, 4), at(edge + 7, 7), at(edge + 4, 4)])
 
 
+def lean(body):
+    """How far the equator of a body leans in the figure, in radians. Upside down it leans as the right way up."""
+    tilt = (body.get("tilt") or 0) % 180
+    return math.radians(tilt if tilt <= 90 else tilt - 180)
+
+
+def reach(body, rings):
+    """Half of the width and of the height that a body takes with its rings, in its radii."""
+    out, c, s = max([1, *(ring.reach(body)[1] for ring in rings)]), math.cos(lean(body)), math.sin(lean(body))
+    return max(1, out * math.hypot(c, OPEN * s)), max(1, out * math.hypot(s, OPEN * c))
+
+
+def draw_ring(g, ring, body, x, y, radius, front, invented=False):
+    """One half of a ring, the one before the body or the one behind it."""
+    x, y, kind, dash = round(x), round(y), kind_of(ring), INVENTED if invented else None
+    inner, outer = (edge * radius for edge in ring.reach(body))
+    c, s, side = math.cos(lean(body)), math.sin(lean(body)), -1 if front else 1
+
+    def arc(size):
+        out = []
+        for i in range(41):
+            along, up = size * math.cos(math.pi * i / 40), side * OPEN * size * math.sin(math.pi * i / 40)
+            out.append((x + s * up + c * along, y - c * up + s * along))
+        return out
+
+    def inside(u, v):
+        along, up = c * u + s * v, s * u - c * v
+        return up * side >= 0 and (inner + 1) ** 2 <= along * along + (up / OPEN) ** 2 <= (outer - 1) ** 2
+
+    if outer - inner < 3:
+        g.path(arc((inner + outer) / 2), kind, dash)
+        return
+    if ring.through < .9:  # a thin one keeps its edges only
+        g.path(arc(outer) + arc(inner)[::-1], kind + " tint", fill=kind + " tint")
+        for way in {"rock": (1,), "ice": (1, -1)}.get(kind, ()):
+            strokes(g, x, y, int(outer), way, 6 if radius > 12 else 4, inside, kind)
+    for size in (inner, outer):
+        g.path(arc(size), kind, dash)
+
+
 def torn(g, x, top, bottom):
     """The torn edges of a technical drawing where a length is cut out."""
     zigzag = [(0, 0), (4, 3), (-3, 7), (3, 11), (-2, 14)]
@@ -174,6 +225,9 @@ class Scope:
         self.right = width - LEFT
         self.system, self.plates, self.guesses = system, Path(plates) if plates else None, []
         by_id = {b.id: b for b in system.bodies}
+        self.ring = next((ring for ring in system.rings if ring.id == at), None)  # shown at the body it lies around
+        if self.ring:
+            at = self.ring.parent
         if at is not None and at not in by_id:
             raise ValueError(f"no body {at}. There are {', '.join(by_id)}")
         self.root = by_id[at] if at else system.roots()[0]
@@ -182,15 +236,28 @@ class Scope:
         self.chain = [self.root]
         while self.chain[0].parent in by_id:
             self.chain.insert(0, by_id[self.chain[0].parent])
+        self.rings, self.far = {}, []  # the rings that are drawn, and those that reach too far
+        for body in (self.root, *self.majors, *(b for around in self.minors.values() for b in around)):
+            self.rings[body.id] = []
+            for ring in system.rings_of(body):
+                (self.rings[body.id] if ring.reach(body)[1] <= WIDEST else self.far).append(ring)
 
         self.g, self.places = Figure(width, 800), []
         self.column = min(330, (self.right - COLUMNS) / max(1, len(self.majors)))
         self.xs = [COLUMNS + self.column * (i + .5) for i in range(len(self.majors))]
         self.columns = [(self.root, ROOT), *zip(self.majors, self.xs)]
-        self.scale = ROOT_RADIUS / self.root.get("radius") ** POWER
+        self.scale = min(ROOT_RADIUS, (ROOT - LEFT) / self.reach(self.root)[0]) / self.root.get("radius") ** POWER
         if self.majors:
             largest = max(b.get("radius") for b in self.majors)
             self.scale = min(self.scale, (min(self.column, 130) / 2 - 13) / largest ** POWER)
+            # Rings may reach into the next column, but not to what stands there.
+            wide = [0] + [self.reach(b)[0] * b.get("radius") ** POWER if self.rings[b.id] else 0 for b in self.majors] + [0]
+            for i, body in enumerate(self.majors, 1):
+                if wide[i]:
+                    for beside in (i - 1, i + 1):
+                        there = wide[beside] or (self.majors[beside - 1].get("radius") ** POWER if 0 < beside <= len(self.majors) else 0)
+                        room = self.column - 16 if there else self.column / 2 - 4
+                        self.scale = min(self.scale, room / (wide[i] + there))
 
         self.heading()
         y = 74
@@ -204,22 +271,42 @@ class Scope:
     def size(self, body):
         return max(SMALLEST, self.scale * body.get("radius") ** POWER)
 
+    def reach(self, body):
+        return reach(body, self.rings[body.id])
+
+    def draw(self, body, x, y):
+        """A body with its rings, half of each behind it and half before it."""
+        radius, rings, invented = self.size(body), self.rings[body.id], self.system.invented(body)
+        for ring in rings:
+            draw_ring(self.g, ring, body, x, y, radius, False, invented and ring.made_up)
+        draw_body(self.g, body, x, y, radius, invented)
+        for ring in rings:
+            draw_ring(self.g, ring, body, x, y, radius, True, invented and ring.made_up)
+        for ring in sorted(rings, key=lambda ring: ring.get("inner") - ring.get("outer")):  # narrow ones on top
+            inner, outer = ring.reach(body)
+            middle, half = (max(inner, 1.1) + outer) / 2 * radius, max(4, (outer - inner) / 2 * radius)
+            for side in (-1, 1):
+                a, b = x + side * middle * math.cos(lean(body)), y + side * middle * math.sin(lean(body))
+                self.place("ring", a - half, b - half, a + half, b + half, body=ring.id)
+        self.place_body(body, x, y)
+
     def place(self, what, x0, y0, x1, y1, **more):
         """Notes what one can click, in whole pixels. What comes later lies on top."""
         x, y = max(0, math.floor(x0)), max(0, math.floor(y0))
         self.places.append({"what": what, **more, "x": x, "y": y, "width": math.ceil(x1) - x, "height": math.ceil(y1) - y})
 
     def place_body(self, body, x, y):
-        reach = max(9, self.size(body) + 4)
-        self.place("body", x - reach, y - reach, x + reach, y + reach, body=body.id)
+        around = max(9, self.size(body) + 4)
+        self.place("body", x - around, y - around, x + around, y + around, body=body.id)
 
     def heading(self):
         """The title, and the way back up."""
         g, x = self.g, LEFT
         g.text(x, 40, self.system.title, style="b", big=2)
         x += 12 * len(painters.plain(self.system.title)) + 18
-        for body in self.chain:
-            here, wide = body is self.root, g.wide(body.name)
+        chain = self.chain + ([self.ring] if self.ring else [])
+        for body in chain:
+            here, wide = body is chain[-1], g.wide(body.name)
             g.text(x, 40, "›", color="thin")
             x += 14
             g.text(x, 40, body.name, color="ink" if here else "thin", style="b" if here else "")
@@ -251,34 +338,32 @@ class Scope:
     def lines(self, y):
         """The scale of distances, the bodies in their columns, and the minors below them."""
         g = self.g
-        largest = max([self.size(b) for b in self.majors] + [20])
-        line = max(y + 92 + largest, y + 44 + self.size(self.root)) if self.majors else y + 34 + ROOT_RADIUS
+        largest = max([self.size(b) * self.reach(b)[1] for b in self.majors] + [20])
+        radius = self.size(self.root) * self.reach(self.root)[1]
+        line = max(y + 92 + largest, y + 44 + radius) if self.majors else y + 34 + max(ROOT_RADIUS, radius)
         if self.majors:
             self.distances(y, line)
         else:
             g.text(COLUMNS, line, f"Nothing circles {self.root.name}.", color="thin")
 
-        radius = self.size(self.root)
-        draw_body(g, self.root, ROOT, line, radius, self.system.invented(self.root))
-        draw_turning(g, self.root, ROOT, line, radius)
-        self.place_body(self.root, ROOT, line)
+        self.draw(self.root, ROOT, line)
+        draw_turning(g, self.root, ROOT, line, self.size(self.root))
         g.text(ROOT, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
         lowest = line + max(radius, 60) + 34
         for body, x in zip(self.majors, self.xs):
             minors = self.minors[body.id]
             shown, spots, below = minors[:MOST_MINORS], [], line + largest + 14
             for minor in shown:
-                spots.append(below + self.size(minor) + 12)
-                below = spots[-1] + self.size(minor)
+                high = self.size(minor) * self.reach(minor)[1]
+                spots.append(below + high + 12)
+                below = spots[-1] + high
             if shown:
                 g.line(x, line + self.size(body), x, spots[-1], "thin")
-            draw_body(g, body, x, line, self.size(body), self.system.invented(body))
+            self.draw(body, x, line)
             draw_turning(g, body, x, line, self.size(body))
-            self.place_body(body, x, line)
             for minor, spot in zip(shown, spots):
-                size, name = self.size(minor), minor.name.rsplit(".", 1)[-1]
-                draw_body(g, minor, x, spot, size, self.system.invented(minor))
-                self.place_body(minor, x, spot)
+                size, name = self.size(minor) * self.reach(minor)[0], minor.name.rsplit(".", 1)[-1]
+                self.draw(minor, x, spot)
                 self.place("name", x + size + 5, spot - 8, x + size + 9 + g.wide(name), spot + 8, body=minor.id)
                 g.text(x + size + 7, spot + 4, name)
             if len(minors) > len(shown):
@@ -355,6 +440,13 @@ class Scope:
             for body, x in self.columns:
                 said = body.says(what)
                 g.text(x, y, said, "middle", "thin" if said in ("-", "not stated") else "ink")
+        if any(self.rings[body.id] for body, _ in self.columns):
+            y += 17
+            g.text(LEFT, y, "ring, radii", color="thin", style="i")
+            for body, x in self.columns:
+                rings = self.rings[body.id]
+                said = across(rings, body) if rings else "-"
+                g.text(x, y, said, "middle", "ink" if rings else "thin")
         g.line(LEFT, y + 6, self.right, y + 6)
         return y + 33
 
@@ -362,7 +454,8 @@ class Scope:
         """How to read the figure: only the kinds and signs that it holds."""
         g, x = self.g, 36
         minors = [b for around in self.minors.values() for b in around]
-        present = {kind_of(b) for b in (self.root, *self.majors, *minors)}
+        rings = [ring for around in self.rings.values() for ring in around]
+        present = {kind_of(b) for b in (self.root, *self.majors, *minors, *rings)}
         for kind in (k for k in KINDS if k in present):
             g.path(ring(x, y, 10), kind, fill=kind + " tint")
             hatch(g, x, y, 10, kind)
@@ -390,6 +483,11 @@ class Scope:
         g.path(ring(x + 8, y - 3, 6))
         g.path(ring(x + 8, y - 3, 9))
         x = explain(24, "air can stay")
+        if rings:
+            x, y = room(38, "ring above the equator")
+            for size in (8, 14):
+                g.path([(x + 14 + size * math.cos(i * math.pi / 20), y - 3 + OPEN * size * math.sin(i * math.pi / 20)) for i in range(41)])
+            x = explain(38, "ring above the equator")
         if any(map(self.system.invented, (*self.majors, *minors))):
             x, y = room(24, "not known, made up")
             g.path(ring(x + 8, y - 3, 8), dash=INVENTED)
@@ -418,6 +516,9 @@ class Scope:
         if not self.plates:
             y += 18
             g.text(LEFT, y, "The empty squares wait for their pictures.", color="thin")
+        if self.far:
+            named = ", ".join(f"{ring.name}, {ring.span()}" for ring in self.far)
+            y = g.paragraph(LEFT, y + 18, f"Too wide to draw at this size: {named}.", self.right - LEFT, "thin") - 15
         if self.guesses:
             y += 18
             g.text(LEFT, y, f"A picture in a broken square frame shows more than the data say. Guessed there: {', '.join(self.guesses)}.", color="thin")
@@ -431,7 +532,7 @@ class Scope:
         """What lies where in the picture, for a window that wants to know what somebody clicked."""
         shown = {place["body"] for place in self.places if "body" in place}
         bodies = [{"id": b.id, "name": b.name, "kind": b.kind, "parent": b.parent, "around": len(self.system.around(b))}
-                  for b in self.system.bodies if b.id in shown]
-        outward = self.chain[-2].id if len(self.chain) > 1 else None
-        return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": self.root.id, "outward": outward,
+                  for b in (*self.system.bodies, *self.system.rings) if b.id in shown]
+        outward = self.root.id if self.ring else self.chain[-2].id if len(self.chain) > 1 else None
+        return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": (self.ring or self.root).id, "outward": outward,
                 "bodies": bodies, "places": self.places}

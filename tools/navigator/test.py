@@ -52,6 +52,17 @@ def small():
                   body("d.m1", "moon", "d", orbit=.003, radius=.3, escape=2, **{"class": value("ice and rock"), "air": value("lost")}))
 
 
+def ring(id, parent, inner, outer, unit="km", through=None, **more):
+    return {"id": id, "kind": "ring", "parent": parent, "inner": value(inner, unit, "stated"), "outer": value(outer, unit, "stated"),
+            "class": value("ice and rock"), **({} if through is None else {"lets-through": value(through)}), **more}
+
+
+def ringed(*rings, tilt=30, at=None, ids="abc"):
+    """Bodies of 10,000 km around a star, with rings at the middle one."""
+    bodies = [body(id, "planet", "s", radius=10000 / 6371, orbit=i + 1, tilt=tilt, **{"class": value("giant")}) for i, id in enumerate(ids)]
+    return Scope(system(body("s", "star", radius=100), *bodies, *rings), at)
+
+
 def texts(figure):
     return [step[3] for step in figure.steps if step[0] == "text"]
 
@@ -251,6 +262,77 @@ class OneFigure(unittest.TestCase):
     def test_the_figure_knows_no_planets(self):
         code = (HERE / "scope.py").read_text().split('"""', 2)[2]
         self.assertNotRegex(code, "planet|moon")
+
+
+class Rings(unittest.TestCase):
+    def arcs(self, scope):
+        return [step for step in scope.g.steps if step[0] == "path" and len(step[1]) == 41 and step[2] in KINDS]
+
+    def test_a_ring_leans_with_the_equator_and_is_true_in_radii(self):
+        for tilt in (0, 30, 98, 177):
+            scope = ringed(ring("b.ring", "b", 15000, 25000), tilt=tilt)
+            x, radius = scope.xs[1], scope.size(scope.majors[1])
+            arcs = self.arcs(scope)
+            self.assertEqual(len(arcs), 4)  # two edges, half of each behind the body
+            y = next(p["y"] + p["height"] / 2 for p in scope.places if p["what"] == "body" and p["body"] == "b")
+            for arc, edge in zip(arcs, (1.5, 2.5, 1.5, 2.5)):
+                (x0, y0), (x1, y1) = arc[1][0], arc[1][-1]
+                self.assertAlmostEqual(math.dist((x0, y0), (x1, y1)) / 2, edge * radius, 5)
+                self.assertAlmostEqual((x0 + x1) / 2, x, 0)
+                self.assertAlmostEqual(math.degrees(math.atan2(y1 - y0, x1 - x0)) % 180, tilt % 180, 5)
+            self.assertLess(arcs[0][1][20][1], y)     # the half behind lies above the middle,
+            self.assertGreater(arcs[2][1][20][1], y)  # and the one before it below, whatever the tilt
+
+    def test_the_body_lies_between_the_halves_of_its_ring(self):
+        scope = ringed(ring("b.ring", "b", 15000, 25000))
+        order = ["body" if len(step[1]) == 81 else "ring" for step in scope.g.steps if step[0] == "path" and step[4]
+                 and step[4].endswith("tint") and abs(sum(x for x, _ in step[1]) / len(step[1]) - scope.xs[1]) < 30]
+        self.assertEqual(order[:3], ["ring", "body", "ring"])
+
+    def test_a_ring_meets_nothing_beside_it(self):
+        for rings in ([ring("b.r", "b", 20000, 39000)], [ring(f"{id}.r", id, 20000, 39000) for id in "abcdefghi"]):
+            scope = ringed(*rings, tilt=0, ids="abcdefghi")
+            spans = [(x - scope.size(b) * scope.reach(b)[0], x + scope.size(b) * scope.reach(b)[0]) for b, x in zip(scope.majors, scope.xs)]
+            for left, right in zip(spans, spans[1:]):
+                self.assertGreater(right[0] - left[1], 10)
+        self.assertGreaterEqual(min(x for arc in self.arcs(ringed(ring("b.r", "b", 20000, 39000), at="b")) for x, _ in arc[1]), 23.9)
+
+    def test_ice_and_rock_and_thin_ones_look_different(self):
+        def ways(**more):
+            """The directions of the lines within reach of the body, 1 for down to the right."""
+            scope = ringed(ring("b.r", "b", 15000, 25000, **more))
+            lines = [s[1] for s in scope.g.steps if s[0] == "path" and len(s[1]) == 2 and s[2] in ("ice", "rock") and abs(s[1][0][0] - scope.xs[1]) < 120]
+            return {way: sum((q[0] - p[0]) * (q[1] - p[1]) * way > 0 for p, q in lines) for way in (1, -1)}
+        ice, rock, thin = ways(), ways(**{"class": value("rock")}), ways(through=.95)
+        self.assertGreater(min(ice.values()), 5)
+        self.assertEqual((rock[1], rock[-1] > 5), (0, True))
+        self.assertEqual(thin, {1: 0, -1: 0})
+        self.assertEqual(len(self.arcs(ringed(ring("b.r", "b", 20000, 20100)))), 2)  # one line where the edges are one
+
+    def test_a_ring_is_a_body_for_a_click_and_none_in_the_rows(self):
+        scope = ringed(ring("b.ring", "b", 15000, 25000), ring("b.far", "b", 60000, 90000), ring("belt", "s", 2.1, 3.3, "au"))
+        made = scope.map()
+        self.assertEqual([p["what"] for p in made["places"] if p.get("body") == "b.ring"], ["ring", "ring"])
+        self.assertEqual(next(b for b in made["bodies"] if b["id"] == "b.ring"), {"id": "b.ring", "name": "b.ring", "kind": "ring", "parent": "b", "around": 0})
+        for place in (p for p in made["places"] if p["what"] == "ring"):
+            x, y = place["x"] + place["width"] // 2, place["y"] + place["height"] // 2
+            self.assertIs([p for p in made["places"] if p["x"] <= x < p["x"] + p["width"] and p["y"] <= y < p["y"] + p["height"]][-1], place)
+        said = texts(scope.g)
+        self.assertIn("1.50-2.50", said)
+        self.assertIn("Too wide to draw at this size: belt, 2.10 to 3.30 au, b.far, 60,000 to 90,000 km.", said)
+        self.assertNotIn("b.ring", wells.table(scope.system))
+        self.assertEqual([b.id for b in scope.majors], ["a", "b", "c"])
+
+    def test_a_ring_is_shown_at_its_body(self):
+        made = ringed(ring("b.ring", "b", 15000, 25000), at="b.ring").map()
+        self.assertEqual((made["at"], made["outward"]), ("b.ring", "b"))
+        self.assertEqual([p["body"] for p in made["places"] if p["what"] == "breadcrumb"], ["s", "b", "b.ring"])
+
+    def test_wrong_rings_say_why(self):
+        for wrong, why in ((ring("r", "b", 3, 2), "outside"), (ring("r", "q", 2, 3), "not there"), (ring("b", "b", 2, 3), "one id"),
+                           (ring("r", "b", 2, 3, through=1.5), "share"), (ring("r", "b", None, 3), "inner"), (ring("r", None, 2, 3), "parent")):
+            with self.assertRaisesRegex(ValueError, why):
+                ringed(wrong)
 
 
 class Wells(unittest.TestCase):

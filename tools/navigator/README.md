@@ -24,9 +24,12 @@ The chosen body stands at the left, what circles it in a line to the right from 
 - **Sizes** follow the radius to the power of .4, so ten times as large is drawn 2.5 times as large, in one figure for all bodies.
 - **Distances** stand on a scale above the bodies, and a line leads from each place on it down to the body in its column. The scale is true but for its cuts. The widest gap is cut out if it takes more than 40 % of the scale and squeezes others to less than 30 pixels, and torn edges show where, with the length that is missing.
 - **Signs** at a body: its axis with an arrow for the way the near side moves, or a small triangle if it always turns one side to what it circles, and a second ring if air can stay.
+- **Rings** lie around a body, half of each behind it and half before it. They lean with its equator, and their edges are true in radii of that body. The hatching says ice or rock. A ring that lets more than 90 % of the light through keeps its edges only, and a narrow one is a single line. A ring that reaches further than 4 radii, such as a belt around a star, is named below the table and not drawn.
 - **Known and made up:** where the place of at least one planet is given, a body of which nothing is given has a dashed outline. In a system that is all made up, nothing is dashed.
 - **Origin of a value:** one without a sign is given, by a person or by a measurement. `*` is drawn from the seed, `=` follows from others, and `^` marks a mass that follows from a given `least-mass` and the angle of view. Where only a limit is given and no value, it stands as `>` or `<`. `-` does not apply, and `?` says that a relation was used beyond its range.
 - **Makers of the data:** if the data name their `sources`, the figure gives them credit in its last lines.
+
+A ring is a line of the data like any body, with `kind` "ring", the `parent` it lies around, and its edges `inner` and `outer` from the middle of that body in km or au. `class` and `lets-through`, a share from 0 to 1, may be missing. It has no tilt of its own. `--at` with a ring shows the body it lies around.
 
 `--plates FOLDER` puts pictures into the row of squares, one file `ID.png` for each body. A body without a file keeps an empty square, so pictures may come one after another. A picture with a PNG text named `guessed` gets a broken square frame, and the figure says what is guessed. `--above` puts the row over the figure.
 
@@ -42,7 +45,7 @@ The chosen body stands at the left, what circles it in a line to the right from 
 
 - **`at`** is the body at the left, and `outward` the one it circles, or null.
 - **`bodies`** has each body of the figure once, with the number of bodies `around` it.
-- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, name, plate, breadcrumb or torn.
+- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, ring, name, plate, breadcrumb or torn. A ring has a rectangle at each of its two ends.
 - **A plate** names its `file` also if it is not there yet, and `drawn` says whether the figure holds it. `guessed` has the words of a guess.
 - **A cut** (torn) has `before`, the body behind it, and `cut`, its length in meters.
 
@@ -67,5 +70,6 @@ Between rows of one system a line joins each body with itself, and it stands upr
 ## What it does not do yet
 
 - There is no window. The figure is a picture, and the map says what was clicked.
-- Rings, a second star, and orbits that are not round are not drawn.
+- A second star and orbits that are not round are not drawn.
+- The rows for tuning leave out rings.
 - At most eight minors stand in a column, and the figure says how many more there are.
