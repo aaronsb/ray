@@ -45,34 +45,43 @@ void Ray::leave() {
 
 // Ray reads commands only once its scene shows. So the first one is a word that
 // it does not know, and when it says so, the scene is there.
-static const QString question = "is-the-scene-there";
+static const QString question = "is-the-scene-there", no = "Rejected scene command: ";
 void Ray::probe() {
     ready = false;
     process->write(QJsonDocument(QJsonArray{question}).toJson(QJsonDocument::Compact) + "\n");
-    tellAgain();
+    expose();
 }
 
-void Ray::tellAgain() {
-    repeated.clear();
-    if (!running() || !standing) return;
-    for (const auto& command : standing()) write(command), repeated << command[0];
+void Ray::expose(bool asked) {
+    said_ = Nothing, aloud = asked;
+    const auto wanted = running() && exposure ? exposure() : QString();
+    if (wanted.isEmpty()) return;
+    QJsonArray command{"exposure", wanted.section(' ', 0, 0)};
+    command << (wanted.contains(' ') ? wanted.section(' ', 1).toDouble() : 0.);
+    said_ = Modes, tell(command);
 }
 
-// The only place that knows how Ray calls what the navigator remembers.
-std::vector<QStringList> Ray::words(const QString& setting, const QString& value) {
-    if (setting != "exposure" || value.isEmpty()) return {};
-    const auto mode = value.section(' ', 0, 0), stops = value.section(' ', 1);
-    return {{"exposure", stops.isEmpty() ? "0" : stops, mode == "fixed" ? "off" : "on"}};
+// Ray's own answer decides what it can do. In a room there is no exposure at all.
+bool Ray::exposed(const QString& text) {
+    if (said_ == Nothing) return false;
+    if (text.startsWith("The exposure is ")) return said_ = Nothing, true;
+    if (!text.startsWith(no) || text.contains(question)) return false;
+    const auto wanted = exposure ? exposure() : QString();
+    if (text.contains(" works only ")) {
+        said_ = Nothing;
+        if (aloud) said("Ray keeps it for a scene with a sky: " + text.mid(no.size()));
+    } else if (said_ == Modes && !wanted.isEmpty()) {
+        said_ = Older, tell(QJsonArray{"exposure", wanted.contains(' ') ? wanted.section(' ', 1).toDouble() : 0., !wanted.startsWith("fixed")});
+        if (wanted.startsWith("camera")) said("This Ray has no camera of its own, and adapts like the eye.");
+    } else return said_ = Nothing, false;
+    return true;
 }
 QString Ray::lacks(const QString& setting, const QString& value) {
-    if (setting == "exposure" && value.startsWith("camera")) return "Ray has no camera of its own yet, and adapts like the eye.";
-    if (setting == "mapping" && !value.isEmpty() && value != "eye") return "Ray cannot draw other light yet, and shows what an eye sees.";
-    return {};
+    return setting == "mapping" && !value.isEmpty() && value != "eye" ? "Ray cannot draw other light yet, and shows what an eye sees." : QString();
 }
 
 // Ray prints a lot while it starts. An answer is what follows a command.
 void Ray::hear(const QString& text) {
-    static const QString no = "Rejected scene command: ";
     if (text.startsWith(no) && text.contains(question)) {
         ready = true;
         said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
@@ -84,15 +93,14 @@ void Ray::hear(const QString& text) {
         const auto found = address.match(text);
         if (found.hasMatch() || text.startsWith(no)) return open(found.captured(1));
     }
-    if (text.startsWith(no))
-        for (const auto& word : std::as_const(repeated))
-            if (text.contains(word)) return repeated.removeOne(word), printed(text);
+    if (exposed(text)) return printed(text);
     if (text.startsWith(no)) return refused(text.mid(no.size()));
     printed(text);
     if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
 }
 
-void Ray::write(const QStringList& words) { process->write(QJsonDocument(QJsonArray::fromStringList(words)).toJson(QJsonDocument::Compact) + "\n"); }
+void Ray::tell(const QJsonArray& command) { process->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + "\n"); }
+void Ray::write(const QStringList& words) { tell(QJsonArray::fromStringList(words)); }
 
 void Ray::show(const QString& file, const QString& place, bool stay) {
     // Once it is lost where somebody stands, it stays lost.
@@ -135,7 +143,7 @@ void Ray::start() {
 }
 
 QString Ray::run(const QString& typed) {
-    repeated.clear();
+    said_ = Nothing; // what comes now answers this
     const auto [args, wrong] = commands::parse(typed);
     if (!wrong.isEmpty()) return wrong;
     if (const auto why = commands::refusal(args); !why.isEmpty()) return why;

@@ -20,7 +20,7 @@ def the_file(folder):
     lines = at(folder, "set mode light\nset exposure eye -1\nset exposure fixed 2\nset mapping vegetation\nstate p12.mass 2\n")
     assert file.read_text().splitlines()[1:] == ["mode light", "exposure fixed 2", "mapping vegetation"], file.read_text()
     assert changed(lines, "settings")[-1] == {"mode": "light", "exposure": "fixed 2", "mapping": "vegetation"}
-    assert "exposure: eye -1 -> fixed 2" in all_of(lines, "said") and "cannot draw other light" in "".join(all_of(lines, "said"))
+    assert "Exposure: eye, -1 stop" in all_of(lines, "said") and "Exposure: fixed, 2 stops" in all_of(lines, "said") and "cannot draw other light" in "".join(all_of(lines, "said"))
     # The next time it is there, and what a window sets by itself stands in no history.
     lines = at(folder, "set panes Figure Line\nset\n")
     assert "vegetation" in all_of(lines, "said")[-1] and all_of(lines, "line") == ["set"], lines
@@ -68,7 +68,7 @@ def while_it_runs(folder):
         one = Visitor(folder / "s", "one")
         now = until(one.heard, "silence")[0]["now"]
         assert now["settings"] == {} and [m["name"] for m in now["mappings"]] == ["eye", "h-alpha", "near-infrared", "titan", "vegetation"], now["mappings"]
-        assert now["mappings"][2]["ranges"] == [{"from": [700, 1000], "to": [450, 640]}] and now["mappings"][1]["bands"] == [{"at": 656.28, "width": 1, "falloff": 0, "to": 610}]
+        assert now["mappings"][2]["ranges"] == [{"from": [700, 1000], "to": [450, 640]}] and now["mappings"][1]["bands"] == [{"at": 656.28, "width": 1, "falloff": 0, "to": 610}] and all(m["note"] for m in now["mappings"])
         one.send("set mode light")
         until(lambda: (own / "navigator").exists() and "mode light" in (own / "navigator").read_text(), "it is not written soon")
         # What somebody writes meanwhile stays.
@@ -87,23 +87,35 @@ def while_it_runs(folder):
         time.sleep(.5)
         assert exposures() == [], "it tells Ray what nobody has chosen"
         one.send("set exposure fixed -1.5")
-        until(lambda: exposures() == ['["exposure","-1.5","off"]'], "Ray does not hear of a change")
+        # An older Ray refuses the modes, and gets it in the words that it knows.
+        until(lambda: exposures() == ['["exposure","fixed",-1.5]', '["exposure",-1.5,false]'], f"Ray does not hear of a change: {exposures()}")
+        said = lambda: [a["said"] for a in one.heard() if "said" in a]
+        assert not any("no camera" in s for s in said())
+        one.send("set exposure camera")
+        until(lambda: exposures()[2:] == ['["exposure","camera",0]', '["exposure",0,true]'] and any("no camera" in s for s in said()), "nobody says that this Ray has no camera")
+        (folder / "new").write_text("")
+        one.send("set exposure camera -1")
+        until(lambda: exposures()[4:] == ['["exposure","camera",-1]'], "Ray does not hear of a change")
+        time.sleep(.5)
+        assert len(exposures()) == 5 and sum("no camera" in s for s in said()) == 1 and not any("The exposure is" in s for s in said()), said()[-3:]
         os.kill(whole.pids("ray")[0], signal.SIGKILL)
         until(lambda: {"changed": "running", "to": False} in one.heard(), "nobody hears that Ray has ended")
         one.send("go p12 orbit")
-        until(lambda: len(whole.pids("ray")) == 2 and len(exposures()) == 2, "a new Ray does not hear the exposure")
+        until(lambda: len(whole.pids("ray")) == 2 and exposures()[5:] == ['["exposure","camera",-1]'], "a new Ray does not hear the exposure")
         until(lambda: any(a.get("said") == "Ray shows p12." for a in one.heard()), "the scene does not come")
         one.send("go p6 orbit")
-        until(lambda: len(exposures()) == 3, "another scene has lost the exposure")
+        until(lambda: len(exposures()) == 7, "another scene has lost the exposure")
         # A room has no exposure, and that is no news. When somebody asks for it, it is.
         (folder / "a-room").write_text("")
         shown = lambda: sum(a.get("said", "").startswith("Ray shows") for a in one.heard())
         before = until(shown, "no scene")
         one.send("scene continents")
-        until(lambda: len(exposures()) == 4 and shown() > before, "the room does not come")
+        until(lambda: len(exposures()) == 8 and shown() > before, "the room does not come")
         time.sleep(.5)
         refused = lambda: [a["refused"] for a in one.heard() if "refused" in a]
         assert not refused(), refused()
+        one.send("set exposure eye")
+        until(lambda: any("scene with a sky" in s for s in said()), "nobody says why a room stays as it is")
         one.send("exposure 1")
         until(lambda: any("only on a planet" in r for r in refused()), "what somebody asks for is refused without a word")
 
@@ -120,7 +132,7 @@ def mappings(folder):
                                    ("(mapping a\n (range (from 700 1000) (to 450 9000)))", 2, "9000", "from 380 to 780"), ("(mapping a (range (from 1000 700) (to 450 640)))", 1, "from", "shorter wave"),
                                    ("(mapping a \"no end\n (range))", 1, '"no end', "quote does not end"), ("(mapping a (band (at blue) (width 3) (to 500)))", 1, "blue", "a number is missing"),
                                    ("(mapping a (band (at 500) (width 3) (to 500))", 1, "the end", ") is missing"), ("(mapping Big (band))", 1, "Big", "small letters"), ("\n\n", 3, "the end", "no mapping in it"),
-                                   ("(mapping a)", 1, "a", "needs a range or a band"), ("(mapping a (band (at 5) (width 3) (to 500)))", 1, "5", "from 10"), ("(mapping a (band (at nan) (width 3) (to 500)))", 1, "nan", "nm"),
+                                   ("(mapping a (note plants))", 1, "plants", "stands in quotes"), ("(mapping a)", 1, "a", "needs a range or a band"), ("(mapping a (band (at 5) (width 3) (to 500)))", 1, "5", "from 10"), ("(mapping a (band (at nan) (width 3) (to 500)))", 1, "nan", "nm"),
                                    ("(mapping blue-only (band (at 500) (width 3) (to 500)))", None, "blue-only", "another file has this name")):
         (own / "wrong.mapping").write_text(text)
         lines = at(folder, "set mapping vegetation\n")
