@@ -236,8 +236,13 @@ void SceneSession::browse(int offset) {
 }
 
 bool SceneSession::eventFilter(QObject* object, QEvent* event) {
-    if (direct && window && object == window.get() && event->type() == QEvent::Resize)
-        if (const auto* now = qobject_cast<QWindow*>(object); now && now->windowStates() == Qt::WindowNoState) windowed = now->size();
+    // When the desktop maximizes the window, its size changes before its state.
+    // So look once both are there.
+    if (direct && window && object == window.get() && (event->type() == QEvent::Resize || event->type() == QEvent::WindowStateChange))
+        QTimer::singleShot(0, object, [this, object] {
+            const auto* now = qobject_cast<QWindow*>(object);
+            if (now && object == window.get() && now->windowStates() == Qt::WindowNoState) windowed = now->size();
+        });
     if (event->type() != QEvent::KeyPress || QApplication::activeModalWidget())
         return false;
     auto* key = static_cast<QKeyEvent*>(event);

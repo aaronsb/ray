@@ -16,6 +16,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -1637,6 +1638,10 @@ int main(int argc, char** argv) {
     shown->resize(1000, 700);
     CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
     for (const auto state : {Qt::WindowMaximized, Qt::WindowFullScreen}) {
+        // When the desktop does it, the size arrives before the state.
+        shown->resize(1500, 900);
+        QResizeEvent early(shown->size(), QSize(1000, 700));
+        app.sendEvent(shown, &early);
         shown->setWindowStates(state);
         // The first width is the one to go back to, also after two scenes.
         for (int times = 0; times < 2; ++times)
