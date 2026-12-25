@@ -154,7 +154,7 @@ std::string asLines(System& system, bool all, const std::string& at) {
         out += "{\"id\":" + quoted(b->id) + ",\"kind\":\"" + nameOf(b->kind) + '"';
         if (b->parent) out += ",\"parent\":" + quoted(b->parent->id); else out += ",\"seed\":" + std::to_string(system.seed);
         for (const Rule& r : system.table()) {
-            if (!(r.bodies & b->kind)) continue;
+            if (!(r.bodies & b->kind) || (r.shown && !r.shown(system, *b))) continue;
             const Value& v = system.get(*b, r.name);
             out += "," + quoted(r.name) + ":{";
             if (!v.is()) out += "\"value\":null,\"none\":" + quoted(v.none);
@@ -163,7 +163,7 @@ std::string asLines(System& system, bool all, const std::string& at) {
             if (!v.note.empty()) out += ",\"note\":" + quoted(v.note);
             out += std::string(",\"origin\":\"") + nameOf(v.origin) + '"' + v.beside + "}";
         }
-        out += "}\n";
+        out += b->beside + "}\n";
     }
     return out;
 }
@@ -192,7 +192,7 @@ Read fromLines(const std::string& text) {
                 continue;
             }
             if (!id || id->kind != Json::Text || id->text.empty()) throw std::runtime_error("a body needs an id");
-            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}, {}};
+            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}, {}, {}};
             const Kind is = s.id == "star" ? Star : s.parent == "star" ? Planet : Moon;
             if (kind && kind->text != nameOf(is)) throw std::runtime_error(s.id + " goes around " + s.parent + ", so it is a " + nameOf(is) + " and no " + kind->text);
             if (!seen.insert(s.id).second) throw std::runtime_error(s.id + " stands twice");
@@ -202,7 +202,7 @@ Read fromLines(const std::string& text) {
                 if (name == "seed" && is == Star) { if (v.kind != Json::Number || v.number < 0 || v.number > 9e15 || v.number != std::floor(v.number)) throw std::runtime_error("a seed is a whole number"); out.seed = uint64_t(v.number); continue; }
                 const Rule* rule = ruleOf(is, name);
                 if (const Json* from = v.find("origin"); !rule && from && from->text == "follows") continue; // a later version may not have it
-                if (!rule) { out.remarks.push_back("line " + std::to_string(line) + ": " + s.id + "." + name + " is not known and left out"); continue; }
+                if (!rule) { out.remarks.push_back("line " + std::to_string(line) + ": " + s.id + "." + name + " is not known and only passed on"), s.beside += "," + quoted(name) + ":" + v.raw; continue; }
                 const Json* origin = v.find("origin");
                 const bool drawn = origin && origin->text == "drawn" && !out.kept.empty();
                 if (origin && origin->text != "stated" && !drawn) continue; // worked out again
@@ -237,7 +237,7 @@ void state(Read& to, const std::string& said) {
     if (it == to.statements.end()) {
         if (!to.kept.empty()) throw std::runtime_error(said + ": the kept file has no body " + id);
         const size_t m = id.rfind(".m");
-        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}, {}}), it = to.statements.end() - 1;
+        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}, {}, {}}), it = to.statements.end() - 1;
     }
     const Rule* rule = ruleOf(id == "star" ? Star : it->parent == "star" ? Planet : Moon, name);
     if (!rule) throw std::runtime_error(said + ": there is no property " + name);
@@ -298,6 +298,7 @@ std::string why(System& system, const std::string& id, const std::string& proper
     if (!v.note.empty()) out += "  note: " + v.note + "\n";
     const auto& known = b->known.at(property);
     if (known.dice >= 0) out += "  dice " + three(known.dice) + "\n";
+    if (!known.said.empty()) out += "  " + known.said + "\n";
     for (const auto& a : known.asked) {
         const size_t dot = a.rfind('.');
         Body* of = dot == std::string::npos ? b : system.find(a.substr(0, dot));

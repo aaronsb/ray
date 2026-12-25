@@ -38,7 +38,7 @@ System::System(uint64_t seed, std::vector<Statement> said, std::vector<Rule> tab
             if (rows[k].bodies & kind && !index[kind].emplace(rows[k].name, k).second) throw std::runtime_error("Two rules for " + rows[k].name);
     root = std::make_unique<Body>();
     root->id = "star", root->kind = Star, root->seed = keyed(seed, "star");
-    for (const auto& s : statements) if (s.id == "star") root->stated = s.values, root->given = s.given, root->pinned = true;
+    for (const auto& s : statements) if (s.id == "star") root->stated = s.values, root->given = s.given, root->beside = s.beside, root->pinned = true;
 }
 
 const Value& System::get(Body& body, const std::string& name) {
@@ -75,10 +75,10 @@ const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
         if (s.parent != body.id) continue;
         auto it = std::find_if(body.around.begin(), body.around.end(), [&](const auto& b) { return b->id == s.id; });
         if (it == body.around.end()) add(s.id), it = body.around.end() - 1, (*it)->pinned = true;
-        (*it)->stated = s.values, (*it)->given = s.given;
+        (*it)->stated = s.values, (*it)->given = s.given, (*it)->beside = s.beside;
         // Whoever states what it weighs or where it goes wants it to be there.
         // Another color or another tilt pushes nobody away.
-        for (const char* being : {"room", "mass", "orbit", "period", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
+        for (const char* being : {"room", "mass", named::leastMass, "orbit", "period", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
     }
     body.made = true;
     return body.around;
@@ -132,11 +132,20 @@ std::vector<Ask::Neighbor> Ask::heavier() {
     for (const auto& b : system.around(*body.parent)) if (b.get() != &body && before(*b, body)) list.push_back(b.get());
     std::sort(list.begin(), list.end(), [&](Body* a, Body* b) { return before(*a, *b); });
     for (Body* b : list) {
-        to.asked.push_back(b->id + ".room"), to.asked.push_back(b->id + ".mass"), to.asked.push_back(b->id + ".orbit");
-        if (!system.get(*b, "room").is()) continue;
+        to.asked.push_back(b->id + "." + named::fits), to.asked.push_back(b->id + ".mass"), to.asked.push_back(b->id + ".orbit");
+        if (!system.get(*b, named::fits).is()) continue;
         out.push_back({b->id, mass(*b), system.get(*b, "orbit").number, system.get(*b, "eccentricity").number, system.get(*b, "hydrogen").number});
     }
     return out;
+}
+std::vector<Body*> Ask::around() {
+    std::vector<Body*> out;
+    for (const auto& b : system.around(body)) out.push_back(b.get());
+    return out;
+}
+const Value* Ask::given(const Body& of, const char* property) {
+    for (const auto* from : {&of.stated, &of.given}) if (const auto it = from->find(property); it != from->end() && it->second.is()) return &it->second;
+    return nullptr;
 }
 int Ask::count() {
     int n = 0;
@@ -152,6 +161,7 @@ std::vector<std::string> System::conflicts() {
     std::vector<std::string> out;
     const auto number = [&](Body& b, const char* name) { return get(b, name).number; };
     Body& s = star();
+    if (s.stated.count(named::foundPull) != s.stated.count(named::foundPeriod)) out.push_back(std::string("a list is complete down to a pull and up to a period, so ") + named::foundPull + " and " + named::foundPeriod + " count only together");
     if (number(s, "age") > number(s, "life")) out.push_back("the star is older than it can get");
     for (Body* b : bodies()) {
         if (number(*b, "mass") <= 0 || number(*b, "radius") <= 0) out.push_back(b->id + " has no mass or no size");
