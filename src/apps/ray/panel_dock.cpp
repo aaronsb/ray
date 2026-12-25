@@ -28,8 +28,27 @@ QString text(const std::string& s) { return QString::fromStdString(s); }
 
 class ChartView : public QWidget {
   public:
-    std::optional<Panel::Chart> chart;
+    // Paints anew only if something has moved by half a pixel or has another name.
+    void set(const std::optional<Panel::Chart>& next) {
+        setVisible(bool(next));
+        if (chart && next && looksLike(*next)) return;
+        chart = next, update();
+    }
     ChartView() { setMinimumSize(300, 260), setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding); }
+
+  private:
+    std::optional<Panel::Chart> chart; // as it was painted last
+    bool looksLike(const Panel::Chart& b) const {
+        const auto& a = *chart;
+        const auto near = [&](const Panel::Point& p, const Panel::Point& q) {
+            return std::abs(p.first - q.first) * width() < .5 * std::abs(a.high.first - a.low.first) && std::abs(p.second - q.second) * height() < .5 * std::abs(a.high.second - a.low.second);
+        };
+        const auto along = [&](const std::vector<Panel::Point>& p, const std::vector<Panel::Point>& q) { return std::equal(p.begin(), p.end(), q.begin(), q.end(), near); };
+        return a.across == b.across && a.up == b.up && a.low == b.low && a.high == b.high &&
+               std::equal(a.areas.begin(), a.areas.end(), b.areas.begin(), b.areas.end(), [&](const auto& p, const auto& q) { return p.name == q.name && p.color == q.color && near(p.label, q.label) && along(p.edge, q.edge); }) &&
+               std::equal(a.lines.begin(), a.lines.end(), b.lines.begin(), b.lines.end(), [&](const auto& p, const auto& q) { return p.name == q.name && p.color == q.color && p.arrow == q.arrow && along(p.points, q.points); }) &&
+               std::equal(a.marks.begin(), a.marks.end(), b.marks.begin(), b.marks.end(), [&](const auto& p, const auto& q) { return p.name == q.name && p.color == q.color && near(p.at, q.at); });
+    }
 
   protected:
     void paintEvent(QPaintEvent*) override {
@@ -123,6 +142,7 @@ class PanelView : public QWidget {
     std::function<QString()> address;
     QLabel title, words, where, note;
     QGridLayout rows;
+    std::vector<std::array<QLabel*, 2>> labels; // name and value of each row
     ChartView chart;
     QTimer ask;
     std::optional<QString> asked; // what the panel on its way or on show is about
@@ -145,16 +165,24 @@ class PanelView : public QWidget {
     void show(const Panel& panel) {
         title.setText(text(panel.title)), title.setVisible(!panel.title.empty()), words.setText(text(panel.words)), words.setVisible(!panel.words.empty());
         where.setText(asked.value_or(QString())), note.setText(text(panel.note));
-        while (auto* item = rows.takeAt(0)) delete item->widget(), delete item;
-        for (int k = 0; k < int(panel.rows.size()); ++k) {
-            const auto& r = panel.rows[size_t(k)];
-            auto *name = new QLabel(text(r.name)), *value = new QLabel("<b>" + text(r.value).toHtmlEscaped() + "</b> <small>" + text(r.from).toHtmlEscaped() + "</small>");
-            value->setTextFormat(Qt::RichText), value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            int column = 0;
-            for (auto* l : {name, value}) l->setWordWrap(true), l->setAlignment(Qt::AlignTop), rows.addWidget(l, k, column++);
+        // A label lays the whole panel out anew when its text changes, and does nothing when it stays.
+        while (labels.size() > panel.rows.size()) {
+            for (auto* l : labels.back()) delete l;
+            labels.pop_back();
+        }
+        while (labels.size() < panel.rows.size()) {
+            const std::array both{new QLabel, new QLabel};
+            both[1]->setTextFormat(Qt::RichText), both[1]->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            for (int k : {0, 1}) both[k]->setWordWrap(true), both[k]->setAlignment(Qt::AlignTop), rows.addWidget(both[k], int(labels.size()), k);
+            labels.push_back(both);
+        }
+        for (size_t k = 0; k < labels.size(); ++k) {
+            const auto& r = panel.rows[k];
+            labels[k][0]->setText(text(r.name));
+            labels[k][1]->setText("<b>" + text(r.value).toHtmlEscaped() + "</b> <small>" + text(r.from).toHtmlEscaped() + "</small>");
         }
         rows.setColumnStretch(0, 1), rows.setColumnStretch(1, 4);
-        chart.chart = panel.chart, chart.setVisible(bool(panel.chart)), chart.update();
+        chart.set(panel.chart);
     }
 };
 
