@@ -18,9 +18,12 @@ bool hitLake(vec3 o, vec3 d, float far, out float t) {
 }
 
 // The slope of the waves that a pixel can show, and the spread of the others:
-// slope squared along x, along z, and their product. A wave is drawn when 2.5
-// of its lengths are as long as the pixel is along it, and a pixel as long as
-// the wave takes all of it as roughness.
+// slope squared along x, along z, and their product. A wave is drawn in full when
+// it is as long as 2.5 pixels across its crests, and one as short as a pixel is
+// roughness alone. Far away a pixel is much longer than wide, and only waves
+// whose crests run along the view would be left. One or two straight ones show
+// as a fan of stripes there, so a pixel counts as a quarter as wide as it is long
+// at least.
 vec3 spreadOf(vec2 wind, float along, float across) {
     vec2 side = vec2(-wind.y,wind.x);
     return along*vec3(wind*wind,wind.x*wind.y)+across*vec3(side*side,side.x*side.y);
@@ -31,7 +34,7 @@ vec2 lakeSlope(vec2 at, vec2 view, float across, float along, inout vec3 rest, u
         vec4 w = waves[i];
         float k = length(w.xy);
         vec2 way = w.xy/k;
-        float a = dot(way,view)*along, b = (way.x*view.y-way.y*view.x)*across;
+        float a = dot(way,view)*along, b = (way.x*view.y-way.y*view.x)*max(across,.25*along);
         float shown = smoothstep(1.,2.5,6.2831853/(k*sqrt(a*a+b*b)));
         if (shown > 0.) slope += shown*w.z*cos(dot(w.xy,at)+w.w)*way;
         rest += (1.-shown*shown)*.5*w.z*w.z*vec3(way*way,way.x*way.y);

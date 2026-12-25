@@ -77,7 +77,7 @@ struct RayRenderer::MirrorPass {
         check(vk->vkCreateSampler(device, &si, nullptr, &sampler));
 
         const VkDescriptorType image = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        const std::pair<uint32_t, VkDescriptorType> kinds[] = {{0, image}, {1, image}, {2, image}, {3, buffer}, {4, buffer}, {5, sampled}, {6, sampled}, {7, image}, {8, image}, {9, sampled}, {10, image}, {35, buffer}, {36, buffer}};
+        const std::pair<uint32_t, VkDescriptorType> kinds[] = {{0, image}, {1, image}, {2, image}, {3, buffer}, {4, buffer}, {5, sampled}, {6, sampled}, {7, image}, {8, image}, {9, sampled}, {10, image}, {35, buffer}, {38, buffer}};
         std::vector<VkDescriptorSetLayoutBinding> binds;
         for (const auto& [at, type] : kinds) binds.push_back({at, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -103,7 +103,7 @@ struct RayRenderer::MirrorPass {
             const std::map<uint32_t, VkDescriptorImageInfo> images{{0, plain(r.m_storageImageView)}, {1, plain(splats)}, {2, plain(depths)}, {5, from(chains[0])},
                                                                    {6, from(chains[1])}, {7, plain(chains[0].level[k])}, {8, plain(chains[1].level[k])}, {9, from(chains[2])}, {10, plain(chains[2].level[k])}};
             const std::map<uint32_t, VkDescriptorBufferInfo> buffers{{3, {r.m_lensBuffer, 0, VK_WHOLE_SIZE}}, {4, {cells, 0, VK_WHOLE_SIZE}},
-                                                                     {35, {r.m_lakeBuffer, 0, VK_WHOLE_SIZE}}, {36, {r.m_lakePicture, 0, VK_WHOLE_SIZE}}};
+                                                                     {35, {r.m_lakeBuffer, 0, VK_WHOLE_SIZE}}, {38, {r.m_lakePicture, 0, VK_WHOLE_SIZE}}};
             for (const auto& [at, type] : kinds) {
                 VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
                 write.dstSet = sets[k];

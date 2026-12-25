@@ -103,6 +103,8 @@ Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scen
 
 ### Lakes
 
+[![A lake in a valley on a sunny day. Waves glitter toward the sun on the left, and the bed shows through the water at the shore](media/lake-shore.jpg)](media/lake-shore.jpg)
+
 [lake.scene](../scenes/planet/lake.scene) puts a lake into the valley. Its surface mirrors land, distant forest and clouds from the picture itself, blurred by the slopes of the waves. Without wind it is a mirror. Light that goes in is lost with the depth, so the bed shows near the shore, and deeper water takes on a color of its own. The [scene format](scene-format.md#lakes) lists the properties of a lake and its liquid, and [ADR-021](adr/ADR-021-liquids-as-gaussians-of-slope.md) tells how it is drawn.
 
 ## Detail where the camera looks
