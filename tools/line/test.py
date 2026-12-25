@@ -106,7 +106,7 @@ def by_text():
     assert all_of(script("pan 3\npan 4\npan 5\n"), "line")[-1] == "pan 5"
 
     # What is wrong is refused with a reason, and changes nothing.
-    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
+    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "wants a number and a unit, such as 1.1 earth", "seed x": "whole number",
                           "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
