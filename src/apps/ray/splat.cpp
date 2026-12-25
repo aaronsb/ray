@@ -730,7 +730,8 @@ struct RayRenderer::LevelPass {
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
         // A turn moves the eye by rounding only, and a walk by 1 cm in a frame.
-        standing = (eye - lastEye).length() > .002f ? 0 : standing + 1;
+        const bool stays = (eye - lastEye).length() <= .002f && (SplatRoom::keepsInTurn || !moved);
+        standing = stays ? standing + 1 : 0;
         lastEye = eye, lastForward = forward;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
         if (jumped) share = std::max(share, .7f);

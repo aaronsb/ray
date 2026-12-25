@@ -18,6 +18,9 @@ struct SplatRoom {
     // A GPU that has rested needs a few frames to raise its clock again, and one
     // that also draws the desktop is late for up to 7 frames about twice a second.
     static constexpr int patience = 16;
+    // Whether an eye that turns in its place counts as one that stays. Without
+    // it a large window draws coarser splats in each turn, and is faster in it.
+    static constexpr bool keepsInTurn = true;
     static constexpr int late = 8; // at least as many frames as a time is old
 
     // `ms` is the latest time from the GPU, or 0 without one. Returns whether
