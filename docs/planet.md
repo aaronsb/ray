@@ -18,15 +18,21 @@ The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](..
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
-For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the line `(planet (seed 1))` and, from [plants.inc](../scenes/planet/plants.inc), the plants and the wind. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
+For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the line `(planet (seed 1) (snow "earth.snow"))` and, from [plants.inc](../scenes/planet/plants.inc), the plants and the wind. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
 
 ## What you see
 
-The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin, and snow lies some 600 m above that. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the highest summits reach about 4,400 m, and hardly any land lies above 4,000 m.
+The planet starts in a wooded valley at 43.7 degrees north. Open land lies to the east, and a range of mountains behind it. Forest covers most of the ball. It ends at a height of about 1,350 m, where meadows begin. Snow lies above some 2,100 m around the valley, above 5,200 m at the equator, and down to the level of the sea near the poles. Rock shows where the ground is too steep, and fields lie on low and even ground. With seed 1 the highest summits reach about 4,400 m, and hardly any land lies above 4,000 m.
 
 [![Clouds around white mountains with patches of rock, and the shadows of clouds on the snow](media/planet-noon.png)](media/planet-noon.png)
 
 [noon.scene](../scenes/planet/noon.scene) starts on the other side of the pole, at 71 degrees north, where the sun stands 70 degrees high. The sun is the same as in the valley, where it stands at 31 degrees. Day, dusk and night come from the place on the ball.
+
+## Snow
+
+[earth.snow](../scenes/planet/earth.snow) is a table of plain numbers: for each of 19 latitudes and 25 heights the share of the year for which snow lies there. [snow.h](../src/parametric/land/snow.h) reads it once, when the scene opens, and keeps two heights for each latitude. Open ground is white above the height where snow lies for more than half of the year. A forest gives way above the height where it stays all year. In between, the trees stand as they do elsewhere. Ground that is too steep for snow stays rock.
+
+Ray does not know why snow lies where it does. Another table makes another planet, and [the scene format](scene-format.md#snow-on-a-planet) describes how to write one. Without a table snow begins some 600 m above the forest everywhere, also at the equator, and forests grow at the poles. The table is for land only, and a sea does not freeze.
 
 ## Land in tiles
 

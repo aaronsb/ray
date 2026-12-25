@@ -918,7 +918,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover and substance, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance and snow, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},
@@ -931,6 +931,18 @@ int main(int argc, char** argv) {
         }
         std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
         CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        {
+            const std::string folder = garden.path().toStdString();
+            std::ofstream(folder + "/cold.snow") << "# cold\nsnow 2 2 1000\n1 1\n0 1\n";
+            std::ofstream(folder + "/short.snow") << "snow 2 2 1000\n1 1\n0\n";
+            std::ofstream(folder + "/cold.inc") << "(planet (seed 1) (snow \"cold.snow\"))\n";
+            const auto cold = described("(include \"" + folder + "/cold.inc\")", &why).snow;
+            CHECK(cold && cold->at(-M_PI / 2).open < 0 && cold->at(M_PI / 2).open == 500);
+            CHECK(!described("(planet (seed 1))", &why).snow);
+            CHECK(!described("(planet (seed 1)\n(snow \"" + folder + "/none.snow\"))", &why).snow && why.rfind("Line 3: there is no table of snow", 0) == 0);
+            CHECK(!described("(planet (seed 1) (snow \"" + folder + "/short.snow\"))", &why).snow && why.find("short.snow: a table of snow needs 2 shares") != std::string::npos);
+            CHECK(!described("(planet (seed 1) (snow 7))", &why).snow && why.rfind("Line 2: snow of a planet takes the name of a file", 0) == 0);
+        }
         // Numbers as people write them, and a message that finds what is no number.
         {
             const auto rises = [](const std::string& elevation, std::string* why) {
