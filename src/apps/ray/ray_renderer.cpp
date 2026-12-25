@@ -199,6 +199,7 @@ void RayRenderer::initResources() {
 
         m_materials.overrideDispersion(m_dispersionOverride);
         if (sceneData.camera) applyCamera(*sceneData.camera);
+        else if (m_land) m_land->cameraFromStart();
         m_initialCamera = m_camera;
         m_viewpoints = std::move(sceneData.viewpoints);
         m_walkHeight = sceneData.walkHeight;
@@ -560,11 +561,7 @@ bool RayRenderer::nextBakeView() {
     ++m_bakeView;
     m_bakeStart = m_totalFrames;
     m_camera = m_bakeOrigin.sweep(m_bakeView, m_bakeViews);
-    // Keep an above-ground orbit above an authored ground plane.
-    if (m_floor.enabled && m_bakeOrigin.targetY + m_bakeOrigin.distance * std::sin(m_bakeOrigin.elevation) > m_floor.y) {
-        float minSin = (m_floor.y + .01f - m_camera.targetY) / m_camera.distance;
-        m_camera.elevation = std::max(m_camera.elevation, std::asin(std::clamp(minSin, -1.f, .999f)));
-    }
+    if (m_floor.enabled) m_camera.stayAbove(m_floor.y, m_bakeOrigin);
     markCameraMotion();
     return true;
 }
@@ -644,8 +641,8 @@ void RayRenderer::startNextFrame() {
     }
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
-    const std::array orbit{m_camera.targetX, m_camera.targetY, m_camera.targetZ,
-                           m_camera.distance, m_orbitSpeed};
+    const auto around = m_camera.target();
+    const std::array orbit{around.x(), around.y(), around.z(), m_camera.distance(), m_orbitSpeed};
     if (orbit != m_reportedOrbit) {
         m_reportedOrbit = orbit;
         emit static_cast<RayWindow*>(m_window)->orbitChanged(orbit[0], orbit[1], orbit[2], orbit[3], orbit[4]);
@@ -834,7 +831,7 @@ void RayRenderer::createStorageImage() {
     if (!m_cameraHistoryBuffer) {
         // The fixed probe, per-owner lookup table and local cubes share
         // the camera binding and survive window resizes.
-        const VkDeviceSize header = 64 + sizeof(m_field.changes);
+        const VkDeviceSize header = cameraHeader;
         const VkDeviceSize bytes = m_radianceProbe.sizeInBytes();
         VkDeviceSize total = header + bytes;
         if (m_splats && (!m_probeRoots.empty() ||
@@ -933,12 +930,7 @@ void RayRenderer::updateStorage(QVulkanDeviceFunctions* dev,VkCommandBuffer cmd,
 void RayRenderer::applyCamera(const parametric::SceneCamera& camera) {
     const auto& target = camera.target;
     const double x = camera.eye[0] - target[0], y = camera.eye[1] - target[1], z = camera.eye[2] - target[2];
-    m_camera.targetX = target[0];
-    m_camera.targetY = target[1];
-    m_camera.targetZ = target[2];
-    m_camera.distance = std::hypot(x, y, z);
-    m_camera.azimuth = std::atan2(x, z);
-    m_camera.elevation = std::atan2(y, std::hypot(x, z));
+    m_camera.circle(QVector3D(target[0], target[1], target[2]), std::hypot(x, y, z), std::atan2(x, z), std::atan2(y, std::hypot(x, z)));
     if (m_land) m_land->cameraFromStart();
 }
 
@@ -1140,8 +1132,8 @@ void RayRenderer::uploadMeshInstances(VkCommandBuffer cmd) {
     if (!m_field.pose) {
         // Freeze the grid in world space across orbits. Its outer cells
         // also contain everything beyond the initial scene enclosure.
-        const float target[] = {m_camera.targetX, m_camera.targetY, m_camera.targetZ};
-        const float radius = std::max(.01f, m_camera.distance);
+        const auto target = m_camera.target();
+        const float radius = std::max(.01f, m_camera.distance());
         for (int j = 0; j < 3; ++j) {
             grid.origin[j] = target[j] - radius;
             grid.scale[j] = 4.f / radius;
@@ -2596,9 +2588,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     part.start();
     if (m_land) {
         uploadMeshInstances(cmdBuf);
-        parametric::Vec3 eye;
-        m_camera.getPosition(eye.x, eye.y, eye.z);
-        m_land->update(cmdBuf, {eye.x, eye.y, eye.z});
+        m_land->update(cmdBuf, m_camera.position());
         m_landChanged = m_land->replanted;
         m_landMoved |= m_land->replanted;
         m_treeDirty |= m_land->replanted;
@@ -2620,7 +2610,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         scheduleProbes(cmdBuf);
         if (probes.dirty) {
             updateStorage(m_devFuncs, cmdBuf, m_cameraHistoryBuffer, probes.table.size()*sizeof(probes.table[0]),
-                          probes.table.data(), 64 + sizeof(m_field.changes) + m_radianceProbe.sizeInBytes());
+                          probes.table.data(), cameraHeader + m_radianceProbe.sizeInBytes());
             probes.dirty = false;
         }
     }
@@ -2703,16 +2693,16 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 
     // Previous position is used only to prioritize world-space refinement.
     {
-        float cur[6] = {pc.camPosX, pc.camPosY, pc.camPosZ, pc.camTargetX, pc.camTargetY, pc.camTargetZ};
-        if (!m_prevCamValid) { memcpy(m_prevCam, cur, sizeof(cur)); m_prevCamValid = true; }
+        const QVector3D cur[3]{{pc.camPosX, pc.camPosY, pc.camPosZ}, aim, m_camera.over()};
+        if (!m_prevCamValid) { std::copy_n(cur, 3, m_prevCam); m_prevCamValid = true; }
         struct {
             float prevPos[4], prevTarget[4], projector[4];
             uint32_t source, lensSampling, lensSamples, pose;
+            float up[4], prevUp[4];
             LightField::Changes changes;
         } hist{};
-        static_assert(sizeof(hist) == 64 + sizeof(m_field.changes));
-        memcpy(hist.prevPos, m_prevCam, 3 * sizeof(float));
-        memcpy(hist.prevTarget, m_prevCam + 3, 3 * sizeof(float));
+        static_assert(sizeof(hist) == cameraHeader);
+        for (int k = 0; k < 3; ++k) hist.prevPos[k] = m_prevCam[0][k], hist.prevTarget[k] = m_prevCam[1][k], hist.prevUp[k] = m_prevCam[2][k], hist.up[k] = cur[2][k];
         hist.prevPos[3] = m_camera.filmScale;
         hist.prevTarget[3] = m_render.focusDistance;
         hist.projector[3] = preview ? 0.f : m_render.aperture * .5f;
@@ -2729,7 +2719,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             hist.projector[2] = s.pitch;
         }
         updateStorage(m_devFuncs,cmdBuf,m_cameraHistoryBuffer,sizeof(hist),&hist);
-        memcpy(m_prevCam, cur, sizeof(cur));
+        std::copy_n(cur, 3, m_prevCam);
     }
 
     // Never import camera samples from another view, edit, or pupil.
@@ -4055,12 +4045,8 @@ void RayWindow::checkScreenshotReady() {
 }
 
 void RayRenderer::resetPhysicsCamera() {
-    m_camera = {};
+    m_camera.circle({0, -.16f, 0}, m_physics->scene().view == "close" ? 5.9f : 8.7f, 0, .12f);
     m_camera.filmScale = 24.f / m_render.focalLength;
-    m_camera.distance = m_physics->scene().view == "close" ? 5.9f : 8.7f;
-    m_camera.elevation = .12f;
-    m_camera.azimuth = 0;
-    m_camera.targetY = -.16f;
 }
 
 void RayRenderer::initPhysics(const parametric::PhysicsScene& scene) {

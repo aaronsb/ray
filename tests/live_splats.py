@@ -313,6 +313,46 @@ def test_background_between_splats(folder):
         colors = [sum(d for d, _ in part) / sum(c for _, c in part) for part in (thin, thick)]
         print(f"{name}: leaves of {colors[0]:.0f} where thin and {colors[1]:.0f} where thick")
         assert min(colors) > 50 and max(colors) < 1.06*min(colors), f"{name}: splats dim the background by something else than they cover"
+def test_leaves_without_sun(folder):
+    """Merged leaves get as much sky light as single ones, also in a scene that has no sun."""
+    random.seed(4)
+    corners = []
+    for _ in range(4000):  # leaves that face any way, smaller than a pixel
+        at = [random.gauss(0, 8) for _ in range(3)]
+        corners += [[k + random.gauss(0, .25) for k in at] for _ in range(3)]
+    (folder / "leaves.obj").write_text("".join("v %.4f %.4f %.4f\n" % tuple(v) for v in corners) +
+                                       "".join(f"f {k} {k + 1} {k + 2}\n" for k in range(1, len(corners), 3)))
+    # Levels need 32 meshes. All but one stand behind the camera.
+    copies = "".join(f"(instance leaves (at {40*k - 620} 0 900) leaf)\n" for k in range(31))
+    colors = {}
+    for ground in (0, .8):
+        scene = folder / f"leaves-{ground}.scene"
+        scene.write_text(f"""(physics off)
+(sun (intensity 0) (ambient 1)) (background {ground} {ground} {ground})
+(render (caustics off) (focal-length 12)) (camera (at 0 0 0) (target 0 0 -10))
+(material leaf (type diffuse) (rgb 0.5 0.5 0.5))
+(obj-mesh leaves "leaves.obj") (instance leaves (at 0 0 -75) leaf)
+{copies}""")
+        with Viewer(scene) as viewer:
+            traced = viewer.image(folder / "leaves-traced.png")
+            viewer.send("splat-levels", True)
+            viewer.wait(lambda: "Splat levels:" in viewer.output())
+            viewer.send("level-pixels", 1, .6)
+            time.sleep(2)  # on a busy machine, commands take a moment to show
+            levels = viewer.image(folder / "leaves-levels.png")
+            viewer.send("splat-levels", False)
+            viewer.send("show-splats", True)
+            viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+            time.sleep(2)
+            live = viewer.image(folder / "leaves-live.png")
+        assert difference(traced, levels) > .05 and difference(levels, live) > .05, "The leaves were not drawn in three ways"
+        colors[ground] = [ImageStat.Stat(shot).mean[1] for shot in (levels, live)]
+        empty = traced.getpixel((2, 2))[1]
+    # Of a bright background the leaves hide the share that they cover. Before
+    # a black one they show their color on that share alone.
+    levels, live = (dark / (1 - (bright - dark) / empty) for dark, bright in zip(*colors.values()))
+    assert .9 * live < levels < 1.1 * live, f"Merged leaves have a color of {levels:.0f}, single ones {live:.0f}"
+    print(f"Leaves without a sun: {levels:.0f} merged, {live:.0f} as live splats.")
 
 
 def test_reload(folder):
@@ -345,4 +385,5 @@ if __name__ == "__main__":
         test_moving_mesh_keeps_bounce_light(Path(folder))
         test_bodies_dropped_after_placing(Path(folder))
         test_background_between_splats(Path(folder))
+        test_leaves_without_sun(Path(folder))
         test_reload(Path(folder))
