@@ -261,7 +261,8 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
             const auto p = where(double(k) / pieces);
             const auto next = view.project(p);
             const QRectF room = QRectF(rect()).adjusted(-4e3, -4e3, 4e3, 4e3);
-            if (before && next && room.contains(*before) && room.contains(*next)) g.setPen(color(p)), g.drawLine(*before, *next);
+            const auto bare = before && next ? QRectF(*before, *next).normalized().adjusted(0, 0, 1, 1) : QRectF();
+            if (before && next && bare.intersects(rect()) && room.contains(*before) && room.contains(*next)) g.setPen(color(p)), g.drawLine(*before, *next);
             before = next;
         }
     };
@@ -273,9 +274,9 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     const double wide = 1.2 * std::max(width(), height()) / view.scale, rough = wide / 12, ten = std::pow(10, std::floor(std::log10(rough)));
     const double cell = ten * (rough / ten < 2 ? 2 : rough / ten < 5 ? 5 : 10);
     const double x0 = std::round(view.target[0] / cell) * cell, z0 = std::round(view.target[2] / cell) * cell;
-    for (int k = -8; k <= 8; ++k)
+    for (int k = -20; k <= 20; ++k)
         for (const bool along : {true, false})
-            trace(16, [&](double t) { const double s = (2 * t - 1) * 8 * cell; return along ? Vec{x0 + s, level, z0 + k * cell} : Vec{x0 + k * cell, level, z0 + s}; }, [&](const Vec&) { return quiet; });
+            trace(40, [&](double t) { const double s = (2 * t - 1) * 20 * cell; return along ? Vec{x0 + s, level, z0 + k * cell} : Vec{x0 + k * cell, level, z0 + s}; }, [&](const Vec&) { return quiet; });
 
     const auto passing = link.now["passing"];
     const auto pale = [&](const QString& id) { return passing.isArray() && id != at && !passing.toArray().contains(id); };
@@ -297,7 +298,8 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         if (size > 0) {
             const auto over = b.id == at ? accent : pale(b.id) ? faint : thin;
             // What lies below the plane is fainter.
-            trace(180, [&](double t) { return middle + b.path.at(2 * pi * t) * size; }, [&](const Vec& p) { return p[1] < middle[1] ? mixed(over, page, .55) : over; });
+            // From close up a large orbit needs more pieces, or it shows corners.
+            trace(std::clamp(int(size * view.scale * .6), 180, 6000), [&](double t) { return middle + b.path.at(2 * pi * t) * size; }, [&](const Vec& p) { return p[1] < middle[1] ? mixed(over, page, .55) : over; });
             trace(1, [&](double t) { return Vec{place[0], place[1] + t * (middle[1] - place[1]), place[2]}; }, [&](const Vec&) { return faint; });
         }
         const auto spot = view.project(place);

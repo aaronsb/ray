@@ -139,6 +139,11 @@ int main(int argc, char** argv) {
     check(sent == QStringList{"at p4"} && near(middle.x(), 620, 1) && near(middle.y(), 310, 1), "the view does not go to p4");
     check(place("body", "p4.m1").x() > 0 && place("body", "p4.m2").x() > 0, "the moons do not come up");
     keep("p4");
+    QElapsedTimer drawing;
+    drawing.start();
+    for (int k = 0; k < 20; ++k) pane.repaint();
+    check(drawing.elapsed() < 20 * 50, QString("a picture takes %1 ms").arg(drawing.elapsed() / 20.));
+    if (argc > 2) printf("%.1f ms for a picture at p4\n", double(drawing.elapsed()) / 20);
     sent.clear(), mouse(QEvent::MouseButtonDblClick, middle), mouse(QEvent::MouseButtonRelease, middle);
     check(sent.contains("go p4"), "a double click does not go there: " + sent.join(", "));
     sent.clear(), click(place("path", "star"));
