@@ -352,6 +352,7 @@ int main(int argc, char** argv) {
         const auto wrong = findScene("pendnat", root), none = findScene("qqqqqqqqqq", root);
         CHECK(wrong.file.isEmpty() && wrong.problem.contains("Did you mean pendant") && none.file.isEmpty() && none.problem.contains("cornell"));
         // A whole name wins over a part, and a part does when it fits one scene.
+        CHECK(findScene("qqqqqqqqqq", root, "See there.").problem.endsWith(". See there."));
         CHECK(findScene("gumbal", root).problem.startsWith("gumbal could be gumballs or gumballs-outdoors.") && findScene("gumballs", root).file == root.absoluteFilePath("physics/gumballs.scene"));
         CHECK(findScene("Meadow", root).file == root.absoluteFilePath("planet/cornell-meadow.scene") && findScene("", root).file.isEmpty());
         CHECK(findScene("teapot-patches", root).file.isEmpty()); // only data

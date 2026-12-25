@@ -48,11 +48,12 @@ inline QStringList sceneNames(const QDir& root) {
 
 // The scene that somebody means: a file, or the name of one below the scene
 // folder, with or without its folder and ending. A whole name wins over a part
-// of one, as in ./play.
+// of one, as in ./play. When nothing is like the name, the answer has all of
+// them, or `list` where something else shows them.
 struct FoundScene {
     QString file, problem;
 };
-inline FoundScene findScene(const QString& name, const QDir& root) {
+inline FoundScene findScene(const QString& name, const QDir& root, const QString& list = {}) {
     if (QFileInfo(name).isFile()) return {name, {}};
     const auto files = playableScenes(root);
     QStringList same, parts, names;
@@ -68,7 +69,7 @@ inline FoundScene findScene(const QString& name, const QDir& root) {
     if (same.size() > 1) return {{}, name + " could be " + sceneNames(same, files).join(" or ") + ". Give more of the name."};
     const auto near = closest(QFileInfo(name).completeBaseName(), names);
     const auto start = "There is no scene file and no scene " + name + " below " + root.absolutePath() + ".";
-    return {{}, near.isEmpty() ? start + " The scenes are " + names.join(", ") + "." : start + " Did you mean " + near.join(" or ") + "?"};
+    return {{}, near.isEmpty() ? start + " " + (list.isEmpty() ? "The scenes are " + names.join(", ") + "." : list) : start + " Did you mean " + near.join(" or ") + "?"};
 }
 
 // The scenes by folder, each with the first line of its file, and a mark at the

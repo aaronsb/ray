@@ -271,7 +271,7 @@ bool SceneSession::command(const QJsonArray& args) {
             return true;
         }
         if (const auto now = here ? here() : commands::Here{}; now.exporting) return refuse(commands::noEffect(args, now));
-        const auto found = findScene(args[1].toString(), root);
+        const auto found = findScene(args[1].toString(), root, tr("Type scene for the list."));
         if (found.file.isEmpty()) return refuse(found.problem);
         return open(found.file) || refuse(tr("%1 did not open, and the scene stays as it was.").arg(found.file));
     }

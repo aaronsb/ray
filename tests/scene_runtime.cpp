@@ -1256,6 +1256,7 @@ int main(int argc, char** argv) {
     {
         const int before = loads;
         CHECK(session.run("scene weather").startsWith("weather could be weather-") && session.run("scene pendnat").contains("Did you mean pendant"));
+        CHECK(session.run("scene qqqqqqqqqq").endsWith("Type scene for the list."));
         CHECK(session.run("scene").isEmpty() && session.command({"scene"}) && !session.command({"scene", 7}));
         session.here = [] { commands::Here h; h.exporting = true; return h; };
         CHECK(session.run("scene pendant").contains("cancel-export"));
