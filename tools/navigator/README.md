@@ -93,3 +93,26 @@ Between rows of one system a line joins each body with itself, and it stands upr
 - The rows for tuning leave out rings.
 - The figure needs a radius for each body and takes distance as the order along the line. Data without them, such as a family over some generations, get a table only.
 - At most eight minors stand in a column, and the figure says how many more there are.
+
+## The light at a body
+
+`spectrum.py --serve` draws which part of the light becomes which color on the screen. It stays and draws one picture after another, as `navigator.py` does, but each line of standard input is an object. What a line leaves out stays as it was, and a line with a mistake changes nothing.
+
+```json
+{"width": 1280, "mode": "dark", "raw": "/dev/shm/x/light", "map": "/dev/shm/x/map", "body": "p12", "star": "star", "kelvin": 5747, "light": 0.986, "air": null,
+ "mapping": "vegetation", "exposure": "camera", "stops": -1, "mappings": [{"name": "vegetation", "title": "Vegetation", "ranges": [],
+ "bands": [{"at": 850, "width": 100, "falloff": 20, "to": 610}, {"at": 660, "width": 40, "falloff": 10, "to": 549}, {"at": 560, "width": 40, "falloff": 10, "to": 465}]}]}
+```
+
+The answer is `{"done": FILE}` once all files are whole, or `{"error": "why"}`.
+
+| Key | What it says |
+| --- | --- |
+| `raw`, `draw` | the dark picture as bare bytes, 4 for each pixel, or `NAME-dark.png` and `NAME-light.png`, by `mode` |
+| `map` | a file for the size of the picture and its `places`, what can be clicked: a `mapping`, an `exposure`, and `stops` as one scale whose value goes evenly from its left edge to its right one |
+| `kelvin`, `light` | the temperature of the star, and the light at the body, where that of Earth is 1 |
+| `air` | `"earth"` for the table in [air.csv](air.csv), `"none"` if there is no air, `null` if nobody knows. Then the figure shows the light of the star and says so |
+| `mappings`, `mapping` | all that can be chosen, and the chosen one. A band goes to one wavelength of the screen, a range `from` two `to` two others. All in nm, and `falloff` is the slope on both sides. Of a range, the figure shows what it has room for, and a band outside of it stands in the table as beyond. A mapping that makes no sense is left out, and says why if it is chosen. `note` is a sentence below the figure |
+| `drawn` | the mapping that Ray draws, `"eye"` if left out. If another one is chosen, the figure says that Ray does not draw it |
+
+What an eye sees is filled, and everything else is lines. Each range beyond has a pattern and a color of its own. `python3 tools/navigator/spectrum_test.py` checks the program.
