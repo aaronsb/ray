@@ -103,7 +103,7 @@ def draw(options, read):
         save(figure, options.draw, [options.mode] if options.mode else ["dark", "light"])
 
 
-def serve(parser):
+def serve(parser, draw):
     """Draws one picture after another. A mistake is an answer and ends nothing."""
     kept = {}
 
@@ -137,21 +137,30 @@ def serve(parser):
         print(json.dumps(answer), flush=True)
 
 
-def main():
-    parser = arguments()
-    options = parser.parse_args()
-    if options.serve:
-        serve(parser)
-    elif options.draw or options.raw:
-        draw(options, System.read)
-    else:
-        print("\n\n".join(wells.table(System.read(path), options.by == "orbit") for path in options.files))
+def tables(options):
+    print("\n\n".join(wells.table(System.read(path), options.by == "orbit") for path in options.files))
 
 
-if __name__ == "__main__":
+def run(parser, draw, name, tables=None):
+    """What all programs here do with their options. tables answers if nobody asks for a picture."""
     try:
-        main()
+        words = sys.argv[1:]
+        if "--serve" in words and len(words) == 1:
+            return serve(parser, draw)
+        options = parser.parse_args(words)
+        if options.serve:
+            serve(parser, draw)
+        elif options.draw or options.raw or getattr(options, "map", None) and not tables:
+            draw(options, System.read)
+        elif tables:
+            tables(options)
+        else:
+            raise ValueError("--draw NAME or --raw FILE is missing")
     except BrokenPipeError:  # head has seen enough
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     except (ValueError, OSError) as e:
-        sys.exit(f"navigator: {e}")
+        sys.exit(f"{name}: {e}")
+
+
+if __name__ == "__main__":
+    run(arguments(), draw, "navigator", tables)
