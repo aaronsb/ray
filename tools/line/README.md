@@ -47,6 +47,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
 - The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %.
+- **Pictures that are missing are drawn**, once somebody watches: after a change, or for any seed. [tools/plate](../plate) does it on at most four cores, behind everything else, first for the body one looks at and what circles it. A newer change ends what it makes useless. Each picture is kept under a name made from all that it was drawn from ([pictures.cpp](pictures.cpp)), so none can show a body as it no longer is, and `undo` finds the earlier ones at once. `--plate ""` turns it off.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## What Ray shows

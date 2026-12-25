@@ -14,15 +14,16 @@ enable_testing()
 add_subdirectory(../system generator)
 set(LOOKS ${ROOT}/tools/looks CACHE PATH "What makes a scene for Ray from the bodies")
 add_subdirectory(${LOOKS} looks)
+add_subdirectory(../plate pictures)
 
 # These three files are Ray's. README.md says what else ties this folder to it.
 set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp ${ROOT}/src/apps/ray/stats.cpp)
-add_executable(ray_line main.cpp line.cpp filter.cpp ray.cpp screen.cpp ${SHARED})
+add_executable(ray_line main.cpp line.cpp filter.cpp pictures.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")
 target_link_libraries(ray_line PRIVATE looks Qt6::Gui Qt6::Network)
 add_executable(ray_navigator window.cpp panes.cpp)
 target_link_libraries(ray_navigator PRIVATE Qt6::Widgets Qt6::Network)
-add_dependencies(ray_line system ray_navigator)
+add_dependencies(ray_line system plate ray_navigator)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

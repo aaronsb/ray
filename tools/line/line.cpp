@@ -362,7 +362,7 @@ void Line::findPlates() {
     QStringList same;
     for (const auto& b : bodies)
         if (first[state.seed].value(b.id) == b.data) same << b.id;
-    if (pictures) plates = pictures(state.seed, data(), same);
+    if (pictures) plates = pictures(state.seed, data(), same, state.at);
 }
 void Line::renew() {
     findPlates();

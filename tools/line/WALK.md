@@ -10,7 +10,7 @@ Type into the large line at the bottom of the window. A click does the same as a
 ./build-line/ray_line tools/system/kept-190.jsonl --navigator --shown p12
 ```
 
-[README.md](README.md) says how to build it. Step 5 also needs Ray itself, built in `build`, since that build makes the plants. `--plates FOLDER` fills the row of squares with pictures of the planets.
+[README.md](README.md) says how to build it. Step 5 also needs Ray itself, built in `build`, since that build makes the plants. The pictures of the planets are drawn while you look, within a few seconds.
 
 At the left stands a star, and beside it the ten planets that circle it, from the inside out. Below them are their moons, and a table. A `*` before a value means drawn: dice decided it. A `=` means that it follows from other values.
 
@@ -45,7 +45,7 @@ The answer lists what followed, first at the star and then at p12: the star is o
 
 p12 lies on its side, and before the change its summers thawed the water. Each row can be asked for: `why p12.warmth`, `why p12.water`, `why p12.white`.
 
-If there were pictures of the planets, they are gone, because they showed the old ones. Type `undo`, and all of it comes back.
+The pictures of the planets change too. They are drawn anew one after another, which takes a few seconds, and p12 turns white. Type `undo`, and all of it comes back.
 
 With masses in between, the climate can still get colder with more light, which is a known fault of the model.
 

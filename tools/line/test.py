@@ -321,7 +321,7 @@ class Navigator:
 def two_navigators(folder):
     plates = folder / "plates"
     plates.mkdir()
-    with Whole(folder, "--plates", str(plates)) as whole:
+    with Whole(folder, "--plates", str(plates), "--plate", "") as whole:
         one, two = Navigator(folder), Navigator(folder)
         try:
             assert one.follows("star", plates=0)["places"] == two.follows("star", plates=0)["places"] > 20
@@ -422,11 +422,120 @@ def in_a_terminal(pictures):
     os.close(screen)
 
 
+SLOW_PLATE = """#!/usr/bin/env python3
+import os, subprocess, sys, time
+with open("{folder}/plate.pids", "a") as f: print(os.getpid(), *sys.argv[3:], file=f)
+data = sys.stdin.buffer.read()
+for one in sys.argv[3:]:
+    time.sleep(.25)
+    if one == "p13": print("plate: p13 for the test", file=sys.stderr)
+    else: subprocess.run(["{plate}", *sys.argv[1:3], one], input=data)
+"""
+
+
+def pictures(folder):
+    """They come after any change, one by one, and never show a body as it no longer is."""
+    slow = folder / "plate.py"
+    slow.write_text(SLOW_PLATE.format(folder=folder, plate=BUILD / "plate"))
+    slow.chmod(0o755)
+    right = {}  # by the bodies: what their pictures have to be
+
+    def drawn(bodies):
+        key = json.dumps(bodies)
+        if key not in right:
+            with tempfile.TemporaryDirectory() as fresh:
+                ids = [b["id"] for b in bodies if b["kind"] != "ring" and b["id"] != "p13" and b.get("class", {}).get("value")]
+                subprocess.run([BUILD / "plate", "--fill", fresh, *ids], input="\n".join(map(json.dumps, bodies)), text=True, check=True, stdout=subprocess.DEVNULL)
+                right[key] = {f.stem: f.read_bytes() for f in Path(fresh).iterdir()}
+        return right[key]
+
+    with Whole(folder, "--plate", str(slow)) as whole:
+        one = Visitor(folder / "s", "one")
+        until(one.heard, "silence")
+        runs = lambda: [line.split() for line in whole.read("plate.pids").splitlines()]
+        bodies = lambda: next(a["now"]["bodies"] if "now" in a else a["to"] for a in reversed(one.heard()) if "now" in a or a.get("changed") == "bodies")
+        place = Path(one.heard()[0]["now"]["plates"])
+
+        samples = []  # what there was to see, looked at later, since that takes longer than drawing
+
+        def shows():
+            """How many there are."""
+            files = {}
+            for f in place.iterdir():
+                try:
+                    files[f.stem] = f.read_bytes()
+                except FileNotFoundError:
+                    pass  # it has just gone
+            samples.append((bodies(), files))
+            until(lambda: sum(alive(int(run[0])) for run in runs()) <= 4, "too many draw at once", 2)
+            return len(files)
+
+        def all_there():
+            until(lambda: shows() == count, "pictures are missing", 30)
+            time.sleep(.3)
+            shows()
+            # The folder is ready a moment before the bodies are told, so a sample may also fit the next ones.
+            for (was, files), (then, _) in zip(samples, samples[1:] + samples[-1:]):
+                wrong = [id for id, data in files.items() if data not in (drawn(was).get(id), drawn(then).get(id))]
+                assert not wrong, f"{wrong} show another state"
+            assert samples[-1][1].keys() == drawn(bodies()).keys()
+            samples.clear()
+
+        count = 15  # without p13
+        all_there()
+        assert {run[1] for run in runs()} == {"star", *[b["id"] for b in bodies() if b.get("parent") == "star"][:3]}, "what one looks at does not come first"
+        until(lambda: any(a.get("said") == "plate: p13 for the test" for a in one.heard()), "nobody hears what cannot be drawn")
+        assert len(runs()) == 4, "what cannot be drawn is tried again"
+
+        # A change, and another one while the pictures come.
+        first = bodies()
+        one.send("state star.mass 0.6 sun")
+        until(lambda: bodies() != first and 2 < shows() < count, "no pictures come after a change")
+        small = bodies()
+        one.send("state star.mass 0.8 sun")
+        until(lambda: bodies() not in (first, small) and len(runs()) == 12, "nothing is drawn after a second change")
+        until(lambda: not any(alive(int(run[0])) for run in runs()[:8]), "it goes on drawing what nobody needs", .5)
+        until(lambda: 0 < shows() < count, "no pictures come after a second change")
+        all_there()
+        assert drawn(first)["p12"] != drawn(small)["p12"] != drawn(bodies())["p12"], "the change does not show at all"
+
+        # Back again. What was drawn once is there at once.
+        one.send("undo")
+        until(lambda: bodies() == small and shows() > 2, "undo brings no pictures")
+        all_there()
+        before = len(runs())
+        one.send("undo")
+        until(lambda: bodies() == first, "undo does not work")
+        until(lambda: shows() == count, "the first pictures are not there at once", 1)
+        all_there()
+        assert len(runs()) == before, "it draws what is there already"
+
+        # Craters follow from the age of the star, though no planet says so.
+        old = drawn(first)
+        one.send("state star.age 0.5")
+        until(lambda: any("star.age" in str(a.get("line")) for a in one.heard()) and bodies() != first, "the star does not change")
+        all_there()
+        assert drawn(bodies())["p2"] != old["p2"], "the age does not show"
+        one.send("undo")
+        until(lambda: bodies() == first, "undo does not work")
+        all_there()
+        before = len(runs())
+
+        # The body one looks at, and what circles it, come first.
+        one.send("at p4")
+        one.send("state star.mass 0.9 sun")
+        until(lambda: len(runs()) == before + 4, "nothing is drawn")
+        assert {run[1] for run in runs()[before:]} == {"p4", "p4.m1", "p4.m3", "p4.m2"}, runs()[before:]
+        whole.run.send_signal(signal.SIGTERM)
+        whole.run.wait(10)
+        until(lambda: not any(alive(int(run[0])) for run in runs()), "something draws on after the end")
+
+
 def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, with_windows, two_navigators, killed):
+    for part in (by_socket, with_windows, two_navigators, pictures, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

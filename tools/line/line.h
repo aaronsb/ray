@@ -30,7 +30,8 @@ class Line {
     std::function<QStringList(const QJsonArray& bodies, const QString& of)> places; // the same without a file: where one can go there, or nothing
     // A folder with pictures of the bodies that have one now, as ID.png, or
     // nothing. same: those that are as they were before anybody stated anything.
-    std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same)> pictures;
+    // at: the one that somebody looks at.
+    std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same, const QString& at)> pictures;
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
     std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
 
