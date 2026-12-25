@@ -98,8 +98,8 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
     }
     // Until there are rays, take half, or the share of the wide cell.
     float guess = broad.x > 0u ? float(broad.y)/float(broad.x) : .5, lean = max(0.,3.-.4*float(rays.x));
-    float bodies = bodyShare(p,normalize(s.at-p),max(0.,length(s.at-p)-s.radius-.01),.7*s.radius/max(1.e-3,length(s.at-p)));
-    return bodies*(float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    float past = bodyShare(p,normalize(s.at-p),max(0.,length(s.at-p)-s.radius-.01),.7*s.radius/max(1.e-3,length(s.at-p)));
+    return past*(float(rays.y)+lean*guess)/(float(rays.x)+lean);
 }
 
 // About how much light all lamps bring to a place, from a few groups.
@@ -141,7 +141,7 @@ vec3 lampLight(vec3 p, vec3 n) {
         vec3 light = s.light*beamShare(s,-d)/(far*far)*lit;
         float worth = dot(light,eye)/stepHere;
         if (worth <= 0.) continue;
-        if (worth > 1. && movesNow(s)) bodyMoves = true;
+        if (bodies && worth > 1. && movesNow(s)) bodyMoves = true;
         sum += light*(worth < .25 ? .6 : lampSeen(p,n,k,worth,far));
     }
     return sum;
@@ -166,7 +166,7 @@ vec3 lampsInView(vec3 color, vec3 from, vec3 dir, inout float depth) {
         if (past || shape || along <= 0. || along > nearest || off2 > wide*wide) continue;
         // Its light, spread over the disk that is drawn.
         vec3 seen = s.light*beamShare(s,-dir)/(PI*wide*wide);
-        if (movesNow(s)) showBody(s.own);
+        if (bodies && movesNow(s)) showBody(s.own);
         if (wide <= s.radius) { color = seen; nearest = depth = along; }
         else color += seen;
     }

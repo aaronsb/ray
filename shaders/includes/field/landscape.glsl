@@ -52,7 +52,7 @@ float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,su
 // The share of the sky that they leave open, with a sphere in place of each.
 float bodySky(vec3 p, vec3 n) {
     float open = 1.;
-    if ((seenMeshes & bodyMeshes) == 0u) return open; // light that is stored
+    if (!bodies || (seenMeshes & bodyMeshes) == 0u) return open; // light that is stored
     for (uint k=0u, i=0u; k<bodyRange.z; i=bodyEnd[k++]) {
         if (distance(p,bodyBall[k].xyz) > bodyBall[k].w+3.) continue;
         for (; i<bodyEnd[k]; ++i) {
@@ -76,7 +76,7 @@ bool mayMeet(vec3 at, float radius, vec3 p, vec3 dir, float far, float off) {
 }
 // The share of such light that they let through.
 float bodyShare(vec3 p, vec3 dir, float far, float off) {
-    if ((seenMeshes & bodyMeshes) == 0u) return 1.;
+    if (!bodies || (seenMeshes & bodyMeshes) == 0u) return 1.;
     bool meets = false, moves = false;
     for (uint k=0u, i=0u; k<bodyRange.z && !moves; i=bodyEnd[k++]) {
         if (!mayMeet(bodyBall[k].xyz,bodyBall[k].w,p,dir,far,off)) continue;
@@ -371,7 +371,7 @@ float heldSun(vec3 p, vec3 n, vec3 sun, uint surface) {
 // With the shadows of bodies that fall. Light on one of them is new in every
 // frame, since it turns.
 float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
-    if (bodyRange.z == 0u) return heldSun(p,n,sun,surface);
+    if (!bodies || bodyRange.z == 0u) return heldSun(p,n,sun,surface);
     if (ofBody(surface)) return sunShareNow(p,sun);
     float share = bodyShare(p,sun,T_MAX,tan(pc.sunAngularRadius));
     if (share == 0.) return 0.;

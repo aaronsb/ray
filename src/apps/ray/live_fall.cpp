@@ -105,6 +105,8 @@ Transform RayRenderer::LiveFall::toScene(const Vec& at, const Quat& turn) const 
 bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carried) {
     const auto kind = std::find(std::begin(names), std::end(names), what);
     if (kind == std::end(names)) return false;
+    r.m_window->requestUpdate();
+    if (!r.bodiesReady()) return waiting.push_back({what, bool(carried)}), true;
     const auto& land = *r.m_land;
     if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
     if (!fall) {
@@ -137,6 +139,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
 }
 
 std::string RayRenderer::LiveFall::tell() const {
+    if (!waiting.empty()) return "The shaders for things are still being made. What you have thrown follows.";
     if (!count()) return "Nothing has been dropped.";
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
@@ -155,6 +158,7 @@ std::string RayRenderer::LiveFall::tell() const {
 
 void RayRenderer::LiveFall::clear() {
     if (fall) fall->clear();
+    waiting.clear();
     rests.clear(), moved.clear();
     r.m_treeDirty = true;
     r.markCameraMotion();
@@ -162,9 +166,13 @@ void RayRenderer::LiveFall::clear() {
 }
 
 void RayRenderer::LiveFall::advance(double seconds) {
+    // What came before the shaders were there.
+    if (!waiting.empty() && r.bodiesReady())
+        for (const auto& [what, thrown] : std::exchange(waiting, {})) drop(what, thrown ? &r.m_walkSpeed : nullptr);
     // The view does not start anew. Only pixels where a body or its shadow
     // moves do, see bodyMoves in field/landscape.glsl.
     if (!running()) return;
+    if (!count()) return r.m_window->requestUpdate();
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
     fall->viewer = r.m_land->frame.toWorld({eye.x, eye.y, eye.z});
@@ -241,15 +249,20 @@ bool RayRenderer::lampShows(const std::string& what, std::string* remark) const 
     return false;
 }
 
+bool RayRenderer::fell(bool done, std::string* remark) const {
+    if (done && remark && m_falls->waits()) *remark = "The shaders for things are still being made. It follows as soon as they are there.";
+    return done;
+}
+
 bool RayRenderer::drop(const std::string& what, std::string* remark) {
     if (!m_falls || exporting() || !lampShows(what, remark)) return false;
     if (what == "nothing") return m_falls->clear(), true;
-    return m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what);
+    return fell(m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what), remark);
 }
 
 bool RayRenderer::toss(const std::string& what, std::string* remark) {
     if (!m_falls || exporting() || !lampShows(what, remark)) return false;
-    return m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what, &m_walkSpeed);
+    return fell(m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what, &m_walkSpeed), remark);
 }
 
 std::string RayRenderer::bodies() const { return m_falls ? m_falls->tell() : std::string(); }

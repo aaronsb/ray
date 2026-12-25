@@ -6,7 +6,8 @@
 
 // Falling bodies on a land, in the picture. Fall simulates them. This reads
 // their positions once per frame and moves their instances. Without bodies it
-// costs memory for three small meshes, and no time.
+// costs memory for three small meshes, and no time: the shaders for bodies are
+// others, which are made in the background and used while there are any.
 struct RayRenderer::LiveFall {
     LiveFall(RayRenderer& renderer, float bounce);
     // Puts a thing in front of the camera: ball, box, teapot or lamp. Thrown,
@@ -17,13 +18,14 @@ struct RayRenderer::LiveFall {
     void clear();
     std::string tell() const; // what there is, one line for each body
     void advance(double seconds);
-    bool running() const { return fall && fall->running(); }
+    bool running() const { return !waiting.empty() || (fall && fall->running()); }
     // Into the scene as it lies now, after the land has moved it.
     void place(VkCommandBuffer cmd);
     // Ground and trunks around the walker, so high above the ground. False while
     // they are not solid.
     bool surround(Walker& walker, float above);
     void leave(Walker& walker) { around.forget(walker); } // for another place
+    bool waits() const { return !waiting.empty(); } // something, for the shaders
     uint32_t count() const { return fall ? uint32_t(fall->count()) : 0; }
 
     RayRenderer& r;
@@ -36,6 +38,7 @@ struct RayRenderer::LiveFall {
     std::unique_ptr<Fall> fall;
     std::vector<std::array<float, 3>> pot;
     std::array<uint32_t, 3> meshes{};
+    std::vector<std::pair<std::string, bool>> waiting; // for the shaders: what, and whether it is thrown
     enum Placed : char { Moves, Rests, Hidden }; // in the last frame. The instance of a lamp is hidden once, and then stays there
     std::vector<Placed> rests;
     Vec placedFor{};         // the frame of the scene then

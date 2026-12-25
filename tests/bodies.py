@@ -40,9 +40,16 @@ def bodies(viewer):
     """What Ray says of each body: how far away it is, how fast, how long since its drop, and whether it rests."""
     told = len(viewer.output())
     viewer.send("bodies")
-    viewer.wait(lambda: re.search(r"^(\d+ bod(y|ies) in all|Nothing has been dropped)\.$", viewer.output()[told:], re.M))
+    viewer.wait(lambda: re.search(r"^(\d+ bod(y|ies) in all|Nothing has been dropped|The shaders for things .*)\.$", viewer.output()[told:], re.M))
     lines = re.findall(r"^\d+ (\w+), ([\d.]+) m from the camera, ([\d.]+) m/s, ([\d.]+) s after its drop(, at rest)?$", viewer.output()[told:], re.M)
     return [Body(kind, float(far), float(speed), float(age), bool(rests)) for kind, far, speed, age, rests in lines]
+
+
+def shaders(viewer):
+    """Wait for the shaders that know bodies. They are made after the others, and a driver that has not seen them takes minutes."""
+    viewer.send("drop", "ball")
+    viewer.wait(lambda: bodies(viewer), 400)
+    viewer.send("drop", "nothing")
 
 
 def until_rest(viewer):
@@ -218,6 +225,7 @@ if __name__ == "__main__":
         folder = Path(name)
         with Viewer(meadow(folder), ["--stats", "log"]) as viewer:
             try:
+                shaders(viewer)
                 test_rest_of_picture(viewer, folder)
                 test_trail(viewer, folder)
                 test_shadow(viewer, folder)

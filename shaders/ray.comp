@@ -1341,7 +1341,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         receiver = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
 #ifndef ROOM_FIELD
-        if (hasLand && hitMesh && (meshInstances[hitInstance].flags & 64u) != 0u) showBody(hitInstance);
+        if (bodies && hasLand && hitMesh && (meshInstances[hitInstance].flags & 64u) != 0u) showBody(hitInstance);
 #endif
         if (bounce == 0) {
             frontReceiver = receiver;
@@ -1760,7 +1760,7 @@ void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
     float still = 1.;
 #ifndef ROOM_FIELD
     // Later passes for the same pixel keep what an earlier one found.
-    if (show != showBlocks && hasLand && (pc.fieldFlags & 524288u) != 0u) still = min(bodyMark(),imageLoad(outputImage,pixel).a);
+    if (bodies && show != showBlocks && hasLand && (pc.fieldFlags & 524288u) != 0u) still = min(bodyMark(),imageLoad(outputImage,pixel).a);
 #endif
     if (show == showBlocks && thisPass == 0u) {
         // Splats cover much of the picture. The alpha tells their pixels too,
@@ -1778,7 +1778,7 @@ void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
 // alpha names a shader, so nothing may mark it.
 void markMoving(ivec2 pixel) {
 #ifndef ROOM_FIELD
-    if (show != showBlocks && hasLand && bodyMoves && (pc.fieldFlags & 524288u) != 0u) imageStore(outputImage,pixel,vec4(vec3(0.),bodyMark()));
+    if (bodies && show != showBlocks && hasLand && bodyMoves && (pc.fieldFlags & 524288u) != 0u) imageStore(outputImage,pixel,vec4(vec3(0.),bodyMark()));
 #endif
 }
 
@@ -2313,7 +2313,7 @@ void main() {
         // tail lanes still rendezvous here, but only the first lane writes.
         uint lane = gl_LocalInvocationIndex;
         // The signs tell whether a body moves here, and whether it shows.
-        terms[lane] = vec4(bodyShown != 0u ? -color-1.e-6 : color,bodyMoves ? -weightSum : weightSum);
+        terms[lane] = vec4(bodies && bodyShown != 0u ? -color-1.e-6 : color,bodies && bodyMoves ? -weightSum : weightSum);
         barrier();
         if (!activePupil || sampleIndex != 0) return;
         for (uint i=1u; i<cam.lensSamples; ++i) {

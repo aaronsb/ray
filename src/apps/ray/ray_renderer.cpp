@@ -246,7 +246,7 @@ void RayRenderer::initResources() {
 }
 
 void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                               const void* constants, size_t size, std::function<void(VkPipeline)> keep) {
+                               const void* constants, size_t size, std::function<void(VkPipeline)> keep, bool forBodies) {
     const auto* bytes = static_cast<const char*>(constants);
     auto make = [vk = m_devFuncs, dev = m_window->device(), module, layout, entries = std::move(entries),
                  values = std::vector<char>(bytes, bytes + size)]() -> VkPipeline {
@@ -264,8 +264,17 @@ void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, s
         VkPipeline pipeline{};
         return vk->vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS ? pipeline : VK_NULL_HANDLE;
     };
-    m_making.push_back({std::async(std::launch::async, std::move(make)), std::move(keep)});
+    (forBodies ? m_makingForBodies : m_making).push_back({std::async(std::launch::async, std::move(make)), std::move(keep)});
 }
+
+bool RayRenderer::bodiesReady(bool wait) {
+    if (m_makeForBodies) return false; // the others are not there yet
+    if (!wait && std::any_of(m_makingForBodies.begin(), m_makingForBodies.end(), [](const auto& m) { return m.pipeline.wait_for(std::chrono::seconds(0)) != std::future_status::ready; })) return false;
+    for (auto& m : std::exchange(m_makingForBodies, {})) m.keep(m.pipeline.get());
+    return m_bodyPipelines.whole;
+}
+
+const RayRenderer::Pipelines& RayRenderer::pipelines() const { return m_falls && m_falls->count() ? m_bodyPipelines : m_pipelines; }
 
 // True once all pipelines are there. Waits for them that long, or to the end below zero.
 bool RayRenderer::pipelinesReady(int milliseconds) {
@@ -276,13 +285,16 @@ bool RayRenderer::pipelinesReady(int milliseconds) {
     // Take them over in the order in which they were asked for.
     auto made = std::exchange(m_making, {});
     for (auto& m : made) m.keep(m.pipeline.get());
+    if (milliseconds < 0) m_makeForBodies = {}; // it ends
+    if (const auto more = std::exchange(m_makeForBodies, {})) more();
     for (auto module : std::exchange(m_makingFrom, {})) m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
     if (m_makingSince.elapsed() > 1000) printf("Shaders are ready after %.0f s\n", m_makingSince.elapsed() * 1e-3), fflush(stdout);
     return true;
 }
 
 bool RayRenderer::preparing() const {
-    return std::any_of(m_making.begin(), m_making.end(), [](const auto& m) { return m.pipeline.wait_for(std::chrono::seconds(0)) != std::future_status::ready; });
+    const auto open = [](const auto& m) { return m.pipeline.wait_for(std::chrono::seconds(0)) != std::future_status::ready; };
+    return std::any_of(m_making.begin(), m_making.end(), open) || std::any_of(m_makingForBodies.begin(), m_makingForBodies.end(), open);
 }
 
 // A frame with a few words, made of nothing but filled rectangles, since there
@@ -386,6 +398,7 @@ void RayRenderer::releaseSwapChainResources() {
 void RayRenderer::releaseResources() {
     if (preparing()) printf("The driver still compiles shaders. Ray ends when it is done.\n"), fflush(stdout);
     pipelinesReady(-1);
+    bodiesReady(true);
     if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
     m_splatPass.reset();
     m_livePass.reset();
@@ -423,13 +436,11 @@ void RayRenderer::releaseResources() {
         m_feedbackBuffer = VK_NULL_HANDLE;
         m_feedback = nullptr;
     }
-    if (m_computePipeline) {
-        m_devFuncs->vkDestroyPipeline(dev, m_computePipeline, nullptr);
-        for (const auto& [pass, pipeline] : m_passPipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
-        m_passPipelines.clear();
-        for (auto pipeline : m_shapePipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
-        m_shapePipelines.clear();
-        m_computePipeline = VK_NULL_HANDLE;
+    for (auto* all : {&m_pipelines, &m_bodyPipelines}) {
+        const auto old = std::exchange(*all, {});
+        if (old.whole) m_devFuncs->vkDestroyPipeline(dev, old.whole, nullptr);
+        for (const auto& [pass, pipeline] : old.pass) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
+        for (auto pipeline : old.shapes) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
     }
     if (m_pipelineLayout) {
         m_devFuncs->vkDestroyPipelineLayout(dev, m_pipelineLayout, nullptr);
@@ -1512,6 +1523,7 @@ void RayRenderer::createComputePipeline() {
         uint32_t ownMeshes;
         VkBool32 hasLand;
         VkBool32 shapesMove;
+        VkBool32 bodies;
         uint32_t show;
     };
     const auto& nodes = m_csgScene.nodes();
@@ -1531,6 +1543,7 @@ void RayRenderer::createComputePipeline() {
         m_land ? uint32_t(ownInstances()) : 0,
         bool(m_land),
         m_scene && m_scene->animated.count("shape"),
+        false,
         uint32_t(showing())
     };
     const std::vector<VkSpecializationMapEntry> entries = {
@@ -1547,14 +1560,22 @@ void RayRenderer::createComputePipeline() {
         {10, offsetof(DisplaySettings, ownMeshes), sizeof(uint32_t)},
         {11, offsetof(DisplaySettings, hasLand), sizeof(VkBool32)},
         {12, offsetof(DisplaySettings, shapesMove), sizeof(VkBool32)},
+        {13, offsetof(DisplaySettings, bodies), sizeof(VkBool32)},
         {20, offsetof(DisplaySettings, show), sizeof(uint32_t)}
     };
     const auto whole = [this](VkPipeline p) {
         if (!p) qFatal("Failed to create compute pipeline");
-        m_computePipeline = p;
+        m_pipelines.whole = p;
     };
     if (m_field.room) makePipeline(shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
     else makePipeline(shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
+    // Each one also in a version that knows bodies.
+    std::vector<std::pair<DisplaySettings, std::function<void(VkPipeline)>>> again;
+    const auto alsoForBodies = [&](DisplaySettings own, std::function<void(VkPipeline)> keep) {
+        own.bodies = true;
+        if (m_falls) again.push_back({own, std::move(keep)});
+    };
+    alsoForBodies(settings, [this](VkPipeline p) { m_bodyPipelines.whole = p; });
     const auto& materials = m_materials.materials();
     // Only what covers the land has to be matte. Shapes may be of anything, and
     // so may meshes that an instance gives a material. The one on their
@@ -1573,30 +1594,41 @@ void RayRenderer::createComputePipeline() {
         (m_land || !m_csgScene.rootCount()) &&
         (m_land || std::all_of(m_meshInstances.begin(), m_meshInstances.end(), [&](const auto& i) { return matte(i.materialId); }))) {
         const bool shares = m_land && (m_csgScene.rootCount() || settings.ownMeshes);
-        const auto make = [&](uint32_t pass, bool bare, bool matteShapes, std::function<void(VkPipeline)> keep) {
+        const auto make = [&](uint32_t pass, bool bare, bool matteShapes, const std::function<void(Pipelines&, VkPipeline)>& keep) {
             DisplaySettings own = settings;
             own.onlyPass = pass;
             own.bare = bare;
             own.shares = shares;
             own.matteShapes = matteShapes;
-            makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
+            makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), [this, keep](VkPipeline p) { if (p) keep(m_pipelines, p); });
+            alsoForBodies(own, [this, keep](VkPipeline p) { if (p) keep(m_bodyPipelines, p); });
         };
-        const auto forPass = [this](uint32_t pass) { return [this, pass](VkPipeline p) { if (p) m_passPipelines[pass] = p; }; };
+        const auto forPass = [](uint32_t pass) { return [pass](Pipelines& all, VkPipeline p) { all.pass[pass] = p; }; };
         // The other passes ask for the shadows of shapes everywhere.
         for (uint32_t pass : {0u, 25u, 26u, 29u, 30u, 31u})
             if (!shares || !pass) make(pass, true, false, forPass(pass));
         if (shares) {
             make(33, false, false, forPass(33)); // who draws which block
             for (bool matteShapes : {true, false})
-                make(0, false, matteShapes, [this](VkPipeline p) { if (p) m_shapePipelines.push_back(p); });
+                make(0, false, matteShapes, [](Pipelines& all, VkPipeline p) { all.shapes.push_back(p); });
         }
     }
+    if (!again.empty())
+        m_makeForBodies = [this, again = std::move(again), entries] {
+            // Its module can go as soon as all are made.
+            const auto module = createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/ray.spv");
+            for (const auto& [own, keep] : again) makePipeline(module, m_pipelineLayout, entries, &own, sizeof(own), keep, true);
+            m_makingForBodies.back().keep = [this, module, last = m_makingForBodies.back().keep](VkPipeline p) {
+                last(p), m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
+            };
+        };
 }
 
 // The pipeline made for this pass if there is one, or the one for all.
 void RayRenderer::bindPass(VkCommandBuffer cmd, uint32_t pass) const {
-    const auto own = m_passPipelines.find(pass);
-    m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own == m_passPipelines.end() ? m_computePipeline : own->second);
+    const auto& all = pipelines();
+    const auto own = all.pass.find(pass);
+    m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own == all.pass.end() ? all.whole : own->second);
 }
 
 // Push constants for caustics shader
@@ -2682,7 +2714,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // One photon batch per frame, accumulated into the caustic hash
     recordCausticsPass(cmdBuf);
 
-    m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_computePipeline);
+    m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines().whole);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
 
@@ -2877,7 +2909,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &lit, 0, nullptr, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     }
-    if (!m_shapePipelines.empty()) {
+    if (!pipelines().shapes.empty()) {
         RayPushConstants blocks = pc;
         blocks.updateGI = 33;
         bindPass(cmdBuf, 33);
@@ -2890,7 +2922,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "air");
     bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
-    for (auto pipeline : m_shapePipelines) {
+    for (auto pipeline : pipelines().shapes) {
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
     }
@@ -3690,7 +3722,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
         pc.bgR = m_background.r;
         pc.bgG = m_background.g;
         pc.bgB = m_background.b;
-        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_computePipeline);
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines().whole);
         m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
             m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -3764,7 +3796,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
         auto pc = m_bakePC;
         pc.updateGI = pass;
         pc.sliceIndex = count;
-        m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
+        m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines().whole);
         m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
             m_pipelineLayout,0,1,&m_descriptorSet,0,nullptr);
         m_devFuncs->vkCmdPushConstants(cmdBuf,m_pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(pc),&pc);
@@ -3799,7 +3831,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
                 VkBufferCopy upload{hitsOffset,20,bytes};
                 m_devFuncs->vkCmdCopyBuffer(cmdBuf,stagingBuffer,m_lensBuffer,1,&upload);
             }
-            m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,m_computePipeline);
+            m_devFuncs->vkCmdBindPipeline(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines().whole);
             m_devFuncs->vkCmdBindDescriptorSets(cmdBuf,VK_PIPELINE_BIND_POINT_COMPUTE,
                 m_pipelineLayout,0,1,&m_descriptorSet,0,nullptr);
             for (uint32_t i=0; i<16 && done<rounds; ++i, ++done) {

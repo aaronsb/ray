@@ -279,6 +279,7 @@ private:
     void moveWalkerScenery();
     void advanceWalk(double seconds);
     void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
+    bool fell(bool done, std::string* remark) const;
     bool lampShows(const std::string& what, std::string* remark) const;
     void measureWalk(const parametric::Vec3& before, double seconds);
     void advanceTracks(VkCommandBuffer cmd, double dt);
@@ -306,9 +307,13 @@ private:
     void recordField(VkCommandBuffer cmd, RayPushConstants& pc);
 
     // Vulkan resources
-    VkPipeline m_computePipeline = VK_NULL_HANDLE;
-    std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
-    std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
+    struct Pipelines {
+        VkPipeline whole = VK_NULL_HANDLE;
+        std::map<uint32_t, VkPipeline> pass; // for landscapes, by pass
+        std::vector<VkPipeline> shapes;      // for the parts of a landscape that shapes change
+    };
+    Pipelines m_pipelines, m_bodyPipelines; // the second ones also know things that fall on a land
+    const Pipelines& pipelines() const;
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     // A driver that has not seen these shaders may take minutes to compile them.
     // They are made side by side on other threads, and the window says so.
@@ -319,9 +324,13 @@ private:
     };
     std::vector<MadePipeline> m_making;
     std::vector<VkShaderModule> m_makingFrom;
+    // Made after all others, so that they do not hold up the first picture.
+    std::function<void()> m_makeForBodies;
+    std::vector<MadePipeline> m_makingForBodies;
+    bool bodiesReady(bool wait = false); // true once the shaders for bodies are there
     QElapsedTimer m_makingSince;
     void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep, bool forBodies = false);
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
     QTimer m_noticeAgain;
