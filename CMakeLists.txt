@@ -119,7 +119,7 @@ target_link_libraries(raycore INTERFACE ray_scene)
 # Landscape tiles. The compiler may fuse a multiply and an add in one copy of a
 # loop and not in another. That rounds differently, and neighbors must agree on
 # every bit of their edge.
-add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp
+add_library(ray_land src/parametric/land/land.cpp src/parametric/land/planet.cpp src/parametric/land/weather.cpp src/parametric/land/climate.cpp src/parametric/land/standpoint.cpp src/parametric/land/navigator.cpp src/parametric/land/panel.cpp
     src/parametric/land/kinds.cpp
     src/parametric/land/high_clouds.cpp
     src/parametric/land/storms.cpp
@@ -176,7 +176,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/commands.cpp
     src/apps/ray/scene_session.cpp
     src/apps/ray/scene_editor.cpp
-    src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp
+    src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
@@ -338,8 +338,8 @@ if(BUILD_TESTING)
     endif()
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
-        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
-    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp src/apps/ray/commands.cpp)
+    target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics ray_land)
     add_test(NAME scene-runtime COMMAND scene_runtime_test)
     if(Python3_FOUND)
         add_test(NAME play COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/play.py)
@@ -430,8 +430,8 @@ if(BUILD_TESTING)
     target_compile_definitions(commands_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
     add_test(NAME commands COMMAND commands_test ${CMAKE_SOURCE_DIR}/docs/scene-controls.md)
     add_executable(command_controls_test tests/command_controls.cpp src/apps/ray/scene_session.cpp
-        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
-    target_link_libraries(command_controls_test PRIVATE raycore Qt6::Widgets ray_physics)
+        src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/panel_dock.cpp src/apps/ray/commands.cpp)
+    target_link_libraries(command_controls_test PRIVATE raycore Qt6::Widgets ray_physics ray_land)
     add_test(NAME command_controls COMMAND command_controls_test)
     set_tests_properties(command_controls PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -446,6 +446,17 @@ if(BUILD_TESTING)
     add_test(NAME land COMMAND land_test)
     add_executable(planet_test tests/planet.cpp)
     target_link_libraries(planet_test PRIVATE ray_land Threads::Threads)
+    foreach(NAME standpoint navigator)
+        add_executable(${NAME}_test tests/${NAME}.cpp)
+        target_link_libraries(${NAME}_test PRIVATE ray_land Threads::Threads)
+        target_compile_definitions(${NAME}_test PRIVATE RAY_LAND="${CMAKE_SOURCE_DIR}/src/parametric/land")
+        add_test(NAME ${NAME} COMMAND ${NAME}_test)
+    endforeach()
+    add_executable(panel_dock_test tests/panel_dock.cpp src/apps/ray/panel_dock.cpp)
+    target_include_directories(panel_dock_test PRIVATE src)
+    target_link_libraries(panel_dock_test PRIVATE raycore Qt6::Widgets ray_land)
+    add_test(NAME panel_dock COMMAND panel_dock_test)
+    set_tests_properties(panel_dock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(residency_test tests/residency.cpp src/apps/ray/residency.cpp)
     target_include_directories(residency_test PRIVATE src/apps/ray)
     target_link_libraries(residency_test PRIVATE ray_land Qt6::Gui Threads::Threads)

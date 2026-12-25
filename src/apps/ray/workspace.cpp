@@ -1,4 +1,5 @@
 #include "scene_editor.h"
+#include "panel_dock.h"
 #include "scene_session.h"
 #include <QApplication>
 #include <QCloseEvent>
@@ -278,6 +279,7 @@ void SceneSession::buildWorkspace() {
     auto* action = inspectorDock->toggleViewAction();
     action->setShortcut(keyOf("controls"));
     view->addAction(action);
+    addPanels(this, view, [this] { return address ? address() : QString(); });
     walkAction = view->addAction(commands::get("walk").label);
     walkAction->setObjectName("walkAction");
     walkAction->setCheckable(true);
