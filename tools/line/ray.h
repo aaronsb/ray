@@ -44,7 +44,7 @@ class Ray {
     static std::pair<std::string, std::vector<std::string>> complete(const std::string& typed);
 
   private:
-    QString scene;
+    QString scene, trouble; // trouble: the last error that it printed
     std::unique_ptr<QProcess> process;
     bool ready = false; // its scene shows, so it does what one asks
     struct Next { QString file, place; bool stay = false; } next; // waits until Ray has loaded, or has said where the camera is

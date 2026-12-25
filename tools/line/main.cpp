@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
                         {"scene", "Open Ray with this scene at once.", "name"},
                         {"shown", "The body that Ray will show first. What changes there is told from the beginning.", "id"},
                         {"plates", "A folder with pictures of the bodies, as ID.png, or with one such folder for each system, named by its number.", "folder"},
+                        {"plate", "The program that draws a picture of a body that has none (tools/plate).", "file"},
                         {"socket", "Where other programs can connect.", "file"},
                         {"json", "Print the lines that go to the socket, and not those for people."},
                         {"draw", "The program that draws the figure.", "file", QStringLiteral(LINE_ROOT "/tools/navigator/navigator.py")},
@@ -95,11 +96,25 @@ int main(int argc, char** argv) {
     // A folder says in its system.jsonl how the bodies were that it shows. A
     // picture fits a body that is like that now, to 1 %. Without such a file it
     // fits the bodies of which nobody has stated anything.
+    // The others are drawn one after another, the body that Ray shows first.
+    QProcess drawer;
+    QByteArray before; // the bodies of the last time. Looking elsewhere changes none
+    QObject::connect(&drawer, &QProcess::readyReadStandardOutput, [&] {
+        drawer.readAllStandardOutput();
+        line.tell({{"changed", "plates"}, {"to", own.filePath("plates")}});
+    });
     line.pictures = [&](const QString& seed, const QJsonArray& bodies, const QStringList& same) {
-        if (pictures.isEmpty()) return QString();
+        if (pictures.isEmpty() && !options.isSet("plate")) return QString();
         const QDir to(own.filePath("plates"));
+        QByteArray data;
+        for (const auto& b : bodies) data += json(b.toObject());
+        if (std::exchange(before, data) == data) return to.path();
+        if (drawer.state() != QProcess::NotRunning) { // or it puts old pictures among the new ones
+            drawer.blockSignals(true), drawer.kill(), drawer.waitForFinished();
+            drawer.readAllStandardOutput(), drawer.blockSignals(false);
+        }
         for (const auto& old : to.entryList(QDir::Files | QDir::System)) QFile::remove(to.filePath(old));
-        for (const auto& from : foldersOf(seed)) {
+        for (const auto& from : pictures.isEmpty() ? QStringList() : foldersOf(seed)) {
             QMap<QString, QJsonObject> shown;
             QFile file(from + "/system.jsonl");
             const bool says = file.open(QIODevice::ReadOnly);
@@ -112,6 +127,13 @@ int main(int argc, char** argv) {
                 if (id.contains('/') || !picture.isFile() || (says ? !alike(now, shown.value(id)) : !same.contains(id))) continue;
                 QFile::link(picture.filePath(), to.filePath(id + ".png")); // the first one stays
             }
+        }
+        QStringList missing;
+        for (const auto& b : bodies)
+            if (const auto id = b.toObject().value("id").toString(); b.toObject().value("kind") != "ring" && !id.contains('/') && !to.exists(id + ".png")) id == line.shown ? missing.prepend(id) : missing.append(id);
+        if (options.isSet("plate") && !missing.isEmpty()) {
+            drawer.start(options.value("plate"), QStringList{"--fill", to.path()} + missing);
+            drawer.write(data), drawer.closeWriteChannel();
         }
         return to.path();
     };
@@ -193,7 +215,7 @@ int main(int argc, char** argv) {
     QFileSystemWatcher arrivals; // pictures may come one after another
     QTimer soon;
     soon.setSingleShot(true), soon.setInterval(150);
-    soon.callOnTimeout([&] { line.renew(); });
+    soon.callOnTimeout([&] { before.clear(), line.renew(); });
     if (!pictures.isEmpty()) {
         arrivals.addPath(pictures);
         for (const auto& one : QDir(pictures).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) arrivals.addPath(pictures + "/" + one);
