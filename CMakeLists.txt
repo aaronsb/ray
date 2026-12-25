@@ -194,6 +194,18 @@ add_executable(rbc_window tools/rbc_window/main.cpp)
 target_compile_definitions(rbc_window PRIVATE RBC_FIRST_SCENE="${CMAKE_SOURCE_DIR}/scenes/planet/continents.scene")
 target_link_libraries(rbc_window PRIVATE rbc)
 
+# A trial: the navigator's window with Ray as one of its panes (tools/line).
+find_package(Qt6 COMPONENTS Network)
+if(Qt6Network_FOUND)
+    add_executable(navigator_with_ray tools/line/window.cpp tools/line/panes.cpp tools/line/ray_pane.cpp)
+    set_target_properties(navigator_with_ray PROPERTIES CXX_STANDARD 20)
+    target_compile_definitions(navigator_with_ray PRIVATE WITH_RAY)
+    target_link_libraries(navigator_with_ray PRIVATE rbc Qt6::Network)
+    if(IPO_SUPPORTED)
+        set_target_properties(navigator_with_ray PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    endif()
+endif()
+
 if(IPO_SUPPORTED)
     set_target_properties(rbc ray rbc_window PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
 endif()

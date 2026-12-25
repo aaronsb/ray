@@ -2,6 +2,9 @@
 // line: it sends lines of text and draws what it hears. Qt does the rest.
 #include "figure.h"
 #include "panes.h"
+#ifdef WITH_RAY
+#include "ray_pane.h"
+#endif
 #include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
@@ -50,9 +53,15 @@ int main(int argc, char** argv) {
     auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
     auto* below = pane("Line", line, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
+#ifdef WITH_RAY
+    auto* ground = pane("Ray", new RayPane(qEnvironmentVariable("RAY_PANE")), Qt::TopDockWidgetArea);
+#endif
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     window.splitDockWidget(top, side, Qt::Horizontal);
     side->hide();
+#ifdef WITH_RAY
+    window.splitDockWidget(top, ground, Qt::Horizontal);
+#endif
     // A pane has a bar only while one moves panes about.
     bool bars = true;
     const auto show = [&](bool on) {
