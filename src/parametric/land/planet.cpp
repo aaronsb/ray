@@ -688,7 +688,7 @@ class Drainage {
     }
 };
 
-Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea) {
+Heights freeHeightsOf(Sheet& at, const Regions& regions, double cell, double sea) {
     const size_t count = at.size();
     const auto land = regions.at(at);
     const Drainage drainage(at, cell, regions.forms);
@@ -784,6 +784,45 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea) {
         out.land = land;
     } else
         for (double& h : y) h = over(h, 14, 60) - .6 * over(h - 3400, 0, 500);
+    return out;
+}
+
+// The same with hollows for lakes. A shore winds in and out with noise. Inside
+// of it the ground is a bowl, and outside it rises to where it was before.
+Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea, const std::vector<Planet::Body>& lakes) {
+    Heights out = freeHeightsOf(at, regions, cell, sea);
+    for (const auto& lake : lakes) {
+        std::vector<double> far(at.size());
+        double nearest = 1e30;
+        for (size_t k = 0; k < at.size(); ++k) {
+            const Vec d = at.up[k] - lake.middle;
+            nearest = std::min(nearest, far[k] = std::sqrt(dot(d, d)) * Planet::radius / lake.radius);
+        }
+        // The noise below brings places nearer by up to 1.53 times. No shore may
+        // go further out than `reach` for that, so 2.6 of them are the end of all
+        // that a lake changes, for each tile and place alike.
+        constexpr double reach = Planet::Body::reach;
+        if (nearest > 2.6 * reach) continue;
+        const auto plain = far;
+        for (const auto& [share, strength] : {std::pair{1.1, .10}, {.55, .06}, {.28, .035}}) {
+            // Whole powers of 2 let bands meet on all tiles.
+            const double wave = std::exp2(std::round(std::log2(share * lake.radius))), seen = shown(wave, cell);
+            if (seen <= 0) continue;
+            const auto noise = at.band(wave, 51);
+            for (size_t k = 0; k < at.size(); ++k) far[k] *= 1 + seen * strength * clip(noise[k], -2, 2);
+        }
+        for (size_t k = 0; k < at.size(); ++k) {
+            const double x = std::max(far[k], plain[k] / reach);
+            if (x > 2.6) continue;
+            double& y = out.y[k];
+            // The rim holds the surface in, also where the land falls away.
+            const double rim = step(2.6, 1.7, x), high = lake.level + .8 + .06 * lake.depth;
+            y = mix(y, over(y, high, 3), rim);
+            const double bowl = lake.level + lake.depth * (x < 1 ? x * x - 1 : 1.6 * (x - 1)), inside = step(Planet::Body::most, 1, x);
+            y = mix(y, bowl, inside);
+            if (x < Planet::Body::most) out.shore[k] = std::max(sea, lake.level);
+        }
+    }
     return out;
 }
 
@@ -1108,7 +1147,36 @@ Planet planetOf(const PlanetSpec& spec) {
     std::shared_ptr<const Landforms> forms;
     if (spec.landforms != "noise" && spec.landforms != "plates") throw std::invalid_argument("There are no landforms called " + spec.landforms);
     if (spec.landforms == "plates") forms = platesFor(int64_t(value("seed", double(spec.seed))), spec.sea, int(value("count", 0)));
-    return Planet(spec.seed, spec.sea, std::move(forms));
+    Planet out(spec.seed, spec.sea, std::move(forms));
+    out.seaOf = spec.seaOf;
+    if (spec.lakes.empty()) return out;
+    // Lakes lie around the start, which stays where it is without them.
+    const Vec home = out.home(), up = unit(home), side = cross({0, 1, 0}, up);
+    const Vec east = dot(side, side) > 1e-18 ? unit(side) : Vec{1, 0, 0}, south = cross(east, up);
+    std::vector<Planet::Body> lakes;
+    for (const auto& lake : spec.lakes) {
+        Planet::Body body{unit(up * Planet::radius + east * lake.x + south * lake.z), lake.radius, lake.depth, lake.level, lake.liquid};
+        if (body.level < 0) {
+            // The lowest place around it, on the land as it was.
+            const Vec a = unit(cross(body.middle, std::abs(body.middle[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0})), b = cross(body.middle, a);
+            body.level = 1e30;
+            for (int k = 0; k < 64; ++k) {
+                const double turn = k * 2 * M_PI / 64, off = 1.3 * body.radius / Planet::radius;
+                body.level = std::min(body.level, out.height(body.middle + (a * std::cos(turn) + b * std::sin(turn)) * off, 8) - 1);
+            }
+            body.level = std::max(1., body.level);
+        }
+        lakes.push_back(std::move(body));
+    }
+    out.lakes = std::move(lakes), out.began = home;
+    return out;
+}
+
+std::vector<Planet::Body> Planet::bodies() const {
+    std::vector<Body> out;
+    if (level != none) out.push_back({{0, 1, 0}, 0, 0, level, seaOf});
+    out.insert(out.end(), lakes.begin(), lakes.end());
+    return out;
 }
 
 Planet Planet::cleared(std::shared_ptr<const Clearing> boxes) const {
@@ -1118,6 +1186,7 @@ Planet Planet::cleared(std::shared_ptr<const Clearing> boxes) const {
 }
 
 Vec Planet::home() const {
+    if (began) return *began;
     if (!forms && (level == none || height(start, 2) > level + 2)) return start;
     if (const auto named = forms ? forms->start() : std::nullopt) return unit(*named) * (radius + height(*named, 2));
     const double sea = level == none ? 0 : level;
@@ -1193,12 +1262,14 @@ Vec Planet::home() const {
 
 double Planet::height(const Vec& place, double cell) const {
     Sheet at(seed, place);
-    return heightsOf(at, Regions(at, cell, forms.get()), cell, level).y[0];
+    return heightsOf(at, Regions(at, cell, forms.get()), cell, level, lakes).y[0];
 }
 
 Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
-    if (level == none) return {};
-    Water out{level, level - height(place, cell)};
+    if (level == none && lakes.empty()) return {};
+    Sheet here(seed, place);
+    const auto h = heightsOf(here, Regions(here, cell, forms.get()), cell, level, lakes);
+    Water out{h.shore[0], h.shore[0] - h.y[0]};
     if (!shore) return out;
     // Rings of places around this one, each wider than the one before, until
     // one is wet where this is dry or the other way. The ground is hardly
@@ -1214,9 +1285,9 @@ Planet::Water Planet::water(const Vec& place, double cell, bool shore) const {
             const double turn = 2 * M_PI * (k + first) / spokes, a = far[k] / radius;
             at.add(Spot(unit(up * std::cos(a) + (side * std::cos(turn) + other * std::sin(turn)) * std::sin(a))));
         }
-        const auto h = heightsOf(at, Regions(at, wide, forms.get()), wide, level);
+        const auto h = heightsOf(at, Regions(at, wide, forms.get()), wide, level, lakes);
         std::array<bool, spokes> found;
-        for (int k = 0; k < spokes; ++k) found[k] = (level > h.y[k]) != out.wet();
+        for (int k = 0; k < spokes; ++k) found[k] = (h.shore[k] > h.y[k]) != out.wet();
         return found;
     };
     double far = last, before = 0;
@@ -1282,7 +1353,7 @@ Planet::Ground Planet::groundOf(const Tile& tile, bool trees, bool filled) const
     constexpr int n = row, wider = n + 2;
     Sheet at(seed, tile, tile.x * cells - 1, tile.z * cells - 1, wider, false);
     const Regions regions(at, tile.cell(), forms.get());
-    auto h = heightsOf(at, regions, tile.cell(), level);
+    auto h = heightsOf(at, regions, tile.cell(), level, lakes);
     std::vector<Vec> p(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     Sheet middle(seed, tile, tile.x * cells, tile.z * cells, cells, true);
@@ -1349,7 +1420,7 @@ std::vector<Planet::Tree> Planet::trees(const Tile& tile) const {
     const Tile coarse{tile.face, 2, 0, 0};
     Sheet at(seed, coarse, tile.x * n - 1, tile.z * n - 1, wider, false);
     const Regions regions(at, c, forms.get());
-    const auto h = heightsOf(at, regions, c, level);
+    const auto h = heightsOf(at, regions, c, level, lakes);
     std::vector<Vec> p(at.size()), slope(at.size());
     for (size_t k = 0; k < p.size(); ++k) p[k] = at.up[k] * (radius + h.y[k]);
     for (int j = 1; j <= n + 1; ++j)

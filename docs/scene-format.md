@@ -375,6 +375,33 @@ are fine. Other plants, and the ground itself, stay as they were.
 - `(floor (y 0) tiles)` names an infinite receiver. Append `(collision on)`
   inside the form for physics contact.
 
+
+### Lakes
+
+```lisp
+(material water (type liquid) (ior 1.333)
+  (absorb 0.395 0.085 0.0565) (scatter 0.28 0.28 0.205) (ahead 0.924))
+(lake (at 1520 -3000) (r 450) (depth 25) water)
+```
+
+A lake digs a hollow of its own into the land of a planet. `at` gives x and z of
+its middle and `r` its mean radius, from 20 to 5000 m. `depth` is that of the
+middle. `(level m)` sets the height of the surface above the ball. Without it the
+surface lies a little under the lowest point of its rim. A planet has room for
+eight lakes, which share the wind of the scene. Hills keep about half of that
+wind away from them.
+
+A material of the type `liquid` is glass where a shape uses it. For a lake it
+has these properties, for red, green and blue where three numbers are given:
+
+| Property | Meaning |
+| --- | --- |
+| `absorb` | Light lost for good, per meter |
+| `scatter` | Light that particles in the liquid send another way, per meter |
+| `ahead` | The mean cosine of that way. 0.924 is that of average particles in the sea |
+| `deep` | The color of endless depth, if you want another than the one that follows from the three above |
+| `density`, `tension` | kg/m³, from 10 on, and N/m, for the waves. Those of water are the default. All lakes of a scene share one set of waves, made from the liquid of the first lake |
+
 ## Photon settings
 
 ```lisp

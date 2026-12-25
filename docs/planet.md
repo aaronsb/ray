@@ -101,6 +101,12 @@ The exposure rises below a dense forest and falls in the glare of snow, as an ey
 
 Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scene](../scenes/planet/spheres.scene). Their rays meet triangles and no Gaussians, so a reflection shows trees up to about 700 m away and the ground without them beyond that.
 
+### Lakes
+
+[![A lake in a valley on a sunny day. Waves glitter toward the sun on the left, and the bed shows through the water at the shore](media/lake-shore.jpg)](media/lake-shore.jpg)
+
+[lake.scene](../scenes/planet/lake.scene) puts a lake into the valley. Its surface mirrors land, distant forest and clouds from the picture itself, blurred by the slopes of the waves. Without wind it is a mirror. Light that goes in is lost with the depth, so the bed shows near the shore, and deeper water takes on a color of its own. The [scene format](scene-format.md#lakes) lists the properties of a lake and its liquid, and [ADR-021](adr/ADR-021-liquids-as-gaussians-of-slope.md) tells how it is drawn.
+
 ## Detail where the camera looks
 
 Ray draws up to 2 million Gaussians while the camera moves. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
@@ -122,7 +128,8 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 ## Limits
 
 - **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the sun, the haze and the wind.
-- **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
+- **No river or puddle, and lakes only where a scene puts them.** The planet of these scenes has no sea, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
+- **A lake is drawn from above only.** From below its surface Ray shows no sky and no total reflection.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics.** The loader refuses a planet together with physics.
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.

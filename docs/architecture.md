@@ -250,6 +250,7 @@ ctest --test-dir build --output-on-failure
 python3 tests/light_field.py
 python3 tests/images.py  # requires Pillow
 python3 tests/land.py    # requires Pillow, shapes on a planet
+python3 tests/lake.py    # requires Pillow, what lakes mirror
 ```
 
 CTest discovers playable scene files, excludes library data and runs the

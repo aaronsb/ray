@@ -1735,6 +1735,7 @@ bool RayRenderer::showLevels(bool on) {
     if (!on) {
         m_levelPass->view.releaseImages();
         m_levelPass.reset();
+        m_mirror.reset(); // it reads those pictures
         std::fill(m_worldTree->asSplats.begin(), m_worldTree->asSplats.end(), 0);
         m_worldTree->left.clear();
         m_meshDirty = m_treeDirty = true;
@@ -1834,6 +1835,7 @@ bool RayRenderer::showLevels(bool on) {
 }
 
 bool RayRenderer::shapesReflect() const {
+    if (m_land && !m_land->lakes.empty()) return true;
     const auto& materials = m_materials.materials();
     const auto& nodes = m_csgScene.nodes();
     const auto reflects = [&](const auto& n) {
@@ -1936,6 +1938,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto vk = m_devFuncs;
     if (!p.count) {
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
+        mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, false);
         return;
     }
     static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
@@ -1981,6 +1984,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
+    mirrorLakes(cmd, pc, p.view.layers[0].view, p.view.layers[1].view, true);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7;
