@@ -198,7 +198,7 @@ const std::vector<std::unique_ptr<Entry>>& Graph::children(Entry& entry) {
     return entry.children;
 }
 
-std::vector<Entry*> Graph::entries(bool all) {
+std::vector<Entry*> Graph::entries(bool all, Entry* from) {
     std::vector<Entry*> out;
     const std::function<void(Entry&)> add = [&](Entry& e) {
         out.push_back(&e);
@@ -211,7 +211,19 @@ std::vector<Entry*> Graph::entries(bool all) {
         });
         for (Entry* c : list) add(*c);
     };
-    add(*top);
+    add(from ? *from : *top);
+    return out;
+}
+
+std::vector<Entry*> Graph::seen(const std::string& at, bool all) {
+    if (at.empty() || at == top->id) return entries(all);
+    Entry* from = find(at);
+    // Listed as in entries(): it is there or somebody stated it, and all above it is there.
+    if (from && !all && !there(*from) && from->stated.empty()) from = nullptr;
+    for (Entry* up = from; up && !all && (up = up->parent);) if (!there(*up)) from = nullptr;
+    if (!from) throw std::runtime_error("there is no " + at);
+    std::vector<Entry*> out = entries(all, from);
+    out.insert(out.begin(), from->parent);
     return out;
 }
 
@@ -222,12 +234,12 @@ Entry* Graph::find(const std::string& id) {
     return nullptr;
 }
 
-std::vector<std::string> Graph::conflicts() {
+std::vector<std::string> Graph::conflicts(const std::vector<Entry*>& in) {
     std::vector<std::string> out;
-    for (Entry* e : entries()) {
+    for (Entry* e : in) {
         for (const auto& [name, limits] : e->limits) if (const Value& v = get(*e, name); v.is() && !v.isText && !limits.hold(v.number)) out.push_back(e->id + "." + name + " lies outside of its limits, since it " + (v.origin == Origin::Follows ? "follows from other values" : "was stated"));
         if (there(*e)) { if (module.check) module.check(*this, *e, out); }
-        else if (const Value& v = get(*e, module.there); v.origin != Origin::Stated) out.push_back(e->id + " is not there (" + v.none + "), so what is stated about it shows nowhere");
+        else if (const Value& v = get(*e, module.there); v.origin != Origin::Stated && !e->stated.empty()) out.push_back(e->id + " is not there (" + v.none + "), so what is stated about it shows nowhere");
     }
     return out;
 }

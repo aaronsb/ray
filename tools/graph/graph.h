@@ -164,12 +164,16 @@ class Graph {
     bool there(Entry& entry);
     // Everything that may grow out of an entry, also what found no room.
     const std::vector<std::unique_ptr<Entry>>& children(Entry& entry);
-    // The root and all that grew out of it, each with its own behind it.
-    std::vector<Entry*> entries(bool all = false);
+    // An entry, or the root, and all that grew out of it, each with its own behind it.
+    std::vector<Entry*> entries(bool all = false, Entry* from = nullptr);
+    // One entry with its parent and all below it, or everything if at is empty. Nothing
+    // else is worked out but what the rules ask for.
+    std::vector<Entry*> seen(const std::string& at, bool all = false);
     // Works out only the way to this entry and what the rules on it ask for.
     Entry* find(const std::string& id);
-    // What contradicts itself. Nothing is changed because of it.
-    std::vector<std::string> conflicts();
+    // What contradicts itself in these entries, or in all. Nothing is changed because of it.
+    std::vector<std::string> conflicts() { return conflicts(entries()); }
+    std::vector<std::string> conflicts(const std::vector<Entry*>& in);
 
   private:
     Ids ids;

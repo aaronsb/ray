@@ -93,7 +93,9 @@ int run(const Module& module, int count, char** given) try {
         std::fputs(why(graph, a.substr(0, dot), a.substr(dot + 1)).c_str(), stdout);
     }
     if (asked.empty()) std::fputs((table ? asTable(graph, !ordered, at) : read.about + asLines(graph, all, at)).c_str(), stdout);
-    for (const auto& c : graph.conflicts()) std::fprintf(stderr, "conflict: %s\n", c.c_str());
+    std::vector<Entry*> looked; // only at what was shown
+    for (const auto& a : asked) if (Entry* e = graph.find(a.substr(0, a.rfind('.')))) looked.push_back(e);
+    for (const auto& c : graph.conflicts(asked.empty() ? graph.seen(at) : looked)) std::fprintf(stderr, "conflict: %s\n", c.c_str());
     return 0;
 } catch (const std::exception& e) {
     return std::fprintf(stderr, "%s\n", e.what()), 1;

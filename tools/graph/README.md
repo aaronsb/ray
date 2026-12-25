@@ -27,7 +27,7 @@ A formula gets an `Ask` and asks for what it needs: `a("mass")` of its own entry
 
 `a.ahead("mass", "fits")` lists the entries beside this one that were settled before it, stated ones first and then the heaviest, as far as they found a place. That is how some give way to others.
 
-`find("c1.c2")` works out only the way there and what the rules ask for. Printing works out all of it.
+`find("c1.c2")` works out only the way there and what the rules ask for. So do `--at` and `--why` on the command line, which also name only the contradictions of what they show. Printing without them works out everything.
 
 ## Add-ons and their contract
 

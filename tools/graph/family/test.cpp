@@ -25,11 +25,15 @@ int main() try {
             Graph with(family(), seed, r.statements);
             check(with.get(*with.find("c1"), "lived").none == "anna was born that year", "a drawn child stays beside a stated one of the same year");
         }
+        for (Entry* e : g.entries(true)) check(g.conflicts({e}).empty(), "a contradiction in " + e->id + ", of which nothing was stated");
         // Whoever looks at one grandchild works out the way there, and none of the cousins below.
         Graph look(family(), seed);
         if (Entry* e = look.find("c1.c1")) {
             look.get(*e, "eyes");
             for (const auto& c : look.root().children) if (c->id != "c1") check(!c->made && c->known.empty(), "a look at c1.c1 worked out " + c->id);
+            // Its line asks who else was born that year, so aunts are asked, but not for their children.
+            if (look.there(*e) && look.there(*e->parent)) asLines(look, false, "c1.c1"), look.conflicts(look.seen("c1.c1"));
+            for (const auto& c : look.root().children) if (c->id != "c1") check(!c->made, "the line of c1.c1 worked out what is below " + c->id);
         }
     }
     const auto refuses = [](const std::string& word, const std::function<void()>& what) { try { what(); check(false, "taken without a word: " + word); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); } };

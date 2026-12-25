@@ -133,20 +133,9 @@ static std::string written(const Value& v, bool quotes) {
     return out + "]";
 }
 
-// All entries, or one with its parent and all below it.
-static std::vector<Entry*> seenFrom(Graph& graph, const std::string& at, bool all) {
-    std::vector<Entry*> list = graph.entries(all), out;
-    if (at.empty() || at == graph.root().id) return list;
-    const auto it = std::find_if(list.begin(), list.end(), [&](Entry* e) { return e->id == at; });
-    if (it == list.end()) throw std::runtime_error("there is no " + at);
-    out.push_back((*it)->parent);
-    for (Entry* e : list) for (Entry* up = e; up; up = up->parent) if (up == *it) { out.push_back(e); break; }
-    return out;
-}
-
 std::string asLines(Graph& graph, bool all, const std::string& at) {
     std::string out;
-    for (Entry* e : seenFrom(graph, at, all)) {
+    for (Entry* e : graph.seen(at, all)) {
         out += "{\"id\":" + quoted(e->id) + ",\"kind\":" + quoted(graph.module.kind(e->kind).name);
         if (e->parent) out += ",\"parent\":" + quoted(e->parent->id); else out += ",\"seed\":" + std::to_string(graph.seed);
         // Of an entry that is not there, only what was stated: enough to read it again.
@@ -308,7 +297,7 @@ std::string asTable(Graph& graph, bool byRank, const std::string& at) {
     std::vector<Column> columns;
     for (const Column& c : graph.module.columns) if (c.part.empty() || graph.parts.count(c.part)) columns.push_back(c);
     std::vector<Entry*> list;
-    for (Entry* e : seenFrom(graph, at, false)) if (graph.there(*e)) list.push_back(e);
+    for (Entry* e : graph.seen(at)) if (graph.there(*e)) list.push_back(e);
     const auto ranked = [&](Entry* e) { return e->rules->count(rank) ? graph.get(*e, rank).number : -HUGE_VAL; };
     if (byRank) std::stable_sort(list.begin(), list.end(), [&](Entry* a, Entry* b) { return ranked(a) > ranked(b); });
     std::vector<std::vector<std::string>> rows(2);
