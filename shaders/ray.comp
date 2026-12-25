@@ -32,7 +32,13 @@ vec3 showHue = vec3(-1.); // of this pixel or splat, none below 0
 // in the sun, without glass, mirrors, lamps, analytic shapes or a floor. The
 // driver then leaves out all other code. The whole shader needs so much
 // memory for each ray that even its simplest pass is slow.
+// BODY_PASS builds a file for this pass alone, with all that bodies on a land
+// need. The driver has much less to read there than in the whole shader.
+#ifdef BODY_PASS
+const uint onlyPass = BODY_PASS;
+#else
 layout(constant_id = 6) const uint onlyPass = 0xffffffffu;
+#endif
 layout(constant_id = 7) const bool bare = false;
 // A land with a few shapes shares the picture between shaders. The bare one
 // draws the blocks of pixels that cannot meet a shape or its shadow, one for

@@ -276,9 +276,12 @@ void RayRenderer::makePipeline(VkShaderModule module, VkPipelineLayout layout, s
 void RayRenderer::startBodyShaders(bool urgent) {
     auto& b = m_bodyShaders;
     if (b.plan.empty()) return;
-    if (!b.module) {
-        b.module = createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/ray.spv");
-        for (auto& job : b.plan) job->make = pipelineMaker(b.module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
+    if (b.modules.empty()) {
+        for (auto& job : b.plan) {
+            auto& module = b.modules[job->pass];
+            if (!module) module = createShaderModule(QCoreApplication::applicationDirPath() + QString("/shaders/bodies-%1.spv").arg(job->pass));
+            job->make = pipelineMaker(module, m_pipelineLayout, job->entries, job->constants.data(), job->constants.size());
+        }
     } else if (!urgent || b.workers.size() >= b.plan.size()) return;
     // Two at first, beside all else that goes on. When somebody waits, one for each.
     while (b.workers.size() < (urgent ? b.plan.size() : 2))
@@ -295,20 +298,18 @@ void RayRenderer::startBodyShaders(bool urgent) {
 
 RayRenderer::BodyShaders::State RayRenderer::bodyShaders() {
     auto& b = m_bodyShaders;
-    if (b.state == BodyShaders::Ready && b.taken == b.plan.size()) return b.state;
-    bool needed = !b.plan.empty();
+    if (b.state == BodyShaders::Ready) return b.state;
     for (auto& job : b.plan) {
         if (job->done && !job->taken) {
             job->taken = true, ++b.taken;
             if (qEnvironmentVariableIsSet("RAY_LOG_SHADERS")) printf("Shader for bodies, pass %u: %.1f s\n", job->pass, double(job->seconds)), fflush(stdout);
             if (job->shape && job->made) b.shapes.push_back(job->made);
             else if (job->made) b.pass[job->pass] = job->made;
-            else if (job->needed && std::exchange(b.state, BodyShaders::Failed) != BodyShaders::Failed)
+            else if (std::exchange(b.state, BodyShaders::Failed) != BodyShaders::Failed)
                 printf("The driver cannot make the shaders for things on a land, so nothing can be thrown here.\n"), fflush(stdout);
         }
-        needed &= job->taken || !job->needed;
     }
-    if (needed && b.state == BodyShaders::Making) b.state = BodyShaders::Ready;
+    if (b.taken && b.taken == b.plan.size() && b.state == BodyShaders::Making) b.state = BodyShaders::Ready;
     return b.state;
 }
 
@@ -319,9 +320,9 @@ void RayRenderer::endBodyShaders() {
     for (auto& w : b.workers) w.join();
     for (auto& job : b.plan)
         if (job->made) m_devFuncs->vkDestroyPipeline(m_window->device(), job->made, nullptr);
-    if (b.module) m_devFuncs->vkDestroyShaderModule(m_window->device(), b.module, nullptr);
-    b.plan.clear(), b.workers.clear(), b.pass.clear(), b.shapes.clear();
-    b.module = VK_NULL_HANDLE, b.next = 0, b.taken = 0, b.stop = false, b.state = BodyShaders::Making;
+    for (const auto& [pass, module] : b.modules) m_devFuncs->vkDestroyShaderModule(m_window->device(), module, nullptr);
+    b.plan.clear(), b.workers.clear(), b.pass.clear(), b.shapes.clear(), b.modules.clear();
+    b.next = 0, b.taken = 0, b.stop = false, b.state = BodyShaders::Making;
 }
 
 bool RayRenderer::bodiesShow() const { return m_falls && m_falls->count() && m_bodyShaders.state == BodyShaders::Ready; }
@@ -414,7 +415,7 @@ void RayRenderer::initSwapChainResources() {
     initSplatPass();
     m_prevCamValid = false;
     m_frameIndex = 0;
-    m_needsImageTransition = true;
+    m_needsImageTransition = m_outdated = true; // no frame is in the new image yet
 }
 
 void RayRenderer::releaseSwapChainResources() {
@@ -456,6 +457,7 @@ void RayRenderer::releaseResources() {
     m_livePass.reset();
     m_levelPass.reset();
     if (m_land) m_land->releaseBuffers();
+    if (m_falls) m_falls->release();
     m_landStarted = false;
     m_memoryPass.reset();
     m_shadowPass.reset();
@@ -767,6 +769,17 @@ void RayRenderer::startNextFrame() {
                                       {900, 700}, {2560, 1400}, {800, 600}};
         m_window->resize(sizes[(m_frameIndex / 20) % 6]);
     }
+    // For the tests, as after the loss of the graphics card: once the file with
+    // this name exists, everything on the card goes and is made anew, one time.
+    if (static const auto when = qEnvironmentVariable("RAY_TEST_RELEASE"); !when.isEmpty() && QFile::exists(when)) {
+        static bool done = false;
+        if (!std::exchange(done, true)) {
+            m_devFuncs->vkDeviceWaitIdle(m_window->device());
+            releaseSwapChainResources(), releaseResources();
+            initResources(), initSwapChainResources();
+            return startNextFrame();
+        }
+    }
 
     adoptSplats();
     if (m_land) {
@@ -814,9 +827,9 @@ void RayRenderer::startNextFrame() {
         }
     }
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
-    // The shaders for bodies wait until the land is there, and nobody needs them
-    // for a picture from the command line.
-    if (advance && m_falls && m_totalFrames && !m_land->busy() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
+    // The shaders for bodies wait until the tiles of the land are there, and nobody
+    // needs them for a picture from the command line.
+    if (advance && m_falls && m_totalFrames && !m_land->waiting() && static_cast<RayWindow*>(m_window)->stays()) startBodyShaders(false);
     if (advance && m_falls) m_falls->advance(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
@@ -1626,13 +1639,14 @@ void RayRenderer::createComputePipeline() {
     };
     if (m_field.room) makePipeline(shaderModule, m_pipelineLayout, {}, nullptr, 0, whole);
     else makePipeline(shaderModule, m_pipelineLayout, entries, &settings, sizeof(settings), whole);
-    // Bodies only matter to the passes that light and show the picture. Those get
+    // Bodies only matter to some passes, which light and show the picture. Those get
     // a second version, each of its own, which is quicker to make than all in one.
-    const auto forBodies = [&](DisplaySettings own, uint32_t pass, bool needed, bool shape = false) {
+    static constexpr uint32_t bodyPasses[] = {RAY_BODY_PASSES}; // from CMakeLists.txt
+    const auto forBodies = [&](DisplaySettings own, uint32_t pass, bool shape = false) {
         own.onlyPass = pass, own.bodies = true;
         auto job = std::make_unique<BodyShaders::Job>();
         const auto* bytes = reinterpret_cast<const char*>(&own);
-        job->entries = entries, job->constants.assign(bytes, bytes + sizeof(own)), job->pass = pass, job->needed = needed, job->shape = shape;
+        job->entries = entries, job->constants.assign(bytes, bytes + sizeof(own)), job->pass = pass, job->shape = shape;
         if (m_falls) m_bodyShaders.plan.push_back(std::move(job));
     };
     const auto& materials = m_materials.materials();
@@ -1660,7 +1674,7 @@ void RayRenderer::createComputePipeline() {
             own.shares = shares;
             own.matteShapes = matteShapes;
             makePipeline(shaderModule, m_pipelineLayout, entries, &own, sizeof(own), std::move(keep));
-            if (pass == 0 || pass == 25) forBodies(own, pass, true, pass == 0 && !bare);
+            if (std::count(std::begin(bodyPasses), std::end(bodyPasses), pass)) forBodies(own, pass, pass == 0 && !bare);
         };
         const auto forPass = [this](uint32_t pass) { return [this, pass](VkPipeline p) { if (p) m_passPipelines[pass] = p; }; };
         // The other passes ask for the shadows of shapes everywhere.
@@ -1672,10 +1686,8 @@ void RayRenderer::createComputePipeline() {
                 make(0, false, matteShapes, [this](VkPipeline p) { if (p) m_shapePipelines.push_back(p); });
         }
     }
-    for (uint32_t pass : {0u, 25u})
-        if (std::none_of(m_bodyShaders.plan.begin(), m_bodyShaders.plan.end(), [&](const auto& job) { return job->pass == pass; })) forBodies(settings, pass, true);
-    // Through a lens, along smoothed edges, and for the depth of splats. These can come later.
-    for (uint32_t pass : {6u, 9u, 11u}) forBodies(settings, pass, false);
+    for (uint32_t pass : bodyPasses)
+        if (std::none_of(m_bodyShaders.plan.begin(), m_bodyShaders.plan.end(), [&](const auto& job) { return job->pass == pass; })) forBodies(settings, pass);
 }
 
 // The pipeline made for this pass if there is one, or the one for all.
@@ -2874,7 +2886,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     // Never import camera samples from another view, edit, or pupil.
-    const bool aa = showing() == Show::Picture && !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
+    // No shader for bodies smooths edges, since a land has levels of splats instead.
+    const bool aa = showing() == Show::Picture && !bodiesShow() && !liveSplats() && !m_levelPass && m_aaStorage && m_antialias && m_frameIndex && m_render.aperture == 0 &&
         !m_field.clear && !m_field.relight && !m_field.follow && !m_field.coverage && !m_field.bounce && previousPose == m_field.pose;
     if (aa && !m_aaFrames) {
         // A sliced first sweep leaves some pixels untouched for several
@@ -3032,6 +3045,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             m_bakePC.fieldFlags &= 4u | 16u | 512u | 8192u; // scene state, no display filters or debug overlays
             post(11);
         }
+        bindPass(cmdBuf, UINT32_MAX); // live splats bind none of their own
     }
 
     mark(cmdBuf, "edges");
@@ -3729,7 +3743,7 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
 
     if (!ply) {
         transitionImageLayout(cmdBuf, m_storageImage,
-                              VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                              std::exchange(m_needsImageTransition, false) ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                               VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkBufferImageCopy region{};

@@ -199,7 +199,7 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
         if (shown) tell({});
         return;
     }
-    const bool elsewhere = placedFor != r.m_land->frame.at;
+    const bool elsewhere = !std::exchange(placed, true) || placedFor != r.m_land->frame.at;
     placedFor = r.m_land->frame.at;
     uint32_t low = UINT32_MAX, high = 0;
     for (uint32_t i = 0; i < count(); ++i) {

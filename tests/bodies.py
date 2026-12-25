@@ -75,11 +75,17 @@ def disk_radius(far, lines):
     return .25 / far * 30 / 24 * lines
 
 
-def meadow(folder):
+def meadow(folder, more=""):
     scene = folder / "meadow.scene"
     # Clouds that stand still, so that pictures can be compared.
-    scene.write_text(f'(include "{Path("scenes/planet/drop.scene").resolve()}")\n(wind (speed 0) (azimuth 0))\n')
+    scene.write_text(f'(include "{Path("scenes/planet/drop.scene").resolve()}")\n(wind (speed 0) (azimuth 0))\n{more}')
     return scene
+
+
+# Glass in front of the camera that splits colors, wider than the view.
+PANE = """(material pane (type glass) (rgb 1 1 1) (ior 1.5) (dispersion 0.03))
+(shape (box (at 804.6 223.3 -130.07) (half 0.03 1 1.6)) pane)
+"""
 
 
 def shadow(now, before):
@@ -133,13 +139,15 @@ def beside_disk(mask, radius):
     return least
 
 
-def test_trail(viewer, folder):
-    """A ball that passes boxes must leave no red on them, also where they lie in its shadow."""
+def test_trail(viewer, folder, how="", lens=()):
+    """A ball that passes boxes must leave no red on them, also where they lie in its shadow. Other passes finish the picture through an open lens and behind glass."""
     picture = folder / "trail.png"
     for _ in range(12):
         viewer.send("drop", "box")
         time.sleep(.1)
     until_rest(viewer)
+    if lens:
+        viewer.send("lens", *lens)
 
     def red():
         now = at_once(viewer, picture)
@@ -163,13 +171,15 @@ def test_trail(viewer, folder):
         seen = max(seen, now.sum() / (math.pi * radius ** 2))
         if left > worst:
             worst = left
-            shutil.copy(picture, folder / "trail-worst.png")
+            shutil.copy(picture, folder / f"trail-worst{how.replace(' ', '-')}.png")
         if end.rests:
             break
-    assert seen > .2, f"The ball does not show, at most {seen:.0%} of it"
-    assert worst < max(3, 7e-6 * now.size), f"Beside the ball {worst} of {now.size} pixels stay red"
-    print(f"Beside a ball that passes boxes at most {worst} pixels are red.")
+    assert seen > .2, f"The ball does not show{how}, at most {seen:.0%} of it"
+    assert worst < max(3, 7e-6 * now.size), f"Beside the ball {worst} of {now.size} pixels stay red{how}"
+    print(f"Beside a ball that passes boxes{how} at most {worst} pixels are red.")
     viewer.send("drop", "nothing")
+    if lens:
+        viewer.send("lens", 30, 6, 0)
 
 
 def test_shadow(viewer, folder):
@@ -202,10 +212,10 @@ def test_shadow(viewer, folder):
 
 
 def test_behind(viewer, folder):
-    """A ball behind the camera must not change the picture, though other shaders draw it."""
+    """A box behind the camera must not change the picture, though other shaders draw it."""
     before = settled(viewer, folder / "behind-before.png")
     viewer.send("turn", 180)
-    viewer.send("toss", "ball")
+    viewer.send("drop", "box")
     viewer.send("turn", 180)
     viewer.wait(lambda: len(bodies(viewer)) == 1)
     first = at_once(viewer, folder / "behind-first.png")
@@ -215,7 +225,7 @@ def test_behind(viewer, folder):
     gone = at_once(viewer, folder / "behind-gone.png")
     after = settled(viewer, folder / "behind-after.png")
     off = [np.abs(a - before).mean() for a in (first, during, gone, after)]
-    print("With a ball behind the camera the picture is off by %.2f of 255 in the first frame and %.2f at rest, and %.2f and %.2f without it again." % tuple(off))
+    print("With a box behind the camera the picture is off by %.2f of 255 in the first frame and %.2f at rest, and %.2f and %.2f without it again." % tuple(off))
     # The first frames are not smoothed yet. The light in them has to be there.
     assert max(off[1], off[3]) < 1 and max(off[0], off[2]) < 4, off
 
@@ -239,18 +249,21 @@ def test_throw(viewer, folder):
     print(f"The walker flies {max(heights):.1f} m high and lands {far:.0f} m away.")
 
 
+def run(scene, folder, tests):
+    with Viewer(scene, ["--stats", "log"]) as viewer:
+        try:
+            shaders(viewer)
+            for test in tests:
+                test(viewer, folder)
+        except AssertionError:
+            if keep := os.environ.get("RAY_KEEP"): # a folder for the pictures of a failure
+                shutil.copytree(folder, keep, dirs_exist_ok=True)
+            raise
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
-        with Viewer(meadow(folder), ["--stats", "log"]) as viewer:
-            try:
-                shaders(viewer)
-                test_rest_of_picture(viewer, folder)
-                test_trail(viewer, folder)
-                test_shadow(viewer, folder)
-                test_behind(viewer, folder)
-                test_throw(viewer, folder)
-            except AssertionError:
-                if keep := os.environ.get("RAY_KEEP"): # a folder for the pictures of a failure
-                    shutil.copytree(folder, keep, dirs_exist_ok=True)
-                raise
+        open_lens = lambda viewer, folder: test_trail(viewer, folder, " through an open lens", (30, 5, .02))
+        run(meadow(folder), folder, (test_rest_of_picture, test_trail, open_lens, test_shadow, test_behind, test_throw))
+        run(meadow(folder, PANE), folder, (lambda viewer, folder: test_trail(viewer, folder, " behind glass"),))

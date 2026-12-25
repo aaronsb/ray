@@ -98,7 +98,11 @@ bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
 // 8 ground, 16 bodies that fall on a land. Most of the time nothing falls, and
 // the shader for that knows nothing of bodies. The parts for them would make it
 // slower even where they do nothing.
+#ifdef BODY_PASS
+const bool bodies = true;
+#else
 layout(constant_id = 13) const bool bodies = true;
+#endif
 const uint allMeshes = bodies ? 19u : 3u, heldMeshes = 3u, bodyMeshes = bodies ? 16u : 0u;
 uint meshMask = allMeshes;
 uint seenMeshes = allMeshes; // for paths. Without bodies in passes that keep light, since these move on

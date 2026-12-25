@@ -90,6 +90,19 @@ foreach(SHADER ${SHADERS})
     )
     list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
 endforeach()
+# The passes that see bodies on a land, each in a file of its own. The first ones
+# take the driver longest. tests/body_passes.py finds out whether one is missing.
+set(BODY_PASSES 0 6 25 5 7 11)
+foreach(PASS ${BODY_PASSES})
+    set(SHADER_SPV ${SHADER_BINARY_DIR}/bodies-${PASS}.spv)
+    set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV})
+    if(SPIRV_OPT)
+        set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -DBODY_PASS=${PASS}u -I${SHADER_SOURCE_DIR}/includes ${SHADER_SOURCE_DIR}/ray.comp -o ${SHADER_SPV}.raw
+            COMMAND ${SPIRV_OPT} --target-env=vulkan1.2 --max-id-bound=1000000000 ${OPTIMIZE} ${SHADER_SPV}.raw -o ${SHADER_SPV})
+    endif()
+    add_custom_command(OUTPUT ${SHADER_SPV} ${COMPILE} DEPENDS ${SHADER_SOURCE_DIR}/ray.comp ${SHADER_INCLUDES} COMMENT "Compiling ray.comp for bodies, pass ${PASS}")
+    list(APPEND SHADER_SPV_FILES ${SHADER_SPV})
+endforeach()
 
 add_custom_target(shaders DEPENDS ${SHADER_SPV_FILES})
 
@@ -241,6 +254,8 @@ target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
 add_library(ray_solids src/apps/ray/land_solids.cpp)
 target_link_libraries(ray_solids PUBLIC ray_land Qt6::Gui)
 target_link_libraries(ray PRIVATE ray_physics ray_fall ray_solids ray_land)
+list(JOIN BODY_PASSES "," PASSES)
+target_compile_definitions(ray PRIVATE RAY_BODY_PASSES=${PASSES})
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
 # The plants of scenes/planet take 90 MB, so a script grows them here.
@@ -301,6 +316,10 @@ if(BUILD_TESTING)
     find_program(SPIRV_DIS spirv-dis)
     if(SPIRV_DIS AND Python3_FOUND)
         add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
+        if(SPIRV_OPT)
+            add_test(NAME body_passes COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/body_passes.py ${SPIRV_OPT} ${SHADER_BINARY_DIR}/ray.spv ${SHADER_SOURCE_DIR}/ray.comp ${BODY_PASSES})
+            set_tests_properties(body_passes PROPERTIES PROCESSORS 4)
+        endif()
     endif()
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp

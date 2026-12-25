@@ -331,17 +331,17 @@ private:
             std::vector<VkSpecializationMapEntry> entries;
             std::vector<char> constants;
             uint32_t pass = 0;
-            bool needed = false, shape = false, taken = false;
+            bool shape = false, taken = false;
             std::function<VkPipeline()> make;
             VkPipeline made = VK_NULL_HANDLE; // by a thread, before `done`
             float seconds = 0;
             std::atomic<bool> done{false};
         };
-        std::vector<std::unique_ptr<Job>> plan; // what a throw needs first
+        std::vector<std::unique_ptr<Job>> plan;
         std::vector<std::thread> workers;
         std::atomic<size_t> next{0};
         std::atomic<bool> stop{false};
-        VkShaderModule module = VK_NULL_HANDLE;
+        std::map<uint32_t, VkShaderModule> modules; // by pass
         State state = Making;
         size_t taken = 0;
         std::map<uint32_t, VkPipeline> pass;
