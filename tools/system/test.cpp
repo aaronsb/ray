@@ -404,8 +404,16 @@ static void refuses() {
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) any(bare, uint64_t(k), {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}, "fits", {"ice", "iron"}),
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) any(bare, uint64_t(k), {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}, "fits", {"ice", "iron", "albedo", "tilt", "carbon-dioxide", "methane", "eccentricity"}),
         plainSeed(uint64_t(k)), farSide(uint64_t(k)), completeList(uint64_t(k)), sparse(uint64_t(k));
+    {   // What cannot be is refused, by hand and in a file, and a range has no name that nobody gives.
+        const auto wrong = [](const std::string& said, const std::string& why) { Read r; try { state(r, said); check(false, said + " was taken"); } catch (const std::exception& e) { check(std::string(e.what()).find(why) != std::string::npos, std::string("wrong words: ") + e.what()); } };
+        wrong("p1.mass=-3 earth", "mass cannot be -3 earth: it has to be more than 0"), wrong("p1.mass=0", "more than 0"), wrong("p1.light=-1", "at least 0"), wrong("star.age=-2", "at least 0"), wrong("p1.eccentricity=1.2", "at least 0 and at most 0.999");
+        wrong("p1.ice=1.5", "at most 1"), wrong("p1.mass=banana", "wants a number, in earth, and not banana"), wrong("p1.mass=nan", "cannot be nan"), wrong("p1.mass=inf", "cannot be inf"), wrong("p1.tilt=200", "at most 180");
+        Read r; for (const char* s : {"p1.mass=.1", "star.metals=-1", "p1.room=none", "p1.pressure=0", "p1.air=none", "p1.tilt=177.4", "star.age=0"}) state(r, s);
+        try { fromLines("{\"id\":\"p1\",\"tilt\":3}\n{\"id\":\"p2\",\"orbit\":-1}"); check(false, "a file with a negative orbit is taken"); } catch (const std::exception& e) { check(std::string(e.what()).find("line 2, orbit: orbit cannot be -1") == 0, e.what()); }
+        for (const auto& [name, range] : systems().ranges) check(std::any_of(systems().rules.begin(), systems().rules.end(), [&](const Rule& rule) { return rule.name == name; }), "a range for " + name + ", which nothing has");
+    }
     circle(systems()), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
     { Read r; state(r, "star.found-pull=1"); System s(1, r.statements); check(s.conflicts().size() == 1, "half of a completeness passes without a word"); }
