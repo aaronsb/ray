@@ -63,6 +63,9 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    traced_depth_vertex.vert
+    traced_depth_color.frag
+    blend_probe_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -71,7 +74,7 @@ foreach(SHADER ${SHADERS})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
     # Collect all include files as dependencies
     file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
-    if(SHADER MATCHES "^splat_")
+    if(SHADER MATCHES "^(splat|traced_depth)_")
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
@@ -163,6 +166,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/blend_rounding.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
@@ -255,6 +259,11 @@ if(BUILD_TESTING)
         endforeach()
     endif()
 
+    find_program(SPIRV_DIS spirv-dis)
+    if(SPIRV_DIS AND Python3_FOUND)
+        add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
+    endif()
+
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
     target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
@@ -268,6 +277,9 @@ if(BUILD_TESTING)
     add_executable(land_frame_test tests/land_frame.cpp)
     target_link_libraries(land_frame_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME land_frame COMMAND land_frame_test)
+    add_executable(ray_camera_test tests/ray_camera.cpp)
+    target_link_libraries(ray_camera_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME ray_camera COMMAND ray_camera_test)
     add_executable(place_test tests/place.cpp)
     target_link_libraries(place_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME place COMMAND place_test)
@@ -298,6 +310,14 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(traced_depth_test tests/traced_depth.cpp)
+    add_test(NAME traced_depth COMMAND traced_depth_test)
+    add_executable(texture_test tests/texture.cpp)
+    target_link_libraries(texture_test PRIVATE Threads::Threads)
+    add_test(NAME texture COMMAND texture_test)
+    add_executable(splat_precision_test tests/splat_precision.cpp)
+    target_link_libraries(splat_precision_test PRIVATE Qt6::Core)
+    add_test(NAME splat_precision COMMAND splat_precision_test)
     add_executable(show_test tests/show.cpp)
     target_link_libraries(show_test PRIVATE Qt6::Core)
     add_test(NAME show COMMAND show_test ${CMAKE_SOURCE_DIR}/shaders/includes/show.glsl)
@@ -325,6 +345,7 @@ if(BUILD_TESTING)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(terminal_test tests/terminal.cpp src/apps/ray/console.cpp src/apps/ray/terminal.cpp src/apps/ray/stats.cpp src/apps/ray/commands.cpp)
         target_link_libraries(terminal_test PRIVATE Qt6::Gui util)
+        target_compile_definitions(terminal_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
         add_test(NAME terminal COMMAND terminal_test)
     endif()
     add_executable(land_test tests/land.cpp)
