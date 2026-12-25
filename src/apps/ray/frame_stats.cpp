@@ -50,15 +50,21 @@ void RayRenderer::readStats(stats::Figures& to) {
 
 // The driver tells what this process has and how much it could have. That may
 // be asked of a device with the extension, even when it is not switched on.
-void RayRenderer::readMemory(stats::Figures& to) const {
-    if (!m_window->supportedDeviceExtensions().contains("VK_EXT_memory_budget")) return;
+std::pair<uint64_t, uint64_t> RayRenderer::videoMemory() const {
+    if (!m_window->supportedDeviceExtensions().contains("VK_EXT_memory_budget")) return {};
     const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(m_window->vulkanInstance()->getInstanceProcAddr("vkGetPhysicalDeviceMemoryProperties2"));
-    if (!query) return;
+    if (!query) return {};
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
     VkPhysicalDeviceMemoryProperties2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &budget};
     query(m_window->physicalDevice(), &all);
     uint64_t used = 0, most = 0;
     for (uint32_t i = 0; i < all.memoryProperties.memoryHeapCount; ++i)
         if (all.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) used += budget.heapUsage[i], most += budget.heapBudget[i];
-    if (most) to.vram = used, to.vramBudget = most;
+    // To try a small card on a large one.
+    if (const auto less = qEnvironmentVariableIntValue("RAY_VIDEO_MEMORY_MIB")) most = std::min(most, uint64_t(less) << 20);
+    return {used, most};
+}
+
+void RayRenderer::readMemory(stats::Figures& to) const {
+    if (const auto [used, most] = videoMemory(); most) to.vram = used, to.vramBudget = most;
 }

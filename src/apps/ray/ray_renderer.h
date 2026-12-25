@@ -579,6 +579,7 @@ private:
     VkDeviceSize raysAsked(int frame) const { return (4 * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT + 2 * frame) * sizeof(uint32_t); }
     void noteFrame(double ms);
     void readMemory(stats::Figures& to) const;
+    std::pair<uint64_t, uint64_t> videoMemory() const; // what this process has on the card and could have, 0 if not known
     void levelStats(stats::Figures& to) const;
     float m_gpuFrameMs = 0.0f;     // Most recent GPU time for photon pass + eye pass
     double m_gpuMsSum = 0.0;

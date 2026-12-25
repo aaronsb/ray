@@ -181,7 +181,7 @@ def loop():
 
 def memory():
     d = Drawing("how-memory", "Where things are kept and how they get there",
-                "System memory on the left and graphics memory on the right, joined by the bus. The processor writes tiles, maps and captures straight into graphics memory through the resizable BAR. Lists of plants, textures and lamp states are copied. Small changes travel inside the commands. Counts come back.", 1000, 770)
+                "System memory on the left and graphics memory on the right, joined by the bus. The processor writes tiles, their meshes, maps and captures straight into graphics memory through the resizable BAR. Lists of plants, textures and lamp states are copied. Small changes travel inside the commands. Counts come back.", 1000, 770)
     d.add(f'<rect x="20" y="20" width="350" height="730" rx="12" fill="#eef3fa" stroke="{C["cpu"][0]}" stroke-width="2"/>')
     d.add(f'<rect x="630" y="20" width="350" height="730" rx="12" fill="#e9f5f2" stroke="{C["gpu"][0]}" stroke-width="2"/>')
     d.text(195, 54, "System memory", 22, C["cpu"][0], True, "middle")
@@ -192,12 +192,12 @@ def memory():
              (268, ("cpu", "Plants of this frame", "and their levels"), ("splat", "Splats in view", "4 million, sorted, 0.2 GB")),
              (362, ("light", "Lamp states not in use", "light memory, up to 2 GiB"), ("light", "Lamp states in use", "128 of 2 MiB")),
              (464, ("cpu", "Camera, lamps, moves", "written in every frame"), ("gpu", "Small buffers", "one for each kind of thing")),
-             (558, ("cpu", "Corners and triangles", "of all meshes"), ("gpu", "Ray trees", "over the triangles")),
+             (558, ("cpu", "Meshes of new tiles", "just made by a thread"), ("gpu", "Corners and triangles", "and ray trees over them")),
              (660, ("ask", "Counts", "what was queued and drawn"), ("light", "Cached light", "patches, cells, sun rays"))]
     for y, l, r in pairs:
         d.box(32, y, 326, 78, l[0], l[1], [l[2]], 19, 18)
         d.box(642, y, 326, 78, r[0], r[1], [r[2]], 19, 18)
-    for y in (111, 205):
+    for y in (111, 205, 597):
         d.arrow([(358, y), (641, y)], "gpu", wide=5)
         d.text(500, y - 13, "written in place (BAR)", 18, C["gpu"][0], True, "middle")
     d.arrow([(358, 307), (641, 307)], "plain")
@@ -207,8 +207,6 @@ def memory():
     d.text(500, 380, "copied both ways", 18, SOFT, False, "middle")
     d.arrow([(358, 503), (641, 503)], "plain", dash=True)
     d.text(500, 491, "inside the commands", 18, SOFT, False, "middle")
-    d.arrow([(358, 597), (641, 597)], "plain")
-    d.text(500, 585, "read when a ray hits", 18, SOFT, False, "middle")
     d.arrow([(642, 699), (359, 699)], "ask", dash=True)
     d.text(500, 687, "counts come back", 18, C["ask"][0], False, "middle")
     d.save()

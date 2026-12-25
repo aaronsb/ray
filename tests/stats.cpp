@@ -1,6 +1,7 @@
 // The figures of --stats as text: they fit the terminal, a log keeps its keys,
 // and a display that is drawn again covers the one before.
 #include "../src/apps/ray/stats.h"
+#include "../src/apps/ray/video_memory.h"
 #include "screen.h"
 #include <algorithm>
 #include <cstdio>
@@ -35,6 +36,13 @@ Figures roomy() {
 } // namespace
 
 int main() {
+    // Meshes go to the card if a land still finds its room beside them, for a
+    // planet with 632 MB of them on cards of 24, 16, 8 and 6 GB.
+    constexpr uint64_t meshes = 632000000, gb = 1000000000;
+    CHECK(meshesFitOnCard(meshes, gb / 5, 21 * gb, true) && meshesFitOnCard(meshes, gb / 5, 15 * gb, true) && meshesFitOnCard(meshes, gb / 5, 7 * gb, true));
+    CHECK(!meshesFitOnCard(meshes, gb / 5, 5 * gb, true) && !meshesFitOnCard(meshes, 15 * gb, 21 * gb, true));
+    CHECK(meshesFitOnCard(meshes, gb / 5, 5 * gb, false) && !meshesFitOnCard(meshes, gb / 5, gb, false));
+    CHECK(meshesFitOnCard(meshes, 0, 0, true)); // not known
     const auto full = landscape(), small = roomy();
     for (int width = 1; width <= 200; ++width)
         for (const auto& f : {full, small}) {

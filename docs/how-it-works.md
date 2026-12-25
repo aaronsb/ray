@@ -129,7 +129,7 @@ With one shader, the second view also draws fewer splats, because the budget at 
 
 A graphics card has fast memory of its own. Between it and the processor lies a bus, PCI Express, which is much slower than either memory. So where a thing is kept, and how it crosses the bus, decides much of the time of a frame.
 
-![System memory on the left, graphics memory on the right. Tiles and maps are written straight across the bus, lists and lamp states are copied, small changes travel inside the commands, and counts come back.](media/how-memory.svg)
+![System memory on the left, graphics memory on the right. Tiles, their meshes and maps are written straight across the bus, lists and lamp states are copied, small changes travel inside the commands, and counts come back.](media/how-memory.svg)
 
 The usual way has two steps. The processor writes into a buffer, a reserved piece of memory, on its own side of the bus, and the card copies it over. Such a buffer is called a staging buffer. It needs memory twice, and the copy has to find its place among the other work of the card.
 
@@ -138,10 +138,11 @@ There is a shorter way. A card shows a part of its memory to the processor throu
 | What | Size | How it is used |
 | --- | ---: | --- |
 | Splats of models and of all tiles | 24 million of 56 bytes for tiles, 1.3 GB | A finished tile is written straight into a gap that no frame reads which the card still works on. See `LiveLand::store` |
+| Corners and triangles of all meshes, which rays look up where they hit | 632 MB for a planet | A finished tile of ground is written into a slot that no frame reads. If the card would keep less than 5.5 GB for the rest of a land, they stay in system memory. |
 | Maps of shadows, leaves, hills and clouds | 128 MiB for the shadows of plants alone | Threads draw a new map and write it into a spare buffer on the card. When it is done, the card copies it over the old one. See `refreshMaps` |
 | Photographed scenes | 144 bytes for each splat | Written once when the scene loads. See `createDirectBuffer` |
 
-The third one has numbers. Before 22 December 2026 the splats of such a scene lay in system memory, and the card fetched them over the bus in each frame:
+The last one has numbers. Before 22 December 2026 the splats of such a scene lay in system memory, and the card fetched them over the bus in each frame:
 
 | Orbiting a photographed scene | In system memory | On the card |
 | --- | ---: | ---: |
@@ -156,10 +157,9 @@ Other things take other ways:
 
 - **A staging copy** brings textures in at the start and, in each frame, the list of plants with their levels. The [light memory](how-light-gathers.md#lamps-that-move) of moving lamps goes back and forth between both memories this way.
 - **Inside the commands** travel small things that change often: the camera, the lamps and the places of things that moved. Vulkan allows up to 64 KiB for one such update, and Ray strings several together.
-- **Corners and triangles** of meshes are in memory that the processor can write and that need not lie on the card. On the card used here this is system memory. The hardware does not need them to search, because its ray trees hold what it takes. Ray looks them up for the triangles that a ray has met.
 - **What the card makes itself** never leaves it: patches, cells, sun rays, depth and all pictures. Only a few counts come back.
 
-A photographed scene falls back to system memory on a computer without resizable BAR. A land does not. It asks for one buffer of more than 1.3 GB in that memory, and if the card has none, Ray stops with a message.
+Photographed scenes and meshes fall back to system memory on a computer without resizable BAR. The splats of a land do not. It asks for one buffer of more than 1.3 GB in that memory, and if the card has none, Ray stops with a message.
 
 ## What it costs
 
@@ -246,10 +246,6 @@ The [limits of the planet](planet.md#limits) and the [feature matrix](feature-ma
 ## Work in progress
 
 What stands here is on a branch and not on `main`. Everything else on these pages describes `main`.
-
-### Corners and triangles on the card
-
-Rays look up the corners of the triangles they meet, and today they do so over the bus. On `explore/lake` corners and triangles lie on the card, and the processor writes them there through the BAR. At the shore of a lake a frame went from 19.9 ms to between 17.4 and 18.1 (commit 6dee70e, 23 December 2026, Radeon RX 7900 XTX, 1833 × 997).
 
 ### Waves without grain
 

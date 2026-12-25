@@ -3,6 +3,7 @@
 #include "live_land.h"
 #include "show.h"
 #include "stats.h"
+#include "video_memory.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
 #include <QFile>
@@ -1189,10 +1190,15 @@ void RayRenderer::createMeshBuffers() {
     size_t triSize = std::max(m_meshTriangles.size() * sizeof(parametric::GPUTriangle), size_t(16));
     size_t nodeSize = std::max(m_meshBounds.size() * sizeof(MeshBounds), size_t(32));
 
-    // Each ray that hits a mesh reads these, so they belong into video memory.
-    // Tiles of land go on being written from here, over the resizable BAR.
+    // Each ray that hits a mesh reads these, so they belong into video memory if
+    // it has room. Tiles of land go on being written from here, over the
+    // resizable BAR. RAY_MESHES_IN_RAM=1 leaves them in system memory to compare.
+    const auto [used, budget] = videoMemory();
+    const bool fits = meshesFitOnCard(vertSize + triSize + nodeSize, used, budget, bool(m_land));
+    if (!fits) printf("The meshes stay in system memory, since the graphics card has little room. Rays that meet them take longer.\n");
+    const bool direct = fits && !qEnvironmentVariableIntValue("RAY_MESHES_IN_RAM");
     const auto place = [&](VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) {
-        if (qEnvironmentVariableIntValue("RAY_MESHES_IN_RAM") || !createDirectBuffer(size, usage, buffer, memory))
+        if (!direct || !createDirectBuffer(size, usage, buffer, memory))
             createBuffer(size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer, memory);
     };
     place(vertSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
