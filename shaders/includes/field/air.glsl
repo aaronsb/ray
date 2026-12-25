@@ -15,6 +15,8 @@ const uint airTable = airStart+airMost.x*airMost.y*uint(airSteps), skyStart = ai
 // the finest cell, and 1 if there is anything.
 const int hillSide = 256, hillGrids = 4;
 const uint hillStart = skyStart+skyGrid.x*skyGrid.y;
+const uint ballStart = hillStart+1u+uint(hillGrids*hillSide*hillSide); // trial
+bool ballOn() { return canopy[ballStart].x > 0.; }
 float hillShade(vec3 p, out bool sure) {
     vec4 place = canopy[hillStart];
     sure = false;

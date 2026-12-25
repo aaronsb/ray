@@ -475,7 +475,8 @@ bool RayRenderer::LiveLand::splits(Node& n) const {
     // finest tiles have streaks that are too thin to show from further away.
     using parametric::HighClouds;
     if (n.kind == High) return t.level > HighClouds::closest && n.away < (t.level == HighClouds::finest ? .6f : t.level == HighClouds::finest + 1 ? 1.4f : 2.5f) * size;
-    if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f) * size;
+    static const float finer = qEnvironmentVariableIsSet("RAY_SKY_FINE") ? qEnvironmentVariable("RAY_SKY_FINE").toFloat() : 1; // trial
+    if (n.kind == Sky) return t.level > Weather::cloudLevel && n.away < (t.level == Weather::firstDeck ? 3.25f : 5.f * finer) * size;
     static const float fine = qEnvironmentVariableIsSet("RAY_GROUND_FINE") ? qEnvironmentVariable("RAY_GROUND_FINE").toFloat() : ground_split::fine;
     if (n.kind == Ground) return view().splits(t, n.coast, middle(n) - eye, n.radius(), n.away, n.split && n.split + 1 >= now, fine);
     const float near = magnified(n);
@@ -835,6 +836,47 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 else ++it;
             }
     refreshMaps(cmd, first);
+    static const bool ball = qEnvironmentVariableIsSet("RAY_BALL");
+    if (ball && weather) {
+        static float* to = nullptr;
+        if (!to) {
+            constexpr int wide = WorldTree::ballWide, high = WorldTree::ballHigh, fine = 4;
+            void* p = nullptr;
+            if (r.m_devFuncs->vkMapMemory(r.m_window->device(), r.m_worldTree->canopyMemory, r.m_worldTree->hillStart + WorldTree::hillBytes, WorldTree::ballBytes, 0, &p) != VK_SUCCESS) qFatal("Cannot map the ball");
+            to = static_cast<float*>(p);
+            QElapsedTimer timer;
+            timer.start();
+            std::vector<std::future<void>> work;
+            const double cell = Tile{0, 12, 0, 0}.cell();
+            for (int part = 0; part < 8; ++part)
+                work.push_back(std::async(std::launch::async, [&, part] {
+                    std::vector<Vec> up(size_t(wide) * fine * fine);
+                    std::vector<float> cover(up.size()), tall(up.size());
+                    for (int y = part; y < high; y += 8) {
+                        for (int j = 0; j < fine; ++j)
+                            for (int i = 0; i < wide * fine; ++i) {
+                                const double lat = ((y + (j + .5) / fine) / high - .5) * M_PI, lon = ((i + .5) / (wide * fine) - .5) * 2 * M_PI;
+                                up[size_t(j) * wide * fine + i] = {std::cos(lat) * std::cos(lon), std::sin(lat), std::cos(lat) * std::sin(lon)};
+                            }
+                        weather->covers(up, cell, cover.data(), tall.data());
+                        for (int x = 0; x < wide; ++x) {
+                            float c = 0, t = 0;
+                            for (int k = 0; k < fine * fine; ++k) {
+                                const size_t at = size_t(k / fine) * wide * fine + x * fine + k % fine;
+                                c += cover[at] / (fine * fine), t += cover[at] * tall[at] / (fine * fine);
+                            }
+                            float* cellTo = to + 16 + 4 * (size_t(y) * wide + x);
+                            cellTo[0] = c, cellTo[1] = c > 0 ? t / c : 0, cellTo[2] = cellTo[3] = 0;
+                        }
+                    }
+                }));
+            for (auto& w : work) w.get();
+            printf("ball: clouds in %lld ms\n", timer.elapsed());
+        }
+        for (int k = 0; k < 3; ++k)
+            for (int c = 0; c < 3; ++c) to[4 * k + 4 + c] = float(sky.axis[k][c]);
+        to[0] = 1;
+    }
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first frame %lld ms\n", begun.elapsed());
 }
 
