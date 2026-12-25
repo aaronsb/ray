@@ -82,4 +82,5 @@ Between rows of one system a line joins each body with itself, and it stands upr
 - There is no window. The figure is a picture, and the map says what was clicked.
 - A second star and orbits that are not round are not drawn.
 - The rows for tuning leave out rings.
+- The figure needs a radius for each body and takes distance as the order along the line. Data without them, such as a family over some generations, get a table only.
 - At most eight minors stand in a column, and the figure says how many more there are.

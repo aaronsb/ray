@@ -265,6 +265,10 @@ class OneFigure(unittest.TestCase):
             _, x, _, text, anchor, *_ = step
             self.assertLessEqual(x + Figure.wide(text) * {"start": 1, "middle": .5, "end": 0}[anchor], width, text)
 
+    def test_a_body_without_a_size_is_an_error_in_words(self):
+        with self.assertRaisesRegex(ValueError, "b has no radius"):
+            Scope(system(body("s", "star"), body("b", "planet", "s") | {"radius": None}))
+
     def test_the_figure_knows_no_planets(self):
         code = (HERE / "scope.py").read_text().split('"""', 2)[2]
         self.assertNotRegex(code, "planet|moon")

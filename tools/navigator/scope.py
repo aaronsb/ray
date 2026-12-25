@@ -254,6 +254,10 @@ class Scope:
             for ring in system.rings_of(body):
                 (self.rings[body.id] if ring.reach(body)[1] <= WIDEST else self.far).append(ring)
 
+        for body in (self.root, *self.majors, *(b for around in self.minors.values() for b in around)):
+            if not body.get("radius"):
+                raise ValueError(f"{body.name} has no radius, and this figure draws sizes. The table needs none")
+
         self.g, self.places, self.moves = Figure(width, 800), [], False
         self.column = max(NARROW, min(330, (self.right - COLUMNS) / max(1, len(self.majors))))
         self.count = min(len(self.majors), (self.right - COLUMNS) / self.column)  # of the columns in view
