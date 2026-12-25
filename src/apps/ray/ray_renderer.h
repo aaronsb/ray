@@ -640,6 +640,7 @@ private:
     QString levelStatus() const;
     void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
+    uint32_t levelsSeen(const QVector3D& eye) const;
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
     void recordWorldTree(VkCommandBuffer cmd);
