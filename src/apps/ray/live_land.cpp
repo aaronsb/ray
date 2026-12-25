@@ -1205,12 +1205,25 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                         return d.x() * d.x() * g.shape[0] + d.y() * d.y() * g.shape[3] + d.z() * d.z() * g.shape[5] +
                                2 * (d.x() * d.y() * g.shape[1] + d.x() * d.z() * g.shape[2] + d.y() * d.z() * g.shape[4]);
                     };
+                    // A cloud in the shadow of the planet gets no direct light and
+                    // keeps none from others. In a cell with clouds on the near side
+                    // it would stretch their spread over thousands of kilometers.
+                    const QVector3D p = base + QVector3D(m[0] * at.x() + m[4] * at.y() + m[8] * at.z(), m[1] * at.x() + m[5] * at.y() + m[9] * at.z(), m[2] * at.x() + m[6] * at.y() + m[10] * at.z());
+                    if (behindPlanet(p, sun)) continue;
                     const bool sheet = (g.material & ~15u) == suspended;
                     // Cells of a sheet lie side by side, so the wider way counts,
                     // or their grid would show.
                     const float wide = std::max(std::sqrt(sheet ? std::max(along(lu), along(lv)) : (along(lu) + along(lv)) / 2), .5f * head.cell);
+                    // A sheet follows the ground, so its place counts as height, and
+                    // so does its spread. Along a low light both would grow without end.
+                    float place = bs + QVector3D::dotProduct(at, ls), far = along(ls);
+                    if (sheet) {
+                        const QVector3D up = (p + QVector3D(0, float(Planet::radius), 0)).normalized();
+                        const double more = double(p.x()) * p.x() + (p.y() + 2 * Planet::radius) * p.y() + double(p.z()) * p.z();
+                        place = float(more / (std::sqrt(Planet::radius * Planet::radius + more) + Planet::radius)), far = along(turned(up));
+                    }
                     drops[strip].push_back({(bu + QVector3D::dotProduct(at, lu)) / head.cell - .5f, (bv + QVector3D::dotProduct(at, lv)) / head.cell - .5f, wide / head.cell,
-                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), bs + QVector3D::dotProduct(at, ls), along(ls), sheet});
+                                            .5f * g.area * cloud.at.scale * cloud.at.scale / (6.2831853f * wide * wide), place, far, sheet});
                 }
             }
         }));
@@ -1263,14 +1276,9 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
                     if (h.amount > 1e-2f) {
                         // The fourth number holds the sheets: depth, height and
-                        // spread along the light, see cloudToward().
-                        const double place = h.place / h.amount, a = head.u + (i + .5) * head.cell, b = head.v + (j + .5) * head.cell;
-                        double at[3];
-                        for (int k = 0; k < 3; ++k) at[k] = a * u[k] + b * v[k] + place * sun[k];
-                        const double height = std::sqrt(at[0] * at[0] + (at[1] + Planet::radius) * (at[1] + Planet::radius) + at[2] * at[2]) - Planet::radius;
-                        const double spread = std::sqrt(std::max(400., h.square / h.amount - place * place));
-                        const auto whole = [](double x, double most) { return uint32_t(std::clamp(x, 0., most) + .5); };
-                        const uint32_t bits = whole(64 * std::log2(1 + 8 * h.amount), 1023) << 22 | whole(height / 20, 1023) << 12 | whole(120 * std::log2(1 + spread / 100), 4095);
+                        // spread in height, see cloud_cell.glsl.
+                        const double height = h.place / h.amount, spread = std::sqrt(std::max(400., h.square / h.amount - height * height));
+                        const uint32_t bits = packSheet(h.amount, height, spread);
                         memcpy(&row[i][3], &bits, 4);
                     }
                 }

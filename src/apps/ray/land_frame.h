@@ -7,6 +7,7 @@
 #include <QVector3D>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace land_math {
@@ -36,6 +37,20 @@ inline parametric::Quat turnTo(const Vec& x, const Vec& y, const Vec& z) {
         q[0] = (z[0] + x[2]) / s, q[1] = (z[1] + y[2]) / s, q[2] = s / 4, q[3] = (x[1] - y[0]) / s;
     }
     return parametric::Quat{float(q[0]), float(q[1]), float(q[2]), float(q[3])}.normalized();
+}
+// Whether the solid planet stands between a place in the scene and the sun.
+// Heights count from its surface, below the origin of the scene.
+inline bool behindPlanet(const QVector3D& p, const QVector3D& sun) {
+    constexpr double r = parametric::Planet::radius;
+    const double toward = double(p.x()) * sun.x() + double(p.y()) * sun.y() + double(p.z()) * sun.z() + r * sun.y();
+    // How far the light passes from the middle, against the radius, both squared.
+    return toward < 0 && double(p.x()) * p.x() + (p.y() + 2 * r) * p.y() + double(p.z()) * p.z() < toward * toward;
+}
+// The sheets of cloud in a cell of the cloud map as one number: their depth, height
+// and spread in height. cloud_cell.glsl reads it.
+inline uint32_t packSheet(double depth, double height, double spread) {
+    const auto whole = [](double x, double most) { return uint32_t(std::clamp(x, 0., most) + .5); };
+    return whole(64 * std::log2(1 + 8 * depth), 1023) << 22 | whole(height / 20, 1023) << 12 | whole(120 * std::log2(1 + spread / 100), 4095);
 }
 } // namespace land_math
 
