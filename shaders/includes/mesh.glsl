@@ -38,7 +38,7 @@ struct MeshInstance {
     vec4 l2w0, l2w1, l2w2;  // worldFromLocal rows
     uint meshId;
     uint materialId;
-    uint flags;   // 1 selected, 2 moves, 4 has Gaussians placed on it, 8 land with colors at its corners, 16 a plant, and from bit 8 up its tile
+    uint flags;   // 1 selected, 2 moves, 4 has Gaussians placed on it, 8 land with colors at its corners, 16 a plant, 32 falling body, 64 in motion, and from bit 8 up its tile
     uint changedPose;
 };
 
@@ -94,8 +94,11 @@ bool hitLocalMesh(uint meshId, vec3 ro, vec3 rd, float tMin, float tMax,
 }
 
 #ifdef MESH_WORLD_TREE
-// Instances the next rays may meet: 1 at rest, 2 moving, 4 drawn as triangles.
-uint meshMask = 3u;
+// Instances the next rays may meet: 1 at rest, 2 moving, 4 drawn as triangles,
+// 8 ground, 16 bodies that fall on a land.
+const uint allMeshes = 19u, heldMeshes = 3u, bodyMeshes = 16u;
+uint meshMask = allMeshes;
+uint seenMeshes = allMeshes; // for paths. Without bodies in passes that keep light, since these move on
 
 // The same through one hardware tree over all instances. Scenes with many
 // copies need it, since the loop below visits every one.

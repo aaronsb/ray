@@ -171,6 +171,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
+    src/apps/ray/live_fall.cpp
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
@@ -198,10 +199,48 @@ if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
 endif()
 find_package(Bullet REQUIRED)
+
+# Jolt simulates the bodies on a land, with positions in doubles. Packages of it
+# usually have floats, so it is built here, from a file with a fixed checksum
+# that is fetched once. JOLT_SOURCE names a folder with the same version instead.
+set(JOLT_SOURCE "" CACHE PATH "Sources of Jolt Physics 5.7.0, or empty to fetch them")
+include(FetchContent)
+if(JOLT_SOURCE)
+    set(core ${JOLT_SOURCE}/Jolt/Core/Core.h)
+    set(found "nothing")
+    if(EXISTS ${core})
+        file(STRINGS ${core} numbers REGEX "define JPH_VERSION_(MAJOR|MINOR|PATCH) ")
+        string(REGEX REPLACE "[^0-9;]" "" found "${numbers}")
+        string(REPLACE ";" "." found "${found}")
+    endif()
+    if(NOT found STREQUAL "5.7.0")
+        message(FATAL_ERROR "JOLT_SOURCE has to hold Jolt Physics 5.7.0. In ${JOLT_SOURCE} there is ${found}.")
+    endif()
+    set(FETCHCONTENT_SOURCE_DIR_JOLT ${JOLT_SOURCE})
+endif()
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW) # times of files, from CMake 3.24 on
+endif()
+foreach(off GENERATE_DEBUG_SYMBOLS OVERRIDE_CXX_FLAGS INTERPROCEDURAL_OPTIMIZATION FLOATING_POINT_EXCEPTIONS_ENABLED ENABLE_ALL_WARNINGS
+        DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE ENABLE_OBJECT_STREAM ENABLE_INSTALL JPH_BUILD_SHARED_LIBS JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE)
+    set(${off} OFF CACHE INTERNAL "")
+endforeach()
+foreach(on DOUBLE_PRECISION CPP_RTTI_ENABLED CPP_EXCEPTIONS_ENABLED)
+    set(${on} ON CACHE INTERNAL "")
+endforeach()
+FetchContent_Declare(jolt URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz
+    URL_HASH SHA256=9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc
+    DOWNLOAD_NO_PROGRESS ON SOURCE_SUBDIR Build)
+FetchContent_MakeAvailable(jolt)
+add_library(ray_fall src/apps/ray/fall.cpp src/apps/ray/jolt_contact.cpp)
+target_link_libraries(ray_fall PRIVATE Jolt)
+
 add_library(ray_physics src/apps/ray/physics.cpp src/apps/ray/walker.cpp)
 target_include_directories(ray_physics PRIVATE ${BULLET_INCLUDE_DIRS})
 target_link_libraries(ray_physics PUBLIC ray_scene PRIVATE ${BULLET_LIBRARIES})
-target_link_libraries(ray PRIVATE ray_physics ray_land)
+add_library(ray_solids src/apps/ray/land_solids.cpp)
+target_link_libraries(ray_solids PUBLIC ray_land Qt6::Gui)
+target_link_libraries(ray PRIVATE ray_physics ray_fall ray_solids ray_land)
 target_compile_definitions(ray_physics PUBLIC RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
 
 # The plants of scenes/planet take 90 MB, so a script grows them here.
@@ -274,6 +313,17 @@ if(BUILD_TESTING)
     add_executable(walker_test tests/walker.cpp)
     target_link_libraries(walker_test PRIVATE ray_physics)
     add_test(NAME walker COMMAND walker_test)
+    add_executable(pendulum_test tests/pendulum.cpp)
+    target_link_libraries(pendulum_test PRIVATE ray_physics)
+    add_test(NAME pendulum COMMAND pendulum_test)
+    add_executable(fall_test tests/fall.cpp)
+    target_link_libraries(fall_test PRIVATE ray_fall)
+    add_test(NAME fall COMMAND fall_test)
+    add_executable(body_history_test tests/body_history.cpp)
+    add_test(NAME body_history COMMAND body_history_test)
+    add_executable(land_solids_test tests/land_solids.cpp)
+    target_link_libraries(land_solids_test PRIVATE ray_fall ray_solids ray_physics)
+    add_test(NAME land_solids COMMAND land_solids_test)
     add_executable(land_frame_test tests/land_frame.cpp)
     target_link_libraries(land_frame_test PRIVATE ray_land Qt6::Gui)
     add_test(NAME land_frame COMMAND land_frame_test)

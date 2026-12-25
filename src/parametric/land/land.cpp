@@ -93,9 +93,10 @@ const std::vector<Land::Model>& Land::models() {
                 if (const double stem = s.stems[v]; stem > 0) {
                     const double d = stem / 100 / .0254, wide = .3048 * (s.width[0] + s.width[1] * d + s.width[2] * d * d);
                     m.height = 1.3 + s.tallest * (1 - std::exp(-s.slender * stem / 100));
-                    m.crown = wide / 2;
+                    m.crown = wide / 2, m.trunk = stem / 200;
                     m.leaves = s.cover * M_PI / 4 * wide * wide;
-                }
+                } else
+                    m.trunk = .2;
                 out.push_back(m);
             }
         for (const auto& s : small)
