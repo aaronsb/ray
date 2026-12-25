@@ -43,6 +43,8 @@ inline uint32_t stir(uint32_t x) {
     x = (x ^ x >> 16) * 0x7feb352du, x = (x ^ x >> 15) * 0x846ca68bu;
     return x ^ x >> 16;
 }
+// Full sunlight is about 100,000 lux and 3.3 in a scene with a sun of 3.6.
+constexpr float lux = 1 / 30000.f;
 enum class Kind : uint32_t { Lamp = 1, Point, Spot, Shape };
 inline uint32_t ownOf(Kind kind, size_t index) { return stir(uint32_t(index) * 8 + uint32_t(kind)); }
 

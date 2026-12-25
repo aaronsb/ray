@@ -2,12 +2,17 @@
 // The last pass over a landscape. While the camera rests, frames that are a
 // fraction of a pixel apart add up. The first frames, and all of a moving
 // view, get their edges smoothed instead (after Lottes, "FXAA", 2009).
+//
+// Where a body or its shadow moves, only few frames add up, and the past is
+// held within the colors around the pixel. A pixel that it has just left starts
+// anew, or its outline would stay there. The rest of the picture goes on.
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=0) uniform image2D picture;
 layout(binding=1) uniform sampler2D last;
 layout(rgba16f,binding=2) writeonly uniform image2D next;
 layout(push_constant) uniform Push { ivec2 size; float share; uint pass; vec2 ahead; float edge; };
 #include "show.glsl"
+#include "body_history.glsl"
 
 // The focus of src/apps/ray/focus.h: how much of the detail each place gets, a
 // line at each tenth, and a cross where the focus of the tiles runs ahead.
@@ -20,6 +25,7 @@ vec3 paintFocus(vec2 p, vec3 color) {
     return min(d.x,d.y) < 2. && max(d.x,d.y) < 24. ? showRamp[3] : color;
 }
 
+uint bodyIn(float mark) { return mark < .45 ? uint(round(255.*mark)) : 0u; }
 float bright(vec3 c) { return dot(c,vec3(.299,.587,.114)); }
 vec3 at(vec2 p) { return textureLod(last,p/vec2(size),0.).rgb; }
 float brightAt(vec2 p) { return bright(at(p)); }
@@ -63,13 +69,32 @@ void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q,size))) return;
     if (pass == 0u) {
-        vec3 now = imageLoad(picture,q).rgb;
-        imageStore(next,q,vec4(share < 1. ? mix(texelFetch(last,q,0).rgb,now,share) : now,1.));
+        // The history counts its frames in a, see body_history.glsl.
+        vec4 now = imageLoad(picture,q), past = texelFetch(last,q,0);
+        bool moves = show != showBlocks && now.a < .75;
+        if (share == 1.) past = vec4(now.rgb,0.);
+        float kept = !moves && past.a < 0. ? 1. : min(past.a+1.,1./share);
+        if (moves) {
+            vec3 low = now.rgb, high = now.rgb;
+            uint here = bodyIn(now.a), beside = here, shown = historyBody(past.a);
+            bool near = false;
+            for (int k=0; k<9; ++k) {
+                vec4 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1));
+                low = min(low,c.rgb), high = max(high,c.rgb);
+                uint body = bodyIn(c.a);
+                if (body == shown || body == 1u) near = true;
+                if (beside == 0u) beside = body;
+            }
+            past.rgb = clamp(past.rgb,low,high);
+            kept = bodyHistory(past.a,round(1./share),here,beside,near);
+        }
+        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./historyFrames(kept)),kept));
         return;
     }
     // Here `last` is what the first pass wrote. Enough frames need no help.
-    float help = smoothstep(.08,.3,share);
-    vec3 color = help > 0. ? mix(texelFetch(last,q,0).rgb,smoothEdge(q),help) : texelFetch(last,q,0).rgb;
+    vec4 made = texelFetch(last,q,0);
+    float help = smoothstep(.08,.3,1./historyFrames(made.a));
+    vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
     if (show == showFocus) color = paintFocus(vec2(q)+.5,color);
     imageStore(picture,q,vec4(color,1.));
 }

@@ -16,12 +16,14 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTabBar>
 #include <QTextBlock>
 #include <QTreeWidget>
+#include <QWindow>
 #include <QToolButton>
 #include <clocale>
 #include <cstdio>
@@ -916,7 +918,7 @@ int main(int argc, char** argv) {
                                              {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
                                              {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
                                              {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
-                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover and substance, not moons"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover, substance and snow, not moons"},
                                              {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
                                              {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
                                              {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},
@@ -929,6 +931,18 @@ int main(int argc, char** argv) {
         }
         std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
         CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        {
+            const std::string folder = garden.path().toStdString();
+            std::ofstream(folder + "/cold.snow") << "# cold\nsnow 2 2 1000\n1 1\n0 1\n";
+            std::ofstream(folder + "/short.snow") << "snow 2 2 1000\n1 1\n0\n";
+            std::ofstream(folder + "/cold.inc") << "(planet (seed 1) (snow \"cold.snow\"))\n";
+            const auto cold = described("(include \"" + folder + "/cold.inc\")", &why).snow;
+            CHECK(cold && cold->at(-M_PI / 2).open < 0 && cold->at(M_PI / 2).open == 500);
+            CHECK(!described("(planet (seed 1))", &why).snow);
+            CHECK(!described("(planet (seed 1)\n(snow \"" + folder + "/none.snow\"))", &why).snow && why.rfind("Line 3: there is no table of snow", 0) == 0);
+            CHECK(!described("(planet (seed 1) (snow \"" + folder + "/short.snow\"))", &why).snow && why.find("short.snow: a table of snow needs 2 shares") != std::string::npos);
+            CHECK(!described("(planet (seed 1) (snow 7))", &why).snow && why.rfind("Line 2: snow of a planet takes the name of a file", 0) == 0);
+        }
         // Numbers as people write them, and a message that finds what is no number.
         {
             const auto rises = [](const std::string& elevation, std::string* why) {
@@ -1504,7 +1518,7 @@ int main(int argc, char** argv) {
     CHECK(session.command({"show-splats", true}) && last[0] == "show-splats" && last[1].toBool());
     CHECK(!session.command({"show-splats"}) && !session.command({"show-splats", 1}));
     CHECK(session.command({"exposure", -1.5}) && session.command({"exposure", 2, false}) && last[2] == false);
-    CHECK(!session.command({"exposure"}) && !session.command({"exposure", 11}) && !session.command({"exposure", 0, 1}));
+    CHECK(!session.command({"exposure", "spot"}) && !session.command({"exposure", 11}) && !session.command({"exposure", 0, 1}));
     CHECK(session.command({"splat-count", 3000000}) && last[1] == 3000000);
     CHECK(!session.command({"splat-count", 0}) && !session.command({"splat-count", 5000000}));
     CHECK(session.command({"splat-size", .3}) && last[1] == .3);
@@ -1611,5 +1625,45 @@ int main(int argc, char** argv) {
     SceneSession direct(false, false, true);
     direct.createWindow = [](auto) { return std::make_unique<QObject>(); };
     CHECK(direct.open(file) && !direct.findChild<QPlainTextEdit*>());
+
+    // In a bare window each scene has a window of its own, which looks like the
+    // one before: its size, maximized and full screen.
+    SceneSession bare(false, false, true);
+    QPointer<QWindow> shown;
+    std::vector<int> widths; // that it has had since it was made
+    bare.createWindow = [&](auto) {
+        auto fresh = std::make_unique<QWindow>();
+        fresh->resize(800, 600);
+        shown = fresh.get();
+        widths.clear();
+        QObject::connect(shown, &QWindow::widthChanged, shown, [&](int width) { widths.push_back(width); });
+        return fresh;
+    };
+    const auto another = [&] {
+        const QPointer<QWindow> old = shown;
+        app.processEvents();
+        const bool opened = bare.open(file);
+        app.processEvents();
+        return opened && !old && shown;
+    };
+    CHECK(another() && shown->size() == QSize(800, 600) && shown->windowStates() == Qt::WindowNoState);
+    shown->resize(1000, 700);
+    CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
+    for (const auto state : {Qt::WindowMaximized, Qt::WindowFullScreen}) {
+        // When the desktop does it, the size arrives before the state.
+        shown->resize(1500, 900);
+        QResizeEvent early(shown->size(), QSize(1000, 700));
+        app.sendEvent(shown, &early);
+        shown->setWindowStates(state);
+        // The first width is the one to go back to, also after two scenes.
+        for (int times = 0; times < 2; ++times)
+            CHECK(another() && shown->windowStates() == state && shown->width() != 1000 && !widths.empty() && widths[0] == 1000);
+        shown->showNormal();
+        shown->resize(1000, 700); // the offscreen display knows no size to go back to here
+        CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
+    }
+    shown->showMinimized();
+    CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
+    CHECK(shown->isVisible());
     return 0;
 }

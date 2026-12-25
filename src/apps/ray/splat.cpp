@@ -12,7 +12,7 @@
 #include <map>
 #include <QMatrix4x4>
 #include <QElapsedTimer>
-#include <QCoreApplication>
+#include "shader_files.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -382,7 +382,7 @@ struct RayRenderer::SplatPass {
             ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
             ci.stage.pName = "main";
             ci.stage.module =
-                r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/" + name + ".spv");
+                r.createShaderModule(shaderFile(QString(name) + ".spv"));
             const struct { float cell; uint32_t show; } settings{r.m_render.causticCellSize, uint32_t(showing())};
             const VkSpecializationMapEntry entries[]{{0, 0, sizeof(float)}, {20, sizeof(float), sizeof(uint32_t)}};
             const VkSpecializationInfo spec{2, entries, sizeof(settings), &settings};

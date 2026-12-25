@@ -23,6 +23,7 @@
 | `count` of plates | Whole number from 3 to 16 | The seed of the plates gives 9 to 14 |
 | `seed` of plates | Whole number from 0 to 1,000,000,000 | The seed of the planet |
 | `sea`, the share of the surface under water | 0 to 0.95 | 0.71 with `plates` and 0 with `noise` |
+| `snow` | A file with a [table of snow](scene-format.md#snow-on-a-planet) | Snow above one height everywhere |
 
 The last word of `sea` names the liquid. It may be left out and then means water, and for now no other liquid is accepted.
 
@@ -30,7 +31,7 @@ The 0.71 is the share of the Earth. For planets with plates it is a working assu
 
 A value out of range stops the scene with a message such as `Line 7: count of plates takes a whole number from 3 to 16, not 40`. If the line is in an included file, the message starts with the name of that file.
 
-An [address](scene-controls.md#places-on-a-planet) names the ground and the sea of a planet with all that differs from the defaults, but not its weather, cloud cover or substance. An example is `3-plates-count12-sea0.6@43.7,-10.04,500`. So an address from one planet does not open on another with the same seed.
+An [address](scene-controls.md#places-on-a-planet) names the ground and the sea of a planet with all that differs from the defaults, but not its snow, weather, cloud cover or substance. An example is `3-plates-count12-sea0.6@43.7,-10.04,500`. So an address from one planet does not open on another with the same seed.
 
 ## Where the parts are
 

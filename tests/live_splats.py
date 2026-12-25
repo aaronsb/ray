@@ -380,6 +380,28 @@ def test_reload(folder):
     print("A scene loads again three times in its own window.")
 
 
+def test_hidden_window(folder):
+    """A hidden window draws no frame, and goes on when it shows again.
+
+    Wayland ends the program at that moment if a frame has been drawn in between.
+    """
+    scene = folder / "hidden.scene"
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0))
+(sun (azimuth 40) (elevation 50) (intensity 1) (ambient 0.3))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (box (at 0 0 0) (half 0.5 0.3 0.2)) white)
+""")
+    with Viewer(scene, RAY_TEST_HIDE="100") as viewer:
+        viewer.send("orbit", 30)  # so that each frame asks for the next one
+        viewer.wait(lambda: "Hidden for a second" in viewer.output())
+        assert "Hidden for a second with 0 frames" in viewer.output(), viewer.output()
+        first = viewer.save(folder / "hidden.first.png")
+        time.sleep(1)
+        assert difference(first, viewer.save(folder / "hidden.later.png")) > .5, "The camera stands still after the window was hidden"
+    print("A window hides and shows again.")
+
+
 def test_stats_on_the_window_alone(folder):
     """The figures stand in the upper right corner of the window, and in no file."""
     scene = folder / "stats.scene"
@@ -437,4 +459,5 @@ if __name__ == "__main__":
         test_leaves_without_sun(Path(folder))
         test_background_between_splats(Path(folder))
         test_reload(Path(folder))
+        test_hidden_window(Path(folder))
         test_stats_on_the_window_alone(Path(folder))

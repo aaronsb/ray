@@ -1,5 +1,6 @@
 #pragma once
 #include "csg/csg.h"
+#include "fall.h"
 #include "mesh/mesh.h"
 #include "transform.h"
 #include <functional>
@@ -10,6 +11,7 @@
 // the eye height, sets the walking speed, jump, step height and body width.
 class Walker {
   public:
+    static constexpr double longest = .1; // seconds of a frame that count, so that a long pause does not become a long jump
     struct Input {
         float forward = 0, right = 0, up = 0; // -1 to 1. Up only counts while floating.
         bool run = false, jump = false;
@@ -26,6 +28,11 @@ class Walker {
     // out roots, such as lamps, that nobody should bump into.
     void setShapes(const parametric::CSGScene& scene, const std::function<bool(uint32_t root)>& solid);
     void setFloor(float y);
+    // A piece of land. The transform takes its numbers into the scene, and may
+    // change when the scene moves.
+    void addGround(Solids::Key key, const Solids::Piece& piece, const parametric::Transform& transform);
+    void moveGround(Solids::Key key, const parametric::Transform& transform);
+    void removeGround(Solids::Key key);
 
     // Stand below this eye position, or float there if nothing is below.
     void start(const parametric::Vec3& eye);
@@ -34,6 +41,8 @@ class Walker {
     bool startAbove(const parametric::Vec3& eye, float ground);
     // Jump at the next step, even if no input holds the key by then.
     void jump();
+    // Throws the walker, by a speed in the units of the scene a second.
+    void push(const parametric::Vec3& velocity);
     // Advance and return whether the walker is still moving or could move on.
     // The keys go by these directions: ahead along the ground, ahead in
     // flight, to the right, and up in flight.
@@ -49,6 +58,7 @@ class Walker {
     bool floating() const;
     float pace = 1; // multiplies the walking speed
     float haste = 1; // and this the speed of flight
+    float bounce = 0; // how much speed a fall leaves over
 
   private:
     struct Impl;
