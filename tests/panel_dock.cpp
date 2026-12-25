@@ -33,6 +33,7 @@ static Panel cloudAt(const PanelPlace& place) {
     const Working working;
     if (!place.chosen.empty()) { // two clouds at one place, told apart by what is chosen
         if (place.chosen == "slow") while (place.wanted()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (place.chosen == "deaf") std::this_thread::sleep_for(std::chrono::milliseconds(1200)); // never asks whether anybody waits
         if (place.chosen == "tuft") {
             ++waiting;
             while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -130,7 +131,10 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 12; ++k) chosen = "slow", where = QString("%1@0,0,0,0,0").arg(k), wait(120);
     chosen = "wing";
     check(until([&] { return title->text() == "wing"; }) && until([] { return atWork == 0; }), "the last of many choices shows, and the others stop when nobody waits for them");
-    check(most <= 2, "no more than two are worked on at once");
+    for (int k = 0; k < 10; ++k) chosen = "deaf", where = QString("%1@0,0,0,0,0").arg(k), wait(260);
+    check(most == 2, "no more than two are worked on at once, also by panels that never look up");
+    chosen = "wing";
+    check(until([&] { return title->text() == "wing"; }), "and the last choice shows after them");
     chosen.clear();
 
     const auto says = [&](const char* what) { return until([&] { for (auto* l : dock->findChildren<QLabel*>()) if (l->text().contains(what)) return true; return false; }); };
