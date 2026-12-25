@@ -62,6 +62,8 @@ class SceneSession : public QMainWindow {
     void updateShadowCache(bool on);
     void updateLiveSplats(bool on, int count, float size);
     void updateExposure(float stops, bool adapts);
+    void updateStats(bool shown); // on the picture
+    bool statsShown() const { return statsOnPicture; }
     float exposure() const { return exposureStops; }
     bool adapts() const { return eyesAdapt; }
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
@@ -96,6 +98,7 @@ class SceneSession : public QMainWindow {
     void addPlace(QVBoxLayout* layout);
     float exposureStops = 0;
     bool eyesAdapt = true;
+    bool statsOnPicture = false;
     bool followingLens = false; // the fields show what a command has set, and send nothing
     bool splatsShown = false;
     bool cachedShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";

@@ -63,6 +63,7 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    plate_color.frag
     blend_probe_color.frag
 )
 
@@ -176,6 +177,8 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/terminal.cpp
     src/apps/ray/console.cpp
     src/apps/ray/frame_stats.cpp
+    src/apps/ray/stats_plate.cpp
+    src/apps/ray/picture_stats.cpp
 )
 
 # ============ CLI TOOLS ============

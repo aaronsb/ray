@@ -28,6 +28,11 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
 {
 }
 
+static bool logsFrames() {
+    static const bool on = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
+    return on;
+}
+
 void RayRenderer::initResources() {
     m_devFuncs = m_window->vulkanInstance()->deviceFunctions(m_window->device());
     printf("Vulkan device: %s\n", m_window->physicalDeviceProperties()->deviceName);
@@ -229,17 +234,23 @@ void RayRenderer::initResources() {
             m_timestampPools[i] = VK_NULL_HANDLE;
         }
         m_timestampWritten[i] = false;
-        queryInfo.queryCount = mostMarks;
-        if (m_stats || qEnvironmentVariableIsSet("RAY_LOG_FRAMES")) m_devFuncs->vkCreateQueryPool(m_window->device(), &queryInfo, nullptr, &m_markPools[i]);
-        queryInfo.queryCount = 2;
     }
+    if (m_stats || logsFrames()) createMarkPools();
+}
+
+void RayRenderer::createMarkPools() {
+    VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = mostMarks;
+    for (auto& pool : m_markPools)
+        if (!pool) m_devFuncs->vkCreateQueryPool(m_window->device(), &info, nullptr, &pool);
 }
 
 // Note the time at which all work so far has ended.
 void RayRenderer::mark(VkCommandBuffer cmd, const char* ended) {
     const int slot = int(m_totalFrames % TIMESTAMP_RING);
     auto& marks = m_marks[slot];
-    if (!m_markPools[slot] || marks.size() == mostMarks) return;
+    if (!m_marking || marks.size() == mostMarks) return;
     m_devFuncs->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_markPools[slot], uint32_t(marks.size()));
     marks.push_back(ended);
 }
@@ -309,6 +320,7 @@ void RayRenderer::releaseResources() {
         }
     }
 
+    releaseStatsPlate();
     if (m_presentPipeline) {
         m_devFuncs->vkDestroyPipeline(dev, m_presentPipeline, nullptr);
         m_presentPipeline = VK_NULL_HANDLE;
@@ -604,7 +616,7 @@ void RayRenderer::startNextFrame() {
     }
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
-    static const bool logFrames = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
+    const bool logFrames = logsFrames();
     const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
@@ -2565,7 +2577,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     QString parts;
-    if (m_markPools[slot]) {
+    m_marking = m_markPools[slot] && (m_stats || logsFrames());
+    if (m_marking) {
         auto& marks = m_marks[slot];
         uint64_t at[mostMarks];
         const float period = m_window->physicalDeviceProperties()->limits.timestampPeriod;
@@ -2932,6 +2945,11 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
     m_devFuncs->vkCmdDraw(cmdBuf, 3, 1, 0, 0);
+    if (logsFrames()) mark(cmdBuf, "present");
+    if (m_statsPlate) {
+        drawStats(cmdBuf, pc.width, pc.height);
+        if (logsFrames()) mark(cmdBuf, "plate");
+    }
     m_devFuncs->vkCmdEndRenderPass(cmdBuf);
 }
 
@@ -2940,7 +2958,7 @@ void RayRenderer::createPresentPipeline() {
 }
 
 VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertexName, const QString& colorName,
-                                         bool splats, const VkSpecializationInfo* constants) {
+                                         bool splats, const VkSpecializationInfo* constants, bool over) {
     const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
@@ -2985,6 +3003,13 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
         attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    }
+    if (over) { // the same for the color, and the window stays opaque
+        attachment.blendEnable = VK_TRUE;
+        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     }
     const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
     blend.attachmentCount = splats ? 2 : 1;
@@ -3783,6 +3808,7 @@ QVulkanWindowRenderer* RayWindow::createRenderer() {
     m_renderer = new RayRenderer(this, m_scenePath, std::move(m_scene));
     m_renderer->configureFrames(m_budgetMs, !m_screenshotFilename.isEmpty(), m_screenshotWaitFrames);
     if (m_countFrames) m_renderer->countFrames();
+    if (m_showStats) m_renderer->showStats(true);
     m_renderer->setAutoSpin(m_spinOnStart);
     m_renderer->setOrbitSpeed(m_orbitOnStart ? 20.f : 0.f);
     m_renderer->setFixedCausticGrid(m_causticGrid);
@@ -3937,6 +3963,7 @@ commands::Here RayRenderer::here() const {
 QJsonArray RayRenderer::setting(const QString& command) const {
     if (command == "walk") return {m_walking};
     if (command == "exposure") return {m_exposure, m_eyeAdapts};
+    if (command == "stats") return {statsShown()};
     if (command == "shadow-cache") return {m_cacheShadows};
     if (command == "light-memory") return {bool(m_memoryPass)};
     if (command == "show-splats") return {m_showSplats};
