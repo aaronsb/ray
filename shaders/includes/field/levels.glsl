@@ -6,7 +6,7 @@ struct LevelSplat {
     float area;      // of one side, in the mesh's own units
     float shape[6];
     uint normal;
-    float spread;    // 0 all pieces face one way, 1 any way
+    float spread;    // 0 all pieces face one way, 1 any way, and above 1 normal holds a crown, see placeLevel
     uint material;
     uint below;      // first splat three levels finer times 128, plus how many
 };
@@ -161,7 +161,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
     s.spread = min(1.,a.spread);
     // Trees of a tile face any way. In place of a direction they tell where in
-    // the forest they are, see crowns() in live_land.cpp.
+    // the forest they are, see forest_density.h.
     s.crown = a.spread > 1. ? vec3(a.normal & 1023u,(a.normal >> 10 & 2047u),a.normal >> 21)*vec3(1./16.,1./128.,1./64.)-vec3(0.,8.,0.) : vec3(0.);
     s.n = s.crown.z > 0. ? normalize(pc.camPos-s.p) : normalize(turn*primaryNormal(a.normal));
     s.surface = 0x80000000u | instance;

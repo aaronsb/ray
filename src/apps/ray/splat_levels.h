@@ -30,7 +30,7 @@ struct SplatLevels {
         float area;     // of one side, in the mesh's own units
         float shape[6]; // covariance xx xy xz yy yz zz
         uint32_t normal; // packed, the main direction
-        float spread;    // 0 all face one way, 1 any way
+        float spread;    // 0 all face one way, 1 any way, and above 1 normal holds what forest_density.h says
         uint32_t material;
         uint32_t below = 0; // first splat three levels finer times 128, plus how many
     };

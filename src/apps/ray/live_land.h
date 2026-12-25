@@ -94,7 +94,6 @@ struct RayRenderer::LiveLand {
     // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
     const TileStore& tiles() const { return *store; }
-    static void crowns(SplatLevels& splats, const QVector3D& up, bool stands);
     QVector3D heading() const { return soon.forward; } // where the view is turning to
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }

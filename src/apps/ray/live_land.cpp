@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "forest_density.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -254,73 +255,15 @@ void RayRenderer::LiveLand::makeSky(Node& n) const {
     n.asset.soft = true;
 }
 
-// Pieces of trees in a tile face any way, so their normal says nothing. It holds
-// what crownSky and crownSun in field/levels.glsl need instead: the area of
-// leaves over a unit of ground in steps of 1/16, how high the piece lies above
-// the mean of the leaves around it, in 1/128 of their spread and from -8 on, and
-// that spread in 1/64 m. A spread of directions above 1 marks them.
-void RayRenderer::LiveLand::crowns(SplatLevels& splats, const QVector3D& up, bool stands) {
-    const QVector3D u = QVector3D::crossProduct(up, std::abs(up.x()) < .7f ? QVector3D(1, 0, 0) : QVector3D(0, 0, 1)).normalized(), v = QVector3D::crossProduct(u, up);
-    const auto& finest = splats.levels[0];
-    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
-    const auto on = [&](const SplatLevels::Splat& s, const QVector3D& a) { return a.x() * s.at[0] + a.y() * s.at[1] + a.z() * s.at[2]; };
-    const auto wide = [](const SplatLevels::Splat& s, const QVector3D& a) {
-        return a.x() * a.x() * s.shape[0] + a.y() * a.y() * s.shape[3] + a.z() * a.z() * s.shape[5] + 2 * (a.x() * a.y() * s.shape[1] + a.x() * a.z() * s.shape[2] + a.y() * a.z() * s.shape[4]);
-    };
-    for (uint32_t i = finest.first; i < finest.first + finest.count; ++i) {
-        const float a = on(splats.splats[i], u), b = on(splats.splats[i], v);
-        lo[0] = std::min(lo[0], a), hi[0] = std::max(hi[0], a), lo[1] = std::min(lo[1], b), hi[1] = std::max(hi[1], b);
-    }
-    // Cells as wide as those of the map of leaves, or as the stands of a coarse tile.
-    const float cell = std::max({6.7f, (hi[0] - lo[0]) / 62, (hi[1] - lo[1]) / 62});
-    const int w = int((hi[0] - lo[0]) / cell) + 2, h = int((hi[1] - lo[1]) / cell) + 2;
-    struct Cell { float area = 0, high = 0, square = 0; };
-    std::vector<Cell> cells(size_t(w) * h);
-    for (uint32_t i = finest.first; i < finest.first + finest.count; ++i) {
-        const auto& s = splats.splats[i];
-        const float a = (on(s, u) - lo[0]) / cell, b = (on(s, v) - lo[1]) / cell, y = on(s, up), tall = wide(s, up);
-        for (int k = 0; k < 4; ++k) {
-            const int x = int(a) + (k & 1), z = int(b) + (k >> 1);
-            const float part = s.area * (k & 1 ? a - int(a) : 1 - a + int(a)) * (k >> 1 ? b - int(b) : 1 - b + int(b));
-            auto& c = cells[size_t(z) * w + x];
-            c.area += part, c.high += part * y, c.square += part * (y * y + tall);
-        }
-    }
-    for (auto& s : splats.splats) {
-        const float a = std::clamp((on(s, u) - lo[0]) / cell, 0.f, w - 1.001f), b = std::clamp((on(s, v) - lo[1]) / cell, 0.f, h - 1.001f);
-        Cell sum;
-        float ground = 0;
-        for (int k = 0; k < 4; ++k) {
-            const int x = int(a) + (k & 1), z = int(b) + (k >> 1);
-            const float part = (k & 1 ? a - int(a) : 1 - a + int(a)) * (k >> 1 ? b - int(b) : 1 - b + int(b));
-            const auto& c = cells[size_t(z) * w + x];
-            sum.area += part * c.area, sum.high += part * c.high, sum.square += part * c.square;
-            ground += part * (x == 0 || x == w - 1 ? .5f : 1) * (z == 0 || z == h - 1 ? .5f : 1); // half of a cell at the edge lies outside
-        }
-        const float mean = sum.high / std::max(1e-6f, sum.area), tall = std::clamp(std::sqrt(std::max(.01f, sum.square / std::max(1e-6f, sum.area) - mean * mean)), .5f, 31.f);
-        float over = sum.area / (std::max(.25f, ground) * cell * cell), lift = 0;
-        if (stands) {
-            // One Gaussian for a stand lies in the middle of the leaves, but of
-            // trees one sees the tops, and in dense forest little else. It also
-            // has no gaps, so it takes fewer leaves to cover as much ground.
-            // Fitted to the trees that grow in eight places of the planet.
-            over *= .956f, lift = .691f + .605f * std::log(std::max(.5f, over) / 10);
-            s.area *= .47f;
-        }
-        s.normal = uint32_t(std::clamp(over * 16, 1.f, 1023.f)) | uint32_t(std::clamp((on(s, up) - mean) / tall + lift + 8, 0.f, 15.9f) * 128) << 10 | uint32_t(tall * 64) << 21;
-        s.spread = 2;
-    }
-}
-
 // Levels over the Gaussians of a tile.
-void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const {
+void RayRenderer::LiveLand::pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces, const std::vector<QVector3D>& ground) const {
     if (pieces.empty()) return;
     QVector3D lo(1e30f, 1e30f, 1e30f), hi = -lo;
     for (const auto& [material, list] : pieces)
         for (const auto& p : list)
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p.at[k]), hi[k] = std::max(hi[k], p.at[k]);
     n.splats.build(pieces, packNormal);
-    if (n.kind == Forest) crowns(n.splats, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
+    if (n.kind == Forest) forest_density::crowns(n.splats, ground, planet ? n.axis[1] : QVector3D(0, 1, 0), n.tile.level > 2);
     n.asset.levels = n.splats.levels;
     n.layout = PageLayout(n.splats);
     n.own = (lo + hi) / 2;
@@ -467,7 +410,7 @@ void RayRenderer::LiveLand::make(Node& n) const {
             for (int k : {0, 3, 5}) p.facing[k] = p.area / 3;
             add(p, standMaterial + uint32_t(g.kind) - 1);
         }
-    pack(n, pieces);
+    pack(n, pieces, point);
 }
 
 // ---- The quadtrees
