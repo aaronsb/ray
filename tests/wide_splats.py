@@ -3,14 +3,12 @@ from pathlib import Path
 import math
 import struct
 import subprocess
-import sys
 import tempfile
 
 from PIL import Image
 
 import gpu
 
-RAY = sys.argv[1] if len(sys.argv) > 1 else "./build/ray"
 FIELDS = "x y z nx ny nz f_dc_0 f_dc_1 f_dc_2 opacity scale_0 scale_1 scale_2 rot_0 rot_1 rot_2 rot_3".split()
 LIMIT = .02
 HALF = 12 / 30  # from the middle of the picture to its upper edge, by the lens
@@ -24,7 +22,7 @@ def picture(folder, name, at, sizes, opacity=.95):
     scene = folder / f"{name}.scene"
     scene.write_text(f'(background 0 0 0)\n(splat-set "{name}.ply")\n(render (focal-length 30))\n(camera (at 0 0 0) (target 0 0 -1))\n')
     out = folder / f"{name}.png"
-    run = subprocess.run([RAY, "--scene", str(scene), "--debug", "--frames", "16", "--screenshot", str(out)],
+    run = subprocess.run([gpu.RAY, "--scene", str(scene), "--debug", "--frames", "16", "--screenshot", str(out)],
                          env=gpu.environment(QT_SCALE_FACTOR="0.6"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     gpu.check(run, out)
     with Image.open(out) as image:

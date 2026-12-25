@@ -55,7 +55,7 @@ def run(directory, scene, output, frames=60, **env):
     output.unlink(missing_ok=True)
     env = gpu.environment(**env)
     option = "--splat-out" if output.suffix == ".ply" else "--screenshot"
-    result = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", str(frames),
+    result = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", str(frames),
                              option, str(output)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=env, text=True, timeout=180)
     gpu.check(result, output)
@@ -224,7 +224,7 @@ def test_moved(directory):
 (camera (at 0 1.5 4) (target 0 -0.8 0.5))
 (instance panel (at 0 0 -0.5) (scale 0.5) file-materials)
 """)
-    command = [str(Path("build/ray").resolve()), "--scene", str(source), "--no-exit", "--control-stdin",
+    command = [gpu.RAY, "--scene", str(source), "--no-exit", "--control-stdin",
                "--frames", "200", "--screenshot", str(first)]
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True,
                           env=gpu.environment(RAY_FIELD_BOUNCE="1")) as ray:
@@ -328,7 +328,7 @@ def test_settled_edges(directory):
         "(camera (at 0 0 2.5) (target 0 0 0))\n(instance panel (at 0 0 -1) (scale 0.5) file-materials)\n",
         directory / "dark.png", 600)
     first = directory / "early.png"
-    command = [str(Path("build/ray").resolve()), "--scene", str(directory / "panel.scene"), "--no-exit",
+    command = [gpu.RAY, "--scene", str(directory / "panel.scene"), "--no-exit",
                "--control-stdin", "--frames", "2", "--screenshot", str(first)]
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, text=True, env=gpu.environment()) as ray:
         try:

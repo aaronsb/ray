@@ -150,6 +150,7 @@ python3 tests/textures.py
 The first two commands work without a visible window. Install `spirv-val`
 before configuring to include shader validation in CTest. The Python checks
 use a Vulkan display with validation enabled. The image checks also need Pillow.
+They start in this folder and test `build/ray`, or the program that `RAY_BIN` names.
 
 KWin can supply a virtual display when no monitor is available, or to keep test windows off the desktop:
 

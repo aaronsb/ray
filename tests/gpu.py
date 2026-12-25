@@ -1,6 +1,10 @@
 """Shared Vulkan checks for the GPU test scripts."""
 import os
+from pathlib import Path
 import re
+
+# The program to test. A build in another place is named by RAY_BIN.
+RAY = str(Path(os.environ.get("RAY_BIN", "build/ray")).resolve())
 
 # QVulkanWindow reuses a swapchain semaphore early (GitHub issue #1).
 KNOWN = {"VUID-vkQueueSubmit-pSignalSemaphores-00067"}
