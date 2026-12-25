@@ -138,7 +138,9 @@ void LightPane::draw() {
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     auto all = question();
     all["width"] = std::max(figure::least, width), all["mode"] = look.mode;
-    all[look.mode == "dark" ? "raw" : "draw"] = folder.filePath("light"), all["map"] = folder.filePath("map");
+    // The program remembers what it was asked, so the other one has to go.
+    all["raw"] = QJsonValue(), all["draw"] = QJsonValue(), all["map"] = folder.filePath("map");
+    all[look.mode == "dark" ? "raw" : "draw"] = folder.filePath("light");
     if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});
     drawing.write(QJsonDocument(all).toJson(QJsonDocument::Compact) + "\n");
     busy = true;
@@ -163,7 +165,7 @@ void LightPane::take(const QString& error) {
     if (!link.tell) return;
     auto asked = question();
     asked.remove("mappings");
-    link.tell(QJsonDocument(QJsonObject{{"light", asked}, {"places", page->places}}).toJson(QJsonDocument::Compact));
+    link.tell(QJsonDocument(QJsonObject{{"light", asked}, {"mode", look.mode}, {"places", page->places}}).toJson(QJsonDocument::Compact));
 }
 
 void LightPane::contextMenuEvent(QContextMenuEvent* e) {

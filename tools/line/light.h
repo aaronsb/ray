@@ -11,6 +11,7 @@ class LightPane : public QWidget {
     LightPane(Link& link, const Look& look, const QString& program);
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> trouble;
+    void draw();
     void front(bool is); // Qt calls a pane behind another one visible, too
 
   private:
@@ -28,7 +29,6 @@ class LightPane : public QWidget {
     QString chosen(const QString& name, const QString& otherwise) const; // a setting
     std::pair<QString, double> exposure() const;                         // the mode, and stops from it
     QJsonObject question() const; // what the program has to know
-    void draw();
     void take(const QString& error);
     void resizeEvent(QResizeEvent*) override { soon.start(); }
     void contextMenuEvent(QContextMenuEvent*) override;

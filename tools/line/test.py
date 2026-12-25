@@ -17,6 +17,8 @@ from pathlib import Path
 BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else "build-line").absolute()
 ROOT = Path(__file__).resolve().parents[2]
 KEPT = ROOT / "tools/system/kept-190.jsonl"
+REMEMBERED = tempfile.TemporaryDirectory()  # never the folder of whoever runs this
+os.environ["SPLATIVERSE_SETTINGS"] = REMEMBERED.name
 STAND_IN = """#!/usr/bin/env python3
 import os, sys, time
 here = "{folder}/{name}"
@@ -25,6 +27,7 @@ with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
 for line in sys.stdin:
     with open(here + ".in", "a") as f: f.write(line)
     if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
+    if line.startswith('["exposure"') and os.path.exists("{folder}/a-room"): print("Rejected scene command: exposure works only on a planet.", flush=True)
     if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
     if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more
@@ -299,7 +302,7 @@ class Navigator:
     def __init__(self, folder, *options):
         self.log = open(folder / f"navigator-{time.monotonic_ns()}", "w+")
         self.run = subprocess.Popen([BUILD / "ray_navigator", "--socket", folder / "s", "--draw", ROOT / "tools/navigator/navigator.py", "--tell", *options],
-                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=str(folder / "settings")))
+                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
     def shows(self):
         return [told for line in Path(self.log.name).read_text().splitlines() if "shows" in (told := json.loads(line))]
@@ -324,23 +327,24 @@ def two_navigators(folder):
     with Whole(folder, "--plates", str(plates)) as whole:
         one, two = Navigator(folder), Navigator(folder)
         try:
-            assert one.follows("star", plates=0)["places"] == two.follows("star", plates=0)["places"] > 20
+            one.follows("star", plates=0), two.follows("star", plates=0)
+            until(lambda: one.shows()[-1]["places"] == two.shows()[-1]["places"] > 20, "two windows show different things")
             whole.type("at p4")
-            places = one.follows("p4")["places"]
-            assert places == two.follows("p4")["places"]
+            one.follows("p4"), two.follows("p4")
+            until(lambda: one.shows()[-1]["places"] == two.shows()[-1]["places"], "two windows show different things")
             # As wide as its place, next to the scroll bar, or as narrow as it can be.
             until(lambda: all(w.shows()[-1]["width"] in (960, w.shows()[-1]["room"]) for w in (one, two)), "the figure does not fit its window")
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
-            until(lambda: two.panes() == ["Figure Line"], "a new window does not look as it should")
+            until(lambda: two.panes() == ["Figure Light Line"], "a new window does not look as it should")
             one = Navigator(folder, "--values")
             one.follows("p4.m1")
-            until(lambda: one.panes() == ["Figure Line Values"], "the values do not open")
+            until(lambda: one.panes() == ["Figure Light Line Values"], "the values do not open")
             until(lambda: one.width("figure") > one.width("values") > 100, "the values take the room of the figure")
             one.close()
             one = Navigator(folder)
-            until(lambda: one.panes() == ["Figure Line Values"], "the arrangement is not remembered")
+            until(lambda: one.panes() == ["Figure Light Line Values"], "the arrangement is not remembered")
             one.follows("p4.m1")
             assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
             whole.type("snapshot p4")
@@ -365,6 +369,38 @@ def two_navigators(folder):
             one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
         finally:
             one.close(), two.close()
+
+
+def light(folder):
+    """The pane for the light follows the body and its star, and what is set."""
+    with Whole(folder) as whole:
+        whole.type("set panes Light Line")  # alone, or it lies behind the figure and draws nothing
+        until(lambda: (kept := Path(REMEMBERED.name) / "navigator").exists() and "panes Light Line\n" in kept.read_text(), "the line does not keep the panes")
+        one = Navigator(folder)
+        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "light" in (t := json.loads(line))]
+        shows = lambda why, **those: until(lambda: (last := told()[-1:]) and all(last[0]["light"].get(k) == v for k, v in those.items()) and last[0], f"the light does not {why}: {[t['light'] for t in told()[-1:]]}", 20)
+        try:
+            star = shows("begin at the star", star="star", body="", air="none", mapping="eye", exposure="eye", stops=0)
+            whole.type("at p4.m1")
+            there = shows("follow the body", star="star", body="p4.m1")["light"]
+            assert there["kelvin"] == star["light"]["kelvin"] and there["light"] > 0
+            whole.type("state star.mass .6 sun")
+            until(lambda: told()[-1]["light"]["kelvin"] < there["kelvin"] and told()[-1]["light"]["light"] < there["light"], "the light does not follow the star", 20)
+            whole.type("undo")
+            shows("follow undo", kelvin=there["kelvin"], light=there["light"])
+            whole.type("set mapping vegetation")
+            whole.type("set exposure camera -1.5")
+            places = shows("follow the settings", mapping="vegetation", exposure="camera", stops=-1.5, drawn="eye")["places"]
+            # What one can click is what the line takes.
+            assert {p["to"] for p in places if p["what"] == "mapping"} == {"eye", "near-infrared", "vegetation", "titan", "h-alpha"}, places
+            assert {p["to"] for p in places if p["what"] == "exposure"} == {"eye", "camera", "fixed"} and [(p["from"], p["to"]) for p in places if p["what"] == "stops"] == [(-10, 10)], places
+            whole.type("set mode light")
+            until(lambda: told()[-1]["mode"] == "light", "the light keeps its dark picture", 20)
+            whole.type("set mode dark")
+            until(lambda: told()[-1]["mode"] == "dark", "the light keeps its light picture", 20)
+            assert not [line for line in Path(one.log.name).read_text().splitlines() if "shows" in json.loads(line)], "a figure that nobody sees is drawn"
+        finally:
+            one.close()
 
 
 def killed(folder):
@@ -426,7 +462,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, with_windows, two_navigators, killed):
+    for part in (by_socket, with_windows, two_navigators, light, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

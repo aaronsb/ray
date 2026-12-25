@@ -11,7 +11,6 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QScreen>
-#include <QSettings>
 #include <QStyleHints>
 #include <QTabBar>
 #include <cstdio>
@@ -23,20 +22,29 @@ int main(int argc, char** argv) {
     options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"light", "The one that draws the light. Without it, spectrum.py beside the other.", "file"}, {"tell", "For tests: print what each pane shows."},
                         {"letters", "Pixels per pixel of a letter, in the history and in the line.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
     options.process(app);
-    Look look = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? Look{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"} : Look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
-    look.small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), look.large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
-    look.scale = app.primaryScreen()->devicePixelRatio();
-    app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LightPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
-                              "QTextEdit { color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
-                              "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
-                              // The names of panes that lie behind each other, as the figure underlines the body one looks at.
-                              "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: 6px 0 2px 24px; padding: 2px 0 }"
-                              "QTabBar::tab:selected { color: %2; border-bottom-color: %5 } QTabBar::tab:hover { color: %2 }")
-                          .arg(look.page, look.ink, look.thin, look.faint, look.accent));
-
     Link link;
     if (options.isSet("tell")) link.tell = [](const QString& text) { printf("%s\n", qPrintable(text)), fflush(stdout); };
     if (!link.open(options.value("socket"))) return fprintf(stderr, "No command line at %s: %s\n", qPrintable(options.value("socket")), qPrintable(link.socket.errorString())), 2;
+    auto remembered = link.first["settings"].toObject(); // also how this window was
+
+    Look look;
+    const auto dress = [&](const QString& mode) {
+        const bool light = mode == "light" || (mode != "dark" && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
+        const auto was = look;
+        look = light ? Look{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"} : Look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
+        look.small = was.small, look.large = was.large, look.scale = was.scale;
+        app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LightPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
+                                  "QTextEdit { color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
+                                  "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
+                                  // The names of panes that lie behind each other, as the figure underlines the body one looks at.
+                                  "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: 6px 0 2px 24px; padding: 2px 0 }"
+                                  "QTabBar::tab:selected { color: %2; border-bottom-color: %5 } QTabBar::tab:hover { color: %2 }")
+                              .arg(look.page, look.ink, look.thin, look.faint, look.accent));
+        return look.mode != was.mode;
+    };
+    look.small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), look.large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
+    look.scale = app.primaryScreen()->devicePixelRatio();
+    dress(remembered["mode"].toString());
 
     QMainWindow window;
     window.setWindowTitle("Navigator");
@@ -88,9 +96,13 @@ int main(int argc, char** argv) {
     window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
     const auto first = window.saveState();
 
-    // The arrangement is remembered.
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "navigator", "window");
-    const bool known = window.restoreGeometry(settings.value("geometry").toByteArray()) && window.restoreState(settings.value("panes").toByteArray());
+    // The line remembers the arrangement. Which panes are open stands there in words too,
+    // so that somebody can change it by hand.
+    const auto bytes = [&](const char* name) { return QByteArray::fromBase64(remembered[name].toString().toLatin1()); };
+    const bool known = window.restoreGeometry(bytes("window")) && window.restoreState(bytes("arrangement"));
+    if (const auto open = remembered["panes"].toString().split(' ', Qt::SkipEmptyParts); !open.isEmpty())
+        for (auto* dock : panes)
+            if (dock->isHidden() == open.contains(dock->objectName())) dock->setVisible(dock->isHidden());
     // As narrow as its values allow, until somebody drags the border.
     QObject::connect(side->toggleViewAction(), &QAction::triggered, &window, [&](bool on) {
         if (on && !side->isFloating()) QTimer::singleShot(50, &window, [&] { window.resizeDocks({top, side}, {window.width() - values->minimumSizeHint().width(), values->minimumSizeHint().width()}, Qt::Horizontal); });
@@ -100,11 +112,11 @@ int main(int argc, char** argv) {
     QTimer keep;
     keep.setSingleShot(true), keep.setInterval(300);
     keep.callOnTimeout(&window, [&] {
-        settings.setValue("geometry", window.saveGeometry()), settings.setValue("panes", window.saveState());
-        settings.sync();
         QStringList open;
         for (const auto* dock : panes)
             if (!dock->isHidden()) open << dock->objectName();
+        for (const auto& [name, value] : {std::pair{"panes", open.join(' ')}, {"arrangement", QString::fromLatin1(window.saveState().toBase64())}, {"window", QString::fromLatin1(window.saveGeometry().toBase64())}})
+            if (remembered[name].toString() != value) remembered[name] = value, link.send(QString("set ") + name + " " + value);
         if (link.tell) link.tell(QString("{\"panes\":\"%1\",\"figure\":%2,\"values\":%3}").arg(open.join(' ')).arg(top->width()).arg(side->width()));
     });
     struct Changes : QObject {
@@ -116,7 +128,11 @@ int main(int argc, char** argv) {
         }
     } changes(keep);
     window.installEventFilter(&changes);
-    for (auto* dock : panes) dock->installEventFilter(&changes), QObject::connect(dock, &QDockWidget::dockLocationChanged, &keep, [&] { keep.start(); });
+    for (auto* dock : panes) {
+        dock->installEventFilter(&changes);
+        QObject::connect(dock, &QDockWidget::dockLocationChanged, &keep, [&] { keep.start(); });
+        QObject::connect(dock, &QDockWidget::visibilityChanged, &keep, [&] { keep.start(); }); // another tab
+    }
 
     QByteArray together; // the arrangement before all panes went to the desktop
     QSize size;
@@ -164,6 +180,13 @@ int main(int argc, char** argv) {
         window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
     };
     line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
+    const auto again = [&] {
+        if (dress(link.now["settings"].toObject()["mode"].toString())) drawing->draw(), light->draw();
+    };
+    link.listeners.push_back([&](const QJsonObject& o) {
+        if (o["changed"].toString() == "settings") again();
+    });
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &window, again);
     window.show();
     names();
     line->setFocus();
