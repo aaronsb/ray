@@ -112,14 +112,14 @@ The orbits pane ([orbits.h](orbits.h)) shows the system in space, with the axes 
 | With the mouse | What happens |
 | --- | --- |
 | drag | the view spins |
-| wheel | it zooms toward the pointer |
+| wheel | it zooms toward the pointer, and back until the whole system shows |
 | Shift and drag | it moves in the plane of the picture |
 | Ctrl and drag | it moves along the plane of reference, x and z |
-| click on a body | `at p4`: the view travels there, and its moons come up on the way |
-| double click | `go p4` |
+| point at a body | a card says what one asks for first, with the signs of the figure: `*` for drawn, `=` for what follows |
+| click on it | the card stays and offers the places to go to: `near` sends `at p12`, and the moons come up on the way. The others are those that `go` knows. Esc or a click beside it closes the card |
 | right click | what one can do with the body |
 
-The words at the top turn the view to a side, switch between `ortho` and `perspective`, and between two scales. In the true one the outer planets leave no room for the inner ones. In the even one the orbits stand in equal steps, and each keeps its shape and its lean, so two of them may seem to cross that do not. What lies below the plane of reference is drawn fainter. **The data do not say where a body stands, nor which way its orbit leans and points.** The pane makes these up from the name of the body, the same each time.
+The words at the top turn the view to a side, switch between `ortho` and `perspective`, and between two scales. In the true one the outer planets leave no room for the inner ones. In the even one the orbits stand in equal steps, and each keeps its shape and its lean, so two of them may seem to cross that do not. In the true scale the cells of the grid are round in au, or in km around a planet, and a label says how large they are. In the even one dashed rings stand at round distances, bent like the orbits. The view opens on the main group of orbits, so one body very far out does not make the others small. Among the moons of a planet an arrow points to the star. What lies below the plane of reference is drawn fainter. **The data do not say where a body stands, nor which way its orbit leans and points.** The pane makes these up from the name of the body, the same each time.
 
 **While Ray loads,** a strip above the history says so and counts the seconds, since Ray's own window says nothing then. It goes soon after Ray shows the scene, refuses it or ends. Several changes in a row are one load. The line tells it as `{"changed":"loading","to":{"of":"p12","for":0}}`, and at the end with `"done"` in place of `"for"`: `"shows"`, `"refused"`, or how Ray ended.
 

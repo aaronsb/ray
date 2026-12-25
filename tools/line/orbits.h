@@ -43,9 +43,10 @@ struct Side { const char* name; double yaw, pitch; };
 extern const std::array<Side, 7> sides;
 } // namespace orbits
 
-// The orbits of the system in three dimensions, to spin and to travel in. A
-// click on a body is a word of the line, as in the figure, and the view goes
-// to wherever the line is.
+// The orbits of the system in three dimensions, to spin and to travel in. The
+// pointer brings up a card with what one asks for first, a click keeps it and
+// offers the places to go to. Each is a word of the line, and the view goes to
+// wherever the line is.
 class OrbitsPane : public QWidget {
   public:
     OrbitsPane(Link& link, const Look& look);
@@ -57,17 +58,21 @@ class OrbitsPane : public QWidget {
     struct Body {
         QString id, parent, kind;
         double radius = 1, even = 0, truly = 0; // the size of its orbit in both scales, 1 for the outermost of the star
+        double au = 0;
+        QJsonObject data;
         orbits::Path path;
         bool air = false;
     };
     struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
-    struct Spot { QString id, word; QPointF middle; double size = 0; QRectF box; };
+    struct Spot { QString id, word, line; QPointF middle; double size = 0; QRectF box; }; // line: what a click sends
     Link& link;
     const Look& look;
     QTimer soon, moving;
     bool seen = false, fresh = true; // fresh: another system, or none so far
     std::vector<Body> bodies;
     QHash<QString, size_t> index;
+    double most = 1; // au for a length of 1 in the true scale
+    QHash<QString, std::vector<std::pair<double, double>>> steps; // au and the even size, for what circles a body
     // The view stands at the body that one looks at, and `away` from it once
     // somebody has moved it. mix: 0 for even orbits, 1 for the true scale.
     QString at;
@@ -78,12 +83,18 @@ class OrbitsPane : public QWidget {
     std::vector<Spot> spots;
     std::optional<QPointF> pressed, last;
     bool dragging = false;
-    QString under, told; // under: the body below the mouse
+    QString under, held, told; // the body below the mouse, and the one whose card stays
+    QElapsedTimer closing;     // of the reticle
 
     void read();   // the bodies, from what the line says
     void follow(); // the line is somewhere, or knows something new
     double sizeOf(const Body& b, double mix) const;
     orbits::Vec placeOf(const QString& id, double mix) const;
+    double lengthOf(const QString& parent, double au, double mix) const; // a distance from a body, as orbits of that size are drawn
+    double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
+    double extents(const State& s) const;                                // the scale that shows the whole system
+    double scaleFor(double reach, double pitch) const;
+    void card(QPainter& g, const Body& b, QPointF at, double size);
     double fit(const State& s) const; // the scale that shows the body one looks at with all around it
     void glide(const State& there, int milliseconds);
     void step();
@@ -93,7 +104,7 @@ class OrbitsPane : public QWidget {
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
-    void mouseDoubleClickEvent(QMouseEvent*) override;
+    bool eventFilter(QObject*, QEvent* e) override; // Esc closes the card, wherever the keys go
     void wheelEvent(QWheelEvent*) override;
     void leaveEvent(QEvent*) override;
     void resizeEvent(QResizeEvent*) override;

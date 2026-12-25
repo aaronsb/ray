@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <cmath>
@@ -84,7 +85,7 @@ int main(int argc, char** argv) {
     pane.resize(1240, 620), pane.show();
     const auto wait = [&](int ms) { for (QElapsedTimer t = [] { QElapsedTimer t; t.start(); return t; }(); t.elapsed() < ms;) app.processEvents(QEventLoop::AllEvents, 10); pane.repaint(); };
     const auto say = [&](const char* key, const QJsonValue& to) { link.now[key] = to; for (const auto& l : link.listeners) l({{"changed", key}, {"to", to}}); };
-    link.now = {{"at", "star"}, {"bodies", bodies}};
+    link.now = {{"at", "star"}, {"bodies", bodies}, {"worlds", QJsonObject{{"p12", QJsonArray{"coast", "orbit", "home"}}}}};
     for (const auto& l : link.listeners) l({{"now", link.now}});
     wait(50);
     check(told.isEmpty() || told["places"].toArray().size() < 20, "it draws the system while it lies behind another pane");
@@ -109,6 +110,10 @@ int main(int argc, char** argv) {
     const auto keep = [&](const QString& name) { if (argc > 2) pane.grab().save(QString::fromLocal8Bit(argv[2]) + "/" + name + ".png"); };
 
     keep("first");
+    const auto escape = [&] {
+        QKeyEvent e(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(&pane, &e), pane.repaint();
+    };
     check(place("body", "p12").x() > 0 && place("body", "p4.m1").x() < 0, "planets show, and moons not yet");
     // Under all six views a click on a body means that body, or one that covers it.
     int hits = 0;
@@ -119,18 +124,24 @@ int main(int argc, char** argv) {
             const auto id = p.toObject()["body"].toString();
             if (id.isEmpty()) continue;
             const auto at = place("body", id);
-            sent.clear(), click(at);
-            const auto got = sent.value(0).section(' ', 1);
+            sent.clear(), click(at), pane.repaint();
+            const auto got = told["held"].toString();
             const auto off = place("body", got) - at;
-            check(sent.size() == 1 && sent[0].startsWith("at ") && std::hypot(off.x(), off.y()) < 1, QString("a click on %1 from the %2 says %3").arg(id, side.name, sent.join(", ")));
+            check(sent.isEmpty() && std::hypot(off.x(), off.y()) < 1, QString("a click on %1 from the %2 means %3").arg(id, side.name, got));
             hits += got == id;
+            escape();
+            check(told["held"] == "", "Esc does not close the card");
         }
     }
     check(hits > 70, QString("only %1 of 77 bodies can be hit").arg(hits));
 
     // There, and what circles it comes up.
     const auto start = place("body", "p4");
-    sent.clear(), click(place("body", "p4")), say("at", "p4"), wait(350), keep("on the way");
+    mouse(QEvent::MouseMove, start + QPointF(6, 5)), wait(200), keep("hover");
+    check(told["under"] == "p4" && told["held"] == "", "the pointer does not find p4");
+    sent.clear(), click(start), wait(20), keep("card");
+    check(place("word", "near").x() > 0 && place("word", "orbit").x() < 0 && place("word", "surface").x() < 0, "a giant that Ray cannot show has only one place");
+    click(place("word", "near")), say("at", "p4"), wait(350), keep("on the way");
     // It comes straight to the middle, and does not run out of the picture first.
     const auto half = place("body", "p4") - QPointF(620, 310), whole = start - QPointF(620, 310);
     check(told["moving"].toBool() && std::hypot(half.x(), half.y()) < .9 * std::hypot(whole.x(), whole.y()) && near(half.x() * whole.y(), half.y() * whole.x(), 100), "the way to p4 is not straight");
@@ -138,17 +149,23 @@ int main(int argc, char** argv) {
     const auto middle = place("body", "p4");
     check(sent == QStringList{"at p4"} && near(middle.x(), 620, 1) && near(middle.y(), 310, 1), "the view does not go to p4");
     check(place("body", "p4.m1").x() > 0 && place("body", "p4.m2").x() > 0, "the moons do not come up");
+    check(told["under"] == "" && told["held"] == "", "a card stays where nobody points any more");
     keep("p4");
     QElapsedTimer drawing;
     drawing.start();
     for (int k = 0; k < 20; ++k) pane.repaint();
     check(drawing.elapsed() < 20 * 50, QString("a picture takes %1 ms").arg(drawing.elapsed() / 20.));
     if (argc > 2) printf("%.1f ms for a picture at p4\n", double(drawing.elapsed()) / 20);
-    sent.clear(), mouse(QEvent::MouseButtonDblClick, middle), mouse(QEvent::MouseButtonRelease, middle);
-    check(sent.contains("go p4"), "a double click does not go there: " + sent.join(", "));
     sent.clear(), click(place("path", "star"));
     check(sent == QStringList{"at star"}, "the way up");
     say("at", "star"), wait(800);
+    for (const auto& [name, line] : {std::pair{"orbit", "go p12 orbit"}, {"surface", "go p12 coast"}}) {
+        sent.clear(), click(place("body", "p12")), wait(20), keep("card of p12"), click(place("word", name));
+        check(sent == QStringList{line}, QString("the way to the %1 says %2").arg(name, sent.join(", ")));
+    }
+    click(place("body", "p12")), wait(10), click({620, 40}), wait(10);
+    check(told["held"] == "", "a click beside it does not close the card");
+    sent = {"at star"};
 
     // Hands.
     const double yaw = told["yaw"].toDouble();
@@ -166,6 +183,11 @@ int main(int argc, char** argv) {
     const double before = told["scale"].toDouble();
     QApplication::sendEvent(&pane, &wheel), wait(20);
     check(told["scale"].toDouble() > 1.4 * before, "the wheel does not zoom");
+    // Back until all shows, and no further, with the star in the middle.
+    QWheelEvent back(p12, pane.mapToGlobal(p12), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    for (int k = 0; k < 40; ++k) QApplication::sendEvent(&pane, &back);
+    wait(20), keep("extents");
+    check(near(told["scale"].toDouble(), told["extents"].toDouble(), 1e-6) && near(place("body", "star").x(), 620, .5) && near(place("body", "star").y(), 310, .5), "the wheel does not end where all shows");
     check(sent.size() == 1, "a moved view is a word of the line: " + sent.join(", "));
 
     // Other people change things.
@@ -174,6 +196,10 @@ int main(int argc, char** argv) {
     click(place("word", "true scale")), wait(400);
     check(near(told["true"].toDouble(), 1), "no true scale");
     say("at", "star"), wait(800), keep("true");
+    check(told["cell"].toString().endsWith(" au") && told["scale"].toDouble() > 2 * told["extents"].toDouble(), "the view does not open on the main group: cell " + told["cell"].toString());
+    say("at", "p4"), wait(800), keep("true p4");
+    check(told["cell"].toString().endsWith(" km"), "cells around a planet are in km: " + told["cell"].toString());
+    say("at", "star"), wait(800);
     click(place("word", "perspective")), click(place("word", "even scale")), wait(400);
     check(near(told["depth"].toDouble(), 1) && near(told["true"].toDouble(), 0), "two clicks one after the other");
     keep("perspective");
@@ -181,6 +207,15 @@ int main(int argc, char** argv) {
     check(told["mode"] == "light", "the light page");
     say("bodies", QJsonArray{bodies[0]}), wait(20);
     check(place("body", "p12").x() < 0 && place("body", "star").x() > 0, "bodies that are gone still show");
+    // The ring at 1 au is the orbit of 1 au, in both scales and between them.
+    auto one = bodies[1].toObject(), two = one, star = bodies[0].toObject();
+    const auto put = [](QJsonObject& b, const char* name, double v) { b[name] = QJsonObject{{"value", v}, {"unit", "au"}, {"origin", "stated"}}; };
+    for (auto* b : {&one, &two}) put(*b, "eccentricity", 0), put(*b, "inclination", 0);
+    one["id"] = "one", two["id"] = "two", put(one, "orbit", 1), put(two, "orbit", 7);
+    look = dark, say("at", "star"), say("bodies", QJsonArray{star, one, two}), say("passing", {}), click(place("word", "top")), click(place("word", "ortho")), wait(400);
+    const auto away = place("body", "one") - place("body", "star");
+    check(near(std::hypot(away.x(), away.y()), told["rings"].toObject()["1"].toDouble() * told["scale"].toDouble(), .01), "the ring at 1 au lies elsewhere than an orbit of 1 au");
+    keep("rings");
     if (!bad) printf("The orbits are ellipses around their parents, and hands and clicks do what they should.\n");
     return bad > 0;
 }
