@@ -23,6 +23,12 @@ struct SplatRoom {
     static constexpr bool keepsInTurn = true;
     static constexpr int late = 8; // at least as many frames as a time is old
 
+    // The share of the room that splats have to leave unused before they get
+    // finer. `sinceTurn` counts frames since an eye in its place last turned.
+    // Tiles come and go in a turn, and getting finer for each would often have
+    // to be taken back at once. It can wait until the view rests.
+    static float finerBelow(int sinceTurn) { return sinceTurn < 60 ? .5f : .72f; }
+
     // `ms` is the latest time from the GPU, or 0 without one. Returns whether
     // there is more or less room than before.
     bool step(float ms, float refresh, bool jumped, int standing) {

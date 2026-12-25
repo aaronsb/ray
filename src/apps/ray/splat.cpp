@@ -512,6 +512,7 @@ struct RayRenderer::LevelPass {
     QVector3D lastEye, lastForward;
     SplatRoom budget{float(capacity)}; // what the splats in view may come to
     int standing = 0;                 // frames since the eye was last in another place
+    int sinceTurn = 1000;             // frames since the view last turned with the eye in its place
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
     int settling = 60;                // frames to go on drawing in a still view
@@ -733,6 +734,7 @@ struct RayRenderer::LevelPass {
         // from the origin, and a walk moves it by 1 cm in a frame.
         const bool stays = (eye - lastEye).length() <= std::max(.002f, 2.5e-7f * eye.length()) && (SplatRoom::keepsInTurn || !moved);
         standing = stays ? standing + 1 : 0;
+        sinceTurn = !stays ? 1000 : moved ? 0 : std::min(1000, sinceTurn + 1);
         lastEye = eye, lastForward = forward;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
         if (jumped) share = std::max(share, .7f);
@@ -755,7 +757,7 @@ struct RayRenderer::LevelPass {
         }
         used = std::max(used, least);
         float expected = share * wanted(used);
-        if (expected > .9f * room || (expected < .72f * room && used > least)) {
+        if (expected > .9f * room || (expected < SplatRoom::finerBelow(sinceTurn) * room && used > least)) {
             float low = least, high = 40;
             for (int k = 0; k < 10; ++k) {
                 const float middle = std::sqrt(low * high);
