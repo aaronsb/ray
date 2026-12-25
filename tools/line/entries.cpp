@@ -34,8 +34,9 @@ bool differs(const QJsonObject& a, const QJsonObject& b, const QString& name) {
 QString phrase(const QJsonObject& a, const QJsonObject& b, const QString& name) {
     const QJsonValue x = a[name].toObject().value("value"), y = b[name].toObject().value("value");
     if (name == "class") return shown(a, name) + " to " + shown(b, name);
-    if (x.isDouble() && y.isDouble()) return name + " " + QString::number(x.toDouble(), 'g', 2) + " to " + QString::number(y.toDouble(), 'g', 2);
-    return shown(b, name) == "none" ? "no " + name : name + " " + shown(b, name);
+    if (name == "light" && x.isDouble() && y.isDouble()) return name + " " + QString::number(x.toDouble(), 'g', 2) + " to " + QString::number(y.toDouble(), 'g', 2); // that of the Earth is 1
+    if (shown(b, name) == "none") return "no " + name;
+    return name + " " + (x.isDouble() ? shown(a, name) + " to " : QString()) + shown(b, name);
 }
 } // namespace
 
