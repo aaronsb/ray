@@ -343,37 +343,47 @@ def test_reload(folder):
 def test_stats_on_the_window_alone(folder):
     """The figures stand in the upper right corner of the window, and in no file."""
     scene = folder / "stats.scene"
+    # The sphere keeps to the left, since its light settles for a while.
     scene.write_text("""(physics off)
 (camera (at 0 1 3) (target 0 0 0)) (background 0.6 0.7 0.8)
 (sun (azimuth 40) (elevation 50) (intensity 1) (ambient 0.3))
 (material white (type diffuse) (rgb 0.7 0.7 0.7))
-(shape (sphere (at 0 0 0) (r 0.5)) white)
+(shape (sphere (at -0.9 0 0) (r 0.4)) white)
 """)
     window = folder / "window.png"
+
+    def corner(path):
+        with Image.open(path) as shot:
+            return shot.convert("RGB").crop((shot.width - 189, 0, shot.width, shot.height))
+
     with Viewer(scene, RAY_GRAB_WINDOW=str(window)) as viewer:
         # QVulkanWindow::grab() takes memory for its copy of the window that does not fit.
         viewer.expected = {"VUID-vkAllocateMemory-deviceCoherentMemory-02790", "VUID-vkBindImageMemory-memory-01047"}
 
-        def pair(name, *commands):
-            """A saved picture at rest, and where the window differs from it."""
+        def pair(name, there, *commands):
+            """The corner of a saved picture, once the window has the figures or has none."""
             for command in commands:
                 viewer.send(*command)
-            time.sleep(1.5)  # for the figures, which come four times a second
-            saved = viewer.image(folder / f"{name}.png")
-            viewer.wait(window.exists)
-            with Image.open(window) as shot:
-                off = ImageChops.difference(saved, shot.convert("RGB")).convert("L").point(lambda v: 255 * (v > 24))
-            window.unlink()
-            return saved, off.getbbox()
+            path = folder / f"{name}.png"
+            box = None
+            for _ in range(40):  # they come up to a quarter of a second after the command, or later on a busy computer
+                time.sleep(.5)
+                window.unlink(missing_ok=True)
+                viewer.send("save-image", str(path))
+                viewer.wait(window.exists)
+                time.sleep(.2)
+                saved, shown = corner(path), corner(window)
+                box = ImageChops.difference(saved, shown).convert("L").point(lambda v: 255 * (v > 24)).getbbox()
+                if bool(box) == there:
+                    return saved, box
+            raise AssertionError(f"{name}: the window differs from the picture in {box}")
 
-        plain, nothing = pair("plain")
-        assert nothing is None, nothing
+        plain, _ = pair("plain", False)
         for name, commands in {"on": [("stats", True)], "loaded again": [("reload",)], "toggled": [("stats",), ("stats",)]}.items():
-            saved, box = pair(name, *commands)
-            assert box and box[0] > saved.width - 180 and box[1] < 20 and 5 < saved.width - box[2] < 20, (name, box, saved.size)
-            assert difference(saved, plain) < .2 and max(high for _, high in ImageChops.difference(saved, plain).getextrema()) < 24, name
-        saved, box = pair("off", ("stats", False))
-        assert box is None and difference(saved, plain) < .2, box
+            saved, box = pair(name, True, *commands)
+            assert box[:2] == (12, 12) and box[2] == 177 and box[3] > 40, (name, box)
+            assert max(high for _, high in ImageChops.difference(saved, plain).getextrema()) < 8, f"{name}: figures in a saved picture"
+        pair("off", False, ("stats", False))
     print("The figures are on the window and in no saved picture.")
 
 
