@@ -39,7 +39,7 @@ def times(folder, name, scene=None):
         start = len(viewer.output())
         time.sleep(100)
         text = viewer.output()[start:]
-    rows = [(int(l.split()[1]), {a: float(b) for a, b in re.findall(r"(gpu-[a-z]+) ([\d.]+)", l)}) for l in text.splitlines() if l.startswith("ab ") and "gpu-camera" in l]
+    rows = [(int(l.split()[1]), {a: float(b) for a, b in re.findall(r"(gpu-[a-z]+) ([\d.]+)", l)}) for l in text.splitlines() if l.startswith("ab ") and ("gpu-camera" if scene else "gpu-draw") in l]
     for _, d in rows:
         if scene is not None:
             d["gpu-draw"] = 1.  # no splats to take the clock from
@@ -87,5 +87,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
         times(folder, "pictures", pictures(folder))
-        for scene in ("village", "cornell-meadow"):
+        for scene in ("town", "cornell-meadow"):
             times(folder, scene)
