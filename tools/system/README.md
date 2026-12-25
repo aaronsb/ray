@@ -29,7 +29,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body.
 - **What else stands beside a stated value,** such as `source`, `error` or `at`, comes out again word for word. The program does not use it.
 - **A stated `period`** gives the orbit, if that is not stated too.
-- **`null` with `none`** states that there is no such thing. A limit such as "at most" is something else, and the program does not know limits yet.
+- **`null` with `none`** states that there is no such thing. A limit is something else, see below.
 - **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
 - **A note** stands beside a value where its relation was used outside of the range it holds for.
 - **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1.
@@ -42,6 +42,8 @@ What is known about a real system is stated, and the generator draws the rest. T
 - **`least-mass`** is what the pull on a star gives: the mass times the sine of the angle between the axis of the path and our line of sight. The star has one such angle, **`view`**, for all its planets: 90 degrees is edge-on. The mass follows from both.
 - **`view` is drawn once,** with its cosine spread evenly, as for paths that lie any way in space. The smallest angles are left out if a planet would weigh more than 13 Jupiters or two neighbors would not stay apart, and `--why star.view` says so. If a planet has a `view` of its own, a true mass beside the least one, or `"transits":"yes"`, no dice are rolled, and its angle counts for the others too.
 - **`found-pull` and `found-period`** on the star say how well somebody looked: down to which pull, in m/s, and up to which period, in days, the list of its planets is complete. A drawn planet that such a list would hold gives way, and `--all` shows it with that reason. No other planet moves up or changes. Without both nothing gives way.
+
+- **`least` and `most`** beside `"value":null` are limits, for a value that nobody measured. It is drawn once, from the part of its odds that lies within them, and still says `drawn`. The limits stay beside it. If the odds never reach them, a note says so. A value that follows from others does not bend to a limit: a conflict is named.
 
 ## How it works
 

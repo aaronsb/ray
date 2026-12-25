@@ -387,6 +387,46 @@ static void completeList(uint64_t seed) {
     check(planets == left, "a planet moved up, seed " + std::to_string(seed));
 }
 
+// At least and at most: the same odds, cut.
+static void limits(long many) {
+    long below = 0, all = 0;
+    double mean = 0, reference = 0;
+    long inside = 0;
+    for (long k = 1; k <= many; ++k) {
+        const std::string star = "{\"id\":\"star\",\"seed\":" + std::to_string(k) + ",\"mass\":\"1 sun\",\"candidates\":0}\n";
+        const auto draw = [&](const std::string& mass, const char* what) {
+            const Read r = fromLines(star + "{\"id\":\"b\",\"orbit\":0.5,\"mass\":" + mass + "}\n");
+            System s(r.seed, r.statements);
+            const Value v = s.get(*s.find("b"), "mass");
+            check(v.origin == Origin::Drawn, std::string(what) + " is not drawn");
+            const std::string out = asLines(s);
+            const Read b = fromLines(out);
+            System again(b.seed, b.statements);
+            check(asLines(again) == out, std::string(what) + " changes when it goes out and in again");
+            return v.number;
+        };
+        const double x = draw("{\"value\":null,\"least\":2,\"most\":8,\"unit\":\"earth\",\"source\":\"me\"}", "a mass between limits");
+        check(x >= 2 && x <= 8, "a mass lies outside of its limits, seed " + std::to_string(k));
+        below += x < 4, ++all, mean += std::log(x);
+        // The odds without limits, where they happen to lie inside.
+        const Read free = fromLines(star + "{\"id\":\"b\",\"orbit\":0.5}\n");
+        System s(free.seed, free.statements);
+        if (const double y = s.get(*s.find("b"), "mass").number; y >= 2 && y <= 8) reference += std::log(y), ++inside;
+        const double most = draw("{\"value\":null,\"most\":0.0001,\"unit\":\"jupiter\"}", "a mass under a limit");
+        check(most <= .0001 * 317.8, "a limit in another unit does not hold");
+        const double out = draw("{\"value\":null,\"least\":30000}", "a mass that the odds never reach");
+        check(out == 30000, "a limit beyond all odds is not kept");
+    }
+    check(inside > 0 && std::abs(mean / double(all) - reference / double(inside)) < 4 * .4 / std::sqrt(double(inside)), "limits do not cut the odds, they change them");
+    check(std::abs(double(below) / double(all) - .5) < 2 / std::sqrt(double(all)), "masses between limits do not spread as their odds say"); // evenly in the logarithm: half of them under 4
+    bool wrong = false;
+    try { fromLines("{\"id\":\"b\",\"mass\":{\"value\":null,\"least\":3,\"most\":2}}"); } catch (const std::exception&) { wrong = true; }
+    check(wrong, "least above most is taken");
+    Read r = fromLines("{\"id\":\"star\",\"mass\":\"1 sun\",\"candidates\":0}\n{\"id\":\"b\",\"mass\":1,\"radius\":{\"value\":null,\"least\":3}}\n");
+    System s(r.seed, r.statements);
+    check(s.conflicts().size() == 1, "a radius that follows breaks its limit without a word");
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -404,7 +444,7 @@ int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
     for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k)), keepNow(uint64_t(k)), completeList(uint64_t(k));
-    refuses(), fromLists(), leastMasses(many);
+    refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
     { Read r; state(r, "star.found-pull=1"); System s(1, r.statements); check(s.conflicts().size() == 1, "half of a completeness passes without a word"); }
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.

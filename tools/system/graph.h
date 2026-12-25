@@ -8,6 +8,7 @@
 // A dice roll is a function of the body's seed and the property's name. There is
 // no stream of numbers, so a new property moves no old one.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -42,6 +43,9 @@ struct Value {
     bool same(const Value& o) const { return number == o.number && text == o.text && none == o.none && note == o.note && origin == o.origin; }
 };
 
+// What somebody knows about a value that nobody measured: at least, at most, or both.
+struct Limits { double least = -HUGE_VAL, most = HUGE_VAL; std::string beside; bool hold(double x) const { return x >= least && x <= most; } };
+
 class Ask;
 class System;
 struct Body;
@@ -69,6 +73,7 @@ struct Body {
     bool pinned = false;               // somebody put it there, so it never gives way
     std::map<std::string, Value> stated;
     std::string beside;
+    std::map<std::string, Limits> limits;
     std::map<std::string, Value> given; // drawn once, and kept in a file since
     std::vector<std::unique_ptr<Body>> around; // what goes around it, made when first asked for
     bool made = false;
@@ -78,7 +83,7 @@ struct Body {
 
 // What somebody states about one body. An id that the seed does not make is a
 // body of its own.
-struct Statement { std::string id, parent; std::map<std::string, Value> values, given; std::string beside; }; // beside: what nobody here knows, passed on word for word
+struct Statement { std::string id, parent; std::map<std::string, Value> values, given; std::string beside; std::map<std::string, Limits> limits; }; // beside: what nobody here knows, passed on word for word
 
 class System {
   public:
@@ -107,6 +112,7 @@ class System {
     std::vector<Rule> rows;
     std::map<std::string, size_t> index[8]; // by kind
     std::unique_ptr<Body> root;
+    Value within(Body& body, Body::Known& known, const Rule& rule, const Limits& limits);
     friend class Ask;
 };
 
@@ -146,6 +152,8 @@ class Ask {
     Body& body;
     Body::Known& to;
     std::string name;
+    double forced = -1; // the dice of a trial, see System::within
+    friend class System;
     const Value& value(Body& of, const std::string& label, const char* property);
     double number(Body& of, const std::string& label, const char* property);
 };
