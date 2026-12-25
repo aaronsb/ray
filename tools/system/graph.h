@@ -8,6 +8,7 @@
 // A dice roll is a function of the body's seed and the property's name. There is
 // no stream of numbers, so a new property moves no old one.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -30,6 +31,7 @@ struct Value {
     std::string text;     // for the few properties that are words
     std::string none;     // why there is no such thing, or empty
     std::string note;     // where a relation was used outside of its range, or empty
+    std::string beside;   // what else a file says about a stated value, such as its source, word for word
     Origin origin = Origin::Follows;
     bool isText = false;
     Value() = default;
@@ -41,13 +43,23 @@ struct Value {
     bool same(const Value& o) const { return number == o.number && text == o.text && none == o.none && note == o.note && origin == o.origin; }
 };
 
+// What somebody knows about a value that nobody measured: at least, at most, or both.
+struct Limits { double least = -HUGE_VAL, most = HUGE_VAL; std::string beside; bool hold(double x) const { return x >= least && x <= most; } };
+
 class Ask;
+class System;
+struct Body;
+// Names of what observers bring along. They stand here once, so that they are easy to change.
+namespace named {
+constexpr const char *leastMass = "least-mass", *view = "view", *transits = "transits", *foundPull = "found-pull", *foundPeriod = "found-period", *fits = "fits";
+}
 struct Rule {
     std::string name;
     std::string unit;                  // empty for shares and words
     unsigned bodies;                   // which kinds have it
     std::string from;                  // the odds or the relation, with its source
     std::function<Value(Ask&)> work;
+    std::function<bool(System&, Body&)> shown = {}; // rows that most bodies have no use for. Without it a row is always printed
 };
 std::vector<Rule> rules();             // rules.cpp
 // Goes up when odds or relations change, so that a seed gives another system.
@@ -60,16 +72,18 @@ struct Body {
     uint64_t seed = 0;
     bool pinned = false;               // somebody put it there, so it never gives way
     std::map<std::string, Value> stated;
+    std::string beside;
+    std::map<std::string, Limits> limits;
     std::map<std::string, Value> given; // drawn once, and kept in a file since
     std::vector<std::unique_ptr<Body>> around; // what goes around it, made when first asked for
     bool made = false;
-    struct Known { Value value; int state = 0; double dice = -1; std::vector<std::string> asked; };
+    struct Known { Value value; int state = 0; double dice = -1; std::vector<std::string> asked; std::string said; }; // said: a remark for --why
     std::map<std::string, Known> known;
 };
 
 // What somebody states about one body. An id that the seed does not make is a
 // body of its own.
-struct Statement { std::string id, parent; std::map<std::string, Value> values, given; };
+struct Statement { std::string id, parent; std::map<std::string, Value> values, given; std::string beside; std::map<std::string, Limits> limits; }; // beside: what nobody here knows, passed on word for word
 
 class System {
   public:
@@ -98,6 +112,7 @@ class System {
     std::vector<Rule> rows;
     std::map<std::string, size_t> index[8]; // by kind
     std::unique_ptr<Body> root;
+    Value within(Body& body, Body::Known& known, const Rule& rule, const Limits& limits);
     friend class Ask;
 };
 
@@ -109,10 +124,20 @@ class Ask {
     double up(const char* property) { return number(*body.parent, body.parent->id + ".", property); }
     double star(const char* property) { return number(system.star(), "star.", property); }
     const Value& value(const char* property) { return value(body, "", property); }
+    const Value& starValue(const char* property) { return value(system.star(), "star.", property); }
     const Value& upValue(const char* property) { return value(*body.parent, body.parent->id + ".", property); }
     Kind kind() const { return body.kind; }
     Kind upKind() const { return body.parent->kind; }
     bool pinned() const { return body.pinned; }
+    // Whether somebody gave this value of the body, so that others can follow from it.
+    bool stated(const char* property) const { return body.stated.count(property) || body.given.count(property); }
+    // What goes around this body, and what somebody gave of one of them, or null.
+    std::vector<Body*> around();
+    static const Value* given(const Body& of, const char* property);
+    double of(Body& other, const char* property) { return number(other, other.id + ".", property); }
+    const Body& self() const { return body; }
+    bool starStates(const char* property) { return given(system.star(), property) != nullptr; }
+    void say(const std::string& what) { to.said = what; }
     // One number from 0 to 1 for this body and this property, always the same.
     double dice();
     // The heavier neighbors that have room, heaviest first. Stated ones come
@@ -128,6 +153,8 @@ class Ask {
     Body& body;
     Body::Known& to;
     std::string name;
+    double forced = -1; // the dice of a trial, see System::within
+    friend class System;
     const Value& value(Body& of, const std::string& label, const char* property);
     double number(Body& of, const std::string& label, const char* property);
 };
