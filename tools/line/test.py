@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import signal
 import socket
 import struct
@@ -795,6 +796,30 @@ def loading(folder):
         until(lambda: any("Ray loads it again." in str(a) for a in other.heard()), "nobody says that Ray loads")
 
 
+def sky(folder):
+    """A Ray that can draw other bodies gets them, and a night of its own."""
+    with Whole(folder, "--sky") as whole:
+        one = Visitor(folder / "s", "one")
+        assert until(lambda: one.heard(), "silence")[0]["now"]["worlds"]["p4.m1"] == ["coast", "orbit", "night", "home"]
+        scene = lambda: Path(whole.read("ray.args").splitlines()[-1]).read_text()
+        whole.type("go p4.m1 coast")
+        until(lambda: whole.read("ray.args"), "Ray does not start")
+        day = scene()
+        assert '(distant "p4" ' in day and '(distant "p4.m1" ' not in day
+        until(lambda: '["viewpoint","coast"]\n' in whole.read("ray.in"), "no coast")
+        whole.type("go p4.m1 orbit")  # the same hour, so the same scene
+        until(lambda: '["viewpoint","orbit"]\n' in whole.read("ray.in"), "no orbit")
+        assert '["scene"' not in whole.read("ray.in"), "the orbit loads another scene"
+        whole.type("go p4.m1 night")
+        other = until(lambda: [json.loads(line)[1] for line in whole.read("ray.in").splitlines() if line.startswith('["scene"')], "the night is no scene of its own")
+        assert '["viewpoint","night"]' in until(lambda: '["viewpoint","night"]' in whole.read("ray.in") and whole.read("ray.in"), "no night")
+        assert re.search(r"\(sun .*?\)\)?", Path(other[0]).read_text())[0] != re.search(r"\(sun .*?\)\)?", day)[0], "the sun stands where it stood"
+        # A change keeps the night, and goes back to where one stood.
+        whole.type("state star.mass 0.6 sun")
+        until(lambda: whole.read("ray.in").count('["scene"') == 2, "the change does not reach Ray")
+        assert "at night" in " ".join(a.get("said", "") for a in one.heard())
+
+
 def killed(folder):
     with Whole(folder, "--navigator", "--scene", "continents") as whole:
         until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
@@ -872,7 +897,7 @@ def main():
     from_here_down()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, draws_what_is_missing, killed):
+    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, draws_what_is_missing, sky, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

@@ -1,12 +1,18 @@
 # What a body looks like in Ray
 
-`looks::scene` takes the bodies as the generator prints them and the id of one, and gives back a scene file for Ray. It is the only place that knows both sides. Ray gets a sun with a color, a strength and a size, and never a word about stars or orbits.
+`looks::scene` takes the bodies as the generator prints them and the id of one, and gives back a scene file for Ray. It is the only place that knows both sides. Ray gets a sun with a color, a strength and a size, and balls that stand in its sky, and never a word about stars or orbits.
 
 `looks::snow` works out the climate of the body again, from the values that the generator printed, and gives back the share of the year under snow by latitude and height as a table of plain numbers. The line puts it beside the scene, which names it. This happens only with a Ray whose own `continents.scene` names such a table. Snow moves no ground, so the camera can stay where it is. The sea stays open, and the forest gives way only where snow lies all year.
 
 - **Color and strength** follow from the temperature of the star after Planck, at three wavelengths, and from the light that reaches the body. A cool star sends much of its light as infrared, so less of it can be seen.
 - **Size** follows from the radius of the star and the distance.
-- At the Earth's values the sun is the one of `scenes/planet/continents.scene`, which is low and a little warm.
+- At the Earth's values color, strength and size are those of the sun in `scenes/planet/continents.scene`, which is low and a little warm.
+- **Where it stands** follows from the orbit, the lean of the axis, and what the orbits tab makes up ([places.h](../system/places.h)). That fixes the latitude over which it stands. No data say how far the body has turned, so the hour is chosen: the morning when the sun stands 10.4 degrees high at the coast. The view there turns so that the sun is in it. The place in orbit moves along its latitude until the ground below has light.
 - Light below .02 and above 4 times that of the Earth is drawn at these limits, and the disc at most 5 degrees in radius. They are chosen by eye.
+
+With `sky` in the wish, for a Ray that knows `distant`, [sky.h](sky.h) adds the other bodies of the system, each where the orbits tab has it. By day the view on a moon goes to its planet, with the sun if both fit. There is one more place then, `night`, at the same coast: the sun is at least 16 degrees below the horizon, since the last light in Ray's air is brighter than most planets before that, and of all such hours it is the one with the most bright bodies up. A moon always turns one side to its planet, so its night is another place than its coast.
+
+- **All lengths grow** by the radius of Ray's planet against that of the body. So each angle is as on the true body.
+- **Color** is the mean one of the pictures of `tools/plate`, and the albedo says how bright it is. Ray lights all bodies like the ground, from the same side and with the same strength. One further from the star gets a darker color for that, but one nearer to it is drawn too dark, and its phase is not right.
 
 Ray's own planet stands in for every body with ground, with its own size, coasts, plants and air. `said` holds plain sentences about what the picture does not show, such as ice. A body without ground gets no scene, and `refused` says why.

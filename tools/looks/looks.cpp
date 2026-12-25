@@ -1,4 +1,5 @@
 #include "looks.h"
+#include "sky.h"
 #include "../climate/table.h"
 #include <QFile>
 #include <QJsonObject>
@@ -19,6 +20,38 @@ QString percent(double share) { return QString::number(100 * share, 'g', 2) + " 
 QJsonObject around(QJsonObject body, const QJsonArray& bodies) {
     while (body["kind"].toString() == "moon") body = find(bodies, body["parent"].toString());
     return body;
+}
+
+// The scene counts from its start, a valley of that planet, where y points up and
+// z to the south. This is the way there from the middle of the planet.
+constexpr places::Vec start{0.40937784221710832, 0.48944256043099349, 0.76997127371118057};
+struct Frame {
+    places::Vec east, up, south;
+    places::Vec of(const places::Vec& v) const { using places::dot; return {dot(v, east), dot(v, up), dot(v, south)}; }
+    places::Vec back(const places::Vec& v) const { using places::operator+, places::operator*; return east * v[0] + up * v[1] + south * v[2]; }
+};
+const Frame& frame() {
+    static const Frame one = [] {
+        const auto east = places::unit(places::cross({0, 1, 0}, start));
+        return Frame{east, start, places::cross(east, start)};
+    }();
+    return one;
+}
+constexpr double planetRadius = 6371000, degree = places::pi / 180;
+places::Vec fromMiddle(const places::Vec& scene) { return frame().back({scene[0], scene[1] + planetRadius, scene[2]}); }
+places::Vec inScene(const places::Vec& middle) { const auto v = frame().of(middle); return {v[0], v[1] - planetRadius, v[2]}; }
+sky::Spot spotOf(const places::Vec& middle) { const auto u = places::unit(middle); return {std::asin(u[1]), std::atan2(u[0], u[2])}; }
+
+QString plain(double x, int digits) { return QString::number(x, 'f', digits); } // a scene knows no exponents
+QString three(const places::Vec& v, int digits) { return plain(v[0], digits) + " " + plain(v[1], digits) + " " + plain(v[2], digits); }
+// From a place, toward a direction, both along the axes of the planet.
+QString viewpoint(const QString& name, const places::Vec& eye, const places::Vec& toward, double half, const QString& key) {
+    using places::operator+, places::operator*;
+    return "(viewpoint " + name + " (at " + three(inScene(eye), 2) + ") (target " + three(inScene(eye + toward * 1000), 2) + ") (focal-length " + number(12 / std::tan(half)) + ") (key " + key + "))";
+}
+places::Vec turned(const places::Vec& v, double east) { // around the axis of the planet
+    const double c = std::cos(east), s = std::sin(east);
+    return {c * v[0] + s * v[2], v[1], c * v[2] - s * v[0]};
 }
 
 constexpr double sunRadius = 109.1, sunKelvin = 5772; // radius in those of the Earth
@@ -53,7 +86,7 @@ QString looks::snow(const QJsonArray& bodies, const QString& id) {
     return all.outside.empty() ? QString::fromStdString(climate::snowTable(all)) : QString();
 }
 
-looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QString& scenes, bool withSnow) {
+looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QString& scenes, const Wish& wish) {
     const auto body = find(bodies, id);
     if (body.isEmpty()) return {{}, {}, {}, {}, "There is no " + id + "."};
     const auto kind = body["kind"].toString(), cls = value(body, "class").toString();
@@ -74,11 +107,43 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // over the sea, so that its color and strength show at a glance.
     static const QRegularExpression coast(R"(\(viewpoint coast .*\))");
     if (!coast.match(text).hasMatch()) return {{}, {}, {}, {}, "continents.scene has no coast any more."};
-    text.replace(coast, "(viewpoint coast (at 1040358.63 -9890966.04 -5207420.87) (target 1039626.55 -9890531.97 -5207945.88) (focal-length 30) (key k))");
+    const places::Vec shore = fromMiddle({1040358.63, -9890966.04, -5207420.87});
+    const auto here = spotOf(shore);
+    // The orbits tab says over which latitude the sun stands. The hour is chosen: a
+    // low sun in the morning, or the night that has most to see.
+    constexpr double low = 10.4 * degree;
+    const bool dark = wish.sky && wish.place == "night";
+    const auto made = sky::of(bodies, id);
+    if (!made) return {{}, {}, {}, {}, "Nothing says where " + id + " stands."};
+    const auto day = sky::turned(*made, sky::morning(*made, here, low));
+    const auto after = wish.sky && !wish.names ? sky::turned(*made, sky::night(*made, here)) : day;
+    const auto& now = dark ? after : day;
+    const auto view = wish.names ? sky::View{{}, 21.8 * degree} : sky::byDay(day, here);
+    text.replace(coast, viewpoint("coast", shore, sky::toward(view.to, here), view.half, "k"));
+    // The orbit is above another coast each time, so that the sun stands as high
+    // there as it did in that scene, or as high as it gets.
+    static const QRegularExpression orbit(R"(\(viewpoint orbit \(at (\S+) (\S+) (\S+)\) \(target (\S+) (\S+) (\S+)\) \(focal-length 30\) \(key o\)\))");
+    if (const auto m = orbit.match(text); m.hasMatch()) {
+        const auto at = [&](int i) { return places::Vec{m.captured(i).toDouble(), m.captured(i + 1).toDouble(), m.captured(i + 2).toDouble()}; };
+        const auto eye = fromMiddle(at(1)), to = fromMiddle(at(4));
+        const auto below = spotOf(eye);
+        const double noon = sky::morning(*made, below, 31.1 * degree), is = std::atan2(now.sun[0], now.sun[2]), east = is - noon;
+        text.replace(m.captured(0), viewpoint("orbit", turned(eye, east), places::unit(turned(places::operator-(to, eye), east)), 21.8 * degree, "o"));
+    }
+    if (wish.sky) {
+        const auto to = wish.names ? view : sky::byNight(after, here);
+        text += viewpoint("night", shore, sky::toward(to.to, here), to.half, "n") + "\n";
+        text += "; What stands in its sky, where the orbits show it.\n";
+        for (const auto& o : now.others) {
+            // Ray lights all of them like the ground here. Those nearer to the star get more, but no color goes above 1.
+            const auto share = [&](int k) { return plain(std::min(1., o.color[size_t(k)] * o.light), 5); };
+            text += "(distant \"" + o.id + "\" (at " + three(o.at, 0) + ") (r " + plain(o.radius, 0) + ") (axis " + three(o.axis, 9) + ") (color " + share(0) + " " + share(1) + " " + share(2) + "))\n";
+        }
+    }
     // A Ray that reads tables of snow has one in this scene, by a name that counts from its folder.
     static const QRegularExpression named(R"re(\(snow "([^"]+)"\))re");
     const auto own = named.match(text);
-    const auto table = own.hasMatch() && withSnow ? snow(bodies, id) : QString();
+    const auto table = own.hasMatch() && !wish.names ? snow(bodies, id) : QString();
     if (own.hasMatch()) text.replace(own.captured(0), "(snow \"" + (table.isEmpty() ? scenes + "/planet/" + own.captured(1) : snowFile) + "\")");
     // The sun of that scene is the Sun at the Earth, low and a little warm.
     static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
@@ -86,13 +151,15 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (!m.hasMatch()) return {{}, {}, {}, {}, "The sun in continents.scene is written in another way than tools/looks knows."};
     const auto today = [&](int i) { return m.captured(i).toDouble(); };
 
-    const auto seen = sun(kelvin, light);
+    const auto seen = looks::sun(kelvin, light);
+    const auto sun = frame().of(now.sun);
     const double strength = std::clamp(seen.strength, dimmest, brightest);
     const double size = std::min(radius / sunRadius / far, widest / today(8));
-    text.replace(m.captured(0), "(sun (azimuth " + m.captured(1) + ") (elevation " + m.captured(2) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
+    text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
         + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + m.captured(7) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
-    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", "The hour and the place are our choice: a coast with a low sun."};
+    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", "The place is our choice: a coast " + (dark ? QString("at night, at the hour with most to see in the sky.") : "in the morning, with the sun " + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
+    said << (now.fixed ? "It always turns one side to " + now.about + "." + (dark ? " So its night is another place than its coast." : "") : "How far " + id + " has turned is made up, as in the orbits.");
     if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
     if (strength < seen.strength) said << "The light is drawn weaker than it is, or the picture would be white.";
     if (value(body, "air").toString() == "lost") said << id + " has no air. Its sky would be black.";
