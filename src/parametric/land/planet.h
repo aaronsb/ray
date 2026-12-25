@@ -97,6 +97,8 @@ class Planet {
     explicit Planet(int64_t seed = 1, double sea = 0, std::shared_ptr<const Landforms> forms = nullptr);
     // The same planet, with plants that stay out of a clearing.
     Planet cleared(std::shared_ptr<const Clearing> clearing) const;
+    // The same planet, with snow by latitude and height. It moves no ground.
+    Planet snowed(std::shared_ptr<const Snow> snow) const;
     static constexpr double none = -1e9; // the level of water where there is none
     double seaLevel() const { return level; } // above the ball, or none
 
@@ -135,6 +137,7 @@ class Planet {
     int64_t seed;
     double level = none;
     std::shared_ptr<const Landforms> forms;
+    std::shared_ptr<const Snow> snow;
     Ground groundOf(const Tile& tile, bool trees, bool filled) const;
     std::shared_ptr<const Clearing> clearing;
     Clearing::Near clear(const Tile& tile) const;

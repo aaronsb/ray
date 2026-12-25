@@ -5,8 +5,9 @@
 (include "plants.inc")
 ; `count` sets the number of plates, from 3 to 16. Without it the seed does.
 ; `sea` is the share of the surface under water, from 0 to 0.95. 0.71 is that of
-; the Earth, a working assumption.
-(planet (seed 1) (landforms plates) (sea 0.71 water))
+; the Earth, a working assumption. `snow` names a table of the share of the year
+; for which snow lies, by latitude and height.
+(planet (seed 1) (landforms plates) (sea 0.71 water) (snow "earth.snow"))
 (sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
 (camera (at 0 900 0) (target 0 760.8 -990.3))
 (viewpoint coast (at -809065.24 -225594.89 -1472798.11) (target -808546.28 -225711.42 -1473644.93) (focal-length 30) (key k))

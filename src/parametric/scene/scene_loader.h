@@ -808,7 +808,7 @@ public:
         };
         for (size_t i = 1; i < expr.size(); ++i) {
             const auto& p = expr[i];
-            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share) and (substance name)");
+            const auto key = named(p, "planet takes (seed n), (landforms name), (sea share water), (weather name), (cover share), (substance name) and (snow file)");
             if (!planetKeys_.insert(key).second) refuse(p, "planet has two of " + key);
             if (key == "seed") spec.seed = int64_t(number(p, "the seed of a planet", 0, 1e9, true));
             else if (key == "sea") {
@@ -841,12 +841,22 @@ public:
                     if (spec.values.count(own)) refuse(p[j], spec.landforms + " has two of " + own);
                     spec.values[own] = number(p[j], own + " of " + spec.landforms, it->low, it->high, true);
                 }
+            } else if (key == "snow") {
+                if (p.size() != 2 || !p[1].isSymbol()) refuse(p, "snow of a planet takes the name of a file");
+                const auto path = std::filesystem::weakly_canonical(std::filesystem::path(basePath_) / p[1].asSymbol()).string();
+                std::ifstream file(path);
+                if (!file) refuse(p, "there is no table of snow " + path);
+                try {
+                    spec.snow = std::make_shared<const Snow>(file);
+                } catch (const std::exception& e) {
+                    refuse(p, path + ": " + e.what());
+                }
             } else if (key == "cover") data_.cloudCover = number(p, "cover, the share of the planet under clouds,", .05, .95, false);
             else if (key == "weather" || key == "substance") {
                 if (p.size() != 2 || !p[1].isSymbol()) refuse(p, key + " of a planet takes a name");
                 (key == "weather" ? data_.weather : data_.cloudsOf) = p[1].asSymbol();
                 if (key == "substance" && !data_.suspensions.count(data_.cloudsOf)) refuse(p, "the planet needs a (substance " + data_.cloudsOf + " ...) before it");
-            } else refuse(p, "planet takes seed, landforms, sea, weather, cover and substance, not " + key);
+            } else refuse(p, "planet takes seed, landforms, sea, weather, cover, substance and snow, not " + key);
         }
         if (!planetKeys_.count("seed")) refuse(expr, "planet needs a seed, for example (planet (seed 1))");
         // Without a word on the sea there is as much as goes with the landforms.
