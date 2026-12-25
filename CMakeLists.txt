@@ -185,6 +185,14 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/picture_stats.cpp
 )
 
+# Ray beside the navigator, each in a window and a process of its own (trial).
+add_executable(ray_windows src/apps/windows/parent.cpp src/apps/ray/commands.cpp)
+target_include_directories(ray_windows PRIVATE src/apps/ray)
+target_compile_definitions(ray_windows PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
+target_link_libraries(ray_windows PRIVATE Qt6::Gui)
+add_executable(ray_navigator src/apps/windows/navigator.cpp)
+target_link_libraries(ray_navigator PRIVATE Qt6::Widgets)
+
 # ============ CLI TOOLS ============
 
 # scenecheck - scene file parser/validator (no Qt GUI needed)
@@ -364,6 +372,9 @@ if(BUILD_TESTING)
     add_test(NAME command_controls COMMAND command_controls_test)
     set_tests_properties(command_controls PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_FOUND)
+        add_test(NAME two_windows COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/two_windows.py $<TARGET_FILE:ray_windows>)
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(terminal_test tests/terminal.cpp src/apps/ray/console.cpp src/apps/ray/terminal.cpp src/apps/ray/stats.cpp src/apps/ray/commands.cpp)
         target_link_libraries(terminal_test PRIVATE Qt6::Gui util)
