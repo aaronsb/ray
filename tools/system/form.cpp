@@ -157,7 +157,7 @@ std::string asLines(System& system, bool all, const std::string& at) {
         const bool gone = !all && b->parent && !system.get(*b, "room").is();
         for (const Rule& r : system.table()) {
             if (gone && r.name != "room" && !b->stated.count(r.name) && !b->limits.count(r.name)) continue;
-            if (!(r.bodies & b->kind) || (r.shown && !r.shown(system, *b))) continue;
+            if (!(r.bodies & b->kind) || (r.shown && !b->limits.count(r.name) && !r.shown(system, *b))) continue;
             const Value& v = system.get(*b, r.name);
             out += "," + quoted(r.name) + ":{";
             if (!v.is()) out += "\"value\":null,\"none\":" + quoted(v.none);
