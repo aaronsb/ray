@@ -570,6 +570,7 @@ struct RayRenderer::LevelPass {
     SplatRoom budget{float(capacity)}; // what the splats in view may come to
     int standing = 0;                 // frames since the eye was last in another place
     int sinceTurn = 1000;             // frames since the view last turned with the eye in its place
+    int sinceChange = 1000;           // frames since the view or the tiles last changed
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
     std::array<float, 8> steps{};     // of the eye in the last frames, in meters
@@ -815,7 +816,9 @@ struct RayRenderer::LevelPass {
         standing = stays ? standing + 1 : 0;
         sinceTurn = !stays ? 1000 : moved ? 0 : std::min(1000, sinceTurn + 1);
         lastEye = eye, lastForward = forward;
-        if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
+        const bool altered = moved || (r.m_land && r.m_land->changed);
+        sinceChange = altered ? 0 : std::min(1000, sinceChange + 1);
+        if (altered) settling = blend; // the exposure takes a moment too
         if (jumped) share = std::max(share, .7f);
         const double refresh = 1000 / std::max(30., r.m_window->screen() ? double(r.m_window->screen()->refreshRate()) : 60.);
         if (budget.step(r.m_gpuFrameMs, float(refresh), jumped, standing)) settling = std::max(settling, blend);
@@ -831,7 +834,12 @@ struct RayRenderer::LevelPass {
         };
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
             const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.5f); // above 1 where things keep a finer level
-            share = std::max(now, share + .25f * (now - share)); // quick to grow
+            // A view at rest is shifted by part of a pixel in every frame, which
+            // lets one see past more outlines. The frame after a change of the
+            // tiles is not, see shiftView(), so it draws far fewer splats. That
+            // is no reason to ask for finer ones.
+            const bool single = sinceChange > 1 && sinceChange <= int(ago) + 1;
+            share = std::max(now, single ? share : share + .25f * (now - share)); // quick to grow
         }
         used = std::max(used, least);
         const float shown = share + fresh * std::max(0.f, 1 - share); // held levels may bring the share above 1
