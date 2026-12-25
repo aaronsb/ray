@@ -412,7 +412,10 @@ struct RayRenderer::SplatPass {
             ci.queryCount = uint32_t(r.m_window->concurrentFrameCount());
             check(vk->vkCreateQueryPool(device, &ci, nullptr, &dropped));
         }
-        if (hasDepth) {
+        // Measured on two cards: an RX 7900 XTX, which rounds toward zero, gains in clouds.
+        // An RTX 4060 Ti, which rounds to the nearest, took 6.0 ms in place of 3.8 for a
+        // storm that was 1.7 of 255 too dark. So cards like it keep to the one draw.
+        if (hasDepth && towardZero) {
             VkPhysicalDeviceFeatures can;
             r.m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(r.m_window->physicalDevice(), &can);
             canCount = can.pipelineStatisticsQuery && can.occlusionQueryPrecise;

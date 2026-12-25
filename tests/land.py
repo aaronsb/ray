@@ -193,6 +193,8 @@ def test_batches(directory):
         pictures, shaded, took = {}, {}, {}
         for batches in ("1", "16"):
             with Viewer(scene, RAY_SPLAT_BATCHES=batches, RAY_LOG_BATCHES="1", RAY_LOG_TITLE="1") as viewer:
+                if "rounds half floats to the nearest" in viewer.output():
+                    return print("This card keeps to the one draw, see createPipelines in splat.cpp.")
                 viewer.send("exposure", stops, False)
                 time.sleep(10)  # the light in the clouds takes that long to settle within .02 of 255
                 pictures[batches] = viewer.image(directory / f"{name}-{batches}.png")

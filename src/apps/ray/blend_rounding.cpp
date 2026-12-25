@@ -112,7 +112,7 @@ bool RayRenderer::blendsTowardZero(VkPipelineLayout layout) {
     int down = 0;
     for (int i = 0; i < 4; ++i) down += after[i] == 0x3800 + uint32_t(before[i] * .875f * 2048) - 1024;
     known = down == 4;
-    printf("Blending: this card rounds half floats %s\n", known ? "toward zero" : "to the nearest");
+    printf("Blending: this card rounds half floats %s\n", known ? "toward zero" : "to the nearest"), fflush(stdout);
 
     vk->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmd);
     vk->vkDestroyPipeline(dev, pipeline, nullptr);
