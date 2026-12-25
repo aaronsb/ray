@@ -835,6 +835,7 @@ struct RayRenderer::LevelPass {
         }
         used = std::max(used, least);
         const float shown = share + fresh * std::max(0.f, 1 - share); // held levels may bring the share above 1
+        const bool opens = shown > 1.1f * share; // much new comes into view, so what was asked for has to hold
         float expected = shown * wanted(used);
         if (expected > .9f * room || (expected < SplatRoom::finerBelow(sinceTurn) * room && used > least)) {
             float low = least, high = 40;
@@ -857,8 +858,9 @@ struct RayRenderer::LevelPass {
             const auto &levels = v.asset->levels;
             size_t level = pickFor(v, used);
             // A thing keeps its level until another suits it clearly better, or
-            // a small turn would switch it back and forth.
-            if (const size_t last = lastLevel[v.id]; last < levels.size()) {
+            // a small turn would switch it back and forth. Only a finer one goes
+            // at once when much new comes into view.
+            if (const size_t last = lastLevel[v.id]; last < levels.size() && !(opens && level > last)) {
                 const float width = std::max(finest, used / v.focus), at = levels[std::max(level, last)].sigma * v.pixels;
                 if (last + 1 == level ? at * hold > width : last == level + 1 && at < width * hold) level = last;
                 switched += level != last;
