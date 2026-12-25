@@ -10,6 +10,8 @@ cmake -S tools/plate -B build-plate && cmake --build build-plate
 
 Without a name it draws the last body it reads. The background is transparent. The ball fills 92 % of the width at its equator, whatever its true size. The tilt leans to the right, and the light comes from the upper left.
 
+`ctest --test-dir build-plate` checks that the same data gives the same picture, and that kinds of bodies differ as they should.
+
 ## What a look rests on
 
 | Property | What it does |
@@ -25,6 +27,8 @@ Without a name it draws the last body it reads. The background is transparent. T
 Everything else is odds from the seed of the star and the name of the body, so a body always looks the same.
 
 ## What is guessed
+
+If a guess decides the look, the program says so in one line on its error output, such as `guessed: warmth from air, water`. The picture carries the same words as PNG text under the name `guessed`, so a figure can mark it.
 
 - **Warmth from air.** `system` does not work out the mix of the air. Rock that can keep air gets 33 K on top, as on Earth, and that decides whether its sea is frozen.
 - **Water.** The share of ice stands for all water, and all of it lies outside, in the lowest places.

@@ -153,6 +153,13 @@ struct Look {
         else solid();
     }
 
+    // What one sees, but no data says. Odds for single craters or clouds do not
+    // count, only what decides about the whole look.
+    std::string guessed() const {
+        if (bands > 0) return "wind";
+        return !air ? "" : icy ? "frost" : "warmth from air, water";
+    }
+
     void gasColors() {
         // By what clouds at that warmth: ammonia, water, nothing, dust of rock
         // (Sudarsky and others 2000). Below 75 K methane takes the red away.
@@ -236,7 +243,8 @@ struct Look {
         // A storm that lasts, on about one giant in two.
         if (made == "giant" && odds("storm") < .5) {
             const double at = (odds("storm.y") - .5) * 1.2, x = std::atan2(p[0], p[2]) - (odds("storm.x") - .5) * 1.4, wide = 1.1 / bands, r = std::hypot(x * std::cos(angle) / (1.9 * wide), (angle - at) / wide);
-            c = mix(c, mix(dark, V{.62, .30, .18}, warmth < 200 ? .5 : 0), .8 * (1 - ramp(.55, 1., r)));
+            // Pale from fresh cloud, or dark. Why the one on Jupiter is red nobody knows.
+            c = mix(c, odds("storm.pale") < .6 ? pale * 1.15 : dark * .75, .8 * (1 - ramp(.55, 1., r)));
         }
         return c;
     }
@@ -283,7 +291,7 @@ struct Look {
 };
 
 // ---- PNG, not packed, so that no library is needed
-static void writePicture(const std::vector<unsigned char>& pixels, int size) {
+static void writePicture(const std::vector<unsigned char>& pixels, int size, const std::string& guessed) {
     std::string out("\x89PNG\r\n\x1a\n", 8);
     std::array<uint32_t, 256> table;
     for (uint32_t n = 0; n < 256; ++n) {
@@ -299,6 +307,7 @@ static void writePicture(const std::vector<unsigned char>& pixels, int size) {
         out += big(uint32_t(data.size())) + body + big(~c);
     };
     chunk("IHDR", big(uint32_t(size)) + big(uint32_t(size)) + std::string("\x08\x06\0\0\0", 5));
+    if (!guessed.empty()) chunk("tEXt", std::string("guessed") + '\0' + guessed);
     std::string raw, packed("\x78\x01", 2);
     for (int y = 0; y < size; ++y) raw += '\0', raw.append(reinterpret_cast<const char*>(&pixels[size_t(y) * size * 4]), size_t(size) * 4);
     uint32_t a = 1, b = 0;
@@ -338,9 +347,10 @@ int main(int count, char** words) {
     const Look look(body, star, seed);
     const bool air = !shines && look.air;
 
-    // Seen from nearly where the star stands, so that the shape still shows. The
+    // Seen from nearly where the star stands, 20 degrees beside it: a wide night
+    // side would look like a second ball behind the first. The
     // tilt leans to the right, and the northern end of the axis nods to the viewer.
-    const V sun = unit({-.42, .30, .86});
+    const V sun = unit({-.28, .20, .94});
     const double tilt = shines ? 0 : look.tilt, nod = .22, k = shines ? 0 : 1 / (1 - look.flat) - 1;
     const V up{std::sin(tilt) * std::cos(nod), std::cos(tilt) * std::cos(nod), std::sin(nod)};
     const V right = unit(std::abs(up[0]) + std::abs(up[1]) < 1e-6 ? V{1, 0, 0} : V{up[1], -up[0], 0});
@@ -383,11 +393,11 @@ int main(int count, char** words) {
                     const V e = unit(std::abs(p[1]) < .9 ? V{p[2], 0, -p[0]} : V{0, -p[2], p[1]}), f{p[1] * e[2] - p[2] * e[1], p[2] * e[0] - p[0] * e[2], p[0] * e[1] - p[1] * e[0]};
                     constexpr double d = .006;
                     const double h = look.height(p), he = look.height(unit(p + e * d)), hf = look.height(unit(p + f * d));
-                    n = unit(normal - back(e * ((he - h) / d) + f * ((hf - h) / d)) * (1.6 * (1 - smooth)));
+                    n = unit(normal - back(e * ((he - h) / d) + f * ((hf - h) / d)) * (2.2 * (1 - smooth)));
                 }
                 double lit = std::max(0., dot(n, sun)) * ramp(-.05, .12, facing);
                 if (look.bands > 0) lit = std::pow(lit, .85) * (.55 + .45 * std::max(0., normal[2])); // light goes into gas and comes out again
-                light = tint * glow * (lit + .035);
+                light = tint * glow * (lit + .012);
                 if (smooth > 0 && air && tint[2] < .3) light = light + glow * (.25 * smooth * std::pow(std::max(0., dot(unit(sun + V{0, 0, 1}), normal)), 90));
             }
         }
@@ -415,5 +425,7 @@ int main(int count, char** words) {
         }
         pixels[4 * at + 3] = (unsigned char)std::lround(255 * std::clamp(cover[at] / (each * each), 0., 1.));
     }
-    writePicture(pixels, size);
+    const std::string guessed = shines ? "" : look.guessed();
+    if (!guessed.empty()) std::fprintf(stderr, "guessed: %s\n", guessed.c_str());
+    writePicture(pixels, size, guessed);
 }
