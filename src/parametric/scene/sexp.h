@@ -3,6 +3,7 @@
 // S-expression parser for scene description language
 // Minimal implementation: tokenize + recursive descent
 
+#include "../number.h"
 #include <string>
 #include <vector>
 #include <variant>
@@ -18,10 +19,12 @@ namespace parametric {
 struct SExp;
 using SExpList = std::vector<SExp>;
 
-// Something else stands where a number, a name or a list has to be.
+// Something else stands where a number, a name or a list has to be. Who knows
+// the file names it too, see SceneLoader::refuse().
 struct Misplaced : std::runtime_error {
     int line; // 0 if no file has it
-    Misplaced(int line, const std::string& what) : std::runtime_error(what), line(line) {}
+    std::string text;
+    Misplaced(int line, const std::string& text) : std::runtime_error((line ? "Line " + std::to_string(line) + ": " : "") + text), line(line), text(text) {}
 };
 
 struct SExp {
@@ -55,9 +58,7 @@ struct SExp {
 
     // Get first element as symbol (common pattern for (op args...))
     const std::string& head() const {
-        if (!isList() || asList().empty() || !asList()[0].isSymbol()) {
-            throw std::runtime_error("Expected (symbol ...)");
-        }
+        if (!isList() || asList().empty()) throw Misplaced(line, "expected a form such as (name ...), not " + shown());
         return asList()[0].asSymbol();
     }
 
@@ -180,23 +181,18 @@ private:
     }
 
     Token readNumber() {
-        size_t start = pos_;
-        if (input_[pos_] == '-' || input_[pos_] == '+') pos_++;
-        while (pos_ < input_.size() && (isdigit(input_[pos_]) || input_[pos_] == '.')) {
-            pos_++;
-        }
-        std::string text = input_.substr(start, pos_ - start);
-        size_t used;
-        double num = std::stod(text, &used);
-        if (used != text.size()) {
-            const auto line = 1 + std::count(input_.begin(), input_.begin() + std::ptrdiff_t(start), '\n');
-            throw std::runtime_error("Line " + std::to_string(line) + ": " + text + " is no number");
-        }
-        return {TokenType::Number, text, num};
+        const size_t start = pos_;
+        const auto text = word();
+        const auto number = parametric::readNumber(text);
+        if (!number) throw Misplaced(int(1 + std::count(input_.begin(), input_.begin() + std::ptrdiff_t(start), '\n')), text + " is no number");
+        return {TokenType::Number, text, *number};
     }
 
-    Token readSymbol() {
-        size_t start = pos_;
+    Token readSymbol() { return {TokenType::Symbol, word(), 0}; }
+
+    // Up to the next space, bracket, quote or comment.
+    std::string word() {
+        const size_t start = pos_;
         while (pos_ < input_.size()) {
             char c = input_[pos_];
             if (isspace(c) || c == '(' || c == ')' || c == '"' || c == ';') {
@@ -204,7 +200,7 @@ private:
             }
             pos_++;
         }
-        return {TokenType::Symbol, input_.substr(start, pos_ - start), 0};
+        return input_.substr(start, pos_ - start);
     }
 
     std::string input_;

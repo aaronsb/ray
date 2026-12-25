@@ -16,9 +16,13 @@
 #include "console.h"
 #include <QDir>
 #include <QDateTime>
+#include <clocale>
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
+    // Qt takes over the language of the system. In German or French, printf would
+    // then write 0,5 where scripts expect 0.5.
+    std::setlocale(LC_NUMERIC, "C");
     app.setApplicationName("ray");
     app.setApplicationVersion("2.0");
 

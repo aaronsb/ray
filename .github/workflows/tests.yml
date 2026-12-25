@@ -43,7 +43,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             ${{ matrix.package }} cmake ninja-build ccache \
-            qt6-base-dev libvulkan-dev glslc spirv-tools libbullet-dev python3-numpy
+            qt6-base-dev libvulkan-dev glslc spirv-tools libbullet-dev python3-numpy locales
+          sudo locale-gen de_DE.UTF-8 # numbers in scenes keep their point there too
       - uses: actions/cache@v6
         with:
           path: .ccache

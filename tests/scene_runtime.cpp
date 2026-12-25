@@ -23,6 +23,7 @@
 #include <QTextBlock>
 #include <QTreeWidget>
 #include <QToolButton>
+#include <clocale>
 #include <cstdio>
 
 #define CHECK(expr)                                                                                          \
@@ -936,14 +937,45 @@ int main(int argc, char** argv) {
                 const bool good = parametric::SceneLoader::loadString("; numbers\n(sun (azimuth 218)\n (elevation " + elevation + "))", scene, "", why);
                 return good ? parametric::SExpParser(elevation).parse().asNumber() : -1e9;
             };
-            for (const auto& [text, value] : {std::pair{"0.5", .5}, {".5", .5}, {"-.5", -.5}, {"+.5", .5}, {"-0.5", -.5}, {"+12", 12.}, {"7.", 7.}}) {
-                CHECK(rises(text, &why) == value);
-                CHECK(why.empty());
-            }
+            const auto numbers = [&]() -> int {
+                for (const auto& [text, value] : {std::pair{"0.5", .5}, {".5", .5}, {"-.5", -.5}, {"+.5", .5}, {"-0.5", -.5}, {"+12", 12.}, {"7.", 7.}}) {
+                    CHECK(rises(text, &why) == value);
+                    CHECK(why.empty());
+                }
+                CHECK(parametric::Mesh::mapFile("-o .5 -s 0.5 1.5 1 my stone.png") == "my stone.png");
+                return 0;
+            };
+            CHECK(numbers() == 0);
+            // Qt takes over the language of the system, and some write 0,5.
+            const std::string before = std::setlocale(LC_ALL, nullptr);
+            if (std::setlocale(LC_ALL, "de_DE.utf8") || std::setlocale(LC_ALL, "fr_FR.utf8")) CHECK(numbers() == 0);
+            else std::puts("No German or French locale here, so nobody checks that numbers keep their point there");
+            std::setlocale(LC_ALL, before.c_str());
             for (const auto& [text, expected] : {std::pair{"low", "Line 3: expected a number, not low"}, {"\"0.5\"", "Line 3: expected a number, not 0.5"},
-                                                 {"-.", "Line 3: expected a number, not -."}, {"1.2.3", "Line 3: 1.2.3 is no number"}}) {
+                                                 {"-.", "Line 3: expected a number, not -."}, {"1.2.3", "Line 3: 1.2.3 is no number"},
+                                                 {".5e1", "Line 3: .5e1 is no number"}, {"1e-3", "Line 3: 1e-3 is no number"}, {"5deg", "Line 3: 5deg is no number"},
+                                                 {"+5x", "Line 3: +5x is no number"}, {"5-3", "Line 3: 5-3 is no number"}, {"0,5", "Line 3: 0,5 is no number"}}) {
                 CHECK(rises(text, &why) == -1e9);
                 if (why != expected) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
+                CHECK(why == expected);
+            }
+            // The same for forms that check their parts themselves.
+            const auto folder = garden.path().toStdString();
+            std::ofstream(folder + "/broken.inc") << "\n\n(let up 1.2.3)\n";
+            std::ofstream(folder + "/word.inc") << "\n\n(let up low)\n";
+            std::ofstream(folder + "/kinds.inc") << "\n\n\n\n(choice kind low high)\n";
+            for (const auto& [text, expected] : {std::pair<std::string, std::string>{"\n(camera (at low 1 2) (target 0 0 0))", "Line 2: expected a number, not low"},
+                                                 {"\n(let up low)", "Line 2: expected a number, not low"},
+                                                 {"\n(let up\n (+ 1 low))", "Line 3: expected a number, not low"},
+                                                 {"\n(material 5 (type diffuse))", "Line 2: expected a name, not 5"},
+                                                 {"\n(sun (5 3))", "Line 2: expected a name, not 5"},
+                                                 {"(include \"" + folder + "/broken.inc\")", "broken.inc, line 3: 1.2.3 is no number"},
+                                                 {"(include \"" + folder + "/word.inc\")", "word.inc, line 3: expected a number, not low"},
+                                                 {"(include \"" + folder + "/kinds.inc\")\n\n(sun (elevation $kind))", "Line 3: expected a number, not low"}}) {
+                parametric::SceneData scene;
+                why.clear();
+                CHECK(!parametric::SceneLoader::loadString(text, scene, "", &why));
+                if (why != expected) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text.c_str());
                 CHECK(why == expected);
             }
             // The reader names what lacks a part.
@@ -953,7 +985,7 @@ int main(int argc, char** argv) {
             } catch (const std::exception& e) {
                 why = e.what();
             }
-            CHECK(why == "something is missing at the end of (elevation)");
+            CHECK(why == "Line 1: something is missing at the end of (elevation)");
             // Signs that stand alone still add and subtract.
             for (const char* sum : {"(+ 1 .5)", "(- 2 .5)", "(+ +1 (- -.5))"}) {
                 parametric::SceneData scene;
