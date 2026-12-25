@@ -247,7 +247,7 @@ void main() {
     uvec2 px=gl_GlobalInvocationID.xy;
     if(px.x>=pc.width || px.y>=pc.height) return;
     vec3 f=normalize(pc.camTarget-pc.camPos);
-    vec3 r=normalize(cross(f,vec3(0,1,0)));
+    vec3 r=normalize(cross(f,cam.camUp.xyz));
     vec3 up=cross(r,f);
     vec2 st=(vec2(px)+.5-.5*vec2(pc.width,pc.height))*(cam.prevCamPos.w/float(pc.height));
     vec4 sampleHit;

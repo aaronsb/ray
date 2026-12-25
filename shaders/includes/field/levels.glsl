@@ -16,7 +16,8 @@ layout(std430, binding=25) readonly buffer LevelSplats { LevelSplat levelSplat[]
 struct Picked { uint instance, first, start, alone; float margin; }; // start counts all groups before, and above the first bit alone holds the level
 layout(std430, binding=26) readonly buffer PickedLevels { uint pickedCount, pickedGroups, pickedFrame; float pickedSharp; Picked picked[]; };
 
-// How far one can see into the splats of the last frame, 0 for all the way.
+// How far one can see into the splats of the last frame, 0 for all the way. In
+// the pixels of that frame, see seenThrough().
 // The end of the buffer holds blocks of 8 x 8 pixels: how far one can see
 // through the most open pixel, past traced surfaces and splats alike.
 layout(std430, binding=27) buffer LevelDepth { float levelDepth[]; };
@@ -25,17 +26,60 @@ uint levelPixels() { return uint(levelDepth.length())-depthBlocks; }
 uvec2 blockGrid() { return (uvec2(pc.width,pc.height)+7u)/8u; }
 bool hasBlocks() { return pc.width*pc.height <= levelPixels() && blockGrid().x*blockGrid().y <= depthBlocks; }
 
+// From a direction in this view, as right, down and forward, to the last one,
+// and how far the eye has moved since, along the axes of the last view.
+struct LastView { mat3 turn; vec3 step; };
+LastView lastView() {
+    if ((pc.fieldFlags & 2097152u) != 0u) return LastView(mat3(1.),vec3(0.)); // at rest nobody asks
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz));
+    vec3 before = normalize(cam.prevCamTarget.xyz-cam.prevCamPos.xyz), side = normalize(cross(before,cam.prevCamUp.xyz));
+    mat3 last = transpose(mat3(side,cross(before,side),before));
+    return LastView(last*mat3(right,cross(forward,right),forward),last*(pc.camPos-cam.prevCamPos.xyz));
+}
+
+// How far one could see through the splats of the last frame in the direction
+// that this pixel looks in now, as a depth in this view. 0 for all the way,
+// also where the last frame did not look. The splats have not moved, but the
+// view may have. Without that a turn would leave the outlines of the last frame
+// in the picture, as holes. A camera at rest looks through another part of each
+// pixel in every frame, which is too little to ask elsewhere.
+float seenThrough(ivec2 pixel, LastView from) {
+    if ((pc.fieldFlags & 2097152u) != 0u) return levelDepth[lensIndex(pixel)]; // at rest
+    if ((pc.fieldFlags & 1048576u) == 0u) return 0.; // no last frame to go by
+    vec2 screen = vec2(pc.width,pc.height);
+    float focal = screen.y/cam.prevCamPos.w;
+    vec3 way = from.turn*vec3((vec2(pixel)+.5-.5*screen)/focal,1.);
+    // A step of the eye moves near things more than far ones. So look far away
+    // first, and then at the depth that was found.
+    vec3 at = way;
+    float deep = 0., z = 0., before = 0.;
+    for (int k=0; k<3; ++k) {
+        if (at.z <= 0. || way.z <= 0.) return 0.;
+        vec2 q = .5*screen+at.xy/at.z*focal;
+        if (any(lessThan(q,vec2(0.))) || any(greaterThanEqual(q,screen))) return 0.;
+        float seen = levelDepth[lensIndex(ivec2(q))];
+        before = z, z = (seen-from.step.z)/way.z;
+        if (seen == 0. || z <= 0.) return 0.;
+        deep = max(deep,z);
+        if (from.step == vec3(0.)) return deep;
+        at = from.step+z*way;
+    }
+    // Different trees each time, so there may be a gap between them that the
+    // step has just opened.
+    return abs(z-before) > .1*before+4. ? 0. : deep;
+}
+
 // Pass 29 fills the blocks.
 void openBlocks(uint i) {
     uvec2 grid = blockGrid();
     if (!hasBlocks() || i >= grid.x*grid.y) return;
     ivec2 corner = 8*ivec2(i%grid.x,i/grid.x);
     float open = 0.;
+    LastView from = lastView();
     for (int k=0; k<64; ++k) {
         ivec2 at = corner+ivec2(k & 7,k >> 3);
         if (at.x >= int(pc.width) || at.y >= int(pc.height)) continue;
-        uint q = lensIndex(at);
-        float front = abs(uintBitsToFloat(lens[q].rg)), seen = levelDepth[q];
+        float front = abs(uintBitsToFloat(lens[lensIndex(at)].rg)), seen = seenThrough(at,from);
         open = max(open,min(front == 0. ? 1.e30 : front,seen == 0. ? 1.e30 : seen));
     }
     levelDepth[levelPixels()+i] = open;
@@ -99,7 +143,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.cov = turn*mat3(a.shape[0],a.shape[1],a.shape[2],a.shape[1],a.shape[3],a.shape[4],a.shape[2],a.shape[4],a.shape[5])*transpose(turn);
     vec3 d = s.p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
     if (dot(d,s.n) > 0.) s.n = -s.n;
-    vec3 right = normalize(cross(forward,vec3(0.,1.,0.))), down = cross(forward,right);
+    vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), focal = float(pc.height)/cam.prevCamPos.w;
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (z < .1) return false;
