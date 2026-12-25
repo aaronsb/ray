@@ -1,6 +1,6 @@
 # A star system from one seed
 
-`system` works out a star, its planets and their moons from one number, and prints them as data. It is a trial of worlds as graphs of modules, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
+`system` works out a star, its planets, their moons and rings from one number, and prints them as data. It is the first module of [tools/graph](../graph/README.md), and a trial of worlds as graphs, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
 
 ```sh
 cmake -S tools/system -B build-system && cmake --build build-system
@@ -13,11 +13,11 @@ cmake -S tools/system -B build-system && cmake --build build-system
 ctest --test-dir build-system
 ```
 
-`--keep` marks the output as kept. `--at p4` prints one body, what it goes around, and all below it. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
+`--keep` marks the output as kept. `--at p4` prints one body, what it goes around, and all below it. `--with climate` adds the climate, see below. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
 
 ## The data
 
-One body stands on each line, as JSON: the star, then each planet from the inside out, each with its moons behind it.
+One body stands on each line, as JSON: the star, then each planet from the inside out, each with its ring and moons behind it.
 
 ```json
 {"id":"p3","kind":"planet","parent":"star","mass":{"value":1.2,"unit":"earth","origin":"drawn"},"radius":{"value":1.05,"unit":"earth","origin":"follows"}}
@@ -32,7 +32,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **`null` with `none`** states that there is no such thing. A limit is something else, see below.
 - **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
 - **A note** stands beside a value where its relation was used outside of the range it holds for.
-- **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1.
+- **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1. [kept-1797.jsonl](kept-1797.jsonl) is another, with a broad ring around `p16` and an ocean on `p4`.
 - **A line with `title` or `sources`** and no `id` is passed on as it came.
 
 ## Real stars and planets
@@ -45,8 +45,36 @@ What is known about a real system is stated, and the generator draws the rest. S
 
 - **`least` and `most`** beside `"value":null` are limits, for a value that nobody measured. It is drawn once, from the part of its odds that lies within them, and still says `drawn`. The limits stay beside it. If the odds never reach them, a note says so. A value that follows from others does not bend to a limit: a conflict is named.
 
+## Sea, volcanoes and climate
+
+- **`sea`** is the share of the ground under a sea. It follows from the water that a body got, which is the row `ice`, and from the relief of its ground. The relief is chosen so that the water of the Earth covers .71 of it.
+- **`volcanoes`** is the gas that comes out of the ground, 1 for the Earth. It fades with age, and faster in small bodies, with a drawn factor of 2 up or down. The heat of tides is not in it, so Io gets too little.
+- **`--with climate`** works out warmth, snow and cloud by [tools/climate](../climate/README.md): `warmth`, `latitudes`, `snow-line`, `white`, `cloud`, `freezes`, `settled` and what the air came to be. It takes 1 to 60 ms for a body. `--why p3.warmth` works without it.
+- **`water` follows the climate** with this option, where there is one: what thaws at some time of the year may be liquid. Without it the word goes by the light alone, as air and sea do in any case. `--why` says which of them decided.
+- **`albedo` and `balance` stay the guess** without a climate, since air and water are worked out from them first. The light that the climate sends back is `climate-albedo`.
+- **Most bodies with air get no climate yet,** and the reason stands under `none`. Of 527 planets in 1,500 systems where water may be liquid, 337 always turn one side to their star and 159 have more than 2 bar.
+
+## Rings
+
+A ring is countless pieces, from dust to blocks of ice, kept as one entry. No dice say whether a planet has one:
+
+- **Where:** close to a planet its tides pull a loose heap apart, so no moon can form there (Roche). That limit is the outer edge, and it follows from the density of the planet and of the matter.
+- **Who:** a ring is worn away within some hundred million years, so moons have to feed it. A planet with a hull of hydrogen and at least one moon has a ring. Others have none: the blow that made their one moon left nothing near.
+- **From what:** the ring is made of what its innermost moon is made of. The more moons, the heavier it is.
+- **Drawn** are the inner edge, the mass and the largest pieces, all free choices. `lets-through` and `smallest` follow. Most rings are so thin that hardly anything shows: 73 % let 99 % of the light through.
+
+| Outer edge | Worked out | Seen |
+| --- | ---: | ---: |
+| Jupiter | 129,900 km | 128,940, main ring |
+| Saturn | 119,300 km | 136,780, ring A |
+| Uranus | 58,700 km | 51,149, Epsilon |
+| Neptune | 58,400 km | 62,933, Adams |
+
+No number was tuned to these four, but they were known when the rule was chosen. The seen edges are from the NASA fact sheets, for [Jupiter](https://nssdc.gsfc.nasa.gov/planetary/factsheet/jupringfact.html), [Saturn](https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html), [Uranus](https://nssdc.gsfc.nasa.gov/planetary/factsheet/uranringfact.html) and [Neptune](https://nssdc.gsfc.nasa.gov/planetary/factsheet/nepringfact.html). The thin outer rings of dust, such as Saturn's E ring, are left out. So are bands within a ring, and belts around a star.
+
 ## How it works
 
+- [stars.cpp](stars.cpp) says what a star system brings along: its kinds, units and columns, and what may contradict itself. [tools/graph](../graph/README.md) does the rest and knows no star.
 - [rules.cpp](rules.cpp) holds one table. A row is a property: name, unit, which bodies have it, the odds or relation with its source, and the formula. No property has code elsewhere.
 - A formula asks for what it needs. Nobody writes down an order, and a circle is an error.
 - Dice are a function of the seed of the body and the name of the property, so a new property moves no old value.
@@ -54,15 +82,15 @@ What is known about a real system is stated, and the generator draws the rest. S
 - The heaviest candidate is settled first. A lighter one needs room beside it and enough matter left within its reach, or the answer is none. Matter lies in rings, so a heavy planet empties its surroundings and not the far side. Nothing is rolled twice. A body whose weight or path is stated goes before all others.
 - Values are rounded to six digits when they are settled, and what follows reads the rounded ones. So the file holds all there is to know.
 
-[form.cpp](form.cpp) is the only file that knows how the data is written and read.
+[form.cpp](../graph/form.cpp) is the only file that knows how the data is written and read.
 
 ## What it leaves out
 
-- Weather, oceans, plates and life. The warmth is that in balance with the light, without what air keeps.
+- Weather, plates and life.
 - Air has a pressure and three gases: carbon dioxide, methane, and nitrogen for all the rest.
 - Double stars, stars past their main life, and stars that brighten with age.
-- Rings, moons that were caught, and resonances.
-- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, its inner edge, the pressure and mix of the air, the first day, what a body sends back of the light, and the shares of ice.
+- Moons that were caught, and resonances between them.
+- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, its inner edge, the pressure and mix of the air, the first day, what a body sends back of the light, the shares of ice, the relief of the ground, and all about volcanoes.
 - The radius of a planet with a hull of hydrogen may be off by a tenth, and the time until one side faces the star by a factor of ten.
 
 ## Against what is seen

@@ -10,6 +10,8 @@ cmake -S tools/climate -B build-climate && cmake --build build-climate && ctest 
 ./build-climate/climate distance=1.15 volcanoes=1   # green again: carbon dioxide gathers until it is warm enough
 ```
 
+[rows.cpp](rows.cpp) adds it to the star systems of [tools/system](../system/README.md), as rows that are worked out when somebody asks. The header itself knows nothing of them.
+
 One header without libraries, C++17. It rolls no dice and keeps no memory, so the answers do not depend on the order of asking.
 
 ## What goes in and what comes out
@@ -33,6 +35,7 @@ One header without libraries, C++17. It rolls no dice and keeps no memory, so th
 | `outside` | why the model does not hold for this body. Then every number is NaN |
 | `note` | what to know about the numbers, or empty |
 | `warmth` | K, mean of the ground at the height of the sea |
+| `warmest` | K, the warmest half month of any latitude, on low land or at sea. An extreme, so good only to tell whether anything thaws |
 | `latitudes`, `equator`, `poles` | K, 19 values, each 10 degrees from the south pole to the north |
 | `snow` | share of the year under snow or frost, for 19 latitudes and 25 heights, each 500 m from the height of the sea up |
 | `snowLine` | m, where snow outlasts the year, for 19 latitudes. Infinite if that is above 12 km |
