@@ -25,8 +25,14 @@ class LightPane : public QWidget {
     QTemporaryDir folder;
     QProcess drawing;
     QTimer soon;
+    QJsonObject asked; // for the picture that comes next
     bool busy = false, stale = false, seen = false;
     std::optional<double> held; // stops, while somebody drags along the scale
+    QJsonObject began;                 // the mapping before somebody took hold of one of its pins
+    std::optional<QJsonObject> edited; // as the hand has it, until the line has answered
+    QTimer waits;
+    QJsonObject mapping() const;
+    std::pair<QString, QString> changed(const QJsonObject& pin, double by);
     QString chosen(const QString& name, const QString& otherwise) const; // a setting
     std::pair<QString, double> exposure() const;                         // the mode, and stops from it
     QJsonObject question() const; // what the program has to know

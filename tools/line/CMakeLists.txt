@@ -27,9 +27,13 @@ add_executable(past_test past_test.cpp past.cpp)
 target_link_libraries(past_test PRIVATE Qt6::Widgets Qt6::Network)
 add_test(NAME past COMMAND past_test)
 
+add_executable(light_test light_test.cpp light.cpp panes.cpp past.cpp)
+target_link_libraries(light_test PRIVATE Qt6::Widgets Qt6::Network)
+
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
     add_test(NAME line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test.py ${CMAKE_BINARY_DIR})
+    add_test(NAME light COMMAND light_test ${ROOT}/tools/navigator/spectrum.py)
     add_test(NAME mapping COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mapping.py ${CMAKE_BINARY_DIR})
     add_test(NAME settings COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_settings.py ${CMAKE_BINARY_DIR})
     add_test(NAME amount COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_amount.py ${CMAKE_BINARY_DIR})
