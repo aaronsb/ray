@@ -2242,9 +2242,10 @@ void main() {
     if (thisPass == 0u && (pc.fieldFlags & 524288u) != 0u && pc.width*pc.height <= levelPixels()) {
         // Only where the neighbors are closed too, so that an outline that
         // moved a little does not cut a ray short.
+        LastView from = lastView();
         for (int k=0; k<5; ++k) {
             ivec2 q = clamp(pixel+(k == 0 ? ivec2(0) : 4*ivec2((k & 1)*2-1,(k & 2)-1)),ivec2(0),ivec2(pc.width,pc.height)-1);
-            float seen = levelDepth[lensIndex(q)];
+            float seen = seenThrough(q,from);
             if (seen == 0.) { cameraReach = 0.; break; }
             cameraReach = max(cameraReach,seen);
         }
