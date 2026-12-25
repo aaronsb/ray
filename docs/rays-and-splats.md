@@ -164,7 +164,7 @@ the weight is $e^{-1.25d^2-2m_s^2}$. Both distance and angle matter.
 
 | Measurement | Max collectors per update | Directions per batch | Max batches per collector |
 | --- | ---: | ---: | ---: |
-| Diffuse bounce | 192 | 32 | 32 |
+| Diffuse bounce | 768 | 32 | 32 |
 | Rough reflection | 2,048 | 16 | 8 |
 
 Ray checks that surface normals and reflected directions agree. With

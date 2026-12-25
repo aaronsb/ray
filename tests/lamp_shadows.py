@@ -7,18 +7,9 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 
-import gpu
 from live_splats import Viewer, difference, write_room
 
 DARK = "(physics off) (sun (intensity 0) (ambient 0)) (background 0 0 0) (render (caustics off) (focal-length 20))\n"
-
-
-def shot(viewer, path):
-    path.unlink(missing_ok=True)
-    viewer.send("save-image", str(path))
-    viewer.wait(lambda: gpu.written(path))
-    with Image.open(path) as image:
-        return image.convert("RGB")
 
 
 def check_mode(viewer, cached):
@@ -39,7 +30,7 @@ def compare(scene, wait=1.5):
         for cached in (False, True):
             viewer.send("shadow-cache", cached)
             time.sleep(wait)
-            views[cached] = shot(viewer, scene.with_suffix(f".{cached}.png"))
+            views[cached] = viewer.save(scene.with_suffix(f".{cached}.png"))
             check_mode(viewer, cached)
     return views[False], views[True]
 
@@ -76,7 +67,7 @@ def test_cache_follows_moving_lamps(folder):
                     time.sleep(.04)
                 if not cached:
                     time.sleep(.3)
-                views[moment, cached] = shot(viewer, folder / f"{moment}-{cached}.png")
+                views[moment, cached] = viewer.save(folder / f"{moment}-{cached}.png")
             check_mode(viewer, cached)
     change = min(difference(views[a, False], views[b, False]) for a, b in zip(moments, moments[1:]))
     errors = [difference(views[m, False], views[m, True]) for m in moments]
@@ -106,7 +97,7 @@ def test_mirror_lights_a_shadowed_wall(folder):
             for cached in (False, True):
                 viewer.send("shadow-cache", cached)
                 time.sleep(1.5)
-                view = shot(viewer, folder / f"{name}-{cached}.png")
+                view = viewer.save(folder / f"{name}-{cached}.png")
                 w, h = view.size
                 light[name, cached] = ImageStat.Stat(view.convert("L").crop((w//2, h//3, w, 2*h//3))).mean[0]
     for cached in (False, True):
@@ -131,7 +122,7 @@ def test_shadow_edge_grows_with_the_lamp(folder):
             for cached in (False, True):
                 viewer.send("shadow-cache", cached)
                 time.sleep(1.5)
-                view = shot(viewer, folder / f"edge-{radius}-{cached}.png").convert("L")
+                view = viewer.save(folder / f"edge-{radius}-{cached}.png").convert("L")
                 w, h = view.size
                 row = view.crop((0, h//2 - 20, w, h//2 + 20)).resize((w, 1), Image.BOX)
                 row = [row.getpixel((x, 0)) for x in range(w)]
