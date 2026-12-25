@@ -380,7 +380,7 @@ void RayRenderer::releaseSwapChainResources() {
 }
 
 void RayRenderer::releaseResources() {
-    if (preparing()) printf("The driver still compiles shaders. Ray goes on when it is done.\n"), fflush(stdout);
+    if (preparing()) printf("The driver still compiles shaders. Ray ends when it is done.\n"), fflush(stdout);
     pipelinesReady(-1);
     if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
     m_splatPass.reset();
