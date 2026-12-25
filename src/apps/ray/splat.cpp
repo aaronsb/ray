@@ -783,21 +783,25 @@ struct RayRenderer::LevelPass {
         // gets finer bit by bit, up to twice the splats.
         const bool moved = eye != lastEye || forward != lastForward;
         // A step opens gaps between trees that the last view did not see through.
-        // The share knows those of steady flight, once its frames have been drawn.
+        // The share knows those of flight, once its frames have been drawn. The
+        // longest step among them counts, or uneven frames would add them again.
         const uint32_t ago = r.m_window->concurrentFrameCount();
         const float step = r.m_frameMoved ? steps[(frame - 1) % steps.size()] : (eye - lastEye).length();
-        float usual = step;
-        for (uint32_t k = 1; k <= ago; ++k) usual = std::min(usual, steps[(frame - k) % steps.size()]);
+        float usual = 0;
+        for (uint32_t k = ago; k < steps.size(); ++k) usual = std::max(usual, steps[(frame - k) % steps.size()]);
+        usual = std::min(usual, step);
         steps[frame % steps.size()] = step;
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
         // Nothing is known to be hidden in the part of the picture that the last
         // view did not show, so there all splats count. This is roughly that
         // part: a roll is left out. With another lens it is the whole picture. A
-        // sudden step adds what it opens, the more the closer the trees are.
+        // sudden step adds what it opens, the more the closer the trees are. The
+        // first 2 % do not count: where hardly any splats show, the small
+        // differences between the steps of a flight would make the width swing.
         const float ahead = std::max(.1f, QVector3D::dotProduct(lastForward, forward));
         const float across = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, right)) / (ahead * 2 * wide)), along = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, down)) / (ahead * 2 * high));
-        const float opened = std::min(1.f, (step - usual) / std::max(15.f, closest));
+        const float opened = std::clamp((step - usual) / std::max(15.f, closest) - .02f, 0.f, 1.f);
         const float fresh = seenView.filmScale == r.m_camera.filmScale ? 1 - (1 - across) * (1 - along) * (1 - opened) : 1;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
