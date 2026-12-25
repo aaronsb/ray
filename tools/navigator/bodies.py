@@ -12,7 +12,7 @@ AU, EARTH_MASS, EARTH_RADIUS = 1.495978707e11, 5.97217e24, 6.371e6
 
 # Where a value comes from, as a sign before it, so that it does not hang on color.
 SIGNS = {"stated": "", "drawn": "*", "follows": "="}
-FROM_LEAST = "^"                      # follows from a least mass that is given, and a drawn angle of view
+FROM_LEAST = "^"                      # follows from a least mass that is given, and the angle of view
 LIMITS = {"least": ">", "most": "<"}  # only this limit is given, and no value
 
 # What one unit is in SI. Some units mean another thing for each quantity.
