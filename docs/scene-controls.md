@@ -13,7 +13,7 @@ Run these commands from the repository root.
 
 | Option | Effect |
 | --- | --- |
-| `name` | Open a scene in the standalone viewer: a file, or the name of one below `scenes`, such as `ray pendant`. |
+| `name` | Open a scene in the standalone viewer: a file, or the name of one below `scenes`, such as `ray pendant`. A part of the name will do if it fits only one. |
 | `-s`, `--scene file` | Open one root scene. Gumballs is the default. |
 | `--collection directory` | Start at the first playable scene. Use without `--scene`. |
 | `--dispenser` | Compatibility option. Gumballs is already the default. An explicit scene or collection still wins. |
@@ -49,7 +49,9 @@ Qt selects the platform at launch. A test process can set
 
 When Ray opens a window from a terminal, its messages scroll by as usual and a display stays below them. It has figures of the running program, renewed twice a second, the keys that work in this scene at this moment, and a prompt. A low terminal shows fewer groups of keys. `--stats log` prints one line of figures each time and never moves the cursor. `--stats off` shows no figures. Without a terminal, for example with the output in a file, nothing is shown unless you ask for it. The same holds for captures and with `--control-stdin`.
 
-Type a [command](#commands-and-keys) at the prompt, such as `exposure -1`, `walk on` or `save-image view.png`, and press Enter. The answer appears above the display, also when a command does nothing here. `help` lists the commands and `help exposure` explains one. Tab completes a name, Up and Down go through earlier lines, Ctrl+U clears the line. Ctrl+C ends Ray and Ctrl+Z stops it until `fg`. In the background Ray leaves the terminal alone and only prints its messages. With `--control-stdin` there is never a prompt.
+Type a [command](#commands-and-keys) at the prompt, such as `exposure -1`, `walk on` or `save-image view.png`, and press Enter. The answer appears above the display, also when a command does nothing here. `help` lists the commands and `help exposure` explains one. Tab completes the name of a command, and after `scene` that of a scene, Up and Down go through earlier lines, Ctrl+U clears the line. Ctrl+C ends Ray and Ctrl+Z stops it until `fg`. In the background Ray leaves the terminal alone and only prints its messages. With `--control-stdin` there is never a prompt.
+
+`scene` lists the scenes below `scenes` by folder, with the first line of each file and a `*` at the open one. `scene pendant` opens one in the same window. A whole name wins over a part of one. If a part fits several scenes, Ray names them and keeps the open one, as it does when a scene does not load.
 
 The display has the frame rate with the median and the slowest frame since the last figures, the mean time on the GPU in all and for each pass, splats, plants and meshes in the ray tree, tiles of a live landscape, lamps, memory, processor load and threads. A processor load of 100 % is one core. A scene without tiles or splats has no line for them. `at rest` means that the picture is finished and no frame was drawn.
 
@@ -59,7 +61,7 @@ On a planet the line `place` says where the camera is: latitude and longitude in
 
 A line of the log starts with `stats`, then keys and values take turns, such as `fps 58.9 frame-ms 16.71 gpu-ms 9.80 gpu-camera 3.05`. Keys keep their names, and one that does not apply is left out, so look for the key and not for its place in the line.
 
-Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
+`RAY_SHOW` paints [what the renderer decided](how-it-works.md#look-inside-yourself) over the picture. Set `NO_COLOR` for a display without colors. The time of each pass takes a few extra time stamps on the GPU, which `--stats off` leaves out.
 
 ## Preview the root scene
 
@@ -242,6 +244,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `select BODY` | `["select",0]` | Select a body by its number from 0, or none with -1. Works only in physics scenes. BODY is a whole number, -1 or more. |
 | `move INDEX X Y Z` | `["move",0,0,1,0]` | Move a body, or a mesh in a scene without physics, by its number from 0. INDEX is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
 | `impulse BODY X Y Z` | `["impulse",0,0,2,0]` | Push a body by its number from 0. Works only in physics scenes. BODY is a whole number, 0 or more. X, Y and Z are numbers from -100000000 to 100000000. |
+| `scene [NAME]` | `["scene","pendant"]` | Open a scene by its name or a part of it, or list the scenes. A whole name wins over a part. The name of a file works too. Without a name, the terminal lists the scenes by folder and marks the open one. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
 | `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
@@ -251,9 +254,11 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 
 <!-- End of that part. -->
 
+A saved picture is the last frame that was drawn. When a command has come since, the PNG says so in the text field `Outdated`. A script that needs the picture after the command saves again until the field is gone. The field does not tell whether tiles and light have settled, which can take many more frames. The file appears under its name once it is whole.
+
 ## Places on a planet
 
-Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the number of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. A PNG that Ray saves on a planet carries the address in its text field `Place`.
+Every view on a planet has an address of one line, such as `1@43.6907387,-10.0435876,500.06,7.59,-5.67`. It holds the name of the planet, latitude, longitude, height, heading and pitch. Press **F3**, or use **Copy the address** under **Place on the planet** in Developer controls, to put the address of the camera on the clipboard. The terminal shows it as well. Type `goto` and an address at the prompt to go there and look the same way. The name is the seed, such as `1`, and more if the scene says more of its planet, such as `3-plates-count12-sea0.6`, see [continents and seas](landforms.md#what-a-scene-can-say). A PNG that Ray saves on a planet carries the address in its text field `Place`.
 
 `goto` ends an orbit. It also pauses all tracks, as a camera path would pull the view back, but not while you walk. If you walk, you arrive in flight more than 30 m above the ground, and on foot below that. A scene with things of its own, such as spheres, stays at its start, so there `goto` reaches 50 km and no more. An address below the ground is accepted, with a warning.
 
@@ -286,7 +291,7 @@ Press **F7**, or use **View → Walk through the scene** or the checkbox in
 Developer controls. The view drops to the floor below the camera, and lamps
 and other tracks keep moving around you.
 
-On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight.
+On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight. From about 100 km up the horizon lets go, and above 1,000 km you turn freely, as in space: the mouse and the keys follow the picture, also across the middle of the planet. On the way down the horizon levels itself again while you move.
 
 | Input | Result |
 | --- | --- |

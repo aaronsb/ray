@@ -104,49 +104,49 @@ int main(int argc, char** argv) {
     for (float out : {0.f, 900.f, 7e3f, 4e5f, 2.2e7f, 4e8f})
         for (int k = 0; k < 48; ++k) {
             RayCamera far;
-            far.distance = 6.4f;
-            far.azimuth = .7f * k, far.elevation = 1.4f * std::sin(2.1f * k);
-            far.targetX = out * std::cos(1.3f * k), far.targetY = out * std::sin(.9f * k), far.targetZ = out * std::sin(1.3f * k);
+            const QVector3D target(out * std::cos(1.3f * k), out * std::sin(.9f * k), out * std::sin(1.3f * k));
+            far.circle(target, 6.4f, .7f * k, 1.4f * std::sin(2.1f * k));
             QVector3D eye;
             far.getPosition(eye[0], eye[1], eye[2]);
             CHECK(((far.aim() - eye).normalized() - far.forward()).length() < 2e-4f);
-            CHECK(out > 900 || far.aim() == QVector3D(far.targetX, far.targetY, far.targetZ));
+            CHECK(out > 900 || far.aim() == target);
         }
 
     RayCamera camera;
-    camera.azimuth = 0;
+    camera.circle({0, 1, 0}, 18, 0, .5f);
     camera.pan(3, -4);
-    CHECK(camera.targetX > 0 && camera.targetZ < 0 && camera.targetY == 1);
+    CHECK(camera.target().x() > 0 && camera.target().z() < 0 && camera.target().y() == 1);
     const auto ground = camera;
     camera.pan(3, -4, true);
-    CHECK(camera.targetX == ground.targetX && camera.targetZ == ground.targetZ && camera.targetY > 1);
+    CHECK(camera.target().x() == ground.target().x() && camera.target().z() == ground.target().z() && camera.target().y() > 1);
     camera.pan(-3, 8, true);
-    CHECK(camera.targetY < 1);
-    auto y = camera.targetY;
+    CHECK(camera.target().y() < 1);
+    auto y = camera.target().y();
     camera.screenPan(0, 12, 600);
-    CHECK(camera.targetY > y);
+    CHECK(camera.target().y() > y);
     const auto start = camera;
     float eyeX, eyeY, eyeZ;
     camera.orbit(90);
     camera.getPosition(eyeX, eyeY, eyeZ);
-    CHECK(std::abs(eyeZ - start.targetZ) < 1e-5 && eyeX > start.targetX);
+    CHECK(std::abs(eyeZ - start.target().z()) < 1e-5 && eyeX > start.target().x());
     for (int step = 0; step < 720; ++step) {
         camera.orbit(-.5f);
         float x, y, z;
         camera.getPosition(x, y, z);
-        CHECK(y == eyeY && std::abs(std::hypot(x-start.targetX, y-start.targetY, z-start.targetZ)
-                                    - start.distance) < 1e-5);
+        CHECK(y == eyeY && std::abs(std::hypot(x-start.target().x(), y-start.target().y(), z-start.target().z())
+                                    - start.distance()) < 1e-5);
     }
     camera.orbit(-90);
-    CHECK(std::abs(camera.azimuth - start.azimuth) < 1e-4);
-    camera.elevation = 1.54f;
+    CHECK((camera.forward() - start.forward()).length() < 1e-4);
+    camera.circle({0, 1, 0}, 18, .4f, 1.54f);
+    const float down = camera.forward().y();
     camera.orbit(1);
-    CHECK(camera.elevation == 1.54f);
+    CHECK(camera.forward().y() == down);
     {
         RayCamera view;
-        view.azimuth = view.elevation = 0;
+        view.circle({0, 1, 0}, 18, 0, 0);
         CHECK(view.sweep(0,24) == view);
-        CHECK(view.sweep(1,24).elevation > 0 && view.sweep(1,24).distance > view.distance);
+        CHECK(view.sweep(1,24).forward().y() < 0 && view.sweep(1,24).distance() > view.distance());
         CHECK(QVector3D::dotProduct(view.forward(),view.sweep(12,24).forward()) < -.999f);
         SplatHit hits[16];
         for (auto& hit : hits) hit = {4,0,1,0}; // +Z
@@ -882,6 +882,67 @@ int main(int argc, char** argv) {
         const std::string around = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\") (planet (seed 3))";
         CHECK(parametric::SceneLoader::loadString(around + still, ball) && ball.land == 3 && ball.planet);
         CHECK(!parametric::SceneLoader::loadString(around + still + " (land (seed 3))", ball));
+        // What a scene can say of a planet, and what it hears about mistakes.
+        CHECK(ball.planetSpec.name() == "3" && ball.planetSpec.landforms == "noise" && ball.planetSpec.values.empty() && ball.planetSpec.sea == 0);
+        const std::string covers = "(obj-mesh covers \"" + garden.path().toStdString() + "/covers.obj\")\n";
+        const auto described = [&](const std::string& planet, std::string* why) {
+            parametric::SceneData scene;
+            why->clear();
+            return parametric::SceneLoader::loadString(covers + planet, scene, "", why) && scene.planet && scene.land == scene.planetSpec.seed ? scene.planetSpec : parametric::PlanetSpec{-1, "", {}, -1};
+        };
+        std::string why;
+        auto spec = described("(planet (seed 5) (landforms plates))", &why);
+        CHECK(spec.seed == 5 && spec.landforms == "plates" && spec.values.empty() && spec.sea == .71);
+        spec = described("(let n 12) (planet (sea 0.4) (landforms plates (count $n) (seed 8)) (seed 5))", &why);
+        CHECK(spec.seed == 5 && spec.values == (std::map<std::string, double>{{"count", 12}, {"seed", 8}}) && spec.sea == .4);
+        CHECK(described("(planet (seed 5) (landforms noise) (sea 0.3))", &why).sea == .3);
+        // Spread over two forms it means the same, with the sea of the landforms
+        // unless one of them names another.
+        spec = described("(planet (seed 5)) (planet (landforms plates (count 9)) (weather storm))", &why);
+        CHECK(spec.seed == 5 && spec.landforms == "plates" && spec.values.at("count") == 9 && spec.sea == .71);
+        CHECK(described("(planet (seed 5) (sea 0.2)) (planet (landforms plates))", &why).sea == .2);
+        CHECK(described("(planet (seed 5) (landforms plates) (sea 0.6 water))", &why).sea == .6);
+        for (const auto& [text, expected] : {std::pair{"(planet (seed 1)\n(sea 0.5 methane))", "Line 3: a sea is of water, and methane is not known yet"},
+                                             {"(planet (seed 1) (sea 0.5 7))", "Line 2: a sea is of water"},
+                                             {"(planet (seed 1) (sea water))", "Line 2: sea, the share"},
+                                             {"(planet (seed 1) (sea 0.5 water water))", "Line 2: sea, the share"},
+                                             {"(planet)", "Line 2: planet needs a seed"},
+                                             {"(planet (seed 1)\n  (sea 2))", "Line 3: sea, the share of the surface under water, takes a number from 0 to 0.95, not 2"},
+                                             {"(planet (seed 1) (sea lots))", "Line 2: sea, the share"},
+                                             {"; hills\n(planet (seed 1)\n\n(landforms moon))", "Line 5: landforms are noise or plates, not moon"},
+                                             {"(planet (seed 1) (landforms plates (count 2)))", "Line 2: count of plates takes a whole number from 3 to 16, not 2"},
+                                             {"(planet (seed 1) (landforms plates (count 9.5)))", "Line 2: count of plates"},
+                                             {"(planet (seed 1) (landforms plates\n(size 3)))", "Line 3: plates takes count and seed, not size"},
+                                             {"(planet (seed 1) (landforms noise (count 9)))", "Line 2: noise takes no parameters, not count"},
+                                             {"(planet (seed 1) (landforms plates (count 9) (count 9)))", "Line 2: plates has two of count"},
+                                             {"(planet (seed 1) (moons 2))", "Line 2: planet takes seed, landforms, sea, weather, cover and substance, not moons"},
+                                             {"(planet (seed 1) (seed 1))", "Line 2: planet has two of seed"},
+                                             {"(planet (seed 1) 7)", "Line 2: planet takes (seed n)"},
+                                             {"(planet (seed 1))\n(planet (seed 1))", "Line 3: planet has two of seed"},
+                                             {"(planet (seed 1) (sea 0.5))\n(planet (sea 0.4))", "Line 3: planet has two of sea"},
+                                             {"(planet (seed 1) (weather 7))", "Line 2: weather of a planet takes a name"},
+                                             {"(land (seed 1))\n(planet (seed 1))", "Line 3: a scene has one land or one planet"}}) {
+            CHECK(described(text, &why).seed == -1);
+            if (why.rfind(expected, 0) != 0) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
+            CHECK(why.rfind(expected, 0) == 0);
+        }
+        std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
+        CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        // A second planet adds what the first left open, and nothing twice.
+        {
+            const std::string stuff = "(substance ash (scatter 0.1 0.1 0.1) (absorb 0.2 0.2 0.2))", cloudy = around + " " + stuff + " (planet (weather storm) (cover 0.4) (substance ash))";
+            parametric::SceneData sky;
+            CHECK(parametric::SceneLoader::loadString(cloudy, sky) && sky.land == 3 && sky.weather == "storm" && std::abs(sky.cloudCover - .4) < 1e-9 && sky.cloudsOf == "ash" && sky.suspensions.count("ash") == 1);
+            parametric::SceneData plain;
+            CHECK(parametric::SceneLoader::loadString(around, plain) && plain.weather.empty() && plain.cloudsOf.empty());
+            const std::string covers = around.substr(0, around.find("(planet"));
+            for (const std::string& wrong : {covers + "(planet (seed 1) (seed 2))", covers + "(land (seed 1) (seed 2))", around + " (planet (seed 4))", around + " (planet (weather fair) (weather storm))",
+                                             around + " (planet (weather fair)) (planet (weather storm))", around + " (planet (cover 0.4) (cover 0.5))", around + " (planet (cover 0.99))",
+                                             around + " (planet (substance ash))", around + " " + stuff + " (planet (substance ash) (substance ash))", around + " (planet (clouds storm))", covers + "(land (seed 3) (weather storm))"}) {
+                parametric::SceneData refused;
+                CHECK(!parametric::SceneLoader::loadString(wrong, refused));
+            }
+        }
         CHECK(loads(base)); // glass casts its light on a land as well
         parametric::SceneData breeze;
         CHECK(parametric::SceneLoader::loadString("(wind (speed 10) (azimuth 90))", breeze) && std::abs(breeze.wind[0] - 10) < 1e-4 && std::abs(breeze.wind[1]) < 1e-4);
@@ -1184,6 +1245,46 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(&session, &next);
     app.processEvents();
     CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    // A viewer that cannot close yet keeps its scene until it can. Of several
+    // wishes the last one counts.
+    bool compiling = true;
+    session.busy = [&] { return compiling; };
+    const auto pass = [&](int milliseconds) {
+        QTimer::singleShot(milliseconds, &app, [&] { app.exit(); });
+        app.exec();
+    };
+    CHECK(session.open("scenes/optics/lens-study.scene") && session.open("scenes/optics/glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    compiling = false;
+    pass(600);
+    CHECK(loads == 4 && session.path.endsWith("glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 4);
+    // One scene after another by name, in one session. What does not fit one
+    // scene, or does not load, leaves the open one as it is.
+    for (const char* name : {"planet", "pendant", "Meadow"}) {
+        const int before = loads;
+        const QPointer<QWidget> old = viewer;
+        CHECK(session.command({"scene", name}) && loads == before + 1 && !old && viewer);
+    }
+    CHECK(session.path.endsWith("planet/cornell-meadow.scene"));
+    {
+        const int before = loads;
+        CHECK(session.run("scene weather").startsWith("weather could be weather-") && session.run("scene pendnat").contains("Did you mean pendant"));
+        CHECK(session.run("scene qqqqqqqqqq").endsWith("Type scene for the list."));
+        CHECK(session.run("scene").isEmpty() && session.command({"scene"}) && !session.command({"scene", 7}));
+        session.here = [] { commands::Here h; h.exporting = true; return h; };
+        CHECK(session.run("scene pendant").contains("cancel-export"));
+        session.here = nullptr;
+        QTemporaryDir folder;
+        const auto broken = folder.filePath("broken.scene");
+        QFile file(broken);
+        CHECK(file.open(QIODevice::WriteOnly) && file.write("(nothing\n") > 0);
+        file.close();
+        CHECK(session.run("scene " + broken).contains("did not open"));
+        CHECK(loads == before && session.path.endsWith("planet/cornell-meadow.scene"));
+    }
     CHECK(session.open("scenes/physics/gumballs.scene"));
     auto* project = session.findChild<QTreeWidget*>("projectTree");
     auto* shade = session.findChild<QToolButton*>("projectToggle");

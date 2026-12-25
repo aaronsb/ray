@@ -2,6 +2,7 @@
 // A place on a planet as people write it: latitude, longitude, height, and
 // where one looks. One line of text brings back the same view.
 #include "land_frame.h"
+#include "../../parametric/land/globe.h"
 #include <cctype>
 #include <charconv>
 #include <optional>
@@ -10,14 +11,16 @@
 
 struct Place {
     using Vec = parametric::Planet::Vec;
-    std::string body = "1";                       // for now the seed of the planet
+    std::string body = "1";                       // the name of the planet, see PlanetSpec::name()
     double latitude = 0, longitude = 0;           // degrees, north and east are positive
     double height = 0;                            // meters above the ball, not above the ground
     double heading = 0, pitch = 0;                // degrees, clockwise from north, and up from the horizon
 
-    static Place of(std::string body, const Vec& world, const Vec& forward);
+    // Straight up and down has no heading, so there the top of the picture tells it.
+    static Place of(std::string body, const Vec& world, const Vec& forward, const Vec& top = {});
     Vec world() const;
     Vec forward() const;
+    Vec right() const; // of a level picture
     bool operator==(const Place& o) const {
         return body == o.body && latitude == o.latitude && longitude == o.longitude && height == o.height && heading == o.heading && pitch == o.pitch;
     }
@@ -32,26 +35,27 @@ struct Axes {
     Place::Vec east, up, north;
     explicit Axes(const Place& p) {
         const double a = p.latitude * degree, o = p.longitude * degree;
-        up = {std::cos(a) * std::sin(o), std::sin(a), std::cos(a) * std::cos(o)};
+        up = parametric::globe::direction(a, o);
         east = {std::cos(o), 0, -std::sin(o)};
         north = land_math::cross(up, east);
     }
 };
 } // namespace place_math
 
-inline Place Place::of(std::string body, const Vec& at, const Vec& ahead) {
+inline Place Place::of(std::string body, const Vec& at, const Vec& ahead, const Vec& top) {
     using namespace place_math;
     using land_math::dot;
     Place p;
     p.body = std::move(body);
-    const double away = std::sqrt(dot(at, at)), aside = std::hypot(at[0], at[2]);
-    p.latitude = std::atan2(at[1], aside) / degree;
-    p.longitude = aside > 0 ? std::atan2(at[0], at[2]) / degree : 0;
+    const double away = std::sqrt(dot(at, at));
+    p.latitude = parametric::globe::latitude(at) / degree;
+    p.longitude = parametric::globe::longitude(at) / degree;
     p.height = away - parametric::Planet::radius;
     const Axes axes(p);
     const double east = dot(ahead, axes.east), north = dot(ahead, axes.north), up = dot(ahead, axes.up), level = std::hypot(east, north);
     p.pitch = std::atan2(up, level) / degree;
-    if (level > 1e-9) p.heading = std::atan2(east, north) / degree;
+    const Vec& way = level > 1e-4 || dot(top, top) == 0 ? ahead : up < 0 ? top : Vec{-top[0], -top[1], -top[2]};
+    if (const double e = dot(way, axes.east), n = dot(way, axes.north); std::hypot(e, n) > 1e-9) p.heading = std::atan2(e, n) / degree;
     if (p.heading < 0) p.heading += 360;
     return p;
 }
@@ -68,6 +72,14 @@ inline Place::Vec Place::forward() const {
     const double level = std::cos(pitch * degree), up = std::sin(pitch * degree), e = level * std::sin(heading * degree), n = level * std::cos(heading * degree);
     Vec out;
     for (int k = 0; k < 3; ++k) out[k] = e * axes.east[k] + n * axes.north[k] + up * axes.up[k];
+    return out;
+}
+
+inline Place::Vec Place::right() const {
+    const place_math::Axes axes(*this);
+    const double c = std::cos(heading * place_math::degree), s = std::sin(heading * place_math::degree);
+    Vec out;
+    for (int k = 0; k < 3; ++k) out[k] = c * axes.east[k] - s * axes.north[k];
     return out;
 }
 

@@ -1,7 +1,8 @@
 # What converges in Ray?
 
 For a visual introduction, start with [Rays and splats](rays-and-splats.md)
-or [download the seven-page PDF](rays-and-splats.pdf).
+or [download the seven-page PDF](rays-and-splats.pdf). [How light gathers](how-light-gathers.md)
+gives an overview of all caches of light, also on a land.
 
 ![A narrow spectrum and individual sparks behind the diamond pendant](media/pendant-guided.png)
 
@@ -124,11 +125,18 @@ across the view. The pixel positions stay fixed.
    order. Projected size, estimated error and displacement between camera
    poses determine how often an unfinished visible patch gets another turn.
    A camera translation generally moves nearby surfaces farther in pixels.
-3. **Measure on the next frame.** An indirect dispatch consumes up to 192
-   requests. A general batch traces 32 stratified cosine-weighted directions
-   for one diffuse bounce. Analytic surfaces, the floor and fixed meshes
-   contribute. A miss contributes ambient light. Every mesh can receive the
-   result. In a scene with physics the bounce ray and its shadow test skip
+3. **Measure on the next frame.** An indirect dispatch consumes up to 768
+   requests, eight in each workgroup. A general batch traces 32 stratified
+   cosine-weighted directions for one diffuse bounce, so eight batches fill
+   the 256 lanes of a group. The projection room takes 256 directions for a
+   patch and up to 192 patches in a frame. In the general field, a group with
+   a single patch would leave 224 lanes waiting for the other 32. In a church
+   with 42,000 patches in view, [eight in a group](media/packed-patches.jpg)
+   raised the batches of a patch after 20 seconds from 3 to 17, in the same
+   time for each frame.
+   Analytic surfaces, the floor and fixed meshes contribute. A miss
+   contributes ambient light. Every mesh can receive the result.
+   In a scene with physics the bounce ray and its shadow test skip
    all meshes. Elsewhere they skip only a mesh that a track, a command or
    auto-spin has moved. A moving one would leave a permanent shadow.
    When tracks move only lights, old measurements stay and newer ones
@@ -402,6 +410,18 @@ coverage. The GPU averages full linear radiance, including the center
 sample for display. Named projectors use bounded highlight weights.
 The color gather limits its shift to light left after subtracting the
 center reflection.
+
+Every one of these rays has to find the light that the center ray finds.
+Until December 2026 they missed the light of a named projector, and so did
+rough metal, the open lens and exported Gaussians. Edges at rest then became
+darker than both of their sides, and steel lost the lit floor.
+
+In both pictures the left half shows the fault and the right half the
+present state.
+
+![Three gems at rest, with dark jagged facets on the left and clean ones on the right](media/settled-gems.png)
+
+![A steel ball over a lit floor, with a dark lower half on the left and the reflected floor on the right](media/projector-steel.png)
 
 When a rough reflection spans at least two pixels, Ray skips comparisons
 within that same metal surface. Its own collectors already integrate a

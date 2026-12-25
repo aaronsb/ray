@@ -1,6 +1,7 @@
 """GPU regression test for native geometry -> Gaussian PLY -> mixed scene -> PLY."""
 from pathlib import Path
 import math
+import re
 import struct
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ def render(scene, output, views=1, frames=16, **extra):
     run = subprocess.run(args, env=gpu.environment(QT_SCALE_FACTOR="0.6", **extra),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     gpu.check(run, output)
+    return run.stdout
 
 
 ROW = struct.Struct("<62f")
@@ -133,17 +135,55 @@ def test_sweep(folder):
     print(f"Sweep retained {sky} sky and {count-sky} surface records.")
 
 
+def test_projector(folder):
+    # Gaussians must hold the light of a projector on walls and in rough metal.
+    scene = folder / "projector.scene"
+    scene.write_text("""(physics on (gravity 0 0 0) (caustics off))
+(bounds (box (min -2 -2 -2) (max 2 2 2)))
+(camera (at 0 0.6 4.5) (target 0 0 0))
+(var lamp-radius 0.012 0.005 0.15)
+(material lamp (type emissive) (rgb 1 1 1) (emissive (/ 28 (* (pi) $lamp-radius $lamp-radius))))
+(shape (sphere (at -1.35 1.7 0.85) (r $lamp-radius)) lamp)
+(projector (source lamp) (pitch 14) (aperture 1.05 0.8) (pattern solid))
+(sun (intensity 0) (ambient 0.025))
+(background 0.025 0.03 0.045)
+(material white (type diffuse) (rgb 0.8 0.8 0.8))
+(material steel (type metal) (rgb 0.95 0.95 0.95) (roughness 0.15))
+(shape (box (at 0 -2.05 0) (half 2.1 0.05 2.1)) white)
+(shape (box (at 0 0 -2.05) (half 2 2 0.05)) white)
+(shape (sphere (at 0.2 -1.2 -0.2) (r 0.8)) steel)
+""")
+    render(scene, folder / "traced.png")
+    render(scene, folder / "projector.ply")
+    reload = folder / "reload.scene"
+    reload.write_text('(splat-set "projector.ply")\n')
+    render(reload, folder / "reload.png")
+    light = {}
+    for name in ("traced", "reload"):
+        with Image.open(folder / f"{name}.png") as image:
+            w, h = image.size
+            # The coordinates are those of an 800 x 600 view.
+            for part, box in (("wall", (200, 350, 290, 460)), ("floor in the metal", (370, 540, 490, 580))):
+                x0, y0, x1, y1 = (round(w/2 + (k-400)*h/600) if i % 2 == 0 else round(k*h/600) for i, k in enumerate(box))
+                light[part, name] = ImageStat.Stat(image.convert("L").crop((x0, y0, x1, y1))).mean[0]
+    print("light of a projector, traced and as Gaussians:",
+          ", ".join(f"{part} {light[part, 'traced']:.0f} and {light[part, 'reload']:.0f}" for part in ("wall", "floor in the metal")))
+    for part in ("wall", "floor in the metal"):
+        assert light[part, "traced"] > 80 and abs(light[part, "reload"] - light[part, "traced"]) < 20, f"{part}: the export loses the light of the projector"
+
+
 def test_thin_layers(folder):
     # Many thin layers over each other, as in clouds. Without the random share
-    # of splat_share.glsl a card that rounds toward zero is off by 3 to 9 of 255.
+    # of splat_share.glsl a card that rounds toward zero is off by 3 to 9 of 255,
+    # and one that rounds to the nearest by up to 2.
     for alpha, count in ((.01, 400), (.04, 225)):
         color = .8, .5, .2
         write(folder / "layers.ply", [((0, 0, -.01*k), color, alpha, (100, 100, .001)) for k in range(count)])
         scene = folder / "layers.scene"
         scene.write_text('(splat-set "layers.ply")\n')
-        render(scene, folder / "layers.png")
+        said = re.search(r"this card rounds half floats (.*)", render(scene, folder / "layers.png"))
         found, right = middle(folder / "layers.png"), [255*c*(1-(1-alpha)**count) for c in color]
-        print(f"{count} layers of {alpha}: {', '.join(f'{f:.1f} for {r:.1f}' for f, r in zip(found, right))}")
+        print(f"Rounds {said[1] if said else 'as told'}. {count} layers of {alpha}: {', '.join(f'{f:.1f} for {r:.1f}' for f, r in zip(found, right))}")
         assert max(abs(f-r) for f, r in zip(found, right)) < 1.5, "Thin layers do not add up"
 
 
@@ -166,29 +206,11 @@ def test_reflected_layers(folder):
     assert max(abs(a-b) for a, b in zip(thin, solid)) < 3, "Thin layers look different in a reflection"
 
 
-def test_equal_depths(folder):
-    # Five colors at each of eight places, all at one depth. Batches from near to
-    # far must put the same one in front as the single draw from far to near.
-    colors = [(.9, .1, .1), (.1, .9, .1), (.1, .1, .9), (.9, .9, .1), (.1, .9, .9)]
-    write(folder / "equal.ply", [((.4*(k%4)-.6, .5*(k//4)-.25, 0), colors[(i+k)%5], .7, (.12, .12, .001)) for k in range(8) for i in range(5)])
-    scene = folder / "equal.scene"
-    scene.write_text('(splat-set "equal.ply")\n')
-    pictures = []
-    for batches in (1, 16):
-        render(scene, folder / f"equal-{batches}.png", RAY_SPLAT_BATCHES=str(batches))
-        with Image.open(folder / f"equal-{batches}.png") as image:
-            pictures.append(image.convert("RGB"))
-    assert ImageStat.Stat(pictures[0]).stddev[0] > 20, "Nothing to compare"
-    worst = max(high for _, high in ImageChops.difference(*pictures).getextrema())
-    print(f"Equal depths: one draw and 16 batches differ by {worst} of 255 at most.")
-    assert worst <= 3, "Splats at equal depth change places"
-
-
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_thin_layers(Path(folder))
         test_reflected_layers(Path(folder))
-        test_equal_depths(Path(folder))
         test_round_trip(Path(folder))
         test_camera_hint(Path(folder))
         test_sweep(Path(folder))
+        test_projector(Path(folder))

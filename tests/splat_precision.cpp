@@ -24,7 +24,9 @@ template <class To, class From> To bits(From from) {
     return to;
 }
 
-// Cards may round half floats to the nearest or toward zero.
+// Cards may round half floats to the nearest or toward zero, and some round the
+// factor 1-alpha as well before they multiply.
+struct Card { bool zero, roundsFactor; };
 double half(double x, bool towardZero) {
     qfloat16 h = qfloat16(float(x));
     if (towardZero && double(float(h)) > x) h = bits<qfloat16>(uint16_t(bits<uint16_t>(h) - 1)); // nothing here is below 0
@@ -37,19 +39,23 @@ Pixel exact(const std::vector<Layer>& layers) {
     for (const auto& l : layers) p.color = l.color * l.alpha + p.color * (1 - l.alpha), p.passes *= 1 - l.alpha;
     return p;
 }
-Pixel before(const std::vector<Layer>& layers, bool zero) {
+Pixel before(const std::vector<Layer>& layers, Card card) {
+    const bool zero = card.zero;
     double color = 0, alpha = 0;
     for (const auto& l : layers) {
         const double a = half(l.alpha, zero);
-        color = half(half(l.color, zero) * a + color * (1 - a), zero), alpha = half(a + alpha * (1 - a), zero);
+        const double left = card.roundsFactor ? half(1 - a, zero) : 1 - a;
+        color = half(half(l.color, zero) * a + color * left, zero), alpha = half(a + alpha * left, zero);
     }
     return {color, 1 - alpha};
 }
-Pixel now(const std::vector<Layer>& layers, bool zero, bool share) {
+// towardZero is what Ray takes the card for.
+Pixel now(const std::vector<Layer>& layers, Card card, bool towardZero) {
+    const bool zero = card.zero;
     Pixel p;
     for (const auto& l : layers) {
-        const double a = half(share ? l.alpha - splatShare(bits<uint>(l.x), bits<uint>(l.y)) : l.alpha, zero);
-        p.color = half(half(l.alpha * l.color, zero) + p.color * (1 - a), zero), p.passes = half(p.passes * (1 - a), zero);
+        const double a = half(l.alpha - splatShare(bits<uint>(l.x), bits<uint>(l.y), towardZero), zero), left = card.roundsFactor ? half(1 - a, zero) : 1 - a;
+        p.color = half(half(l.alpha * l.color, zero) + p.color * left, zero), p.passes = half(p.passes * left, zero);
     }
     return p;
 }
@@ -75,9 +81,10 @@ int main() {
                           {"storm at night", 225, mixed(.4f), .03f}, {"even .01 x 100", 100, even(.01f)}, {"even .01 x 400", 400, even(.01f)},
                           {"even .02 x 400", 400, even(.02f)},  {"even .04 x 225", 225, even(.04f)}, {"even .04 x 400", 400, even(.04f)},
                           {"even 1/255 x 1024", 1024, even(1 / 255.f)}};
-    for (const bool zero : {true, false}) {
+    for (const Card card : {Card{true, false}, Card{false, false}, Card{false, true}}) {
+        const bool zero = card.zero;
         double open[2]{};
-        printf("half floats rounded %s\n%-28s %24s %34s %10s\n", zero ? "toward zero" : "to the nearest", "of 255: worst, spread, mean", "before", "now", "wrong share");
+        printf("half floats rounded %s%s\n%-28s %24s %34s %10s\n", zero ? "toward zero" : "to the nearest", card.roundsFactor ? ", the factor too" : "", "of 255: worst, spread, mean", "before", "now", "wrong share");
         for (const auto& kind : kinds) {
             double worst[3]{}, mean[3]{}, spread[3]{};
             constexpr int pixels = 1500;
@@ -90,7 +97,7 @@ int main() {
                         layers.push_back({kind.light * std::clamp(base + between(-.15f, .15f), 0.f, 1.f), a, between(-3, 3), between(-3, 3)});
                 const auto shown = [&](const Pixel& p) { return 255 * (p.color + p.passes * behind); };
                 const auto right = exact(layers);
-                const Pixel ways[] = {before(layers, zero), now(layers, zero, zero), now(layers, zero, !zero)};
+                const Pixel ways[] = {before(layers, card), now(layers, card, zero), now(layers, card, !zero)};
                 for (int i = 0; i < 3; ++i) {
                     const double off = shown(ways[i]) - shown(right);
                     worst[i] = std::max(worst[i], std::abs(off)), mean[i] += off / pixels, spread[i] += off * off / pixels;
@@ -106,17 +113,18 @@ int main() {
             if (kind.count == 400) check(spread[2] > 2 * spread[1], kind.name, "it matters how the card rounds", spread[2]);
         }
         // Colors that differ hide what layers that are all alike get wrong: 400 of
-        // .01 with a constant share come out 1.7 of 255 too dark.
-        if (zero) {
+        // .01 with a constant share come out 1.7 of 255 too dark, and without any 2.4
+        // too bright where the factor is rounded.
+        {
             constexpr int pixels = 4000;
             double mean = 0;
             for (int k = 0; k < pixels; ++k) {
                 std::vector<Layer> layers;
                 for (int i = 0; i < 400; ++i) layers.push_back({.8f, .01f, between(-3, 3), between(-3, 3)});
-                mean += 255 * (now(layers, true, true).color - exact(layers).color) / pixels;
+                mean += 255 * (now(layers, card, zero).color - exact(layers).color) / pixels;
             }
             printf("400 layers of .01, all of color .8: %+.2f\n", mean);
-            check(std::abs(mean) < 1, "alike", "layers that are all alike come out right on average", mean);
+            check(std::abs(mean) < .7, "alike", "layers that are all alike come out right on average", mean);
         }
         // 225 layers of .04 stopped at an alpha of .988 where cards round toward zero.
         check(open[1] < .5 * open[0], "all", "alpha reaches what the layers give", open[1]);
@@ -127,7 +135,7 @@ int main() {
     constexpr int pairs = 200000;
     for (int k = 0; k < pairs; ++k) {
         const float width = std::pow(10.f, between(0, 4)), x = between(-3, 3), y = between(-3, 3);
-        const auto share = [](float x, float y) { return splatShare(bits<uint>(x), bits<uint>(y)) / splatStep; };
+        const auto share = [](float x, float y) { return splatRandom(bits<uint>(x), bits<uint>(y)); };
         const double a = share(x, y) - .5;
         sum += a, square += a * a, beside += a * (share(x + 1 / width, y) - .5), below += a * (share(x, y + 1 / width) - .5);
     }

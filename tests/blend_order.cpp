@@ -43,7 +43,7 @@ double half(double x) {
     if (towardZero && double(float(h)) > x) h = bits<qfloat16>(uint16_t(bits<uint16_t>(h) - 1)); // nothing here is below 0
     return float(h);
 }
-double covers(const Layer& l) { return half(towardZero ? l.alpha - splatShare(bits<uint>(l.x), bits<uint>(l.y)) : l.alpha); }
+double covers(const Layer& l) { return half(l.alpha - splatShare(bits<uint>(l.x), bits<uint>(l.y), towardZero)); }
 
 Pixel exact(const std::vector<Layer>& layers) {
     Pixel p;
@@ -70,16 +70,15 @@ Pixel farToNear(const std::vector<Layer>& layers, bool shares = true) {
 // early plants a fault: a mark that already counts the batch to come.
 Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, bool early = false) {
     Pixel p;
-    double mark = 1, passes = 1, open = 1;
+    double passes = 1;
     for (size_t k = 0; k < batches; ++k) {
         const size_t from = layers.size() * k / batches, to = layers.size() * (k + 1) / batches;
         if (early)
-            for (size_t i = from; i < to; ++i) passes *= 1 - layers[i].alpha, open *= 1 - (layers[i].soft ? 0 : layers[i].alpha);
-        else passes = p.passes, open = p.open;
-        if (k && passes <= openAt) mark = std::min<double>(mark, open > openAt ? opaqueMark : closedMark);
+            for (size_t i = from; i < to; ++i) passes *= 1 - layers[i].alpha;
+        else passes = p.passes;
+        if (k && passes <= openAt) break;
         for (size_t i = from; i < to; ++i) {
             const auto& l = layers[i];
-            if (!((l.soft ? skipSoft : skipAll) < mark)) continue;
             const double a = covers(l), d = l.soft ? 0 : a;
             p.color = half(p.passes * half(l.alpha * l.color) + p.color), p.passes = half(p.passes * (1 - a));
             p.depth = half(p.open * (l.soft ? 0 : half(l.alpha * l.depth)) + p.depth), p.open = half(p.open * (1 - d));
@@ -146,10 +145,11 @@ int main() {
                 for (size_t batches : {1, 4, 8, 16}) {
                     const auto now = nearToFar(layers, batches);
                     note(1, now, .25 / pixels);
-                    // The marks must leave the depths as they are without them. The next
-                    // frame hides what lies behind one that is closed to 97 %.
-                    hides += (one.open < .03) != (now.open < .03);
-                    if (one.open < .5) deepest = std::max(deepest, std::abs(now.depth / (1 - now.open) / (one.depth / (1 - one.open)) - 1));
+                    // The next frame hides what lies behind land that is closed to 97 %.
+                    // A mark may leave such land open, but must not close any, nor
+                    // move its depth.
+                    hides += one.open >= .03 && now.open < .03;
+                    if (now.open < .03) deepest = std::max(deepest, std::abs(now.depth / (1 - now.open) / (one.depth / (1 - one.open)) - 1));
                     if (batches == 16) all += layers.size(), shaded += now.shaded;
                 }
                 faulty = std::max(faulty, std::abs(shown(nearToFar(layers, 16, true)) - shown(right)));
@@ -163,7 +163,7 @@ int main() {
                 check(spread[1] < std::max(.8, plain), kind.name, "as good as far to near without shares", spread[1]);
                 check(std::abs(mean[1]) < .3 + .5 * plain, kind.name, "nothing gets darker or brighter as a whole", mean[1]);
             }
-            if (zero) check(hides == 0, kind.name, "land that hides others still does behind a cloud", hides);
+            if (zero) check(hides == 0, kind.name, "a mark closes no land that is open", hides);
             if (zero) check(deepest < .02, kind.name, "the marks keep the depth of the land", deepest);
             const auto closes = exact(std::vector<Layer>(size_t(kind.count), {1, kind.alpha(), 1, true, 0, 0})).passes < .0005;
             if (closes && kind.name[0] == 'e' && kind.clouds == 1) check(shaded < .95 * all, kind.name, "thin layers close a pixel", shaded / all);

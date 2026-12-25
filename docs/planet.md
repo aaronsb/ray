@@ -2,9 +2,9 @@
 
 [![Conifers and a few golden trees around open land, with clouds over a range in the distance](media/planet.png)](media/planet.png)
 
-The scenes in [scenes/planet](../scenes/planet) share one planet. Its ground, forests and clouds follow from a single number, the seed, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
+The scenes in [scenes/planet](../scenes/planet) share one planet, except [continents.scene](landforms.md), which has another with a sea. The ground, forests and clouds follow from a few numbers in the scene, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
 
-The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
+[How a land grows](how-land-grows.md) explains the engine behind it. The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
 
 ## Run it
 
@@ -18,7 +18,7 @@ The [README](../README.md#fly-around-a-planet) lists the scenes. [tour.scene](..
 
 A window shows coarse land first and refines it. With `--screenshot`, the first frame waits until every tile is there. **Ctrl+Shift+P** saves what the window shows at that moment.
 
-For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the plants, the wind and the line `(planet (seed 1))`. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
+For a scene of your own, start from one of these files. They include [world.inc](../scenes/planet/world.inc), which brings the line `(planet (seed 1))` and, from [plants.inc](../scenes/planet/plants.inc), the plants and the wind. Another seed makes other mountains and other weather, so the scene may then start on a slope instead of in the valley. The [scene format](scene-format.md#walking-height) explains the coordinates.
 
 ## What you see
 
@@ -30,9 +30,9 @@ The planet starts in a wooded valley at 43.7 degrees north. Open land lies to th
 
 ## Land in tiles
 
-The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from the seed and its place alone, and tiles of the same size agree on the points along their shared edge.
+The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from its place and the numbers in the scene alone, and tiles of the same size agree on the points along their shared edge.
 
-[live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
+[live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile, and coasts earlier when seen from high up. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
 
 A 32-bit number is only good to half a meter at this distance from the center of the ball. Each tile therefore counts from its own middle, and only the middle is stored with more digits. The scene moves too: when the camera is 20 km from its origin, or a quarter of its height if that is more, Ray puts the origin below the camera and turns up to match.
 
@@ -62,7 +62,7 @@ Bushes, ferns and grass only grow up to 230 m from the camera.
 
 The air reaches up to 100 km. Molecules scatter blue light, haze near the ground scatters all colors, and ozone takes away some orange. [air.glsl](../shaders/includes/field/air.glsl) adds up that light along the view, which gives the blue sky, the red of a low sun and the thin blue edge seen from orbit. Hills and clouds cast shadows into the air, so shafts of light show between clouds.
 
-[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. Up to about 50 km away they are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
+[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. In a scene that does not name its weather, all are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds of clouds, storms among them, see [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
 
 ## Light
 
@@ -81,6 +81,16 @@ The [light field](light-field.md) of a room stores light in patches of 0.24 unit
 
 The ground sends part of the light back. A thread follows it from one piece of ground to the next and leaves soft sources where it lands. Lamps also light the clouds from below.
 
+#### Houses below the lamps
+
+[town-built.scene](../scenes/planet/town-built.scene) puts houses beside the streets, and [town-day.scene](../scenes/planet/town-day.scene) shows them in the afternoon. There is a square with a market hall and a town hall, and a cathedral 97 m long whose doors stand open. The houses are hollow and their windows have no glass, so a weak lamp in a room lights the street outside. The street lamps are those of town.scene. The lamps in the rooms and beside the doors take the place of its loose ones. The floodlights are off, because they outshine all others. One line in the scene turns them on.
+
+[tools/town](../tools/town) makes all of it from arches, plates and turned profiles. [plan.py](../tools/town/plan.py) finds the streets from the places of the lamps and looks for lots where the slope is not too steep and no tree stands. The build writes the meshes to `scenes/planet/models/town`, and beside them six files that the scenes include: what stands where, the lamps in the rooms, the panes, the clearings and the views. They change with the next build, so edit the scripts and not these files. A test, [check.py](../tools/town/check.py), looks for holes in the meshes, houses that overlap or float, and lamps in walls.
+
+[town-glass.scene](../scenes/planet/town-glass.scene) puts a pane into each of the 75 windows of the cathedral and starts inside. Every pane has a material of its own, such as `glass-rose-west` or `glass-aisle-south-1`, counted from the west front, and texture coordinates from 0 to 1 over its window as seen from inside. So one picture fills one window. The panes are pale and let no light through yet. The sun stands at an azimuth of 276 and 30 degrees high. There the light through the west rose falls on the floor of the nave, 24 to 33 m from the front, and on two pillars.
+
+A mesh has seven copies at most, because Ray treats a mesh with eight or more as a plant. More copies need a second `obj-mesh` line for the same file. `town-land.inc` keeps [plants off](scene-format.md#walking-height) the streets, squares and houses. The materials `limestone`, `plaster`, `roof-tile` and `cobbles` have the same names in all meshes, so that a texture can go by them. A color follows after a dash where there are several, as in `plaster-ochre`. `limestone-wall` is masonry with joints, and `limestone-stone` is cut from one block, as a sill, a column or tracery is. `limestone-pier` names the pillars of the cathedral, for larger blocks, and `limestone-floor` its floor. Foundations have `footing-wall` and, for steps, `footing-stone`. Texture coordinates are in meters. On a wall, `v` is the height above the floor and `u` runs on around the corners. On a roof `v` goes up the slope, and paving uses the coordinates of the scene, so the pattern continues from one street to the next.
+
 ### Automatic exposure
 
 The exposure rises below a dense forest and falls in the glare of snow, as an eye adapts. Ray measures the last frame for that, and the exposure falls faster than it rises. Without lamps it rises to at most 7 times that of ordinary daylight. With lamps in the scene it goes up to 4,000 times, so a village shows at night. It falls to a fiftieth at most. You can switch this off, or [correct the brightness by hand](scene-controls.md#commands-and-keys).
@@ -95,7 +105,7 @@ Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scen
 
 Ray draws up to 2 million Gaussians while the camera moves. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
 
-The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first. After that whole trees give way, though never closer than 200 m.
+The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first, and then some tiles stay coarse. Whole trees give way when places for tiles run out, though never closer than 200 m.
 
 Once the camera has been still for 15 frames, the number of Gaussians grows bit by bit up to 4 million, as long as a frame takes the graphics card less than 15 ms.
 
@@ -111,8 +121,8 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Limits
 
-- **One kind of planet.** The size and the air of the Earth are fixed in the code. A scene chooses the seed, the sun, the haze and the wind.
-- **No ocean, lake, river or puddle.** The lowest land lies a few meters above the zero level.
+- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
+- **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics.** The loader refuses a planet together with physics.
 - **Glass casts no light on the ground.** Its caustics fall on solids and on meshes that the scene brings itself. Ground and plants only get its shadow.

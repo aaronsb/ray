@@ -1,5 +1,7 @@
 // Smooth edges in landscapes. shaders/smooth.comp tells how.
+#include "live_land.h"
 #include "ray_renderer.h"
+#include "show.h"
 #include <QCoreApplication>
 #include <QVulkanDeviceFunctions>
 
@@ -64,7 +66,7 @@ struct RayRenderer::SmoothPass {
                 vk->vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
             }
         }
-        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 28};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &bindings;
@@ -77,6 +79,10 @@ struct RayRenderer::SmoothPass {
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         ci.stage.pName = "main";
         ci.stage.module = r.createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/smooth.spv");
+        const uint32_t show = uint32_t(showing());
+        const VkSpecializationMapEntry entry{20, 0, sizeof(show)};
+        const VkSpecializationInfo spec{1, &entry, sizeof(show), &show};
+        ci.stage.pSpecializationInfo = &spec;
         check(vk->vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline));
         vk->vkDestroyShaderModule(device, ci.stage.module, nullptr);
     }
@@ -108,12 +114,17 @@ struct RayRenderer::SmoothPass {
             vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
         }
         vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        // Where the focus of the tiles is, in pixels. Only a view of the insides shows it.
+        const Focus focus = r.focus();
+        const QVector3D to = r.m_land ? r.m_land->heading() : focus.forward;
+        const float focal = .5f * std::hypot(float(size.width()), float(size.height())) / focus.corner / std::max(.1f, QVector3D::dotProduct(to, focus.forward));
+        const QPointF ahead(.5 * size.width() + focal * QVector3D::dotProduct(to, focus.right), .5 * size.height() + focal * QVector3D::dotProduct(to, focus.down));
         for (uint32_t pass = 0; pass < 2; ++pass) {
             VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
             vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
             if (pass) latest = 1 - latest;
             vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set[latest], 0, nullptr);
-            const struct { int32_t width, height; float share; uint32_t pass; } push{size.width(), size.height(), share, pass};
+            const struct { int32_t width, height; float share; uint32_t pass; float aheadX, aheadY, edge; } push{size.width(), size.height(), share, pass, float(ahead.x()), float(ahead.y()), focus.edge};
             vk->vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
             vk->vkCmdDispatch(cmd, (size.width() + 15) / 16, (size.height() + 15) / 16, 1);
         }
@@ -144,11 +155,7 @@ RayCamera RayRenderer::shiftView() {
         return float(x < .5 ? std::sqrt(2 * x) - 1 : 1 - std::sqrt(2 - 2 * x)) * .75f;
     };
     const float pixel = view.filmScale / float(m_window->swapChainImageSize().height());
-    float x, y, z;
-    view.getPosition(x, y, z);
-    m_camera.azimuth += pixel * part(2) / std::max(.05f, std::cos(view.elevation));
-    m_camera.elevation += pixel * part(3);
-    const auto ahead = m_camera.forward() * view.distance;
-    m_camera.targetX = x + ahead.x(), m_camera.targetY = y + ahead.y(), m_camera.targetZ = z + ahead.z();
+    const float left = pixel * part(2), down = pixel * part(3);
+    m_camera.nudge(left, down);
     return view;
 }

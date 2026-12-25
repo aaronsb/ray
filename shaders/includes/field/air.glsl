@@ -7,7 +7,7 @@ const float airRadius = 6371000., airTop = 100000.;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airSteps = 16, airWide = 256, airHigh = 64, airBounce = 32;
 const uvec2 skyGrid = uvec2(192u,108u), airMost = uvec2(480u,271u);
-const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells); // blocks, then the tables, then the map
+const uint airStart = uint(canopyCells*canopyCells+cloudCells*cloudCells+softCells*softCells); // blocks, then the tables, then the map
 const uint airTable = airStart+airMost.x*airMost.y*uint(airSteps), skyStart = airTable+uint(airWide*airHigh+airBounce*airBounce);
 // After the map of the sky, where hills keep the sun away: four grids around
 // the camera, each four times as wide as the last. A cell holds the height
@@ -89,10 +89,11 @@ vec3 airBetween(vec3 dir, float a, float b, vec3 sun, bool clouds, inout vec3 le
     vec3 blue = airBlue*layer.x, lost = blue+haze+airOzone*layer.z+1.e-12;
     vec3 once = blue*.0596831*(1.+c*c)+.9*haze*.1193662*((1.-g*g)*(1.+c*c))/((2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
     float lit = 1.;
-    if (clouds && cloudy()) {
+    float between = clouds && cloudy() ? cloudsBetween(p) : 0.;
+    if (between > 0.) {
         CloudAt cloud = cloudToward(p,sun);
         // Clouds shade no air above them.
-        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
+        lit = mix(mix(cloudMean(1),1.,clamp((h-cloudPlace.w)/cloudTop,0.,1.)),exp(-between*cloud.above),cloud.known);
     }
     if (clouds && h < 6000.) lit *= hillShade(p);
     vec3 more = airRead(airTable+uint(airWide*airHigh),ivec2(airBounce),vec2(.5+.5*mu,clamp(h/airTop,0.,1.))*float(airBounce-1));
@@ -113,7 +114,7 @@ vec3 airScale(out vec3 sun) {
 // tells how bright this one will be. A correction by hand comes on top.
 bool lampLit(); // lamps.glsl
 void adaptEye() {
-    if (eyeSet.y > 0.) { standColor[0].w = eyeSet.x; return; }
+    if (eyeSet.y > 0. || show != 0u) { standColor[0].w = eyeSet.x; return; } // a painted picture tells it nothing
     bool high = airHeight(pc.camPos) > 15000.; // white clouds fill the view, so the exposure falls earlier
     float now = standColor[0].w > 0. ? standColor[0].w : 1., sum = 0.;
     const ivec2 grid = ivec2(32,18);
@@ -205,7 +206,7 @@ vec3 airLight(vec3 dir, float far) {
         }
         return scale*light;
     }
-    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.))), up = cross(right,forward);
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz)), up = cross(right,forward);
     vec2 film = vec2(dot(dir,right),-dot(dir,up))/max(1.e-3,dot(dir,forward))/cam.prevCamPos.w*float(pc.height)+.5*vec2(pc.width,pc.height);
     vec2 at = clamp(film/8.,vec2(0.),vec2(airGrid())-1.001), span = airSpan();
     uvec2 c = uvec2(at);

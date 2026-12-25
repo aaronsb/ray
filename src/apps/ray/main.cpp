@@ -1,8 +1,8 @@
 // Ray's Bouncy Castle - GPU Path Tracer
 // Scene-driven ray tracing with CSG primitives and Bezier patches
 
-#include <QVulkanFunctions>
 #include <QApplication>
+#include <QVulkanFunctions>
 #include <QVulkanInstance>
 #include <QLoggingCategory>
 #include <QCommandLineParser>
@@ -178,6 +178,7 @@ int main(int argc, char* argv[]) {
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (console) {
         console->run = [&](const QString& line) { return session.run(line); };
+        session.columns = stats::Terminal::width;
         console->waiting = [&] { return session.waiting(); };
         session.resumed = [&] { console->work(); };
         console->here = [&] {
@@ -193,6 +194,9 @@ int main(int argc, char* argv[]) {
     VkPhysicalDeviceBufferDeviceAddressFeatures address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    // Neighboring pixels read different pictures. Every device that offers
+    // descriptor indexing, as ray queries require, can do that.
+    VkPhysicalDeviceDescriptorIndexingFeatures pictures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};
     session.createWindow = [&](std::unique_ptr<parametric::SceneData> scene) -> SceneSession::Window {
         if (!inst.isValid() && !inst.create()) {
             qWarning("Failed to create Vulkan instance: %d", inst.errorCode());
@@ -226,11 +230,18 @@ int main(int argc, char* argv[]) {
             address.pNext = features.pNext;
             acceleration.pNext = &address;
             queries.pNext = &acceleration;
-            features.pNext = &queries;
-            // Only what is named here is on.
-            VkPhysicalDeviceFeatures can{};
-            window.vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &can);
-            features.features.occlusionQueryPrecise = can.occlusionQueryPrecise, features.features.pipelineStatisticsQuery = can.pipelineStatisticsQuery; // RAY_LOG_BATCHES
+            pictures.runtimeDescriptorArray = VK_TRUE;
+            pictures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            pictures.pNext = &queries;
+            features.pNext = &pictures;
+            VkPhysicalDeviceFeatures offered{};
+            inst.functions()->vkGetPhysicalDeviceFeatures(window.physicalDevice(), &offered);
+            features.features.textureCompressionBC |= offered.textureCompressionBC;
+            features.features.samplerAnisotropy |= offered.samplerAnisotropy;
+            features.features.shaderSampledImageArrayDynamicIndexing |= offered.shaderSampledImageArrayDynamicIndexing;
+            // To choose how splats are drawn, see splat_batches.h
+            features.features.occlusionQueryPrecise |= offered.occlusionQueryPrecise;
+            features.features.pipelineStatisticsQuery |= offered.pipelineStatisticsQuery;
         });
 
         // Set scene file if specified
@@ -264,6 +275,7 @@ int main(int argc, char* argv[]) {
                              &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
+        session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         session.address = [&window] {
             auto* r = window.renderer();
@@ -278,9 +290,11 @@ int main(int argc, char* argv[]) {
                 return false;
             if (args[0] == "cancel-export") {
                 renderer->cancelExport();
+                renderer->expectChange();
                 return true;
             }
             if (renderer->exporting()) return false;
+            if (args[0] != "save-image" && args[0] != "screenshot") renderer->expectChange();
             if (args[0] == "walk")
                 return window.setWalking(args[1].toBool());
             if (args[0] == "stride") { // forward, right and up as from held keys, and whether to run
@@ -329,7 +343,7 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (args[0] == "distance") {
-                renderer->camera().distance = args[1].toDouble();
+                renderer->camera().setDistance(args[1].toDouble());
                 renderer->markCameraMotion();
                 return true;
             }
@@ -356,10 +370,7 @@ int main(int argc, char* argv[]) {
                 return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
                                           args[4].toDouble());
             if (args[0] == "target") {
-                auto& camera = renderer->camera();
-                camera.targetX = args[1].toDouble();
-                camera.targetY = args[2].toDouble();
-                camera.targetZ = args[3].toDouble();
+                renderer->camera().setTarget(QVector3D(args[1].toDouble(), args[2].toDouble(), args[3].toDouble()));
                 renderer->markCameraMotion();
                 return true;
             }

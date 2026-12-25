@@ -12,6 +12,7 @@
 #include <QtMath>
 #include <array>
 #include <QVector3D>
+#include <QTimer>
 #include <QVulkanWindow>
 #include <QElapsedTimer>
 #include <QString>
@@ -31,6 +32,8 @@
 #include "../../parametric/lights/lights.h"
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
+#include "ray_camera.h"
+#include "texture_blocks.h"
 
 using parametric::CSGScene;
 using parametric::CSGPrimitive;
@@ -87,102 +90,6 @@ struct RayPushConstants {
     uint32_t causticPasses;    // Completed photon passes
 };
 
-// Simple orbit camera
-struct RayCamera {
-    float filmScale = .8f;
-    float distance = 18.0f;
-    float azimuth = 0.3f;
-    float elevation = 0.5f;
-    float targetX = 0.0f;
-    float targetY = 1.0f;
-    float targetZ = 0.0f;
-
-    // Only azimuth changes. Even steep authored views keep their exact elevation.
-    void orbit(float degrees) {
-        azimuth = std::remainder(azimuth + qDegreesToRadians(degrees), qDegreesToRadians(360.f));
-    }
-
-    // Sample the same closed path by index so a slow frame cannot change
-    // the next camera. Short sweeps use one revolution to avoid aliasing.
-    RayCamera sweep(int index, int count) const {
-        if (!index) return *this;
-        RayCamera pose = *this;
-        const float phase = 2.f * float(M_PI) * index / count;
-        const bool full = count >= 16;
-        pose.orbit(360.f * (full ? 3 : 1) * index / count);
-        pose.elevation = std::clamp(elevation + qDegreesToRadians(25.f) *
-            std::sin((full ? 5 : 1) * phase), -1.48f, 1.48f);
-        pose.distance *= 1.f + .15f * std::sin((full ? 7 : 1) * phase);
-        return pose;
-    }
-
-    void rotate(float dAzimuth, float dElevation) {
-        azimuth += dAzimuth;
-        elevation += dElevation;
-        elevation = std::clamp(elevation, -1.5f, 1.5f);
-    }
-
-    QVector3D forward() const {
-        return {-std::sin(azimuth) * std::cos(elevation), -std::sin(elevation),
-                -std::cos(azimuth) * std::cos(elevation)};
-    }
-    QVector3D right() const { return {std::cos(azimuth), 0, -std::sin(azimuth)}; }
-    QVector3D up() const { return QVector3D::crossProduct(right(), forward()); }
-    void screenPan(float dx, float dy, float height) {
-        auto delta = (up() * dy - right() * dx) * (filmScale * distance / height);
-        targetX += delta.x();
-        targetY += delta.y();
-        targetZ += delta.z();
-    }
-    void zoom(float delta) {
-        distance *= std::exp(-delta * .1f);
-        distance = std::clamp(distance, 1.0f, 50.0f);
-    }
-
-    // Drag in the ground plane or constrain movement to world Y.
-    void pan(float dx, float dy, bool vertical = false) {
-        const float speed = distance * 0.01f;
-        if (vertical) {
-            targetY -= dy * speed;
-            return;
-        }
-        // Forward vector (from camera to target, in XZ plane)
-        float forwardX = -std::sin(azimuth);
-        float forwardZ = -std::cos(azimuth);
-
-        // Right vector (perpendicular to forward, in XZ plane)
-        float rightX = std::cos(azimuth);
-        float rightZ = -std::sin(azimuth);
-
-        targetX += (rightX * dx - forwardX * dy) * speed;
-        targetZ += (rightZ * dx - forwardZ * dy) * speed;
-    }
-
-    void getPosition(float& x, float& y, float& z) const {
-        x = targetX + distance * std::cos(elevation) * std::sin(azimuth);
-        y = targetY + distance * std::sin(elevation);
-        z = targetZ + distance * std::cos(elevation) * std::cos(azimuth);
-    }
-
-    // The point that tells the shaders where the camera looks. They subtract
-    // the eye from it. Thousands of kilometers out a float only knows meters,
-    // so a target a few steps ahead would turn the view by degrees, and it
-    // has to lie further away.
-    QVector3D aim() const {
-        QVector3D eye;
-        getPosition(eye[0], eye[1], eye[2]);
-        const float out = eye.length();
-        return out > 1000 * distance ? eye + forward() * out : QVector3D(targetX, targetY, targetZ);
-    }
-
-    bool operator==(const RayCamera& other) const {
-        return filmScale == other.filmScale && distance == other.distance && azimuth == other.azimuth &&
-               elevation == other.elevation && targetX == other.targetX &&
-               targetY == other.targetY && targetZ == other.targetZ;
-    }
-    bool operator!=(const RayCamera& other) const { return !(*this == other); }
-};
-
 class RayRenderer : public QVulkanWindowRenderer {
 public:
     explicit RayRenderer(QVulkanWindow* window,
@@ -229,6 +136,8 @@ public:
     bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
+    // The driver still compiles, so letting go of this renderer would wait for it.
+    bool preparing() const;
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
     void setAntialias(bool on) {
@@ -332,6 +241,11 @@ public:
     PhysicsWorld* physics() { return m_physics.get(); }
     bool physicsCommand(const QJsonArray& args);
     bool physicsKey(QKeyEvent* event);
+    // A saved picture is the last frame. It has to say when a command has come since.
+    void expectChange() {
+        m_outdated = true;
+        m_window->requestUpdate();
+    }
     bool saveScreenshot(const QString& filename);
 
 private:
@@ -349,6 +263,7 @@ private:
     std::unique_ptr<Walker> m_walker; // built on the first use
     Walker::Input m_walkInput;
     RayCamera m_walkCamera;           // the last camera that the walker set
+    QVector3D m_walkEye;              // where the walker's eyes were then
     float m_walkHeight = 1.6f;
     size_t m_walkerInstances = 0;
     bool m_flying = false; // while walking on a land
@@ -357,7 +272,7 @@ private:
     void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
-    void lookFrom(const parametric::Vec3& eye);
+    void walkFromHere() { m_walkCamera = m_camera, m_walkEye = m_camera.position(); } // the camera went, and the walker with it
     void advanceTracks(VkCommandBuffer cmd, double dt);
 
     // CSG scene data
@@ -387,6 +302,22 @@ private:
     std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
     std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
+    // A driver that has not seen these shaders may take minutes to compile them.
+    // They are made side by side on other threads, and the window says so.
+    // A job cannot be stopped, and the device has to outlive it.
+    struct MadePipeline {
+        std::future<VkPipeline> pipeline;
+        std::function<void(VkPipeline)> keep;
+    };
+    std::vector<MadePipeline> m_making;
+    std::vector<VkShaderModule> m_makingFrom;
+    QElapsedTimer m_makingSince;
+    void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+    bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
+    void showNotice(const QString& text);
+    QTimer m_noticeAgain;
+    bool m_toldPreparing = false, m_toldGrowing = false;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
@@ -418,9 +349,13 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    enum class SplatDraw { None, FarToNear, NearToFar, Marks };
-    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, SplatDraw draw = SplatDraw::None, const VkSpecializationInfo* constants = nullptr);
-    bool blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout);
+    // Splats behind what was traced, in a pass with a depth buffer, are dropped.
+    // Wrong draws only these, into nothing, to count what must not be among them.
+    // Planted draws the others the same way, to show that the count finds something.
+    // NearToFar turns the order round, and Marks closes pixels between its batches.
+    enum class Draws { Window, Splats, TracedDepth, SplatsInFront, Wrong, Planted, NearToFar, Marks };
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
+    bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
     std::shared_ptr<MemoryPass> m_memoryPass;
@@ -476,6 +411,7 @@ private:
                       const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
+    void dropSplatCaustics();
     struct SmoothPass;
     std::shared_ptr<SmoothPass> m_smooth;
     RayCamera m_restView;
@@ -485,16 +421,17 @@ private:
     void smoothEdges(VkCommandBuffer cmd);
     RayCamera shiftView();
     void recordSplatPass(VkCommandBuffer cmd, const RayPushConstants& pc);
-    void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, int target);
+    void rasterSplats(VkCommandBuffer cmd, SplatPass& pass, VkFramebuffer target);
     void scheduleProbes(VkCommandBuffer cmd);
     std::vector<uint32_t> m_probeRoots;
     bool splatOverlay(bool geometry) const; // whether it shows
     QImage m_radianceProbe;
     VkBuffer m_blockBuffer = VK_NULL_HANDLE; // what each block of pixels may meet, on a land
     VkDeviceMemory m_blockMemory = VK_NULL_HANDLE;
+    static constexpr VkDeviceSize cameraHeader = 96 + sizeof(LightField::Changes); // before the probe, see CameraHistory in scene_buffers.glsl
     VkBuffer m_cameraHistoryBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cameraHistoryBufferMemory = VK_NULL_HANDLE;
-    float m_prevCam[6] = {0, 0, 0, 0, 0, 0};  // Position and target of the previous frame
+    QVector3D m_prevCam[3];  // Position, target and up of the previous frame
     bool m_prevCamValid = false;
 
     // Tessellated mesh geometry (bindings 1-3)
@@ -536,6 +473,7 @@ private:
         bool moves = false; // has moved since loading, so its light cannot be kept
         bool ground = false; // land whose corners carry colors
         bool plant = false; // one of many copies, with bark and leaves up close
+        uint32_t tile = 0; // of a landscape: its level, and in the bit above whether it is an odd one
     };
     std::vector<MeshInstanceRecord> m_meshInstances;
     std::vector<parametric::GPUMeshInstance> m_uploadedInstances;
@@ -556,6 +494,7 @@ private:
     std::array<float, 5> m_reportedOrbit{};
     std::optional<Place> m_reportedPlace;
     std::optional<Place> m_recordedPlace; // of the last frame, for pictures of it
+    bool m_outdated = false; // a command has come since that frame
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later
@@ -594,6 +533,10 @@ private:
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
     VkBuffer m_imageBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
+    struct Picture { VkImage image; VkImageView view; };
+    std::vector<Picture> m_pictures; // the first is white
+    std::vector<VkDeviceMemory> m_pictureMemory;
+    VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -677,6 +620,15 @@ private:
     struct LevelPass;
     std::shared_ptr<LevelPass> m_levelPass;
     std::string m_gaussianFile;
+    std::vector<parametric::Suspension> m_suspensions; // drops and ice, then those of the scene
+    std::vector<std::string> m_suspensionNames;
+    uint32_t suspensionRow(const std::string& name) const {
+        const auto found = std::find(m_suspensionNames.begin(), m_suspensionNames.end(), name);
+        return found == m_suspensionNames.end() ? 0 : uint32_t(found - m_suspensionNames.begin());
+    }
+    // For the shader: 0 without sheets above the heaps. Else 1, plus the row of
+    // the sheets, plus 16 times that of the heaps.
+    float sheetsAbove() const;
     float m_levelNear = 1, m_levelPixels = .6f, m_levelMargin = .2f, m_levelSharp = 1; // widths on screen: triangles above, coarsest splat
     float m_focusEdge = .5f; // the detail in a corner of the picture against the middle, see focus.h
     Focus focus() const;
@@ -687,6 +639,7 @@ private:
     void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
+    void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
@@ -725,6 +678,9 @@ private:
     void createCSGBuffers();
     void createMaterialBuffer();
     void createImageBuffer();
+    void uploadPictures(const std::vector<texture::Compressed>& pictures);
+    void bindPictures();
+    void destroyPictures();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();
@@ -760,6 +716,10 @@ private:
 class RayWindow : public QVulkanWindow {
     Q_OBJECT
 public:
+    // The swapchain and the device have to go before the surface. Qt sees to it
+    // in event(), which ~QWindow no longer reaches. A widget around the window
+    // does the same, but a window of its own has none.
+    ~RayWindow() override { destroy(); }
     QVulkanWindowRenderer* createRenderer() override;
 
     RayRenderer* renderer() const { return m_renderer; }

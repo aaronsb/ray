@@ -1,0 +1,8 @@
+; A line of thunderstorms ahead of a cold front, 62 to 125 km away, under their
+; anvils in a low sun. N goes near them.
+; One of seven skies that are hard to draw, see docs/adr/ADR-025.
+(include "world.inc")
+(planet (weather thunderstorm))
+(sun (azimuth 60.17) (elevation 13.67) (color 1.0 0.86 0.66) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))
+(camera (at 24005.90 1567.28 32007.87) (target 23013.83 1692.87 32012.04))
+(viewpoint near (at -16007.40 2946.83 56025.90) (target -16861.99 3105.47 55531.42) (focal-length 30) (key n))

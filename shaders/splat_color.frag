@@ -9,7 +9,8 @@ layout(constant_id=1) const bool towardZero = true; // how the card rounds
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
 void main() {
     if (surface.y < -1.5) {
-        // Levels mix with traced surfaces, so each pixel compares depths.
+        // Levels mix with traced surfaces, so each pixel compares depths. The depth
+        // buffer has dropped most of what is hidden, see traced_depth.glsl.
         float front = abs(uintBitsToFloat(primary[4u*(uint(gl_FragCoord.y)*uint(surface.z)+uint(gl_FragCoord.x))]));
         if (front != 0. && surface.x > front) discard;
     }
@@ -18,7 +19,7 @@ void main() {
     a = min(.99,color.a > 1. ? 1.-exp(-(color.a-1.)*a) : color.a*a);
     if (a<1./255.) discard;
     // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
-    float covers = towardZero ? a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y)) : a;
+    float covers = a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y),towardZero);
     rgb = vec4(a*color.rgb,covers);
     // The image holds half floats, which end at 65504, so far land counts in
     // units of 2 km. splat_resolve.comp turns them back.
