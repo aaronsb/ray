@@ -114,11 +114,12 @@ def test_far_out(directory):
 
 def test_high_clouds_from_space(directory):
     # Thin clouds of ice are white from 12,700 km too. They lost their red and green
-    # when the air between was taken for ozone, and stood there as violet specks.
+    # when the air between was taken for ozone, and stood there as violet specks. The
+    # highest are those of the tropics, here at noon.
     scene = '(include "%s")\n(planet (weather fair))\n' % MEADOW.with_name("world.inc").resolve()
     scene += "(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))\n"
     scene += "(wind (speed 0) (azimuth 115))\n(camera (at %s) (target 0 -6371000 0))\n"
-    seen = capture(directory, scene % "0 12742000 0", 60)
+    seen = capture(directory, scene % "-18629000 -6899000 -4181000", 60)
     ball = [p for p in seen.getdata() if max(p) > 30]
     violet = sum(b > g + 50 and r > g - 10 for r, g, b in ball)
     print("high clouds from space: %d of %d pixels of the planet are violet" % (violet, len(ball)))
