@@ -30,6 +30,7 @@ LEFT = 24                    # the margin
 NARROWEST = 960
 ROOT, ROOT_RADIUS = 140, 96  # the middle of the root, and its largest radius
 COLUMNS = 264                # where the columns of the majors begin
+UP, DIAMOND = 20, 16         # the middle of the sign that leads up, and half its width
 POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no circle has fewer pixels
 NARROW = 82                  # a column gets no narrower. What does not fit then lies on a strip that goes on
 TEAR = 64                    # pixels for a cut in the scale
@@ -92,8 +93,10 @@ def strokes(g, x, y, n, way, step, color, inside, *shape):
         g.line(x + a, y + b, x + c, y + d, color)
 
 
-def hatch(g, x, y, radius, kind):
-    """Lines of whole pixels inside of a circle, so that both painters show the same."""
+def hatch(g, x, y, radius, kind, equator=0):
+    """Lines of whole pixels inside of a circle, so that both painters show the same.
+
+    A giant has circles of latitude, seen as its rings are. Its equator leans by so many radians."""
     x, y, n = round(x), round(y), int(radius)
     gap = 6 if radius > 12 else 4
     if radius < 5:
@@ -108,10 +111,8 @@ def hatch(g, x, y, radius, kind):
         slanted(1, gap + 2, radius - 1)
         slanted(-1, gap + 2, radius - 1)
     elif kind == "giant":
-        for v in range(-n, n + 1):
-            half = int(math.sqrt(max(0, (radius - 1) ** 2 - v * v)))
-            if v % gap == 0 and half:
-                g.line(x - half, y + v, x + half, y + v, kind)
+        for up in (-.72, -.36, 0, .36, .72) if radius > 12 else (-.6, 0, .6):
+            g.path(latitude(x, y, radius, up, equator), kind)
     elif kind == "hull":
         g.path(ring(x, y, round(radius * .6)), kind)
         slanted(1, gap, radius * .6 - 1)
@@ -138,7 +139,7 @@ def arrow_left(g, x, y):
 def draw_body(g, body, x, y, radius, invented=False):
     kind, dash = kind_of(body), INVENTED if invented else None
     g.path(ring(x, y, radius), kind, dash, kind + " tint")
-    hatch(g, x, y, radius, kind)
+    hatch(g, x, y, radius, kind, lean(body))
     if keeps_air(body) and radius >= 5:
         g.path(ring(x, y, radius + 3), kind, dash)
     if kind == "star":
@@ -171,6 +172,21 @@ def lean(body):
     """How far the equator of a body leans in the figure, in radians. Upside down it leans as the right way up."""
     tilt = (body.get("tilt") or 0) % 180
     return math.radians(tilt if tilt <= 90 else tilt - 180)
+
+
+def latitude(x, y, radius, up, equator):
+    """The part of a circle of latitude that one sees. up: its height above the equator, in radii.
+
+    One looks at the equator from OPEN radii above it, as at the rings. So that of 0 is the front half of a ring at the surface.
+    """
+    c, s, flat, wide = math.cos(equator), math.sin(equator), math.sqrt(1 - OPEN * OPEN), math.sqrt(1 - up * up)
+    begins = math.asin(-up * OPEN / (wide * flat))  # there the ball hides the rest
+    out = []
+    for i in range(33):
+        turn = begins + (math.pi - 2 * begins) * i / 32
+        along, rise = radius * wide * math.cos(turn), radius * (up * flat - OPEN * wide * math.sin(turn))
+        out.append((x + s * rise + c * along, y - c * rise + s * along))
+    return out
 
 
 def reach(body, rings):
@@ -418,9 +434,8 @@ class Scope:
         line = max(y + 92 + largest, y + 44 + radius) if self.majors else y + 34 + max(ROOT_RADIUS, radius)
         if self.majors:
             self.distances(y, line)
-        else:
-            g.text(COLUMNS, line, f"Nothing circles {self.root.name}.", color="thin")
 
+        self.way_up(line)
         self.draw(self.root, ROOT, line)
         draw_turning(g, self.root, ROOT, line, self.size(self.root))
         g.text(ROOT, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
@@ -437,6 +452,18 @@ class Scope:
             for body, x in self.seen:
                 self.major(body, x, line, spots[body.id])
         return lowest
+
+    def way_up(self, line):
+        """A diamond left of the root for what it circles. A click on it leads there."""
+        chain = self.chain + ([self.ring] if self.ring else [])
+        if len(chain) < 2:
+            return
+        g, up, kind = self.g, chain[-2], kind_of(chain[-2])
+        g.line(UP + DIAMOND, line, ROOT - self.size(self.root), line, "thin")
+        g.path([(UP - DIAMOND, line), (UP, line - DIAMOND), (UP + DIAMOND, line), (UP, line + DIAMOND), (UP - DIAMOND, line)], kind, fill=kind)
+        wide = g.wide(up.name)
+        g.text(max(4, UP - wide / 2), line + DIAMOND + 16, up.name)
+        self.place("up", 0, line - DIAMOND - 6, max(UP + DIAMOND + 4, 8 + wide), line + DIAMOND + 22, body=up.id)
 
     def major(self, body, x, line, spots):
         """A body of the line with those below it."""
