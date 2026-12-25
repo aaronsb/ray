@@ -1,35 +1,28 @@
-// Base-color images for OBJ meshes. A scene without images compiles these
-// lookups out of the pipeline.
+// Pictures on surfaces: base colors and masks of OBJ meshes. A scene without
+// them compiles this out.
+#include "footprint.glsl"
 layout(constant_id = 4) const bool imageTextures = false;
 
-// Three words per image (first texel, width and height), then RGBA8 texels
-// from the top row down. The top bit of the height marks a mask in alpha.
+// Compressed in blocks, with mip levels. The first is white. Neighboring pixels
+// may read different ones. The driver has to be told at each read, or a pixel
+// gets the picture of another. tests/nonuniform.py checks that.
+layout(set = 0, binding = 36) uniform texture2D pictures[];
+layout(set = 0, binding = 37) uniform sampler pictureSampler;
+
+// The pictures of an OBJ material: a color and a mask, 0 for none.
+struct PictureUse { uint color, mask; };
 layout(std430, set = 0, binding = 18) readonly buffer ImageBuffer {
-    uint imageWords[];
+    PictureUse pictureUse[];
 };
 
 bool hasImage(Material m) {
     return imageTextures && m.type == MAT_DIFFUSE && m.baseMap != 0u;
 }
 
-vec4 imageTexel(uint first, uvec2 size, ivec2 p) {
-    uvec2 q = uvec2(p + ivec2(size)) % size;
-    vec4 texel = unpackUnorm4x8(imageWords[first + q.y*size.x + q.x]);
-    return vec4(pow(texel.rgb, vec3(2.2)), texel.a);
-}
-
-// Color and mask, bilinear with repeat wrapping, filtered in linear light.
 // OBJ places v = 0 at the bottom of the image.
-vec4 sampleImage(uint image, vec2 uv) {
-    uint entry = 3u*(image-1u);
-    uint first = imageWords[entry];
-    uvec2 size = uvec2(imageWords[entry+1u],imageWords[entry+2u] & 0x7fffffffu);
-    uv = fract(uv);
-    vec2 pos = vec2(uv.x,1.-uv.y)*vec2(size) - .5;
-    ivec2 p = ivec2(floor(pos));
-    vec2 w = fract(pos);
-    return mix(mix(imageTexel(first,size,p),imageTexel(first,size,p+ivec2(1,0)),w.x),
-               mix(imageTexel(first,size,p+ivec2(0,1)),imageTexel(first,size,p+1),w.x),w.y);
+vec4 pictureAt(uint picture, vec2 uv, vec2 across, vec2 along) {
+    const vec2 down = vec2(1.,-1.);
+    return textureGrad(nonuniformEXT(sampler2D(pictures[nonuniformEXT(picture)],pictureSampler)),down*uv,down*across,down*along);
 }
 
 // Called by the ray traversal in mesh.glsl. True where a mask leaves a hole.
@@ -37,9 +30,11 @@ bool cutAway(uint face, vec2 at) {
     if (!imageTextures) return false;
     MeshTriangle tri = meshTris[face];
     Material m = materials[tri.materialId];
-    if (!hasImage(m) || (imageWords[3u*(m.baseMap-1u)+2u] & 0x80000000u) == 0u) return false;
+    if (!hasImage(m) || pictureUse[m.baseMap-1u].mask == 0u) return false;
     vec2 a = meshVerts[tri.v0].nyzUV.zw, b = meshVerts[tri.v1].nyzUV.zw, c = meshVerts[tri.v2].nyzUV.zw;
-    return sampleImage(m.baseMap, a + at.x*(b-a) + at.y*(c-a)).a < .5;
+    vec2 uv = a + at.x*(b-a) + at.y*(c-a);
+    // Always from the sharpest mip level, or thin leaves would vanish far away.
+    return textureLod(nonuniformEXT(sampler2D(pictures[nonuniformEXT(pictureUse[m.baseMap-1u].mask)],pictureSampler)),vec2(uv.x,-uv.y),0.).r < .5;
 }
 
 const uint noFace = 0xffffffffu;
@@ -57,14 +52,32 @@ vec2 cornerWeights(uint instance, uint face, vec3 p) {
     return area2 > 0. ? vec2(dot(cross(ap,ac),n),dot(cross(ab,ap),n))/area2 : vec2(0.);
 }
 
-// Image color at a world point on a triangle. The coordinates come from
-// the point itself, so camera hits and baked points agree.
-vec3 imageColor(uint image, uint instance, uint face, vec3 p) {
-    if (face == noFace) return vec3(1.);
+// Texture coordinates at a world point on a triangle, and how they change with
+// a step in the scene. They come from the point itself, so camera hits and
+// baked points agree.
+vec2 facePlace(uint instance, uint face, vec3 p, out vec3 perU, out vec3 perV) {
+    MeshInstance inst = meshInstances[instance];
     MeshTriangle tri = meshTris[face];
-    vec2 a = meshVerts[tri.v0].nyzUV.zw, weight = cornerWeights(instance,face,p);
-    return sampleImage(image, a + weight.x*(meshVerts[tri.v1].nyzUV.zw-a)
-                                + weight.y*(meshVerts[tri.v2].nyzUV.zw-a)).rgb;
+    vec3 a = meshVerts[tri.v0].posNx.xyz;
+    vec3 ab = meshVerts[tri.v1].posNx.xyz-a, ac = meshVerts[tri.v2].posNx.xyz-a, n = cross(ab,ac);
+    vec2 uv = meshVerts[tri.v0].nyzUV.zw, b = meshVerts[tri.v1].nyzUV.zw-uv, c = meshVerts[tri.v2].nyzUV.zw-uv;
+    float area2 = max(dot(n,n),1.e-30);
+    vec3 first = cross(ac,n)/area2, second = cross(n,ab)/area2;
+    vec3 localU = b.x*first+c.x*second, localV = b.y*first+c.y*second;
+    perU = localU.x*inst.w2l0.xyz+localU.y*inst.w2l1.xyz+localU.z*inst.w2l2.xyz;
+    perV = localV.x*inst.w2l0.xyz+localV.y*inst.w2l1.xyz+localV.z*inst.w2l2.xyz;
+    vec2 weight = cornerWeights(instance,face,p);
+    return uv + weight.x*b + weight.y*c;
+}
+
+// Image color at a world point. A ray of this width along d sees it.
+vec3 imageColor(uint image, uint instance, uint face, vec3 p, vec3 n, vec3 d, float width) {
+    if (face == noFace) return vec3(1.);
+    vec3 perU, perV, across, along;
+    vec2 uv = facePlace(instance,face,p,perU,perV);
+    footprint(n,d,width,across,along);
+    return pictureAt(pictureUse[image-1u].color,uv,vec2(dot(perU,across),dot(perV,across)),
+                     vec2(dot(perU,along),dot(perV,along))).rgb;
 }
 
 // Triangle under a known surface point. Look along the normal from just

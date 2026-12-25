@@ -55,9 +55,8 @@ class Viewer:
             raise
 
     def start(self, scene):
-        started = scene.with_suffix(".started.png")
-        self.send("save-image", str(started))
-        self.wait(started.exists)
+        # With a new driver or new shaders the first picture has taken 146 s.
+        self.save(scene.with_suffix(".started.png"), 300)
 
     def send(self, *command):
         self.run.stdin.write(json.dumps(command) + "\n")
@@ -70,21 +69,33 @@ class Viewer:
     def wait(self, ready, seconds=60):
         end = time.monotonic() + seconds
         while not ready():
-            assert time.monotonic() < end, self.output()
+            text = self.output()  # Ray may have stopped
+            assert time.monotonic() < end, f"Nothing after {seconds} s:\n{text}"
             time.sleep(.05)
 
-    def image(self, path):
-        """Save the view once it has stopped changing."""
+    def save(self, path, seconds=60):
+        """The view with all that the commands before have changed. Ray saves the
+        frame it drew last, and marks it when a command has come since."""
+        end = time.monotonic() + seconds
+        while True:
+            path.unlink(missing_ok=True)
+            self.send("save-image", str(path))
+            self.wait(path.exists, seconds)
+            with Image.open(path) as shot:
+                shot.load()
+                if "Outdated" not in shot.info:
+                    return shot.convert("RGB")
+            assert time.monotonic() < end, f"No frame since the last command for {seconds} s"
+            time.sleep(.02)
+
+    def image(self, path, unlike=None):
+        """Save the view once it has stopped changing. Splats take a while to
+        show after their command, so unlike is the picture that they must change."""
         last = None
         for _ in range(40):
             time.sleep(.25)
-            path.unlink(missing_ok=True)
-            self.send("save-image", str(path))
-            self.wait(path.exists)
-            time.sleep(.1)
-            with Image.open(path) as shot:
-                shot = shot.convert("RGB")
-            if last is not None and difference(last, shot) < .05:
+            shot = self.save(path)
+            if last is not None and difference(last, shot) < .05 and (unlike is None or difference(unlike, shot) > .05):
                 return shot
             last = shot
         return last
@@ -134,8 +145,9 @@ def test_live_splats(folder):
         def both(turn):
             views[turn, "splats"] = viewer.image(folder / f"{turn}-splats.png")
             viewer.send("show-splats", False)
-            views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png")
+            views[turn, "traced"] = viewer.image(folder / f"{turn}-traced.png", unlike=views[turn, "splats"])
             viewer.send("show-splats", True)
+            viewer.image(folder / "back.png", unlike=views[turn, "traced"])
 
         viewer.send("pause-tracks")
         both("first")
@@ -221,13 +233,9 @@ def test_moving_mesh_keeps_bounce_light(folder):
     with Viewer(scenes[0]) as first, Viewer(scenes[1]) as second:
         time.sleep(6)
         for viewer, name in ((first, "still"), (second, "spinning")):
-            path = folder / f"{name}.png"
-            viewer.send("save-image", str(path))
-            viewer.wait(path.exists)
-            time.sleep(.3)
-            with Image.open(path) as shot:
-                width, height = shot.size
-                shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
+            shot = viewer.save(folder / f"{name}.png")
+            width, height = shot.size
+            shots.append(ImageStat.Stat(shot.convert("L").crop((width//4, height//2, 3*width//4, height))).mean[0])
     still, spinning = shots
     assert still > 8, f"The test view has no bounce light ({still:.1f})"
     assert spinning > .85 * still, f"A small spinning mesh cut the bounce light from {still:.1f} to {spinning:.1f}"
@@ -294,6 +302,57 @@ def test_leaves_without_sun(folder):
     levels, live = (dark / (1 - (bright - dark) / empty) for dark, bright in zip(*colors.values()))
     assert .9 * live < levels < 1.1 * live, f"Merged leaves have a color of {levels:.0f}, single ones {live:.0f}"
     print(f"Leaves without a sun: {levels:.0f} merged, {live:.0f} as live splats.")
+def test_background_between_splats(folder):
+    # Splats must dim the background by what they cover, both as live splats of
+    # the meshes and as levels of a land. The same tree stands before a black and
+    # before a bright one. Rooms and black backgrounds alone do not show a wrong
+    # transmittance.
+    random.seed(4)
+    corners = []
+    for _ in range(4000):  # leaves that face any way, smaller than a pixel, or they stay triangles
+        at = [random.gauss(0, 8) for _ in range(3)]
+        corners += [[k + random.gauss(0, .25) for k in at] for _ in range(3)]
+    (folder / "ball.obj").write_text("".join("v %.4f %.4f %.4f\n" % tuple(v) for v in corners) +
+                                     "".join("f %d %d %d\n" % (k, k + 1, k + 2) for k in range(1, len(corners), 3)))
+    # Levels need 32 meshes and 8 copies. All but one are behind the camera.
+    text = """(physics off)
+(background %s)
+(sun (intensity 0) (ambient 1))
+(render (caustics off) (focal-length 12))
+(material leaf (type diffuse) (rgb 0.5 0.5 0.5))
+(obj-mesh ball "ball.obj")
+(camera (at 0 0 0) (target 0 0 -10))
+(instance ball (at 0 0 -75) leaf)
+""" + "".join("(instance ball (at %d 0 900) leaf)\n" % (40*k - 620) for k in range(31))
+    views = {}
+    for ground, color in (("black", "0 0 0"), ("bright", "0.8 0.8 0.8")):
+        scene = folder / f"{ground}.scene"
+        scene.write_text(text.replace("%s", color))
+        with Viewer(scene) as viewer:
+            views[ground, "traced"] = viewer.image(folder / "traced.png")
+            viewer.send("splat-levels", True)
+            viewer.wait(lambda: "Splat levels:" in viewer.output())
+            viewer.send("level-pixels", 1, .6)
+            views[ground, "levels"] = viewer.image(folder / "levels.png", unlike=views[ground, "traced"])
+            viewer.send("splat-levels", False)
+            viewer.send("show-splats", True)
+            viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+            views[ground, "live"] = viewer.image(folder / "live.png", unlike=views[ground, "levels"])
+    empty = views["bright", "traced"].getpixel((2, 2))[1]
+    assert empty > 100 and views["black", "traced"].getpixel((2, 2))[1] == 0
+    for name in ("levels", "live"):
+        assert all(difference(views[ground, "traced"], views[ground, name]) > .05 for ground in ("black", "bright")), f"{name}: the tree is still traced"
+        # Of the bright background, a pixel loses the share that the leaves cover,
+        # and that share of their color it shows before the black one.
+        dark, bright = (list(views[ground, name].getchannel("G").getdata()) for ground in ("black", "bright"))
+        # The leaves have the same color where few and where many of them cover a
+        # pixel. With a wrong transmittance it changes with the cover.
+        tree = [(d, 1 - (b-d)/empty) for d, b in zip(dark, bright)]
+        thin, thick = ([(d, c) for d, c in tree if low < c <= high] for low, high in ((.02, .2), (.4, .8)))
+        assert min(len(thin), len(thick)) > 100 and len(thin) < .1*len(dark), f"{name}: {len(thin)} thin and {len(thick)} thick pixels"
+        colors = [sum(d for d, _ in part) / sum(c for _, c in part) for part in (thin, thick)]
+        print(f"{name}: leaves of {colors[0]:.0f} where thin and {colors[1]:.0f} where thick")
+        assert min(colors) > 50 and max(colors) < 1.06*min(colors), f"{name}: splats dim the background by something else than they cover"
 
 
 def test_reload(folder):
@@ -312,9 +371,7 @@ def test_reload(folder):
     with Viewer(scene, RAY_LOG_DEVICE="1") as viewer:
         for turn in range(3):
             viewer.send("reload")
-            shot = scene.with_suffix(f".{turn}.png")
-            viewer.send("save-image", str(shot))
-            viewer.wait(shot.exists)
+            viewer.save(scene.with_suffix(f".{turn}.png"))
             time.sleep(1)  # the compositor lets go of the old pictures a little later
         assert "still attached" not in viewer.output(), viewer.output()
         viewer.wait(lambda: viewer.output().count("Vulkan device released") == 3, 10)
@@ -328,4 +385,5 @@ if __name__ == "__main__":
         test_moving_mesh_keeps_bounce_light(Path(folder))
         test_bodies_dropped_after_placing(Path(folder))
         test_leaves_without_sun(Path(folder))
+        test_background_between_splats(Path(folder))
         test_reload(Path(folder))
