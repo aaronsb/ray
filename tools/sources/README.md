@@ -60,4 +60,4 @@ The form is that of `tools/system`, with more beside each value: `source`, `at` 
 
 That is the work of the generator, see "Real stars and planets" in [its README](../system/README.md). What is stated here stays, and it draws the rest.
 
-All 4,850 systems with a known distance go through, with every value unchanged. For 659 the generator names a conflict: the star is older than it can get. It knows only stars in their main life, and 206 of these are more than twice as wide as the Sun. For the others the stated age is longer than its rule allows for that mass. For 61, all of them that wide, it draws a planet that would lie inside of the star.
+All 4,850 systems with a known distance go through, with every value unchanged. The generator names what it cannot fit and changes nothing: 220 stars are older than the time in which they burn hydrogen, since it knows no later life. Ten limits lie on values that follow from others. The planet of PSR J1719-1438 runs into its star, because a neutron star gets the size of an ordinary one.
