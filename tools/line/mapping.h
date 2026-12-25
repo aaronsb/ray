@@ -16,6 +16,8 @@ struct Mapping {
     struct Band { double at, width, falloff, to; }; // falloff: on both sides, beyond the width
     QString name, title, note, file; // note: a sentence for people, or empty
     bool own = false; // of the user, and not one that comes along
+    bool unsaved = false; // it is not as in its file, or has none yet
+    qsizetype begin = 0, end = 0, named = 0; // where it stands in the text of its file, and where its name does
     std::vector<Range> ranges;
     std::vector<Band> bands;
 };
@@ -23,9 +25,13 @@ struct Mapping {
 // The mappings of a text. faults: file, line, the word, and what is wrong with it. A
 // mapping with a fault is left out, and so is all that follows it in its file.
 std::vector<Mapping> readMappings(const QString& text, const QString& file, QStringList& faults);
+// The same as text, from ( to ).
+QString written(const Mapping& mapping);
+// Whether there are remarks in a piece of such a text.
+bool hasRemarks(const QString& text);
 
 // Those that come along, and the user's own from another folder. An own one of the same
-// name stands before the other. Nothing is ever written.
+// name stands before the other. edits.h changes them, and writes the user's files.
 struct Mappings {
     std::vector<Mapping> all;
     QStringList faults;

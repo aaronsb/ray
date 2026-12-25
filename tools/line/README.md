@@ -33,6 +33,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
+| `mapping NAME CHANGE` | change which light becomes which color, or `copy`, `save`, `rename` and `remove` one |
 | `navigator` | open a window. There can be several |
 | `ray COMMAND` | a command of Ray |
 | `help [WORD]`, `quit` | |
@@ -85,7 +86,21 @@ A mapping says which light becomes which color, in nanometers. It is a file `NAM
   (band (at 850) (width 100) (falloff 20) (to 610)))
 ```
 
-Five come along in [mappings](mappings): `eye`, `near-infrared`, `vegetation`, `titan` and `h-alpha`. Nothing writes over them. A copy in one's own folder with the same name stands before them. A file with a fault is left out, and the line names the file, the line and the word. The windows get all of them as data. **They are to look at:** Ray cannot draw other light yet.
+Five come along in [mappings](mappings): `eye`, `near-infrared`, `vegetation`, `titan` and `h-alpha`. Nothing writes over them. One in one's own folder with the same name stands before them. A file with a fault is left out, and the line names the file, the line and the word. The windows get all of them as data. **They are to look at:** Ray cannot draw other light yet.
+
+The word `mapping` changes them:
+
+| Word | What it does |
+| --- | --- |
+| `mapping NAME band 1 at 860` | also `width`, `falloff` and `to`, several in a row if you like |
+| `mapping NAME range 1 to 450 640` | or `from` |
+| `mapping NAME add band 700 40 10 610`, `add range 700 1000 450 640` | at, width, falloff, to, or both ends of from and to |
+| `mapping NAME drop band 2` | or a range |
+| `mapping copy NAME [NEW]` | a copy to change |
+| `mapping save [NAME]` | writes it, the chosen one without a name |
+| `mapping rename NAME NEW`, `mapping remove NAME` | for one's own |
+
+An edit of one that comes along makes a copy, such as `vegetation-2`, and that one is looked at from then on. An edit counts at once, and `save` writes `NAME.mapping`, whole or not at all. What else stands in a file stays word for word. A file with a fault, or with remarks in the mapping that would get lost, is not written, and the line offers another name. `undo` takes back each of these steps, `remove` and `save` too, unless somebody has changed the file since. What is not saved is gone when the program ends.
 
 ## What Ray shows
 

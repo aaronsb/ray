@@ -123,9 +123,12 @@ QJsonObject LightPane::question() const {
     const auto air = body["id"] == "earth" ? QJsonValue("earth") : alone || value(body, "air") == "lost" ? QJsonValue("none") : QJsonValue();
     auto mappings = link.now["mappings"].toArray();
     if (mappings.isEmpty()) mappings = {QJsonObject{{"name", plain}, {"title", "human eye"}, {"ranges", QJsonArray{QJsonObject{{"from", QJsonArray{400, 700}}, {"to", QJsonArray{400, 700}}}}}, {"bands", QJsonArray{}}}};
+    // One that is gone is as good as none.
+    auto mapping = chosen("mapping", plain);
+    if (std::none_of(mappings.begin(), mappings.end(), [&](const auto& m) { return m.toObject()["name"] == mapping; })) mapping = plain;
     const auto [mode, stops] = exposure();
     return {{"body", alone ? QJsonValue("") : body["id"]}, {"star", star["id"]}, {"kelvin", value(star, "temperature")}, {"light", alone ? QJsonValue() : value(body, "light")}, {"air", air},
-            {"mapping", chosen("mapping", plain)}, {"mappings", mappings}, {"drawn", plain}, {"exposure", mode}, {"stops", held.value_or(stops)}};
+            {"mapping", mapping}, {"mappings", mappings}, {"drawn", plain}, {"exposure", mode}, {"stops", held.value_or(stops)}};
 }
 
 LightPane::~LightPane() { figure::end(drawing); }
