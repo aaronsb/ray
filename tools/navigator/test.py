@@ -16,7 +16,7 @@ import painters
 import wells
 from bodies import System
 from painters import Figure
-from scope import KINDS, Scope, cuts, hatch, kind_of
+from scope import KINDS, OPEN, Scope, cuts, draw_body, draw_ring, hatch, kind_of, lean
 
 HERE = Path(__file__).resolve().parent
 KEPT = HERE.parent / "system/kept-190.jsonl"
@@ -170,6 +170,34 @@ class OneFigure(unittest.TestCase):
         self.assertIn("Nothing circles p12.", texts(Scope(kept(), "p12").g))
         with self.assertRaisesRegex(ValueError, "p99"):
             Scope(kept(), "p99")
+
+    def test_the_bands_of_a_giant_are_seen_as_its_rings_are(self):
+        """The same eye looks at both, so the equator is the front half of a ring that touches the ground."""
+        def lines(draw):
+            g = Figure(100, 100)
+            draw(g)
+            return [step[1] for step in g.steps if step[0] == "path" and step[2] == "giant"]
+
+        for tilt in (0, 27, 90, 120, 180):
+            both = system(body("p", "planet", "s", tilt=tilt, **{"class": value("giant")}),
+                                  ring("p.r", "p", 6371, 6371 * 1.01))
+            planet, = both.bodies
+            g = Figure(100, 100)
+            draw_ring(g, both.rings[0], planet, 50, 50, 40, front=True)
+            equator, = [step[1] for step in g.steps if step[0] == "path"]
+            bands = lines(lambda g: draw_body(g, planet, 50, 50, 40))[1:]  # the first one is the edge
+            self.assertEqual(len(bands), 5)
+            self.assertLess(np.abs(np.array(bands[2])[::4] - np.array(equator)[::5]).max(), .3)
+            c, s = math.cos(lean(planet)), math.sin(lean(planet))
+            for line, up in zip(bands, (-.72, -.36, 0, .36, .72)):
+                there = (np.array(line) - 50) / 40
+                self.assertLessEqual(np.hypot(*there.T).max(), 1 + 1e-9)
+                # Back from the picture to the ball: each point has the height of its circle, and faces the eye.
+                along, rise = there @ (c, s), there @ (s, -c)
+                near = np.sqrt(np.maximum(0, 1 - along ** 2 - rise ** 2))
+                np.testing.assert_allclose(rise * math.sqrt(1 - OPEN ** 2) + near * OPEN, up, atol=1e-6)
+        small = system(body("p", "planet", "s", **{"class": value("giant")})).bodies[0]
+        self.assertEqual(len(lines(lambda g: draw_body(g, small, 50, 50, 10))), 1 + 3)
 
     def test_every_kind_has_a_hatching_of_its_own(self):
         drawn = {}

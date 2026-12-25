@@ -92,8 +92,10 @@ def strokes(g, x, y, n, way, step, color, inside, *shape):
         g.line(x + a, y + b, x + c, y + d, color)
 
 
-def hatch(g, x, y, radius, kind):
-    """Lines of whole pixels inside of a circle, so that both painters show the same."""
+def hatch(g, x, y, radius, kind, equator=0):
+    """Lines of whole pixels inside of a circle, so that both painters show the same.
+
+    A giant has circles of latitude, seen as its rings are. Its equator leans by so many radians."""
     x, y, n = round(x), round(y), int(radius)
     gap = 6 if radius > 12 else 4
     if radius < 5:
@@ -108,10 +110,8 @@ def hatch(g, x, y, radius, kind):
         slanted(1, gap + 2, radius - 1)
         slanted(-1, gap + 2, radius - 1)
     elif kind == "giant":
-        for v in range(-n, n + 1):
-            half = int(math.sqrt(max(0, (radius - 1) ** 2 - v * v)))
-            if v % gap == 0 and half:
-                g.line(x - half, y + v, x + half, y + v, kind)
+        for up in (-.72, -.36, 0, .36, .72) if radius > 12 else (-.6, 0, .6):
+            g.path(latitude(x, y, radius, up, equator), kind)
     elif kind == "hull":
         g.path(ring(x, y, round(radius * .6)), kind)
         slanted(1, gap, radius * .6 - 1)
@@ -138,7 +138,7 @@ def arrow_left(g, x, y):
 def draw_body(g, body, x, y, radius, invented=False):
     kind, dash = kind_of(body), INVENTED if invented else None
     g.path(ring(x, y, radius), kind, dash, kind + " tint")
-    hatch(g, x, y, radius, kind)
+    hatch(g, x, y, radius, kind, lean(body))
     if keeps_air(body) and radius >= 5:
         g.path(ring(x, y, radius + 3), kind, dash)
     if kind == "star":
@@ -171,6 +171,21 @@ def lean(body):
     """How far the equator of a body leans in the figure, in radians. Upside down it leans as the right way up."""
     tilt = (body.get("tilt") or 0) % 180
     return math.radians(tilt if tilt <= 90 else tilt - 180)
+
+
+def latitude(x, y, radius, up, equator):
+    """The part of a circle of latitude that one sees. up: its height above the equator, in radii.
+
+    One looks at the equator from OPEN radii above it, as at the rings. So that of 0 is the front half of a ring at the surface.
+    """
+    c, s, flat, wide = math.cos(equator), math.sin(equator), math.sqrt(1 - OPEN * OPEN), math.sqrt(1 - up * up)
+    begins = math.asin(-up * OPEN / (wide * flat))  # there the ball hides the rest
+    out = []
+    for i in range(33):
+        turn = begins + (math.pi - 2 * begins) * i / 32
+        along, rise = radius * wide * math.cos(turn), radius * (up * flat - OPEN * wide * math.sin(turn))
+        out.append((x + s * rise + c * along, y - c * rise + s * along))
+    return out
 
 
 def reach(body, rings):
