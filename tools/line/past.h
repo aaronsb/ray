@@ -47,16 +47,20 @@ class Past : public QAbstractScrollArea {
     std::vector<Spot> spots;
     int tall = 0;
     int hover = -1;
+    // The end shows until somebody scrolls away from it by hand, and again with the next
+    // command that is typed. A long answer holds its beginning in view until another entry comes.
+    bool follows = true, holds = false, own = false; // own: the bar moves, and no hand did it
 
     double unit() const;                  // Qt's pixels for one of the figure
     int u(double figure) const { return int(std::lround(figure * unit())); }
     bool shows(const Item& item) const;
-    void arrange(bool follow = true);     // follow: stay at the end if it shows
+    void arrange();
+    void to(int value);                   // moves the bar
     void reveal(const Item& item);        // as much of it as there is room for, its beginning first
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override { arrange(); }
     void changeEvent(QEvent* e) override { QAbstractScrollArea::changeEvent(e), e->type() == QEvent::StyleChange ? arrange() : void(); } // other colors
-    void scrollContentsBy(int, int) override { viewport()->update(); }
+    void scrollContentsBy(int, int) override;
     void mousePressEvent(QMouseEvent* e) override { e->accept(); } // or the release goes elsewhere
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
