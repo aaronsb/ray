@@ -1,5 +1,9 @@
 // What tools/looks makes of a few bodies. Without a card, and without Ray.
 #include "looks.h"
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QTemporaryDir>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <cmath>
@@ -51,6 +55,51 @@ int main(int, char** argv) {
     check(!looks::scene(system(5772, 109.1, 5, .04, "giant"), "p1", scenes).refused.isEmpty(), "a giant has no ground");
     check(!looks::scene(system(5772, 109.1, 1, 1), "star", scenes).refused.isEmpty(), "a star has no ground");
     check(!looks::scene(system(5772, 109.1, 1, 1), "p7", scenes).refused.isEmpty(), "a body that is not there");
+    // Snow, for a system that the generator printed with its climates. What is worked
+    // out here again has to be the climate that it printed.
+    QJsonArray kept;
+    for (QFile file(argv[2]); file.open(QIODevice::ReadOnly);) {
+        for (const auto& line : file.readAll().split('\n')) if (const auto b = QJsonDocument::fromJson(line).object(); b.contains("kind")) kept << b;
+        break;
+    }
+    int climates = 0;
+    for (const auto& b : kept) {
+        const auto body = b.toObject();
+        const bool known = body["warmth"].toObject()["value"].isDouble();
+        const auto table = looks::snow(kept, body["id"].toString());
+        check(table.isEmpty() == !known, "a table for a body with a climate, and only then");
+        if (!known) continue;
+        ++climates;
+        // The lowest height from which snow lies all year is the printed snow line.
+        QStringList rows;
+        for (const auto& row : table.split('\n')) if (!row.isEmpty() && row[0] != '#') rows << row;
+        const auto lines = body["snow-line"].toObject()["value"].toArray();
+        check(rows.size() == 20 && rows[0] == "snow 19 25 500" && lines.size() == 19, "the table has 19 latitudes");
+        for (int i = 0; i < 19 && i + 1 < rows.size(); ++i) {
+            const auto shares = rows[i + 1].split(' ');
+            check(shares.size() == 25, "and 25 heights");
+            int first = 0;
+            while (first < shares.size() && shares[first] != "1") ++first;
+            const double printed = lines[i].isDouble() ? lines[i].toDouble() : 1e9;
+            check(first == 25 ? printed > 11999 : printed <= 500 * first + 1 && printed >= 500 * (first - 1) - 1, "snow stays where the climate printed it");
+        }
+    }
+    check(climates > 0, "the kept system has a climate");
+
+    // A Ray that reads such tables has one in its own scene.
+    QTemporaryDir other;
+    QDir(other.path()).mkdir("planet");
+    QFile from(scenes + "/planet/continents.scene"), to(other.filePath("planet/continents.scene"));
+    check(from.open(QIODevice::ReadOnly) && to.open(QIODevice::WriteOnly), "a folder of scenes");
+    auto text = QString::fromUtf8(from.readAll()).remove(QRegularExpression(R"re( \(snow "[^"]+"\))re"));
+    to.write(text.toUtf8()), to.close();
+    const auto none = looks::scene(kept, "p12", other.path());
+    check(none.snow.isEmpty() && !none.text.contains("(snow ") && none.said.join(" ").contains("cannot show the ice") == none.said.join(" ").contains("frozen"), "a Ray without tables gets none");
+    check(to.open(QIODevice::WriteOnly) && to.write(text.replace("water))", "water) (snow \"earth.snow\"))").toUtf8()) > 0, "another scene"), to.close();
+    const auto snowy = looks::scene(kept, "p12", other.path());
+    check(!snowy.snow.isEmpty() && snowy.text.contains("(snow \"body.snow\")") && !snowy.text.contains("earth.snow"), "a Ray with tables gets that of the body");
+    check(looks::scene(kept, "p12", other.path(), false).snow.isEmpty(), "but not for a question");
+    check(looks::scene(system(5772, 109.1, 1, 1), "p1", other.path()).text.contains("(snow \"" + other.path() + "/planet/earth.snow\")"), "without a climate it keeps the table of its scene");
     printf(faults ? "%d checks failed\n" : "all checks passed\n", faults);
     return faults != 0;
 }

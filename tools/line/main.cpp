@@ -157,19 +157,21 @@ int main(int argc, char** argv) {
     };
     // tools/looks says what a body looks like, in the words of a scene file.
     line.places = [](const QJsonArray& bodies, const QString& of) {
-        const auto made = looks::scene(bodies, of, Ray::scenes());
+        const auto made = looks::scene(bodies, of, Ray::scenes(), false);
         return made.refused.isEmpty() ? Ray::places(made.text) : QStringList();
     };
     int scenes = 0;
-    QHash<QString, QString> written; // the file with this text
+    QHash<QString, QString> written; // the file with this text and this snow
     line.scene = [&](const QJsonArray& bodies, const QString& of) -> Line::Scene {
         const auto made = looks::scene(bodies, of, Ray::scenes());
         if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
-        auto& file = written[made.text];
+        auto& file = written[made.text + made.snow];
         if (file.isEmpty()) {
             const QDir to(own.filePath(QString("scene-%1").arg(++scenes)));
-            QFile next(to.filePath(of + ".scene"));
-            if (!to.mkpath(".") || !next.open(QIODevice::WriteOnly) || next.write(made.text.toUtf8()) < 0 || !next.flush()) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
+            QFile next(to.filePath(of + ".scene")), snow(to.filePath(looks::snowFile));
+            const auto write = [](QFile& f, const QString& text) { return f.open(QIODevice::WriteOnly) && f.write(text.toUtf8()) >= 0 && f.flush(); };
+            if (!to.mkpath(".") || !write(next, made.text)) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
+            if (!made.snow.isEmpty() && !write(snow, made.snow)) return {{}, {}, {}, {}, snow.fileName() + ": " + snow.errorString()};
             file = next.fileName();
         }
         return {file, made.ground, Ray::places(made.text), made.said, {}};
