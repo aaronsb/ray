@@ -3,6 +3,7 @@
 #include <QContextMenuEvent>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -50,13 +51,13 @@ Vec View::toward() const { return {std::sin(yaw) * std::cos(pitch), std::sin(pit
 Vec View::right() const { return {std::cos(yaw), 0, -std::sin(yaw)}; }
 Vec View::up() const { return {-std::sin(pitch) * std::sin(yaw), std::cos(pitch), -std::sin(pitch) * std::cos(yaw)}; }
 
-std::vector<Vec> around(const Vec& axis, double radius, double up) {
+std::vector<Vec> around(const Vec& axis, double radius, double up, int pieces) {
     const auto across = [](const Vec& a, const Vec& b) { return Vec{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
     auto u = across(axis, std::abs(axis[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0});
     u = u * (1 / std::sqrt(dot(u, u)));
     const auto v = across(axis, u);
     std::vector<Vec> all;
-    for (int k = 0; k <= 48; ++k) all.push_back(axis * up + u * (radius * std::cos(k * pi / 24)) + v * (radius * std::sin(k * pi / 24)));
+    for (int k = 0; k <= pieces; ++k) all.push_back(axis * up + u * (radius * std::cos(2 * pi * k / pieces)) + v * (radius * std::sin(2 * pi * k / pieces)));
     return all;
 }
 
@@ -107,6 +108,19 @@ QString kindOf(const QJsonObject& b) {
     if (is == "rock") return b["air"].toObject()["value"] == "can stay" ? "air" : "rock";
     return is == "ice and rock" ? "ice" : is == "hulled" ? "hull" : is == "giant" ? "giant" : "none";
 }
+// What of a line lies in a room, since a painter takes no line of a million pixels.
+bool cut(QLineF& line, const QRectF& room) {
+    double from = 0, to = 1;
+    const auto side = [&](double way, double left) { // left: how far the first point is inside of this side
+        if (way == 0) return left >= 0;
+        const double t = left / way;
+        way > 0 ? to = std::min(to, t) : from = std::max(from, t);
+        return from <= to;
+    };
+    const auto a = line.p1(), way = line.p2() - a;
+    if (!side(-way.x(), a.x() - room.left()) || !side(way.x(), room.right() - a.x()) || !side(-way.y(), a.y() - room.top()) || !side(way.y(), room.bottom() - a.y())) return false;
+    return line = QLineF(a + way * from, a + way * to), true;
+}
 void slanted(QPainter& g, double r, int way, int step) {
     for (int c = -int(1.5 * r) / step * step; c <= 1.5 * r; c += step)
         if (const double half = r * r / 2 - c * c / 4.; half > 1) {
@@ -117,11 +131,13 @@ void slanted(QPainter& g, double r, int way, int step) {
 // A band or a ring around an axis, `up` along it from the middle, as the eye sees it.
 void circle(QPainter& g, const Vec& axis, const View& eye, double radius, double up, int side) {
     std::optional<QPointF> before;
-    for (const auto& p : around(axis, radius, up)) {
+    bool shown = false;
+    for (const auto& p : around(axis, radius, up, std::clamp(int(6 * std::sqrt(radius)), 48, 720))) {
         const QPointF next(dot(p, eye.right()), -dot(p, eye.up()));
         const bool shows = dot(p, eye.toward()) * side >= -1e-6;
-        if (shows && before) g.drawLine(*before, next);
-        before = shows ? std::optional(next) : std::nullopt;
+        // The piece across the edge belongs to the far half, or a ring has a gap there.
+        if (before && (side < 0 ? shows || shown : shows && shown)) g.drawLine(*before, next);
+        before = next, shown = shows;
     }
 }
 void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bool pale, const Look& look, const Vec& axis, const View& eye) {
@@ -133,7 +149,7 @@ void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bo
     g.drawEllipse(QPointF(0, 0), r, r);
     g.setBrush(Qt::NoBrush);
     if (r >= 5 && !pale) {
-        const int gap = r > 12 ? 6 : 4;
+        const int gap = r > 12 ? std::max(6, int(r / 13)) : 4; // no more lines on a large body than on a small one
         if (kind == "rock" || kind == "air") slanted(g, r - 1, 1, gap);
         if (kind == "ice") slanted(g, r - 1, 1, gap + 2), slanted(g, r - 1, -1, gap + 2);
         if (kind == "hull") g.drawEllipse(QPointF(0, 0), r * .6, r * .6), slanted(g, r * .6 - 1, 1, gap);
@@ -141,9 +157,9 @@ void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bo
             for (const double north : r > 12 ? std::vector{-.72, -.36, 0., .36, .72} : std::vector{-.6, 0., .6}) circle(g, axis, eye, r * std::sqrt(1 - north * north), r * north, 1);
         if (air) g.drawEllipse(QPointF(0, 0), r + 3, r + 3);
         if (kind == "star") {
-            for (int v = -int(r) / 6 * 6; v < r; v += 6)
-                for (int u = -int(r) / 6 * 6; u < r; u += 6)
-                    if (const int w = u + (v / 6 % 2 ? 3 : 0); w * w + v * v <= (r - 3) * (r - 3)) g.drawPoint(w, v);
+            for (int v = -int(r) / gap * gap; v < r; v += gap)
+                for (int u = -int(r) / gap * gap; u < r; u += gap)
+                    if (const int w = u + (v / gap % 2 ? gap / 2 : 0); w * w + v * v <= (r - 3) * (r - 3)) g.drawPoint(w, v);
             for (int i = 0; i < 24; ++i) {
                 const QPointF ray(std::cos(i * pi / 12), std::sin(i * pi / 12));
                 g.drawLine(ray * (r + 3), ray * (r + 7));
@@ -264,13 +280,26 @@ double OrbitsPane::reachOf(const QString& id, double mix, bool all) const {
     return reach;
 }
 
-double OrbitsPane::scaleFor(double reach, double pitch) const {
+// A body has its true size beside the orbits that are closest to it: its own, or the first one around it.
+double OrbitsPane::ownSize(const Body& b, double mix) const {
+    const double au = b.radius * 6371 / card::kilometers;
+    if (steps.contains(b.id)) return lengthOf(b.id, au, mix);
+    return b.au > 0 ? sizeOf(b, mix) * au / b.au : au / most;
+}
+
+double OrbitsPane::scaleFor(double reach, double pitch, bool ball) const {
     // Orbits lie almost in one plane, so from the side they are not high.
-    const double high = std::max(.3, std::abs(std::sin(pitch)));
+    const double high = ball ? 1 : std::max(.3, std::abs(std::sin(pitch)));
     return .5 * std::max(100., std::min(width() - 40., (height() - strip() - foot() - 12 * look.small) / high)) / (reach > 0 ? reach : 1);
 }
-double OrbitsPane::fit(const State& s, const QString& id, bool all) const {
-    double reach = 1.2 * reachOf(id, s.mix, all); // a fifth beyond, for what points out of the system
+double OrbitsPane::fit(const State& s, const QString& id, Step step) const {
+    if (step == Alone && index.contains(id)) {
+        const auto& b = bodies[index[id]];
+        double wide = 1.15;
+        for (const auto& one : rings.value(id)) wide = std::max(wide, one.to < 4 * b.radius ? 1.1 * one.to / b.radius : 0);
+        return std::max(scaleFor(wide * ownSize(b, s.mix), s.view.pitch, true), extents(s));
+    }
+    double reach = 1.2 * reachOf(id, s.mix, step == All); // a fifth beyond, for what points out of the system
     if (reach <= 0 && index.contains(id)) reach = .55 * sizeOf(bodies[index[id]], s.mix); // nothing circles it, so its neighborhood
     return std::max(scaleFor(reach, s.view.pitch), extents(s));
 }
@@ -286,7 +315,7 @@ void OrbitsPane::follow() {
     const auto next = link.now["at"].toString();
     if (std::exchange(fresh, false)) {
         moving.stop();
-        at = stand = next, now.away = {}, now.view.scale = fit(now, stand), fitted = true;
+        at = stand = next, now.away = {}, now.view.scale = fit(now, stand, shows = Main), fitted = true;
         return update();
     }
     if (!index.contains(stand)) stand = next;
@@ -294,25 +323,36 @@ void OrbitsPane::follow() {
     visit(at);
 }
 
-// The view goes to a body, and shows what circles it: the main group, or all.
-void OrbitsPane::visit(const QString& id, bool all) {
+// The view goes to a body, and shows so much of it.
+void OrbitsPane::visit(const QString& id, Step step) {
     // The same place, told from the body where the view will stand.
     const auto was = placeOf(stand, now.mix) + now.away;
     auto there = moving.isActive() ? to : now;
     stand = id, now.away = was - placeOf(stand, now.mix);
-    there.away = {}, there.view.scale = fit(there, stand, all), fitted = !all;
-    glide(there, 700);
+    there.away = {}, there.view.scale = fit(there, stand, shows = step), fitted = true;
+    // Short, and a little longer for a long way.
+    glide(there, int(std::clamp(450 + 60 * std::abs(std::log(there.view.scale / now.view.scale)), 500., 1100.)));
 }
 
-// One step further out: what circles the body where the view stands, then what
+QString OrbitsPane::inView(const Spot* spot) const {
+    if (spot && spot->box.isNull()) return spot->id;
+    if (fitted) return stand;
+    QString found = stand;
+    double least = std::hypot(width(), height()) / 4;
+    for (const auto& s : spots)
+        if (const double far = std::hypot(s.middle.x() - width() / 2., s.middle.y() - (height() + strip() - foot()) / 2.); s.box.isNull() && far < least) found = s.id, least = far;
+    return found;
+}
+
+// One step further out from a body: itself, then what circles it, then what
 // circles its parent, and so on. It asks for parents only, and not what they are.
-void OrbitsPane::stepOut() {
+void OrbitsPane::stepOut(const QString& body) {
     const auto& goal = moving.isActive() ? to : now;
     QString last;
-    for (QString id = stand; index.contains(id); last = id, id = bodies[index[id]].parent)
-        for (const bool all : {false, true})
-            if (fit(goal, id, all) < .97 * goal.view.scale) return visit(id, all);
-    if (!last.isEmpty()) visit(last, true); // there is nothing beyond, but it may have been moved
+    for (QString id = body; index.contains(id); last = id, id = bodies[index[id]].parent)
+        for (const auto step : {Alone, Main, All})
+            if ((step == Alone ? id == body : steps.contains(id)) && fit(goal, id, step) < .97 * goal.view.scale) return visit(id, step);
+    if (!last.isEmpty()) visit(last, All); // there is nothing beyond, but it may have been moved
 }
 
 void OrbitsPane::glide(const State& there, int milliseconds) {
@@ -342,7 +382,7 @@ void OrbitsPane::act(const QString& word) {
     else
         for (const auto& side : sides)
             if (word == side.name) there.view.yaw = side.yaw, there.view.pitch = side.pitch;
-    if (fitted) there.view.scale = fit(there, stand);
+    if (fitted) there.view.scale = fit(there, stand, shows);
     glide(there, 300);
 }
 
@@ -369,6 +409,28 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
             if (before && next && !(dashed && k % 2) && bare.intersects(rect()) && room.contains(*before) && room.contains(*next)) g.setPen(color(p)), g.drawLine(*before, *next);
             before = next;
         }
+    };
+
+    // An orbit, of so many pixels. From close up it is a long way, of which little shows, so it is cut
+    // into pieces where it shows, until each is as good as straight.
+    const auto curve = [&](double pixels, const std::function<Vec(double)>& where, const std::function<QColor(const Vec&)>& color) {
+        const QRectF room = QRectF(rect()).adjusted(-20, -20, 20, 20);
+        const std::function<void(double, double, const Vec&, const Vec&, int)> piece = [&](double t0, double t1, const Vec& p0, const Vec& p1, int deep) {
+            const auto a = view.project(p0), b = view.project(p1);
+            const double turn = 2 * pi * (t1 - t0), bent = pixels * turn * turn / 8 * (view.depth > 0 ? 3 : 1);
+            if (a && b) {
+                if (!QRectF(*a, *b).normalized().adjusted(-bent - 1, -bent - 1, bent + 1, bent + 1).intersects(room)) return;
+                if (bent < .15 || deep > 40) {
+                    auto line = QLineF(*a, *b);
+                    if (cut(line, room)) g.setPen(color(p1)), g.drawLine(line);
+                    return;
+                }
+            } else if (deep > 8) return; // behind the eye
+            const double t = (t0 + t1) / 2;
+            const auto p = where(t);
+            piece(t0, t, p0, p, deep + 1), piece(t, t1, p, p1, deep + 1);
+        };
+        for (int k = 0; k < 90; ++k) piece(k / 90., (k + 1) / 90., where(k / 90.), where((k + 1) / 90.), 0);
     };
 
     // The plane of reference of what one looks at, in steps of 1, 2 or 5.
@@ -430,8 +492,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         if (size > 0) {
             const auto over = b.id == at ? accent : pale(b.id) ? faint : thin;
             // What lies below the plane is fainter.
-            // From close up a large orbit needs more pieces, or it shows corners.
-            trace(std::clamp(int(size * view.scale * .6), 180, 6000), [&](double t) { return middle + b.path.at(2 * pi * t) * size; }, [&](const Vec& p) { return p[1] < middle[1] ? mixed(over, page, .55) : over; });
+            curve(size * view.scale, [&](double t) { return middle + b.path.at(2 * pi * t) * size; }, [&](const Vec& p) { return p[1] < middle[1] ? mixed(over, page, .55) : over; });
             trace(1, [&](double t) { return Vec{place[0], place[1] + t * (middle[1] - place[1]), place[2]}; }, [&](const Vec&) { return faint; });
         }
         const auto spot = view.project(place);
@@ -439,12 +500,15 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         double r = std::clamp(5 * std::pow(b.radius, .4), 4., 22.);
         if (room.contains(b.id) && (b.parent.isEmpty() || reach[b.id] >= least)) r = std::min(r, std::max(3., .45 * room[b.id])); // it leaves room for what shows around it
         if (size > 0) r = std::min(r, std::max(3., .3 * size * view.scale));
+        r = std::max(r, ownSize(b, now.mix) * view.scale); // a sign for it, until it is large enough itself
         all.push_back({&b, place, *spot, dot(place - view.target, view.toward()), r});
     }
     std::stable_sort(all.begin(), all.end(), [](const Shown& a, const Shown& b) { return a.depth < b.depth; });
     // The one below the pointer comes to the front, so that another cannot hide it.
-    std::stable_partition(all.begin(), all.end(), [&](const Shown& s) { return s.body->id != under && s.body->id != held; });
+    std::stable_partition(all.begin(), all.end(), [&](const Shown& s) { return s.body->id != under && s.body->id != held && s.body->id != stand; });
     for (const auto& s : all) {
+        spots.push_back({s.body->id, {}, {}, s.at, s.size, {}});
+        if (!QRectF(rect()).intersects(QRectF(s.at.x() - 5 * s.size, s.at.y() - 5 * s.size, 10 * s.size, 10 * s.size))) continue;
         // A ring lies above the equator: half of it behind the body, and half before it.
         const auto axis = axisOf(s.body->path, s.body->tilt);
         const auto ring = [&](int side) {
@@ -459,7 +523,6 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         ring(-1);
         marker(g, s.at, s.size, s.body->kind, s.body->air, pale(s.body->id), look, axis, view.from(s.place));
         ring(1);
-        spots.push_back({s.body->id, {}, {}, s.at, s.size, {}});
     }
     // Names, those nearer to the eye first. One without room is left out.
     std::vector<QRectF> taken;
@@ -571,7 +634,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     }
     if (!link.tell) return;
     QJsonArray places;
-    for (const auto& s : spots) places << (s.box.isNull() ? QJsonObject{{"body", s.id}, {"x", s.middle.x()}, {"y", s.middle.y()}} : QJsonObject{{s.word.isEmpty() ? "path" : "word", s.word.isEmpty() ? s.id : s.word}, {"x", s.box.center().x()}, {"y", s.box.center().y()}});
+    for (const auto& s : spots) places << (s.box.isNull() ? QJsonObject{{"body", s.id}, {"size", s.size}, {"x", s.middle.x()}, {"y", s.middle.y()}} : QJsonObject{{s.word.isEmpty() ? "path" : "word", s.word.isEmpty() ? s.id : s.word}, {"x", s.box.center().x()}, {"y", s.box.center().y()}});
     const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", marked}, {"cell", measure}, {"extents", extents(now)}, {"places", places}}).toJson(QJsonDocument::Compact);
     if (std::exchange(told, QString::fromUtf8(text)) != QString::fromUtf8(text)) link.tell(told);
 }
@@ -623,10 +686,13 @@ void OrbitsPane::mouseReleaseEvent(QMouseEvent* e) {
     setCursor(Qt::ArrowCursor);
     if (std::exchange(dragging, false)) return;
     const auto* spot = hit(e->position());
-    if (e->modifiers() & Qt::ShiftModifier) return held.clear(), stepOut();
+    if (e->modifiers() & Qt::ShiftModifier) return held.clear(), stepOut(QString(inView(spot)));
     if (e->modifiers() & Qt::ControlModifier) {
-        if (spot && spot->box.isNull()) held.clear(), visit(QString(spot->id));
-        return;
+        if (!spot || !spot->box.isNull()) return;
+        // With what circles it, and then itself.
+        const auto id = spot->id;
+        const bool near = fitted && stand == id && shows != All;
+        return held.clear(), visit(id, near || !steps.contains(id) ? Alone : Main);
     }
     if (!spot) return held.clear(), update();
     const auto one = *spot; // sending may draw anew
@@ -667,7 +733,7 @@ void OrbitsPane::leaveEvent(QEvent*) {
 void OrbitsPane::resizeEvent(QResizeEvent* e) {
     if (fresh || e->oldSize().height() <= 0) return;
     if (moving.isActive()) now = to, moving.stop();
-    if (fitted) now.view.scale = fit(now, stand);
+    if (fitted) now.view.scale = fit(now, stand, shows);
 }
 void OrbitsPane::contextMenuEvent(QContextMenuEvent* e) {
     QMenu menu(this);
