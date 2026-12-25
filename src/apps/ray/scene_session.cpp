@@ -232,6 +232,13 @@ bool SceneSession::refuse(const QString& why) {
     return false;
 }
 
+bool SceneSession::press(const QJsonArray& args) {
+    remark.clear();
+    const bool done = command(args);
+    if (!done && !remark.isEmpty()) say(remark);
+    return done;
+}
+
 void SceneSession::say(const QString& text) {
     printf("%s\n", qPrintable(text));
     fflush(stdout);

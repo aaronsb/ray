@@ -266,7 +266,7 @@ int main(int argc, char* argv[]) {
             return place ? QString::fromStdString(place->text()) : QString();
         };
         session.spot = [&window] { return window.renderer() ? window.renderer()->spot() : std::nullopt; };
-        window.command = [&session](const QJsonArray& args) { return session.command(args); };
+        window.command = [&session](const QJsonArray& args) { return session.press(args); };
         session.dispatch = [&window, &session](const QJsonArray& args) {
             auto* renderer = window.renderer();
             if (!renderer)
