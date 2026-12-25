@@ -49,7 +49,7 @@ double toUnit(const std::string& property, const std::string& from, const std::s
 struct Json {
     enum { Null, Number, Text, Object, Other } kind = Null;
     double number = 0;
-    std::string text;
+    std::string text, raw; // raw: as it stood in the file
     std::vector<std::pair<std::string, Json>> members;
     const Json* find(const std::string& name) const { for (const auto& [k, v] : members) if (k == name) return &v; return nullptr; }
 };
@@ -69,7 +69,21 @@ class Reader {
             if (*at != '\\') { out += *at; continue; }
             if (++at == end) break;
             if (*at == 'n') out += '\n'; else if (*at == 't') out += '\t';
-            else if (*at == 'u') { unsigned code = 0; if (end - at < 5 || std::from_chars(at + 1, at + 5, code, 16).ptr != at + 5 || code > 127) wrong("only plain letters can be read"); out += char(code), at += 4; }
+            else if (*at == 'u') {
+                const auto four = [&] { unsigned code = 0; if (end - at < 5 || std::from_chars(at + 1, at + 5, code, 16).ptr != at + 5) wrong("four digits are missing after \\u"); return at += 4, code; };
+                unsigned code = four();
+                if (code >= 0xD800 && code < 0xDC00) { // the first half of a letter that takes two
+                    if (end - at < 3 || at[1] != '\\' || at[2] != 'u') wrong("the second half of a letter is missing");
+                    at += 2;
+                    const unsigned low = four();
+                    if (low < 0xDC00 || low > 0xDFFF) wrong("the second half of a letter is missing");
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                } else if (code >= 0xDC00 && code < 0xE000) wrong("the first half of a letter is missing");
+                if (code < 0x80) out += char(code);
+                else if (code < 0x800) out += char(0xC0 | code >> 6), out += char(0x80 | (code & 63));
+                else if (code < 0x10000) out += char(0xE0 | code >> 12), out += char(0x80 | (code >> 6 & 63)), out += char(0x80 | (code & 63));
+                else out += char(0xF0 | code >> 18), out += char(0x80 | (code >> 12 & 63)), out += char(0x80 | (code >> 6 & 63)), out += char(0x80 | (code & 63));
+            }
             else out += *at;
         }
         if (at == end) wrong("a quote does not end");
@@ -92,7 +106,7 @@ class Reader {
         if (take('{')) {
             v.kind = Json::Object;
             if (take('}')) return v;
-            do { std::string name = word(); if (!take(':')) wrong("a colon is missing"); if (v.find(name)) wrong(name + " stands twice"); v.members.emplace_back(name, value(deep + 1)); } while (take(','));
+            do { std::string name = word(); if (!take(':')) wrong("a colon is missing"); if (v.find(name)) wrong(name + " stands twice"); space(); const char* begin = at; Json x = value(deep + 1); x.raw.assign(begin, at); v.members.emplace_back(name, std::move(x)); } while (take(','));
             if (!take('}')) wrong("a } is missing");
             return v;
         }
@@ -147,7 +161,7 @@ std::string asLines(System& system, bool all, const std::string& at) {
             else out += "\"value\":" + (v.isText ? quoted(v.text) : shortest(v.number));
             if (!r.unit.empty()) out += ",\"unit\":" + quoted(r.unit);
             if (!v.note.empty()) out += ",\"note\":" + quoted(v.note);
-            out += std::string(",\"origin\":\"") + nameOf(v.origin) + "\"}";
+            out += std::string(",\"origin\":\"") + nameOf(v.origin) + '"' + v.beside + "}";
         }
         out += "}\n";
     }
@@ -198,6 +212,8 @@ Read fromLines(const std::string& text) {
                 else if (x.kind == Json::Text) values[name] = valueOf(*rule, x.text);
                 else if (x.kind == Json::Number) values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
                 else throw std::runtime_error("this is no value");
+                if (const auto it = values.find(name); it != values.end() && !drawn) for (const auto& [key, x] : v.members)
+                    if (key != "value" && key != "unit" && key != "origin" && key != "none" && key != "note") it->second.beside += "," + quoted(key) + ":" + x.raw;
                 if (const Json* note = drawn ? v.find("note") : nullptr) values[name].note = note->text;
             }
             property.clear();

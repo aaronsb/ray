@@ -30,6 +30,7 @@ struct Value {
     std::string text;     // for the few properties that are words
     std::string none;     // why there is no such thing, or empty
     std::string note;     // where a relation was used outside of its range, or empty
+    std::string beside;   // what else a file says about a stated value, such as its source, word for word
     Origin origin = Origin::Follows;
     bool isText = false;
     Value() = default;
@@ -113,6 +114,8 @@ class Ask {
     Kind kind() const { return body.kind; }
     Kind upKind() const { return body.parent->kind; }
     bool pinned() const { return body.pinned; }
+    // Whether somebody gave this value of the body, so that others can follow from it.
+    bool stated(const char* property) const { return body.stated.count(property) || body.given.count(property); }
     // One number from 0 to 1 for this body and this property, always the same.
     double dice();
     // The heavier neighbors that have room, heaviest first. Stated ones come

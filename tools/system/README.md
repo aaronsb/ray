@@ -27,6 +27,9 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **A name has one unit** for all bodies, so a file can be sorted. `"mass":"2 jupiter"` is turned into that unit when it is read.
 - **Read again,** only what is stated counts, and all else is worked out anew. A bare `"mass":2` is a stated value. A drawn number that was edited but still says `drawn` does not count.
 - **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body.
+- **What else stands beside a stated value,** such as `source`, `error` or `at`, comes out again word for word. The program does not use it.
+- **A stated `period`** gives the orbit, if that is not stated too.
+- **`null` with `none`** states that there is no such thing. An upper or lower limit is something else, and the program does not know limits yet.
 - **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
 - **A note** stands beside a value where its relation was used outside of the range it holds for.
 - **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1.

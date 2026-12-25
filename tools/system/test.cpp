@@ -295,6 +295,21 @@ static void keepNow(uint64_t seed) {
     check(asLines(kept) == one, "keeping changes seed " + std::to_string(seed));
 }
 
+// Things that lists of real planets bring along.
+static void fromLists() {
+    const std::string text = "{\"id\":\"star\",\"candidates\":0,\"mass\":\"1 sun\"}\n{\"id\":\"home\",\"mass\":{\"value\":1,\"unit\":\"earth\",\"origin\":\"stated\",\"source\":\"Su\\u00e1rez, \\\"2020\\\"\",\"error\":[0.1,-0.2],\"at\":{\"page\":3}},\"period\":365.25}\n";
+    const Read read = fromLines(text);
+    System s(read.seed, read.statements);
+    const std::string out = asLines(s);
+    check(out.find("\"source\":\"Su\\u00e1rez, \\\"2020\\\"\",\"error\":[0.1,-0.2],\"at\":{\"page\":3}}") != std::string::npos, "what stands beside a stated value is lost");
+    check(std::abs(s.get(*s.find("home"), "orbit").number - 1) < 1e-3, "an orbit does not follow from a stated period");
+    { Read both = read; state(both, "home.orbit=2"); System odd(both.seed, both.statements); check(odd.conflicts().size() == 1, "an orbit and a period that do not fit pass without a word"); }
+    check(s.conflicts().empty(), "a world like ours is called a conflict");
+    System again(read.seed, fromLines(out).statements);
+    check(asLines(again) == out, "values with a source change when they go out and in again");
+    check(fromLines("{\"id\":\"\\u00e1\\ud83d\\ude00\"}").statements.at(0).id == "\xc3\xa1\xf0\x9f\x98\x80", "escaped letters are read wrong");
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -312,7 +327,7 @@ int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
     for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k)), keepNow(uint64_t(k));
-    refuses();
+    refuses(), fromLists();
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.
     check(farMoved * 50 <= farTried, "a heavy planet far out empties the inside");
     { Read read; read.seed = 14; System before(14); state(read, "p3.mass=30"); System after(14, read.statements);

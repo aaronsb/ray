@@ -238,7 +238,8 @@ std::vector<Rule> rules() {
             const double u = a.dice(); return a("hydrogen") > 0 ? 3 + std::floor(6 * u) : u < 1. / 3 ? 1. : 0.; }},
 
         // ---- What grows there. Planets and moons share these rows, each with its step
-        {"orbit", "au", world, "odds: between the edges of what it goes around, evenly in its logarithm for moons, and denser toward a star, by distance^-.15. The last is a free choice", [](Ask& a) {
+        {"orbit", "au", world, "odds: between the edges of what it goes around, evenly in its logarithm for moons, and denser toward a star, by distance^-.15. The last is a free choice. If the period is stated, it follows from that (Kepler)", [](Ask& a) {
+            if (a.stated("period") && a.value("period").is()) return std::cbrt(G * (a.up("mass") + a("mass")) * earthMass * std::pow(a("period") * day / (2 * pi), 2)) / au;
             const double low = a.up("inner-edge"), high = a.up("outer-edge"), u = a.dice(); return high > low ? power(u, low, high, stepTo(a.kind()).near) : low; }},
         {"eccentricity", "", world, "odds: half a bell curve, .083 for planets as in full systems (Van Eylen and others 2019), .01 for moons, which tides make round", [](Ask& a) {
             return std::min(.8, std::abs(bell(a.dice())) * stepTo(a.kind()).round); }},

@@ -78,7 +78,7 @@ const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
         (*it)->stated = s.values, (*it)->given = s.given;
         // Whoever states what it weighs or where it goes wants it to be there.
         // Another color or another tilt pushes nobody away.
-        for (const char* being : {"room", "mass", "orbit", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
+        for (const char* being : {"room", "mass", "orbit", "period", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
     }
     body.made = true;
     return body.around;
@@ -161,6 +161,11 @@ std::vector<std::string> System::conflicts() {
             continue;
         }
         Body& p = *b->parent;
+        if (b->stated.count("orbit") && b->stated.count("period")) {
+            // Kepler, in years, au and masses of the Sun
+            const double year = std::sqrt(std::pow(number(*b, "orbit"), 3) * 332946 / (number(p, "mass") + number(*b, "mass"))) * 365.25;
+            if (std::abs(number(*b, "period") / year - 1) > .02) out.push_back("orbit and period of " + b->id + " do not fit the mass of " + p.id);
+        }
         if (number(*b, "mass") >= number(p, "mass")) out.push_back(b->id + " outweighs " + p.id);
         const double solid = number(*b, "ice") + number(*b, "iron") + number(*b, "rock");
         if (std::abs(solid - 1) > 1e-4) out.push_back("the solid parts of " + b->id + " do not add up to 1");
