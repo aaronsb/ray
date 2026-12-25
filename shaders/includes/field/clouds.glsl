@@ -90,6 +90,16 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     return a;
 }
 
+// The share of direct sun that clouds let through to a place: for the haze, and
+// for water that mirrors the sun, so that a shaft ends where its glitter begins.
+// Matte land also gets light that clouds pass on, see cloudShade().
+float sunThroughClouds(vec3 p, vec3 sun) {
+    if (!cloudy()) return 1.;
+    CloudAt cloud = cloudToward(p,sun);
+    // Clouds shade no air above them.
+    return mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
+}
+
 // Light that has bounced for long inside a heap comes from all around, and the
 // further in the wider. So the depth is that of the coarse level there, and
 // near the lit surface that of the fine one, which keeps edges crisp. The coarse
