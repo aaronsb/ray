@@ -40,6 +40,7 @@ struct RayRenderer::WorldTree {
     static constexpr VkDeviceSize canopyHead = 8 * 4 + 9 * 16 + parametric::suspensionRows * sizeof(parametric::Suspension); // what comes before the cells of the canopy
     static constexpr int hillSide = 256, hillGrids = 4; // as in field/air.glsl
     static constexpr VkDeviceSize hillBytes = 16 + hillSide * hillSide * hillGrids * 16;
+    static constexpr uint32_t shaftLines = 1024; // as in field/shafts.glsl
     VkDeviceSize hillStart = 0; // in the buffer of the canopy
     static constexpr VkDeviceSize shadeBytes = 64 + shadeSide * shadeSide * 8ull;
     // Besides the plants, Gaussians of trees that are already in their places.
