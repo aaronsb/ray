@@ -24,7 +24,7 @@ void LoadingStrip::take(const QJsonObject& loading) {
         steps.start(), leave.stop();
     } else {
         const bool ground = !link.now["worlds"].toObject()[of].toArray().isEmpty(); // to walk on
-        end = how == "shows" ? "Ray shows " + of + "." + (ground ? " Click its window, then F7 to walk." : "") : how == "refused" ? "Ray did not open " + of + ", and shows what it showed before." : "Ray " + how + " It was loading " + of + ".";
+        end = how == "shows" ? "Ray shows " + of + "." + (ground ? " F7 walks." : "") : how == "refused" ? "Ray did not open " + of + ", and shows what it showed before." : "Ray " + how + " It was loading " + of + ".";
         steps.stop(), leave.start(how == "shows" ? 6000 : 12000);
     }
     show(), update();

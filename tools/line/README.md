@@ -132,7 +132,7 @@ A line that a pane sends begins with `@` and its name: `@light set exposure came
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
 ```json
-{"now":{"settings":{"mode":"dark"},"mappings":[],"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"plates":"","running":false,"loading":""}}
+{"now":{"settings":{"mode":"dark"},"mappings":[],"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"plates":"","running":false,"loading":{}}}
 {"line":"at p4","from":"navigator"}
 {"changed":"at","to":"p4"}
 {"prompt":"state which body?","asks":"body","options":["star","p9"]}

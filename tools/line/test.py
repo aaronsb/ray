@@ -286,9 +286,15 @@ def entries(folder):
         # An empty line repeats what somebody typed, and not what a pane did.
         whole.type("")
         until(lambda: len(ended(other.heard())) == 5 and ended(other.heard())[4]["command"] == "set exposure eye", "an empty line repeats what a pane did")
+        # What Ray says to a command stands in its entry, once, and a script hears it as well.
+        whole.type("go p12 coast"), whole.type("go p12 orbit")
+        until(lambda: len(ended(other.heard())) == 7, "going somewhere is no entry")
+        first, second = ended(other.heard())[5:]
+        assert first["notes"].count("Ray starts.") == 1 and second["notes"].count("Ray does this once it has loaded.") == 1, (first, second)
+        assert {"said": "Ray does this once it has loaded.", "from": "ray"} in other.heard()
         late = Visitor(folder / "s", "late")
         now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
-        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
+        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5, 6, 7] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
 
 
 def with_windows(folder):
@@ -315,8 +321,6 @@ def with_windows(folder):
         said = lambda: "\n".join(a.get("said", "") for a in click.heard())
         until(lambda: "Ray loads it again." in said(), "nothing says that Ray loads")
         assert "star.class: G -> K\n" in said() and "p12.water: may be liquid -> frozen" in said(), said()
-        loads = [a["to"] for a in click.heard() if a.get("changed") == "loading"]
-        assert "".join("|" if "done" in a else a["of"] for a in loads).lstrip("|").startswith("p12|p12"), loads  # it may begin before somebody hears it
         # Several changes while Ray loads are one, and a change that p12 does not feel is none.
         click.send("undo")
         until(lambda: len(scene()) == 3, "undo does not reach Ray")
@@ -512,7 +516,7 @@ def loading(folder):
             whole.type("go p12 coast")
             until(lambda: ends() == [{"of": "p12", "done": "shows"}], "nobody hears that Ray shows")
             assert len(heard()) == 2 and heard()[0]["of"] == "p12" and heard()[0]["for"] < 300, heard()
-            until(lambda: strip() == ["Ray is loading p12", "Ray shows p12. Click its window, then F7 to walk."], f"the strip: {strip()}")
+            until(lambda: strip() == ["Ray is loading p12", "Ray shows p12. F7 walks."], f"the strip: {strip()}")
             # Two changes in a row are one load that goes on.
             (folder / "slow").touch()
             whole.type("state star.mass .6 sun")
