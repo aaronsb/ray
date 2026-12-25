@@ -1,6 +1,13 @@
 const uint side = 32u;
 const uint area = side*side;
-const uint budget = 192u;
+const uint slots = 768u; // of each queue, as LightField::budget
+// How many patches a frame measures, and how many share a workgroup. The room
+// takes 256 rays for each, the general field 32, so eight fill a group.
+#ifdef ROOM_FIELD
+const uint budget = 192u, groupPatches = 1u;
+#else
+const uint budget = slots, groupPatches = 8u;
+#endif
 const uint patches = 262144u;
 struct Gaussian {
     vec3 mean;
@@ -46,7 +53,7 @@ struct Optical {
 layout(std430, set=0, binding=13) buffer GI {
     uint jobs, groupsY, groupsZ, demand;
     uint counts[4];
-    uint requests[4][budget];
+    uint requests[4][slots];
 #ifdef ROOM_FIELD
     uint stats[1024][8];
     float direct[5*256*256];
@@ -90,9 +97,9 @@ void countWork(uint kind) {
 
 // Angular motion in pixels, including camera translation and rotation.
 // Only affects queue order. A valid settled diffuse measurement stays valid.
-vec2 projected(vec3 p, vec3 eye, vec3 target) {
+vec2 projected(vec3 p, vec3 eye, vec3 target, vec3 up) {
     vec3 f = normalize(target-eye);
-    vec3 r = normalize(cross(f,vec3(0.,1.,0.)));
+    vec3 r = normalize(cross(f,up));
     vec3 d = p-eye;
     return vec2(dot(d,r),dot(d,cross(r,f))) * float(pc.height) /
            max(.001, dot(d,f)*cam.prevCamPos.w);
@@ -109,8 +116,8 @@ bool requestPatch(uint id, uint tier, vec3 p, float span) {
         if (outdated(status) && pc.fieldFrame-(status >> 2) >= 32u) tier = 1u;
         else {
 #endif
-        vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz);
-        vec2 now = projected(p,pc.camPos,pc.camTarget);
+        vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz,cam.prevCamUp.xyz);
+        vec2 now = projected(p,pc.camPos,pc.camTarget,cam.camUp.xyz);
         float pixels = span * float(pc.height) / max(.001,length(p-pc.camPos)*cam.prevCamPos.w);
         float motion = min(1.,length(now-before)/8.);
         float uncertainty = gi.samples[id].error / (.006+.045*length(gi.samples[id].mean));
@@ -129,14 +136,16 @@ bool requestPatch(uint id, uint tier, vec3 p, float span) {
     }
     uint slot = atomicAdd(gi.counts[tier],1u);
     if (slot < budget) gi.requests[tier][slot] = id;
-    if (atomicAdd(gi.demand,1u) < budget) atomicAdd(gi.jobs,1u);
+    uint place = atomicAdd(gi.demand,1u);
+    if (place < budget && place%groupPatches == 0u) atomicAdd(gi.jobs,1u);
     return slot < budget;
 }
 
 
-uint nextPatch(out uint tier) {
-    uint job = gl_WorkGroupID.x;
+// The last group may have room for more patches than are left. They get id patches.
+uint nextPatch(uint job, out uint tier) {
     tier = 0u;
+    if (job >= min(gi.demand,budget)) return patches;
     while (tier < 3u && job >= gi.counts[tier]) {
         job -= gi.counts[tier];
         ++tier;
@@ -144,18 +153,18 @@ uint nextPatch(out uint tier) {
     return gi.requests[tier][job];
 }
 
-// Reduce one independent batch per workgroup. The sum of RGB variances
+// Reduce one independent batch for each patch of a workgroup. The sum of RGB variances
 // estimates squared standard error. Keep the budget stop distinct.
 shared vec4 terms[256];
 void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
     uint lane = gl_LocalInvocationIndex;
-    if (lane < lanes) terms[lane] = vec4(light,dot(light,light));
+    terms[lane] = vec4(light,dot(light,light));
     barrier();
     for (uint jump=lanes/2u; jump>0u; jump>>=1u) {
-        if (lane<jump) terms[lane] += terms[lane+jump];
+        if (lane%lanes<jump) terms[lane] += terms[lane+jump];
         barrier();
     }
-    if (lane==0u) {
+    if (lane%lanes==0u && id<patches) {
         Gaussian g=gi.samples[id];
         if (reset) {
             g.mean=vec3(0.);
@@ -183,7 +192,7 @@ void integratePatch(uint id, vec3 light, uint lanes, bool reset) {
         // measurements know little of it yet. Later ones count for more.
         if (hasLand) share=2./float(g.batches+1u);
 #endif
-        vec4 m=mix(vec4(g.mean,g.meanSquare),terms[0]/float(lanes),share);
+        vec4 m=mix(vec4(g.mean,g.meanSquare),terms[lane]/float(lanes),share);
         g.mean=m.xyz;
         g.meanSquare=m.w;
         g.error=sqrt(max(0.,m.w-dot(m.xyz,m.xyz))/(float(g.batches*lanes)-1.));
