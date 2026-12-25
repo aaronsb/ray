@@ -38,13 +38,14 @@ A ring is a line of its own in the data: `kind` is `ring`, and `parent` names th
 | `inner`, `outer` | Its edges in km from the middle of the planet |
 | `lets-through` | The share of light that goes through when it falls straight on the ring. Seen at a slant it is denser |
 | `class` | `rock` is dark as soot, anything else is ice, a little brown |
+| `gaps` | Where moons keep it clear, a list in km |
 | `smallest`, `largest` | Its pieces in m. Balls send light back to the star, so they are bright here. Dust sends it on, so it is dark |
 
 It lies above the equator. The planet throws its shadow on the ring and the ring on the planet, and if the star shines on the far side, only the light that comes through shows.
 
-Ball and ring have to fit into the picture together, so the ball gets smaller. The file then carries the PNG text `ball` with the share of the width that the ball fills. A ring thinner than a pixel is drawn one pixel wide.
+Ball and ring have to fit into the picture together, so the ball gets smaller. The file then carries the PNG text `ball` with the share of the width that the ball fills. A ring narrower than a pixel is drawn one pixel wide. One that would hold back less than a tenth of the light behind it is left out, as that of Jupiter.
 
-With several rings in the data the gaps between them are known. With a single one, bands and gaps are drawn, some with sharp edges and some with soft ones, and one lies where the pieces go round twice while a known moon goes round once.
+With several rings in the data the gaps between them are known. With a single one, bands and gaps are drawn as well, some with sharp edges and some with soft ones.
 
 ## Odds
 

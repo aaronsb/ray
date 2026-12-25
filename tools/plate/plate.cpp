@@ -396,15 +396,15 @@ struct Look {
 // Lengths are in radii of the planet at its equator.
 struct Ring {
     struct Gap { double at, half, soft; };
-    double from, to, deep, sharp, dust; // dust: 0 for balls, 1 for dust
+    double from, to, deep, dust; // dust: 0 for balls, 1 for dust
     bool rock, drawn;                    // drawn: its bands and gaps are
     Odds odds;
     double place;
     std::vector<Gap> gaps;
 
-    // `equator` in km. `moons` are their distances. Alone means that no other
-    // ring of this planet is in the data, so nothing is known of its gaps.
-    Ring(const Body& b, double equator, bool alone, const std::vector<double>& moons, uint64_t seed) : drawn(alone), odds{seed} {
+    // `equator` in km. Alone means that no other ring of this planet is in the
+    // data, so its bands are not known.
+    Ring(const Body& b, double equator, bool alone, uint64_t seed) : drawn(alone), odds{seed} {
         for (const char c : b.word("id")) odds.seed = stir(odds.seed ^ uint8_t(c));
         place = 1000 * odds("place");
         from = b.number("inner", 0) / equator, to = b.number("outer", 0) / equator;
@@ -413,13 +413,9 @@ struct Ring {
         // One size stands for all, the middle one by its power of ten.
         const double size = std::sqrt(b.number("smallest", .1) * b.number("largest", 1));
         dust = 1 - ramp(-5, -2, std::log10(std::max(1e-9, size)));
-        sharp = drawn ? .004 : .0005;
+        // Gaps that the data name, where moons pull in step with the pieces.
+        for (const double at : b.list("gaps")) gaps.push_back({at / equator, .012 * (to - from), .3});
         if (!drawn) return;
-        // A moon clears a gap where pieces go round twice in its time.
-        for (const double far : moons) {
-            const double at = far / equator * std::pow(.25, 1 / 3.);
-            if (at > from && at < to) gaps.push_back({at, .012 * (to - from), .3});
-        }
         // Others are odds, as the paths of small moons in it would be.
         for (int k = 0; k < int(1 + 4 * odds("gaps")); ++k)
             gaps.push_back({from + (to - from) * (.1 + .85 * odds("gap", k)), (to - from) * .004 * std::pow(9, odds("gap.wide", k)), odds("gap.soft", k)});
@@ -435,9 +431,8 @@ struct Ring {
         // Many fine bands in a few broad ones.
         const double x = (r - from) / (to - from);
         double d = deep * std::exp(.8 * rough({r * 30, place, .5}, 3, 77) + (drawn ? 4 * rough({x * 5, place, 7.5}, 3, 78) : 0));
-        if (!drawn) return d;
         // Each edge is sharp or fades, and so are those of the gaps.
-        d *= ramp(0, sharp + .25 * std::pow(odds("inner edge"), 3), x) * ramp(0, sharp + .12 * std::pow(odds("outer edge"), 3), 1 - x);
+        if (drawn) d *= ramp(0, .004 + .25 * std::pow(odds("inner edge"), 3), x) * ramp(0, .004 + .12 * std::pow(odds("outer edge"), 3), 1 - x);
         for (const Gap& g : gaps) d *= .04 + .96 * ramp(g.half * (1 - .5 * g.soft), g.half * (1 + 2 * g.soft) + 1e-4, std::abs(r - g.at));
         return d;
     }
@@ -509,7 +504,7 @@ int main(int count, char** words) {
     for (std::string line; std::getline(std::cin, line);) {
         const Body b = read(line);
         if (b.word("kind") == "star") star = b;
-        if (!b.word("parent").empty()) others.push_back(b);
+        if (b.word("kind") == "ring") others.push_back(b);
         if (b.word("kind") != "ring" && !b.word("id").empty() && (wanted.empty() || b.word("id") == wanted)) body = b, found = true;
     }
     if (!found) { std::fprintf(stderr, "plate: no body %s\n", wanted.empty() ? "in the data" : ("with the id " + wanted).c_str()); return 1; }
@@ -541,11 +536,8 @@ int main(int count, char** words) {
     std::vector<Ring> rings;
     if (!shines) {
         std::vector<const Body*> own;
-        std::vector<double> moons;
         for (const Body& b : others) {
-            if (b.word("parent") != body.word("id")) continue;
-            if (b.word("kind") == "ring") own.push_back(&b);
-            else if (b.number("orbit", 0) > 0) moons.push_back(b.number("orbit", 0) * 149597870.7);
+            if (b.word("kind") == "ring" && b.word("parent") == body.word("id")) own.push_back(&b);
         }
         // The radius is that of a ball of the same volume. A flat one is wider.
         const double equator = body.number("radius", 1) * 6371 / std::cbrt(1 - look.flat);
@@ -554,7 +546,10 @@ int main(int count, char** words) {
                 std::fprintf(stderr, "plate: %s of %s has to be in km\n", side, b->word("id").c_str());
                 return 1;
             }
-            rings.emplace_back(*b, equator, own.size() == 1, moons, seed);
+            rings.emplace_back(*b, equator, own.size() == 1, seed);
+            // One that holds back less than a tenth even at this slant would not be
+            // seen, and only make the ball small. That of Jupiter is such a one.
+            if (1 - std::exp(-rings.back().deep / up[2]) < .1) { rings.pop_back(); continue; }
             const double far = rings.back().to, low = far * up[2];
             edge = std::min(edge, .92 / std::max({1., std::hypot(far * right[0], low * right[1]), std::hypot(far * right[1], low * right[0])}));
         }
@@ -654,7 +649,7 @@ int main(int count, char** words) {
         pixels[4 * at + 3] = (unsigned char)std::lround(255 * std::clamp(cover[at] / (each * each), 0., 1.));
     }
     std::string guessed = shines ? "" : look.guessed();
-    if (rings.size() == 1) guessed += (guessed.empty() ? "" : ", ") + std::string("bands of the ring");
+    if (rings.size() == 1 && rings[0].drawn) guessed += (guessed.empty() ? "" : ", ") + std::string("bands of the ring");
     if (!guessed.empty()) std::fprintf(stderr, "guessed: %s\n", guessed.c_str());
     char ball[16] = "";
     if (!rings.empty()) std::snprintf(ball, sizeof ball, "%.3f", edge);

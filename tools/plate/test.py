@@ -161,24 +161,27 @@ bright = lambda c: sum(c[:3])
 # The ball throws its shadow on the ring behind it, and the ring its own on the ball.
 behind = [bright(two.at(x * place, y * place)) for x in (-1.2, 1.2) for y in (.25,)]
 assert behind[0] > 2 * behind[1] > 0, "shadow of the ball on the ring: %s" % behind
-alone = Picture(STAR, GIANT, ring("b", 1.5, 1.8, 1), ring("c", 2, 2.3, 1), size=192)  # lets all light through
-assert ringed(alone, 1.65)[3] < 5 and bright(two.at(0, -.8 * place)) < .5 * bright(alone.at(0, -.8 * place)), "shadow of the ring on the ball"
+alone = Picture(STAR, GIANT, ring("b", 1.5, 1.8, .96), ring("c", 2, 2.3, .96), size=192)  # lets nearly all light through
+assert ringed(alone, 1.65)[3] < 80 and bright(two.at(0, -.8 * place)) < .5 * bright(alone.at(0, -.8 * place)), "shadow of the ring on the ball"
 # With the other side to the star a dense ring is dark. Balls send light back, dust sends it on.
 turned = Picture(STAR, {**GIANT, "tilt": 150}, B, A, size=192)
 arm = float(turned.text[5:]) * 1.65
 assert bright(turned.at(-.866 * arm, -.5 * arm)) < .5 * bright(ringed(two, 1.65)), "the side without light"
 fine = Picture(STAR, GIANT, *({**r, "smallest": 1e-7, "largest": 1e-5} for r in (B, A)), size=192)
 assert bright(ringed(fine, 1.65)) < .5 * bright(ringed(two, 1.65)) and ringed(fine, 1.65)[3] > 250, "dust with the star behind the viewer"
-# A thin one shows all the same, and one of another planet does not.
+# One that nobody would see is left out, and the ball keeps its size.
+assert run(STAR, GIANT, ring("b", 1.5, 2.3, .99)).stdout == giant.file
+# A narrow one shows all the same, and one of another planet does not.
 assert ringed(Picture(STAR, GIANT, ring("b", 1.65, 1.6501, .1), A, size=192), 1.65)[3] > 40
 assert run(STAR, GIANT, {**A, "parent": "b"}).stdout == giant.file
-# With a single ring in the data its bands are drawn, and that is said. A moon
-# clears a gap where the pieces go round twice in its time.
-one = lambda *more: Picture(STAR, GIANT, ring("b", 1.5, 2.3, .1), *more, size=192)
-moon = {"id": "m", "kind": "moon", "parent": "a", "orbit": 1.9 * 4 ** (1 / 3) * EQUATOR / 149597870.7}
+# With a single ring in the data its bands are drawn, and that is said. A gap
+# that the data name is there in any case.
+one = lambda **more: Picture(STAR, GIANT, ring("b", 1.5, 2.3, .1, **more), size=192)
 assert one().said == "guessed: wind, bands of the ring\n"
 least = lambda p: min(ringed(p, 1.9 + d / 100)[3] for d in range(-3, 4))
-assert least(one(moon)) < .7 * least(one()), "a gap by a moon: %d %d" % (least(one(moon)), least(one()))
+gap = one(gaps={"value": [1.9 * EQUATOR], "unit": "km"})
+assert least(gap) < .7 * least(one()), "a gap by a moon: %d %d" % (least(gap), least(one()))
+assert one(gaps=None).file == one().file
 wrong = run(STAR, GIANT, {**A, "outer": {"value": 2, "unit": "au"}})
 assert wrong.returncode == 1 and b"has to be in km" in wrong.stderr and wrong.stdout == b""
 
