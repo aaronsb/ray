@@ -61,6 +61,12 @@ class FigurePane : public QWidget {
     QProcess drawing;
     QTimer soon;
     bool stale = false;
+    // While somebody moves along the strip, only this pane knows where it is.
+    bool moving = false;
+    double from = 0, begun = 0;
+    QTimer settle;
+    void move(double to, bool over);
+    void wheelEvent(QWheelEvent*) override;
     void draw();
     void take(int code);
     void ask(const QPoint& at, const QString& id);

@@ -314,6 +314,14 @@ def two_navigators(folder):
             whole.type("snapshot p4")
             until(lambda: '"snapshot":"p4"' in Path(two.log.name).read_text(), "no snapshot in a window")
             assert two.shows()[-1]["shows"] == "p4.m1", "a snapshot has changed what the window looks at"
+            # What the filter holds back steps back in both, but never the body at the left.
+            whole.type("up")
+            whole.type("filter class=rock")
+            one.follows("p4", back=4), two.follows("p4", back=4)  # three moons, and the star on the way back
+            whole.type("filter")
+            one.follows("p4", back=0), two.follows("p4", back=0)
+            whole.type("at p4.m1")
+            one.follows("p4.m1"), two.follows("p4.m1")
             # A picture that arrives later comes into both.
             (folder / "p4.m1.png").write_bytes((ROOT / "docs/media/system-navigator.png").read_bytes())
             (folder / "p4.m1.png").rename(plates / "p4.m1.png")

@@ -18,7 +18,11 @@
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
+#include <cmath>
 #include <memory>
+#include <optional>
+#include <utility>
 
 // ---- The connection
 
@@ -77,6 +81,16 @@ struct FigurePane::Page : QWidget {
     QJsonArray places;
     std::function<void(const QString&)> chosen;
     std::function<void(const QString&, QPoint)> asked;
+    // A long line of bodies is a strip that one can pull along.
+    QJsonObject strip;
+    std::function<void(double columns, bool over)> pulled; // since the pull began
+    std::optional<QPointF> held;
+    bool pulling = false;
+    double column() const { return strip["column"].toDouble(); }
+    bool onStrip(QPointF p) const {
+        p *= picture.devicePixelRatio();
+        return !strip.isEmpty() && p.x() >= strip["left"].toDouble() && p.x() <= strip["right"].toDouble();
+    }
 
     Page() { setMouseTracking(true); }
     void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, picture); }
@@ -93,8 +107,17 @@ struct FigurePane::Page : QWidget {
         }
         return found;
     }
-    void mouseMoveEvent(QMouseEvent* e) override { setCursor(body(e->position()).isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor); }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton && onStrip(e->position())) held = e->globalPosition();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        const double far = held ? (held->x() - e->globalPosition().x()) * picture.devicePixelRatio() : 0;
+        if (held && (pulling || std::abs(far) > 6)) return pulling = true, setCursor(Qt::ClosedHandCursor), pulled(far / column(), false);
+        setCursor(body(e->position()).isEmpty() ? onStrip(e->position()) ? Qt::OpenHandCursor : Qt::ArrowCursor : Qt::PointingHandCursor);
+    }
     void mouseReleaseEvent(QMouseEvent* e) override {
+        const auto from = std::exchange(held, {});
+        if (std::exchange(pulling, false)) return setCursor(Qt::OpenHandCursor), pulled((from->x() - e->globalPosition().x()) * picture.devicePixelRatio() / column(), true);
         if (const auto id = body(e->position()); e->button() == Qt::LeftButton && !id.isEmpty()) chosen(id);
     }
     void contextMenuEvent(QContextMenuEvent* e) override { asked(body(e->pos()), e->globalPos()); }
@@ -111,6 +134,13 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     all->setContentsMargins(0, 0, 0, 0), all->addWidget(scroll);
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
     page->chosen = [this](const QString& id) { this->link.send(this->link.now["asks"].toString() == "body" ? id : "at " + id); };
+    page->pulled = [this](double columns, bool over) {
+        if (!moving) moving = true, begun = this->link.now["from"].toDouble();
+        move(begun + columns, over);
+    };
+    // The wheel moves the strip along, if it is turned sideways or with Shift.
+    settle.setSingleShot(true), settle.setInterval(400);
+    settle.callOnTimeout(this, [this] { move(from, true); });
     page->asked = [this](const QString& id, QPoint at) { ask(at, id); };
     soon.setSingleShot(true), soon.setInterval(150);
     soon.callOnTimeout(this, [this] { draw(); });
@@ -120,8 +150,25 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     connect(&drawing, &QProcess::finished, this, [this](int code) { take(code); });
     link.listeners.push_back([this](const QJsonObject& o) {
         const auto key = o["changed"].toString();
-        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates") QTimer::singleShot(0, this, [this] { draw(); });
+        if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from") QTimer::singleShot(0, this, [this] { draw(); });
     });
+}
+
+void FigurePane::move(double to, bool over) {
+    const double most = std::max(0., page->strip["of"].toDouble() - page->strip["columns"].toDouble());
+    from = std::clamp(to, 0., most);
+    if (!over) return draw();
+    moving = false, settle.stop();
+    link.send("pan " + QString::number(from, 'f', 2));
+}
+
+void FigurePane::wheelEvent(QWheelEvent* e) {
+    const auto turned = e->angleDelta();
+    const double notches = (turned.x() ? turned.x() : e->modifiers() & Qt::ShiftModifier ? turned.y() : 0) / 120.;
+    if (!notches || page->strip.isEmpty()) return e->ignore();
+    if (!moving) moving = true, from = link.now["from"].toDouble();
+    settle.start();
+    move(from - notches, false);
 }
 
 void FigurePane::ask(const QPoint& at, const QString& id) {
@@ -138,8 +185,10 @@ void FigurePane::draw() {
     // An upright scroll bar takes room, and always has it.
     const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     const auto data = folder.filePath("system.jsonl");
-    if (const auto why = figure::write(data, link.now); !why.isEmpty()) return trouble(why);
-    drawing.start("python3", figure::arguments(program, data, link.now["at"].toString(), look.mode, width, link.now["plates"].toString(), folder.filePath("figure"), folder.filePath("map")));
+    if (const auto why = figure::write(data, link.now, link.now["at"].toString()); !why.isEmpty()) return trouble(why);
+    auto now = link.now;
+    if (moving) now["from"] = from; // the line hears of it when the move is over
+    drawing.start("python3", figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")));
 }
 
 void FigurePane::take(int code) {
@@ -147,14 +196,17 @@ void FigurePane::take(int code) {
     if (code) return trouble(QString::fromUtf8(drawing.readAllStandardError()).trimmed().section('\n', -1));
     QFile map(folder.filePath("map"));
     if (!map.open(QIODevice::ReadOnly) || !page->picture.load(folder.filePath("figure-" + look.mode + ".png"))) return trouble("The figure cannot be read.");
-    page->places = QJsonDocument::fromJson(map.readAll()).object()["places"].toArray();
+    const auto what = QJsonDocument::fromJson(map.readAll()).object();
+    page->places = what["places"].toArray(), page->strip = what["strip"].toObject();
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
+    const auto bodies = what["bodies"].toArray();
     if (drawn) drawn(page->size());
     if (!link.tell) return;
     const auto plates = std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); });
-    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}}).toJson(QJsonDocument::Compact));
+    link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}, {"from", page->strip["from"]}, {"of", page->strip["of"]},
+                                                 {"back", int(std::count_if(bodies.begin(), bodies.end(), [](const auto& b) { return b.toObject()["back"].toBool(); }))}}).toJson(QJsonDocument::Compact));
 }
 
 // ---- The line
@@ -257,7 +309,7 @@ void LinePane::note(const QString& text) {
 void LinePane::put(const QString& of) {
     if (!pictures++ && grow) grow();
     const auto file = folder.filePath(QString("snapshot-%1").arg(pictures));
-    if (const auto why = figure::write(file + ".jsonl", link.now); !why.isEmpty()) return note(why);
+    if (const auto why = figure::write(file + ".jsonl", link.now, of); !why.isEmpty()) return note(why);
     note("");
     QTextCursor place(past->document()); // more lines may come before it is drawn
     place.movePosition(QTextCursor::End);
@@ -280,7 +332,7 @@ void LinePane::put(const QString& of) {
         if (height > past->viewport()->height()) bar->setValue(bar->value() + past->cursorRect(place).bottom() - height - QFontMetrics(past->font()).lineSpacing());
         if (link.tell) link.tell(QString("{\"snapshot\":\"%1\",\"width\":%2,\"room\":%3}").arg(of).arg(picture.width()).arg(room));
     });
-    run->start("python3", figure::arguments(program, file + ".jsonl", of, look.mode, room, link.now["plates"].toString(), file));
+    run->start("python3", figure::arguments(program, file + ".jsonl", link.now, of, look.mode, room, file));
 }
 
 // ---- The values

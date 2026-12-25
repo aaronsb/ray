@@ -81,11 +81,11 @@ int main(int argc, char** argv) {
     int snapshots = 0;
     line.snapshot = [&](const QJsonObject& now, const QString& of, QString& png) -> QString {
         const auto name = own.filePath(QString("%1-%2").arg(++snapshots).arg(QString(of).replace('/', '_')));
-        if (const auto why = figure::write(name + ".jsonl", now); !why.isEmpty()) return why;
+        if (const auto why = figure::write(name + ".jsonl", now, of); !why.isEmpty()) return why;
         QProcess run;
-        run.start("python3", figure::arguments(options.value("draw"), name + ".jsonl", of, "dark", screen.pictures ? screen.width() : 1280, now["plates"].toString(), name));
+        run.start("python3", figure::arguments(options.value("draw"), name + ".jsonl", now, of, "dark", screen.pictures ? screen.width() : 1280, name));
         if (!run.waitForFinished(20000)) return run.kill(), run.waitForFinished(), "The figure cannot be drawn: " + run.errorString();
-        QFile::remove(name + ".jsonl");
+        QFile::remove(name + ".jsonl"), QFile::remove(name + ".jsonl.back");
         if (run.exitCode()) return QString::fromUtf8(run.readAllStandardError()).trimmed().section('\n', -1);
         png = name + "-dark.png";
         return {};

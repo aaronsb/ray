@@ -12,8 +12,16 @@
 namespace figure {
 constexpr int least = 960; // pixels, the narrowest one
 
-// What the line says there is, as the file that the navigator reads.
-inline QString write(const QString& path, const QJsonObject& now) {
+// What the line says there is, as the file that the navigator reads, and beside
+// it the bodies that the filter lets step back. The one at the left never does.
+inline QString write(const QString& path, const QJsonObject& now, const QString& at) {
+    if (now["passing"].isArray()) {
+        QFile back(path + ".back");
+        if (!back.open(QIODevice::WriteOnly)) return back.errorString();
+        const auto passing = now["passing"].toArray();
+        for (const auto& b : now["bodies"].toArray())
+            if (const auto id = b.toObject().value("id").toString(); id != at && !passing.contains(id)) back.write(id.toUtf8() + "\n");
+    }
     QFile data(path);
     if (!data.open(QIODevice::WriteOnly)) return data.errorString();
     const auto add = [&](const QJsonObject& o) { data.write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n"); };
@@ -28,10 +36,12 @@ inline QString write(const QString& path, const QJsonObject& now) {
 }
 
 // Writes NAME-dark.png or NAME-light.png, and the map if somebody wants one.
-inline QStringList arguments(const QString& program, const QString& data, const QString& at, const QString& mode, int width, const QString& plates, const QString& name, const QString& map = {}) {
+inline QStringList arguments(const QString& program, const QString& data, const QJsonObject& now, const QString& at, const QString& mode, int width, const QString& name, const QString& map = {}) {
     QStringList all{program, data, "--at", at, "--mode", mode, "--draw", name, "--width", QString::number(std::max(least, width))};
     if (!map.isEmpty()) all << "--map" << map;
-    if (QFileInfo(plates).isDir()) all << "--plates" << plates;
+    if (const auto plates = now["plates"].toString(); QFileInfo(plates).isDir()) all << "--plates" << plates;
+    if (now["passing"].isArray()) all << "--back" << data + ".back";
+    if (const double from = now["from"].toDouble(); from > 0 && at == now["at"]) all << "--from" << QString::number(from);
     return all;
 }
 } // namespace figure

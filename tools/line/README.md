@@ -25,6 +25,8 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
 | `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file |
 | `sort well`, `sort orbit` | the order of the table |
+| `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
+| `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
 | `go BODY PLACE` | send Ray to a place on the body for which it stands in |
 | `navigator` | open a window. There can be several |
@@ -36,6 +38,8 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
 - **A stated value overrules its cause.** The answer names what it no longer follows from.
+- **A filter** has conditions such as `class=ice`, `mass>1` and `air`, in the usual unit of a value. A name alone means that a body has some of it. A word such as `ice` finds `ice and rock` too, unless a body has just that word. The table leaves out what the filter holds back.
+- **Filter and position belong to the view.** Everybody sees the same, and `undo` leaves them alone.
 - **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.
 - **A script** ends with code 1 if anything in it was refused.
 
@@ -46,6 +50,8 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## The window
+
+A figure that does not fit can be pulled along with the mouse, or moved with the wheel turned sideways or with Shift.
 
 It opens with the figure above and the line below, and the border between them can be dragged. A right click offers what one can do with a body, and under "Panes":
 
@@ -60,7 +66,7 @@ Qt's docks do this, and the arrangement is remembered. Each pane is a view that 
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
 ```json
-{"now":{"seed":"190","at":"star","sort":"well","stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"shown":"","places":[],"plates":"","running":false}}
+{"now":{"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"shown":"","places":[],"plates":"","running":false}}
 {"line":"at p4","from":"navigator"}
 {"changed":"at","to":"p4"}
 {"prompt":"state which body?","asks":"body","options":["star","p9"]}
