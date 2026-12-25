@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QPointF>
 #include <array>
+#include <cmath>
 #include <optional>
 
 // Orbits in space, and an eye that looks at them. Axes as in Ray: x to the
@@ -105,8 +106,8 @@ class OrbitsPane : public QWidget {
     double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
     double extents(const State& s) const;                                // the scale that shows the whole system
     double scaleFor(double reach, double pitch, bool ball = false) const;
-    int strip() const { return 14 + 48 * look.small; } // for the words at the top
-    int foot() const { return 8 + 17 * look.small; }   // and for the line below
+    int strip() const { return 14 + int(std::lround(48 * letters::unit(look.small, look.scale))); } // for the words at the top
+    int foot() const { return 8 + int(std::lround(17 * letters::unit(look.small, look.scale))); }   // and for the line below
     double fit(const State& s, const QString& id, Step step) const; // the scale that shows so much of a body
     void visit(const QString& id, Step step = Main);
     QString inView(const Spot* spot) const; // the body that one means: below the pointer, or nearest to the middle of a moved view

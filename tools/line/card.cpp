@@ -51,7 +51,7 @@ Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObjec
     double all = 0;
     for (const auto& [of, value] : rows) left = std::max(left, letter.horizontalAdvance(of)), right = std::max(right, letter.horizontalAdvance(value));
     for (const auto& way : ways) all += letter.horizontalAdvance(way.name) + 16;
-    const double line = letters::line * look.small, wide = std::max({left + 14. + right, all - 16, double(letter.horizontalAdvance(name))}) + 20, high = line * (double(rows.size()) + 1 + (ways.empty() ? 0 : 1.4)) + 14;
+    const double line = std::round(letters::line * letters::unit(look.small, look.scale)), wide = std::max({left + 14. + right, all - 16, double(letter.horizontalAdvance(name))}) + 20, high = line * (double(rows.size()) + 1 + (ways.empty() ? 0 : 1.4)) + 14;
     QRectF box(std::round(at.x() + size + 12), std::round(at.y() - 20), wide, high);
     if (box.right() > room.right()) box.moveRight(std::round(at.x() - size - 12));
     box.moveTop(std::clamp(box.top(), room.top(), std::max(room.top(), room.bottom() - high)));

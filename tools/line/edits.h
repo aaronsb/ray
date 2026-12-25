@@ -9,6 +9,8 @@
 //
 // Nothing gets lost in a file. It is written whole or not at all, what else stands in it
 // stays word for word, and a file with a fault, or remarks that would go, is refused.
+//
+// What is not saved stays for the next time, as NAME.draft beside the mappings.
 class MappingEdits {
   public:
     // What undo needs: how it was, and what has become of the files.
@@ -21,6 +23,8 @@ class MappingEdits {
         QString what;         // for people
     };
     QString folder; // of the user's own
+    QStringList load(); // the drafts of the last time, and what is wrong with them
+    QString problem;    // why the last drafts could not be kept, or nothing
 
     // Lays what is not saved over those that have been read.
     void over(Mappings& read) const;
@@ -33,6 +37,9 @@ class MappingEdits {
 
   private:
     QMap<QString, Draft> drafts;
+    QMap<QString, QByteArray> kept; // the files of the drafts as they are
+    QStringList broken;             // drafts that nobody could read, so nobody writes over them
+    void keep();
     QString begin(const QString& name, const Mappings& now, Draft& draft) const;
     QString edit(const QStringList& words, const Mappings& now, QString& chosen, QString& said);
     QString copy(const QString& name, const QString& to, const Mappings& now, QString& chosen, QString& said);

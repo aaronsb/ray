@@ -290,7 +290,7 @@ double OrbitsPane::ownSize(const Body& b, double mix) const {
 double OrbitsPane::scaleFor(double reach, double pitch, bool ball) const {
     // Orbits lie almost in one plane, so from the side they are not high.
     const double high = ball ? 1 : std::max(.3, std::abs(std::sin(pitch)));
-    return .5 * std::max(100., std::min(width() - 40., (height() - strip() - foot() - 12 * look.small) / high)) / (reach > 0 ? reach : 1);
+    return .5 * std::max(100., std::min(width() - 40., (height() - strip() - foot() - 12 * letters::unit(look.small, look.scale)) / high)) / (reach > 0 ? reach : 1);
 }
 double OrbitsPane::fit(const State& s, const QString& id, Step step) const {
     if (step == Alone && index.contains(id)) {
@@ -572,13 +572,13 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
 
     // Words to click, on a strip of their own, so that no orbit runs through them.
     // The ones that hold are underlined, as in the figure.
-    const int big = look.small;
+    const double big = letters::unit(look.small, look.scale);
     g.fillRect(QRect(0, 0, width(), strip()), page);
     const auto write = [&](double x, double y, const QString& text, const QString& id, const QString& word, bool on) {
         const QRectF box(x, y - letter.ascent(), letter.horizontalAdvance(text), letter.height());
         g.fillRect(box.adjusted(-3, -1, 3, 3), page);
         g.setPen(on ? ink : thin), g.drawText(QPointF(x, y), text);
-        if (on) g.setPen(accent), g.drawLine(QPointF(x, y + 3 + 2 * big), QPointF(x + box.width() - 1, y + 3 + 2 * big));
+        if (on) g.setPen(accent), g.drawLine(QPointF(x, y + 3 + std::round(2 * big)), QPointF(x + box.width() - 1, y + 3 + std::round(2 * big)));
         spots.push_back({id, word, {}, {}, 0, box.adjusted(-6, -5, 6, 7)});
         return box.right();
     };
@@ -586,27 +586,27 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     for (QString id = at; index.contains(id) && path.size() < 8; id = bodies[index[id]].parent) path.prepend(id);
     double x = 24;
     for (const auto& id : path) {
-        if (x > 24) g.setPen(faint), g.drawText(QPointF(x, 7 + 17 * big), ">"), x += 16 * big;
-        x = write(x, 7 + 17 * big, id, id, {}, id == at) + 10 * big;
+        if (x > 24) g.setPen(faint), g.drawText(QPointF(x, 7 + std::round(17 * big)), ">"), x += std::round(16 * big);
+        x = write(x, 7 + std::round(17 * big), id, id, {}, id == at) + std::round(10 * big);
     }
     x = 24;
     const auto& goal = moving.isActive() ? to : now;
     for (const auto& side : sides) {
         const bool on = std::abs(std::remainder(goal.view.yaw - side.yaw, 2 * pi)) < 1e-6 && std::abs(goal.view.pitch - side.pitch) < 1e-6;
-        x = write(x, 7 + 41 * big, side.name, {}, side.name, on) + 16 * big;
+        x = write(x, 7 + std::round(41 * big), side.name, {}, side.name, on) + std::round(16 * big);
     }
     double right = width() - 24;
     for (const auto& [word, on] : {std::pair{"true scale", goal.mix > .5}, {"even scale", goal.mix < .5}, {"perspective", goal.view.depth > .5}, {"ortho", goal.view.depth < .5}}) {
         right -= letter.horizontalAdvance(word);
-        write(right, 7 + 17 * big, word, {}, word, on), right -= (QString(word) == "even scale" ? 32 : 16) * big;
+        write(right, 7 + std::round(17 * big), word, {}, word, on), right -= (QString(word) == "even scale" ? 32 : 16) * big;
     }
     const QString made = "Made up: where each body stands, and which way its orbit and its axis lean.";
     g.setPen(thin), g.drawText(QPointF(24, height() - 16), made);
     const auto measure = now.mix > .99 ? "cell " + card::rounded(real) + (planet ? " km" : " au") : QString();
     const double from_ = width() - 20 - 90. * big - letter.horizontalAdvance(measure);
-    g.drawText(QPointF(from_, height() - 16 - (from_ < 44 + letter.horizontalAdvance(made) ? 17 * big : 0)), measure);
+    g.drawText(QPointF(from_, height() - 16 - (from_ < 44 + letter.horizontalAdvance(made) ? std::round(17 * big) : 0)), measure);
     // The axes, as they lie in the picture.
-    const QPointF corner(width() - 12 - 40 * big, height() - 6 - 40 * big);
+    const QPointF corner(std::round(width() - 12 - 40 * big), std::round(height() - 6 - 40 * big));
     const std::pair<const char*, Vec> axes[] = {{"x", {1, 0, 0}}, {"y", {0, 1, 0}}, {"z", {0, 0, 1}}};
     for (const auto& [name, axis] : axes) {
         const QPointF tip(26 * dot(axis, view.right()), -26 * dot(axis, view.up()));

@@ -111,7 +111,7 @@ The word `mapping` changes them:
 | `mapping save [NAME]` | writes it, the chosen one without a name |
 | `mapping rename NAME NEW`, `mapping remove NAME` | for one's own |
 
-An edit of one that comes along makes a copy, such as `vegetation-2`, and that one is looked at from then on. An edit counts at once, and `save` writes `NAME.mapping`, whole or not at all. What else stands in a file stays word for word. A file with a fault, or with remarks in the mapping that would get lost, is not written, and the line offers another name. `undo` takes back each of these steps, `remove` and `save` too, unless somebody has changed the file since. What is not saved is gone when the program ends.
+An edit of one that comes along makes a copy, such as `vegetation-2`, and that one is looked at from then on. An edit counts at once, and `save` writes `NAME.mapping`, whole or not at all. What else stands in a file stays word for word. A file with a fault, or with remarks in the mapping that would get lost, is not written, and the line offers another name. `undo` takes back each of these steps, `remove` and `save` too, unless somebody has changed the file since. What is not saved stays for the next time, as `NAME.draft` beside the mappings.
 
 ## What Ray shows
 

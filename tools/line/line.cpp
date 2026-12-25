@@ -182,6 +182,7 @@ Line::Line() {
              auto chosen = settings->value("mapping");
              MappingEdits::Step step;
              if (const auto why = edits.run(w.mid(1), mappings, chosen, said, step); !why.isEmpty()) return why;
+             if (!edits.problem.isEmpty()) news << edits.problem;
              findMappings();
              choose(chosen);
              before.push_back({state, step});
@@ -263,6 +264,7 @@ Line::Line() {
              if (before.empty()) return "There is nothing to take back.";
              if (const auto step = before.back().mapping) {
                  if (const auto why = edits.back(*step); !why.isEmpty()) return why;
+                 if (!edits.problem.isEmpty()) news << edits.problem;
                  findMappings();
                  // Whoever looks at another one meanwhile goes on looking at it.
                  if (const auto is = settings->value("mapping"); is == step->then || (!is.isEmpty() && !mappings.find(is))) choose(step->chosen);

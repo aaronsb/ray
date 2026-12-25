@@ -101,7 +101,7 @@ class FigurePane : public QWidget {
 class LinePane : public QWidget {
   public:
     LinePane(Link& link, const Look& look, const QString& program);
-    std::function<void()> grow; // the first snapshot asks for room
+    std::function<void()> grow; // the first picture asks for room, if there is little
     std::function<void(QMenu&)> more; // for the menu of the history
     void note(const QString& text);
     void resized(); // the letters have another size

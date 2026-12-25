@@ -287,7 +287,7 @@ int main(int argc, char** argv) {
             QTimer::singleShot(600, &window, fit); // after the sizes that come back
         });
     };
-    line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
+    line->grow = [&] { hand.dragged = true, window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); }; // and the figure does not take it back
     const auto again = [&] {
         const auto settings = link.now.contains("settings") ? link.now["settings"].toObject() : remembered; // until the line has said more
         const bool other = sizes(settings["size"].toString());
