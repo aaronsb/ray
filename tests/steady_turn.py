@@ -41,13 +41,15 @@ def turn(viewer, degrees):
 
 
 def settle(viewer, seconds=60):
-    """Wait until the splats have hardly changed for two seconds."""
-    end, last, since = time.monotonic() + seconds, None, 0
+    """Wait until the width of the splats has not changed for two seconds with frames in them.
+
+    Their number swings by 3 % at rest, as the camera shifts by parts of a pixel."""
+    end, last, since, begun = time.monotonic() + seconds, None, 0, 0
     while time.monotonic() < end:
-        now = (frames(viewer.output()) or [None])[-1]
-        if not now or not last or now[0] != last[0] or abs(now[1] - last[1]) > .01 * last[1]:
-            last, since = now, time.monotonic()
-        elif time.monotonic() - since > 2:
+        seen = frames(viewer.output())
+        if not seen or not last or seen[-1][0] != last:
+            last, since, begun = seen and seen[-1][0], time.monotonic(), len(seen)
+        elif time.monotonic() - since > 2 and len(seen) > begun + 60:
             return
         time.sleep(.1)
     raise AssertionError("the view did not come to rest")
