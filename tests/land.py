@@ -14,6 +14,7 @@ from PIL import Image, ImageChops, ImageStat
 from images import capture
 import gpu
 from live_splats import Viewer
+from places import planet
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
 BLOCK = 16  # pixels, as wide as the blocks that the shaders share out
@@ -43,6 +44,36 @@ def cast(on, off):
     """The share of pixels where caustics add clear green light."""
     more = ImageChops.subtract(on, off).getdata()
     return 100 * sum(g > 40 and g > 1.5 * r and g > 1.5 * b for r, g, b in more) / len(more)
+
+
+def balls(directory, distances):
+    """The planet with continents from so many meters up, looking down on its day side. Yields the pixels of the ball."""
+    with Viewer(planet(directory, "continents")) as viewer:
+        shot = directory / "ball.png"
+        for away in distances:
+            viewer.send("goto", f"1-plates@29.3,28,{away:.0f},0,-90")
+            last, end = None, time.monotonic() + 30
+            while True:  # until the eye has got used to the light
+                time.sleep(1)
+                picture = viewer.save(shot)
+                with Image.open(shot) as saved:
+                    there = float(saved.info["Place"].split(",")[2])
+                assert abs(there / away - 1) < 1e-3, f"the camera is at {there:.0f} m instead of {away:.0f} m"
+                inside = disc(picture)
+                now = sum(map(sum, inside)) / len(inside)
+                if last is not None and abs(now - last) < 1:
+                    break
+                assert time.monotonic() < end, "the light does not come to rest"
+                last = now
+            yield away, inside
+
+
+def disc(picture):
+    """The pixels well inside of the ball, whose middle is that of the picture."""
+    lit = picture.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+    side = min(lit[2] - lit[0], lit[3] - lit[1]) * .6 / 2
+    x, y = picture.width / 2, picture.height / 2
+    return list(picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1))).getdata())
 
 
 def test_shared_picture(directory):
@@ -111,6 +142,25 @@ def test_far_out(directory):
     print("far out: planet covers %.0f%%, mean %.2f, worst %.1f" % (100 * lit, sum(found) / len(found), found[-1]))
     assert lit > .05, "the planet is not in the picture"
     assert sum(found) / len(found) < 1.5, "the view turns with the distance of its target"
+
+
+def test_ground_from_space(directory):
+    # Rays once ended at 100,000 km, and beyond that the ball lost its seas and
+    # its land, so the blue in its light was lost. An address goes out to a million
+    # kilometers.
+    # Only a loss of blue fails, since the share also grows with the distance, from
+    # about .03 to .1. That is a fault of its own, named in pull request 71: far out
+    # part of the clouds counts as hidden behind the ground. Once it is repaired,
+    # this has to hold in both directions.
+    seen = []
+    for away, inside in balls(directory, (8.5e7, 1.7e8, 6e8, 1e9)):
+        mean = [sum(p[k] for p in inside) / len(inside) for k in range(3)]
+        seen.append((mean[2] - mean[0]) / sum(mean))
+        print("from %.0f km: mean color %.0f %.0f %.0f of %d pixels, blue against red %.3f" % (away / 1000, *mean, len(inside), seen[-1]))
+    assert seen[0] > .02, "the picture has no sea to look for"
+    print("the share of blue changes by %+.3f on the way to 600,000 km and by %+.3f to a million" % (seen[2] - seen[0], seen[3] - seen[0]))
+    # From 170,000 km a loss is hardly larger than the noise.
+    assert min(seen[2:]) > seen[0] - .01, "the ground loses its color with the distance"
 
 
 def test_mesh_under_roof(directory):
@@ -398,7 +448,7 @@ def test_cover_at_edge(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud, test_sun_in_haze,
                      test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
             test(Path(temp))
