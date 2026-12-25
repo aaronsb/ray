@@ -2,11 +2,11 @@
 // and thousands of kilometers away from it.
 #include "../src/apps/ray/body_groups.h"
 #include "../src/apps/ray/fall.h"
+#include "../src/apps/ray/workers.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
-#include <thread>
 
 using Vec = Solids::Vec;
 using Kind = Fall::Kind;
@@ -173,7 +173,7 @@ int main() {
         run(f, 2);
         check(f.running() && f.body(0).at[1] == 3, "a body waits for its ground");
         flat->late = false;
-        for (int i = 0; i < 480; ++i) std::this_thread::sleep_for(std::chrono::microseconds(500)), f.advance(1. / 60); // threads make its shape
+        for (int i = 0; i < 480; ++i) f.advance(1. / 60), Workers::ground()->finish(); // threads make its shape
         check(std::abs(f.body(0).at[1] - Fall::ball) < .01, "and then falls on it");
     }
     // Ground that comes a little late, but in time, holds nobody up.
@@ -186,7 +186,7 @@ int main() {
             double least = 1;
             for (int i = 0; i < int(seconds * 60); ++i) {
                 const double x = f.body(0).at[0];
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                Workers::ground()->finish();
                 f.advance(1. / 60), least = std::min(least, f.body(0).at[0] - x);
             }
             return least;
