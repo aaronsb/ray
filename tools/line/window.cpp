@@ -178,7 +178,10 @@ int main(int argc, char** argv) {
     bool sized = known;
     drawing->drawn = [&](const QSize& size) {
         if (std::exchange(sized, true) || window.isMaximized() || window.isFullScreen()) return;
-        const int wanted = size.height() + 1 + line->lowest();
+        int tabs = 0; // the row of tabs above the figure
+        for (const auto* bar : window.findChildren<QTabBar*>())
+            if (bar->isVisible()) tabs = std::max(tabs, bar->sizeHint().height() + 8); // 8: the margins in the style
+        const int wanted = size.height() + 1 + tabs + line->lowest();
         window.resize(QSize(window.width(), std::max(window.height(), wanted)).boundedTo(window.screen()->availableSize() * .95));
         window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
     };
