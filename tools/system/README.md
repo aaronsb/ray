@@ -26,7 +26,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **Origin** is `stated`, `drawn` or `follows`. What does not exist has `"value":null` and the reason under `none`.
 - **A name has one unit** for all bodies, so a file can be sorted. `"mass":"2 jupiter"` is turned into that unit when it is read.
 - **Read again,** only what is stated counts, and all else is worked out anew. A bare `"mass":2` is a stated value. A drawn number that was edited but still says `drawn` does not count.
-- **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body.
+- **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body. A short line stays for it, with its `room` as null, or the seed would bring it back when the file is read again.
 - **What else stands beside a stated value,** such as `source`, `error` or `at`, comes out again word for word. The program does not use it.
 - **A stated `period`** gives the orbit, if that is not stated too.
 - **`null` with `none`** states that there is no such thing. A limit is something else, see below.

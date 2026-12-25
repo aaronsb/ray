@@ -324,7 +324,10 @@ std::vector<Rule> rules() {
 
         // ---- What grows there. Planets and moons share these rows, each with its step
         {"orbit", "au", world, "odds: between the edges of what it goes around, evenly in its logarithm for moons, and denser toward a star, by distance^-.15. The last is a free choice. If the period is stated, it follows from that (Kepler)", [](Ask& a) {
-            if (a.stated("period") && a.value("period").is()) return std::cbrt(G * (a.up("mass") + a("mass")) * earthMass * std::pow(a("period") * day / (2 * pi), 2)) / au;
+            // A mass that is drawn asks for the orbit itself, so then the star has to do. A
+            // planet of 13 Jupiters moves the orbit by .4 % around the Sun.
+            const bool weighed = a.stated("mass") || a.stated(named::leastMass);
+            if (a.stated("period") && a.value("period").is()) return std::cbrt(G * (a.up("mass") + (weighed ? a("mass") : 0)) * earthMass * std::pow(a("period") * day / (2 * pi), 2)) / au;
             const double low = a.up("inner-edge"), high = a.up("outer-edge"), u = a.dice(); return high > low ? power(u, low, high, stepTo(a.kind()).near) : low; }},
         {"eccentricity", "", world, "odds: half a bell curve, .083 for planets as in full systems (Van Eylen and others 2019), .01 for moons, which tides make round", [](Ask& a) {
             return std::min(.8, std::abs(bell(a.dice())) * stepTo(a.kind()).round); }},
