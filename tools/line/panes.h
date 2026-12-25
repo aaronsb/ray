@@ -48,6 +48,7 @@ class Link {
 class FigurePane : public QWidget {
   public:
     FigurePane(Link& link, const Look& look, const QString& program);
+    ~FigurePane() override;
     std::function<void(QMenu&)> more;              // for a menu beside a body
     std::function<void(const QSize&)> drawn;       // the size of a new figure
     std::function<void(const QString&)> trouble;

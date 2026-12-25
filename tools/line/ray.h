@@ -34,6 +34,8 @@ class Ray {
     // the camera comes back to where it was, if Ray can say where that is.
     // While Ray loads, only the last of several counts.
     void show(const QString& file, const QString& place, bool stay);
+    std::function<void(const QString& what)> loads; // the name of a scene, or nothing once it shows
+    QString loading() const { return loading_; }
     bool shows(const QString& file) const { return running() && !file.isEmpty() && (next.file.isEmpty() ? scene : next.file) == file; }
     void leave(); // end it, without a word
     // Ray remembers nothing. It hears this again whenever it starts or opens a scene:
@@ -58,6 +60,8 @@ class Ray {
     bool locating = false; // Ray was asked for the address of its camera
     void open(const QString& address = {});
     void write(const QStringList& words);
+    QString loading_;
+    void load(const QString& what) { if (loading_ != what) loading_ = what, loads(what); }
     void probe();
     // How far Ray has understood the exposure. One without the three modes gets it in the
     // older words, which know only whether it adapts.

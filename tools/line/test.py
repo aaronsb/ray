@@ -311,8 +311,10 @@ def with_windows(folder):
         sent = [json.loads(a)[0] for a in whole.read("ray.in").splitlines()]
         assert sent[-4:] == ["copy-address", "scene", "is-the-scene-there", "goto"] and len(scene()) == 2 and Path(scene()[1]).read_text() != first, sent
         said = lambda: "\n".join(a.get("said", "") for a in click.heard())
-        until(lambda: "back to where you stand" in said(), "nothing says that Ray loads")
+        until(lambda: "Ray loads it again." in said(), "nothing says that Ray loads")
         assert "star.class: G -> K\n" in said() and "p12.water: may be liquid -> frozen" in said(), said()
+        loads = [a["to"] for a in click.heard() if a.get("changed") == "loading"]
+        assert "".join(name or "|" for name in loads).lstrip("|").startswith("p12|p12"), loads  # it may begin before somebody hears it
         # Several changes while Ray loads are one, and a change that p12 does not feel is none.
         click.send("undo")
         until(lambda: len(scene()) == 3, "undo does not reach Ray")

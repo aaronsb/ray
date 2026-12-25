@@ -126,6 +126,8 @@ QJsonObject LightPane::question() const {
             {"mapping", chosen("mapping", plain)}, {"mappings", mappings}, {"drawn", plain}, {"exposure", mode}, {"stops", held.value_or(stops)}};
 }
 
+LightPane::~LightPane() { figure::end(drawing); }
+
 void LightPane::front(bool is) {
     seen = is;
     if (is) soon.start();

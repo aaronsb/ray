@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QStringList>
 #include <algorithm>
 
@@ -43,5 +44,10 @@ inline QStringList arguments(const QString& program, const QString& data, const 
     if (now["passing"].isArray()) all << "--back" << data + ".back";
     if (const double from = now["from"].toDouble(); from > 0 && at == now["at"]) all << "--from" << QString::number(from);
     return all;
+}
+// The program that draws ends with its input.
+inline void end(QProcess& drawing) {
+    drawing.disconnect(), drawing.closeWriteChannel();
+    if (drawing.state() != QProcess::NotRunning && !drawing.waitForFinished(300)) drawing.kill(), drawing.waitForFinished();
 }
 } // namespace figure

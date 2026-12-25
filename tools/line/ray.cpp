@@ -48,6 +48,7 @@ void Ray::leave() {
 static const QString question = "is-the-scene-there", no = "Rejected scene command: ";
 void Ray::probe() {
     ready = false;
+    load(QFileInfo(scene).completeBaseName());
     process->write(QJsonDocument(QJsonArray{question}).toJson(QJsonDocument::Compact) + "\n");
     expose();
 }
@@ -85,6 +86,7 @@ void Ray::hear(const QString& text) {
     if (text.startsWith(no) && text.contains(question)) {
         ready = true;
         said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
+        load({});
         if (!next.file.isEmpty()) show(next.file, next.place, next.stay);
         return;
     }
@@ -135,11 +137,11 @@ void Ray::start() {
     process = child([this](const QString& text) { hear(text); }, [this](const QString& how) {
         said("Ray " + how + (how.contains("code") && !trouble.isEmpty() ? " It said: " + trouble : QString()));
         next = {}, locating = false;
-        runs(false);
+        load({}), runs(false);
     });
     process->start(program, {"--view", "--control-stdin", "--scene", scene});
     probe();
-    said("Ray starts, and shows its scene in some ten seconds.");
+    said("Ray starts.");
     runs(true);
 }
 
@@ -159,7 +161,7 @@ QString Ray::run(const QString& typed) {
     const bool here = running();
     if (!here) start();
     const bool other = args[0] == "scene" && args.size() > 1;
-    if (here && !ready) said("Ray is still loading, and does this once its scene shows.");
+    if (here && !ready) said("Ray does this once it has loaded.");
     else if (!other) asked.start();
     process->write(QJsonDocument(args).toJson(QJsonDocument::Compact) + "\n");
     if (other) probe();
