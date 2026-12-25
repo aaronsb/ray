@@ -2054,7 +2054,9 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.forward = m_camera.forward();
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
-    v.plane = {pc.skyAmbient, cloudFront, cloudEven, 0};
+    // The sorting drops what lies behind this plane, a mirror's. The last number
+    // is so large that nothing does, and the others are free for the trial.
+    v.plane = cloudFront > 0 ? QVector4D(pc.skyAmbient, cloudFront, cloudEven, 1e30f) : QVector4D();
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
