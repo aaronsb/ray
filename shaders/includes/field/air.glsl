@@ -145,7 +145,8 @@ ShadeSum shadeAt(Shafts s, vec2 at) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 one = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
-        vec3 over = sheetIn(q,one.w);
+        uint lid = sheetIn(q,one.w);
+        vec3 over = lid == 0u ? vec3(0.) : vec3(sheetDepth(lid),float(lid >> 12 & 1023u)*20.,sheetWide(lid));
         sheet += w.x*w.y*over.x*vec3(1.,over.yz);
         if (one.x <= 0.) continue;
         // Each cell on its own, as in cloudToward(). Its neighbor may hold a cloud

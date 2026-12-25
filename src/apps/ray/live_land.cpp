@@ -1127,6 +1127,10 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                         return d.x() * d.x() * g.shape[0] + d.y() * d.y() * g.shape[3] + d.z() * d.z() * g.shape[5] +
                                2 * (d.x() * d.y() * g.shape[1] + d.x() * d.z() * g.shape[2] + d.y() * d.z() * g.shape[4]);
                     };
+                    // A cloud in the shadow of the planet gets no direct light and
+                    // keeps none from others. In a cell with clouds on the near side
+                    // it would stretch their spread over thousands of kilometers.
+                    if (behindPlanet(placeIn(m, at), sun)) continue;
                     const bool sheet = (g.material & ~15u) == suspended;
                     // Cells of a sheet lie side by side, so the wider way counts,
                     // or their grid would show.
@@ -1185,14 +1189,13 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     row[i] = c.amount > 1e-4f ? std::array<float, 4>{c.amount, float(mean), std::sqrt(std::max(25.f, float(c.square / c.amount - mean * mean))), 0} : std::array<float, 4>{};
                     if (h.amount > 1e-2f) {
                         // The fourth number holds the sheets: depth, height and
-                        // spread along the light, see cloudToward().
+                        // spread along the light, see cloud_cell.glsl.
                         const double place = h.place / h.amount, a = head.u + (i + .5) * head.cell, b = head.v + (j + .5) * head.cell;
                         double at[3];
                         for (int k = 0; k < 3; ++k) at[k] = a * u[k] + b * v[k] + place * sun[k];
                         const double height = std::sqrt(at[0] * at[0] + (at[1] + Planet::radius) * (at[1] + Planet::radius) + at[2] * at[2]) - Planet::radius;
                         const double spread = std::sqrt(std::max(400., h.square / h.amount - place * place));
-                        const auto whole = [](double x, double most) { return uint32_t(std::clamp(x, 0., most) + .5); };
-                        const uint32_t bits = whole(64 * std::log2(1 + 8 * h.amount), 1023) << 22 | whole(height / 20, 1023) << 12 | whole(120 * std::log2(1 + spread / 100), 4095);
+                        const uint32_t bits = packSheet(h.amount, height, spread);
                         memcpy(&row[i][3], &bits, 4);
                     }
                 }
