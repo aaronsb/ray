@@ -60,4 +60,4 @@ The form is that of `tools/system`, with more beside each value: `source`, `at` 
 
 That is the work of the generator, see "Real stars and planets" in [its README](../system/README.md). What is stated here stays, and it draws the rest.
 
-All 61 systems within 10 parsecs go through with every value unchanged. Farther out 1,631 of 4,850 do not yet: for a planet with a period but no mass, the generator needs the mass for the path and the path for the mass.
+All 4,850 systems with a known distance go through, with every value unchanged. For 659 the generator names a conflict: the star is older than it can get. It knows only stars in their main life, and 206 of these are more than twice as wide as the Sun. For the others the stated age is longer than its rule allows for that mass. For 61, all of them that wide, it draws a planet that would lie inside of the star.
