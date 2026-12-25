@@ -1,6 +1,6 @@
 # A star system from one seed
 
-`system` works out a star, its planets and their moons from one number, and prints them as data. It is a trial of worlds as graphs of modules, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
+`system` works out a star, its planets and their moons from one number, and prints them as data. It is the first module of [tools/graph](../graph/README.md), and a trial of worlds as graphs, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
 
 ```sh
 cmake -S tools/system -B build-system && cmake --build build-system
@@ -47,6 +47,7 @@ What is known about a real system is stated, and the generator draws the rest. S
 
 ## How it works
 
+- [stars.cpp](stars.cpp) says what a star system brings along: its kinds, units and columns, and what may contradict itself. [tools/graph](../graph/README.md) does the rest and knows no star.
 - [rules.cpp](rules.cpp) holds one table. A row is a property: name, unit, which bodies have it, the odds or relation with its source, and the formula. No property has code elsewhere.
 - A formula asks for what it needs. Nobody writes down an order, and a circle is an error.
 - Dice are a function of the seed of the body and the name of the property, so a new property moves no old value.
@@ -54,7 +55,7 @@ What is known about a real system is stated, and the generator draws the rest. S
 - The heaviest candidate is settled first. A lighter one needs room beside it and enough matter left within its reach, or the answer is none. Matter lies in rings, so a heavy planet empties its surroundings and not the far side. Nothing is rolled twice. A body whose weight or path is stated goes before all others.
 - Values are rounded to six digits when they are settled, and what follows reads the rounded ones. So the file holds all there is to know.
 
-[form.cpp](form.cpp) is the only file that knows how the data is written and read.
+[form.cpp](../graph/form.cpp) is the only file that knows how the data is written and read.
 
 ## What it leaves out
 

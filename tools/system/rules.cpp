@@ -3,12 +3,15 @@
 //
 // Dice are for causes. The rest follows, and where the causes leave no room the
 // answer is none. A name has one unit for all bodies, so a file can be sorted.
-#include "graph.h"
+#include "stars.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
-namespace graph {
+namespace stars {
+using graph::Ask, graph::Origin, graph::Rule, graph::Value;
+using Body = graph::Entry;
+using System = graph::Graph;
 namespace {
 
 constexpr double G = 6.6743e-11, earthMass = 5.9722e24, earthRadius = 6.371e6, sunMass = 332946; // the last in Earths
@@ -113,7 +116,7 @@ struct Step {
     double iron, ironSpread;       // of rock and iron
     std::vector<Sort> sorts;       // chances add up to 1
 };
-const Step& stepTo(Kind child) {
+const Step& stepTo(graph::Kinds child) {
     static const Step planets{"solids", "gas", -.2, -.15, "frost-line", 3, 1.5, 4, 6, 0, .083, 1.5, .325, .06,
         {{[](Ask& a) { const double cold = a("cold"); return std::min(.5, (.006 + .054 * cold) * a.up("mass") / sunMass * std::pow(10, 1.2 * a.up("metals"))); }, 50, 13 * 317.8, -.31, false},
          {[](Ask&) { return 1.; }, .03, 30, 0, false}}};
@@ -141,7 +144,7 @@ Value viewOfStar(Ask& a) {
     std::string because;
     struct Seen { const Body* body; double least, orbit, eccentricity; };
     std::vector<Seen> seen;
-    for (Body* b : a.around()) {
+    for (Body* b : a.children()) {
         const Value *least = Ask::given(*b, leastMass), *mass = Ask::given(*b, "mass"), *orbit = Ask::given(*b, "orbit"), *period = Ask::given(*b, "period");
         const double heavy = least ? least->number : mass ? mass->number : 0;
         if (ownView(*b) >= 0 && heavy > weight) weight = heavy, best = b;
@@ -173,14 +176,14 @@ Value viewOfStar(Ask& a) {
 // Meters a second, on the line of sight.
 double pullOn(Ask& a) {
     const double e = a("eccentricity");
-    return 28.4329 * a("mass") / 317.8 * std::sin(a(named::view) * degree) * std::pow((a.star("mass") + a("mass")) / sunMass, -2. / 3) * std::cbrt(year / a("period")) / std::sqrt(1 - e * e);
+    return 28.4329 * a("mass") / 317.8 * std::sin(a(named::view) * degree) * std::pow((a.root("mass") + a("mass")) / sunMass, -2. / 3) * std::cbrt(year / a("period")) / std::sqrt(1 - e * e);
 }
 // Whether somebody measured this system, so that the angle matters.
 bool watched(System& system, Body&) {
     const auto has = [](const Body& b, const char* name) { return b.stated.count(name) || b.given.count(name); };
-    Body& star = system.star();
+    Body& star = system.root();
     if (has(star, named::view) || (has(star, named::foundPull) && has(star, named::foundPeriod))) return true;
-    for (const auto& b : system.around(star)) for (const char* name : {named::leastMass, named::view, named::transits}) if (has(*b, name)) return true;
+    for (const auto& b : system.children(star)) for (const char* name : {named::leastMass, named::view, named::transits}) if (has(*b, name)) return true;
     return false;
 }
 std::function<bool(System&, Body&)> onlyIfStated(const char* name) { return [name](System&, Body& b) { return b.stated.count(name) || b.given.count(name); }; }
@@ -189,7 +192,7 @@ double weigh(Ask& a) {
     if (a.kind() == Planet && a.stated(named::leastMass) && a.value(named::leastMass).is()) {
         const double least = a(named::leastMass), angle = a(named::view);
         char text[120];
-        std::snprintf(text, sizeof text, "measured at least %.4g, angle of view %s %.3g degrees", least, ownView(a.self()) >= 0 ? "of its own" : a.starValue(named::view).origin == Origin::Drawn ? "drawn" : "known for the system", angle);
+        std::snprintf(text, sizeof text, "measured at least %.4g, angle of view %s %.3g degrees", least, ownView(a.self()) >= 0 ? "of its own" : a.rootValue(named::view).origin == Origin::Drawn ? "drawn" : "known for the system", angle);
         a.say(text);
         return least / std::sin(std::max(angle, .01) * degree);
     }
@@ -245,9 +248,10 @@ Value roomFor(Ask& a) {
     Rings rings(a, step);
     double gas = a("mass") - solidPart(a("mass"), a("hydrogen"));
     const bool wants = a("hydrogen") > 0;
-    for (const auto& o : a.heavier()) {
-        if (gapBetween(a("orbit"), a("eccentricity"), a("mass"), o.orbit, o.eccentricity, o.mass, a.up("mass")) < step.apart) return Value::nothing("too close to " + o.id);
-        rings.take(o.orbit, solidPart(o.mass, o.hydrogen)), gas += o.mass - solidPart(o.mass, o.hydrogen);
+    for (Body* o : a.ahead("mass", named::fits)) {
+        const double mass = a.of(*o, "mass"), orbit = a.of(*o, "orbit"), solid = solidPart(mass, a.of(*o, "hydrogen"));
+        if (gapBetween(a("orbit"), a("eccentricity"), a("mass"), orbit, a.of(*o, "eccentricity"), mass, a.up("mass")) < step.apart) return Value::nothing("too close to " + o->id);
+        rings.take(orbit, solid), gas += mass - solid;
     }
     if (solidPart(a("mass"), a("hydrogen")) > rings.within(a("orbit"))) return Value::nothing("not enough matter around its orbit");
     if (step.gas && wants && gas > a.up(step.gas)) return Value::nothing("no gas is left");
@@ -258,8 +262,8 @@ Value roomFor(Ask& a) {
 Value roomIn(Ask& a) {
     const Value& fits = a.value(named::fits);
     if (!fits.is() || a.pinned() || a.kind() == Moon) return fits;
-    if (!a.starStates(named::foundPull) || !a.starStates(named::foundPeriod)) return fits;
-    if (a("period") > a.star(named::foundPeriod) || pullOn(a) < a.star(named::foundPull)) return fits;
+    if (!a.rootStates(named::foundPull) || !a.rootStates(named::foundPeriod)) return fits;
+    if (a("period") > a.root(named::foundPeriod) || pullOn(a) < a.root(named::foundPull)) return fits;
     return Value::nothing("it would have been found");
 }
 // ---- Air
@@ -327,7 +331,7 @@ std::vector<Rule> rules() {
 
         {named::leastMass, "earth", Planet, "stated: its mass times the sine of view, as the pull on the star gives it", [](Ask&) { return Value::nothing("nobody measured it"); }, onlyIfStated(named::leastMass)},
         {named::transits, "", Planet, "stated: yes, if it passes before its star", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::transits)},
-        {named::view, "degree", Planet, "from its mass and least-mass, 90 if it transits, else that of the star", [](Ask& a) { const double own = ownView(a.self()); return own >= 0 ? own : a.star(named::view); }, watched},
+        {named::view, "degree", Planet, "from its mass and least-mass, 90 if it transits, else that of the star", [](Ask& a) { const double own = ownView(a.self()); return own >= 0 ? own : a.root(named::view); }, watched},
 
         // ---- What grows there. Planets and moons share these rows, each with its step
         {"orbit", "au", world, "odds: between the edges of what it goes around, evenly in its logarithm for moons, and denser toward a star, by distance^-.15. The last is a free choice. If the period is stated, it follows from that (Kepler)", [](Ask& a) {
@@ -339,7 +343,7 @@ std::vector<Rule> rules() {
         {"eccentricity", "", world, "odds: half a bell curve, .083 for planets as in full systems (Van Eylen and others 2019), .01 for moons, which tides make round", [](Ask& a) {
             return std::min(.8, std::abs(bell(a.dice())) * stepTo(a.kind()).round); }},
         {"inclination", "degree", world, "odds: a Rayleigh curve of 1.5 (Fabrycky and others 2014)", [](Ask& a) { return rayleigh(a.dice(), stepTo(a.kind()).flat); }},
-        {"cold", "", Planet, "was ice at hand at birth: 0 inside the frost line, 1 beyond, smooth between .8 and 1.25 of it", [](Ask& a) { return smooth(.8, 1.25, a("orbit") / a.star("frost-line")); }},
+        {"cold", "", Planet, "was ice at hand at birth: 0 inside the frost line, 1 beyond, smooth between .8 and 1.25 of it", [](Ask& a) { return smooth(.8, 1.25, a("orbit") / a.root("frost-line")); }},
         {"cold", "", Moon, "handed on by the planet", [](Ask& a) { return a.up("cold"); }},
         {"mass", "earth", world, "odds. Planets: a giant with .06 M 10^(1.2 metals) in the cold, a tenth of that inside (after Johnson and others 2010), by mass^-.31 from 50 Earths to 13 Jupiters "
                                  "(Cumming and others 2008), else .03 to 30 evenly in its logarithm, a free choice. Moons: a millionth to a ten thousandth of a planet with a hull, up to a fiftieth of others. A stated least-mass gives it with the angle of view", weigh},
@@ -359,7 +363,7 @@ std::vector<Rule> rules() {
                                    "Giants through Saturn and Jupiter, then mass^-.04 (Chen and Kipping 2017)", [](Ask& a) {
             const double m = a("mass"), iron = a("iron"), ice = a("ice"), h = a("hydrogen");
             if (h <= 0) { a.note(m < .01 || m > 10, "holds for .01 to 10 Earths"); return solidRadius(m, iron, ice); }
-            if (m < 50) { a.note(m > 20 || h > .2, "holds up to 20 Earths and a fifth of hydrogen"); return hulledRadius(m, iron, ice, h, a("light"), a.star("age")); }
+            if (m < 50) { a.note(m > 20 || h > .2, "holds up to 20 Earths and a fifth of hydrogen"); return hulledRadius(m, iron, ice, h, a("light"), a.root("age")); }
             const auto between = [&](double m0, double r0, double m1, double r1) { return r0 * std::pow(m / m0, std::log(r1 / r0) / std::log(m1 / m0)); };
             return m < 95.2 ? between(50, 7.2, 95.2, 9.14) : m < 317.8 ? between(95.2, 9.14, 317.8, 10.97) : 10.97 * std::pow(m / 317.8, -.04); }},
         {named::fits, "", world, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and enough matter left in the rings within reach", roomFor, [](System&, Body&) { return false; }},
@@ -372,9 +376,9 @@ std::vector<Rule> rules() {
             return std::sqrt(2 * G * a("mass") * earthMass / (a("radius") * earthRadius)) / 1000; }},
         {"ground", "", world, "is there one to stand on: not below a hull of hydrogen", [](Ask& a) { return a("hydrogen") > 0 ? "no" : "yes"; }},
         {"period", "day", world, "from orbit and both masses (Kepler)", [](Ask& a) { return periodOf(a("orbit"), a.up("mass") + a("mass")); }},
-        {"hill", "au", Planet, "how far its own gravity rules (Hill)", [](Ask& a) { return hillRadius(a("orbit"), a("eccentricity"), a("mass"), a.star("mass")); }},
+        {"hill", "au", Planet, "how far its own gravity rules (Hill)", [](Ask& a) { return hillRadius(a("orbit"), a("eccentricity"), a("mass"), a.root("mass")); }},
         {"light", "earth", Planet, "from the star's light and the distance, the mean of a year. The Earth gets 1", [](Ask& a) {
-            const double e = a("eccentricity"), d = a("orbit"); return a.star("luminosity") / (d * d * std::sqrt(1 - e * e)); }},
+            const double e = a("eccentricity"), d = a("orbit"); return a.root("luminosity") / (d * d * std::sqrt(1 - e * e)); }},
         {"light", "earth", Moon, "that of its planet", [](Ask& a) { return a.up("light"); }},
 
         // ---- Its turning
@@ -383,9 +387,9 @@ std::vector<Rule> rules() {
             const bool gas = a("hydrogen") > .05; const double Q = gas ? 1e5 : 100, k2 = gas ? .4 : .3, R = a("radius") * earthRadius, spin = 2 * pi / (a("first-day") * 3600);
             const double pull = a.up("mass") * earthMass; return spin * std::pow(a("orbit") * au, 6) * .33 * a("mass") * earthMass * Q / (3 * G * pull * pull * k2 * R * R * R) / (year * day * 1e9); }},
         {"day", "hour", world, "one turn against the stars: the first day, slowed evenly until lock-time, then the period", [](Ask& a) {
-            const double left = 1 - a.star("age") / a("lock-time"), locked = a("period") * 24; return left <= 0 ? locked : std::min(a("first-day") / left, std::max(locked, a("first-day"))); }},
+            const double left = 1 - a.root("age") / a("lock-time"), locked = a("period") * 24; return left <= 0 ? locked : std::min(a("first-day") / left, std::max(locked, a("first-day"))); }},
         {"tilt", "degree", world, "odds: the axis points anywhere (Kokubo and Ida 2007), and comes upright as one side turns to what it goes around", [](Ask& a) {
-            const double left = 1 - a.star("age") / a("lock-time"); return left <= 0 ? 0. : std::acos(1 - 2 * a.dice()) * 180 / pi * left; }},
+            const double left = 1 - a.root("age") / a("lock-time"); return left <= 0 ? 0. : std::acos(1 - 2 * a.dice()) * 180 / pi * left; }},
         {"sun-day", "hour", world, "from noon to noon", [](Ask& a) -> Value {
             const double turn = std::cos(a("tilt") * pi / 180) < 0 ? -1 / a("day") : 1 / a("day"), around = 1 / (24 * yearOf(a)), rest = std::abs(turn - around);
             if (rest < 1e-5 * around) return Value::nothing("one side always faces the star");
@@ -403,7 +407,7 @@ std::vector<Rule> rules() {
             if (a("hydrogen") > 0) return Value::nothing("there is no ground");
             if (a.value("air").text != "can stay") return Value::nothing("there is no air");
             a.note(a("mass") < .1 || a("mass") > 5, "holds for .1 to 5 Earths");
-            return a("light") > a.star("water-hot") ? "boils away" : a("light") < a.star("water-cold") ? "frozen" : "may be liquid"; }},
+            return a("light") > a.root("water-hot") ? "boils away" : a("light") < a.root("water-cold") ? "frozen" : "may be liquid"; }},
 
         {"pressure", "bar", world, "odds: evenly in its logarithm from .001 to 100 at the ground, less near the line for keeping air, and never more than nitrogen gives off over its ice. A free choice", [](Ask& a) -> Value {
             if (!hasAir(a)) return airless(a);
@@ -439,4 +443,4 @@ std::vector<Rule> rules() {
     };
 }
 
-} // namespace graph
+} // namespace stars

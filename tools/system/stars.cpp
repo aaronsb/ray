@@ -1,0 +1,75 @@
+// What a star system brings along beside its rules: kinds, units, columns, and
+// what may contradict itself.
+#include "stars.h"
+#include <cmath>
+
+namespace stars {
+namespace {
+using namespace graph;
+
+constexpr double auInKm = 1.495978707e8;
+
+void check(Graph& g, Entry& b, std::vector<std::string>& out) {
+    const auto number = [&](Entry& of, const char* name) { return g.get(of, name).number; };
+    if (b.kind == Star) {
+        if (b.stated.count(named::foundPull) != b.stated.count(named::foundPeriod)) out.push_back(std::string("a list is complete down to a pull and up to a period, so ") + named::foundPull + " and " + named::foundPeriod + " count only together");
+        if (number(b, "age") > number(b, "life")) out.push_back("the star is older than the time it burns hydrogen, and the generator knows no later life");
+    }
+    if (number(b, "mass") <= 0 || number(b, "radius") <= 0) out.push_back(b.id + " has no mass or no size");
+    if (b.kind == Star) return;
+    Entry& p = *b.parent;
+    if (b.stated.count("orbit") && b.stated.count("period")) {
+        // Kepler, in years, au and masses of the Sun
+        const double year = std::sqrt(std::pow(number(b, "orbit"), 3) * 332946 / (number(p, "mass") + number(b, "mass"))) * 365.25;
+        if (std::abs(number(b, "period") / year - 1) > .02) out.push_back("orbit and period of " + b.id + " do not fit the mass of " + p.id);
+    }
+    if (number(b, "mass") >= number(p, "mass")) out.push_back(b.id + " outweighs " + p.id);
+    const double solid = number(b, "ice") + number(b, "iron") + number(b, "rock");
+    if (std::abs(solid - 1) > 1e-4) out.push_back("the solid parts of " + b.id + " do not add up to 1");
+    if (number(b, "orbit") * (1 - number(b, "eccentricity")) * auInKm <= (number(p, "radius") + number(b, "radius")) * 6371) out.push_back(b.id + " runs into " + p.id);
+    if (b.kind == Moon && number(b, "orbit") > .5 * number(p, "hill")) out.push_back(b.id + " is so far out that the star takes it away");
+}
+
+// Columns: a property of all, or one that a star has no use for.
+Column plain(const char* name, const char* unit, double times = 1, bool left = false) { return {name, unit, left, [=](Graph& g, Entry& b) { return cell(g, b, name, times); }}; }
+Column world(const char* name, const char* unit, bool left = false) { return {name, unit, left, [=](Graph& g, Entry& b) { return b.kind == Star ? "" : cell(g, b, name); }}; }
+
+Module make() {
+    Module m;
+    m.program = "system";
+    m.version = 3;
+    m.root = "star";
+    m.kinds = {{Star, "star", Planet, "candidates", "p"}, {Planet, "planet", Moon, "candidates", "m"}, {Moon, "moon"}};
+    m.rules = rules();
+    m.units = {{"", "earth", "sun", 332946}, {"", "earth", "jupiter", 317.8}, {"", "earth", "moon", .0123}, {"", "earth", "kg", 1 / 5.9722e24}, // masses, but for a radius:
+               {"radius", "earth", "km", 1 / 6371.}, {"radius", "earth", "sun", 109.076}, {"radius", "earth", "jupiter", 10.97},
+               {"", "au", "km", 1 / auInKm}, {"", "day", "hour", 1 / 24.}, {"", "day", "year", 365.25}, {"", "hour", "day", 24}, {"", "hour", "minute", 1 / 60.}, {"", "Gyr", "Myr", 1e-3}};
+    m.there = "room", m.order = "orbit";
+    // Whoever states what it weighs or where it goes wants it to be there.
+    // Another color or another tilt pushes nobody away.
+    m.placing = {"room", "mass", named::leastMass, "orbit", "period", "eccentricity"};
+    m.check = check;
+    m.columns = {{"body", "", true, [](Graph&, Entry& b) { return b.id; }}, plain("class", "", 1, true), plain("mass", "Earths"), plain("radius", "km", 6371), plain("gravity", "m/s2"), plain("escape", "km/s"),
+                 {"orbit", "au, km", false, [](Graph& g, Entry& b) { return b.kind == Star ? "" : cell(g, b, "orbit", b.kind == Moon ? auInKm : 1) + (b.kind == Moon ? " km" : " au"); }},
+                 world("period", "days"), world("day", "hours"), world("tilt", "deg"), world("light", "Earth=1"),
+                 {"balance", "K", false, [](Graph& g, Entry& b) { return cell(g, b, b.kind == Star ? "temperature" : "balance"); }},
+                 {"air", "", true, [](Graph& g, Entry& b) { return b.kind == Star ? "" : g.get(b, "air").text; }},
+                 {"bar", "", false, [](Graph& g, Entry& b) { return b.kind == Star || !g.get(b, "pressure").is() ? "" : cell(g, b, "pressure"); }},
+                 {"water", "", true, [](Graph& g, Entry& b) { return b.kind == Star ? "" : g.get(b, "water").text; }},
+                 {"moons", "", false, [](Graph& g, Entry& b) { return b.kind == Planet ? cell(g, b, "moons") : ""; }}};
+    m.title = [](Graph& g) {
+        const auto s = [&](const char* name) { return three(g.get(g.root(), name).number); };
+        return "a star of class " + g.get(g.root(), "class").text + " with " + three(g.get(g.root(), "mass").number / 332946) + " suns, " + s("age") + " of " + s("life") + " billion years old, " +
+               s("planets") + " planets from " + s("candidates") + " candidates, frost line at " + s("frost-line") + " au, solids for " + s("solids") + " Earths";
+    };
+    m.rank = "escape", m.ranked = "the deepest gravity well", m.ordered = "from the star outward";
+    m.example = "p3.mass=2", m.examples = "p3.mass=2, \"p1.mass=1 jupiter\", p2.room=none";
+    return m;
+}
+} // namespace
+
+const Module& systems() {
+    static const Module m = make();
+    return m;
+}
+} // namespace stars
