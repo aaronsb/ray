@@ -2,13 +2,14 @@
 
 #include <algorithm>
 
-// How many splats a view may draw. The time that the GPU needs decides, and not
-// whether the camera moves: a turn that fits its time keeps every detail.
+// How many splats a view may draw. The time that the GPU needs decides. An eye
+// that stays in its place gets more of it, also while it turns: otherwise each
+// small turn would change trees and clouds, for little gain in speed.
 struct SplatRoom {
     float most;             // splats, no view gets more
     float now = most / 2;   // no view has to do with less than half
     float spent = 0;        // ms of recent frames, smoothed
-    int over = 0;           // recent frames that took too long for a moving view, less those that did not
+    int over = 0;           // recent frames that took too long for a moving eye, less those that did not
     int waiting = 0;        // frames until times of a new view arrive
 
     // Shares of a refresh. Between them nothing changes. The gap is wide, since
@@ -21,7 +22,7 @@ struct SplatRoom {
 
     // `ms` is the latest time from the GPU, or 0 without one. Returns whether
     // there is more or less room than before.
-    bool step(float ms, float refresh, bool jumped, int resting) {
+    bool step(float ms, float refresh, bool jumped, int standing) {
         const float before = now;
         if (jumped) { // nothing is known about the new view
             now = most / 2, spent = 0, over = 0, waiting = late;
@@ -31,13 +32,13 @@ struct SplatRoom {
         spent += (ms - spent) * (spent > 0 ? .1f : 1.f);
         const float quick = tooMuch * refresh;
         over = std::clamp(over + (ms > quick ? 1 : -1), 0, patience + 4);
-        // A view that rests can take its time, up to 1/60 s.
-        const bool rests = resting > 15;
-        const float low = rests ? std::max(15.f, enough * refresh) : enough * refresh;
-        const float high = rests ? std::max(18.f, quick) : quick;
+        // An eye that stays can take its time, up to 1/60 s.
+        const bool stays = standing > 15;
+        const float low = stays ? std::max(15.f, enough * refresh) : enough * refresh;
+        const float high = stays ? std::max(18.f, quick) : quick;
         if (ms > high && over >= patience)
             now = std::max(most / 2, std::max(.95f, high / ms) * now);
-        else if (ms <= high && spent < low && (spent > 0 || rests)) // slower, the less time is left
+        else if (ms <= high && spent < low && (spent > 0 || stays)) // slower, the less time is left
             now = std::min(most, (1 + .02f * std::clamp(10 * (1 - spent / low), .25f, 1.f)) * now);
         return now != before;
     }

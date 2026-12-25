@@ -511,8 +511,7 @@ struct RayRenderer::LevelPass {
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
     SplatRoom budget{float(capacity)}; // what the splats in view may come to
-    int resting = 0;                  // frames since the camera last moved
-    int standing = 0;                 // or since it was last in another place
+    int standing = 0;                 // frames since the eye was last in another place
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
     int settling = 60;                // frames to go on drawing in a still view
@@ -733,14 +732,10 @@ struct RayRenderer::LevelPass {
         // A turn moves the eye by rounding only, and a walk by 1 cm in a frame.
         standing = (eye - lastEye).length() > .002f ? 0 : standing + 1;
         lastEye = eye, lastForward = forward;
-        resting = moved ? 0 : resting + 1;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
         if (jumped) share = std::max(share, .7f);
         const double refresh = 1000 / std::max(30., r.m_window->screen() ? double(r.m_window->screen()->refreshRate()) : 60.);
-        // To compare: a turn on the spot may take as long as a view at rest, and
-        // so costs frames instead of detail.
-        static const bool turnKeeps = qEnvironmentVariableIntValue("RAY_TURN_KEEPS") != 0;
-        if (budget.step(r.m_gpuFrameMs, float(refresh), jumped, turnKeeps ? standing : resting)) settling = std::max(settling, blend);
+        if (budget.step(r.m_gpuFrameMs, float(refresh), jumped, standing)) settling = std::max(settling, blend);
         const float room = budget.now;
         // The GPU leaves out what is hidden and tells how much an earlier frame
         // drew. With that share, the CPU can tell what a width will bring, so

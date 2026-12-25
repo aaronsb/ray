@@ -31,7 +31,7 @@ int main() {
         if (!ok) printf("wrong: %s\n", what), ++bad;
     };
     const auto noise = [](int i) { return .04f * std::sin(i * 2.4f); };
-    // Goes on for some frames; `resting` counts up only in a view that rests.
+    // Goes on for some frames; `moving` means that the eye goes to another place, and not that it turns.
     struct Seen { float least, most, last; int changes; };
     const auto run = [&](SplatRoom& room, Gpu& gpu, int frames, bool moving, bool jump = false) {
         Seen s{room.now, room.now, room.now, 0};
@@ -52,7 +52,7 @@ int main() {
             Gpu gpu{4.f, .7f, sinks};
             check(run(room, gpu, 600, false).last == 4 * million, "a view at rest gets all there is");
             for (int k = 0; k < 6; ++k) {
-                check(run(room, gpu, 50, true).least == 4 * million, "a turn that fits keeps every splat");
+                check(run(room, gpu, 50, true).least == 4 * million, "a walk that fits keeps every splat");
                 check(run(room, gpu, 40, false).least == 4 * million, "and so does the pause after it");
             }
             check(run(room, gpu, 1, true, true).last == 2 * million, "a jump starts from half");
@@ -61,9 +61,9 @@ int main() {
         { // Too much for a moving view.
             SplatRoom room{4 * million};
             Gpu gpu{4.f, 2.6f, sinks};
-            check(run(room, gpu, 900, false).last > 3.9f * million, "a view at rest may take 12 ms");
-            const auto turn = run(room, gpu, 60, true);
-            check(turn.last < 2.6f * million, "a turn that does not fit gives up detail within half a second");
+            check(run(room, gpu, 900, false).last > 3.9f * million, "an eye that stays may take 12 ms");
+            const auto walk = run(room, gpu, 60, true);
+            check(walk.last < 2.6f * million, "a walk that does not fit gives up detail within half a second");
             const auto on = run(room, gpu, 1200, true);
             check(on.changes <= 3 && on.most - on.least < .5f * million, "and then stays, without a swing");
         }

@@ -107,7 +107,7 @@ Ray draws up to 4 million Gaussians. When more are in view, they get wider, firs
 
 The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first. After that whole trees give way, though never closer than 200 m.
 
-The time that the graphics card needs decides on that limit, which never falls below 2 million. While a frame takes less than 80 % of a refresh of the screen, the limit grows bit by bit, also while the camera moves. Above 92 % it falls. Once the camera has been still for 15 frames, a frame may take 15 ms.
+The time that the graphics card needs decides on that limit, which never falls below 2 million. While a frame takes less than 80 % of a refresh of the screen, the limit grows bit by bit, also while the camera moves. Above 92 % it falls. After 15 frames in one place a frame may take 15 ms, also while the camera turns.
 
 ## Controls
 
