@@ -94,7 +94,7 @@ class Viewer:
             if len(groups) != seen:
                 seen, since = len(groups), time.monotonic()
             time.sleep(.02)
-            figures = any(line.startswith("stats ") for line in self.lines[start:])
+            figures = sum(line.startswith("stats ") for line in self.lines[start:]) > 1  # the first may come before the view asks for its tiles
             return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3) and figures and gpu.land_complete("".join(self.lines))
         self.wait(rests, 300)
 
@@ -259,7 +259,7 @@ def check(folder, source, moves):
             if place(name) == AMONG:
                 spots = dark_spots(first, rest)
                 print(f"{name}: {spots} pixels in dark spots", flush=True)
-                if max(spots, new) > first.width * first.height / 50000:
+                if spots + new > first.width * first.height / 50000:  # a hole at the edge of the sky counts partly in each
                     bad.append(f"{name} leaves dark spots of {spots} pixels, and {new} in the sky")
             if many := too_many(viewer, begin):
                 bad.append(f"{name} asked for {many} splats, and {MOST} fit")

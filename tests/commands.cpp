@@ -252,6 +252,9 @@ int main(int argc, char** argv) {
         CHECK(tooltip("exposure", 0).endsWith(" Keys [ and ]."));
     }
 
+    CHECK((press("F2", {}, {false}) == QJsonArray{"stats", true}) && (press("F2", {}, {true}) == QJsonArray{"stats", false}));
+    CHECK(typedAs("stats", {"stats"}) && typedAs("stats off", {"stats", false}) && refusedWith("stats maybe", "on or off"));
+
     // Typed lines.
     CHECK(typedAs("exposure -1", {"exposure", -1}) && typedAs("  exposure +1.5   off ", {"exposure", 1.5, false}));
     CHECK(typedAs("walk on", {"walk", true}) && typedAs("walk FALSE", {"walk", false}) && typedAs("fly", {"fly"}));
