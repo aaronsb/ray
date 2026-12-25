@@ -144,6 +144,21 @@ def test_far_out(directory):
     assert sum(found) / len(found) < 1.5, "the view turns with the distance of its target"
 
 
+def test_high_clouds_from_space(directory):
+    # Thin clouds of ice are white from 12,700 km too. They lost their red and green
+    # when the air between was taken for ozone, and stood there as violet specks. The
+    # highest are those of the tropics, here at noon.
+    scene = '(include "%s")\n(planet (weather fair))\n' % MEADOW.with_name("world.inc").resolve()
+    scene += "(sun (azimuth 218) (elevation 31) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.000025))\n"
+    scene += "(wind (speed 0) (azimuth 115))\n(camera (at %s) (target 0 -6371000 0))\n"
+    seen = capture(directory, scene % "-18629000 -6899000 -4181000", 60)
+    ball = [p for p in seen.getdata() if max(p) > 30]
+    violet = sum(b > g + 50 and r > g - 10 for r, g, b in ball)
+    print("high clouds from space: %d of %d pixels of the planet are violet" % (violet, len(ball)))
+    assert len(ball) > .1 * seen.width * seen.height, "the planet is not in the picture"
+    assert violet < .0005 * len(ball), "the air colors the clouds"
+
+
 def test_ground_from_space(directory):
     # Rays once ended at 100,000 km, and beyond that the ball lost its seas and
     # its land, so the blue in its light was lost. An address goes out to a million
@@ -486,8 +501,9 @@ def test_same_light_at_every_start(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
-                     test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud, test_sun_in_haze,
-                     test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth,
-                     test_same_light_at_every_start):
+        for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space,
+                     test_high_clouds_from_space, test_mesh_under_roof,
+                     test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
+                     test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
+                     test_traced_depth, test_same_light_at_every_start):
             test(Path(temp))
