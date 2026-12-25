@@ -1,5 +1,6 @@
 #include "live_land.h"
 #include "live_fall.h"
+#include "launch.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -122,11 +123,8 @@ void RayRenderer::moveWalkerScenery() {
 
 // The mean over about .05 s, since steps and pictures do not match.
 void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
-    if (seconds <= 0) return;
     const auto now = m_walker->eye();
-    const QVector3D speed = QVector3D(now.x - before.x, now.y - before.y, now.z - before.z) / float(seconds);
-    m_walkSpeed += (speed - m_walkSpeed) * (1 - std::exp(-float(seconds) / .05f));
-    if (m_walkSpeed.length() < 1e-3f) m_walkSpeed = {};
+    m_walkSpeed = carriedSpeed(m_walkSpeed, {now.x - before.x, now.y - before.y, now.z - before.z}, seconds, Walker::longest);
 }
 
 void RayRenderer::advanceWalk(double seconds) {

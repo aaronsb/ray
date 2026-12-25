@@ -11,6 +11,7 @@
 // the eye height, sets the walking speed, jump, step height and body width.
 class Walker {
   public:
+    static constexpr double longest = .1; // seconds of a frame that count, so that a long pause does not become a long jump
     struct Input {
         float forward = 0, right = 0, up = 0; // -1 to 1. Up only counts while floating.
         bool run = false, jump = false;

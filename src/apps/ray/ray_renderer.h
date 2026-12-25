@@ -234,9 +234,9 @@ public:
     void changePace(float steps);
     bool toggleFlight();
     // On a land: puts a ball, a box or a teapot in front of the camera, or
-    // takes them all away with `nothing`.
-    bool drop(const std::string& what);
-    bool toss(const std::string& what); // throws one along the view
+    // takes them all away with `nothing`. The remark says why not.
+    bool drop(const std::string& what, std::string* remark = nullptr);
+    bool toss(const std::string& what, std::string* remark = nullptr); // throws one along the view
     std::string bodies() const; // where they are, for the terminal
     bool throwWalker();
 
@@ -270,6 +270,7 @@ private:
     void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
+    bool lampShows(const std::string& what, std::string* remark) const;
     void measureWalk(const parametric::Vec3& before, double seconds);
     EvenTime m_walkTime;
     float m_mouseEase = 0;                // seconds, as Walker::ease; 0 turns the view at once

@@ -126,12 +126,12 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
         return far;
     };
     // A body that gives way is gone at once, and does not fade.
-    if (fall->count() == Fall::capacity) r.markCameraMotion();
+    if (fall->full(Fall::Kind(kind - names))) r.markCameraMotion();
     const double speed = (carried ? thrown : dropped)[kind - names];
     const Vec v = launchSpeed(land.frame, r.m_camera.forward(), speed, carried ? *carried : QVector3D(), fastest);
     const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), v);
     rests.resize(fall->count()), moved.resize(fall->count());
-    rests[n] = false;
+    rests[n] = Moves;
     r.m_window->requestUpdate();
     return true;
 }
@@ -188,11 +188,12 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
     uint32_t low = UINT32_MAX, high = 0;
     for (uint32_t i = 0; i < count(); ++i) {
         const auto b = fall->body(i);
-        if (rests[i] && b.rests && !elsewhere) continue;
-        rests[i] = b.rests;
+        const bool lamp = b.kind == Fall::Kind::Lamp;
+        if (lamp ? rests[i] == Hidden : rests[i] == Rests && b.rests && !elsewhere) continue;
+        rests[i] = lamp ? Hidden : b.rests ? Rests : Moves;
         auto& rec = r.m_meshInstances[first + i];
         // A lamp is a disk of light, see lampsInView. As a mesh it would hide that.
-        if (b.kind == Fall::Kind::Lamp) rec.xform = {}, rec.xform.py = -1e6f, rec.ground = true, rec.awake = false;
+        if (lamp) rec.xform = {}, rec.xform.py = -1e6f, rec.ground = true, rec.awake = false;
         else rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false, rec.awake = !b.rests;
         low = std::min(low, i), high = i;
     }
@@ -247,14 +248,22 @@ bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reac
     return all;
 }
 
-bool RayRenderer::drop(const std::string& what) {
-    if (!m_falls || exporting()) return false;
+// The light of lamps on a land goes through its haze. The loader refuses lamps
+// in a scene without it, too.
+bool RayRenderer::lampShows(const std::string& what, std::string* remark) const {
+    if (what != "lamp" || m_lights.haze() > 0) return true;
+    if (remark) *remark = "A lamp would not show, because the sun of this scene has no haze. Add it, for example (sun (haze 0.000025)).";
+    return false;
+}
+
+bool RayRenderer::drop(const std::string& what, std::string* remark) {
+    if (!m_falls || exporting() || !lampShows(what, remark)) return false;
     if (what == "nothing") return m_falls->clear(), true;
     return m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what);
 }
 
-bool RayRenderer::toss(const std::string& what) {
-    if (!m_falls || exporting()) return false;
+bool RayRenderer::toss(const std::string& what, std::string* remark) {
+    if (!m_falls || exporting() || !lampShows(what, remark)) return false;
     return m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what, &m_walkSpeed);
 }
 

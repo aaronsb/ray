@@ -244,8 +244,8 @@ const float EPSILON = 0.0001;
 // Whether a body in motion shows in this pixel, or takes light from it. Such a
 // pixel cannot be averaged with its past, see smooth.comp.
 bool bodyMoves = false;
-uint bodyShown = 0u; // the one that shows, from 1 to 100, and 0 for none
-void showBody(uint which) { bodyMoves = true; bodyShown = 1u+which%100u; }
+uint bodyShown = 0u; // the one that shows, from 2 to 100, 1 for some body through an open lens, and 0 for none
+void showBody(uint which) { bodyMoves = true; bodyShown = 2u+which%99u; }
 // An address goes out to a million kilometers from a planet, see place.h. A
 // float still knows 64 m there, and a pixel is hundreds of kilometers wide.
 const float T_MAX = manyInstances ? 1.0e10 : 1000.0;

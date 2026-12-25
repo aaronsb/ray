@@ -1,5 +1,17 @@
 #pragma once
 #include "land_frame.h"
+#include <algorithm>
+#include <cmath>
+
+// The speed of a walker who has moved this far in a frame, after \p speed in the
+// frames before. A frame can hold one step more or less than the next, so it
+// follows over .05 s. Of a longer frame than \p longest only that much counted.
+inline QVector3D carriedSpeed(const QVector3D& speed, const QVector3D& moved, double seconds, double longest) {
+    seconds = std::min(seconds, longest);
+    if (seconds <= 0) return speed;
+    const auto now = speed + (moved / float(seconds) - speed) * (1 - std::exp(-float(seconds) / .05f));
+    return now.length() < 1e-3f ? QVector3D() : now;
+}
 
 // The speed with which a thing leaves the hand, in the world: along the view,
 // and the speed of whoever throws it on top. Both directions are of the scene.

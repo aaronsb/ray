@@ -463,8 +463,7 @@ bool Walker::step(double seconds, const Input& in, const Ways& ways) {
         if (to.isZero() && w.speed.length2() < 1e-4f) w.speed.setZero();
         return mean;
     };
-    // A long pause must not turn into a long jump.
-    seconds = std::min(seconds, .1);
+    seconds = std::min(seconds, longest);
     if (w.flies && seconds > 0) {
         // Nothing falls or climbs in flight, so one step does for a picture,
         // and it is as long as the picture.

@@ -34,7 +34,8 @@ struct RayRenderer::LiveFall {
     std::unique_ptr<Fall> fall;
     std::vector<std::array<float, 3>> pot;
     std::array<uint32_t, 3> meshes{};
-    std::vector<char> rests; // and stand where they stood in the last frame
+    enum Placed : char { Moves, Rests, Hidden }; // in the last frame. The instance of a lamp is hidden once, and then stays there
+    std::vector<Placed> rests;
     Vec placedFor{};         // the frame of the scene then
     uint32_t shown = 0;      // that the shaders know of
     std::vector<uint32_t> moved; // the frame plus 1 in which each last moved, for lamps
