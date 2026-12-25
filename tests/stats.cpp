@@ -1,11 +1,14 @@
 // The figures of --stats as text: they fit the terminal, a log keeps its keys,
 // and a display that is drawn again covers the one before.
 #include "../src/apps/ray/stats.h"
+#include "../src/apps/ray/stats_plate.h"
 #include "screen.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <sstream>
 using namespace stats;
 
@@ -110,6 +113,109 @@ int main() {
         CHECK(!f.pixelRays && *f.splatRays == 70);
         frames.take(later);
         CHECK(*later.fps == 0 && !later.frameMs && !later.gpuMs && later.passes.empty() && !later.splatRays);
+    }
+
+    // Two readers of the same frames. The terminal takes them, and the picture looks at the last second.
+    {
+        const auto start = Frames::Clock::time_point() + std::chrono::hours(1);
+        const auto at = [&](double ms) { return start + std::chrono::microseconds(int64_t(ms * 1000)); };
+        Frames frames(start);
+        Figures none;
+        frames.recent(none, start);
+        CHECK(*none.fps == 0 && !none.frameMs);
+        for (int i = 1; i <= 200; ++i) { // 2 seconds of 10 ms, with a slow one in each, on the way at 30 m/s
+            frames.frame(i == 50 ? 90 : i == 150 ? 40 : 10, at(10 * i));
+            frames.gpu(i <= 100 ? 2 : 4), frames.pass("light", 1), frames.rays({}, uint64_t(i));
+            frames.place({.18 * i, 100, .24 * i});
+        }
+        Figures picture, terminal, again, rest;
+        frames.recent(picture, at(2000));
+        frames.take(terminal, at(2000));
+        frames.recent(again, at(2000));
+        CHECK(*picture.slowestMs == 40 && *picture.gpuMs == 4 && *picture.splatRays == 200 && std::abs(*picture.fps - 1000 * 100 / 1030.) < .01);
+        CHECK(picture.passes.size() == 1 && picture.passes[0].second == 1 && std::abs(*picture.speed - 30) < 1e-6);
+        CHECK(*terminal.slowestMs == 90 && *terminal.gpuMs == 3 && std::abs(*terminal.fps - 100) < 1e-6 && std::abs(*terminal.speed - 30) < 1e-6);
+        CHECK(*again.fps == *picture.fps && *again.slowestMs == 40); // nobody took anything away
+        // Frames that only show the figures do not end a rest, nor change them.
+        frames.frame(0, at(2400)), frames.gpu(77);
+        frames.recent(rest, at(2650));
+        CHECK(*rest.fps == 0 && *rest.slowestMs == 40 && *rest.gpuMs == 4 && *rest.speed == 0);
+        frames.take(terminal = {}, at(3000));
+        CHECK(*terminal.fps == 1 && !terminal.frameMs);
+        // One slow frame after the other is no rest.
+        Frames slow(start);
+        for (int i = 1; i <= 4; ++i) slow.frame(700, at(700 * i));
+        Figures f;
+        slow.recent(f, at(2800 + 600));
+        CHECK(std::abs(*f.fps - 1000 / 700.) < 1e-6);
+    }
+
+    // The letters: all there, all different, and drawn where they should be.
+    {
+        using namespace picture_text;
+        std::set<std::string> seen;
+        for (int c = ' '; c <= '~' + 1; ++c) {
+            std::string rows;
+            for (int y = 0; y < glyphRows; ++y) rows += char('A' + glyphRow(char(c), y));
+            CHECK(seen.insert(rows).second && (c == ' ') == (rows == "AAAAAAAAA"));
+        }
+        CHECK(glyphRow('\n', 0) == 0x1f && glyphRow('\xc3', 0) == 0x1f && glyphRow('1', 0) == 4 && glyphRow('1', 9) == 0);
+        CHECK(size("") == std::pair(0, 9) && size("ab") == std::pair(11, 9) && size("ab", 3) == std::pair(33, 27));
+        for (int scale : {1, 2, 3}) {
+            const auto [w, h] = size("L", scale);
+            Page page(w, h);
+            draw(page, 0, 0, "L", 7, scale);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) CHECK(page.pixels[size_t(y * w + x)] == (y / scale < 7 && (x < scale || y / scale == 6) ? 7 : 0));
+        }
+        Page small(4, 4); // and nothing beside the page
+        for (int x = -20; x < 8; ++x)
+            for (int y = -12; y < 8; ++y) draw(small, x, y, "@W#", 1, 2);
+    }
+
+    // The plate on the picture.
+    {
+        std::vector<std::string> passes;
+        auto f = landscape();
+        f.speed = 12.04;
+        const auto all = rows(f, passes);
+        const auto value = [](const std::vector<Row>& rows, const std::string& label) {
+            for (const auto& r : rows) if (r.label == label) return r.value;
+            return std::string("no row");
+        };
+        CHECK(all[0].label == "fps" && all[0].value == "58.9" && all[1].label == "longest ms" && all[1].value == "24.1" && all[2].label == "GPU ms" && all[2].value == "9.80");
+        CHECK(value(all, "draw ms") == "1.61" && value(all, "splats drawn") == "1,234,567" && value(all, "tiles waiting") == "12" && value(all, "VRAM GiB") == "3.1 of 15.2" && value(all, "RAM GiB") == "2.4");
+        CHECK(value(all, "above ground") == "336.2 m" && value(all, "height") == "500.1 m" && value(all, "speed") == "12.0 m/s" && value(all, "latitude deg") == "43.69074" && value(all, "longitude deg") == "-10.04359");
+        // Rows stay where they are when a pass rests or numbers change.
+        auto g = f;
+        g.passes.erase(g.passes.begin() + 1), g.fps = 0, g.splats = 7, g.vram = 16000000000, g.spot->height = 35786e3, g.speed = 7800;
+        const auto later = rows(g, passes);
+        CHECK(later.size() == all.size() && value(later, "field ms") == "-" && later[0].value == "at rest" && value(later, "speed") == "7800 m/s");
+        for (size_t i = 0; i < all.size(); ++i) CHECK(later[i].label == all[i].label && later[i].first == all[i].first && later[i].warn == (all[i].label == "VRAM GiB"));
+        for (const auto& list : {all, later}) // with a gap between the columns
+            for (const auto& r : list) CHECK(r.label.size() + r.value.size() < size_t(Plate::columns));
+        const auto here = plate(all, 1833, 997, 1), there = plate(later, 1833, 997, 1);
+        CHECK(here.scale == 1 && here.page.width == Plate::width && here.page.height == there.page.height && here.page.pixels != there.page.pixels);
+        const auto has = [](const Plate& p, uint8_t tone) { return std::count(p.page.pixels.begin(), p.page.pixels.end(), tone); };
+        CHECK(has(here, Plate::Label) && has(here, Plate::Value) && !has(here, Plate::Warning) && has(there, Plate::Warning));
+        CHECK(plate(all, 3804, 2116, 1).scale == 2 && plate(all, 1833, 997, 2).scale == 2 && plate(all, 300, 997, 2).scale == 1);
+        // The border stays free, and it fits any window or is not there.
+        std::vector<Row> many = all;
+        for (int i = 0; i < 80; ++i) many.push_back({"a label that is far too long", "123456789012345678901234567890", false, i % 5 == 0});
+        std::set<int> heights;
+        for (const auto& list : {all, many, rows(roomy(), passes = {}), std::vector<Row>{}})
+            for (int w : {1, 100, Plate::width + 2 * Plate::margin - 1, Plate::width + 2 * Plate::margin, 800, 4000})
+                for (int h = 1; h < 2400; h += 7)
+                    for (double ratio : {1., 2.}) {
+                        const auto p = plate(list, w, h, ratio);
+                        if (p.page.pixels.empty()) { CHECK(list.empty() || w < Plate::width + 2 * Plate::margin || h < 80); continue; }
+                        CHECK((p.page.width + 2 * Plate::margin) * p.scale <= w && (p.page.height + 2 * Plate::margin) * p.scale <= h && p.page.height <= Plate::highest);
+                        heights.insert(p.page.height);
+                        for (int y = 0; y < p.page.height; ++y)
+                            for (int x = 0; x < p.page.width; ++x)
+                                if (x < Plate::border || y < Plate::border || x >= p.page.width - Plate::border || y >= p.page.height - Plate::border) CHECK(!p.page.pixels[size_t(y * p.page.width + x)]);
+                    }
+        CHECK(heights.size() > 5); // whole groups went
     }
 
     // The process, whose name may be anything.

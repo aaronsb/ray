@@ -2,6 +2,7 @@
 #include "stats.h"
 #include "columns.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -9,7 +10,6 @@
 #include <unistd.h>
 
 namespace stats {
-namespace {
 using columns::fixed;
 std::string grouped(uint64_t v) {
     auto text = std::to_string(v);
@@ -17,7 +17,7 @@ std::string grouped(uint64_t v) {
     return text;
 }
 std::string gib(uint64_t bytes) { return fixed(double(bytes) / (1 << 30), 1); }
-
+namespace {
 std::string whole(const char* path) {
     std::ifstream file(path);
     std::stringstream text;
@@ -28,35 +28,91 @@ std::string whole(const char* path) {
 
 // ---- What a frame notes
 
+void Frames::frame(double ms, Clock::time_point now) {
+    // A second for the picture, and all that the terminal has not taken, unless nobody takes it.
+    while (!notes.empty() && notes.front().when < now - std::chrono::seconds(notes.front().taken ? 1 : 10)) notes.pop_front();
+    notes.emplace_back();
+    notes.back().when = now, notes.back().ms = ms;
+}
+
+Frames::Note& Frames::last() {
+    if (notes.empty()) {
+        notes.emplace_back();
+        notes.back().when = Clock::now(), notes.back().drawn = false;
+    }
+    return notes.back();
+}
+
 void Frames::pass(const char* name, double ms) {
+    auto& passes = last().passes;
     const auto found = std::find_if(passes.begin(), passes.end(), [&](const auto& p) { return !std::strcmp(p.first, name); });
     if (found == passes.end()) passes.push_back({name, ms});
     else found->second += ms;
 }
 
 void Frames::rays(std::optional<uint64_t> pixels, uint64_t splats) {
-    pixelRays = std::max(pixelRays, pixels); // nothing is less than any number
-    splatRays = std::max(splatRays, std::optional(splats));
+    auto& n = last();
+    n.pixelRays = std::max(n.pixelRays, pixels); // nothing is less than any number
+    n.splatRays = std::max(n.splatRays, std::optional(splats));
 }
 
-void Frames::take(Figures& to) {
-    const auto now = Clock::now();
-    const double seconds = std::chrono::duration<double>(now - since).count();
-    since = now;
-    to.fps = seconds > 0 ? count / seconds : 0;
+void Frames::sum(At from, At to, Figures& out) {
+    std::vector<double> times;
+    double gpuSum = 0;
+    uint32_t gpuCount = 0;
+    const Note *start = nullptr, *end = nullptr; // with a place
+    for (auto n = from; n != to; ++n) {
+        if (n->ms > 0) times.push_back(n->ms);
+        gpuSum += n->gpuSum, gpuCount += n->gpuCount;
+        for (const auto& [name, ms] : n->passes) {
+            const auto found = std::find_if(out.passes.begin(), out.passes.end(), [&, name = name](const auto& p) { return p.first == name; });
+            if (found == out.passes.end()) out.passes.push_back({name, ms});
+            else found->second += ms;
+        }
+        out.pixelRays = std::max(out.pixelRays, n->pixelRays), out.splatRays = std::max(out.splatRays, n->splatRays);
+        if (n->place) start = start ? start : &*n, end = &*n;
+    }
     if (!times.empty()) {
         std::sort(times.begin(), times.end());
         const auto half = times.size() / 2;
-        to.frameMs = times.size() % 2 ? times[half] : (times[half - 1] + times[half]) / 2;
-        to.slowestMs = times.back();
+        out.frameMs = times.size() % 2 ? times[half] : (times[half - 1] + times[half]) / 2;
+        out.slowestMs = times.back();
     }
     if (gpuCount) {
-        to.gpuMs = gpuSum / gpuCount;
-        for (const auto& [name, ms] : passes) to.passes.push_back({name, ms / gpuCount});
+        out.gpuMs = gpuSum / gpuCount;
+        for (auto& [name, ms] : out.passes) ms /= gpuCount;
+    } else out.passes.clear();
+    if (start) {
+        const double seconds = std::chrono::duration<double>(end->when - start->when).count();
+        double way = 0;
+        for (int k = 0; k < 3; ++k) way = std::hypot(way, (*end->place)[size_t(k)] - (*start->place)[size_t(k)]);
+        out.speed = seconds > 0 ? way / seconds : 0;
     }
-    to.pixelRays = pixelRays, to.splatRays = splatRays;
-    count = gpuCount = 0, gpuSum = 0;
-    times.clear(), passes.clear(), pixelRays.reset(), splatRays.reset();
+}
+
+void Frames::take(Figures& to, Clock::time_point now) {
+    const double seconds = std::chrono::duration<double>(now - taken).count();
+    const auto from = std::find_if(notes.cbegin(), notes.cend(), [](const auto& n) { return !n.taken; });
+    taken = now;
+    to.fps = seconds > 0 ? double(std::count_if(from, notes.cend(), [](const auto& n) { return n.drawn; })) / seconds : 0;
+    sum(from, notes.cend(), to);
+    for (auto n = notes.rbegin(); n != notes.rend() && !n->taken; ++n) n->taken = true;
+}
+
+void Frames::recent(Figures& to, Clock::time_point now) const {
+    // A frame after a rest has no time, and may be there only to show the figures.
+    const auto newest = std::find_if(notes.crbegin(), notes.crend(), [](const auto& n) { return n.ms > 0; });
+    const auto end = newest == notes.crend() ? notes.cend() : newest.base();
+    if (end == notes.cbegin()) return void(to.fps = 0);
+    const auto& last = *std::prev(end);
+    const auto from = std::find_if(notes.cbegin(), end, [&](const auto& n) { return n.when > last.when - std::chrono::seconds(1); });
+    sum(from, end, to);
+    double ms = 0;
+    int frames = 0;
+    for (auto n = from; n != end; ++n) ms += n->ms, frames += n->ms > 0;
+    const bool rests = !frames || std::chrono::duration<double, std::milli>(now - last.when).count() > std::max(300., 3 * last.ms);
+    to.fps = rests ? 0 : 1000 * frames / ms;
+    if (rests && to.speed) to.speed = 0;
 }
 
 // ---- The process
@@ -110,6 +166,7 @@ std::string logLine(const Figures& f) {
     count("vram-mib", f.vram, 1 << 20), count("vram-budget-mib", f.vramBudget, 1 << 20), count("ram-mib", f.ram, 1 << 20);
     real("cpu", f.cpu, 0), count("threads", f.threads);
     if (f.spot) real("latitude", f.spot->latitude, 7), real("longitude", f.spot->longitude, 7), real("height-m", f.spot->height, 2), real("above-ground-m", f.spot->above, 2);
+    real("speed-m-per-s", f.speed, 2);
     return line;
 }
 
@@ -127,6 +184,7 @@ std::vector<std::string> layout(const Figures& f, int width, bool color) {
     if (f.slowestMs) parts.push_back({"slowest " + fixed(*f.slowestMs, 1) + " ms"});
     done("frames");
     if (f.spot) parts = {{"lat " + fixed(f.spot->latitude, 5)}, {"lon " + fixed(f.spot->longitude, 5)}, {"height " + Spot::length(f.spot->height)}, {f.spot->overGround()}};
+    if (f.spot && f.speed) parts.push_back({Spot::length(*f.speed) + "/s"});
     done("place");
     if (f.gpuMs) parts.push_back({fixed(*f.gpuMs, 2) + " ms"});
     for (const auto& [name, ms] : f.passes) parts.push_back({name + " " + fixed(ms, 2)});
