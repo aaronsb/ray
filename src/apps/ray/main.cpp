@@ -2,6 +2,7 @@
 // Scene-driven ray tracing with CSG primitives and Bezier patches
 
 #include <QApplication>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QCommandLineParser>
 #include <cstdio>
@@ -203,8 +204,11 @@ int main(int argc, char* argv[]) {
         viewer.serve(session, [&](QWidget& view) {
             QObject::connect(viewer.window(), &QWindow::windowTitleChanged, outer.get(), &QWidget::setWindowTitle);
             QObject::connect(viewer.window(), &RayWindow::closeRequested, outer.get(), &QWidget::close);
+            viewer.window()->takeInputFrom(view);
             outer->layout()->addWidget(&view);
-            view.setFocus();
+            view.show();
+            // The view before still has the focus, and goes in a moment.
+            QTimer::singleShot(0, &view, [&view] { view.setFocus(); });
         });
     else if (direct) viewer.serve(session);
     else viewer.serve(session, [](QWidget&) {}); // the editor places it

@@ -202,23 +202,42 @@ bool RayWindow::setWalking(bool on) {
 
 // Wayland gives an embedded window the keyboard only on a click. Until then its
 // container has it, and passes on what arrives.
-bool RayWindow::eventFilter(QObject*, QEvent* event) {
+bool RayWindow::eventFilter(QObject* object, QEvent* event) {
     const bool direct = QGuiApplication::focusWindow() == this;
     switch (event->type()) {
     case QEvent::FocusIn: if (!direct) focusInEvent(static_cast<QFocusEvent*>(event)); return false;
     case QEvent::FocusOut: if (!direct) focusOutEvent(static_cast<QFocusEvent*>(event)); return false;
     case QEvent::KeyPress:
     case QEvent::KeyRelease: QCoreApplication::sendEvent(this, event); return event->isAccepted();
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseMove:
+    case QEvent::Wheel: // the widget is as large as the window, so places are the same
+        if (object != m_shell) return false;
+        QCoreApplication::sendEvent(this, event);
+        return event->type() != QEvent::MouseButtonPress; // which gives the widget the keys
     default: return false;
     }
+}
+
+void RayWindow::takeInputFrom(QWidget& widget) {
+    m_shell = &widget;
+    setFlag(Qt::WindowTransparentForInput);
+    widget.setMouseTracking(true);
+}
+
+void RayWindow::hideCursor(bool hide) {
+    if (m_shell) hide ? m_shell->setCursor(Qt::BlankCursor) : m_shell->unsetCursor();
+    else hide ? setCursor(Qt::BlankCursor) : unsetCursor();
 }
 
 // Hide the cursor and keep it in the middle. Where the desktop refuses to move
 // it, dragging turns.
 void RayWindow::holdPointer(bool on) {
     m_holding = on;
-    if (!on) return unsetCursor();
-    setCursor(Qt::BlankCursor);
+    hideCursor(on);
+    if (!on) return;
     const auto at = mapFromGlobal(QCursor::pos());
     if (m_pointer.enter({float(at.x()), float(at.y())}, pointerCenter())) centerPointer();
 }
@@ -232,7 +251,7 @@ void RayWindow::walkMouse(QMouseEvent* event) {
     const auto at = event->position();
     const auto moved = m_pointer.move({float(at.x()), float(at.y())}, pointerCenter());
     if (!m_pointer.usable()) {
-        unsetCursor();
+        hideCursor(false);
         if (event->buttons() == Qt::NoButton) return;
     }
     if (moved.x || moved.y) m_renderer->turnHead(-moved.x * .0025f, moved.y * .0025f);
