@@ -1,6 +1,7 @@
 // The lamps of a landscape in one list, as in field/lamps.glsl: lamps, point
 // lights, spotlights, glowing shapes, and the surfaces that they light.
 #include "lamp_ground.h"
+#include "live_fall.h"
 #include "live_land.h"
 #include "world_tree.h"
 #include <QVulkanFunctions>
@@ -10,10 +11,9 @@
 using lamp_tree::Lamp, lamp_tree::Kind, lamp_tree::Vec, lamp_tree::pi;
 
 namespace {
-// Full sunlight is about 100,000 lux and 3.3 in a scene with a sun of 3.6.
-constexpr float lux = 1 / 30000.f;
+using lamp_tree::lux;
 constexpr float moonlight = .1f * lux; // the least light that a place has at night
-constexpr uint32_t room = 2 * (lamp_tree::mostLamps + lamp_tree::mostSoft); // with the groups
+constexpr uint32_t room = 2 * (lamp_tree::mostLamps + lamp_tree::mostSoft + Fall::mostLamps); // with the groups
 QVector3D wide(const Vec& v) { return {v[0], v[1], v[2]}; }
 Vec narrow(const QVector3D& v) { return {v.x(), v.y(), v.z()}; }
 bool same(const std::vector<Lamp>& x, const std::vector<Lamp>& y) { return x.size() == y.size() && (x.empty() || !std::memcmp(x.data(), y.data(), x.size() * sizeof(Lamp))); }
@@ -130,6 +130,9 @@ void RayRenderer::WorldTree::recordLamps(VkCommandBuffer cmd) {
             l.at = narrow(r.m_land->frame.toScene(r.m_land->start.toWorld(wide(l.at))));
             l.aim = narrow(r.m_land->frame.fromScene(r.m_land->start, wide(l.aim)));
         }
+    // Lamps that were thrown are already in the scene as it stands now. In the
+    // one of the start they would jump by meters, thousands of kilometers away.
+    if (r.m_falls && r.m_lights.haze() > 0) r.m_falls->lamps(time, all);
     // A new view has places without cached rays.
     if (lampSettling) --lampSettling;
     if (!r.m_frameIndex && !all.empty()) lampSettling = std::max(lampSettling, 60);

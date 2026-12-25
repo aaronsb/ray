@@ -288,6 +288,62 @@ Set camera to wide, focal-length to 18 and aperture to 0 to inspect
 the plinth and room. The gallery-light control adjusts the ceiling panels
 and room lighting independently of the display lights.
 
+## Bodies on a land
+
+Every scene with a `land` or a `planet` has balls, boxes and teapots to drop, and nothing to set up for it. Open [drop.scene](../scenes/planet/drop.scene), a sloping meadow, or [mountainside.scene](../scenes/planet/mountainside.scene), where a ball rolls down between trees:
+
+```bash
+./build/ray --view --scene scenes/planet/mountainside.scene
+```
+
+- **B** throws a ball along the view at 14 m/s, then a box at 9 m/s and then a teapot at 11 m/s, and so on. While you walk or fly, each also gets your speed, up to 1,000 m/s. `toss box` in the terminal chooses one.
+- **Shift+B** throws a lamp of 60,000 lm. It lights ground, trees and things on its way, and goes on where it comes to rest. Shift also makes you run or fly faster, so B throws a lamp then too.
+- `drop ball` puts a ball 3 m in front of the camera, moving along the view at 6 m/s, and a `box`, a `teapot` or a `lamp` at 2 m/s. `drop nothing` removes all of them.
+- `bodies` lists them in the terminal, with their distance from the camera, their speed and the simulated time since the drop.
+- **T** throws you ahead at 12 m/s and up at 9 m/s, and you land on foot. The command is `throw`.
+- **F7** walks. Off a steep edge you fall as fast as any body. Trunks stop you.
+
+These bodies have nothing to do with the `physics` form above, which does not work together with a land.
+
+```lisp
+(bounce 0.7)
+```
+
+`bounce` is the coefficient of restitution of the ground: the share of its speed that a ball keeps when it hits, from 0 to 1. A ball that falls from 5 m rises to 5 m times the square of it. A box has 0.7 times that share and a teapot 0.5 times. Without the form it is 0.4 for bodies, and you land without a bounce. With it, you bounce too.
+
+| Body | Size | Mass |
+| --- | --- | ---: |
+| Ball | 0.25 m radius | 8 kg |
+| Box | 0.6 m edge | 25 kg |
+| Teapot | 0.4 m from its middle to the furthest point | 6 kg |
+| Lamp | 0.12 m radius | 1 kg |
+
+There is room for 128 bodies. The next one replaces the furthest body that rests out of view, or the oldest if there is none. Of these, 16 can be lamps, and a further lamp replaces the oldest lamp.
+
+### How it works
+
+[fall.h](../src/apps/ray/fall.h) asks an interface, `Solids`, one question: what is solid near this place, down to this size? [land_solids.cpp](../src/apps/ray/land_solids.cpp) answers for a land with triangles of the ground and a capsule for each trunk. It makes them in threads from the seed, in pieces 32 m wide, and does not depend on the tiles on the screen. So a body also falls where nobody looks. Another module can answer the same question for its own things.
+
+Up close, where the picture draws cells of 2 m, the triangles are the same ones as in the picture. Further away the picture draws larger cells, and a body can seem to lie above or below the ground. At cells of 4 m that is 3 cm in half of all places, and more than 20 cm in one of ten.
+
+[Jolt Physics](https://github.com/jrouwe/JoltPhysics) does the simulation, with positions in doubles, and does not show outside of [fall.cpp](../src/apps/ray/fall.cpp). All bodies share one simulation, in the coordinates of the world, so two of them meet however far apart they start. The camera and the origin of the scene play no part in this, and a ball takes the same path 6,000 km from the center of the world as at its center. The `physics` form above stays with Bullet.
+
+Friction and restitution of two bodies are multiplied. Each triangle of the ground can carry a number for its kind of surface, which all behave alike so far. A ground piece knows nothing of the next one, so Ray turns contacts with its outer edges upright. Otherwise a ball at 15 m/s would jump by up to 1.1 m where two pieces meet.
+
+A later question to the simulation could be where awake bodies will be: a bound for each over the next steps, and whether it is in free flight or has just hit something, which makes the bound less certain. Tiles and cached light could then be prepared along the way. Shadows do not need it, since they are traced in every frame. This does not exist yet, and would stand beside `body()` and `touches()`. The [decision record](adr/ADR-026-jolt-for-bodies-on-a-land.md) has measurements and the reasons for Jolt.
+
+A simulation step is 1/120 s, and a picture shows a moment between two steps. A body looks for ground four to eight times a second, as far ahead as its speed can take it in a quarter of a second. Four threads at most make the ground and its collision shapes beside the steps, for the body nearest to the camera first. If a body would reach ground that is not ready, it waits there and then goes on with the same speed. Bodies at rest sleep and take no time, until something hits them. The ground holds back a rolling ball by 0.06 of its weight, so it stops on slopes of less than 3.4 degrees.
+
+The light on a land comes from [cached rays](planet.md). Falling bodies are left out of all of them, since a cached shadow would stay behind when the body has moved. Each pixel near a body sends rays of its own for the shadow of the bodies, and works out how much of the sky they cover. To find out whether it is near one, it tests at most eight bounding balls, each around a group of bodies that lie close together. In a picture of 1833 x 997 pixels, 41 bodies add 1.3 ms to 10.8 ms on the graphics card, and a single box at rest adds nothing that can be measured.
+
+### Limits
+
+- Bodies do not hit meshes and solids that the scene brings itself, nor the walker.
+- A thrown lamp needs a sun with `haze`, as other [lamps](scene-format.md) do. Without it, `toss lamp` and `drop lamp` do nothing and say so. The ground below it gives none of its light back, and it casts no shadow of its own.
+- Trunks are solid, branches and leaves are not.
+- The surface of a [sea](landforms.md) is solid too. Nothing floats or sinks.
+- The light field of solids and meshes that a scene brings itself does not know of bodies, so no shadow of them shows in its indirect light.
+
 ## Projector and prism
 
 In the pendant, **brightness** (96 by default) controls the white light
