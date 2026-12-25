@@ -142,7 +142,12 @@ def test_trail(viewer, folder):
         now = red()
         end = bodies(viewer)[-1]
         # All red has to lie on the ball, as large as it is at the nearer place.
+        # Away from the middle of the view a ball looks larger, by up to this.
         radius = disk_radius(min(start.far, end.far), len(now))
+        if now.any():
+            y, x = np.nonzero(now)
+            off = math.hypot(np.median(y) - len(now) / 2, np.median(x) - now.shape[1] / 2) / (30 / 24 * len(now))
+            radius *= 1 + off ** 2
         left = beside_disk(now, 1.06 * radius + 2) if now.any() else 0
         seen = max(seen, now.sum() / (math.pi * radius ** 2))
         if left > worst:

@@ -166,7 +166,7 @@ vec3 lampsInView(vec3 color, vec3 from, vec3 dir, inout float depth) {
         if (past || shape || along <= 0. || along > nearest || off2 > wide*wide) continue;
         // Its light, spread over the disk that is drawn.
         vec3 seen = s.light*beamShare(s,-dir)/(PI*wide*wide);
-        if (movesNow(s)) bodyMoves = bodyShows = true;
+        if (movesNow(s)) showBody(s.own);
         if (wide <= s.radius) { color = seen; nearest = depth = along; }
         else color += seen;
     }
