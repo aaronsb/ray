@@ -625,7 +625,7 @@ int nearsShapes(ivec2 block) {
 
 Ray getCameraRay(vec2 uv) {
     vec3 forward = normalize(pc.camTarget - pc.camPos);
-    vec3 right = normalize(cross(forward, vec3(0, 1, 0)));
+    vec3 right = normalize(cross(forward, cam.camUp.xyz));
     vec3 up = cross(right, forward);
 
     float aspect = float(pc.width) / float(pc.height);
@@ -1869,7 +1869,7 @@ bool placeLive(uint i, out vec3 p, out vec3 n) {
     liveCenter[i] = vec4(p,.99*unpackUnorm4x8(s.image).a);
     vec3 d = p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
     if (dot(d,n) > 0.) n = -n; // light the side in view
-    vec3 right = normalize(cross(forward,vec3(0.,1.,0.))), down = cross(forward,right);
+    vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), size = 3.*sqrt(cov[0][0]+cov[1][1]+cov[2][2]);
     vec2 q = vec2(dot(d,right),dot(d,down)), screen = vec2(pc.width,pc.height);
     float focal = screen.y/cam.prevCamPos.w;
@@ -2195,7 +2195,7 @@ void main() {
     // axial depth.
     int samples = !glossy && cam.projector.w > 0. ? int(clamp(cam.lensSamples, 2u, 8u)) : 1;
     vec3 forward = normalize(pc.camTarget - pc.camPos);
-    vec3 right = normalize(cross(forward, vec3(0,1,0)));
+    vec3 right = normalize(cross(forward, cam.camUp.xyz));
     vec3 up = cross(right, forward);
     // Reuse conservative misses for primary visibility only. Secondary rays
     // can leave the pupil bounds, including shadows on the floor.

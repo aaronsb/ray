@@ -166,6 +166,20 @@ def test_empty_space(folder):
             brightest = max(high for low, high in shot.convert("RGB").getextrema())
     assert brightest < 4, f"Old splats show in empty space, up to {brightest} of 255"
     print(f"Empty space stays black after a look at {drawn[1]} splats, {brightest} at most. Trees and splats on the way there: {left}.")
+def test_no_camera_line(folder):
+    # The camera that Ray starts with when a scene names none has its place on
+    # the planet too, close to the point where the scene starts.
+    scene = folder / "bare.scene"
+    scene.write_text(f'(include "{Path("scenes/planet/world.inc").resolve()}")\n')
+    with Viewer(scene) as viewer:
+        picture = folder / "bare.png"
+        found = here(viewer, picture)
+        for name, a, b, most in zip(FIELDS, found, VALLEY, (.05, .05, 2000), strict=False):
+            assert abs(a - b) < most, f"{name} is {a}, far from the start of the scene"
+        low = VALLEY[:2] + (900,) + VALLEY[3:]
+        viewer.send("goto", address(low))
+        check(here(viewer, picture), low, "The first frame there without a camera line")
+    print("A planet scene without a camera line starts at its start.")
 
 
 if __name__ == "__main__":
@@ -173,3 +187,4 @@ if __name__ == "__main__":
         test_goto(Path(folder))
         test_goto_on_foot(Path(folder))
         test_empty_space(Path(folder))
+        test_no_camera_line(Path(folder))
