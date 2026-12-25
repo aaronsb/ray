@@ -167,11 +167,13 @@ def dark_sky(first, rest, last, seen):
 
 
 def dark_spots(first, rest):
-    """Pixels darker than at rest by more than 20 over 7 x 7 of them, which takes out single leaves.
+    """Pixels darker by more than 20, over 7 x 7 of them, than all within 9 x 9 at rest.
 
-    Among crowns there is no telling what the last picture knew about a place."""
+    The mean takes out single leaves. Coarser splats mix what is side by side, so
+    they are never darker than the darkest nearby, as a hole is. Among crowns there
+    is no telling what the last picture knew about a place."""
     a, b = (image.convert("L").filter(ImageFilter.BoxBlur(3)) for image in (first, rest))
-    return ImageChops.subtract(b, a).point(lambda v: 255 * (v > 20)).histogram()[255]
+    return ImageChops.subtract(b.filter(ImageFilter.MinFilter(9)), a).point(lambda v: 255 * (v > 20)).histogram()[255]
 
 
 def test_first_frame(folder, moves=tuple(MOVES)):
