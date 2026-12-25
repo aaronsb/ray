@@ -1912,6 +1912,8 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     mark(cmd, "sunrays");
 }
 
+bool RayRenderer::drawsLevels() const { return m_levelPass && m_levelPass->count; }
+
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &p = *m_levelPass;
     auto &v = p.view.view;

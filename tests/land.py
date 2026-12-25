@@ -175,6 +175,33 @@ def test_sun_behind_cloud(directory):
     assert abs(seen[2]) < 4, "the sun shows through a thick cloud"
 
 
+def test_sun_in_haze(directory):
+    # A low sun is orange, and thick haze around it glows white. The disc lost
+    # green and blue to fit the display, and came out darker than the glow.
+    world = Path("scenes/planet/world.inc").resolve()
+    eye = 0, 3000, 900  # above the hills, and next to no clouds
+    for up in (2, 5, 10, 20):
+        turn, lift = math.radians(218), math.radians(up)
+        target = tuple(e + 1000 * k for e, k in zip(eye, (math.cos(lift) * math.sin(turn), math.sin(lift), math.cos(lift) * math.cos(turn))))
+        picture = capture(directory, """(include "%s")
+(planet (weather fair) (cover 0.05))
+(sun (azimuth 218) (elevation %g) (color 1.0 0.83 0.58) (intensity 3.6) (ambient 0.34) (radius 0.27) (haze 0.0001))
+(camera (at %g %g %g) (target %.3f %.3f %.3f))
+(render (focal-length 200))
+""" % (world, up, *eye, *target), 60)
+        x, y, degree = picture.width // 2, picture.height // 2, picture.height * 200 / 24 * math.pi / 180
+        disc, ring = [], []
+        for j in range(-int(.6 * degree), int(.6 * degree) + 1):
+            for i in range(-int(.6 * degree), int(.6 * degree) + 1):
+                off = math.hypot(i, j) / degree
+                if off < .23 or .33 < off < .5:
+                    (disc if off < .23 else ring).append(picture.getpixel((x + i, y + j)))
+        darkest = [min(p[k] for p in disc) for k in range(3)]
+        beside = [sum(p[k] for p in ring) / len(ring) for k in range(3)]
+        print("sun in haze, %d degrees up: darkest %s, its glow %.0f %.0f %.0f" % (up, darkest, *beside))
+        assert all(d > b - 2 for d, b in zip(darkest, beside)), "the sun is darker than its own glow"
+
+
 def cover(picture, lens):
     """The light in a picture, by how much of the view each pixel sees."""
     focal, light = picture.height * lens / 24, 0
@@ -237,5 +264,6 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_sun_behind_cloud, test_cover_at_edge):
+                     test_cloud_before_glass, test_sun_behind_cloud, test_sun_in_haze,
+                     test_cover_at_edge):
             test(Path(temp))

@@ -113,16 +113,15 @@ void main() {
         vec4 seen=gathered(imageLoad(geometry,pixel)); // here clouds do not count
         vec3 rgb=over.rgb+(1.-over.a)*under.rgb;
         if(primary[j+3u]!=0u && show==0u) {
-            // The sky under the splats is pressed for the display, which leaves
-            // no more of the sun than of a white wall. So add its true light, and
-            // press it again before leaves take their part of the pixel. A gap of
-            // a tenth then is a tenth as bright, and does not glitter.
-            vec3 light=pow(rgb,vec3(2.2)), sun=light;
+            // The sky under the splats came without the sun. Add its true light
+            // to the light from before the curve, and press it again before
+            // leaves take their part of the pixel. A gap of a tenth then is a
+            // tenth as bright, and does not glitter.
+            vec3 light=pow(rgb,vec3(2.2));
+            float glow=max(1.e-6,max(light.r,max(light.g,light.b)));
+            vec3 sun=light*freePeak(glow)/glow+discShare(1.-over.a,uintBitsToFloat(primary[j+1u]),seen.a)*unpackLight(primary[j+3u]);
             float peak=max(sun.r,max(sun.g,sun.b));
-            sun*=freePeak(peak)/max(peak,1.e-6);
-            sun+=discShare(1.-over.a,uintBitsToFloat(primary[j+1u]),seen.a)*unpackLight(primary[j+3u]);
-            peak=max(sun.r,max(sun.g,sun.b));
-            sun*=pressPeak(peak)/max(peak,1.e-6);
+            for(int k=0;k<3;++k) sun[k]=discChannel(light[k],glow,sun[k],peak);
             rgb=pow(mix(light,sun,discOpen(seen.a)),vec3(1./2.2));
         }
         imageStore(displayImage,pixel,vec4(rgb,1.));

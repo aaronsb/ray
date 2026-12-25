@@ -10,11 +10,24 @@ float freePeak(float shown) {
     return over > 0. ? (.75-.5*over)/(1.-over) : shown;
 }
 
-// The disc of the sun behind Gaussians. The color of the sky holds it at 20,
-// which is white already. Behind cloud the rest counts: the true disc is about
-// 100,000 times as bright as a cloud in the sun, but the light that droplets
-// scatter forward drowns it at a depth of 10 to 12, and with 50 it ends there.
+// The disc of the sun, which pass 7 of splat_resolve.comp lays over the sky and
+// behind the clouds. airDisk() gives it 20. The true disc is about 100,000 times
+// as bright as a cloud in the sun, but the light that droplets scatter forward
+// drowns it at a depth of 10 to 12, and with 50 times 20 it ends there.
 const float discBehind = 50.;
+// One channel of the disc for the display. `light` is the picture without the
+// sun and `glow` its brightest channel, `sun` and `peak` are the same with the
+// sun and not pressed yet. A low sun is orange, and pressing by the brightest
+// channel takes green and blue from it, so that it would be darker than a white
+// glow around it. The brighter the glow, the more each channel goes its own way,
+// which turns the sun white, and none ever falls below the glow. That counts for
+// the sun's part of the light alone, so nothing changes where none comes by.
+float discChannel(float light, float glow, float sun, float peak) {
+    float t = glow < .6 ? 0. : glow > .95 ? 1. : (glow-.6)/.35, part = 1.-freePeak(glow)/peak;
+    float white = part > 0. ? part*t*t*(3.-2.*t) : 0.;
+    float hue = sun*pressPeak(peak)/peak, shown = hue+white*(pressPeak(sun)-hue);
+    return shown > light ? shown : light;
+}
 // How much of a pixel leaves and other matter leave open to the sun. `solid` is
 // what they cover, and Gaussians never cover a pixel quite.
 float discOpen(float solid) { return solid < .97 ? 1.-solid/.97 : 0.; }
