@@ -13,12 +13,18 @@ from live_splats import Viewer
 
 SCENE = Path("scenes/planet/continents.scene")
 DEGREES, SECONDS, STEPS = 6, .4, 48
+SWITCHES = 1500  # in all six turns: about 400 where things keep their level, over 4,000 where they do not
 REFRESH = 1000 / 120  # ms, where the log does not name it
 
 
 def frames(text):
     """Width of the splats in pixels and their number, for each frame."""
     return [(float(w), int(n)) for w, n in re.findall(r"^levels used ([\d.]+) splats (\d+) ", text, re.M)]
+
+
+def switched(text):
+    """How often a tree or cloud changed its level, in all frames together."""
+    return sum(int(n) for n in re.findall(r"^levels used .* switched (\d+)$", text, re.M))
 
 
 def times(text):
@@ -60,12 +66,13 @@ def test_small_turns_keep_detail(folder):
     refresh = float((re.findall(r" ms [\d.]+ of ([\d.]+)", text) or [REFRESH])[0])
     spent = statistics.median(times(text) or [float("inf")])
     widths = [w for w, _ in frames(text)] or [width]
-    print(f"at rest {splats} splats of {width} px, in turns {min(widths)} to {max(widths)} px and {spent:.2f} ms of {refresh:.2f}")
+    print(f"at rest {splats} splats of {width} px, in turns {min(widths)} to {max(widths)} px and {spent:.2f} ms of {refresh:.2f}, {switched(text)} changes of level")
     if spent > 15:  # as in SplatRoom::step(), for an eye that stays in its place
         print("not tested: this card has no time left in this view")
         return
     assert splats > 2.2e6, "the window is too small for the limit to matter"
     assert max(widths) <= 1.05 * width, f"splats grew from {width} to {max(widths)} px in a turn on the spot"
+    assert switched(text) <= SWITCHES, f"trees and clouds changed their level {switched(text)} times"
 
 
 if __name__ == "__main__":
