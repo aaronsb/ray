@@ -2,6 +2,8 @@
 
 Run it from the project root with Pillow. A folder as argument keeps the pictures,
 and names after it choose among the moves.
+Run it in two sizes: about 2280 x 1167, as people use it, and 960 x 540, where
+the moves among the crowns find the fault. In the large one they do not.
 """
 from pathlib import Path
 import contextlib
