@@ -1,6 +1,6 @@
 # ADR-024: Worlds classified from where one stands, and stars
 
-> Working draft. The four questions exist as code on `explore/sea` and nothing draws from them. Ray has one planet, the Earth in size and air, and one sun. Values, calculations and sources are on [a page of figures](../generated-world.md#standpoints).
+> Working draft. The four questions exist as code on `explore/standpoint` and nothing draws from them. Ray has one planet, the Earth in size and air, and one sun. Values, calculations and sources are on [a page of figures](../generated-world.md#standpoints).
 
 Status: Draft
 Date: 2026-12-23
@@ -35,41 +35,46 @@ Points 2 and 3 are the operator's direction of 25 December 2026. Whether somethi
 | Question | Answers | Limit |
 | --- | --- | --- |
 | What falls and pools here? | A substance, and *wet*, *dry*, *frost* or *bare* | Wet if it lies there as a liquid. Dry if more could rise than falls. Frost if it only goes between solid and gas. The freezing and boiling points at the local pressure decide |
-| Which lines does it cross, and on which clock? | None, *freezes and melts*, or *settles and leaves* for frost without a liquid, each *by day*, *by year* or *by place* | The freezing point of each substance, and the warmth at which its vapor settles. The larger of the two clocks. By place where the star never moves in the sky |
+| Which lines does it cross, and on which clock? | None, *freezes and melts*, or *settles and leaves* for frost without a liquid, each *by day*, *by year* or *by place* | The freezing point of each substance, and the warmth at which its vapor settles. Each line has its own clock: crossed within a day, or only between seasons. By place where the star never moves in the sky |
 | Does the air even out sun and shade? | *Yes* or *no* | How long the air keeps its warmth, against the length of the day |
 | Where does the heat come from? | *Star*, *below* or *both* | Both if neither gives more than three times the other |
 
-Wet or dry is a balance: the rain of a year against what the light at the ground could lift. Köppen's limit of dryness stays out of it, since it was fitted to plants. The limit of three is ours, and so is the rule that rain reaches the ground if the air there is at least a third full. What one stands on (rock, ice, a liquid) comes from the ground layer and completes the class.
+Wet or dry is a balance: the rain of a year against what the light could lift, after what the ground radiates away. Köppen's limit of dryness stays out of it, since it was fitted to plants. The limit of three is ours, and so is the rule that rain reaches the ground if the air there is at least a third full. What one stands on (rock, ice, a liquid) comes from the ground layer and completes the class.
 
 **Lines replace the sizes of the swing,** which were *even* below 10 degrees and *strong* above 50. Those limits were ours, and nothing in matter changes at them. The swing stays a number beside the class, since a desert with 40 degrees and a rain forest with 15 may both cross no line.
 
 **So the third question belongs to the class again.** It is a cause of the swing: air that keeps its warmth for 32 days, as on Earth, evens out a day, and on Mars it keeps it for .7 of a day. But where nothing can freeze or fall there is no line to cross, and then only the air tells Venus from the Moon. The fourth question adds what the others miss: Io's volcanoes, Neptune, and worlds without a star.
 
-**Tried on the thirteen bodies below:** Venus and the Moon stay apart, and so do Uranus and Neptune, Io's equator and its poles, and the two sides of WASP-43 b. 24 Themis and the Moon get the same class until the ground, ice or rock, completes it. Titan is wrong: methane would freeze toward its poles every winter, where lakes are seen. `standpoint.h` still gives the older words with the sizes of the swing.
+**Tried on the thirteen bodies below:** Venus and the Moon stay apart, and so do Uranus and Neptune, Io's equator and its poles, and the two sides of WASP-43 b. On Mars water settles and leaves by day, and carbon dioxide by day from 37 degrees and by year from 60. The Moon, 24 Themis and 93 % of Ganymede get the same class, until the ground, ice or rock, completes it. Two results are wrong. Methane would freeze toward Titan's poles every winter, where lakes are seen, and the Earth gets no ice that stays. `standpoint.h` still gives the older words with the sizes of the swing.
 
-**Could the [phase diagrams](https://en.wikipedia.org/wiki/Phase_diagram) alone give the class?** The same bodies were tried with nothing but warmth, pressure and vapor at the ground:
+**Could the [phase diagrams](https://en.wikipedia.org/wiki/Phase_diagram) alone give the class?** The same bodies were tried with nothing but warmth, pressure and vapor at the ground. Nine agreed with the class that the code gives. Three of them, Io, Mars and WASP-43 b, agree by construction, since the code decides their frost by the same comparison. Titan got no rain, and neither did the tropics of the Earth, but there the trial used the same vapor at every latitude. Then air was lifted from the bottom, with its vapor:
 
-- Right for nine: Io, Mars, Saturn, Uranus, Neptune, WASP-43 b, and Venus, Jupiter at 1 bar and the Moon, where nothing falls.
-- Wrong for two: no rain on Titan, and none on the Earth within 19 degrees of the equator. Rain forms higher up, where it is colder, so the diagram has to be read along the column of air.
-- Not enough for two, Ganymede and 24 Themis. Their ice is solid everywhere, and what shows depends on how much is lost in a billion years.
+| Body | How full at the bottom | Gets full on the way up | Drops arrive |
+| --- | ---: | --- | --- |
+| Earth, mean | .71 | At 282 K and .94 bar | Yes |
+| Titan | .48 | At 86 K and 1.10 bar | Yes |
+| Jupiter, from 1 bar | .15 | At 150 K and .73 bar | No |
+| Venus | .00008 | At 327 K and .86 bar | No |
+
+So *what falls* takes two readings: does air that rises get full, and do the drops survive the way down? The rule of a third full answers the second. It is a guess that fits these four. Phases say nothing about how much ice is lost in a billion years, which decides what shows on Ganymede and 24 Themis.
 
 ### From an icy asteroid to a hot Jupiter
 
-| Body | What falls | Swing | Air evens | Heat | Standpoints |
+| Body | What falls | Lines crossed, and the swing | Air evens | Heat | Standpoints |
 | --- | --- | --- | --- | --- | --- |
-| 24 Themis, an icy asteroid | Nothing, but it is made of ice | 104 to 217 K by day | No | Star | Bare, with frost only around the poles |
-| Moon | Nothing | 96 to 386 K by day | No | Star | One, but for dark holes at the poles |
-| Ganymede | Frost of water | 85 to 148 K by day | No | Star | Bare dark ice, and frost beyond 69 degrees. Really beyond 40 |
-| Io | Frost of sulfur dioxide | 94 to 126 K by day | No | Star, and below at volcanoes | Two, and distance to a volcano tells more than latitude |
-| Mars | Frost of water, and of carbon dioxide beyond 37 degrees. Really beyond 50 | Strong, by day | No | Star | Three. [An atlas](https://phys.org/news/2021-03-pocket-mars-atlas-red-planet.pdf) has thirteen |
-| Earth | Water | By day in the tropics, by year elsewhere | Yes | Star | The 30 of Köppen and Geiger, and the sea |
-| Titan | Methane | A few degrees, by year | Yes | Star | Dry everywhere. Really wet with lakes toward the poles |
-| Venus | Nothing that reaches the ground | Even | Yes | Star | One |
-| Jupiter, at 1 bar | Nothing, below the clouds of ammonia | Even | Yes | Both | One |
-| Saturn, at 1 bar | Ammonia, inside its clouds | Even | Yes | Both | As above |
+| 24 Themis, an icy asteroid | Nothing, but it is made of ice | None. 104 to 217 K by day | No | Star | Bare, with frost only around the poles |
+| Moon | Nothing | None. 96 to 386 K by day | No | Star | One, but for dark holes at the poles |
+| Ganymede | Frost of water | None. 85 to 148 K by day | No | Star | Bare dark ice, and frost beyond 69 degrees. Really beyond 40 |
+| Io | Frost of sulfur dioxide | Sulfur dioxide by day, up to 34 degrees. 94 to 126 K | No | Star, and below at volcanoes | Two, and distance to a volcano tells more than latitude |
+| Mars | Frost of water, and of carbon dioxide beyond 37 degrees. Really beyond 50 | Water by day. Carbon dioxide by day from 37 degrees, and by year from 60. 169 to 279 K at the equator | No | Star | Three. [An atlas](https://phys.org/news/2021-03-pocket-mars-atlas-red-planet.pdf) has thirteen |
+| Earth | Water | Water by year, from 28 degrees | Yes | Star | Three on land: wet, dry, and dry without frost. Inside them the 30 of Köppen and Geiger. And the sea |
+| Titan | Methane | Methane by year, from 39 degrees. Really none | Yes | Star | Dry everywhere. Really wet with lakes toward the poles |
+| Venus | Nothing that reaches the ground | None | Yes | Star | One |
+| Jupiter, at 1 bar | Nothing, below the clouds of ammonia | None | Yes | Both | One |
+| Saturn, at 1 bar | Ammonia, inside its clouds | None | Yes | Both | As above |
 | Uranus, at 1 bar | Methane, near its clouds | Even | Yes | Star | As above |
 | Neptune, at 1 bar | Methane, near its clouds | Even | Yes | Both | As above |
-| WASP-43 b, a hot Jupiter | Clouds, probably of rock, at night | By place: 1,970 K below the star, 930 K on the side of night. Measured, 1,520 and 870 K as means of a side | No | Star | Two: a glowing side, and a dark one under cloud |
+| WASP-43 b, a hot Jupiter | Clouds, probably of rock, at night | Rock, by place: 1,970 K below the star, 930 K on the side of night. Measured, 1,520 and 870 K as means of a side | No | Star | Two: a glowing side, and a dark one under cloud |
 
 All of this but the Earth's classes comes out of one function that names no body ([values and sources](../generated-world.md#standpoints)). "Really" marks where it differs from what is known. For the Moon 95 to 390 K are measured.
 
@@ -77,7 +82,8 @@ All of this but the Earth's classes comes out of one function that names no body
 
 - **The Earth is no evidence.** Köppen's classes come out unchanged because they are taken over.
 - **Giants.** Heat from below tells Neptune from Uranus. Jupiter and Saturn differ only by where 1 bar lies in the clouds.
-- **Ice** is wrong three times. 24 Themis is reported to have it all over, and Ganymede's caps reach further, since particles from outside spread the frost. What brings ice up or carries it around is not among the questions.
+- **The Earth gets no ice that stays,** so Antarctica is missing. Its poles come out with rain that freezes in winter and melts in summer.
+- **Ice** is wrong three times on other bodies. 24 Themis is reported to have it all over, and Ganymede's caps reach further, since particles from outside spread the frost. What brings ice up or carries it around is not among the questions.
 - **Titan's poles stay dry,** because wet or dry depends on where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
 - **The Moon and Mercury** get the same name. Only the ground may tell them apart to the eye.
 
@@ -99,7 +105,7 @@ A value is on the list only if it changes the picture.
 | Substance and age of the surface | Color, broken pieces, craters |
 | Length of a day, tilt, or locked to its star | How the sun moves, seasons, a side of endless night |
 
-**A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, with no air to even out its day*. The Earth is a *world with a sea of water, its land dry and cold*, since groups B and D have 30 and 25 % of it.
+**A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, with no air to even out its day*. The Earth is a *world with a sea of water, its land dry, with and without frost in winter*. That comes from a trial with the same rain everywhere, so it waits for a climate. Köppen's groups may follow as a second line: B has 30 % of the land and D 25.
 
 **"Ocean"** is a liquid with one level for the whole body, open to the sky. One [below ice](https://ntrs.nasa.gov/citations/20190000935) is a *buried ocean* and no part of a name, since nobody stands at it.
 

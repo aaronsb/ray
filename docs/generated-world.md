@@ -249,7 +249,7 @@ SpaceEngine's scheme is known here from a summary and was not read at its source
 
 ## Standpoints
 
-For the table in ADR-024. `standpoint.h` on `explore/sea` works the answers out, and its test holds the values of thirteen bodies. Without air it follows light on turning ground, its glow, and heat that goes into the ground and comes back, for a place on the equator at the mean distance from the star:
+For the table in ADR-024. `standpoint.h` on `explore/standpoint` works the answers out, and its test holds the values of thirteen bodies. Without air it follows light on turning ground, its glow, and heat that goes into the ground and comes back, for a place on the equator at the mean distance from the star:
 
 | Body | Reflects | Thermal inertia, J/m²/K/√s | Day, hours | Coldest and warmest, K | Compare |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -264,6 +264,7 @@ For the table in ADR-024. `standpoint.h` on `explore/sea` works the answers out,
 - **Holes without sun** at the poles of the Moon go down to [25 K](https://www.diviner.ucla.edu/science), with next to no swing. The code gives 24 K, from the .018 W/m² that come from below. They are a class of their own.
 - **Mars** has frost of carbon dioxide down to about 50 degrees of latitude in winter, where it freezes at about 148 K ([a review of 2024](https://link.springer.com/article/10.1007/s11214-024-01128-4), read as a search result). That is up to 23 % of the ground. The code has it beyond 37 degrees, on 40 %.
 - **How the code decides what falls.** Without much air, a substance settles as frost where the ground gets colder than its vapor allows. With air it falls where the air is at least a third full of it, which is a guess. It is dry if the light that reaches the ground could lift more than falls. Ice in the ground shows where less than a meter of it is lost in a billion years.
+- **What the light could lift** is what is left at the ground after the ground has radiated heat away. Over the land of the Earth that is 70 W/m² and over its seas 117 ([Wild and others 2015](https://link.springer.com/article/10.1007/s00382-014-2430-z), read as an abstract). Of the 236 W/m² that the Earth takes in, land has .30 and the whole ball .45, so a planet without a sea needs the smaller share. It is a mean: a wet forest keeps more, and a bright desert less.
 - **Titan** gets .07 mm of rain a day in Olcott's model. That is about 11 kg on a square meter in one of our years, less than the 17 kg that the light could lift even at the poles. That number rests on a guess, that .5 W/m² reach the ground on average. The poles are wet because the air carries methane there and the ground lets it run there.
 - **From memory, and to be checked:** the shares and heats of the vapors, the share of light that reaches the ground of Titan, the wind of WASP-43 b, its light and its size.
 - **Dunes on Titan** cover 17 % of it, mostly within 30 degrees of the equator ([Lopes and others 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7271969), read as a search result).
