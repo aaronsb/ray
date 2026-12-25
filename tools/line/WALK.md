@@ -2,7 +2,7 @@
 
 You look at a star, change it, and then stand on one of its planets in the new light. `undo` takes back every change, and `help` lists all words.
 
-Type into the large line at the bottom of the window. A click does the same as a word. Each answer has one short line, and a click on the triangle before it shows the rest.
+Type into the large line at the bottom of the window. A click does the same as a word. A long answer is cut to one line, and a click on the small triangle before it opens the rest.
 
 ## 1. A star drawn from dice
 
