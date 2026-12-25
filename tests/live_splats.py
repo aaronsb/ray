@@ -42,6 +42,7 @@ def write_room(folder):
 
 class Viewer:
     """Ray in its own window, driven by the commands of the editor."""
+    expected = set()  # validation errors that a test cannot avoid
 
     def __init__(self, scene, *options, **more):
         self.log = open(scene.with_suffix(".log"), "w+")
@@ -114,7 +115,8 @@ class Viewer:
         self.stop()
         if kind is None:
             assert alive, "Ray stopped early:\n" + text
-            assert not gpu.reports(text), gpu.reports(text)
+            found = set(gpu.reports(text)) - self.expected
+            assert not found, found
 
 
 def difference(a, b):
@@ -378,6 +380,54 @@ def test_reload(folder):
     print("A scene loads again three times in its own window.")
 
 
+def test_stats_on_the_window_alone(folder):
+    """The figures stand in the upper right corner of the window, and in no file."""
+    scene = folder / "stats.scene"
+    # The sphere keeps to the left, since its light settles for a while.
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0)) (background 0.6 0.7 0.8)
+(sun (azimuth 40) (elevation 50) (intensity 1) (ambient 0.3))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (sphere (at -0.9 0 0) (r 0.4)) white)
+""")
+    window = folder / "window.png"
+
+    def corner(path):
+        with Image.open(path) as shot:
+            return shot.convert("RGB").crop((shot.width - 189, 0, shot.width, shot.height))
+
+    with Viewer(scene, RAY_GRAB_WINDOW=str(window)) as viewer:
+        # QVulkanWindow::grab() takes memory for its copy of the window that does not fit.
+        viewer.expected = {"VUID-vkAllocateMemory-deviceCoherentMemory-02790", "VUID-vkBindImageMemory-memory-01047"}
+
+        def pair(name, there, *commands):
+            """The corner of a saved picture, once the window has the figures or has none."""
+            for command in commands:
+                viewer.send(*command)
+            path = folder / f"{name}.png"
+            box = None
+            for _ in range(40):  # they come up to a quarter of a second after the command, or later on a busy computer
+                time.sleep(.5)
+                window.unlink(missing_ok=True)
+                viewer.send("save-image", str(path))
+                viewer.wait(window.exists)
+                time.sleep(.2)
+                saved, shown = corner(path), corner(window)
+                # Green alone, since Qt's grab of the window can have red and blue swapped.
+                box = ImageChops.difference(saved, shown).getchannel("G").point(lambda v: 255 * (v > 24)).getbbox()
+                if bool(box) == there:
+                    return saved, box
+            raise AssertionError(f"{name}: the window differs from the picture in {box}")
+
+        plain, _ = pair("plain", False)
+        for name, commands in {"on": [("stats", True)], "loaded again": [("reload",)], "toggled": [("stats",), ("stats",)]}.items():
+            saved, box = pair(name, True, *commands)
+            assert box[:2] == (12, 12) and box[2] == 177 and box[3] > 40, (name, box)
+            assert max(high for _, high in ImageChops.difference(saved, plain).getextrema()) < 8, f"{name}: figures in a saved picture"
+        pair("off", False, ("stats", False))
+    print("The figures are on the window and in no saved picture.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_live_splats(Path(folder))
@@ -387,3 +437,4 @@ if __name__ == "__main__":
         test_leaves_without_sun(Path(folder))
         test_background_between_splats(Path(folder))
         test_reload(Path(folder))
+        test_stats_on_the_window_alone(Path(folder))

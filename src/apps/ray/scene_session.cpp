@@ -711,6 +711,12 @@ void SceneSession::showInspector(const Scene& scene) {
     antialias->setChecked(true);
     connect(antialias, &QCheckBox::toggled, this, [this](bool on) { command({"antialias",on}); });
     layout->addWidget(antialias);
+    auto* figures = switchFor("stats");
+    figures->setChecked(statsOnPicture);
+    connect(figures, &QCheckBox::clicked, this, [this, figures](bool on) {
+        if (!command({"stats", on})) figures->setChecked(!on);
+    });
+    layout->addWidget(figures);
     auto* shadows = switchFor("shadow-cache");
     shadows->setChecked(cachedShadows);
     connect(shadows, &QCheckBox::clicked, this, [this, shadows](bool on) {
@@ -928,6 +934,11 @@ void SceneSession::updateExposure(float stops, bool adapts) {
         QSignalBlocker block(value);
         value->setValue(stops);
     }
+}
+
+void SceneSession::updateStats(bool shown) {
+    statsOnPicture = shown;
+    if (auto* box = panel ? panel->findChild<QCheckBox*>("stats") : nullptr) box->setChecked(shown);
 }
 
 // The controls follow the renderer, whoever sent the command.

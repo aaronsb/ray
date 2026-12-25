@@ -551,7 +551,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = 24000000;
+    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = LiveLand::tileSplats;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
@@ -562,6 +562,8 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t plants = 0;              // of those instances, single plants
+    uint32_t seenFrame = UINT32_MAX;  // that wrote how far one can see through the splats
+    RayCamera seenView;               // of that frame, without the shift of a view at rest
     bool closes = true;               // the depths may stop camera rays, also those of a new buffer, which holds anything
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
@@ -570,6 +572,7 @@ struct RayRenderer::LevelPass {
     int sinceTurn = 1000;             // frames since the view last turned with the eye in its place
     float share = 1;                  // of the splats in view that nothing hides
     std::array<float, 8> asked{};     // splats in view for each of the last frames
+    std::array<float, 8> steps{};     // of the eye in the last frames, in meters
     int settling = 60;                // frames to go on drawing in a still view
     // Smoothing adds 1/16 of each frame, and after this many 1 % of an old
     // picture is left.
@@ -687,12 +690,14 @@ struct RayRenderer::LevelPass {
             return z >= -radius && std::abs(QVector3D::dotProduct(d, right)) <= wide * z + radius * sx &&
                    std::abs(QVector3D::dotProduct(d, down)) <= high * z + radius * sy;
         };
+        float closest = 1e9f; // to a tree
         const auto consider = [&](Spot &spot) {
             const uint32_t i = spot.instance;
             if (r.m_meshInstances[i].moves) spot = place(i, *spot.asset);
             const auto &a = *spot.asset;
             const float scale = spot.scale, radius = a.radius * scale, vary = spot.vary;
             const auto d = spot.at - eye;
+            closest = std::min(closest, d.length());
             const float pixels = scale * focal / std::max(.01f, d.length() - radius);
             const bool far = a.levels[0].sigma * pixels * vary < r.m_levelNear;
             changed |= bool(asSplats[i]) != far;
@@ -783,8 +788,27 @@ struct RayRenderer::LevelPass {
         };
         // The room for splats follows the time on the GPU, see splat_room.h.
         const bool moved = eye != lastEye || forward != lastForward;
+        // A step opens gaps between trees that the last view did not see through.
+        // The share knows those of flight, once its frames have been drawn. The
+        // longest step among them counts, or uneven frames would add them again.
+        const uint32_t ago = r.m_window->concurrentFrameCount();
+        const float step = r.m_frameMoved ? steps[(frame - 1) % steps.size()] : (eye - lastEye).length();
+        float usual = 0;
+        for (uint32_t k = ago; k < steps.size(); ++k) usual = std::max(usual, steps[(frame - k) % steps.size()]);
+        usual = std::min(usual, step);
+        steps[frame % steps.size()] = step;
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
+        // Nothing is known to be hidden in the part of the picture that the last
+        // view did not show, so there all splats count. This is roughly that
+        // part: a roll is left out. With another lens it is the whole picture. A
+        // sudden step adds what it opens, the more the closer the trees are. The
+        // first 2 % do not count: where hardly any splats show, the small
+        // differences between the steps of a flight would make the width swing.
+        const float ahead = std::max(.1f, QVector3D::dotProduct(lastForward, forward));
+        const float across = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, right)) / (ahead * 2 * wide)), along = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, down)) / (ahead * 2 * high));
+        const float opened = std::clamp((step - usual) / std::max(15.f, closest) - .02f, 0.f, 1.f);
+        const float fresh = seenView.filmScale == r.m_camera.filmScale ? 1 - (1 - across) * (1 - along) * (1 - opened) : 1;
         // A turn moves the eye by rounding only, which grows with the distance
         // from the origin, and a walk moves it by 1 cm in a frame.
         const bool stays = (eye - lastEye).length() <= std::max(.002f, 2.5e-7f * eye.length()) && (SplatRoom::keepsInTurn || !moved);
@@ -805,21 +829,22 @@ struct RayRenderer::LevelPass {
             for (const auto &v : visible) sum += v.asset->levels[pickFor(v, at)].count;
             return float(sum);
         };
-        const uint32_t ago = r.m_window->concurrentFrameCount();
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
             const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.5f); // above 1 where things keep a finer level
             share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
         used = std::max(used, least);
-        float expected = share * wanted(used);
+        const float shown = share + fresh * std::max(0.f, 1 - share); // held levels may bring the share above 1
+        const bool opens = shown > 1.1f * share; // much new comes into view, so what was asked for has to hold
+        float expected = shown * wanted(used);
         if (expected > .9f * room || (expected < SplatRoom::finerBelow(sinceTurn) * room && used > least)) {
             float low = least, high = 40;
             for (int k = 0; k < 10; ++k) {
                 const float middle = std::sqrt(low * high);
-                (share * wanted(middle) > .8f * room ? low : high) = middle;
+                (shown * wanted(middle) > .8f * room ? low : high) = middle;
             }
             // Finer again only bit by bit, which hides the change.
-            const float next = share * wanted(least) <= .8f * room ? least : high;
+            const float next = shown * wanted(least) <= .8f * room ? least : high;
             if (std::abs(next / used - 1) > .01f) settling = std::max(settling, blend);
             used = std::max(next, .9f * used);
         }
@@ -833,10 +858,11 @@ struct RayRenderer::LevelPass {
             const auto &levels = v.asset->levels;
             size_t level = pickFor(v, used);
             // A thing keeps its level until another suits it clearly better, or
-            // a small turn would switch it back and forth.
+            // a small turn would switch it back and forth. Only a finer one goes
+            // at once when much new comes into view.
             if (const size_t last = lastLevel[v.id]; last < levels.size()) {
                 const float width = std::max(finest, used / v.focus), at = levels[std::max(level, last)].sigma * v.pixels;
-                if (last + 1 == level ? at * hold > width : last == level + 1 && at < width * hold) level = last;
+                if (last + 1 == level ? !opens && at * hold > width : last == level + 1 && at < width * hold) level = last;
                 switched += level != last;
             }
             lastLevel[v.id] = uint8_t(level);
@@ -846,7 +872,7 @@ struct RayRenderer::LevelPass {
                 count += groups;
             });
         }
-        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu room %.0f ms %.2f of %.2f switched %u\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, room, r.m_gpuFrameMs, refresh, switched);
+        if (report) printf("levels used %.2f splats %u groups %u tested %u settling %d visible %zu share %.2f picks %u of %zu fresh %.2f closest %.0f room %.0f ms %.2f of %.2f switched %u\n", used, lastSeen[0], lastSeen[1], count, settling, visible.size(), share, drawn, mostPicked, fresh, closest, room, r.m_gpuFrameMs, refresh, switched);
         head[0] = drawn;
         head[1] = count;
         head[2] = frame;
@@ -1998,6 +2024,27 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     mark(cmd, "sunrays");
 }
 
+// Whether the frame before this one tells how far one can see through its
+// splats, in a view that m_prevCam holds, as flags for the shaders. Not after a
+// jump or another lens. The second says that the camera rests.
+uint32_t RayRenderer::levelsSeen(const QVector3D &eye) const {
+    if (!m_levelPass || !m_prevCamValid || m_levelPass->seenFrame + 1 != uint32_t(m_totalFrames)) return 0;
+    if (m_levelPass->seenView == m_restView) return 1048576 | 2097152;
+    return m_levelPass->seenView.filmScale == m_restView.filmScale && (eye - m_prevCam[0]).length() < 50 ? 1048576 : 0;
+}
+
+// For looking at one step: the pass after which recordLevels() ends.
+static int lastLevelPass() {
+    static const int last = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
+    return last;
+}
+
+// Splats have to lie over the picture. With an aperture above 0 the words that
+// tell pass 7 of the sun belong to the lens, and a view of the insides shows no light.
+bool RayRenderer::drawsSun() const {
+    return m_levelPass && m_levelPass->count && lastLevelPass() == 99 && m_render.aperture == 0 && showing() == Show::Picture;
+}
+
 // Camera rays stop where the splats of the last frame closed a pixel. With no
 // splats in view, no pass writes these depths again, and the last splats would
 // stay in the picture as dark shapes.
@@ -2023,7 +2070,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
         return;
     }
-    static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
+    const int stopAfter = lastLevelPass();
     if (stopAfter == 0) return;
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     constexpr auto read = VK_ACCESS_SHADER_READ_BIT, write = VK_ACCESS_SHADER_WRITE_BIT;
@@ -2069,8 +2116,22 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7;
+    if (drawsSun()) {
+        QVector3D sun;
+        m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
+        if (const float ahead = QVector3D::dotProduct(sun, v.forward); ahead > .05f) {
+            const QVector2D at(QVector3D::dotProduct(sun, v.right), QVector3D::dotProduct(sun, v.down));
+            // Toward the side of the picture the disc gets longer. Some more for the
+            // part of a pixel that a view at rest moves by.
+            const float reach = 1.2f * v.focal * std::tan(qDegreesToRadians(m_lights.sunAngularRadius())) / (ahead * ahead) + 4;
+            // This pass has no other use for the plane, and the sorting of the next frame wants none.
+            v.plane = {.5f * v.width + v.focal * at.x() / ahead, .5f * v.height + v.focal * at.y() / ahead, reach * reach, 0};
+        }
+    }
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    p.seenFrame = uint32_t(m_totalFrames), p.seenView = m_restView;
+    v.plane = {};
     p.closes = true;
     mark(cmd, "resolve");
 }
