@@ -42,6 +42,7 @@ def write_room(folder):
 
 class Viewer:
     """Ray in its own window, driven by the commands of the editor."""
+    expected = set()  # validation errors that a test cannot avoid
 
     def __init__(self, scene, **more):
         self.log = open(scene.with_suffix(".log"), "w+")
@@ -104,7 +105,8 @@ class Viewer:
         self.stop()
         if kind is None:
             assert alive, "Ray stopped early:\n" + text
-            assert not gpu.reports(text), gpu.reports(text)
+            found = set(gpu.reports(text)) - self.expected
+            assert not found, found
 
 
 def difference(a, b):
@@ -334,6 +336,43 @@ def test_reload(folder):
     print("A scene loads again three times in its own window.")
 
 
+def test_stats_on_the_window_alone(folder):
+    """The figures stand in the upper right corner of the window, and in no file."""
+    scene = folder / "stats.scene"
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0)) (background 0.6 0.7 0.8)
+(sun (azimuth 40) (elevation 50) (intensity 1) (ambient 0.3))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (sphere (at 0 0 0) (r 0.5)) white)
+""")
+    window = folder / "window.png"
+    with Viewer(scene, RAY_GRAB_WINDOW=str(window)) as viewer:
+        # QVulkanWindow::grab() takes memory for its copy of the window that does not fit.
+        viewer.expected = {"VUID-vkAllocateMemory-deviceCoherentMemory-02790", "VUID-vkBindImageMemory-memory-01047"}
+
+        def pair(name, *commands):
+            """A saved picture at rest, and where the window differs from it."""
+            for command in commands:
+                viewer.send(*command)
+            time.sleep(1.5)  # for the figures, which come four times a second
+            saved = viewer.image(folder / f"{name}.png")
+            viewer.wait(window.exists)
+            with Image.open(window) as shot:
+                off = ImageChops.difference(saved, shot.convert("RGB")).convert("L").point(lambda v: 255 * (v > 24))
+            window.unlink()
+            return saved, off.getbbox()
+
+        plain, nothing = pair("plain")
+        assert nothing is None, nothing
+        for name, commands in {"on": [("stats", True)], "loaded again": [("reload",)], "toggled": [("stats",), ("stats",)]}.items():
+            saved, box = pair(name, *commands)
+            assert box and box[0] > saved.width - 180 and box[1] < 20 and 5 < saved.width - box[2] < 20, (name, box, saved.size)
+            assert difference(saved, plain) < .2 and max(high for _, high in ImageChops.difference(saved, plain).getextrema()) < 24, name
+        saved, box = pair("off", ("stats", False))
+        assert box is None and difference(saved, plain) < .2, box
+    print("The figures are on the window and in no saved picture.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_live_splats(Path(folder))
@@ -342,3 +381,4 @@ if __name__ == "__main__":
         test_bodies_dropped_after_placing(Path(folder))
         test_background_between_splats(Path(folder))
         test_reload(Path(folder))
+        test_stats_on_the_window_alone(Path(folder))
