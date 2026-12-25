@@ -41,6 +41,19 @@ inline parametric::Quat turnTo(const Vec& x, const Vec& y, const Vec& z) {
     const auto q = turnOf(x, y, z);
     return parametric::Quat{float(q[0]), float(q[1]), float(q[2]), float(q[3])}.normalized();
 }
+// Where a place in a tile lies in the scene, by a matrix of worldFromLocal(),
+// which has three rows of four.
+inline QVector3D placeIn(const float* m, const QVector3D& at) {
+    return {m[0] * at.x() + m[1] * at.y() + m[2] * at.z() + m[3], m[4] * at.x() + m[5] * at.y() + m[6] * at.z() + m[7], m[8] * at.x() + m[9] * at.y() + m[10] * at.z() + m[11]};
+}
+// Whether the solid planet stands between a place in the scene and the sun.
+// Heights count from its surface, below the origin of the scene.
+inline bool behindPlanet(const QVector3D& p, const QVector3D& sun) {
+    constexpr double r = parametric::Planet::radius;
+    const double toward = double(p.x()) * sun.x() + double(p.y()) * sun.y() + double(p.z()) * sun.z() + r * sun.y();
+    // How far the light passes from the middle, against the radius, both squared.
+    return toward < 0 && double(p.x()) * p.x() + (p.y() + 2 * r) * p.y() + double(p.z()) * p.z() < toward * toward;
+}
 } // namespace land_math
 
 struct LandFrame {
