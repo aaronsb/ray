@@ -1,4 +1,5 @@
 #include "looks.h"
+#include "../climate/printed.h"
 #include "../climate/table.h"
 #include <QFile>
 #include <QJsonObject>
@@ -37,19 +38,9 @@ looks::Sun looks::sun(double kelvin, double light) {
     return {r / most, g / most, b / most, light * most};
 }
 
-// The same causes as in tools/climate/rows.cpp, read from what the generator printed.
 QString looks::snow(const QJsonArray& bodies, const QString& id) {
-    const auto body = find(bodies, id), round = around(body, bodies);
-    if (!value(body, "warmth").isDouble()) return {};
-    const auto of = [&](const char* name) { return value(body, name).toDouble(); };
-    climate::Body b;
-    b.period = value(round, "period").toDouble(), b.eccentricity = value(round, "eccentricity").toDouble();
-    b.light = of("light"), b.tilt = of("tilt"), b.day = of("day"), b.gravity = of("gravity"), b.faces = !value(body, "sun-day").isDouble();
-    b.pressure = of("pressure");
-    if (b.pressure > 0) b.nitrogen = of("nitrogen"), b.carbonDioxide = of("carbon-dioxide"), b.methane = of("methane"), b.airWeight = of("air-weight");
-    b.sea = of("sea"), b.volcanoes = of("volcanoes"), b.warm = value(body, "start").toString() == "warm";
-    if (const auto of = value(body, "sea-of"); of.isString()) b.falls = of.toString().toStdString();
-    const auto all = climate::climateOf(b);
+    if (!value(find(bodies, id), "warmth").isDouble()) return {};
+    const auto all = climate::climateOf(climate::fromPrinted(bodies, id));
     return all.outside.empty() ? QString::fromStdString(climate::snowTable(all)) : QString();
 }
 
