@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <thread>
@@ -21,11 +22,34 @@ static int failures = 0;
 static void check(bool ok, const char* what) {
     if (!ok) ++failures, printf("FAILED: %s\n", what);
 }
-static std::atomic<int> questions = 0, waiting = 0;
+static std::atomic<int> questions = 0, waiting = 0, atWork = 0, most = 0;
 static std::atomic<bool> hold = false; // the answer about tufts takes until somebody lets go
+struct Working {
+    Working() { for (int now = ++atWork, seen = most; now > seen && !most.compare_exchange_weak(seen, now);) {} }
+    ~Working() { --atWork; }
+};
 static Panel cloudAt(const PanelPlace& place) {
     ++questions;
+    const Working working;
+    if (!place.chosen.empty()) { // two clouds at one place, told apart by what is chosen
+        if (place.chosen == "slow") while (place.wanted()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (place.chosen == "tuft") {
+            ++waiting;
+            while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            --waiting;
+        }
+        Panel panel;
+        panel.title = place.chosen;
+        return panel;
+    }
     if (place.body == "broken") throw std::runtime_error("no such cloud");
+    if (place.body == "odd") throw 7;
+    if (place.body == "html" || place.body == "axis" || place.body == "nan") {
+        Panel panel;
+        panel.title = "<b>bold</b>", panel.rows = {{"<i>name</i>", "<u>value</u>", "<s>from</s>"}};
+        if (place.body != "html") panel.chart = Panel::Chart{"x", "y", {0, 0}, {place.body == "nan" ? NAN : 2e10, 1}, {}, {}, {}};
+        return panel;
+    }
     if (place.body == "tuft") {
         ++waiting;
         while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -41,10 +65,10 @@ int main(int argc, char** argv) {
     check(parametric::addPanel({"clouds", "Clouds", cloudAt}).empty(), "a panel from elsewhere can be added");
     QMainWindow window;
     QMenu menu;
-    QString where;
+    QString where, chosen;
     int steps = 0;
     bool moves = true;
-    addPanels(&window, &menu, [&] { return moves ? QString("wing@%1,-10.04,500,0,0").arg(43 + 1e-5 * ++steps, 0, 'f', 7) : where; });
+    addPanels(&window, &menu, [&] { return moves ? QString("wing@%1,-10.04,500,0,0").arg(43 + 1e-5 * ++steps, 0, 'f', 7) : where; }, [&](const QString& panel) { return panel == "clouds" ? chosen : QString(); });
     auto* dock = window.findChild<QDockWidget*>("cloudsDock");
     check(dock && window.findChild<QDockWidget*>("navigatorDock") && menu.actions().size() == 2, "each panel has a dock and a line in the menu");
     if (!dock) return 1;
@@ -90,8 +114,40 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 40; ++k) wait(20), only &= title->text() == "wing";
     check(only, "it does not show when the dock opens for the wing");
 
+    // The same with both at one place and one camera: only the choice differs.
+    where = "1@0,0,0,0,0", chosen = "tuft", hold = true;
+    check(until([] { return waiting > 0; }), "the tuft at one place is on its way");
+    chosen = "wing", questions = 0;
+    check(until([] { return questions > 0; }), "the wing at the same place is asked for");
+    hold = false;
+    check(until([] { return waiting == 0; }), "and the tuft arrives last there too");
+    only = true;
+    for (int k = 0; k < 40; ++k) wait(20), only &= title->text() == "wing";
+    check(only, "only the wing shows");
+
+    // Many choices in a row, each of which would take for ever.
+    most = 0;
+    for (int k = 0; k < 12; ++k) chosen = "slow", where = QString("%1@0,0,0,0,0").arg(k), wait(120);
+    chosen = "wing";
+    check(until([&] { return title->text() == "wing"; }) && until([] { return atWork == 0; }), "the last of many choices shows, and the others stop when nobody waits for them");
+    check(most <= 2, "no more than two are worked on at once");
+    chosen.clear();
+
+    const auto says = [&](const char* what) { return until([&] { for (auto* l : dock->findChildren<QLabel*>()) if (l->text().contains(what)) return true; return false; }); };
     where = "broken@0,0,0,0,0";
-    check(until([&] { for (auto* l : dock->findChildren<QLabel*>()) if (l->text().contains("no such cloud")) return true; return false; }), "a panel that fails says why");
+    check(says("no such cloud"), "a panel that fails says why");
+    where = "odd@0,0,0,0,0";
+    check(says("Clouds could not answer."), "also one that throws something odd");
+    where = "html@0,0,0,0,0";
+    check(until([&] { return title->text() == "<b>bold</b>"; }), "text from elsewhere arrives as it is");
+    for (auto* l : dock->findChildren<QLabel*>())
+        check(l->textFormat() == Qt::PlainText || (l->textFormat() == Qt::RichText && !l->text().contains("<u>") && !l->text().contains("<s>")), "and is never read as HTML");
+    where = "nan@0,0,0,0,0";
+    check(says("cannot be drawn"), "a chart without real numbers says so");
+    where = "axis@0,0,0,0,0";
+    const auto begun = std::chrono::steady_clock::now();
+    wait(700), dock->grab();
+    check(std::chrono::steady_clock::now() - begun < std::chrono::seconds(8), "an axis up to 2e10 does not hold up the window");
     dock->hide();
     wait(100);
     where = "wing@1,1,1,1,1";

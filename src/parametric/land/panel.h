@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,9 +31,17 @@ struct Panel {
     std::string note;
 };
 
-// Where to look: the name of the planet as in an address, degrees, and meters
-// above the zero level.
-struct PanelPlace { std::string body; double latitude = 0, longitude = 0, height = 0; };
+// What to show: the name of the planet as in an address, degrees, and meters
+// above the zero level. `chosen` is the key of what one has picked on the page.
+// Two things can stand at one place, so the place alone does not tell.
+struct PanelPlace {
+    std::string body;
+    double latitude = 0, longitude = 0, height = 0;
+    std::string chosen = {};
+    std::shared_ptr<const std::atomic<bool>> dropped = {};
+    // Whoever works for longer asks now and then whether anybody still waits.
+    bool wanted() const { return !dropped || !*dropped; }
+};
 
 // The panels that modules bring. `at` may take some milliseconds. It keeps
 // nothing, so any thread may call it.

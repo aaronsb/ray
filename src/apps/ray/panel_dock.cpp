@@ -16,6 +16,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -28,6 +29,26 @@ using parametric::PanelSource;
 namespace {
 
 QString text(const std::string& s) { return QString::fromStdString(s); }
+
+// At most eight round numbers from one end of an axis to the other.
+std::vector<double> ticksOf(double low, double high, bool whole = false) {
+    const double most = (high - low) / 7, ten = std::pow(10., std::floor(std::log10(most)));
+    double step = most <= ten ? ten : most <= 2 * ten ? 2 * ten : most <= 5 * ten ? 5 * ten : 10 * ten;
+    if (whole) step = std::max(1., step);
+    std::vector<double> out;
+    for (int k = 0; k < 9; ++k)
+        if (const double t = (std::ceil(low / step) + k) * step; t <= high) out.push_back(t);
+    return out;
+}
+// Whether a chart from somebody else can be drawn at all.
+bool drawable(const Panel::Chart& c) {
+    const auto good = [](const Panel::Point& p) { return std::isfinite(p.first) && std::isfinite(p.second) && std::abs(p.first) < 1e12 && std::abs(p.second) < 1e12; };
+    size_t points = 0;
+    const auto all = [&](const std::vector<Panel::Point>& line) { return points += line.size(), points <= 200000 && std::all_of(line.begin(), line.end(), good); };
+    return good(c.low) && good(c.high) && c.high.first - c.low.first > 1e-9 && c.high.second - c.low.second > 1e-9 && c.marks.size() <= 1000 &&
+           std::all_of(c.areas.begin(), c.areas.end(), [&](const auto& a) { return good(a.label) && all(a.edge); }) &&
+           std::all_of(c.lines.begin(), c.lines.end(), [&](const auto& l) { return all(l.points); }) && std::all_of(c.marks.begin(), c.marks.end(), [&](const auto& m) { return good(m.at); });
+}
 
 class ChartView : public QWidget {
   public:
@@ -105,11 +126,11 @@ class ChartView : public QWidget {
         }
         p.setClipping(false);
         p.setPen(frame), p.drawRect(in);
-        for (int t = int(std::ceil(c.low.first / 20)) * 20; t <= c.high.first; t += 20) {
+        for (const double t : ticksOf(c.low.first, c.high.first)) {
             const QString s = QString::number(t);
             p.drawText(QPointF(at({t, c.low.second}).x() - fontMetrics().horizontalAdvance(s) / 2., in.bottom() + line), s);
         }
-        for (int e = int(std::ceil(c.low.second)); e <= c.high.second; ++e) {
+        for (const double e : ticksOf(c.low.second, c.high.second, true)) {
             const QString s = QLocale(QLocale::English).toString(std::pow(10., e), 'g', 6);
             const double y = at({c.low.first, e}).y();
             p.drawLine(QPointF(in.left(), y), QPointF(in.left() + 5, y)), p.drawText(QPointF(in.left() - 6 - fontMetrics().horizontalAdvance(s), y + line / 3.), s);
@@ -121,13 +142,15 @@ class ChartView : public QWidget {
 
 class PanelView : public QWidget {
   public:
-    PanelView(const PanelSource& source, std::function<QString()> address) : source(source), address(std::move(address)) {
+    PanelView(const PanelSource& source, std::shared_ptr<QThreadPool> threads, std::function<QString()> address, std::function<QString(const QString&)> chosen)
+        : source(source), threads(std::move(threads)), address(std::move(address)), chosen(std::move(chosen)) {
         auto* all = new QVBoxLayout(this);
         QFont large = font();
         large.setPointSizeF(1.4 * large.pointSizeF()), large.setBold(true);
         title.setFont(large);
         for (auto* l : {&title, &words, &where, &note}) {
-            l->setWordWrap(true), l->setTextInteractionFlags(Qt::TextSelectableByMouse), all->addWidget(l);
+            // Plain, or text from elsewhere could be HTML and load a picture.
+            l->setTextFormat(Qt::PlainText), l->setWordWrap(true), l->setTextInteractionFlags(Qt::TextSelectableByMouse), all->addWidget(l);
             if (l == &where) all->addLayout(&rows), all->addWidget(&chart, 1);
         }
         title.setObjectName(text(source.id) + "Title");
@@ -135,64 +158,77 @@ class PanelView : public QWidget {
         ask.setInterval(250);
         ask.callOnTimeout([this] { look(); });
     }
+    ~PanelView() override { drop(); }
 
   protected:
     void showEvent(QShowEvent*) override { look(), ask.start(); }
-    void hideEvent(QHideEvent*) override { ask.stop(), coming.reset(), asked.reset(); }
+    void hideEvent(QHideEvent*) override { ask.stop(), drop(); }
 
   private:
     const PanelSource& source;
+    std::shared_ptr<QThreadPool> threads;
     std::function<QString()> address;
+    std::function<QString(const QString&)> chosen;
     QLabel title, words, where, note;
     QGridLayout rows;
     std::vector<std::array<QLabel*, 2>> labels; // name and value of each row
     ChartView chart;
     QTimer ask;
-    std::optional<QString> asked; // what the panel on its way or on show is about
+    struct Question { QString address, chosen; bool operator==(const Question& o) const { return address == o.address && chosen == o.chosen; } };
+    std::optional<Question> asked; // what the panel on its way or on show is about
     // An answer on its way. Whoever lets go of it never sees it, so one that
     // comes late cannot take the place of what one looks at by then.
     struct Answer {
-        QString address, subject;
+        Question about;
+        std::shared_ptr<std::atomic<bool>> dropped = std::make_shared<std::atomic<bool>>(false);
         std::mutex lock;
         std::optional<Panel> panel;
     };
     std::shared_ptr<Answer> coming;
-    // What a place is about: the name before its numbers. Within one planet an
-    // answer for a place just left is still welcome.
-    static QString subjectOf(const QString& address) { return address.section('@', 0, 0); }
-    QString here() const { return address ? address() : QString(); }
+    // An answer for a place just left on the same planet is still welcome. One
+    // for another planet, or for something else that was chosen, is not.
+    static bool alike(const Question& a, const Question& b) { return a.chosen == b.chosen && a.address.section('@', 0, 0) == b.address.section('@', 0, 0); }
+    Question now() const { return {address ? address() : QString(), chosen ? chosen(text(source.id)) : QString()}; }
 
-    void fetch(const QString& now) {
-        if (coming && coming->subject != subjectOf(now)) coming.reset(), asked.reset();
+    void drop() {
+        if (coming) *coming->dropped = true;
+        coming.reset(), asked.reset();
+    }
+    void fetch(const Question& about) {
+        if (coming && !alike(coming->about, about)) drop();
         if (!coming) return;
         std::optional<Panel> panel;
         if (std::lock_guard hold(coming->lock); true) panel.swap(coming->panel);
-        if (panel) show(*panel, std::exchange(coming, nullptr)->address);
+        if (panel) show(*panel, std::exchange(coming, nullptr)->about.address);
     }
     void look() {
-        const QString now = here();
-        fetch(now);
-        if (coming || asked == now) return;
-        asked = now;
+        const Question about = now();
+        fetch(about);
+        if (coming || asked == about) return;
+        asked = about, coming = std::make_shared<Answer>(), coming->about = about;
         parametric::PanelPlace place;
-        if (const auto at = Place::read(now.toStdString())) place = {at->body, at->latitude, at->longitude, at->height};
-        coming = std::make_shared<Answer>();
-        coming->address = now, coming->subject = subjectOf(now);
-        QThreadPool::globalInstance()->start([answer = coming, &source = source, place] {
+        if (const auto at = Place::read(about.address.toStdString())) place = {at->body, at->latitude, at->longitude, at->height};
+        place.chosen = about.chosen.toStdString(), place.dropped = coming->dropped;
+        threads->start([answer = coming, &source = source, place] {
+            if (!place.wanted()) return; // one that waited for a thread in vain
             Panel panel;
             try {
                 panel = source.at(place);
             } catch (const std::exception& e) {
-                panel.note = source.name + " could not answer: " + e.what();
+                panel = {}, panel.note = source.name + " could not answer: " + e.what();
+            } catch (...) {
+                panel = {}, panel.note = source.name + " could not answer.";
             }
             std::lock_guard hold(answer->lock);
             answer->panel = std::move(panel);
         });
-        QTimer::singleShot(30, this, [this] { fetch(here()); }); // soon, and not only at the next tick. A new question waits for that, or a moving camera would bring one every 30 ms
+        QTimer::singleShot(30, this, [this] { fetch(now()); }); // soon, and not only at the next tick. A new question waits for that, or a moving camera would bring one every 30 ms
     }
     void show(const Panel& panel, const QString& about) {
         title.setText(text(panel.title)), title.setVisible(!panel.title.empty()), words.setText(text(panel.words)), words.setVisible(!panel.words.empty());
-        where.setText(about), note.setText(text(panel.note));
+        where.setText(about);
+        const bool drawn = !panel.chart || drawable(*panel.chart);
+        note.setText(text(panel.note) + (drawn ? QString() : QString("\nThe chart holds numbers that cannot be drawn.")));
         // A label lays the whole panel out anew when its text changes, and does nothing when it stays.
         while (labels.size() > panel.rows.size()) {
             for (auto* l : labels.back()) delete l;
@@ -200,7 +236,7 @@ class PanelView : public QWidget {
         }
         while (labels.size() < panel.rows.size()) {
             const std::array both{new QLabel, new QLabel};
-            both[1]->setTextFormat(Qt::RichText), both[1]->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            both[0]->setTextFormat(Qt::PlainText), both[1]->setTextFormat(Qt::RichText), both[1]->setTextInteractionFlags(Qt::TextSelectableByMouse);
             for (int k : {0, 1}) both[k]->setWordWrap(true), both[k]->setAlignment(Qt::AlignTop), rows.addWidget(both[k], int(labels.size()), k);
             labels.push_back(both);
         }
@@ -210,19 +246,23 @@ class PanelView : public QWidget {
             labels[k][1]->setText("<b>" + text(r.value).toHtmlEscaped() + "</b> <small>" + text(r.from).toHtmlEscaped() + "</small>");
         }
         rows.setColumnStretch(0, 1), rows.setColumnStretch(1, 4);
-        chart.set(panel.chart);
+        chart.set(drawn ? panel.chart : std::nullopt);
     }
 };
 
 } // namespace
 
-void addPanels(QMainWindow* window, QMenu* menu, std::function<QString()> address) {
+void addPanels(QMainWindow* window, QMenu* menu, std::function<QString()> address, std::function<QString(const QString&)> chosen) {
+    // Two, so that a new choice need not wait for an old one, and no more, so
+    // that many choices do not take the processor from the picture.
+    const auto threads = std::make_shared<QThreadPool>();
+    threads->setMaxThreadCount(2);
     for (const auto& source : parametric::panels()) {
         auto* dock = new QDockWidget(text(source.name), window);
         dock->setObjectName(text(source.id) + "Dock");
         auto* scroll = new QScrollArea;
         scroll->setWidgetResizable(true), scroll->setFrameShape(QFrame::NoFrame), scroll->setMinimumWidth(360);
-        scroll->setWidget(new PanelView(source, address));
+        scroll->setWidget(new PanelView(source, threads, address, chosen));
         dock->setWidget(scroll);
         window->addDockWidget(Qt::RightDockWidgetArea, dock);
         dock->hide();
