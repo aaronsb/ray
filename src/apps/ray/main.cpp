@@ -247,6 +247,7 @@ int main(int argc, char* argv[]) {
 
         window.setRefinementBudget(budgetMs);
         window.setExposure(session.exposure(), session.adapts());
+        window.showStats(session.statsShown());
         window.setDispersion(spread);
         window.setSpinOnStart(parser.isSet(spinOption));
         window.setOrbitOnStart(parser.isSet(orbitOption));
@@ -319,6 +320,7 @@ int main(int argc, char* argv[]) {
                 session.remark = QString::fromStdString(remark);
                 return going;
             }
+            if (args[0] == "stats") return renderer->showStats(args[1].toBool(!renderer->statsShown()));
             if (args[0] == "exposure") return renderer->setExposure(args[1].toDouble(), args[2].toBool(renderer->eyeAdapts()));
             if (args[0] == "splat-count") return renderer->setSplatCount(args[1].toInt());
             if (args[0] == "splat-size") return renderer->setSplatSize(args[1].toDouble());
@@ -327,6 +329,8 @@ int main(int argc, char* argv[]) {
             if (args[0] == "save-image") {
                 const auto file = args[1].toString();
                 if (!renderer->saveScreenshot(file)) return false;
+                // For tests: what the window shows, which a file does not have to.
+                if (const auto shown = qEnvironmentVariable("RAY_GRAB_WINDOW"); !shown.isEmpty()) window.grab().save(shown);
                 emit window.exportFinished(file, true);
                 return true;
             }
@@ -380,6 +384,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&window, &RayWindow::shadowCacheChanged, &session, &SceneSession::updateShadowCache);
         QObject::connect(&window, &RayWindow::liveSplatsChanged, &session, &SceneSession::updateLiveSplats);
         QObject::connect(&window, &RayWindow::exposureChanged, &session, &SceneSession::updateExposure);
+        QObject::connect(&window, &RayWindow::statsChanged, &session, &SceneSession::updateStats);
         QObject::connect(&window, &RayWindow::contactsChanged, &session, &SceneSession::updateContacts);
         QObject::connect(&window, &RayWindow::orbitChanged, &session, &SceneSession::updateOrbit);
         QObject::connect(&window, &RayWindow::placeChanged, &session, &SceneSession::moved);
