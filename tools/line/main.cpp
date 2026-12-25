@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
                         {"socket", "Where other programs can connect.", "file"},
                         {"json", "Print the lines that go to the socket, and not those for people."},
                         {"draw", "The program that draws the figure.", "file", QStringLiteral(LINE_ROOT "/tools/navigator/navigator.py")},
+                        {"letters", "How large the letters in the navigator's history and line are.", "small,large", "1,2"},
                         {"window", "The program of the navigator's window.", "file", beside + "ray_navigator"},
                         {"ray", "The program of Ray.", "file", QStringLiteral(LINE_ROOT "/build/ray")}});
     options.process(app);
@@ -101,7 +102,7 @@ int main(int argc, char** argv) {
         const auto from = change["from"].toString();
         if (change.contains("line") && (from != "terminal" || !screen.typing)) screen.say("> " + change["line"].toString() + (from == "terminal" ? QString() : "   (" + from + ")"));
         else if (change.contains("line")) screen.say("> " + change["line"].toString());
-        for (const char* key : {"said", "refused", "ray"})
+        for (const char* key : {"said", "refused"})
             if (change.contains(key)) screen.say(change[key].toString());
         if (change.contains("picture")) {
             const auto png = change["picture"].toString();
@@ -123,12 +124,14 @@ int main(int argc, char** argv) {
     const auto done = [&] {
         if (alone()) QTimer::singleShot(0, &app, &QCoreApplication::quit);
     };
-    ray.said = [&](const QString& text) { hear({{"ray", text}}), done(); };
+    ray.printed = [&](const QString& text) { hear({{"ray", text}}); };
+    ray.said = [&](const QString& text) { hear({{"said", text}, {"from", "ray"}}), done(); };
+    ray.refused = [&](const QString& why) { hear({{"refused", why}, {"from", "ray"}}); };
     ray.changed = [&](const QString& what, const QJsonValue& to) { hear({{"changed", what}, {"to", to}}); };
     line.openNavigator = [&]() -> QString {
         if (!server.isListening()) return "There is no socket for it: " + server.errorString();
-        windows.push_back(child({}, [&](const QString& how) { hear({{"ray", "The navigator " + how}}), done(); }));
-        windows.back()->start(options.value("window"), {"--socket", server.fullServerName(), "--draw", options.value("draw")});
+        windows.push_back(child({}, [&](const QString& how) { hear({{"said", "The navigator " + how}, {"from", "navigator"}}), done(); }));
+        windows.back()->start(options.value("window"), {"--socket", server.fullServerName(), "--draw", options.value("draw"), "--letters", options.value("letters")});
         return {};
     };
     QFileSystemWatcher arrivals; // pictures may come one after another

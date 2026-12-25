@@ -212,7 +212,7 @@ def with_windows(folder):
         click.send("go p4 coast")
         until(lambda: any("only p12" in a.get("refused", "") for a in click.heard()), "one can go to a body that Ray does not show")
         whole.type("screenshot")
-        until(lambda: any("Rejected" in a.get("ray", "") for a in click.heard()), "what Ray refuses is not heard")
+        until(lambda: any(a.get("refused") == "for the test" for a in click.heard()), "what Ray refuses is not heard")
 
         # Ray ends. The rest stays, and the next command starts Ray again.
         os.kill(whole.pids("ray")[0], signal.SIGKILL)
@@ -223,7 +223,7 @@ def with_windows(folder):
 
         # The window ends, and another one opens.
         os.kill(whole.pids("window")[0], signal.SIGKILL)
-        until(lambda: any("The navigator has crashed" in a.get("ray", "") for a in click.heard()), "nobody hears that the window has ended")
+        until(lambda: any("The navigator has crashed" in a.get("said", "") for a in click.heard()), "nobody hears that the window has ended")
         whole.type("turn 80")
         until(lambda: '["turn",80]\n' in whole.read("ray.in"), "typing stops with the window")
         whole.type("navigator")
@@ -243,7 +243,7 @@ class Navigator:
                                     stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
     def shows(self):
-        return [json.loads(line) for line in Path(self.log.name).read_text().splitlines()]
+        return [told for line in Path(self.log.name).read_text().splitlines() if "shows" in (told := json.loads(line))]
 
     def follows(self, body, **more):
         return until(lambda: (last := self.shows()[-1:]) and last[0]["shows"] == body and all(last[0][k] == v for k, v in more.items()) and last[0], f"a window does not show {body} {more}: {self.shows()[-1:]}", 20)
@@ -269,6 +269,9 @@ def two_navigators(folder):
             one = Navigator(folder)
             one.follows("p4.m1")
             assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
+            whole.type("snapshot p4")
+            until(lambda: '"snapshot":"p4"' in Path(two.log.name).read_text(), "no snapshot in a window")
+            assert two.shows()[-1]["shows"] == "p4.m1", "a snapshot has changed what the window looks at"
             # A picture that arrives later comes into both.
             (folder / "p4.m1.png").write_bytes((ROOT / "docs/media/system-navigator.png").read_bytes())
             (folder / "p4.m1.png").rename(plates / "p4.m1.png")

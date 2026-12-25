@@ -2,11 +2,11 @@
 // a line of text, and it draws what the line says there is. Another program
 // draws the figure and tells what lies where.
 #include "figure.h"
+#include "letters.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QCommandLineParser>
 #include <QFile>
-#include <QFontDatabase>
 #include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,15 +19,18 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QProcess>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QStyleHints>
 #include <QTemporaryDir>
+#include <QTextCursor>
 #include <QTextOption>
 #include <QTimer>
+#include <QUrl>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <cstdio>
@@ -101,13 +104,14 @@ struct Entry : QLineEdit {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QCommandLineParser options;
-    options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"tell", "For tests: print what each figure shows."}});
+    options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"tell", "For tests: print what each figure shows."}, {"letters", "Pixels per pixel of a letter, in the history and in the line.", "small,large", "1,2"}});
     options.process(app);
+    const int small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
     // As the figure has them (tools/navigator/painters.py).
     const bool light = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
     const QString mode = light ? "light" : "dark";
-    app.setStyleSheet(light ? "QMainWindow, QScrollArea, QLineEdit, QPlainTextEdit, QLabel { background: #ffffff; color: #1a1a1a; border: 0 } QPlainTextEdit { border-top: 1px solid #cdcdcd } QLabel { color: #b0341e }"
-                            : "QMainWindow, QScrollArea, QLineEdit, QPlainTextEdit, QLabel { background: #07090d; color: #d6d6cc; border: 0 } QPlainTextEdit { border-top: 1px solid #3d4653; color: #8b939e } QLabel { color: #ff6b4a }");
+    app.setStyleSheet(light ? "QMainWindow, QScrollArea, QLineEdit, QTextEdit, QLabel { background: #ffffff; color: #1a1a1a; border: 0 } QTextEdit { border-top: 1px solid #cdcdcd } QLabel { color: #b0341e }"
+                            : "QMainWindow, QScrollArea, QLineEdit, QTextEdit, QLabel { background: #07090d; color: #d6d6cc; border: 0 } QTextEdit { border-top: 1px solid #3d4653; color: #8b939e } QLabel { color: #ff6b4a }");
 
     QLocalSocket line;
     line.connectToServer(options.value("socket"));
@@ -123,35 +127,72 @@ int main(int argc, char** argv) {
     auto* page = new Figure;
     auto* scroll = new QScrollArea;
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter);
-    auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    font.setPixelSize(13);
     auto* entry = new Entry;
-    auto* past = new QPlainTextEdit;
+    auto* past = new QTextEdit;
     // Keys always go to the line, also after a click into the figure or the history.
     scroll->setFocusPolicy(Qt::NoFocus);
     past->installEventFilter(entry);
-    past->setReadOnly(true), past->setFont(font), past->setMaximumBlockCount(2000), past->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    past->setFixedHeight(5 * QFontMetrics(font).lineSpacing() + 12);
+    past->setReadOnly(true), past->setFont(letters::font(small)), past->document()->setMaximumBlockCount(2000), past->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    const int lines = 5 * QFontMetrics(past->font()).lineSpacing() + 12;
+    past->setMinimumHeight(2 * lines / 5);
     auto* below = new QWidget;
     auto* bottom = new QHBoxLayout(below);
     bottom->setContentsMargins(4, 0, 4, 4);
     auto* prompt = new QLabel(">");
-    prompt->setFont(font), entry->setFont(font);
+    prompt->setFont(letters::font(large)), entry->setFont(letters::font(large));
     bottom->addWidget(prompt), bottom->addWidget(entry, 1);
-    rows->addWidget(scroll, 1), rows->addWidget(past), rows->addWidget(below);
+    // The border between the figure and the history can be dragged.
+    auto* both = new QSplitter(Qt::Vertical);
+    both->addWidget(scroll), both->addWidget(past);
+    both->setStretchFactor(0, 1), both->setStretchFactor(1, 0), both->setChildrenCollapsible(false);
+    both->setSizes({10000, lines});
+    rows->addWidget(both, 1), rows->addWidget(below);
     window.setCentralWidget(all);
     entry->setFocus();
 
-    // All that is here comes from the line, and is only kept to draw it.
-    QJsonObject now;
-    QStringList history;
-    QTemporaryDir folder;
     QProcess drawing;
     bool stale = false;
     // An upright scroll bar takes room, so a tall figure is drawn that much
     // narrower. Each figure can change that once, or it could go on for ever.
     bool tall = false, settled = false, first = true;
-    const auto note = [&](const QString& text) { past->appendPlainText(text); };
+    // All that is here comes from the line, and is only kept to draw it.
+    QJsonObject now;
+    QStringList history;
+    QTemporaryDir folder;
+    const auto note = [&](const QString& text) {
+        // Plain text, and no markup that somebody may have written.
+        QTextCursor end(past->document());
+        end.movePosition(QTextCursor::End);
+        if (!past->document()->isEmpty()) end.insertBlock();
+        end.insertText(text);
+        past->verticalScrollBar()->setValue(past->verticalScrollBar()->maximum());
+    };
+    // A snapshot is drawn here once more, for the width of the history, since
+    // letters of whole pixels do not shrink well. It stays as it was.
+    int pictures = 0;
+    const auto put = [&](const QString& of) {
+        // The first one asks for room, up to half of the window.
+        if (!pictures++) both->setSizes({both->height() / 2, both->height() / 2});
+        const auto file = folder.filePath(QString("snapshot-%1").arg(pictures));
+        if (const auto why = figure::write(file + ".jsonl", now); !why.isEmpty()) return note(why);
+        note("");
+        QTextCursor place(past->document()); // more lines may come before it is drawn
+        place.movePosition(QTextCursor::End);
+        place.setKeepPositionOnInsert(true);
+        const int room = past->viewport()->width() - past->verticalScrollBar()->sizeHint().width() - int(2 * past->document()->documentMargin());
+        auto* run = new QProcess(&window);
+        QObject::connect(run, &QProcess::finished, &window, [=, &options](int) mutable {
+            const QImage picture(file + "-" + mode + ".png");
+            run->deleteLater();
+            if (picture.isNull()) return place.insertText("The snapshot cannot be drawn.");
+            const QUrl name("snapshot:" + file);
+            past->document()->addResource(QTextDocument::ImageResource, name, picture);
+            place.insertImage(name.toString());
+            past->verticalScrollBar()->setValue(past->verticalScrollBar()->maximum());
+            if (options.isSet("tell")) printf("{\"snapshot\":\"%s\",\"width\":%d,\"room\":%d}\n", qPrintable(of), picture.width(), room), fflush(stdout);
+        });
+        run->start("python3", figure::arguments(options.value("draw"), file + ".jsonl", of, mode, room, now["plates"].toString(), file));
+    };
     const auto draw = [&] {
         if (drawing.state() != QProcess::NotRunning) return void(stale = true);
         stale = false;
@@ -171,7 +212,7 @@ int main(int argc, char** argv) {
         // The first figure may ask for a larger window, as far as the screen goes.
         const auto most = window.screen()->availableSize() * .95;
         if (std::exchange(first, false) && !window.isMaximized() && !window.isFullScreen())
-            window.resize(window.size().expandedTo(page->picture.size() + QSize(0, past->height() + below->sizeHint().height())).boundedTo(most));
+            window.resize(window.size().expandedTo(page->picture.size() + QSize(0, both->handleWidth() + past->height() + below->sizeHint().height())).boundedTo(most));
         else if (const bool taller = page->picture.height() > scroll->maximumViewportSize().height(); taller != tall && !settled)
             return tall = taller, settled = true, draw();
         settled = false;
@@ -209,8 +250,8 @@ int main(int argc, char** argv) {
             if (o.contains("line")) history << o["line"].toString(), note("> " + o["line"].toString());
             // The figure shows what a table would say.
             if (const auto said = o["said"].toString(); !said.isEmpty() && !said.contains("\nbody ")) note(said);
-            for (const char* key : {"refused", "ray"})
-                if (o.contains(key)) note(o[key].toString());
+            if (o.contains("picture")) put(o["of"].toString());
+            if (o.contains("refused")) note(o["refused"].toString());
         }
         if (other) draw();
     };
@@ -237,6 +278,7 @@ int main(int argc, char** argv) {
             auto* there = menu.addMenu("Go there");
             for (const auto& p : places) word(there, p.toString() == "home" ? "where the scene starts" : p.toString(), "go " + id + " " + p.toString());
         }
+        word(&menu, "Snapshot", "snapshot " + id);
         word(&menu, "State a value", "state " + id);
         word(&menu, "Why a value", "why " + id);
         no("Standpoint map: not made for a generated body yet");

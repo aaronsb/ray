@@ -12,7 +12,7 @@ get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets)
 add_subdirectory(../system generator)
 
-# These three files are Ray's, and are all that ties this folder to it (README.md).
+# These three files are Ray's. README.md says what else ties this folder to it.
 set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp ${ROOT}/src/apps/ray/stats.cpp)
 add_executable(ray_line main.cpp line.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")

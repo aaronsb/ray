@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 #include <QJsonValue>
 #include <QProcess>
 #include <QStringList>
@@ -18,7 +19,9 @@ void end(QProcess& process);
 class Ray {
   public:
     QString program;
-    std::function<void(const QString&)> said;                             // a line that it printed, or that it ended
+    std::function<void(const QString&)> printed;                          // any line of its output
+    std::function<void(const QString&)> said;                             // what somebody at the line wants to know: an answer, or that it ended
+    std::function<void(const QString&)> refused;                          // a command
     std::function<void(const QString& what, const QJsonValue& to)> changed; // "running" and "places"
 
     ~Ray();
@@ -38,5 +41,7 @@ class Ray {
     QString scene;
     QStringList names;
     std::unique_ptr<QProcess> process;
+    QElapsedTimer asked; // since the last command that can have an answer
+    void hear(const QString& text);
     void start();
 };

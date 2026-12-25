@@ -56,18 +56,18 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 {"said":"p4.mass: 0.03571 earth, drawn -> 2 earth, stated","from":"terminal"}
 {"refused":"There is no body p99.","from":"terminal"}
 {"picture":"/tmp/.../1-p4-dark.png","of":"p4","text":"the same as a table"}
-{"ray":"a line that Ray has printed"}
+{"said":"Ray has crashed.","from":"ray"}
+{"ray":"any line of Ray's output, which neither the terminal nor the window shows"}
 ```
 
 `now` comes once, to whoever connects. `--json` prints the same lines on standard output.
 
 ## What ties it to Ray
 
-[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [screen.cpp](screen.cpp) borrows the prompt from `terminal.cpp`. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
+[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [screen.cpp](screen.cpp) borrows the prompt from `terminal.cpp`, and [letters.h](letters.h) the letters of the figure from `picture_text.h`, as the navigator does. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
 
 ## What it does not do yet
 
 - `go` jumps. Ray shows only its own planet, which stands in for the body that `--shown` names.
 - There is no standpoint map of a generated body.
-- The window does not show snapshots, only the terminal.
 - In the window, the options of a question are shown and cannot be clicked, and Tab does not complete.

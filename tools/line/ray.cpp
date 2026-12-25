@@ -42,8 +42,17 @@ void Ray::leave() {
     if (process) end(*process);
 }
 
+// Ray prints a lot while it starts. An answer is what follows a command.
+void Ray::hear(const QString& text) {
+    static const QString no = "Rejected scene command: ";
+    if (text.startsWith(no)) return refused(text.mid(no.size()));
+    printed(text);
+    if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
+}
+
 void Ray::start() {
-    process = child(said, [this](const QString& how) {
+    asked.invalidate();
+    process = child([this](const QString& text) { hear(text); }, [this](const QString& how) {
         said("Ray " + how);
         changed("running", false);
     });
@@ -70,6 +79,7 @@ QString Ray::run(const QString& typed) {
     if (scene.isEmpty()) return "Ray is not here. scene NAME starts it.";
     // It reads what waits for it once the scene shows.
     if (!running()) start();
+    else if (args[0] != "scene" || args.size() == 1) asked.start();
     process->write(QJsonDocument(args).toJson(QJsonDocument::Compact) + "\n");
     return {};
 }
