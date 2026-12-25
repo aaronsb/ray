@@ -457,8 +457,8 @@ std::vector<Rule> rules() {
             if (a("hydrogen") > 0) return Value::nothing("there is no ground");
             const double fades = 2.9 * a("radius") * a("radius"), give = a("gravity") / 9.82 * std::exp(4.57 / 2.9 - a.root("age") / fades) * std::pow(2, bell(a.dice()));
             return give < .001 ? 0. : give; }},
-        {"planets", "", Star, "how many have room", [](Ask& a) { return double(a.count()); }},
-        {"moons", "", Planet, "how many have room", [](Ask& a) { return double(a.count()); }},
+        {"planets", "", Star, "how many have room", [](Ask& a) { return double(a.count(Planet)); }},
+        {"moons", "", Planet, "how many have room", [](Ask& a) { return double(a.count(Moon)); }},
 
         // ---- A word for it, read off at the end
         {"class", "", Star, "from temperature (limits after Pecaut and Mamajek 2013)", [](Ask& a) {

@@ -65,11 +65,13 @@ struct Rule {
     std::function<bool(Graph&, Entry&)> shown = {}; // rows that most entries have no use for. Without it a row is always printed
     std::string part = {};             // rows that take long, printed only if somebody wants this part (Graph::parts)
 };
+// What grows out of an entry: a kind, the property that says how many may begin, and
+// their ids: letter and number, after the id of the parent.
+struct Growth { Kinds kind; std::string count, letter; };
 struct Kind {
     Kinds bit = 0;
     std::string name;                  // as the data has it
-    Kinds child = 0;                   // the kind that grows out of it, or none
-    std::string count = {}, letter = {};         // its property that says how many may begin, and their ids: letter and number, after the id of the parent
+    std::vector<Growth> growths = {};  // a name of one's own, without a kind, is of the first
 };
 struct Unit { std::string property, to, from; double times; }; // property: empty if it holds for all
 struct Column { std::string head, unit; bool left; std::function<std::string(Graph&, Entry&)> cell; std::string part = {}; };
@@ -116,17 +118,18 @@ struct Entry {
 
 // What somebody states about one entry. An id that the seed does not make is an
 // entry of its own.
-struct Statement { std::string id, parent; std::map<std::string, Value> values, given; std::string beside; std::map<std::string, Limits> limits; }; // beside: what nobody here knows, passed on word for word
+struct Statement { std::string id, parent; std::map<std::string, Value> values, given; std::string beside; std::map<std::string, Limits> limits; Kinds kind = 0; }; // beside: what nobody here knows, passed on word for word. kind: 0 if the id or the parent gives it
 
 // Who grows out of whom, by the ids alone and what was stated about them.
 struct Ids {
     const Module* module;
-    std::map<std::string, std::string> stated = {}; // the parent of an id
+    struct Said { std::string parent; Kinds kind = 0; };
+    std::map<std::string, Said> stated = {};
     std::string parentOf(const std::string& id, int deep = 0) const; // empty if nothing gives it
     Kinds kindOf(const std::string& id, int deep = 0) const;         // 0 if nothing gives it
-    static std::string child(const Module& module, const std::string& parent, const Kind& kind, int number);
-    // Whether a seed gives this id by itself, once there are enough of them.
-    bool grown(const std::string& id, const std::string& parent) const;
+    static std::string child(const Module& module, const std::string& parent, const Growth& growth, int number);
+    // How a seed gives this id by itself, once there are enough of them, or null.
+    const Growth* grown(const std::string& id, const std::string& parent) const;
 };
 
 class Graph {
@@ -184,8 +187,8 @@ class Ask {
     // One number from 0 to 1 for this entry and this property, always the same.
     double dice();
     std::vector<Entry*> children();
-    int count(); // of the children that are there
-    // Entries beside this one are settled one after the other: stated ones before all
+    int count(Kinds of); // of the children that are there
+    // Entries of one kind beside each other are settled one after the other: stated ones before all
     // others, then by weight, the heaviest first. These went before and found a place.
     std::vector<Entry*> ahead(const char* weight, const char* fits);
     void note(bool outside, const std::string& what) { if (outside) remark = what; }
@@ -216,7 +219,8 @@ struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<
 Read fromLines(const Module& module, const std::string& text); // throws a runtime_error that names the line
 void state(const Module& module, Read& to, const std::string& assignment); // id.property=value
 std::string keeping(const Module& module, const std::string& date); // the first line of a kept file
-// For the cells of a table: three digits that count, and ! behind a stated value.
+// For the cells of a table: three digits that count, and ! behind a stated value. Empty
+// if this kind has no such property.
 std::string three(double x);
 std::string cell(Graph& graph, Entry& entry, const char* property, double times = 1);
 

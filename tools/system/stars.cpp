@@ -40,7 +40,7 @@ Module make() {
     m.program = "system";
     m.version = 3;
     m.root = "star";
-    m.kinds = {{Star, "star", Planet, "candidates", "p"}, {Planet, "planet", Moon, "candidates", "m"}, {Moon, "moon"}};
+    m.kinds = {{Star, "star", {{Planet, "candidates", "p"}}}, {Planet, "planet", {{Moon, "candidates", "m"}}}, {Moon, "moon"}};
     m.rules = rules();
     m.units = {{"", "earth", "sun", 332946}, {"", "earth", "jupiter", 317.8}, {"", "earth", "moon", .0123}, {"", "earth", "kg", 1 / 5.9722e24}, // masses, but for a radius:
                {"radius", "earth", "km", 1 / 6371.}, {"radius", "earth", "sun", 109.076}, {"radius", "earth", "jupiter", 10.97},

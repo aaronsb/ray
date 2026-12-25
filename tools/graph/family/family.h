@@ -1,3 +1,3 @@
 #pragma once
-#include "../graph/graph.h"
+#include "../graph.h"
 const graph::Module& family();

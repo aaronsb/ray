@@ -63,6 +63,38 @@ inline void newProperty(const Module& module, uint64_t seed) {
     }
 }
 
+// Another kind that grows beside the others, two of it on every entry, and one that somebody
+// stated.
+inline void newKind(const Module& module, uint64_t seed) {
+    constexpr Kinds extra = 1u << 31;
+    Module more = module;
+    for (Kind& k : more.kinds) k.growths.push_back({extra, "extras", "x"});
+    more.kinds.push_back({extra, "extra", {}});
+    for (Rule& r : more.rules) r.kinds &= ~extra;
+    more.rules.push_back({"extras", "", ~extra, "test", [](Ask&) { return 2.; }});
+    more.rules.push_back({module.there, "", extra, "test", [](Ask&) { return "yes"; }});
+    more.rules.push_back({module.order, "", extra, "test", [](Ask& a) { return a.dice(); }});
+    Graph before(module, seed), after(more, seed);
+    All now = everything(after);
+    size_t found = 0;
+    for (auto it = now.begin(); it != now.end();) {
+        const std::string id = idOf(it->first), last = id.substr(id.rfind('.') + 1);
+        const bool one = last == "x1" || last == "x2";
+        found += one, it = one || propertyOf(it->first) == "extras" ? now.erase(it) : std::next(it);
+    }
+    check(found == 4 * before.entries(true).size(), "the new kind does not grow on every entry of seed " + std::to_string(seed));
+    check(differences(everything(before), now).empty(), "a new kind changes old values of seed " + std::to_string(seed));
+    const Read mine = fromLines(more, asLines(after) + "{\"id\":\"mine\",\"kind\":\"extra\",\"" + module.order + "\":3}\n");
+    Graph with(more, mine.seed, mine.statements);
+    const std::string out = asLines(with);
+    const Read back = fromLines(more, out);
+    Graph again(more, back.seed, back.statements);
+    check(with.find("mine") && with.find("mine")->kind == extra && asLines(again) == out, "somebody's own entry of the second kind is lost");
+    bool wrong = false;
+    try { fromLines(more, "{\"id\":\"x1\",\"kind\":\"" + module.kind(module.kinds[0].growths[0].kind).name + "\"}"); } catch (const std::exception&) { wrong = true; }
+    check(wrong, "an id of one kind passes for another");
+}
+
 // What needs a value, all the way down, as the formulas themselves asked.
 inline std::set<std::string> below(Graph& g, const std::string& changed) {
     std::map<std::string, std::vector<std::string>> readers;
@@ -83,9 +115,9 @@ inline std::set<std::string> below(Graph& g, const std::string& changed) {
 inline void oneCause(const Module& module, uint64_t seed, const std::string& fits = {}, const std::set<std::string>& shares = {}) {
     Graph before(module, seed);
     const All old = everything(before);
-    const auto countOf = [&](const Entry& e) { return module.kind(e.kind).count; };
+    const auto counts = [&](const Entry& e, const std::string& property) { for (const Growth& g : module.kind(e.kind).growths) if (g.count == property) return true; return false; };
     std::vector<std::string> drawn;
-    for (const auto& [name, v] : old) if (v.origin == Origin::Drawn && v.is() && !v.isText && propertyOf(name) != countOf(*before.find(idOf(name)))) drawn.push_back(name);
+    for (const auto& [name, v] : old) if (v.origin == Origin::Drawn && v.is() && !v.isText && !counts(*before.find(idOf(name)), propertyOf(name))) drawn.push_back(name);
     if (drawn.empty()) return;
     const std::string cause = drawn[keyed(seed, "which") % drawn.size()], id = idOf(cause);
     const double was = old.at(cause).number;
@@ -107,7 +139,7 @@ inline void oneCause(const Module& module, uint64_t seed, const std::string& fit
         Entry* e = after.find(idOf(name));
         if (!e) e = before.find(idOf(name));
         for (Entry* up = e->parent; up && !allowed; up = up->parent) // it comes and goes with what it grows out of
-            for (const std::string& of : {up->id + "." + module.there, up->id + "." + countOf(*up)}) allowed |= may.count(of) && !(old.count(of) && now.count(of) && old.at(of).same(now.at(of)));
+            for (const Rule& r : module.rules) if (const std::string of = up->id + "." + r.name; r.name == module.there || counts(*up, r.name)) allowed |= may.count(of) && !(old.count(of) && now.count(of) && old.at(of).same(now.at(of)));
         check(allowed, "seed " + std::to_string(seed) + ": " + cause + " changed " + name + ", which never asked for it"), ++moved;
     }
     check(moved > 0, "seed " + std::to_string(seed) + ": " + cause + " changed nothing");
@@ -163,7 +195,7 @@ inline void circle(const Module& module) {
 
 // All of it, for one seed.
 inline void any(const Module& module, uint64_t seed, const std::vector<std::string>& stated, const std::string& fits = {}, const std::set<std::string>& shares = {}) {
-    anyOrder(module, seed), newProperty(module, seed), oneCause(module, seed, fits, shares), outAndIn(module, seed, stated), anyRoot(module, seed);
+    anyOrder(module, seed), newProperty(module, seed), newKind(module, seed), oneCause(module, seed, fits, shares), outAndIn(module, seed, stated), anyRoot(module, seed);
 }
 
 } // namespace checks

@@ -42,16 +42,18 @@ const Rule* Module::rule(Kinds kind, const std::string& name) const {
 }
 
 // ---- Ids
-std::string Ids::child(const Module& module, const std::string& parent, const Kind& kind, int number) { return (parent == module.root ? "" : parent + ".") + kind.letter + std::to_string(number); }
-bool Ids::grown(const std::string& id, const std::string& parent) const {
+std::string Ids::child(const Module& module, const std::string& parent, const Growth& growth, int number) { return (parent == module.root ? "" : parent + ".") + growth.letter + std::to_string(number); }
+const Growth* Ids::grown(const std::string& id, const std::string& parent) const {
     const Kinds of = kindOf(parent);
-    if (!of || !module->kind(of).child) return false;
-    const std::string begin = child(*module, parent, module->kind(of), 0); // ends with one digit
-    return id.size() >= begin.size() && !id.compare(0, begin.size() - 1, begin, 0, begin.size() - 1) && id.find_first_not_of("0123456789", begin.size() - 1) == std::string::npos;
+    if (of) for (const Growth& g : module->kind(of).growths) {
+        const std::string begin = child(*module, parent, g, 0); // ends with one digit
+        if (id.size() >= begin.size() && !id.compare(0, begin.size() - 1, begin, 0, begin.size() - 1) && id.find_first_not_of("0123456789", begin.size() - 1) == std::string::npos) return &g;
+    }
+    return nullptr;
 }
 std::string Ids::parentOf(const std::string& id, int deep) const {
     if (deep > 1000) throw std::runtime_error(id + " grows out of itself");
-    if (const auto it = stated.find(id); it != stated.end()) return it->second;
+    if (const auto it = stated.find(id); it != stated.end()) return it->second.parent;
     const size_t dot = id.rfind('.');
     const std::string from = dot == std::string::npos ? module->root : id.substr(0, dot);
     return kindOf(from, deep + 1) && grown(id, from) ? from : "";
@@ -60,7 +62,10 @@ Kinds Ids::kindOf(const std::string& id, int deep) const {
     if (id == module->root) return module->kinds.at(0).bit;
     const std::string from = parentOf(id, deep + 1);
     const Kinds of = from.empty() ? 0 : kindOf(from, deep + 1);
-    return of ? module->kind(of).child : 0;
+    if (!of || module->kind(of).growths.empty()) return 0;
+    if (const auto it = stated.find(id); it != stated.end() && it->second.kind) return it->second.kind;
+    const Growth* g = grown(id, from);
+    return (g ? *g : module->kind(of).growths[0]).kind;
 }
 
 // ---- The graph
@@ -71,7 +76,7 @@ Graph::Graph(const Module& module, uint64_t seed, std::vector<Statement> said, s
     top->id = module.root, top->kind = module.kinds.at(0).bit, top->seed = keyed(seed, top->id), top->rules = &index[top->kind];
     for (const auto& s : statements) {
         if (s.id == top->id) top->stated = s.values, top->given = s.given, top->beside = s.beside, top->limits = s.limits, top->pinned = true;
-        else ids.stated[s.id] = s.parent;
+        else ids.stated[s.id] = {s.parent, s.kind};
     }
 }
 
@@ -129,19 +134,20 @@ Value Graph::within(Entry& entry, Entry::Known& known, const Rule& rule, const L
 bool Graph::there(Entry& entry) { return !entry.parent || get(entry, module.there).is(); }
 
 const std::vector<std::unique_ptr<Entry>>& Graph::children(Entry& entry) {
+    if (entry.made) return entry.children;
     const Kind& kind = module.kind(entry.kind);
-    if (entry.made || !kind.child) return entry.children;
-    const int count = kept.empty() ? int(get(entry, kind.count).number) : 0;
-    const auto add = [&](const std::string& id) {
+    std::vector<int> counts; // all of them before the first entry is made
+    for (const Growth& g : kind.growths) counts.push_back(kept.empty() ? int(get(entry, g.count).number) : 0);
+    const auto add = [&](const std::string& id, Kinds of) {
         auto e = std::make_unique<Entry>();
-        e->id = id, e->kind = kind.child, e->parent = &entry, e->seed = keyed(entry.seed, id), e->rules = &index[kind.child];
+        e->id = id, e->kind = of, e->parent = &entry, e->seed = keyed(entry.seed, id), e->rules = &index[of];
         entry.children.push_back(std::move(e));
     };
-    for (int k = 1; k <= count; ++k) add(Ids::child(module, entry.id, kind, k));
+    for (size_t g = 0; g < counts.size(); ++g) for (int k = 1; k <= counts[g]; ++k) add(Ids::child(module, entry.id, kind.growths[g], k), kind.growths[g].kind);
     for (const auto& s : statements) {
-        if (s.parent != entry.id) continue;
+        if (s.parent != entry.id || kind.growths.empty()) continue;
         auto it = std::find_if(entry.children.begin(), entry.children.end(), [&](const auto& e) { return e->id == s.id; });
-        if (it == entry.children.end()) add(s.id), it = entry.children.end() - 1, (*it)->pinned = true;
+        if (it == entry.children.end()) add(s.id, ids.kindOf(s.id)), it = entry.children.end() - 1, (*it)->pinned = true;
         (*it)->stated = s.values, (*it)->given = s.given, (*it)->beside = s.beside, (*it)->limits = s.limits;
         for (const auto& being : module.placing) if (s.values.count(being) || s.limits.count(being)) (*it)->pinned = true;
     }
@@ -207,7 +213,7 @@ std::vector<Entry*> Ask::ahead(const char* weight, const char* fits) {
     };
     value(entry, "", weight);
     std::vector<Entry*> list, out;
-    for (const auto& e : graph.children(parent())) if (e.get() != &entry && before(*e, entry)) list.push_back(e.get());
+    for (const auto& e : graph.children(parent())) if (e.get() != &entry && e->kind == entry.kind && before(*e, entry)) list.push_back(e.get());
     std::sort(list.begin(), list.end(), [&](Entry* a, Entry* b) { return before(*a, *b); });
     for (Entry* e : list) {
         value(*e, e->id + ".", weight);
@@ -224,9 +230,9 @@ const Value* Ask::given(const Entry& of, const char* property) {
     for (const auto* from : {&of.stated, &of.given}) if (const auto it = from->find(property); it != from->end() && it->second.is()) return &it->second;
     return nullptr;
 }
-int Ask::count() {
+int Ask::count(Kinds of) {
     int n = 0;
-    for (const auto& e : graph.children(entry)) n += value(*e, e->id + ".", graph.module.there.c_str()).is();
+    for (const auto& e : graph.children(entry)) if (e->kind & of) n += value(*e, e->id + ".", graph.module.there.c_str()).is();
     return n;
 }
 

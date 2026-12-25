@@ -1,5 +1,4 @@
-// A family over some generations, from one number. It shows that tools/graph knows
-// nothing of space: here a child asks its mother, as a moon asks its planet.
+// An example of a module: a family over some generations, from one number.
 // All odds are free choices, and nobody in it is real.
 #include "family.h"
 #include <algorithm>
@@ -17,7 +16,7 @@ Module make() {
     Module m;
     m.program = "family";
     m.root = "founder";
-    m.kinds = {{Founder, "founder", Child, "births", "c"}, {Child, "child", Child, "births", "c"}}; // a child has children of the same kind
+    m.kinds = {{Founder, "founder", {{Child, "births", "c"}}}, {Child, "child", {{Child, "births", "c"}}}}; // a child has children of the same kind
     m.rules = {
         {"born", "year", Founder, "odds: evenly from 1700 to 1750", [](Ask& a) { return between(a.dice(), 1700, 1750); }},
         {"born", "year", Child, "odds: when the mother was 18 to 42", [](Ask& a) { return a.up("born") + between(a.dice(), 18, 42); }},
@@ -35,7 +34,7 @@ Module make() {
         {"genes", "", Child, "odds: one of the two of the mother, and one of a father whom nobody drew, B or b evenly", [](Ask& a) {
             const double u = a.dice(), twice = 2 * u - std::floor(2 * u); return std::string{handedOn(a.upValue("genes").text, u), twice < .5 ? 'B' : 'b'}; }},
         {"eyes", "", All, "from the genes: one B is enough for brown (Mendel; real eyes follow more than one gene)", [](Ask& a) { return a.value("genes").text.find('B') == std::string::npos ? "blue" : "brown"; }},
-        {"children", "", All, "how many lived", [](Ask& a) { return double(a.count()); }},
+        {"children", "", All, "how many lived", [](Ask& a) { return double(a.count(Child)); }},
     };
     m.units = {{"", "year", "month", 1 / 12.}};
     m.there = "lived", m.order = "born", m.placing = {"lived", "born"};

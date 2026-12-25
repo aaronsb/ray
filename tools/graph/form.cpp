@@ -187,8 +187,12 @@ Read fromLines(const Module& module, const std::string& text) {
         from = to + 1;
         if (one.find_first_not_of(" \t\r") == std::string::npos) continue;
         try { lines.push_back({line, one, Reader(one).whole()}); } catch (const std::exception& e) { throw wrong(line, "", e); }
-        const Json *id = lines.back().json.find("id"), *parent = lines.back().json.find("parent");
-        if (id && id->text != module.root) ids.stated.emplace(id->text, parent ? parent->text : module.root);
+        const Json *id = lines.back().json.find("id"), *parent = lines.back().json.find("parent"), *kind = lines.back().json.find("kind");
+        if (id && id->text != module.root) {
+            Kinds of = 0; // an unknown word is an error below, where its line is known
+            for (const Kind& k : module.kinds) if (kind && k.name == kind->text) of = k.bit;
+            ids.stated.emplace(id->text, Ids::Said{parent ? parent->text : module.root, of});
+        }
     }
     std::set<std::string> seen;
     for (const auto& [line, one, j] : lines) {
@@ -206,11 +210,18 @@ Read fromLines(const Module& module, const std::string& text) {
                 continue;
             }
             if (!id || id->kind != Json::Text || id->text.empty()) throw std::runtime_error("an id is missing");
-            Statement s{id->text, id->text == module.root ? "" : ids.stated.at(id->text), {}, {}, {}, {}};
-            const Kinds is = ids.kindOf(s.id);
+            Statement s{id->text, id->text == module.root ? "" : ids.stated.at(id->text).parent, {}, {}, {}, {}};
+            const Kinds is = s.kind = ids.kindOf(s.id);
             if (!is) throw std::runtime_error(s.id + " belongs to " + s.parent + ", and " + (ids.kindOf(s.parent) ? "nothing grows out of that" : "nobody knows that"));
-            const std::string& called = module.kind(is).name;
-            if (kind && kind->text != called) throw std::runtime_error(s.id + (s.parent.empty() ? "" : " belongs to " + s.parent + ", so it") + " is a " + called + " and no " + kind->text);
+            std::vector<Kinds> may; // what it can be there
+            if (s.parent.empty()) may = {is};
+            else if (const Growth* g = ids.grown(s.id, s.parent)) may = {g->kind};
+            else for (const Growth& g : module.kind(ids.kindOf(s.parent)).growths) may.push_back(g.kind);
+            if (kind && std::none_of(may.begin(), may.end(), [&](Kinds k) { return module.kind(k).name == kind->text; })) {
+                std::string names;
+                for (const Kinds k : may) names += (names.empty() ? "" : " or a ") + module.kind(k).name;
+                throw std::runtime_error(s.id + (s.parent.empty() ? "" : " belongs to " + s.parent + ", so it") + " is a " + names + " and no " + kind->text);
+            }
             if (!seen.insert(s.id).second) throw std::runtime_error(s.id + " stands twice");
             for (const auto& [name, v] : j.members) {
                 property = name;
@@ -260,7 +271,7 @@ void state(const Module& module, Read& to, const std::string& said) {
     if (is == std::string::npos || dot == std::string::npos) throw std::runtime_error(said + ": write it as " + module.example);
     const std::string id = said.substr(0, dot), name = said.substr(dot + 1, is - dot - 1), value = said.substr(is + 1);
     Ids ids{&module};
-    for (const auto& s : to.statements) if (s.id != module.root) ids.stated[s.id] = s.parent;
+    for (const auto& s : to.statements) if (s.id != module.root) ids.stated[s.id] = {s.parent, s.kind};
     auto it = std::find_if(to.statements.begin(), to.statements.end(), [&](const Statement& s) { return s.id == id; });
     if (it == to.statements.end()) {
         if (!to.kept.empty()) throw std::runtime_error(said + ": the kept file has no " + id);
@@ -269,7 +280,7 @@ void state(const Module& module, Read& to, const std::string& said) {
             if (id.find('.') != std::string::npos) throw std::runtime_error(said + ": nobody knows " + id.substr(0, id.rfind('.')) + " yet, so state that first");
             parent = module.root;
         }
-        if (id != module.root) ids.stated[id] = parent;
+        if (id != module.root) ids.stated[id] = {parent};
         to.statements.push_back({id, parent, {}, {}, {}, {}}), it = to.statements.end() - 1;
     }
     const Rule* rule = module.rule(ids.kindOf(id), name);
@@ -287,6 +298,7 @@ std::string three(double x) {
     return text;
 }
 std::string cell(Graph& graph, Entry& entry, const char* property, double times) {
+    if (!entry.rules->count(property)) return "";
     const Value& v = graph.get(entry, property);
     return !v.is() ? "none" : (v.isText ? v.text : three(v.number * times)) + (v.origin == Origin::Stated ? "!" : "");
 }
@@ -297,7 +309,8 @@ std::string asTable(Graph& graph, bool byRank, const std::string& at) {
     for (const Column& c : graph.module.columns) if (c.part.empty() || graph.parts.count(c.part)) columns.push_back(c);
     std::vector<Entry*> list;
     for (Entry* e : seenFrom(graph, at, false)) if (graph.there(*e)) list.push_back(e);
-    if (byRank) std::stable_sort(list.begin(), list.end(), [&](Entry* a, Entry* b) { return graph.get(*a, rank).number > graph.get(*b, rank).number; });
+    const auto ranked = [&](Entry* e) { return e->rules->count(rank) ? graph.get(*e, rank).number : -HUGE_VAL; };
+    if (byRank) std::stable_sort(list.begin(), list.end(), [&](Entry* a, Entry* b) { return ranked(a) > ranked(b); });
     std::vector<std::vector<std::string>> rows(2);
     for (const Column& c : columns) rows[0].push_back(c.head), rows[1].push_back(c.unit);
     for (Entry* e : list) {

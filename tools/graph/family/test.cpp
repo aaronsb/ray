@@ -1,4 +1,4 @@
-#include "../graph/checks.h"
+#include "../checks.h"
 #include "family.h"
 
 using namespace checks;
