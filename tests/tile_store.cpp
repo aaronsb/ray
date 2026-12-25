@@ -98,7 +98,47 @@ struct World {
 };
 } // namespace
 
+// Merged tiles take pages and an anchor each. Here the anchors run short: six
+// tiles, room for four, and nearly all of 100,000 pages free.
+static void anchors() {
+    const auto play = [](bool picture) {
+        TileStore::Setup s;
+        s[TileStore::Pages] = {100000, 4};
+        TileStore store(s, [](TileStore::Tile& t) { t.needs = 1, t.bytes = 100; }, 2);
+        std::vector<TileStore::Tile*> all;
+        for (uint64_t key = 1; key <= 6; ++key) {
+            auto t = std::make_unique<TileStore::Tile>();
+            t->pool = TileStore::Pages, t->top = key == 1, t->order = float(7 - key);
+            all.push_back(&store.add(key, std::move(t)));
+        }
+        const auto turn = [&] { // how many tiles are waited for
+            store.send([](TileStore::Tile&) {}, [] { return false; });
+            store.walk();
+            store.want(*all[0], nullptr); // the others are finer, so they come after it
+            for (auto* t : all) if (t != all[0] && all[0]->ready && !store.barred(*t)) store.want(*t, all[0]);
+            store.ask();
+            return std::count_if(store.wanted().begin(), store.wanted().end(), [&](auto* t) { return !t->ready && !store.barred(*t); });
+        };
+        // The first frame of a picture for a file has only one way out while tiles wait.
+        store.begin(1, 0);
+        for (int k = 0; turn() && store.left(TileStore::Pages) >= 0; store.wait())
+            check(++k < 5000, "a picture for a file does not wait for tiles without an anchor");
+        for (int k = 0; store.left(TileStore::Pages) != -2; turn(), store.wait()) check(++k < 5000, "each tile without an anchor is missing room");
+        if (picture) return;
+        check(store.balance(false) == -1, "detail falls when anchors run short");
+        uint64_t now = 1;
+        for (int k = 0; k < 10; ++k) ++now, store.begin(now, now - 1), turn(), store.balance(true);
+        check(!turn(), "a window comes to rest when anchors run short");
+        check(all[0]->ready && std::count_if(all.begin(), all.end(), [](auto* t) { return t->ready; }) == 4, "all anchors are used, and the top level has one");
+        all.resize(2);
+        for (int k = 0; k < 3; ++k) ++now, store.begin(now, now - 1), turn(), store.balance(true);
+        check(store.left(TileStore::Pages) == 2 && store.balance(false) == 1, "detail rises again when there are anchors");
+    };
+    play(true), play(false);
+}
+
 int main() {
+    anchors();
     World w;
     const Vec home = unit(w.planet.home()), side = unit(cross(home, {0, 1, 0}));
     const auto fly = [&](double angle) {

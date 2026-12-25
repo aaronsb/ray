@@ -112,8 +112,9 @@ class TileStore {
     // there is no other room. Then the order has to be kept up for all tiles that
     // are wanted. With 0, as it is at first, none gives way.
     void trade(float times) { table->trade(trading = times); }
-    // Places that wanted tiles leave free, or below 0 how many are missing.
-    int64_t left(Pool p) const { return int64_t(setup[p].units) - demand[p]; }
+    // Places that wanted tiles leave free, or below 0 how many are missing. Pages
+    // can be left while there are too many tiles for the anchors, so both count.
+    int64_t left(Pool p) const { return std::min(int64_t(setup[p].units) - demand[p].units, int64_t(setup[p].tiles) - demand[p].tiles); }
 
     // ---- Memory
 
@@ -161,6 +162,7 @@ class TileStore {
     void flush();
     void finish();
     void tellGrass();
+    void look();
     void discard(std::unique_ptr<Tile> t);
     void run();
     Tile* best(); // of the line, with the lock
@@ -183,13 +185,14 @@ class TileStore {
     std::vector<std::pair<Tile*, float>> grass;
     std::vector<std::unique_ptr<Tile>> gone;     // forgotten, and still read by somebody
     std::array<uint32_t, 128> weight{};          // bytes of tiles by kind and level, on average
-    std::array<int64_t, Residency::pools> demand{};
+    struct Demand { int64_t units = 0, tiles = 0; };
+    std::array<Demand, Residency::pools> demand{};
     std::unordered_map<uint64_t, uint32_t> before;
     int64_t open = 0;
     bool least = false, pinned = false;
     float trading = 0;
     uint64_t now = 0, round = 0, allowed = 0, fixed = 0;
-    uint64_t earlier = 0; // bytes held 64 frames ago
+    uint64_t earlier = 0; // bytes held at the last look
 
     std::vector<std::thread> threads;
     std::atomic<int> making{0}; // threads that have a tile in work

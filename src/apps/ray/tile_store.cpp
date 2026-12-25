@@ -129,17 +129,7 @@ void TileStore::wait() {
 void TileStore::begin(uint64_t frame, uint64_t finishedFrame) {
     now = frame;
     table->begin(frame, finishedFrame);
-    if (frame % 64 == 1) {
-        const uint64_t own = held(), free = fixed ? 0 : available();
-        if (!fixed) table->limit(allowed = free ? share(free, own) : most / 4);
-        // Tiles had to go, so the system can have their memory.
-        if (own < earlier && earlier > allowed) {
-            std::lock_guard hold(lock);
-            trim = true;
-            wake.notify_one();
-        }
-        earlier = own;
-    }
+    if (frame % 64 == 1) look();
     // Tiles that a fast camera has left behind need not be made. Nothing is lost.
     std::vector<Tile*> left;
     {
@@ -154,6 +144,18 @@ void TileStore::begin(uint64_t frame, uint64_t finishedFrame) {
         table->invalidate(t->at);
         tiles.erase(t->key);
     }
+}
+
+void TileStore::look() {
+    const uint64_t own = held(), free = fixed ? 0 : available();
+    if (!fixed) table->limit(allowed = free ? share(free, own) : most / 4);
+    // Tiles had to go, so the system can have their memory.
+    if (own < earlier && earlier > allowed) {
+        std::lock_guard hold(lock);
+        trim = true;
+        wake.notify_one();
+    }
+    earlier = own;
 }
 
 void TileStore::finish() {
@@ -218,7 +220,7 @@ void TileStore::ask() {
     asked.resize(kept);
     demand = {};
     for (const auto* t : asked)
-        if (t->made) demand[t->pool] += t->needs;
+        if (t->made && t->needs) demand[t->pool].units += t->needs, ++demand[t->pool].tiles;
     orders.clear();
     table->plan(0, ~0u, orders, 4096);
     follow([](Tile&) {});
@@ -311,22 +313,25 @@ void TileStore::flush() {
 
 int TileStore::balance(bool nothingToGive) {
     least = nothingToGive;
-    int64_t need = 0, inUse = 0;
+    int64_t need = 0, free = setup[Pages].units, places = setup[Pages].tiles;
     std::vector<Tile*> waiting;
     for (auto* t : asked)
         if (t->pool == Pages && t->made && t->needs) {
-            if (t->ready) inUse += t->needs;
+            --places; // or anchors, of which each takes one
+            if (t->ready) free -= t->needs;
             else need += t->needs, waiting.push_back(t);
         }
-    const int64_t free = setup[Pages].units - inUse;
-    const int way = free < need + spare / 4 ? -1 : free < need + spare ? 0 : 1;
-    if (least && free < need) {
+    // Pages or anchors, whichever is shorter. A sixteenth of the anchors counts as
+    // much as the spare pages.
+    const auto room = [&] { return std::min(free - need, places * int64_t(spare) / std::max(1, int(setup[Pages].tiles / 16))); };
+    const int way = room() < spare / 4 ? -1 : room() < spare ? 0 : 1;
+    if (least && room() < 0) {
         std::sort(waiting.begin(), waiting.end(), [](auto* a, auto* b) { return a->needs != b->needs ? a->needs > b->needs : a->key < b->key; });
         for (auto* t : waiting) {
-            if (free >= need) break;
-            if (!t->top) t->refused = true, need -= t->needs;
+            if (room() >= 0) break;
+            if (!t->top) t->refused = true, need -= t->needs, ++places;
         }
     }
-    open = free - need;
+    open = room();
     return way;
 }
