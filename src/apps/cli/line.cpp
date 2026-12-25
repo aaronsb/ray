@@ -1,0 +1,356 @@
+#include "line.h"
+#include "commands.h"
+#include <QFile>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <algorithm>
+
+namespace {
+QString choices(const QStringList& options) {
+    constexpr int most = 12;
+    if (options.isEmpty()) return {};
+    return " (" + options.mid(0, most).join("  ") + (options.size() > most ? QString("  and %1 more, Tab shows them").arg(options.size() - most) : QString()) + ")";
+}
+// A whole option, or the only one that begins like this.
+QString pick(const QString& text, const QStringList& options) {
+    if (options.contains(text)) return text;
+    const auto like = options.filter(QRegularExpression("^" + QRegularExpression::escape(text), QRegularExpression::CaseInsensitiveOption));
+    return like.size() == 1 ? like[0] : QString();
+}
+} // namespace
+
+Line::Line() {
+    const auto none = [](const QStringList&) { return Ask{}; };
+    const auto which = [this](const QStringList& w) { return w.size() < 2 ? Ask{w[0] == "why" ? "why which body?" : w[0] + " which body?", "body", ids()} : Ask{}; };
+    const auto value = [this, which](const QStringList& w) {
+        if (const auto first = which(w); !first.question.isEmpty()) return first;
+        if (const auto* b = body(w[1]); b && w.size() < 3) return Ask{w[0] + " which value of " + w[1] + "?", "property", properties[b->kind]};
+        return Ask{};
+    };
+    words = {
+        {"at", "at BODY", "Look at a body: it stands at the left, and what circles it beside it.", which,
+         [this](const QStringList& w, QString& said) {
+             if (!body(w[1])) return "There is no body " + w[1] + ". There are " + ids().join(", ") + ".";
+             auto next = state;
+             next.at = w[1];
+             return change(next, said);
+         }},
+        {"up", "up", "Look at what the present body circles.", none,
+         [this](const QStringList&, QString& said) -> QString {
+             const auto* here = body(state.at);
+             if (!here || here->parent.isEmpty()) return state.at + " circles nothing here.";
+             auto next = state;
+             next.at = here->parent;
+             return change(next, said);
+         }},
+        {"go", "go BODY PLACE", "Send Ray to a place on a body.",
+         [this, which](const QStringList& w) {
+             if (const auto first = which(w); !first.question.isEmpty()) return first;
+             return w.size() < 3 && w[1] == shown && places && !places().isEmpty() ? Ask{"go where on " + w[1] + "?", "place", places()} : Ask{};
+         },
+         [this](const QStringList& w, QString&) -> QString {
+             if (!body(w[1])) return "There is no body " + w[1] + ".";
+             if (shown.isEmpty()) return "Ray shows none of these bodies.";
+             if (w[1] != shown) return "Ray shows only " + shown + " so far.";
+             if (!places || places().isEmpty()) return "The scene in Ray names no places.";
+             const auto place = places ? pick(w.value(2), places()) : QString();
+             if (place.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + (places ? places() : QStringList()).join(", ") + ".";
+             return toRay ? toRay({"viewpoint", place}) : "Ray is not here.";
+         }},
+        {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
+         [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
+         [this](const QStringList& w, QString& said) -> QString {
+             bool number = false;
+             const auto seed = w[1].toULongLong(&number);
+             if (!number) return w[1] + " is no whole number.";
+             State next;
+             next.seed = QString::number(seed), next.sort = state.sort;
+             return change(next, said);
+         }},
+        {"state", "state BODY.PROPERTY VALUE", "State one value, with a unit if it is not the usual one. What depends on it follows.",
+         [this, value](const QStringList& w) {
+             if (const auto first = value(w); !first.question.isEmpty()) return first;
+             return w.size() < 4 ? Ask{w[2] + " of " + w[1] + ", now " + now(w[1], w[2]) + ". New value?", "value", {}} : Ask{};
+         },
+         [this](const QStringList& w, QString& said) -> QString {
+             const auto* b = body(w[1]);
+             if (!b) return "There is no body " + w[1] + ".";
+             if (!properties[b->kind].contains(w[2])) return "A " + b->kind + " has no " + w[2] + ". It has " + properties[b->kind].join(", ") + ".";
+             auto next = state;
+             next.stated[w[1] + "." + w[2]] = w.mid(3).join(' ');
+             const auto was = now(w[1], w[2]);
+             QString table;
+             if (const auto why = change(next, table); !why.isEmpty()) return why;
+             said = w[1] + "." + w[2] + ": " + was + " -> " + now(w[1], w[2]);
+             if (!body(w[1])) said = w[1] + " has no room any more.";
+             return {};
+         }},
+        {"why", "why BODY.PROPERTY", "Where a value comes from.", value,
+         [this](const QStringList& w, QString& said) -> QString {
+             if (!body(w[1])) return "There is no body " + w[1] + ".";
+             const auto ran = make(state, {"--why", w[1] + "." + w[2]});
+             said = QString::fromUtf8(ran.out).trimmed();
+             return ran.code ? QString::fromUtf8(ran.error).trimmed() : QString();
+         }},
+        {"load", "load FILE", "Look at a system from a file, one body on a line as JSON.",
+         [](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", {}} : Ask{}; },
+         [this](const QStringList& w, QString& said) -> QString {
+             State next;
+             next.sort = state.sort;
+             if (const auto why = read(next, w.mid(1).join(' ')); !why.isEmpty()) return why;
+             return change(next, said);
+         }},
+        {"keep", "keep FILE", "Write this system into a new file, so that it stays as it is when the generator changes.",
+         [](const QStringList& w) { return w.size() < 2 ? Ask{"keep in which file?", "", {}} : Ask{}; },
+         [this](const QStringList& w, QString& said) -> QString {
+             const auto ran = make(state, {"--keep"});
+             if (ran.code) return QString::fromUtf8(ran.error).trimmed();
+             QFile file(w.mid(1).join(' '));
+             if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(ran.out) != ran.out.size() || !file.flush()) return file.fileName() + ": " + file.errorString();
+             said = "Kept in " + file.fileName();
+             return {};
+         }},
+        {"sort", "sort well | orbit", "Order the table by the depth of the gravity well, or from the star outward.",
+         [](const QStringList& w) { return w.size() < 2 ? Ask{"sort by what?", "", {"well", "orbit"}} : Ask{}; },
+         [this](const QStringList& w, QString& said) -> QString {
+             auto next = state;
+             next.sort = pick(w[1], {"well", "orbit"});
+             return next.sort.isEmpty() ? "sort takes well or orbit." : change(next, said);
+         }},
+        {"undo", "undo", "Take back the last change.", none,
+         [this](const QStringList&, QString& said) -> QString {
+             if (before.empty()) return "There is nothing to take back.";
+             const auto old = before.back();
+             const auto kept = before;
+             if (const auto why = change(old, said); !why.isEmpty()) return why;
+             before = kept;
+             before.pop_back();
+             return {};
+         }},
+        {"navigator", "navigator", "Open a window with the figure. There can be several.", none,
+         [this](const QStringList&, QString&) { return openNavigator ? openNavigator() : "There is no display here."; }},
+        {"help", "help [WORD]", "All words, or one of them. help ray lists those of Ray.", none,
+         [this](const QStringList& w, QString& said) -> QString {
+             said = help(w.mid(1));
+             return said.isEmpty() ? "There is no word " + w.mid(1).join(' ') + "." : QString();
+         }},
+    };
+}
+
+QString Line::prompt() const { return question.isEmpty() ? question : question + choices(asked.options); }
+
+const Line::Word* Line::find(const QString& name) const {
+    const auto it = std::find_if(words.begin(), words.end(), [&](const auto& w) { return w.name == name; });
+    return it == words.end() ? nullptr : &*it;
+}
+const Line::Body* Line::body(const QString& id) const {
+    const auto it = std::find_if(bodies.begin(), bodies.end(), [&](const auto& b) { return b.id == id; });
+    return it == bodies.end() ? nullptr : &*it;
+}
+QStringList Line::ids() const {
+    QStringList all;
+    for (const auto& b : bodies) all << b.id;
+    return all;
+}
+
+QStringList Line::clashes() {
+    QStringList both;
+    const Line line;
+    for (const auto& w : line.words)
+        if (commands::names().contains(w.name)) both << w.name;
+    return both;
+}
+
+QString Line::read(State& to, const QString& name) {
+    QFile file(name);
+    if (!file.open(QIODevice::ReadOnly)) return name + ": " + file.errorString();
+    to.seed = name, to.file = file.read(20000001);
+    return to.file.size() > 20000000 ? name + " is too large." : to.file.isEmpty() ? name + " is empty." : QString();
+}
+
+QString Line::begin(const QString& system) {
+    const auto rules = generate({"--rules"}, {});
+    if (rules.code) return "The generator does not answer: " + QString::fromUtf8(rules.error).trimmed();
+    for (const auto& row : QString::fromUtf8(rules.out).split('\n', Qt::SkipEmptyParts)) {
+        const auto cells = row.split('\t');
+        for (const auto& kind : cells.value(1).split(',')) properties[kind] << cells[0];
+    }
+    State first;
+    first.seed = system;
+    bool number = false;
+    system.toULongLong(&number);
+    if (!number)
+        if (const auto why = read(first, system); !why.isEmpty()) return why;
+    QString said;
+    const auto why = change(first, said);
+    before.clear();
+    return why;
+}
+
+Line::Ran Line::make(const State& of, const QStringList& more) const {
+    QStringList all{of.file.isEmpty() ? of.seed : "-"};
+    for (auto it = of.stated.begin(); it != of.stated.end(); ++it) all << "--set" << it.key() + "=" + it.value();
+    return generate(all + more, of.file);
+}
+
+QString Line::change(const State& wanted, QString& said) {
+    auto next = wanted;
+    const auto ran = make(next);
+    if (ran.code) return QString::fromUtf8(ran.error).trimmed();
+    std::vector<Body> made;
+    for (const auto& line : ran.out.split('\n')) {
+        const auto o = QJsonDocument::fromJson(line).object();
+        if (o.contains("id")) made.push_back({o["id"].toString(), o["parent"].toString(), o["kind"].toString(), o});
+    }
+    if (made.empty()) return "The generator made nothing.";
+    // A statement can push away the body that one looks at.
+    if (std::none_of(made.begin(), made.end(), [&](const auto& b) { return b.id == next.at; })) next.at = made[0].id;
+    QStringList show{"--table", "--at", next.at};
+    if (next.sort == "orbit") show << "--orbit";
+    said = QString::fromUtf8(make(next, show).out);
+    while (said.endsWith('\n')) said.chop(1);
+    const auto was = json();
+    if (!(next == state)) before.push_back(state);
+    state = next, bodies = std::move(made);
+    // One line for each thing that is not as it was.
+    const auto is = json();
+    for (const auto& key : is.keys())
+        if (is[key] != was[key] && tell) tell({{"changed", key}, {"to", is[key]}});
+    if (const auto remarks = QString::fromUtf8(ran.error).trimmed(); !remarks.isEmpty()) said += "\n" + remarks;
+    return {};
+}
+
+QJsonObject Line::json() const {
+    QJsonObject stated;
+    for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
+    QJsonArray all;
+    for (const auto& b : bodies) all << b.data;
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"bodies", all}};
+}
+QJsonObject Line::everything() const {
+    auto o = json();
+    o["history"] = QJsonArray::fromStringList(history);
+    o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
+    o["shown"] = shown, o["places"] = QJsonArray::fromStringList(places ? places() : QStringList());
+    return {{"now", o}};
+}
+
+QString Line::now(const QString& id, const QString& property) const {
+    const auto* b = body(id);
+    const auto v = b ? b->data[property].toObject() : QJsonObject();
+    if (v["value"].isUndefined() || v["value"].isNull()) return "none";
+    return (v["value"].isString() ? v["value"].toString() : QString::number(v["value"].toDouble(), 'g', 4)) + (v.contains("unit") ? " " + v["unit"].toString() : QString()) + ", " + v["origin"].toString();
+}
+
+// "state p4.m1.mass 2" and "state p4.m1 mass 2" are the same.
+QStringList Line::split(const QString& text) const {
+    auto all = text.simplified().split(' ', Qt::SkipEmptyParts);
+    if (all.size() > 1 && (all[0] == "state" || all[0] == "why") && !body(all[1]))
+        if (const auto dot = all[1].lastIndexOf('.'); dot > 0) {
+            const auto id = all[1].left(dot), property = all[1].mid(dot + 1);
+            all[1] = id;
+            all.insert(2, property);
+        }
+    return all;
+}
+
+void Line::ask(const Ask& next) {
+    const bool same = next.question == question;
+    asked = next, question = next.question;
+    if (!same && tell) tell({{"prompt", question}, {"asks", asked.kind}, {"options", QJsonArray::fromStringList(asked.options)}});
+}
+
+void Line::cancel(const QString& from) {
+    if (waiting.isEmpty()) return;
+    if (tell) tell({{"said", waiting[0] + " ended, and nothing changed."}, {"from", from}});
+    waiting.clear();
+    ask({});
+}
+
+bool Line::take(const QString& text, const QString& from) {
+    auto all = split(text);
+    if (!waiting.isEmpty()) {
+        if (all.isEmpty()) return cancel(from), true;
+        // A whole command ends the one that waits. Anything else is the answer.
+        if (!asked.options.contains(all[0]) && (find(all[0]) || commands::find(all[0]))) cancel(from);
+        else {
+            if (all.size() == 1 && !asked.options.isEmpty())
+                if (const auto option = pick(all[0], asked.options); !option.isEmpty()) all[0] = option;
+            all = split((waiting + all).join(' '));
+        }
+    } else if (all.isEmpty()) {
+        if (last.isEmpty()) return true;
+        all = split(last);
+    }
+    if (const auto* word = find(all[0]))
+        if (const auto next = word->missing(all); !next.question.isEmpty()) {
+            waiting = all;
+            ask(next);
+            return true;
+        }
+    waiting.clear();
+    ask({});
+    return finish(all, from);
+}
+
+bool Line::finish(const QStringList& all, const QString& from) {
+    const auto* word = find(all[0]);
+    // As one would type it, so that the history is a script.
+    auto written = all;
+    if ((all[0] == "state" || all[0] == "why") && all.size() > 2) written[1] += "." + written.takeAt(2);
+    last = written.join(' ');
+    history << last;
+    if (tell) tell({{"line", last}, {"from", from}});
+    QString said, why;
+    if (word) why = word->run(all, said);
+    else {
+        const auto [args, wrong] = commands::parse(last);
+        if (!commands::find(all[0])) why = "There is no word " + all[0] + ". help lists them.";
+        else why = !wrong.isEmpty() ? wrong : toRay ? toRay(args) : "Ray is not here.";
+    }
+    if (!why.isEmpty() && tell) tell({{"refused", why}, {"from", from}});
+    if (!said.isEmpty() && tell) tell({{"said", said}, {"from", from}});
+    return why.isEmpty();
+}
+
+QString Line::help(const QStringList& about) const {
+    if (about.isEmpty()) {
+        QString text;
+        for (const auto& w : words) text += w.usage.leftJustified(28) + w.help + "\n";
+        return text + "\nA word that lacks something asks for it. An empty line repeats the last command, or ends one that asks. Tab completes.\nhelp ray lists the commands of Ray, which work here too.";
+    }
+    if (about[0] == "ray") return commands::help("help", 100).trimmed();
+    if (const auto* w = find(about[0])) return w->usage + "\n" + w->help;
+    return commands::find(about[0]) ? commands::help("help " + about.join(' '), 100).trimmed() : QString();
+}
+
+std::pair<std::string, std::vector<std::string>> Line::complete(const std::string& typed) const {
+    const auto text = QString::fromStdString(typed);
+    const auto cut = text.lastIndexOf(' ') + 1;
+    const auto head = text.left(cut), start = text.mid(cut);
+    const auto done = split(head);
+    QStringList options;
+    if (!waiting.isEmpty() && done.isEmpty()) options = asked.options;
+    else if (done.isEmpty()) {
+        for (const auto& w : words) options << w.name;
+        options << commands::names();
+    } else if (const auto* word = find(done[0])) {
+        options = word->missing(done).options;
+        if (done.size() == 1 && (done[0] == "state" || done[0] == "why")) // p3.mass in one piece
+            if (const auto dot = start.lastIndexOf('.'); dot > 0)
+                if (const auto* b = body(start.left(dot)))
+                    for (const auto& p : properties[b->kind]) options << b->id + "." + p;
+    } else
+        return commands::complete(typed);
+    std::vector<std::string> like;
+    QString common;
+    for (const auto& o : options)
+        if (o.startsWith(start)) {
+            if (like.empty()) common = o;
+            while (!o.startsWith(common)) common.chop(1);
+            like.push_back(o.toStdString());
+        }
+    if (like.empty()) return {typed, {}};
+    if (like.size() == 1) return {(head + common + (find(common) || body(common) ? " " : "")).toStdString(), {}};
+    return {(head + common).toStdString(), like};
+}

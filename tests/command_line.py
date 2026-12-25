@@ -1,0 +1,271 @@
+"""The command line over a generated system, driven by text alone. Scripts stand in for Ray and the navigator's window, so it needs no display."""
+import json
+import os
+import pty
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else "build").absolute()
+KEPT = Path(__file__).resolve().parents[1] / "tools/system/kept-190.jsonl"
+STAND_IN = """#!/usr/bin/env python3
+import os, sys, time
+here = "{folder}/{name}"
+with open(here + ".pids", "a") as f: print(os.getpid(), file=f)
+with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
+for line in sys.stdin:
+    with open(here + ".in", "a") as f: f.write(line)
+    if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
+while True: time.sleep(1)  # as Ray does when nobody can send commands any more
+"""
+
+
+def until(ready, what, seconds=10):
+    end = time.monotonic() + seconds
+    while not (found := ready()):
+        assert time.monotonic() < end, what
+        time.sleep(.02)
+    return found
+
+
+def script(text, *options, code=0):
+    """What a script gives, as the lines that everybody hears."""
+    run = subprocess.run([BUILD / "ray_line", KEPT, "--json", *options], input=text, capture_output=True, text=True, timeout=60)
+    assert run.returncode == code, (run.returncode, run.stdout[-500:], run.stderr)
+    return [json.loads(line) for line in run.stdout.splitlines()]
+
+
+def all_of(lines, key):
+    return [line[key] for line in lines if key in line]
+
+
+def changed(lines, key):
+    return [line["to"] for line in lines if line.get("changed") == key]
+
+
+def value(lines, body, name):
+    return next(b for b in changed(lines, "bodies")[-1] if b["id"] == body)[name]
+
+
+def by_text():
+    lines = script("at p4.m1\nup\nup\n")
+    assert changed(lines, "at") == ["star", "p4.m1", "p4", "star"]
+    assert len(changed(lines, "bodies")) == 1, "looking elsewhere has changed the bodies"
+
+    # What is stated stays, what depends on it follows, and undo brings it back.
+    before = script("")
+    after = script("state p12.mass 2 jupiter\n")
+    assert value(after, "p12", "mass")["origin"] == "stated" and 600 < value(after, "p12", "mass")["value"] < 700
+    assert value(after, "p12", "radius") != value(before, "p12", "radius")
+    assert changed(after, "stated")[-1] == {"p12.mass": "2 jupiter"}
+    back = script("state p12.mass 2 jupiter\nundo\n")
+    assert changed(back, "bodies")[-1] == changed(before, "bodies")[-1] and changed(back, "stated")[-1] == {}
+    assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
+
+    # A word that lacks something asks, takes the first letters, and ends with an empty line.
+    lines = script("state\np12\nmas\n3\n")
+    assert [a["asks"] for a in lines if "asks" in a] == ["body", "property", "value", ""], lines
+    assert all_of(lines, "line") == ["state p12.mass 3"] and value(lines, "p12", "mass")["value"] == 3
+    lines = script("state\n\nat p4\n")
+    assert all_of(lines, "line") == ["at p4"]
+    assert all_of(script("state\nat p4\n"), "line") == ["at p4"], "a whole command does not end one that asks"
+    assert all_of(script("at p4\n\n"), "line") == ["at p4", "at p4"], "an empty line does not repeat"
+
+    # What is wrong is refused with a reason, and changes nothing.
+    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
+                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go p12 coast": "none of these", "undo": "nothing to take back"}.items():
+        lines = script(wrong + "\n", code=1)
+        assert reason in all_of(lines, "refused")[-1] and all_of(lines, "refused")[-1], (wrong, lines)
+        assert len(changed(lines, "bodies")) == 1, wrong
+
+    with tempfile.TemporaryDirectory() as folder:
+        # The history is a script that leads to the same place.
+        first = script("state\np12\nmass\n2\nat p4\nsort orbit\nseed 7\nundo\nstate p4.m1.mass .01\n")
+        again = script("\n".join(all_of(first, "line")) + "\n")
+        for key in ("bodies", "at", "seed", "stated", "sort"):
+            assert changed(first, key)[-1:] == changed(again, key)[-1:], key
+        kept = Path(folder, "kept.jsonl")
+        first = script(f"state p12.mass 2\nkeep {kept}\nload {kept}\n")
+        assert value(first, "p12", "mass")["value"] == 2 and changed(first, "stated")[-1] == {}
+        size = kept.stat().st_size
+        assert "exists" in all_of(script(f"keep {kept}\n", code=1), "refused")[-1] and kept.stat().st_size == size, "keep has written over a file"
+
+
+class Visitor:
+    def __init__(self, path, name):
+        self.link = socket.socket(socket.AF_UNIX)
+        self.link.connect(str(path))
+        self.link.setblocking(False)
+        self.data = b""
+        self.send(f"hello {name}")
+
+    def send(self, text):
+        self.link.sendall((text + "\n").encode())
+
+    def heard(self):
+        try:
+            while more := self.link.recv(1 << 20):
+                self.data += more
+        except BlockingIOError:
+            pass
+        return [json.loads(line) for line in self.data.split(b"\n")[:-1]]
+
+
+class Whole:
+    """The program with a script in the place of each window."""
+
+    def __init__(self, folder, *options):
+        self.folder = folder
+        for name in ("ray", "window"):
+            path = folder / f"{name}.py"
+            path.write_text(STAND_IN.format(folder=folder, name=name))
+            path.chmod(0o755)
+        self.log = open(folder / "log", "w+")
+        self.run = subprocess.Popen([BUILD / "ray_line", KEPT, "--socket", folder / "s", "--shown", "p12", "--ray", folder / "ray.py", "--window", folder / "window.py", *options],
+                                    stdin=subprocess.PIPE, stdout=self.log, stderr=subprocess.STDOUT, text=True)
+        until((folder / "s").exists, "no socket")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):  # nothing stays behind when a check fails
+        self.run.kill()
+        self.run.wait()
+        for pid in filter(alive, self.pids("ray") + self.pids("window")):
+            os.kill(pid, signal.SIGKILL)
+        self.log.close()
+
+    def read(self, name):
+        path = self.folder / name
+        return path.read_text() if path.exists() else ""
+
+    def pids(self, name):
+        return [int(p) for p in self.read(f"{name}.pids").split()]
+
+    def type(self, text):
+        self.run.stdin.write(text + "\n")
+        self.run.stdin.flush()
+
+
+def alive(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def by_socket(folder):
+    with Whole(folder) as whole:
+        one, two = Visitor(folder / "s", "one"), Visitor(folder / "s", "two")
+        now = until(lambda: one.heard(), "nothing to begin with")[0]["now"]
+        assert now["at"] == "star" and len(now["bodies"]) > 10
+        one.send("state")
+        until(lambda: any(a.get("asks") == "body" for a in two.heard()), "the question does not reach the others")
+        two.send("p12")  # a click answers
+        until(lambda: any(a.get("asks") == "property" for a in one.heard()), "the answer of another does not count")
+        one.send("mass 2")
+        until(lambda: {"line": "state p12.mass 2", "from": "one"} in one.heard() and {"line": "state p12.mass 2", "from": "one"} in two.heard(), "the two do not hear the same")
+        whole.type("at p4")
+        until(lambda: {"changed": "at", "to": "p4"} in one.heard() and {"line": "at p4", "from": "terminal"} in two.heard(), "typing does not reach the visitors")
+        late = Visitor(folder / "s", "late")
+        now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
+        assert now["at"] == "p4" and now["stated"] == {"p12.mass": "2"} and now["history"] == ["state p12.mass 2", "at p4"], now["history"]
+        one.link.close()
+        two.send("up")
+        until(lambda: {"changed": "at", "to": "star"} in late.heard(), "one who leaves takes the others along")
+
+
+def with_windows(folder):
+    with Whole(folder, "--navigator", "--scene", "continents") as whole:
+        until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
+        until(lambda: "continents.scene" in whole.read("ray.args") and str(folder / "s") in whole.read("window.args"), "wrong arguments")
+        click = Visitor(folder / "s", "navigator")
+        assert until(lambda: click.heard(), "silence")[0]["now"]["places"] == ["coast", "orbit", "home"]
+        click.send("go p12")
+        until(lambda: click.heard()[-1].get("options") == ["coast", "orbit", "home"], "go does not ask for the place")
+        click.send("coast")
+        until(lambda: '["viewpoint","coast"]\n' in whole.read("ray.in"), "a click does not reach Ray")
+        whole.type("turn 90")
+        until(lambda: '["turn",90]\n' in whole.read("ray.in"), "Ray's own words do not reach it")
+        click.send("go p4 coast")
+        until(lambda: any("only p12" in a.get("refused", "") for a in click.heard()), "one can go to a body that Ray does not show")
+        whole.type("screenshot")
+        until(lambda: any("Rejected" in a.get("ray", "") for a in click.heard()), "what Ray refuses is not heard")
+
+        # Ray ends. The rest stays, and the next command starts Ray again.
+        os.kill(whole.pids("ray")[0], signal.SIGKILL)
+        until(lambda: {"changed": "running", "to": False} in click.heard(), "nobody hears that Ray has ended")
+        assert alive(whole.pids("window")[0]) and whole.run.poll() is None
+        click.send("go p12 orbit")
+        until(lambda: len(whole.pids("ray")) == 2 and '["viewpoint","orbit"]\n' in whole.read("ray.in"), "Ray does not come back")
+
+        # The window ends, and another one opens.
+        os.kill(whole.pids("window")[0], signal.SIGKILL)
+        until(lambda: any("The navigator has crashed" in a.get("ray", "") for a in click.heard()), "nobody hears that the window has ended")
+        whole.type("turn 80")
+        until(lambda: '["turn",80]\n' in whole.read("ray.in"), "typing stops with the window")
+        whole.type("navigator")
+        until(lambda: len(whole.pids("window")) == 2, "no new window")
+
+        whole.run.send_signal(signal.SIGTERM)
+        whole.run.wait(10)
+        until(lambda: not any(alive(p) for p in whole.pids("ray") + whole.pids("window")), "something stays behind")
+
+
+def killed(folder):
+    with Whole(folder, "--navigator", "--scene", "continents") as whole:
+        until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
+        whole.run.kill()
+        whole.run.wait(10)
+        until(lambda: not any(alive(p) for p in whole.pids("ray") + whole.pids("window")), "windows outlive a killed parent")
+
+
+def in_a_terminal():
+    pid, screen = pty.fork()
+    if not pid:
+        os.execv(BUILD / "ray_line", ["ray_line", str(KEPT)])
+    os.set_blocking(screen, False)
+    seen = b""
+
+    def shows(text, what):
+        nonlocal seen
+
+        def look():
+            nonlocal seen
+            try:
+                seen += os.read(screen, 1 << 16)
+            except BlockingIOError:
+                pass
+            return text in seen
+        until(look, what)
+        seen = seen[seen.index(text) + len(text):]
+
+    shows(b"ype a command", "no prompt")
+    os.write(screen, b"at p4.m\t")
+    shows(b"p4.m1", "Tab shows no names")
+    os.write(screen, b"1\r")
+    shows(b"> at p4.m1\r\n", "the line is not run")
+    os.write(screen, b"state\r")
+    shows(b"state which body?", "no question")
+    os.write(screen, b"\x1b")
+    shows(b"nothing changed", "Escape does not end the question")
+    os.write(screen, b"quit\r")
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+    os.close(screen)
+
+
+def main():
+    by_text()
+    in_a_terminal()
+    for part in (by_socket, with_windows, killed):
+        with tempfile.TemporaryDirectory() as folder:
+            part(Path(folder))
+    print("The command line works by text, over its socket, in a terminal and with two windows.")
+
+
+if __name__ == "__main__":
+    main()

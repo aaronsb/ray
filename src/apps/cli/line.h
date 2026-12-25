@@ -1,0 +1,71 @@
+#pragma once
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMap>
+#include <QStringList>
+#include <functional>
+#include <vector>
+
+// The command line over a generated system. It holds all there is to know: the
+// seed, what somebody stated, the body one looks at, the history. Everybody who
+// sends a line is equal, and everybody hears what changed. It opens no window
+// and starts no program, that is up to whoever owns it.
+class Line {
+  public:
+    struct Ran { int code = 0; QByteArray out, error; };
+    std::function<Ran(const QStringList&, const QByteArray&)> generate; // tools/system with these arguments and this input
+    std::function<QString(const QJsonArray&)> toRay;    // why Ray does not take a command, or nothing
+    std::function<QString()> openNavigator;             // the same for another window
+    std::function<QStringList()> places;                // the names that Ray knows on the body it shows
+    std::function<void(const QJsonObject&)> tell;       // one change
+    QString shown;                                      // the body that the scene in Ray stands for
+
+    Line();
+    QString begin(const QString& system); // a seed or a file. Returns a reason, or nothing
+    // A line from somebody. True unless it was refused.
+    bool take(const QString& text, const QString& from);
+    void cancel(const QString& from); // the command that waits for an answer
+    QString prompt() const; // the question of the command that waits, with its options
+    // What Tab makes of a line, and the names that are possible if there are several.
+    std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
+    QJsonObject everything() const; // for somebody who has just come
+    // Words that Ray has too. There must be none, or one of the two could never run.
+    static QStringList clashes();
+
+  private:
+    struct State {
+        QString seed = "1", at, sort = "well"; // seed: or the name of a file
+        QByteArray file; // what stood in it
+        QMap<QString, QString> stated; // "p3.mass" and "2 jupiter"
+        bool operator==(const State&) const = default;
+    };
+    struct Body { QString id, parent, kind; QJsonObject data; };
+    struct Ask { QString question, kind; QStringList options; }; // kind: body, property, value, place, or nothing
+    struct Word {
+        QString name, usage, help;
+        // What is missing from the words so far, or a question that is empty.
+        std::function<Ask(const QStringList&)> missing;
+        std::function<QString(const QStringList&, QString& said)> run; // a reason, or nothing
+    };
+    std::vector<Word> words;
+    const Word* find(const QString& name) const;
+    State state;
+    std::vector<State> before;
+    std::vector<Body> bodies;
+    QMap<QString, QStringList> properties; // by kind
+    QStringList history, waiting; // waiting: the words of a command that lacks something
+    QString question, last;
+    Ask asked;
+
+    const Body* body(const QString& id) const;
+    QStringList ids() const;
+    QString change(const State& next, QString& said); // works it out, and keeps it if that went well
+    Ran make(const State& of, const QStringList& more = {}) const;
+    static QString read(State& to, const QString& file);
+    QStringList split(const QString& text) const;
+    QString now(const QString& id, const QString& property) const;
+    QJsonObject json() const;
+    void ask(const Ask& next);
+    bool finish(const QStringList& all, const QString& from);
+    QString help(const QStringList& about) const;
+};
