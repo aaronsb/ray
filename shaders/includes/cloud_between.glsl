@@ -1,10 +1,18 @@
-// Whether a cloud can stand between a place and the sun: not over the highest
-// ones where the light comes from above, nor where it passes over them all on
-// its way. Other things may still stand there. toward is how far up the light the
-// place lies from the middle of the planet. The product in place of a difference
-// of two squares keeps the digits near the ceiling. tests/cloud_between.cpp
+// The lowest height that the light of the sun passes on its way to a place. Past
+// the line of night it first comes down and then climbs again. toward is how far
+// up the light the place lies from the middle of the planet. tests/cloud_between.cpp
 // compiles this file too, so it uses only what GLSL and C++ share.
-bool cloudBetween(float height, float toward, float highest) {
-    float over = height-highest;
-    return over <= 0. || (toward < 0. && toward*toward > over*(2.*6371000.+height+highest));
+float lowestInLight(float height, float toward) {
+    const float radius = 6371000.;
+    if (toward >= 0.) return height;
+    // A product in place of a difference of two squares keeps the digits.
+    float more = height*(2.*radius+height)-toward*toward;
+    return more/(sqrt(max(0.,radius*radius+more))+radius);
+}
+// How much the clouds may shade a place: 0 if its light stays over the highest
+// clouds, so that none can stand between, and all of it from 2 km further down.
+// Above that a map with one mean and one spread for each cell knows only the tail
+// of a curve. Other things may still stand there.
+float cloudsBetween(float height, float toward, float highest) {
+    return clamp((highest-lowestInLight(height,toward))/2000.,0.,1.);
 }

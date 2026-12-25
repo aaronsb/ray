@@ -56,8 +56,9 @@ vec3 onClouds(vec3 p) {
     return vec3(dot(at,mapRow(0)),dot(at,mapRow(1)),dot(at,mapRow(2)));
 }
 
-bool cloudBetween(vec3 p) {
-    return cloudBetween(airHeight(p),dot(p-vec3(standColor[1].w,0.,standColor[2].w),cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
+float cloudsBetween(vec3 p) {
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
 }
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
@@ -159,17 +160,18 @@ float cloudShade(vec3 p) {
     return mix(share,before,lastShare());
 }
 
-// The same for the air at a height. Clouds shade no air above them.
-float mapAirShade(vec3 p, float height, vec3 sun) {
+// The same for the air and for glitter on water. Clouds shade no air above them.
+float mapThrough(vec3 p, vec3 sun, float between) {
     CloudAt cloud = cloudToward(p,sun);
-    return mix(mix(cloudMean(1),1.,clamp((height-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
+    return mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-between*cloud.above),cloud.known);
 }
-float airShade(vec3 p, float height, vec3 sun) {
-    if (!cloudBetween(p)) return 1.;
-    float share = mapAirShade(p,height,sun);
+float sunThroughClouds(vec3 p, vec3 sun) {
+    float between = cloudy() ? cloudsBetween(p) : 0.;
+    if (between <= 0.) return 1.;
+    float share = mapThrough(p,sun,between);
     if (lastShare() <= 0.) return share;
     lastMap = true;
-    float before = mapAirShade(p,height,sun);
+    float before = mapThrough(p,sun,between);
     lastMap = false;
     return mix(share,before,lastShare());
 }

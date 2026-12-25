@@ -1211,7 +1211,7 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
                     // A cloud in the shadow of the planet gets no direct light and
                     // keeps none from others. In a cell with clouds on the near side
                     // it would stretch their spread over thousands of kilometers.
-                    if (behindPlanet(base + QVector3D(m[0] * at.x() + m[4] * at.y() + m[8] * at.z(), m[1] * at.x() + m[5] * at.y() + m[9] * at.z(), m[2] * at.x() + m[6] * at.y() + m[10] * at.z()), sun)) continue;
+                    if (behindPlanet(placeIn(m, at), sun)) continue;
                     const bool sheet = (g.material & ~15u) == suspended;
                     // Cells of a sheet lie side by side, so the wider way counts,
                     // or their grid would show.
