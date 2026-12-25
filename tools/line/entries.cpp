@@ -104,7 +104,8 @@ QJsonObject Entries::end(const Answer& a) {
                 auto says = Settings::text(name, now); // "Exposure: camera", and here several in a row
                 says[0] = says[0].toLower();
                 all << says.remove(says.indexOf(':'), 1);
-                commands.append("set " + name + " " + now);
+                const auto* k = Settings::find(name); // what usually holds can be no word that set takes
+                commands.append("set " + name + " " + (k && k->wrong(now.split(' ')).isEmpty() ? now : "none"));
             }
             summary = all.size() > 3 ? QString("%1 settings").arg(all.size()) : all.join(", ");
             details = {{"columns", QJsonArray{"setting", "before", "now"}}, {"rows", rows}, {"commands", commands}};
