@@ -72,34 +72,29 @@ float lampSeen(vec3 p, vec3 n, uint i, float worth, float far) {
     int level = int(ceil(log2(wide)));
     uint tag, broadTag = 0u, broadSlot = noSlot, slot, moved = s.kind >> 2;
     uvec2 rays, broad = uvec2(0u);
-    // While the lamp moves, a cell has only a few rays, most of them from where
-    // the lamp was. Next to each other such cells look like grain. A wide cell
-    // gets the rays of 16 and has new ones within two frames, so it counts more.
-    bool follow = moves(moved);
+    uint since = sinceMove(pc.fieldFrame,moved);
     bool own = lampSplat && worth > 4.; // a splat close to a lamp has its own
     if (own) {
         slot = sunSlot(lampKey,which,moved,4u,tag,rays);
-        broadSlot = sunSlot(placeKey(p),which,moved,follow ? 15u : 4u,broadTag,broad);
+        broadSlot = sunSlot(placeKey(p),which,moved,wideKeeps(since),broadTag,broad);
     }
     else {
         // Splats of a tree share what a piece of it sees, on all its sides.
         uint surface = lampSplat ? 1u : lampKey;
         if (lampSplat) { level = max(level,0); n = vec3(1.); }
         slot = sunSlot(cellKey(p,n,surface,level),which,moved,4u,tag,rays);
-        if (worth > 1.) broadSlot = sunSlot(cellKey(p,n,surface,level+2),which,moved,follow ? 15u : 4u,broadTag,broad);
+        if (worth > 1.) broadSlot = sunSlot(cellKey(p,n,surface,level+2),which,moved,wideKeeps(since),broadTag,broad);
     }
     // One ray soon, more over the next frames, and then one now and again. All
     // pixels of a cell together queue about two in a frame.
-    float often = rays.x == 0u ? 1. : rays.x < 12u ? (moves(moved) ? .5 : .25) : 1./64.;
+    float often = rays.x == 0u ? 1. : rays.x < 12u ? (since < lampFollows ? .5 : .25) : 1./64.;
     float share = own ? lampFootprint : min(1.,2.*pixel*pixel/exp2(2.*float(level)));
     float dice = float(pcgHash(tag ^ pcgHash(pc.fieldFrame ^ i*0x9e3779b9u ^ pcgHash(floatBitsToUint(p.x) ^ floatBitsToUint(p.z)))))/4294967296.;
     if (dice < often*min(1.,worth)*share) {
         uint k = atomicAdd(sunAsked,1u);
         if (k < sunBudget) sunRequest[k] = SunRequest(float[](p.x,p.y,p.z),slot,tag,i+1u,broadSlot,broadTag);
     }
-    // Until there are rays, take half, or the share of the wide cell.
-    float guess = broad.x > 0u ? float(broad.y)/float(broad.x) : .5, lean = follow && broad.x > 0u ? 12. : max(0.,3.-.4*float(rays.x));
-    return (float(rays.y)+lean*guess)/(float(rays.x)+lean);
+    return lampShare(rays,broad,since);
 }
 
 // About how much light all lamps bring to a place, from a few groups.
