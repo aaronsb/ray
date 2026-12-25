@@ -118,6 +118,12 @@ void Ball::leave() {
     if (!below.isEmpty()) below.clear(), globe.pointed.reset(), on->update();
 }
 
+QRectF Ball::beside(const QString& body, const QRectF& room) const {
+    if (body != of || at.isNull()) return room;
+    const double below = at.bottom() + 34 * letters::unit(look.small, look.scale); // under its name
+    return QRectF(QPointF(std::max(room.left(), at.left()), std::min(below, room.bottom())), room.bottomRight());
+}
+
 std::vector<std::pair<QString, QString>> Ball::rows(const QString& body) const {
     if (body != of || !clicked) return {};
     std::vector<std::pair<QString, QString>> out{{"here", globe::written(*clicked)}};

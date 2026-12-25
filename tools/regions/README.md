@@ -16,8 +16,9 @@ It reads the bodies as [tools/system](../system/README.md) prints them with thei
 | `coasts` | Borders between a class and the `sea` |
 | `snow` | The edge of the snow that stays all year, on land, between `snow` and `bare` |
 | `poles` | For `coarse` and `fine`, the class at the `south` and at the `north` pole |
-| `classes` | `letters`, `words`, `color` and the `share` of the whole surface, from 0 to 1. The sea is one of them |
-| `says` | Sentences for people: what stands in for what, and what is not known |
+| `classes` | `letters`, `words`, `color` and the `share` of the whole surface, from 0 to 1. The sea is one of them and comes first, the others follow from cold to warm. `warmth` says where a class stands between the coldest at -1 and the warmest at 1, the same for all bodies |
+| `says` | Short sentences for a figure: what stands in for what, and what is not known |
+| `reasons` | The same at more length |
 
 `outlines`, `coasts` and `snow` each have a `coarse` and a `fine` set of lines. A line has the class on its `left` and on its `right` as one goes along it with north above, `closed`, and `points` as pairs of degrees east and north. Every border is there once. Lines end where three classes meet and at the date line, and the last point of a closed line is its first. Two points are at most 5 degrees apart, so a globe may join them by straight lines.
 

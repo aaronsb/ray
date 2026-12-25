@@ -223,7 +223,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     page->draws = [this](QPainter& g, const QString& id, const QRectF& at) {
         for (const auto& b : this->link.now["bodies"].toArray()) {
             if (b.toObject()["id"] != id) continue;
-            const auto room = QRectF(page->visibleRegion().boundingRect()).adjusted(8, 8, -8, -8);
+            const auto room = page->ball.beside(id, QRectF(page->visibleRegion().boundingRect()).adjusted(8, 8, -8, -8));
             const auto drawn = card::draw(g, this->look, QColor(page->resting ? this->look.thin : this->look.accent), b.toObject(), at.center(), std::min(at.width(), at.height()) / 2, room, card::waysOf(this->link, id), page->ball.rows(id));
             if (this->link.tell) {
                 QJsonArray ways;

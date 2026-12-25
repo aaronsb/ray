@@ -70,7 +70,7 @@ Surface Surface::read(const QJsonObject& o, bool fine) {
     for (const auto& v : o["classes"].toArray()) {
         const auto c = v.toObject();
         number[c["letters"].toString()] = short(out.regions.size());
-        out.regions.push_back({c["letters"].toString(), c["words"].toString(), QColor(c["color"].toString()), c["share"].toDouble()});
+        out.regions.push_back({c["letters"].toString(), c["words"].toString(), c["share"].toDouble(), c.contains("warmth") ? std::optional(c["warmth"].toDouble()) : std::nullopt});
     }
     for (const auto& s : o["says"].toArray()) out.says << s.toString();
     if (!out.known()) return out;
@@ -152,7 +152,11 @@ std::vector<std::vector<QPointF>> grid(int step, bool bands) { // bands take the
 
 QColor Globe::tint(const Colors& c, const Region* r) const {
     const bool dark = c.page.lightness() < 128;
-    return r ? mixed(c.page, r->color, dark ? .42 : .34) : mixed(c.page, c.body, dark ? .2 : .14);
+    if (!r) return mixed(c.page, c.body, dark ? .2 : .14);
+    // From cold to warm there are two hues with gray between them, on both pages. So the sea cannot be blue: it
+    // steps back toward the page, and only land has a color.
+    if (!r->warmth) return dark ? "#131c28" : "#eaf0f6";
+    return mixed(dark ? "#3f4246" : "#cdccc8", *r->warmth < 0 ? (dark ? "#30639c" : "#82aee8") : (dark ? "#a05c37" : "#f0a67c"), std::abs(*r->warmth));
 }
 
 std::optional<QPointF> Globe::onBall(QPointF p, QPointF middle, double radius) const { return view.place({(p.x() - middle.x()) / radius, (middle.y() - p.y()) / radius}); }

@@ -9,6 +9,7 @@
 #include "lines.h"
 #include <QFile>
 #include <QJsonDocument>
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
@@ -93,6 +94,14 @@ std::map<int, Kind> kinds() {
     return out;
 }
 
+// From -1 for the coldest class to 1 for the warmest, so that all bodies can have them in the same colors. 0 is land of
+// which nothing is known.
+double warmthOf(const QString& letters) {
+    static const std::map<QString, double> all{{"EF", -1}, {"ET", -.8}, {"Dd", -.62}, {"Dc", -.46}, {"Db", -.3}, {"Da", -.14}, {"Cc", .2}, {"Cb", .42}, {"Ca", .68}, {"A", 1}};
+    const auto it = all.find(letters);
+    return it == all.end() ? 0 : it->second;
+}
+
 double rounded(double x) { return std::round(x * 100) / 100; }
 
 int run(int count, char** argument) {
@@ -123,18 +132,16 @@ int run(int count, char** argument) {
     if (cls == "giant" || cls == "hulled") return says << id + " has no ground, only gas.", print();
     if (!(climate::printedValue(body, "pressure").toDouble() > 0)) return says << id + " has no air, so there are no climates to tell apart.", print();
 
-    says << "Heights and coasts are those of Ray's own planet, which stands in for every body with ground.";
+    QJsonArray reasons; // more than a figure has room for
     climate::Climate c;
     const auto warmth = body["warmth"].toObject();
     if (warmth["value"].isDouble()) c = climate::climateOf(climate::fromPrinted(bodies, id));
     else c.outside = warmth.isEmpty() ? "it was not asked for" : warmth["none"].toString().toStdString();
     const bool known = c.outside.empty();
+    reasons << "Ray's own planet stands in for the heights and coasts of every body with ground.";
     if (known) {
-        says << "The climate is that of " + id + ", by latitude and height. Its warmth alone gives the classes. How dry a place is, is not known, so no desert, steppe or dry season is shown.";
-        if (const auto own = climate::printedValue(body, "sea"); own.isDouble()) says << "The climate counts the sea of " + id + ", " + QString::number(100 * own.toDouble(), 'g', 2) + " % of the ground. On the map it is 71 %.";
-        if (!c.note.empty()) says << "On the climate: " + QString::fromStdString(c.note) + ".";
-    } else {
-        says << "There is no climate for " + id + ": " + QString::fromStdString(c.outside) + ".";
+        reasons << "The climate is that of " + id + ", by latitude and height. How dry a place is, is not known, so no desert, steppe or dry season is shown.";
+        if (!c.note.empty()) reasons << "On the climate: " + QString::fromStdString(c.note) + ".";
     }
 
     if (!std::filesystem::exists(file)) makeHeights(file);
@@ -174,7 +181,21 @@ int run(int count, char** argument) {
     }
     out["outlines"] = lines[0], out["coasts"] = lines[1], out["snow"] = lines[2], out["poles"] = poles;
     QJsonArray classes;
-    for (const auto& [n, share] : places.shares()) classes << QJsonObject{{"letters", names.at(n).letters}, {"words", names.at(n).words}, {"color", names.at(n).color}, {"share", std::round(share * 1e5) / 1e5}};
+    auto shares = places.shares();
+    std::vector<int> order; // the sea first, then from cold to warm
+    for (const auto& [n, share] : shares) order.push_back(n);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return a == sea || (b != sea && warmthOf(names.at(a).letters) < warmthOf(names.at(b).letters)); });
+    for (const int n : order) {
+        QJsonObject one{{"letters", names.at(n).letters}, {"words", names.at(n).words}, {"color", names.at(n).color}, {"share", std::round(shares[n] * 1e5) / 1e5}};
+        if (n != sea) one["warmth"] = warmthOf(names.at(n).letters);
+        classes << one;
+    }
+    const auto percent = [](double x) { return QString::number(100 * x, 'f', x < .01 && x > 0 ? 1 : 0) + " %"; };
+    says << "Heights and coasts: Ray's own planet, " + percent(shares[sea]) + " sea.";
+    const auto own = climate::printedValue(body, "sea");
+    if (known) says << "Warmth: the climate of " + id + (own.isDouble() ? ", which has " + percent(own.toDouble()) + " sea." : ".") << "No rain is known.";
+    else says << "No climate is known: " + QString::fromStdString(c.outside) + ".";
+    out["reasons"] = reasons;
     out["classes"] = classes;
     return print();
 }

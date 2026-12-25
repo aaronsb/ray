@@ -38,7 +38,7 @@ TEAR = 64                    # pixels for a cut in the scale
 INVENTED = (4, 4)            # the outline of a body that is made up, as technical drawings show what is assumed
 MOST_MINORS = 8
 FLATNESS = .486717           # the height of the map in the Equal Earth projection for its width
-LEGEND = 104                 # the height for what the window says about the map
+LEGEND = 92                  # the height for what the window says about the map
 OPEN = .3                    # how far a ring is opened toward the viewer, as the share of its width
 WIDEST = 4                   # a ring that reaches further than so many radii is named and not drawn
 

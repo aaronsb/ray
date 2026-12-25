@@ -23,6 +23,7 @@ class Ball {
     bool release(QPointF p); // true if the hand has turned it
     bool holds() const { return held.has_value(); }
     void leave();
+    QRectF beside(const QString& body, const QRectF& room) const; // where its card has room without covering ball or map
     std::vector<std::pair<QString, QString>> rows(const QString& body) const; // for the card, about the place that was clicked
 
   private:

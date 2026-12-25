@@ -28,7 +28,7 @@ struct View {
 };
 
 struct Line { QString left, right; std::vector<QPointF> points; };
-struct Region { QString letters, words; QColor color; double share = 0; };
+struct Region { QString letters, words; double share = 0; std::optional<double> warmth; }; // warmth: from -1, the coldest there is, to 1. The sea has none
 
 // What the program tools/regions says about a body.
 struct Surface {

@@ -79,6 +79,13 @@ int main(int count, char** argument) {
         for (const QJsonValue c : body["classes"].toArray()) cells[of(c["letters"])] = c["share"].toDouble();
         check(!body["says"].toArray().isEmpty(), name + ": says what stands in");
         if (cells.empty()) continue;
+        // The sea first, and then from cold to warm.
+        double before = -2;
+        for (const QJsonValue c : body["classes"].toArray()) {
+            const bool isSea = c["letters"].toString() == "sea";
+            check(isSea == !c.toObject().contains("warmth") && (isSea ? before == -2 : c["warmth"].toDouble() > before), name + ": from cold to warm");
+            if (!isSea) before = c["warmth"].toDouble();
+        }
         double all = 0;
         for (const auto& [k, s] : cells) all += s;
         check(std::abs(all - 1) < 1e-3, name + ": the shares are of the whole globe");

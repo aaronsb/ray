@@ -18,6 +18,6 @@ struct Way { QString name, line; QRectF box; }; // a word to click, and what it 
 struct Drawn { QRectF box; std::vector<Way> ways; };
 // Where one can go from a body, as `go` knows it.
 std::vector<Way> waysOf(const Link& link, const QString& id);
-// Beside a body that is drawn `at` a place and `size` large, inside of `room`.
+// Beside a body that is drawn `at` a place and `size` large, inside of `room`, or below it if the room begins there.
 Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObject& body, QPointF at, double size, const QRectF& room, std::vector<Way> ways = {}, const std::vector<std::pair<QString, QString>>& more = {}); // more: rows about the place that was clicked
 } // namespace card
