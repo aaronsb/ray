@@ -68,7 +68,14 @@ int main() {
     line("nearer there is less of it, bar", far(.9, 1, true).carbonDioxide, 0, follows.carbonDioxide / 2);
     line("without volcanoes to fill it up, a tenth: colder, K", follows.warmth - far(1, .1, true).warmth, 1, 40);
 
+    std::printf("The year at one latitude\n");
+    line("land at 60 degrees north: coldest month, K", given.coldestMonth[15], 240, 270), line("and warmest", given.warmestMonth[15], 280, 300);
+    line("the equator between its months, K", given.warmestMonth[9] - given.coldestMonth[9], 0, 5);
+    line("rain and snow at the equator, kg/m2", given.falls[9], 1200, 3500), line("and at the south pole", given.falls[0], 5, 400);
+    line("ice on the sea at the north pole, share", given.seaIce[18], .5, 1), line("and at the equator", given.seaIce[9], 0, 0);
     std::printf("Outside of the range\n");
+    Body triton; triton.light = .0011, triton.day = 141, triton.period = 60190, triton.gravity = .78, triton.pressure = 2.6e-6, triton.nitrogen = .99, triton.carbonDioxide = 0, triton.airWeight = 28;
+    line("air of nitrogen that freezes gives no number, 1 is yes", std::isnan(climateOf(triton).warmth), 1, 1);
     Body venus; venus.light = 1.911, venus.pressure = 92, venus.nitrogen = .035, venus.carbonDioxide = .965, venus.airWeight = 43.45; Body titan; titan.light = .0109, titan.pressure = 1.467, titan.nitrogen = .95, titan.methane = .05, titan.carbonDioxide = 0, titan.sea = .02, titan.falls = "methane";
     line("Venus and Titan give no number, 1 is yes", std::isnan(climateOf(venus).warmth) && std::isnan(climateOf(titan).warmth), 1, 1);
     double ms = 1e9; for (int i = 0; i < 5; ++i) { const auto from = std::chrono::steady_clock::now(); Model p(earth()); const Result y = p.run(); double sum = 0; for (const Band& x : y.bands) sum += p.heights(x, 200, 50)[20].covered; if (sum >= 0) ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count()); }

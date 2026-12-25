@@ -8,6 +8,7 @@ cmake -S tools/climate -B build-climate && cmake --build build-climate && ctest 
 ./build-climate/climate tilt=60              # warmer at the poles than at the equator
 ./build-climate/climate distance=1.15        # white
 ./build-climate/climate distance=1.15 volcanoes=1   # green again: carbon dioxide gathers until it is warm enough
+./build-climate/climate --snow volcanoes=1   # only the share of the year under snow, as a table by latitude and height
 ```
 
 [rows.cpp](rows.cpp) adds it to the star systems of [tools/system](../system/README.md), as rows that are worked out when somebody asks. The header itself knows nothing of them.
@@ -92,6 +93,7 @@ The limits were set before the first run. `ctest` checks them.
 
 ## What fails
 
+- **Nitrogen that freezes, as on Triton,** is outside of its range. The model has frost of carbon dioxide and snow of water only.
 - **Dense air, as on Venus,** is outside of its range. The model gives 309 K there instead of 737: such air sends nearly all light back here, and the greenhouse is gray, one number for all colors. So `climateOf()` gives no numbers above 2 bar.
 - **Methane, as on Titan,** is outside of its range as well: 66 K instead of 94.
 - **Near an edge,** where carbon dioxide does not follow. If snow sent back a tenth more light, the Earth would be white. Other constants matter less, and Mars moves by less than 2 K for a tenth of any of them.

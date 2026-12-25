@@ -33,7 +33,7 @@ struct Substance {
     State at(double t, double p) const { return full(t) > p ? Gas : t < triple ? Solid : p < pressure ? Gas : Liquid; }
 };
 constexpr Substance water{"water", .018015, 273.16, 611.7, 3.34e5, 2.50e6}, dioxide{"carbon dioxide", .04401, 216.6, 5.18e5, 2.05e5, 3.88e5},
-    methane{"methane", .01604, 90.7, 1.17e4, 5.87e4, 5.3e5}, ammonia{"ammonia", .01703, 195.4, 6060, 3.32e5, 1.48e6};
+    methane{"methane", .01604, 90.7, 1.17e4, 5.87e4, 5.3e5}, ammonia{"ammonia", .01703, 195.4, 6060, 3.32e5, 1.48e6}, nitrogen{"nitrogen", .02801, 63.15, 1.252e4, 2.57e4, 1.99e5};
 
 struct Causes {
     double light = 1361;       // of the star at the mean distance, W/m2
@@ -285,13 +285,16 @@ struct Climate {
     std::array<double, places> latitudes; // the same for each latitude
     std::array<std::array<double, heights>, places> snow; // share of the year under snow or frost, for land of a latitude and height
     std::array<double, places> snowLine;  // m, where snow of a year outlasts it. HUGE_VAL if that is above all heights here
+    std::array<double, places> coldestMonth, warmestMonth; // K, of land at the height of the sea, for each latitude
+    std::array<double, places> falls;     // kg/m2 of rain and snow in a year of the body. 0 without a sea
+    std::array<double, places> seaIce;    // share of the year times share of the sea under ice. NaN without a sea
     double equator = NAN, poles = NAN;    // K
     double warmest = NAN;          // K, the warmest half month of any latitude, on low land or at sea
     double white = NAN, cloud = NAN, albedo = NAN; // shares of the ball under snow or ice and under cloud, and of the light sent back
     double carbonDioxide = NAN, pressure = NAN;    // bar, as given or as they came to be
     std::string freezes;           // which substances lie frozen somewhere in the year: water, carbon dioxide, both or none
     bool settled = false;          // the years repeat
-    Climate() { latitudes.fill(NAN), snowLine.fill(NAN); for (auto& s : snow) s.fill(NAN); }
+    Climate() { for (auto* row : {&latitudes, &snowLine, &coldestMonth, &warmestMonth, &falls, &seaIce}) row->fill(NAN); for (auto& s : snow) s.fill(NAN); }
 };
 inline Climate climateOf(const Body& body) {
     constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
@@ -325,6 +328,8 @@ inline Climate climateOf(const Body& body) {
     }
     const Causes c = causes(carbon, warm); Model model(c, {}, bands, steps); const Result r = model.run(years);
     if (sea > 0 && r.mean > 330) return beyond("hotter than any sea the model was tried on");
+    double coldest = 1e9; for (const Band& b : r.bands) for (int s = 0; s < steps; ++s) coldest = std::min(coldest, b.land[s]);
+    if (body.nitrogen > 0 && rest > 0 && coldest < nitrogen.frost(body.nitrogen * body.pressure * 1e5)) return beyond("its nitrogen freezes, and the model has frost of carbon dioxide only");
     if (c.pressure < 100 && out.note.empty()) out.note = "with so little air days are far hotter than nights, and this is their mean";
     if (swings) out.note = "it swings between green and white, and this is the green state";
     out.warmth = r.mean, out.white = r.white, out.cloud = r.cloud, out.albedo = r.albedo, out.settled = r.settled && !swings, out.carbonDioxide = c.carbon / 1e5, out.pressure = c.pressure / 1e5;
@@ -334,6 +339,12 @@ inline Climate climateOf(const Body& body) {
     for (int i = 0; i < Climate::places; ++i) { // each place lies on the edge of two bands
         const Band &a = r.bands[std::max(0, i - 1)], &b = r.bands[std::min(bands - 1, i)]; Band here = a; double sum = 0;
         for (int s = 0; s < steps; ++s) here.land[s] = (a.land[s] + b.land[s]) / 2, here.frost[s] = (a.frost[s] + b.frost[s]) / 2, sum += ((1 - a.sea) * a.land[s] + a.sea * a.water[s] + (1 - b.sea) * b.land[s] + b.sea * b.water[s]) / 2;
+        out.coldestMonth[i] = 1e9, out.warmestMonth[i] = 0, out.falls[i] = 0;
+        for (int s = 0; s < steps; s += 2) { const double month = (here.land[s] + here.land[s + 1]) / 2; out.coldestMonth[i] = std::min(out.coldestMonth[i], month), out.warmestMonth[i] = std::max(out.warmestMonth[i], month); }
+        if (sea > 0) {
+            out.seaIce[i] = 0;
+            for (int s = 0; s < steps; ++s) out.falls[i] += model.fallsAt(here.land[s]) * body.period / steps, out.seaIce[i] += (a.floe[s] + b.floe[s]) / 2 / steps;
+        }
         const auto column = model.heights(here, Climate::rise, Climate::heights);
         for (int h = 0; h < Climate::heights; ++h) out.snow[i][h] = column[h].covered;
         out.latitudes[i] = sum / steps, out.snowLine[i] = Model::line(column, Climate::rise); if (out.snowLine[i] > 1e8) out.snowLine[i] = HUGE_VAL;
