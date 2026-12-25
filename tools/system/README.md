@@ -13,7 +13,7 @@ cmake -S tools/system -B build-system && cmake --build build-system
 ctest --test-dir build-system
 ```
 
-`--at p4` prints one body, what it goes around, and all below it. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
+`--keep` marks the output as kept. `--at p4` prints one body, what it goes around, and all below it. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
 
 ## The data
 
@@ -29,6 +29,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body.
 - **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
 - **A note** stands beside a value where its relation was used outside of the range it holds for.
+- **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1.
 - **A line with `title` or `sources`** and no `id` is passed on as it came.
 
 ## How it works

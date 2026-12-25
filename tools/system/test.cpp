@@ -1,4 +1,4 @@
-// The rules that a generated system keeps. test [HOW MANY SYSTEMS] [sun.jsonl]
+// The rules that a generated system keeps. test [HOW MANY SYSTEMS] [folder of the files]
 #include "graph.h"
 #include <algorithm>
 #include <cmath>
@@ -245,6 +245,56 @@ static void anyRoot(uint64_t seed) {
     }
 }
 
+// A file that version 1 wrote, read today: the same bodies with the same drawn
+// values. Then one value is stated, and all that was drawn still stays.
+static void keptFile(const std::string& file) {
+    std::ifstream in(file);
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    check(!text.empty(), file + " cannot be read");
+    std::map<std::string, std::string> drawn; // from the text itself, and not by the reader that is on trial
+    size_t bodies = 0;
+    std::istringstream lines(text);
+    for (std::string l; std::getline(lines, l);) {
+        if (l.rfind("{\"id\":\"", 0)) continue;
+        const std::string id = l.substr(7, l.find('"', 7) - 7), sign = ",\"origin\":\"drawn\"}";
+        ++bodies;
+        for (size_t at = l.find(sign); at != std::string::npos; at = l.find(sign, at + 1)) {
+            const size_t open = l.rfind(":{\"value\":", at), name = l.rfind('"', open - 2);
+            drawn[id + "." + l.substr(name + 1, open - name - 2)] = l.substr(open + 10, l.find(',', open) - open - 10);
+        }
+    }
+    check(bodies > 5 && drawn.size() > 100, "the kept file holds nothing to test");
+    for (const bool tuned : {false, true}) {
+        Read read = fromLines(text);
+        check(!read.kept.empty(), "the kept file is not taken as kept");
+        if (tuned) state(read, "p12.tilt=23");
+        System s(read.seed, read.statements, read.kept);
+        check(s.bodies(true).size() == bodies, "a kept system won or lost a body");
+        const std::string now = asLines(s);
+        for (const auto& [name, was] : drawn) {
+            const size_t dot = name.rfind('.');
+            const std::string id = name.substr(0, dot), property = name.substr(dot + 1);
+            const size_t line = now.find("{\"id\":\"" + id + "\""), at = line == std::string::npos ? line : now.find("\"" + property + "\":{\"value\":" + was + ",", line);
+            const bool there = at != std::string::npos && at < now.find('\n', line), mine = tuned && name == "p12.tilt";
+            check(there != mine, "kept " + name + (there ? " did not take what was stated" : " is no longer " + was));
+        }
+        const Read again = fromLines(read.about + now);
+        System second(again.seed, again.statements, again.kept);
+        check(asLines(second) == now && again.about == read.about, "a kept system changes when it goes out and in again");
+        check(why(s, "p12", "mass").find("version 1") != std::string::npos, "nobody says by which version it was kept");
+    }
+    // Without the mark the seed decides, and today it gives another system.
+    const Read open = fromLines(text.substr(text.find('\n') + 1));
+    check(open.kept.empty() && open.statements.empty(), "a file without the mark is taken as kept");
+}
+static void keepNow(uint64_t seed) {
+    System s(seed);
+    const std::string one = asLines(s);
+    const Read read = fromLines(keeping("2026-12-25") + one);
+    System kept(read.seed, read.statements, read.kept);
+    check(asLines(kept) == one, "keeping changes seed " + std::to_string(seed));
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -261,14 +311,16 @@ static void refuses() {
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k));
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k)), keepNow(uint64_t(k));
     refuses();
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.
     check(farMoved * 50 <= farTried, "a heavy planet far out empties the inside");
     { Read read; read.seed = 14; System before(14); state(read, "p3.mass=30"); System after(14, read.statements);
       const All old = everything(before), now = everything(after); for (const auto& name : differences(old, now)) check(name.rfind("p6", 0) && name.rfind("p7", 0) && name.rfind("p9", 0), "seed 14: 30 Earths at 11 au changed " + name); }
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
-    ownSystem(count > 2 ? given[2] : "sun.jsonl");
+    const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
+    keptFile(folder + "kept-190.jsonl");
+    ownSystem(folder + "sun.jsonl");
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     for (const auto& [name, n] : found.classes) std::printf("  %-14s %5.1f %% of the planets\n", name.c_str(), 100. * double(n) / double(found.planets));

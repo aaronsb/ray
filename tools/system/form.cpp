@@ -167,9 +167,18 @@ Read fromLines(const std::string& text) {
         try {
             const Json j = Reader(one).whole();
             const Json *id = j.find("id"), *parent = j.find("parent"), *kind = j.find("kind");
-            if (!id && (j.find("title") || j.find("sources"))) { out.about += one + "\n"; continue; }
+            if (!id && (j.find("title") || j.find("sources") || j.find("kept"))) { // about the file and no body
+                out.about += one + "\n";
+                if (const Json* when = j.find("kept")) {
+                    if (when->kind != Json::Text || when->text.empty()) throw std::runtime_error("kept needs a date, as in \"kept\":\"2026-12-25\"");
+                    if (!seen.empty()) throw std::runtime_error("kept has to stand before the first body");
+                    const Json* by = j.find("generator");
+                    out.kept = when->text + (by && by->kind == Json::Number ? ", by version " + shortest(by->number) : "");
+                }
+                continue;
+            }
             if (!id || id->kind != Json::Text || id->text.empty()) throw std::runtime_error("a body needs an id");
-            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}};
+            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}, {}};
             const Kind is = s.id == "star" ? Star : s.parent == "star" ? Planet : Moon;
             if (kind && kind->text != nameOf(is)) throw std::runtime_error(s.id + " goes around " + s.parent + ", so it is a " + nameOf(is) + " and no " + kind->text);
             if (!seen.insert(s.id).second) throw std::runtime_error(s.id + " stands twice");
@@ -178,19 +187,23 @@ Read fromLines(const std::string& text) {
                 if (name == "id" || name == "parent" || name == "kind") continue;
                 if (name == "seed" && is == Star) { if (v.kind != Json::Number || v.number < 0 || v.number > 9e15 || v.number != std::floor(v.number)) throw std::runtime_error("a seed is a whole number"); out.seed = uint64_t(v.number); continue; }
                 const Rule* rule = ruleOf(is, name);
+                if (const Json* from = v.find("origin"); !rule && from && from->text == "follows") continue; // a later version may not have it
                 if (!rule) { out.remarks.push_back("line " + std::to_string(line) + ": " + s.id + "." + name + " is not known and left out"); continue; }
                 const Json* origin = v.find("origin");
-                if (origin && origin->text != "stated") continue; // worked out again
+                const bool drawn = origin && origin->text == "drawn" && !out.kept.empty();
+                if (origin && origin->text != "stated" && !drawn) continue; // worked out again
+                auto& values = drawn ? s.given : s.values;
                 const Json &x = v.kind == Json::Object ? (v.find("value") ? *v.find("value") : throw std::runtime_error("no value")) : v, *unit = v.find("unit"), *none = v.find("none");
-                if (x.kind == Json::Null) { if (none) s.values[name] = Value::nothing(none->text); } // null alone: not stated
-                else if (x.kind == Json::Text) s.values[name] = valueOf(*rule, x.text);
-                else if (x.kind == Json::Number) s.values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
+                if (x.kind == Json::Null) { if (none) values[name] = Value::nothing(none->text); } // null alone: not stated
+                else if (x.kind == Json::Text) values[name] = valueOf(*rule, x.text);
+                else if (x.kind == Json::Number) values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
                 else throw std::runtime_error("this is no value");
+                if (const Json* note = drawn ? v.find("note") : nullptr) values[name].note = note->text;
             }
             property.clear();
             // A line of the generator with nothing stated is what the seed gives anyway.
             const bool own = s.id.size() > 1 && s.id[0] == 'p' && s.id.find_first_not_of("0123456789.m", 1) == std::string::npos;
-            if (!s.values.empty() || !(own || is == Star)) out.statements.push_back(std::move(s));
+            if (!s.values.empty() || !out.kept.empty() || !(own || is == Star)) out.statements.push_back(std::move(s));
         } catch (const std::exception& e) {
             throw std::runtime_error("line " + std::to_string(line) + (property.empty() ? "" : ", " + property) + ": " + e.what());
         }
@@ -198,14 +211,17 @@ Read fromLines(const std::string& text) {
     return out;
 }
 
+std::string keeping(const std::string& date) { return "{\"kept\":" + quoted(date) + ",\"generator\":" + std::to_string(version) + "}\n"; }
+
 void state(Read& to, const std::string& said) {
     const size_t is = said.find('='), dot = said.rfind('.', is);
     if (is == std::string::npos || dot == std::string::npos) throw std::runtime_error(said + ": write it as p3.mass=2");
     const std::string id = said.substr(0, dot), name = said.substr(dot + 1, is - dot - 1), value = said.substr(is + 1);
     auto it = std::find_if(to.statements.begin(), to.statements.end(), [&](const Statement& s) { return s.id == id; });
     if (it == to.statements.end()) {
+        if (!to.kept.empty()) throw std::runtime_error(said + ": the kept file has no body " + id);
         const size_t m = id.rfind(".m");
-        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}}), it = to.statements.end() - 1;
+        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}, {}}), it = to.statements.end() - 1;
     }
     const Rule* rule = ruleOf(id == "star" ? Star : it->parent == "star" ? Planet : Moon, name);
     if (!rule) throw std::runtime_error(said + ": there is no property " + name);
@@ -261,6 +277,7 @@ std::string why(System& system, const std::string& id, const std::string& proper
     for (const auto& r : system.table()) if (r.bodies & b->kind && r.name == property) rule = &r;
     std::string out = id + "." + property + " = " + (!v.is() ? "none, " + v.none : v.isText ? v.text : shortest(v.number) + (rule->unit.empty() ? "" : " " + rule->unit)) + "  (" + nameOf(v.origin) + ")\n";
     if (v.origin == Origin::Stated) return out + "  somebody stated it\n";
+    if (b->given.count(property)) return out + "  drawn once and kept: " + system.kept + "\n  " + rule->from + "\n";
     out += "  " + rule->from + "\n";
     if (!v.note.empty()) out += "  note: " + v.note + "\n";
     const auto& known = b->known.at(property);
