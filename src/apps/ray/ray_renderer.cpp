@@ -13,6 +13,7 @@
 #include <QKeyEvent>
 #include <QCoreApplication>
 #include <QImage>
+#include <QSaveFile>
 #include <QScreen>
 #include <QTimer>
 #include <algorithm>
@@ -429,6 +430,7 @@ void RayRenderer::releaseResources() {
         m_imageBuffer = VK_NULL_HANDLE;
         m_imageBufferMemory = VK_NULL_HANDLE;
     }
+    destroyPictures();
 
     // Light buffer
     if (m_lightBuffer) {
@@ -706,6 +708,7 @@ void RayRenderer::startNextFrame() {
     const auto recording = m_frameTimer.nsecsElapsed();
     recordComputeCommands(cmdBuf);
     m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
+    m_outdated = false;
 
     m_frameIndex++;
     m_totalFrames++;
@@ -1237,14 +1240,16 @@ void RayRenderer::createMeshBuffers() {
 void RayRenderer::createDescriptorSet() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorPoolSize, 3> poolSizes{};
+    std::array<VkDescriptorPoolSize, 5> poolSizes{};
+    poolSizes[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(1u, uint32_t(m_pictures.size()))};
+    poolSizes[4] = {VK_DESCRIPTOR_TYPE_SAMPLER, 1};
     poolSizes[2] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = poolSizes.size() - (m_field.room ? 1 : 0);
+    poolInfo.poolSizeCount = m_field.room ? 2 : poolSizes.size();
     poolInfo.pPoolSizes = poolSizes.data();
     poolInfo.maxSets = 1;
 
@@ -1306,6 +1311,7 @@ void RayRenderer::createDescriptorSet() {
             extraWrite.pBufferInfo = &extra[i];
             m_devFuncs->vkUpdateDescriptorSets(dev, 1, &extraWrite, 0, nullptr);
         }
+        bindPictures();
         VkWriteDescriptorSetAccelerationStructureKHR as{};
         as.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
         as.accelerationStructureCount = 1;
@@ -1351,7 +1357,7 @@ static VkSpecializationInfo causticSpecialization(const parametric::RenderSettin
 void RayRenderer::createComputePipeline() {
     VkDevice dev = m_window->device();
 
-    std::array<VkDescriptorSetLayoutBinding, 35> bindings{};
+    std::vector<VkDescriptorSetLayoutBinding> bindings(35);
     bindings[24] = {24, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     for (uint32_t i : {19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u, 29u, 30u, 31u, 32u, 33u, 34u}) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[18] = {18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -1361,6 +1367,9 @@ void RayRenderer::createComputePipeline() {
                    VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     for (uint32_t i = 1; i < 16; ++i)
         bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+
+    bindings.push_back({36, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(1u, uint32_t(m_pictures.size())), VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    bindings.push_back({37, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -2589,6 +2598,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         part.restart();
     }
     if (m_levelPass) pickLevels();
+    if (m_levelPass) reopenView(cmdBuf);
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
     if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
@@ -2928,21 +2938,23 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
 }
 
 void RayRenderer::createPresentPipeline() {
-    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present", Draws::Window);
+    m_presentPipeline = graphicsPipeline(m_window->defaultRenderPass(), m_pipelineLayout, "present_vertex", "present_color", Draws::Window);
 }
 
-VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, Draws draws) {
+VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertexName, const QString& colorName,
+                                         Draws draws, const VkSpecializationInfo* constants) {
     const bool splats = draws != Draws::Window && draws != Draws::TracedDepth;
-    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/" + name;
+    const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
         stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stage.pName = "main";
     }
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = createShaderModule(dir + "_vertex.spv");
+    stages[0].module = createShaderModule(dir + vertexName + ".spv");
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = createShaderModule(dir + "_color.spv");
+    stages[1].module = createShaderModule(dir + colorName + ".spv");
+    stages[1].pSpecializationInfo = constants;
 
     VkPipelineVertexInputStateCreateInfo vertex{};
     vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -2974,9 +2986,10 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     if (splats) {
         attachment.blendEnable = VK_TRUE;
-        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        // The shader has multiplied by alpha. Alpha gathers what still passes, see splat_share.glsl.
+        attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     }
     const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
@@ -3763,11 +3776,16 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    if (ply) return exported;
     // The alpha of the picture may tell which shader drew a block. A file is opaque.
-    if (!ply) image = image.convertToFormat(QImage::Format_RGB888);
+    image = image.convertToFormat(QImage::Format_RGB888);
     // The camera may have moved on since the frame in the picture.
-    if (m_recordedPlace && !ply) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
-    return ply ? exported : image.save(filename);
+    if (m_recordedPlace) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
+    if (m_outdated) image.setText("Outdated", "A command has come since this frame.");
+    // Whoever waits for the file must not find half of it.
+    QSaveFile file(filename);
+    file.setDirectWriteFallback(true); // where only the file itself may be written
+    return file.open(QIODevice::WriteOnly) && image.save(&file, QFileInfo(filename).suffix().toLatin1()) && file.commit();
 }
 
 // RayWindow implementation

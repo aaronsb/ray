@@ -147,6 +147,8 @@ record. With an open pupil the work words hold one mask per 32 horizontal
 pixels followed by the pixel queue. Each row therefore needs an extra
 record for every 32 pixels.
 
+Pictures on surfaces are sampled images in one array at binding 36, with the sampler at 37. The table at 18 tells which of them a material uses. [texture_blocks.h](../src/apps/ray/texture_blocks.h) makes the mip levels and compresses them while a scene loads, colors as BC7 and masks as BC4. A lookup passes the ellipse that the ray covers on the surface, so the sampler picks the right mip level and filters anisotropically on walls at a flat angle. The [texture test](../tests/texture.cpp) runs that part of the shader on the processor against many rays.
+
 For a complete pinhole view with dispersive glass, bit 8 of the display
 flags enables the color gather. The 80-byte material record supplies
 the IOR offset to both camera and photon shaders. Pass 7 reads the lens

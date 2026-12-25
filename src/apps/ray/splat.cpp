@@ -362,10 +362,13 @@ struct RayRenderer::SplatPass {
         rp.dependencyCount = 2;
         rp.pDependencies = deps;
         check(vk->vkCreateRenderPass(device, &rp, nullptr, &pass));
-        project = r.graphicsPipeline(pass, layout, "splat", hasDepth ? Draws::SplatsInFront : Draws::Splats);
-        if (hasDepth) traced = r.graphicsPipeline(pass, layout, "traced_depth", Draws::TracedDepth);
+        const VkBool32 towardZero = r.blendsTowardZero(layout); // see splat_share.glsl
+        const VkSpecializationMapEntry roundingEntry{1, 0, sizeof towardZero};
+        const VkSpecializationInfo rounding{1, &roundingEntry, sizeof towardZero, &towardZero};
+        project = r.graphicsPipeline(pass, layout, "splat_vertex", "splat_color", hasDepth ? Draws::SplatsInFront : Draws::Splats, &rounding);
+        if (hasDepth) traced = r.graphicsPipeline(pass, layout, "traced_depth_vertex", "traced_depth_color", Draws::TracedDepth);
         if (hasDepth && qEnvironmentVariableIsSet("RAY_COUNT_WRONG")) {
-            wrong = r.graphicsPipeline(pass, layout, "splat", qEnvironmentVariable("RAY_COUNT_WRONG") == "planted" ? Draws::Planted : Draws::Wrong);
+            wrong = r.graphicsPipeline(pass, layout, "splat_vertex", "splat_color", qEnvironmentVariable("RAY_COUNT_WRONG") == "planted" ? Draws::Planted : Draws::Wrong, &rounding);
             asked.resize(size_t(r.m_window->concurrentFrameCount()));
             VkQueryPoolCreateInfo ci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             ci.queryType = VK_QUERY_TYPE_OCCLUSION;
@@ -557,6 +560,7 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t plants = 0;              // of those instances, single plants
+    bool closes = true;               // the depths may stop camera rays, also those of a new buffer, which holds anything
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
     float room = capacity / 2;        // what the splats in view may come to
@@ -892,6 +896,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
             VK_ACCESS_INDIRECT_COMMAND_READ_BIT | read);
     if (p.wrong) p.readWrong(cmd);
     VkClearValue clear[3]{};
+    for (auto k : {0, 1}) clear[k].color.float32[3] = 1; // all passes
     clear[2].depthStencil = {1, 0};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = p.pass;
@@ -1970,6 +1975,23 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     mark(cmd, "sunrays");
 }
 
+// Camera rays stop where the splats of the last frame closed a pixel. With no
+// splats in view, no pass writes these depths again, and the last splats would
+// stay in the picture as dark shapes.
+void RayRenderer::reopenView(VkCommandBuffer cmd) {
+    auto &p = *m_levelPass;
+    if (p.count || !p.closes) return;
+    p.closes = false;
+    auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
+        const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, src, dst};
+        m_devFuncs->vkCmdPipelineBarrier(cmd, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    barrier(compute, VK_ACCESS_SHADER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+    m_devFuncs->vkCmdFillBuffer(cmd, p.view.samples.handle, 0, VK_WHOLE_SIZE, 0);
+    barrier(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+}
+
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &p = *m_levelPass;
     auto &v = p.view.view;
@@ -2026,5 +2048,6 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.pass = 7;
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    p.closes = true;
     mark(cmd, "resolve");
 }

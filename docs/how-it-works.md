@@ -77,7 +77,7 @@ Each queue has a fixed length, its budget. What does not fit is dropped and come
 
 | Work | Budget for one frame | Where |
 | --- | --- | --- |
-| Bounce light of a patch | 192 patches with 32 rays each | [cache.glsl](../shaders/includes/field/cache.glsl) |
+| Bounce light of a patch | 768 patches with 32 rays each | [cache.glsl](../shaders/includes/field/cache.glsl) |
 | Reflection in rough metal | 2,048 patches with 16 rays each | [gloss.glsl](../shaders/includes/field/gloss.glsl) |
 | Bounce light of moving lamps, off by default | 1,024 patches with 64 rays each | [memory.glsl](../shaders/includes/field/memory.glsl) |
 | Sun, seen from splats | 524,288 rays | [levels.glsl](../shaders/includes/field/levels.glsl) |
