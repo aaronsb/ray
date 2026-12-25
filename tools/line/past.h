@@ -19,6 +19,7 @@ class Past : public QAbstractScrollArea {
     void active(bool is) { if (resting == is) resting = !is, arrange(); } // gray signs, while another pane gets the keys
     int lines(int count) const { return count * u(17); }
     int room() const;                                // for a picture, in Qt's pixels
+    int sight() const { return viewport()->height() - lines(2); } // and how high one shows whole, with its note
     std::function<void(const QString& text)> copy;   // takes a command
     std::function<void(const QString&)> tell;        // for tests: what shows, once it changes
     QString text() const;                            // all that shows

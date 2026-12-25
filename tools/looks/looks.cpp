@@ -58,7 +58,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (body.isEmpty()) return {{}, {}, {}, {}, "There is no " + id + "."};
     const auto kind = body["kind"].toString(), cls = value(body, "class").toString();
     if (kind != "planet" && kind != "moon") return {{}, {}, {}, {}, id + " is a " + kind + ". Ray has no ground for it."};
-    if (cls == "giant" || cls == "hulled") return {{}, {}, {}, {}, id + " has no ground to stand on, only gas."};
+    if (cls == "giant" || cls == "hulled") return {{}, {}, {}, {}, id + (cls == "giant" ? " is a giant" : " is hulled in hydrogen") + ". Ray draws only bodies with ground."};
 
     const auto round = around(body, bodies);
     const auto star = find(bodies, round["parent"].toString());

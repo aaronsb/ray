@@ -44,6 +44,8 @@ class Line {
     std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same)> pictures;
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
     std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
+    // Draws a body large, and tells when it is there. A reason, or nothing.
+    std::function<QString(const QJsonArray& bodies, const QString& of)> paint;
 
     Line();
     QString begin(const QString& system); // a seed or a file. Returns a reason, or nothing

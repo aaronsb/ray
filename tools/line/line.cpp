@@ -96,6 +96,16 @@ Line::Line() {
              return {};
          },
          [this](const QStringList& w, const QString&) { return w.size() < 2 ? ids() : QStringList(); }},
+        {"picture", "picture [BODY]", "Draw a body large, as it looks from space. It comes into the history after a few seconds.", none,
+         [this](const QStringList& w, QString& said) -> QString {
+             const auto of = w.value(1, state.at);
+             if (!body(of)) return "There is no body " + of + ".";
+             if (!paint) return "Nothing here can draw a body.";
+             if (const auto why = paint(data(), of); !why.isEmpty()) return why;
+             said = "The picture of " + of + " comes in a few seconds.";
+             return {};
+         },
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? ids() : QStringList(); }},
         {"filter", "filter [CONDITION ...]", "Let the bodies step back that do not meet all of these: class=ice, mass>1, air. Alone, it takes the filter away.", none,
          [this](const QStringList& w, QString& said) -> QString {
              Filter next;
@@ -549,7 +559,7 @@ QStringList Line::causes(const QString& id, const QString& property) const {
 QJsonObject Line::json() const {
     QJsonObject stated;
     for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
-    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"worlds", worlds}};
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"worlds", worlds}, {"paints", bool(paint)}};
 }
 QJsonObject Line::everything() const {
     auto o = json();

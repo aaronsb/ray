@@ -336,7 +336,7 @@ void LinePane::hear(const QJsonObject& o) {
     if (o.contains("entry")) past->entry(o["entry"].toObject()), inside = !o["entry"].toObject()["done"].toBool();
     for (const char* key : {"said", "refused"}) // the entry says it, unless no command did
         if (!inside && o.contains(key)) note(o[key].toString());
-    if (o.contains("picture")) put(o["of"].toString());
+    if (o.contains("picture")) o["plate"].toBool() ? paste(o["picture"].toString(), o["of"].toString()) : put(o["of"].toString());
     if (o.contains("completed")) entry->answer(o["of"].toString(), o["completed"].toString(), o["offers"].toVariant().toStringList());
 }
 
@@ -435,3 +435,16 @@ void ValuesPane::show() {
         rows->setMinimumWidth(std::max(rows->minimumWidth(), wide)); // so that it does not jump from body to body
     }
 }
+// A body drawn large is there already, and only gets smaller here.
+void LinePane::paste(const QString& file, const QString& of) {
+    if (!pictures++ && grow) grow();
+    QImage picture(file);
+    if (picture.isNull()) return note("The picture of " + of + " cannot be read.");
+    const double fine = devicePixelRatioF() / letters::whole(devicePixelRatioF());
+    const QSize room(int(past->room() * fine), int(std::max(past->sight(), past->lines(8)) * fine));
+    if (picture.width() > room.width() || picture.height() > room.height()) picture = picture.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    picture.setDevicePixelRatio(fine);
+    past->picture(past->note(of), picture);
+    if (link.tell) link.tell(QString("{\"pasted\":\"%1\",\"width\":%2}").arg(of).arg(picture.width()));
+}
+

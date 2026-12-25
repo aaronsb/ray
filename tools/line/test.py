@@ -114,7 +114,7 @@ def by_text():
 
     # What is wrong is refused with a reason, and changes nothing.
     for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "wants a number and a unit, such as 1.1 earth", "seed x": "whole number",
-                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
+                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "picture p4": "Nothing here can draw a body", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
         lines = script(wrong + "\n", code=1)
@@ -557,6 +557,10 @@ def draws_what_is_missing(folder):
     drawer.write_text(f"""#!/usr/bin/env python3
 import json, sys
 mass = {{b["id"]: b["mass"]["value"] for b in map(json.loads, sys.stdin) if "mass" in b}}
+if sys.argv[1] != "--fill":  # one body large, as `picture` wants it
+    if sys.argv[1] == "p9": sys.exit("no light")
+    if sys.argv[1] == "p8": import time; time.sleep(60)
+    print("guessed: wind", file=sys.stderr), print(sys.argv[1:], mass[sys.argv[1]], end=""), sys.exit()
 with open("{folder}/drawn", "a") as f: print(*sys.argv[3:], file=f)
 for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str(mass.get(body))), print(body, flush=True)
 """)
@@ -571,6 +575,20 @@ for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str
         until(lambda: (plates / "p12.png").exists() and (plates / "p12.png").read_text() == "3", "a changed body keeps its old picture")
         assert len(drawn()) == 2, "looking elsewhere draws anew"
         assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
+        # One body large comes when it is ready, and shows what is stated now.
+        one.send("picture p12"), one.send("picture"), one.send("picture p9"), one.send("picture p99")
+        large = lambda: {a["of"]: a for a in one.heard() if "picture" in a}
+        until(lambda: large().keys() == {"p12", "p4"}, "no large picture")
+        assert Path(large()["p12"]["picture"]).read_text() == "['p12', '900'] 3" and large()["p12"]["text"] == "p12 guessed: wind", large()
+        refused = lambda: [a["refused"] for a in one.heard() if "refused" in a]
+        until(lambda: sorted(refused()) == ["The picture of p9 cannot be drawn. no light", "There is no body p99."], f"a picture that fails: {refused()}")
+        one.send("go p4 orbit")
+        until(lambda: refused()[-1:] == ["p4 is a giant. Ray draws only bodies with ground."], f"why Ray has no p4: {refused()}")
+        # The end does not wait for one that is being drawn, and calls it no fault.
+        one.send("picture p8")
+        until(lambda: any("picture of p8" in a.get("said", "") for a in one.heard()), "nothing says that a picture comes")
+        whole.type("quit"), whole.run.wait(5)
+        assert not any("p8" in text for text in refused()) and "p8 cannot" not in whole.read("log"), whole.read("log")[-300:]
 
 
 def loading(folder):

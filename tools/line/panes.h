@@ -112,6 +112,7 @@ class LinePane : public QWidget {
     void put(const QString& body); // a snapshot
 };
 
+    void paste(const QString& file, const QString& body); // a body drawn large
 // All values of the body that one looks at. A click asks why.
 class ValuesPane : public QWidget {
   public:
