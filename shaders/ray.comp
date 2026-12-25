@@ -243,7 +243,9 @@ const float PI = 3.14159265359;
 const float EPSILON = 0.0001;
 // Whether a body in motion shows in this pixel, or takes light from it. Such a
 // pixel cannot be averaged with its past, see smooth.comp.
-bool bodyMoves = false, bodyShows = false;
+bool bodyMoves = false;
+uint bodyShown = 0u; // the one that shows, from 1 to 100, and 0 for none
+void showBody(uint which) { bodyMoves = true; bodyShown = 1u+which%100u; }
 // An address goes out to a million kilometers from a planet, see place.h. A
 // float still knows 64 m there, and a pixel is hundreds of kilometers wide.
 const float T_MAX = manyInstances ? 1.0e10 : 1000.0;
@@ -1327,7 +1329,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
 
         receiver = hitMesh ? 0x80000000u | hitInstance : hitFloorFlag ? 1u : 2u + hitRoot;
 #ifndef ROOM_FIELD
-        if (hasLand && hitMesh && (meshInstances[hitInstance].flags & 64u) != 0u) bodyMoves = bodyShows = true;
+        if (hasLand && hitMesh && (meshInstances[hitInstance].flags & 64u) != 0u) showBody(hitInstance);
 #endif
         if (bounce == 0) {
             frontReceiver = receiver;
@@ -1733,9 +1735,9 @@ vec3 displayRGB(vec3 color) {
     return pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
 }
 
-// For smooth.comp, which sets it back to 1: 0 where a moving body shows, and
-// .5 where one only takes light.
-float bodyMark() { return bodyShows ? 0. : bodyMoves ? .5 : 1.; }
+// For smooth.comp, which sets it back to 1: which moving body shows, below .4,
+// and .5 where one only takes light.
+float bodyMark() { return bodyShown != 0u ? float(bodyShown)/255. : bodyMoves ? .5 : 1.; }
 
 void displayPixel(ivec2 pixel, ivec2 extent, vec3 color) {
     vec3 displayColor = displayRGB(color);
@@ -2303,14 +2305,14 @@ void main() {
         // tail lanes still rendezvous here, but only the first lane writes.
         uint lane = gl_LocalInvocationIndex;
         // The signs tell whether a body moves here, and whether it shows.
-        terms[lane] = vec4(bodyShows ? -color-1.e-6 : color,bodyMoves ? -weightSum : weightSum);
+        terms[lane] = vec4(bodyShown != 0u ? -color-1.e-6 : color,bodyMoves ? -weightSum : weightSum);
         barrier();
         if (!activePupil || sampleIndex != 0) return;
         for (uint i=1u; i<cam.lensSamples; ++i) {
             color += abs(terms[lane+i].rgb);
             weightSum += abs(terms[lane+i].a);
             if (terms[lane+i].a < 0.) bodyMoves = true;
-            if (terms[lane+i].r < 0.) bodyShows = true;
+            if (terms[lane+i].r < 0.) bodyShown = max(bodyShown,1u); // one of them will do
         }
     }
     color /= weightSum;

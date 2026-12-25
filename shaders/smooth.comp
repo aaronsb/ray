@@ -24,6 +24,7 @@ vec3 paintFocus(vec2 p, vec3 color) {
     return min(d.x,d.y) < 2. && max(d.x,d.y) < 24. ? showRamp[3] : color;
 }
 
+uint bodyIn(float mark) { return mark < .45 ? uint(round(255.*mark)) : 0u; }
 float bright(vec3 c) { return dot(c,vec3(.299,.587,.114)); }
 vec3 at(vec2 p) { return textureLod(last,p/vec2(size),0.).rgb; }
 float brightAt(vec2 p) { return bright(at(p)); }
@@ -68,24 +69,31 @@ void main() {
     if (any(greaterThanEqual(q,size))) return;
     if (pass == 0u) {
         // The history counts its frames in a. That is below 0 where a body
-        // moved, and .5 lower still where it showed here or next to here.
+        // moved. Its fraction tells which one showed here or next to here.
         vec4 now = imageLoad(picture,q), past = texelFetch(last,q,0);
-        bool moves = show != showBlocks && now.a < .75, shows = false;
+        bool moves = show != showBlocks && now.a < .75;
         if (share == 1.) past = vec4(now.rgb,0.);
         float frames = min((past.a < 0. ? floor(-past.a) : past.a)+1.,1./share);
         if (!moves && past.a < 0.) frames = 1.;
+        uint shown = past.a < 0. ? uint(round(128.*fract(-past.a))) : 0u;
         if (moves) {
             vec3 low = now.rgb, high = now.rgb;
+            uint other = bodyIn(now.a);
+            bool stays = shown == 0u;
             for (int k=0; k<9; ++k) {
                 vec4 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1));
                 low = min(low,c.rgb), high = max(high,c.rgb);
-                if (c.a < .25) shows = true;
+                uint body = bodyIn(c.a);
+                if (body == shown) stays = true;
+                if (other == 0u) other = body;
             }
             past.rgb = clamp(past.rgb,low,high);
-            // In its shadow, too, nothing of the body may stay.
-            frames = fract(-past.a) > .25 && past.a < 0. && !shows ? 1. : min(frames,4.);
+            // Nothing of a body may stay, neither in its shadow nor on another
+            // body that moves.
+            frames = stays ? min(frames,4.) : 1.;
+            if (shown == 0u || !stays) shown = other;
         }
-        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames-(shows ? .5 : 0.) : frames));
+        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames-float(shown)/128. : frames));
         return;
     }
     // Here `last` is what the first pass wrote. Enough frames need no help.
