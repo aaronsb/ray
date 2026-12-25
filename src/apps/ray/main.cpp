@@ -2,7 +2,6 @@
 // Scene-driven ray tracing with CSG primitives and Bezier patches
 
 #include <QApplication>
-#include <QVBoxLayout>
 #include <QCommandLineParser>
 #include <cstdio>
 
@@ -173,18 +172,6 @@ int main(int argc, char* argv[]) {
             if (viewer.window() && viewer.window()->renderer()) viewer.window()->renderer()->readStats(to);
         };
 
-    // The desktop puts a new window where it likes, also behind others. So the
-    // viewer keeps one, and each scene gets a surface of its own inside of it.
-    // A capture needs no such thing. The session goes first, since it owns them.
-    std::unique_ptr<QWidget> outer;
-    if (direct && !capturing) {
-        outer = std::make_unique<QWidget>();
-        outer->setWindowTitle("Ray's Bouncy Castle");
-        outer->setStyleSheet("background: black");
-        outer->resize(800, 600);
-        auto* room = new QVBoxLayout(outer.get());
-        room->setContentsMargins(0, 0, 0, 0), room->setSpacing(0);
-    }
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (console) {
         console->run = [&](const QString& line) { return session.run(line); };
@@ -199,18 +186,10 @@ int main(int argc, char* argv[]) {
     }
     if (path.isEmpty())
         path = QStringLiteral(RAY_SCENE_DIR "/physics/gumballs.scene");
-    if (outer)
-        viewer.serve(session, [&](QWidget& view) {
-            QObject::connect(viewer.window(), &QWindow::windowTitleChanged, outer.get(), &QWidget::setWindowTitle);
-            QObject::connect(viewer.window(), &RayWindow::closeRequested, outer.get(), &QWidget::close);
-            outer->layout()->addWidget(&view);
-            view.setFocus();
-        });
-    else if (direct) viewer.serve(session);
+    if (direct) viewer.serve(session);
     else viewer.serve(session, [](QWidget&) {}); // the editor places it
     if (!session.open(path))
         return 2;
-    if (outer) outer->show();
     if (!direct)
         session.show();
     return app.exec();
