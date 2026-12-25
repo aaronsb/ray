@@ -68,6 +68,7 @@ double value(const QJsonObject& of, const char* name, double otherwise) {
     return v.isDouble() ? v.toDouble() : otherwise;
 }
 constexpr double kilometers = 149597870.7; // in an au
+constexpr int strip = 62;                  // pixels at the top for the words
 
 const QLocale& english() {
     static const QLocale one(QLocale::English, QLocale::UnitedStates); // with commas between thousands
@@ -458,7 +459,9 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         }
     }
 
-    // Words to click. The ones that hold are underlined, as in the figure.
+    // Words to click, on a strip of their own, so that no orbit runs through them.
+    // The ones that hold are underlined, as in the figure.
+    g.fillRect(QRect(0, 0, width(), strip), page);
     const auto write = [&](double x, double y, const QString& text, const QString& id, const QString& word, bool on) {
         const QRectF box(x, y - letter.ascent(), letter.horizontalAdvance(text), letter.height());
         g.fillRect(box.adjusted(-3, -1, 3, 3), page);
@@ -572,7 +575,7 @@ const OrbitsPane::Spot* OrbitsPane::hit(QPointF p) const {
     double least = 1e9;
     for (const auto& s : spots) {
         const double far = std::hypot(p.x() - s.middle.x(), p.y() - s.middle.y());
-        if (s.box.isNull() && far <= std::max(16., s.size + 10) && far <= least) found = &s, least = far;
+        if (s.box.isNull() && s.middle.y() > strip && far <= std::max(16., s.size + 10) && far <= least) found = &s, least = far;
     }
     return found;
 }
