@@ -36,6 +36,8 @@ const float airRadius = 6371000.; // as in field/air.glsl
 const float one = 65536.;
 const float reach = 2.5; // how many times their spread the slopes of a pixel are looked at
 
+// The images of the splats hold in alpha what still comes through, see splat_share.glsl.
+vec4 gathered(vec4 t) { return vec4(t.rgb,1.-t.a); }
 uvec2 cellGrid() { return (uvec2(width,height)+1u)/2u; }
 uint cellAt(uvec2 c) { return 5u*(c.y*cellGrid().x+c.x); }
 vec3 through(vec2 pixel) { return forward+((pixel.x-.5*float(width))*right+(pixel.y-.5*float(height))*down)/focal; }
@@ -117,8 +119,8 @@ void throwPixel(uvec2 q) {
     if (lakesSeen == 0u || q.x >= width || q.y >= height) return;
     vec4 over = vec4(0.), g = vec4(0.);
     if (splatted != 0u) {
-        over = imageLoad(splats,ivec2(q));
-        g = imageLoad(depths,ivec2(q));
+        over = gathered(imageLoad(splats,ivec2(q)));
+        g = gathered(imageLoad(depths,ivec2(q)));
     }
     float z = 0.;
     if (g.a > .5) z = 2048.*g.x/g.a; // the unit of splat_color.frag
@@ -357,7 +359,7 @@ vec4 gather(vec2 slope, vec2 view, vec2 side, float spread, float wide, float le
 void show(uvec2 q) {
     if (q.x >= width || q.y >= height) return;
     far = lakeFar(q);
-    if (far <= 0. || (splatted != 0u && imageLoad(splats,ivec2(q)).a > .985)) return;
+    if (far <= 0. || (splatted != 0u && gathered(imageLoad(splats,ivec2(q))).a > .985)) return;
     uint from = lakeRecordAt(q,uvec2(width,height));
     vec2 last = unpackHalf2x16(lakeWords[from+1u]), slope = unpackHalf2x16(lakeWords[from+2u]), wide = unpackHalf2x16(lakeWords[from+3u]);
     vec3 under = vec3(unpackHalf2x16(lakeWords[from]),last.x);

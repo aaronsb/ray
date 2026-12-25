@@ -128,7 +128,7 @@ int main() {
     }
 
     // The land stays, down to the last bit, and what grows on it too.
-    std::atomic<int> under{0}, above{0}, coasts{0};
+    std::atomic<int> under{0}, above{0}, coasts{0}, gravel{0}, stones{0};
     parallel(700, [&](int k) {
         const auto tile = Planet::under(spread(k, 700), k % 10);
         const auto a = dry.ground(tile), b = sea.ground(tile);
@@ -137,6 +137,18 @@ int main() {
         const auto stands = sea.forest(b);
         for (const auto& t : trees) check(heightOf(t.at, b.origin) > Planet::radius + level - 1.5, "nothing grows under water"); // on ground of 8 m cells
         for (const auto& g : stands) check(heightOf(g.at, b.origin) > Planet::radius + level - 1, "no forest stands under water");
+        const auto top = sea.surface(tile);
+        // Forest would grow at many of these places. Where it is thin, coarse
+        // ground shows soil, but never in place of gravel and stones.
+        for (size_t c = 0; tile.level > 2 && c < b.cover.size(); ++c) {
+            const size_t at = c / Planet::cells * (Planet::cells + 1) + c % Planet::cells;
+            const double y = (double(b.height[at]) + b.height[at + 1] + b.height[at + Planet::cells + 1] + b.height[at + Planet::cells + 2]) / 4;
+            if (y > level + 1) continue;
+            y > level ? ++gravel : ++stones;
+            check(rock(b.cover[c]) && b.color[c] == Land::coverColors[b.cover[c]], "a shore has the color of gravel and stones");
+            // Water of any depth lies between two colors.
+            if (y < level - 1) check(std::abs(top.color[c][2] - (.095 + .085 / .082 * (top.color[c][0] - .018))) < 1e-4, "nothing shows through the color of the water");
+        }
         if (b.high < level - 5) {
             ++under;
             check(std::all_of(b.cover.begin(), b.cover.end(), rock), "the ground under water is stones");
@@ -150,6 +162,8 @@ int main() {
     });
     printf("%d tiles under water, %d above, %d with a coast\n", int(under), int(above), int(coasts));
     check(under > 100 && above > 100 && coasts > 100, "there are tiles of all kinds");
+    printf("%d coarse cells on a shore, and %d under water\n", int(gravel), int(stones));
+    check(gravel > 200 && stones > 10000, "there are shores to look at");
 
     // The water at a place, and the way to its shore.
     std::vector<double> ratio(200);
