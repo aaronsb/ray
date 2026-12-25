@@ -43,6 +43,22 @@ int main(int argc, char** argv) {
     invent(b, "p5");
     check(a.node != b.node && a.nearest != b.nearest, "two names give two places");
 
+    // These places are known to people by now, and Ray's sky shows the same ones. They were taken down
+    // once and are not worked out here, so that another way to draw them does not go unnoticed.
+    struct Fixed { const char* id; double eccentricity, lean, tilt; Vec body, axis; };
+    const Fixed taken[] = {
+        {"p12", 0.046, 0.0382, 1.3767, {-1.891335502788, -0.072459085929, 0.249567183099}, {0.377298089058, 0.215286754168, -0.900720692264}},
+        {"p4.m1", 0.00542, 0.0256, 0, {1.762292592123, 0.051011896979, -0.935916974625}, {-0.021893110329, 0.999672337895, 0.013263052705}},
+        {"earth", 0.0167, 0, 0.409, {1.503773417982, -0.000000000000, 1.367143144125}, {-0.122747544497, 0.917518973518, -0.378274997264}},
+        {"p1", 0.6, 0.8, 2.5, {1.660185312211, 1.660600350469, -1.849076489858}, {0.105866175494, -0.977354601001, -0.183222096887}},
+    };
+    for (const auto& f : taken) {
+        Path p{2, f.eccentricity, f.lean};
+        invent(p, f.id);
+        const auto from = p.body() - f.body, off = axisOf(p, f.tilt) - f.axis;
+        check(std::sqrt(dot(from, from)) < 1e-9 && std::sqrt(dot(off, off)) < 1e-9, QString("%1 stands elsewhere than before, or its axis does").arg(f.id));
+    }
+
     View view;
     view.width = 400, view.height = 300;
     const auto seen = [&](Vec p) { const auto at = view.project(p); return at ? *at - QPointF(200, 150) : QPointF(1e9, 1e9); };
