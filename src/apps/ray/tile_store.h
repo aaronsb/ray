@@ -131,6 +131,9 @@ class TileStore {
     uint64_t budget() const { return allowed; }
     // While something outside of the frames reads tiles, none is deleted.
     void pin(bool on) { pinned = on; }
+    // Looks at the free memory of the machine, as begin does now and then, and drops
+    // what is too much. For the thread of the frames, while none is drawn.
+    void rest();
 
     // ---- For others
 

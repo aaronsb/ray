@@ -158,6 +158,16 @@ void TileStore::look() {
     earlier = own;
 }
 
+void TileStore::rest() {
+    look();
+    do {
+        orders.clear();
+        table->plan(0, 0, orders, 4096); // sends and makes nothing
+        follow([](Tile&) {});
+    } while (!orders.empty());
+    finish();
+}
+
 void TileStore::finish() {
     std::vector<Tile*> ready;
     {

@@ -173,6 +173,15 @@ int main() {
     fly(-1), settle();
     for (int k = 0; k < 20; ++k) w.frame();
     check(w.settled() && w.store.held() <= (w.store.wanted().size() + 6) * 283000, "without memory to spare all tiles of another place are made");
+    // The window rests or is hidden, and other programs need memory again.
+    w.store.limit(uint64_t(1) << 40), fly(0), settle();
+    if (w.reader.valid()) w.reader.wait();
+    w.store.pin(false);
+    const uint64_t full = w.store.held();
+    w.store.limit(1), w.store.rest();
+    check(w.store.held() < full && w.store.count() == w.store.wanted().size() && w.settled(), "tiles out of use go without a frame, and no others");
+    w.reader = {}, w.frame();
+    check(w.settled(), "the next frame has all that it had before");
     if (w.reader.valid()) w.reader.wait();
     printf("%llu tiles made, %llu of them again, at most %.0f MB, %zu wanted at rest\ntile store ok\n", (unsigned long long)w.store.started, (unsigned long long)w.store.again, double(most) * 1e-6, wanted);
 }

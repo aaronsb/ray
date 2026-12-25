@@ -7,6 +7,7 @@
 #include "tile_pages.h"
 #include "tile_store.h"
 #include "../../parametric/land/high_clouds.h"
+#include <QTimer>
 #include <future>
 #include <map>
 #include <optional>
@@ -215,5 +216,7 @@ struct RayRenderer::LiveLand {
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;
     float trade = 0; // whether a tile in view gives way to one that looks so many times as large
+    std::unique_ptr<QTimer> idle; // looks at the memory while no frame is drawn
+    uint64_t idleSince = 0;       // the frame that was the last when it looked before
     std::unique_ptr<TileStore> store; // last, since its threads read what stands above
 };

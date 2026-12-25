@@ -142,6 +142,7 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
 RayRenderer::LiveLand::~LiveLand() = default;
 
 void RayRenderer::LiveLand::releaseBuffers() {
+    idle.reset();
     for (auto& m : maps) m.wait();
     maps.clear();
     store->clear();
@@ -180,6 +181,18 @@ void RayRenderer::LiveLand::createBuffers() {
                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, index, indexMemory);
     map(indexMemory, indexMap);
     indexAddress = address(index);
+    // A view at rest and a hidden window draw no frames, and other programs may
+    // need the memory of tiles all the same.
+    idle = std::make_unique<QTimer>();
+    QObject::connect(idle.get(), &QTimer::timeout, [this] {
+        if (now && now == idleSince) {
+            // Maps that are done stay here until the next frame, and read no tile any more.
+            store->pin(std::any_of(maps.begin(), maps.end(), [](auto& m) { return m.wait_for(std::chrono::seconds(0)) != std::future_status::ready; }));
+            store->rest();
+        }
+        idleSince = now;
+    });
+    idle->start(3000);
 }
 
 float RayRenderer::LiveLand::height(float x, float z) const {
