@@ -12,7 +12,7 @@ AU, EARTH_MASS, EARTH_RADIUS = 1.495978707e11, 5.97217e24, 6.371e6
 
 # Where a value comes from, as a sign before it, so that it does not hang on color.
 SIGNS = {"stated": "", "drawn": "*", "follows": "="}
-WITHIN = "^"                          # drawn, but not beyond a limit that is given
+FROM_LEAST = "^"                      # follows from a least mass that is given, and a drawn angle of view
 LIMITS = {"least": ">", "most": "<"}  # only this limit is given, and no value
 
 # What one unit is in SI. Some units mean another thing for each quantity.
@@ -78,7 +78,7 @@ class Value:
         if value is None:
             value, self.sign = data[limits[0]], LIMITS[limits[0]]
         elif origin in SIGNS:
-            self.sign = WITHIN if origin == "drawn" and limits else SIGNS[origin]
+            self.sign = SIGNS[origin]
         else:
             raise ValueError(f"{what} comes from {origin!r}, and only stated, drawn and follows are known")
         if what in WORDS:
@@ -107,6 +107,11 @@ class Body:
             given = data[name]
             known = given and any(given.get(key) is not None for key in ("value", *LIMITS))
             self.values[what] = Value(what, given) if known else None
+        if "least-mass" in data and self.values.get("mass") and self.values["mass"].sign == SIGNS["follows"]:
+            self.values["mass"].sign = FROM_LEAST
+        given = {key for key, value in data.items() if isinstance(value, dict) and value.get("origin") == "stated"}
+        self.made_up = not given                          # nothing about it is given
+        self.placed = bool(given & {"orbit", "period"})  # somebody has found it where it is
 
     def get(self, what):
         return self.values[what].value if self.values.get(what) else None
@@ -141,8 +146,8 @@ def explained(bodies):
     values = [value for b in bodies for value in b.values.values() if value]
     signs = {value.sign for value in values}
     out = ["no sign: given", "* drawn from the seed", "= follows from the others"]
-    if WITHIN in signs:
-        out.append(f"{WITHIN} drawn within a limit that is given")
+    if FROM_LEAST in signs:
+        out.append(f"{FROM_LEAST} from a least mass that is given")
     if signs & set(LIMITS.values()):
         out.append("> or < only this limit is given")
     out.append("- does not apply")
@@ -192,6 +197,10 @@ class System:
             sources = [sources]
         words = [source.get("credit") or source.get("name", "") if isinstance(source, dict) else source for source in sources]
         return [printable(word) for word in words if word]
+
+    def invented(self, body):
+        """Whether a body is made up in a system where others are known. Where nothing is known, it would say nothing."""
+        return body.made_up and any(b.placed for b in self.bodies)
 
     def around(self, body):
         """What circles a body, from the inside out."""

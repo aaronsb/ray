@@ -30,6 +30,7 @@ ROOT, ROOT_RADIUS = 140, 96  # the middle of the root, and its largest radius
 COLUMNS = 264                # where the columns of the majors begin
 POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no circle has fewer pixels
 TEAR = 64                    # pixels for a cut in the scale
+INVENTED = (4, 4)            # the outline of a body that is made up, as technical drawings show what is assumed
 MOST_MINORS = 8
 
 
@@ -101,12 +102,12 @@ def arrow_left(g, x, y):
         g.line(x + i, y - i, x + i, y + i)
 
 
-def draw_body(g, body, x, y, radius):
-    kind = kind_of(body)
-    g.path(ring(x, y, radius), kind, fill=kind + " tint")
+def draw_body(g, body, x, y, radius, invented=False):
+    kind, dash = kind_of(body), INVENTED if invented else None
+    g.path(ring(x, y, radius), kind, dash, kind + " tint")
     hatch(g, x, y, radius, kind)
     if keeps_air(body) and radius >= 5:
-        g.path(ring(x, y, radius + 3), kind)
+        g.path(ring(x, y, radius + 3), kind, dash)
     if kind == "star":
         for i in range(24):
             c, s = math.cos(i * math.pi / 12), math.sin(i * math.pi / 12)
@@ -258,7 +259,7 @@ class Scope:
             g.text(COLUMNS, line, f"Nothing circles {self.root.name}.", color="thin")
 
         radius = self.size(self.root)
-        draw_body(g, self.root, ROOT, line, radius)
+        draw_body(g, self.root, ROOT, line, radius, self.system.invented(self.root))
         draw_turning(g, self.root, ROOT, line, radius)
         self.place_body(self.root, ROOT, line)
         g.text(ROOT, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
@@ -271,12 +272,12 @@ class Scope:
                 below = spots[-1] + self.size(minor)
             if shown:
                 g.line(x, line + self.size(body), x, spots[-1], "thin")
-            draw_body(g, body, x, line, self.size(body))
+            draw_body(g, body, x, line, self.size(body), self.system.invented(body))
             draw_turning(g, body, x, line, self.size(body))
             self.place_body(body, x, line)
             for minor, spot in zip(shown, spots):
                 size, name = self.size(minor), minor.name.rsplit(".", 1)[-1]
-                draw_body(g, minor, x, spot, size)
+                draw_body(g, minor, x, spot, size, self.system.invented(minor))
                 self.place_body(minor, x, spot)
                 self.place("name", x + size + 5, spot - 8, x + size + 9 + g.wide(name), spot + 8, body=minor.id)
                 g.text(x + size + 7, spot + 4, name)
@@ -376,6 +377,10 @@ class Scope:
             g.text(x + offset, y + 2, text)
             return x + offset + g.wide(text) + 28
 
+        def room(offset, text):
+            """Where the next sign goes: on a new line if this one is full."""
+            return (30, y + 22) if x + offset + g.wide(text) > self.right else (x, y)
+
         g.line(x + 6, y - 12, x + 6, y + 6)
         g.line(x, y - 9, x + 13, y - 9)
         g.path([(x + 10, y - 12), (x + 13, y - 9), (x + 10, y - 6)])
@@ -385,7 +390,12 @@ class Scope:
         g.path(ring(x + 8, y - 3, 6))
         g.path(ring(x + 8, y - 3, 9))
         x = explain(24, "air can stay")
+        if any(map(self.system.invented, (*self.majors, *minors))):
+            x, y = room(24, "not known, made up")
+            g.path(ring(x + 8, y - 3, 8), dash=INVENTED)
+            x = explain(24, "not known, made up")
         if self.majors and self.gone:
+            x, y = room(20, "distance cut out")
             torn(g, x + 6, y - 11, y + 5)
             explain(20, "distance cut out")
 
@@ -404,13 +414,13 @@ class Scope:
                 lowest = max(lowest, 2 * radius - 20)
 
         y += 22 + lowest
-        g.text(LEFT, y, "   ".join(explained([body for body, _ in self.columns])), color="thin")
+        y = g.paragraph(LEFT, y, "   ".join(explained([body for body, _ in self.columns])), self.right - LEFT, "thin") - 15
         if not self.plates:
             y += 18
             g.text(LEFT, y, "The empty squares wait for their pictures.", color="thin")
         if self.guesses:
             y += 18
-            g.text(LEFT, y, f"A picture in a broken frame shows more than the data say. Guessed there: {', '.join(self.guesses)}.", color="thin")
+            g.text(LEFT, y, f"A picture in a broken square frame shows more than the data say. Guessed there: {', '.join(self.guesses)}.", color="thin")
         y += 18
         for credit in self.system.credits():
             y = g.paragraph(LEFT, y, f"Data: {credit}", self.right - LEFT, "thin")

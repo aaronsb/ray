@@ -81,11 +81,11 @@ class Figure:
     def paragraph(self, x, y, text, wide, color="ink", step=15):
         """Text in lines of this width. Gives back where the next line would stand."""
         line = ""
-        for word in text.split():
+        for word in text.split(" "):  # wider gaps stay
             if line and self.wide(f"{line} {word}") > wide:
                 self.text(x, y, line, color=color)
                 y, line = y + step, ""
-            line = f"{line} {word}".strip()
+            line = f"{line} {word}" if line else word
         if line:
             self.text(x, y, line, color=color)
             y += step

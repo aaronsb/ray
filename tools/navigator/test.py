@@ -65,12 +65,19 @@ class Reading(unittest.TestCase):
 
     def test_limits_are_no_values(self):
         b = system(body("a", "planet", mass=value(None, "earth", least=2.), light=value(None, "earth", most=3.),
-                        gravity=value(12, "m/s2", "drawn", least=9.))).bodies[0]
-        self.assertEqual([b.says(q) for q in ("mass", "light", "gravity")], [">1.19e25", "<3.00", "^12.0"])
+                        gravity=value(12, "m/s2"))).bodies[0]
+        self.assertEqual([b.says(q) for q in ("mass", "light", "gravity")], [">1.19e25", "<3.00", "=12.0"])
         self.assertEqual((b.get("mass"), b.get("light"), b.get("gravity")), (None, None, 12))
         said = wells.table(System([json.dumps(body("a", "planet", mass=value(None, "earth", least=2.)))])).splitlines()[-1]
         self.assertIn("only this limit is given", said)
-        self.assertNotIn("within a limit", said)
+        self.assertNotIn("least mass", said)
+
+    def test_a_mass_from_a_least_mass_has_a_sign_of_its_own(self):
+        found = body("b", "planet", mass=value(2, "earth")) | {"least-mass": value(1.5, "earth", "stated")}
+        weighed = body("c", "planet", mass=value(2, "earth", "stated")) | {"least-mass": value(1.5, "earth", "stated")}
+        given = system(found, weighed)
+        self.assertEqual([b.says("mass") for b in given.bodies], ["^1.19e25", "1.19e25"])
+        self.assertIn("^ from a least mass that is given", wells.table(given))
 
     def test_the_makers_of_the_data_are_named(self):
         given = system(body("a", "planet"), sources=[{"name": "A list", "credit": "Lists by A."}, {"name": "B"}], title="x")
@@ -165,6 +172,18 @@ class OneFigure(unittest.TestCase):
                 self.assertGreater((drawn[a] != drawn[b]).sum(), 60, (a, b))
         self.assertEqual([kind_of(b) for b in small().bodies], ["star", "rock", "air", "hull", "giant", "ice"])
 
+    def test_what_is_made_up_among_known_bodies_is_dashed(self):
+        def dashed(*bodies):
+            scope = Scope(system(body("s", "star", radius=100), *bodies))
+            circles = [step for step in scope.g.steps if step[0] == "path" and len(step[1]) == 81 and step[4]]
+            return [bool(step[3]) for step in circles[1:1 + len(bodies)]], "not known, made up" in texts(scope.g)
+        known = body("b", "planet", "s", orbit=1) | {"period": value(300, "day", "stated")}
+        partly = body("c", "planet", "s", orbit=2) | {"radius": value(1, "earth", "stated")}
+        drawn, moon = body("p1", "planet", "s", orbit=3), body("p2", "planet", "s", orbit=4)
+        self.assertEqual(dashed(known, partly, drawn, moon), ([False, False, True, True], True))
+        self.assertEqual(dashed(drawn, moon), ([False, False], False))
+        self.assertEqual(dashed(partly, drawn), ([False, False], False))  # one stated value for tuning makes no real system
+
     def test_signs_for_turning(self):
         def strokes(tilt, day):
             scope = Scope(system(body("s", "star", radius=100), body("a", "planet", "s", tilt=tilt, day=day, year=100)))
@@ -212,12 +231,21 @@ class OneFigure(unittest.TestCase):
         for width in (960, 1280, 2560):
             scope = Scope(kept(), width=width)
             self.assertEqual(scope.g.pixels().width, width)
-            self.assertGreater(max(scope.xs), width - 180)
-            for text, x, anchor in [(s[3], s[1], s[4]) for s in scope.g.steps if s[0] == "text"]:
-                wide = Figure.wide(text)
-                self.assertLessEqual(x + wide * {"start": 1, "middle": .5, "end": 0}[anchor], width, text)
+            self.fits(scope, width)
+        real = kept()  # with every sign that the legend can have
+        for b in real.bodies:
+            b.made_up, b.placed = b.id != "p9", b.id == "p9"
+        real.bodies[2].values["mass"].sign, real.bodies[2].values["radius"].note = "^", "beyond"
+        scope = Scope(real, width=960)
+        self.assertLessEqual({"not known, made up", "distance cut out"}, set(texts(scope.g)))
+        self.fits(scope, 960)
         with self.assertRaisesRegex(ValueError, "960"):
             Scope(kept(), width=500)
+
+    def fits(self, scope, width):
+        self.assertGreater(max(scope.xs), width - 180)
+        for text, x, anchor in [(s[3], s[1], s[4]) for s in scope.g.steps if s[0] == "text"]:
+            self.assertLessEqual(x + Figure.wide(text) * {"start": 1, "middle": .5, "end": 0}[anchor], width, text)
 
     def test_the_figure_knows_no_planets(self):
         code = (HERE / "scope.py").read_text().split('"""', 2)[2]
