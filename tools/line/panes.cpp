@@ -263,12 +263,11 @@ struct LinePane::Entry : QLineEdit {
 LinePane::LinePane(Link& link, const Look& look, const QString& program)
     : link(link), look(look), program(program), past(new Past(look)), prompt(new QLabel(">")), choices(new QLabel), entry(new Entry) {
     past->installEventFilter(entry);
-    past->setMinimumHeight(past->lines(2));
     past->copy = [this](const QString& text) { QGuiApplication::clipboard()->setText(text), note("Copied: " + text); };
     if (link.tell) past->tell = [this, last = QString()](const QString& text) mutable { if (std::exchange(last, text) != text) this->link.tell(QJsonDocument(QJsonObject{{"past", text}}).toJson(QJsonDocument::Compact)); };
-    choices->setFont(letters::font(look.small, look.scale)), choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
+    choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
     choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->setContentsMargins(4, 2, 4, 2), choices->hide();
-    prompt->setFont(letters::font(look.large, look.scale)), entry->setFont(letters::font(look.large, look.scale));
+    resized();
     auto* bottom = new QHBoxLayout;
     bottom->setContentsMargins(4, 0, 4, 4), bottom->setSpacing(6), bottom->addWidget(prompt), bottom->addWidget(entry, 1);
     auto* all = new QVBoxLayout(this);
@@ -301,6 +300,18 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
         menu.exec(past->mapToGlobal(at));
     });
     link.listeners.push_back([this](const QJsonObject& change) { hear(change); });
+}
+
+void LinePane::resized() {
+    past->resized(), choices->setFont(letters::font(look.small, look.scale));
+    for (QWidget* w : {static_cast<QWidget*>(prompt), static_cast<QWidget*>(entry)}) w->setFont(letters::font(look.large, look.scale));
+}
+
+// With Ctrl the wheel changes the size, as elsewhere. The history lets it through.
+void LinePane::wheelEvent(QWheelEvent* e) {
+    if (!(e->modifiers() & Qt::ControlModifier) || !sized) return e->ignore();
+    turned += e->angleDelta().y();
+    if (const int steps = turned / 120) turned -= 120 * steps, sized(steps);
 }
 
 int LinePane::lowest() const { return past->lines(8) + 12 + entry->sizeHint().height() + 4; }
@@ -359,8 +370,8 @@ void LinePane::put(const QString& of) {
 // ---- The values
 
 ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), title(new QLabel), rows(new QTreeWidget) {
-    title->setFont(letters::font(look.large, look.scale)), title->setContentsMargins(8, 8, 8, 4);
-    rows->setFont(letters::font(look.small, look.scale)), rows->setColumnCount(3), rows->setHeaderHidden(true), rows->setRootIsDecorated(false), rows->setIndentation(0);
+    resized();
+    rows->setColumnCount(3), rows->setHeaderHidden(true), rows->setRootIsDecorated(false), rows->setIndentation(0);
     rows->setFrameShape(QFrame::NoFrame), rows->setFocusPolicy(Qt::NoFocus), rows->setSelectionMode(QAbstractItemView::NoSelection), rows->setContextMenuPolicy(Qt::CustomContextMenu);
     rows->header()->setStretchLastSection(false), rows->header()->setSectionResizeMode(QHeaderView::ResizeToContents), rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* all = new QVBoxLayout(this);
@@ -383,6 +394,12 @@ ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), t
         const auto key = o["changed"].toString();
         if (o.contains("now") || key == "at" || key == "bodies") show();
     });
+}
+
+void ValuesPane::resized() {
+    title->setFont(letters::font(look.large, look.scale)), title->setContentsMargins(8, 8, 8, 4);
+    rows->setFont(letters::font(look.small, look.scale)), rows->setMinimumWidth(0);
+    show();
 }
 
 void ValuesPane::show() {

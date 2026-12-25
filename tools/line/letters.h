@@ -90,15 +90,25 @@ inline QByteArray trueType() {
 // number also where the scale of the screen is not, or the letters get uneven.
 inline int whole(double scale) { return std::max(1, int(std::ceil(scale - .3))); }
 
+// How large everything in the window is, 1 to 3 in quarters. It is the setting
+// `size`, and only window.cpp changes it. Ray's own window has nothing to do
+// with it. font() and unit() know it, so a pane that asks them while it
+// paints follows by itself. One that keeps a font asks again in resized().
+inline double size = 1;
+// Pixels of Qt for one pixel of the figure.
+inline double unit(int by, double scale) { return by * whole(scale) * size / scale; }
+
 inline QFont font(int by, double scale) {
     static const bool known = QFontDatabase::addApplicationFontFromData(trueType()) >= 0;
     if (!known) {
         auto other = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        return other.setPixelSize(13), other;
+        return other.setPixelSize(int(13 * size)), other;
     }
     QFont font("Ray Plate");
-    font.setPointSizeF(10. * by * whole(scale) / scale * 72 / QGuiApplication::primaryScreen()->logicalDotsPerInchY());
-    font.setStyleStrategy(QFont::NoAntialias), font.setHintingPreference(QFont::PreferNoHinting);
+    font.setPointSizeF(10. * unit(by, scale) * 72 / QGuiApplication::primaryScreen()->logicalDotsPerInchY());
+    // Between two whole sizes the edges of the letters have to be smooth, or some stems get thicker than others.
+    const double pixels = by * whole(scale) * size;
+    font.setStyleStrategy(pixels == std::floor(pixels) ? QFont::NoAntialias : QFont::PreferAntialias), font.setHintingPreference(QFont::PreferNoHinting);
     return font;
 }
 } // namespace letters

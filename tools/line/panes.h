@@ -85,6 +85,8 @@ class LinePane : public QWidget {
     std::function<void()> grow; // the first snapshot asks for room
     std::function<void(QMenu&)> more; // for the menu of the history
     void note(const QString& text);
+    void resized(); // the letters have another size
+    std::function<void(int)> sized; // somebody wants them larger, or smaller below 0
     int lowest() const; // the height for a short answer
 
   private:
@@ -102,12 +104,15 @@ class LinePane : public QWidget {
     void ask();
     void offer(const QJsonArray& options);
     void put(const QString& body); // a snapshot
+    int turned = 0;
+    void wheelEvent(QWheelEvent*) override;
 };
 
 // All values of the body that one looks at. A click asks why.
 class ValuesPane : public QWidget {
   public:
     ValuesPane(Link& link, const Look& look);
+    void resized();
 
   private:
     Link& link;

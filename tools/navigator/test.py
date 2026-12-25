@@ -221,6 +221,25 @@ class OneFigure(unittest.TestCase):
         self.assertEqual({id for id, p in plates.items() if "guessed" in p}, {"p3"})
         self.assertTrue(any(t.endswith("Guessed there: warmth from air, water.") for t in texts(scope.g)))
 
+    def test_a_larger_picture_and_its_map(self):
+        scope = Scope(kept())
+        plain, made = np.array(scope.g.pixels()), scope.map()
+        for size in painters.SIZES:
+            picture, larger = np.array(scope.g.pixels(size)), painters.larger(made, size)
+            self.assertEqual(picture.shape[:2], (larger["height"], larger["width"]))
+            for before, place in zip(made["places"], larger["places"]):  # what one clicks on is where the map says
+                x, y = place["x"] + place["width"] / 2, place["y"] + place["height"] / 2
+                self.assertAlmostEqual(x, (before["x"] + before["width"] / 2) * size, delta=.02)
+                self.assertLessEqual(place["x"] + place["width"], larger["width"] + 1)
+                box = picture[int(place["y"]):int(y * 2 - place["y"]) + 1, int(place["x"]):int(x * 2 - place["x"]) + 1]
+                self.assertTrue((box != picture[0, 0]).any(), (size, place))
+        # The letters: with whole sizes each of their pixels is a square, and in between as much is covered.
+        letters = painters.word("Seed 190", 1)[0].size
+        self.assertEqual(painters.word("Seed 190", 2)[0].size, 4 * letters)
+        for quarters in (5, 6, 7):
+            self.assertAlmostEqual(painters.smooth("Seed 190", quarters).sum(), letters * (quarters / 4) ** 2, places=2)
+        self.assertTrue((np.array(scope.g.pixels()) == plain).all())
+
     def test_every_place_on_the_map_can_be_hit(self):
         for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True), Scope(kept(), width=960), Scope(kept(), width=2560)):
             made, ids = scope.map(), {b.id for b in scope.system.bodies}

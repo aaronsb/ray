@@ -131,8 +131,7 @@ def locked(body):
 
 def arrow_left(g, x, y):
     """The sign for a body that always turns one side to what it circles."""
-    for i in range(5):
-        g.line(x + i, y - i, x + i, y + i)
+    g.path([(x, y), (x + 4, y - 4), (x + 4, y + 4), (x, y)], fill="ink")
 
 
 def draw_body(g, body, x, y, radius, invented=False):

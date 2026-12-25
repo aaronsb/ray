@@ -9,19 +9,20 @@ import sys
 import tempfile
 from pathlib import Path
 
+import painters
 import wells
 from bodies import System
 from scope import Scope
 
 
-def browser(figure, path):
+def browser(figure, path, size=1):
     """The light page is an SVG, and a browser makes a picture of it."""
     with tempfile.TemporaryDirectory() as folder:
         page = Path(folder, "page.html")
-        page.write_text(f'<!DOCTYPE html><meta charset=utf-8><body style="margin:0">{figure.paper()}', encoding="utf-8")
+        page.write_text(f'<!DOCTYPE html><meta charset=utf-8><body style="margin:0">{figure.paper(size)}', encoding="utf-8")
         try:
             subprocess.run(["chromium", "--headless", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={folder}/profile",
-                            f"--window-size={figure.width},{figure.height}", f"--screenshot={path.absolute()}", str(page)],
+                            f"--window-size={round(figure.width * size)},{round(figure.height * size)}", f"--screenshot={path.absolute()}", str(page)],
                            capture_output=True, timeout=60, check=True)
         except FileNotFoundError:
             raise ValueError("the light picture needs chromium. --mode dark works without it") from None
@@ -40,14 +41,14 @@ def put(path, write):
         part.unlink(missing_ok=True)
 
 
-def save(figure, name, modes):
+def save(figure, name, modes, size=1):
     for mode in modes:
         if mode == "svg":
-            put(f"{name}.svg", lambda part: part.write_text(figure.paper(), encoding="utf-8"))
+            put(f"{name}.svg", lambda part: part.write_text(figure.paper(size), encoding="utf-8"))
         elif mode == "light":
-            put(f"{name}-light.png", lambda part: browser(figure, part))
+            put(f"{name}-light.png", lambda part: browser(figure, part, size))
         else:
-            put(f"{name}-dark.png", lambda part: figure.pixels().save(part))
+            put(f"{name}-dark.png", lambda part: figure.pixels(size).save(part))
 
 
 def ids(path):
@@ -68,6 +69,8 @@ def arguments():
                         help="only one of the two, or the light one as NAME.svg. The dark one and the SVG are faster and need no browser")
     parser.add_argument("--raw", metavar="FILE", help="write the dark picture as bare bytes, red, green, blue and 255 for each pixel. The map has its size")
     parser.add_argument("--width", type=int, metavar="PIXELS", help="the width of the figure for one body, 1280 if left out. The height follows")
+    parser.add_argument("--size", type=float, choices=painters.SIZES, default=1, metavar="TIMES",
+                        help="larger letters and signs, 1 to 3 in steps of a quarter. The picture keeps its width, so less stands beside each other")
     parser.add_argument("--at", metavar="BODY", help="the body at the left, by its id")
     parser.add_argument("--plates", metavar="FOLDER", help="pictures of the bodies, as ID.png")
     parser.add_argument("--above", action="store_true", help="the pictures over the figure and not below it")
@@ -93,14 +96,14 @@ def draw(options, read):
     else:
         if not math.isfinite(options.start):
             raise ValueError("--from takes a number of columns")
-        scope = Scope(systems[0], options.at, options.plates, options.above, options.width or 1280, options.start, ids(options.hide), ids(options.back))
+        scope = Scope(systems[0], options.at, options.plates, options.above, int((options.width or 1280) / options.size), options.start, ids(options.hide), ids(options.back))
         figure = scope.g
         if options.map:
-            put(options.map, lambda part: part.write_text(json.dumps(scope.map(), indent=1) + "\n", encoding="utf-8"))
+            put(options.map, lambda part: part.write_text(json.dumps(painters.larger(scope.map(), options.size), indent=1) + "\n", encoding="utf-8"))
     if options.raw:
-        put(options.raw, lambda part: part.write_bytes(figure.pixels().convert("RGBA").tobytes()))
+        put(options.raw, lambda part: part.write_bytes(figure.pixels(options.size).convert("RGBA").tobytes()))
     if options.draw:
-        save(figure, options.draw, [options.mode] if options.mode else ["dark", "light"])
+        save(figure, options.draw, [options.mode] if options.mode else ["dark", "light"], options.size)
 
 
 def serve(parser):
