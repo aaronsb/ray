@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "focus.h"
+#include "frame_log.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
@@ -601,6 +602,7 @@ private:
     bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
+    FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
@@ -638,6 +640,7 @@ private:
     void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
+    bool drawsSun() const; // pass 7 of splat_resolve.comp does, and the camera shader leaves it out
     void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
