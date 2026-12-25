@@ -47,7 +47,7 @@ inline bool behindPlanet(const QVector3D& p, const QVector3D& sun) {
     return toward < 0 && double(p.x()) * p.x() + (p.y() + 2 * r) * p.y() + double(p.z()) * p.z() < toward * toward;
 }
 // The sheets of cloud in a cell of the cloud map as one number: their depth, height
-// and spread in height. cloud_cell.glsl reads it.
+// and spread along the light. cloud_cell.glsl reads it.
 inline uint32_t packSheet(double depth, double height, double spread) {
     const auto whole = [](double x, double most) { return uint32_t(std::clamp(x, 0., most) + .5); };
     return whole(64 * std::log2(1 + 8 * depth), 1023) << 22 | whole(height / 20, 1023) << 12 | whole(120 * std::log2(1 + spread / 100), 4095);

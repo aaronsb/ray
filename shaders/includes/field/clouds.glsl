@@ -65,7 +65,7 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
     vec2 at = (vec2(dot(p,u),dot(p,v))-cloudPlace.xy)/cloudPlace.z-.5;
     ivec2 c = ivec2(floor(at));
     vec2 f = at-vec2(c);
-    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., low = lowestInLight(height,place+6371000.*sun.y), all = 0.;
+    float place = dot(p,sun), height = eyeSet.w > 0. ? airHeight(p) : 0., slope = sheetSlope(sun.y), all = 0.;
     CloudAt a = CloudAt(0.,0.,0.,0.,0.,0.,0.);
     vec2 inside = min(at,float(cloudCells)-at)/(.15*float(cloudCells));
     a.known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
@@ -76,10 +76,10 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         vec2 w = mix(1.-f,f,vec2(o));
         uint sheet = sheetIn(q,cell.w);
         if (sheet != 0u) {
-            float t = sheetSteps(sheet,height), lid = w.x*w.y*sheetCrossed(sheet,low);
+            float t = sheetSteps(sheet,height,slope), lid = w.x*w.y*sheetCrossed(sheet,height,slope);
             a.above += lid;
             a.lid += lid;
-            a.veil += w.x*w.y*sheetDepth(sheet)*exp(-min(40.,.5*t*t))*max(.06,sun.y)/(2.5066*sheetWide(sheet)); // along the light
+            a.veil += w.x*w.y*sheetDepth(sheet)*exp(-min(40.,.5*t*t))/(2.5066*sheetWide(sheet));
             a.whole += w.x*w.y*sheetDepth(sheet);
         }
         if (cell.x <= 0.) continue;
@@ -135,9 +135,9 @@ vec3 rollPuff(uint material, vec3 at, float size, out float breath) {
 }
 
 // Share of the sun that one cell of the map lets through.
-float cellLight(int i, int j, float place, float low) {
+float cellLight(int i, int j, float place, float height) {
     vec4 cell = canopy[canopyCells*canopyCells+j*cloudCells+i];
-    return exp(-.7*(heapCrossed(cell.x,cell.y,cell.z,place)+sheetCrossed(sheetIn(ivec2(i,j),cell.w),low)));
+    return exp(-.7*(heapCrossed(cell.x,cell.y,cell.z,place)+sheetCrossed(sheetIn(ivec2(i,j),cell.w),height,sheetSlope(cloudSun.y))));
 }
 
 // Share of the sun that reaches the land. The light of nine cells is blended and
@@ -151,8 +151,7 @@ float cloudShade(vec3 p) {
     float known = eyeSet.z > 0. ? 1. : smoothstep(0.,1.,min(inside.x,inside.y));
     ivec2 c = ivec2(floor(at+.5));
     if (any(lessThan(c,ivec2(1))) || any(greaterThanEqual(c,ivec2(cloudCells-1)))) return mix(cloudMean(1),1.,known);
-    float place = dot(p,sun), low = eyeSet.w > 0. ? lowestInLight(airHeight(p),place+6371000.*sun.y) : 0.;
-    return mix(cloudMean(1),blendCells(at.x,at.y,place,low),known);
+    return mix(cloudMean(1),blendCells(at.x,at.y,dot(p,sun),eyeSet.w > 0. ? airHeight(p) : 0.),known);
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl

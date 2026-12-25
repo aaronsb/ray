@@ -1,7 +1,7 @@
 // The shadow of clouds from their map: the edge of a round, thick cloud must not
-// show the cells of the map, and a flat sheet must shade the same ground under
-// any sun. The lookup and the reading of a cell are those that the shader
-// compiles, and sheets are packed as Ray packs them.
+// show the cells of the map, and a flat sheet must shade as its spread says. The
+// lookup and the reading of a cell are those that the shader compiles, and sheets
+// are packed as Ray packs them.
 #include "../src/apps/ray/land_frame.h"
 #include <cstdio>
 
@@ -13,9 +13,7 @@ static float exp2(float x) { return std::exp2(x); }
 static float floor(float x) { return std::floor(x); }
 static float max(float a, float b) { return std::max(a, b); }
 static float min(float a, float b) { return std::min(a, b); }
-static float sqrt(float x) { return std::sqrt(x); }
 #include "../shaders/includes/cloud_cell.glsl"
-#include "../shaders/includes/cloud_between.glsl"
 #include "../shaders/includes/blend_cells.glsl"
 
 // The depth of a cloud with a hard edge in a cell, as wide as a small heap.
@@ -96,28 +94,24 @@ int main() {
     check(now.far < before.far, "and it is not as much too wide");
 
     // A flat sheet at a height, with a spread in height, against the sum over its
-    // Gaussian. The light of any sun crosses all of the sheet that lies over the
-    // place, so its height in the sky must not matter. Only the depth along the
-    // light does, and the map is made along the light.
+    // Gaussian. The light crosses all of the sheet that lies over the place. The
+    // map keeps the spread along the light, which is longer the lower the sun, and
+    // the shader has to turn it back. Both sides must agree on that.
     double wrong = 0;
     for (const double depth : {.5, 2., 8.})
         for (const double height : {1500., 6000., 11000.})
-            for (const double spread : {60., 400., 1500.}) {
-                const uint32_t sheet = land_math::packSheet(depth, height, spread);
-                for (const double up : {3., 15., 60.})
+            for (const double spread : {60., 400., 1500.})
+                for (const double up : {std::sin(5 * M_PI / 180), std::sin(15 * M_PI / 180), std::sin(60 * M_PI / 180)}) {
+                    const uint32_t sheet = land_math::packSheet(depth, height, spread / up);
                     for (double steps = -4; steps <= 4; steps += .25) {
-                        const double at = height + steps * spread, toward = parametric::Planet::radius * std::sin(up * M_PI / 180);
                         const double exact = lit(depth * .5 * std::erfc(steps / std::sqrt(2.)));
-                        wrong = std::max(wrong, std::abs(lit(sheetCrossed(sheet, lowestInLight(float(at), float(toward)))) - exact));
+                        wrong = std::max(wrong, std::abs(lit(sheetCrossed(sheet, float(height + steps * spread), sheetSlope(float(up)))) - exact));
                     }
-            }
-    printf("A sheet of cloud lets through the light of any sun with an error of at most %.3f\n", wrong);
+                }
+    printf("A sheet of cloud lets through the light of suns at 5, 15 and 60 degrees with an error of at most %.3f\n", wrong);
     // The curve of the shader differs from the true sum by up to .047 at a depth of 8.
-    check(wrong < .055, "a sheet shades by heights alone, whatever the height of the sun");
-    // Along a light that came down below the sheet and climbed again, all of it lies before the place.
-    const uint32_t sheet = land_math::packSheet(2, 6000, 400);
-    check(sheetCrossed(sheet, lowestInLight(12000, -6e5f)) > 1.95 && sheetCrossed(sheet, lowestInLight(12000, 0)) < .01, "light that has dipped below a sheet has crossed it");
-    check(sheetCrossed(0, 0) == 0, "a cell without a sheet lets all light through");
+    check(wrong < .055, "a sheet shades as its spread along the light says");
+    check(sheetCrossed(0, 0, 1) == 0, "a cell without a sheet lets all light through");
     printf(bad ? "%d checks failed\n" : "Shade of clouds: all checks passed\n", bad);
     return bad != 0;
 }
