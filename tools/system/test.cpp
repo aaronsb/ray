@@ -117,6 +117,28 @@ static void oneCause(uint64_t seed) {
     check(moved > 0, "seed " + std::to_string(seed) + ": " + cause + " changed nothing");
 }
 
+// A planet far out gets 30 Earths. It may empty the rings around it and push its
+// neighbors away, but close to the star nothing moves, to the last digit.
+static long farTried = 0, farMoved = 0;
+static void farSide(uint64_t seed) {
+    System before(seed);
+    Body* far = nullptr;
+    for (Body* b : before.bodies()) if (b->kind == Planet) far = b;
+    if (!far || before.get(*far, "mass").number > 25) return;
+    const double at = before.get(*far, "orbit").number;
+    Read read;
+    state(read, far->id + ".mass=30");
+    System after(seed, read.statements);
+    const All old = everything(before), now = everything(after);
+    bool any = false;
+    std::set<std::string> close;
+    for (Body* b : before.bodies(true)) if (b->kind == Planet && before.get(*b, "orbit").number < at / 30) close.insert(b->id);
+    if (close.empty()) return;
+    ++farTried;
+    for (const auto& name : differences(old, now)) any |= close.count(name.substr(0, name.find('.'))) > 0;
+    farMoved += any;
+}
+
 static void outAndIn(uint64_t seed) {
     Read read;
     read.seed = seed;
@@ -136,13 +158,14 @@ static void outAndIn(uint64_t seed) {
     check(two != one && two.find("\"home\"") != std::string::npos, "stated things are not there, seed " + std::to_string(seed));
 }
 
-struct Count { long systems = 0, planets = 0, moons = 0, bare = 0, giants = 0, withMoons = 0, crowded = 0; std::map<std::string, long> refused, classes; } found;
+struct Count { long systems = 0, planets = 0, moons = 0, bare = 0, giants = 0, withMoons = 0, crowded = 0; std::map<std::string, long> refused, classes, stars; long red = 0, redSmall = 0, yellow = 0, yellowGiants = 0, yellowSmall = 0, wet = 0; } found;
 static void keepsRules(uint64_t seed) {
     System s(seed);
     const std::string at = "seed " + std::to_string(seed) + ": ";
     for (const auto& c : s.conflicts()) check(false, at + c);
     const auto number = [&](Body& b, const char* name) { return s.get(b, name).number; };
     Body& star = s.star();
+    const std::string star_ = s.get(star, "class").text;
     double mass = 0, solids = 0;
     bool giant = false, moons = false;
     std::vector<Body*> planets, all = s.bodies(true);
@@ -155,16 +178,24 @@ static void keepsRules(uint64_t seed) {
         if (b->kind == Star) continue;
         const Value& room = s.get(*b, "room");
         if (!room.is()) { ++found.refused[room.none.rfind("too close", 0) == 0 ? "too close to a heavier one" : room.none]; continue; }
-        if (b->kind == Moon) { ++found.moons, moons = true; check(number(*b, "orbit") >= number(*b, "innermost") * .999999 && number(*b, "orbit") <= number(*b, "outermost") * 1.000001, at + b->id + " is outside of its room"); continue; }
-        planets.push_back(b), mass += number(*b, "mass"), solids += number(*b, "mass") * (1 - number(*b, "hydrogen"));
+        if (b->kind == Moon) { ++found.moons, moons = true; check(number(*b, "orbit") >= number(*b->parent, "inner-edge") * .99999 && number(*b, "orbit") <= number(*b->parent, "outer-edge") * 1.00001, at + b->id + " is outside of its room"); continue; }
+        planets.push_back(b), mass += number(*b, "mass"), solids += std::min(number(*b, "mass") * (1 - number(*b, "hydrogen")), number(*b, "mass") >= 50 ? 20. : 1e9);
         const std::string c = s.get(*b, "class").text;
         giant |= c == "giant", ++found.classes[c];
+        const bool small = number(*b, "radius") >= 1 && number(*b, "radius") <= 4;
+        found.redSmall += star_ == "M" && small && number(*b, "period") < 200, found.yellowSmall += star_ == "G" && small && number(*b, "period") < 85;
+        found.wet += s.get(*b, "water").text == "may be liquid";
     }
+    ++found.stars[star_], found.red += star_ == "M", found.yellow += star_ == "G", found.yellowGiants += star_ == "G" && giant;
     check(mass <= number(star, "disk") * 1.0001, at + "planets weigh more than the disk");
     check(solids <= number(star, "solids") * 1.0001, at + "planets hold more solid matter than there was");
     check(double(planets.size()) == number(star, "planets"), at + "the star counts its planets wrong");
-    for (size_t k = 1; k < planets.size(); ++k) // sorted by orbit
-        check(number(*planets[k], "orbit") * (1 - number(*planets[k], "eccentricity")) > number(*planets[k - 1], "orbit") * (1 + number(*planets[k - 1], "eccentricity")), at + "paths of " + planets[k]->id + " and " + planets[k - 1]->id + " cross");
+    std::map<Body*, Body*> last; // of those around one body, which come sorted by orbit
+    for (Body* b : all) {
+        if (b->kind == Star || !s.get(*b, "room").is()) continue;
+        if (Body*& inner = last[b->parent]; inner) check(number(*b, "orbit") * (1 - number(*b, "eccentricity")) > number(*inner, "orbit") * (1 + number(*inner, "eccentricity")), at + "paths of " + b->id + " and " + inner->id + " cross"), inner = b;
+        else inner = b;
+    }
     ++found.systems, found.planets += long(planets.size()), found.bare += planets.empty(), found.giants += giant, found.withMoons += moons;
 }
 
@@ -198,6 +229,8 @@ static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
     };
+    check(fromLines("{\"title\":\"mine\",\"sources\":[\"a\",{\"b\":[1,2]}]}\n{\"id\":\"p1\",\"mass\":null}").statements.empty(), "a title or a bare null counts as a statement");
+    check(!fromLines("{\"id\":\"p1\",\"room\":\"none\"}").statements.at(0).values.at("room").is(), "none is not read as none");
     says("{\"id\":\"p1\",\"mass\":2", "line 1"), says("\n{\"mass\":2}", "line 2"), says("{\"id\":\"p1\",\"mass\":\"2 parsec\"}", "mass"), says("{\"id\":\"p1\"}\n{\"id\":\"p1\"}", "twice"), says("{\"id\":\"p1\",\"kind\":\"moon\"}", "planet");
     check(!fromLines("{\"id\":\"p1\",\"mood\":2}").remarks.empty(), "an unknown property is left out without a word");
     bool circle = false;
@@ -208,13 +241,24 @@ static void refuses() {
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k));
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k));
     refuses();
+    // A neighbor that is pushed away may let another one in, and so on inward. That is rare.
+    check(farMoved * 50 <= farTried, "a heavy planet far out empties the inside");
+    { Read read; read.seed = 14; System before(14); state(read, "p3.mass=30"); System after(14, read.statements);
+      const All old = everything(before), now = everything(after); for (const auto& name : differences(old, now)) check(name.rfind("p6", 0) && name.rfind("p7", 0) && name.rfind("p9", 0), "seed 14: 30 Earths at 11 au changed " + name); }
+    std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     ownSystem(count > 2 ? given[2] : "sun.jsonl");
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     for (const auto& [name, n] : found.classes) std::printf("  %-14s %5.1f %% of the planets\n", name.c_str(), 100. * double(n) / double(found.planets));
+    std::printf("  stars, in 100:");
+    for (const auto& [name, n] : found.stars) std::printf(" %s %.2f", name.c_str(), share(n));
+    std::printf("\n  planets of 1 to 4 Earth radii within 200 days, for each red dwarf: %.2f (2.5 are seen)\n  the same within 85 days, for each G star: %.2f. G stars with a giant: %.0f %%\n  planets where water may be liquid, for each star: %.2f\n",
+                double(found.redSmall) / double(found.red), double(found.yellowSmall) / double(found.yellow), 100. * double(found.yellowGiants) / double(found.yellow), double(found.wet) / double(found.systems));
     for (const auto& [why, n] : found.refused) std::printf("  no room: %-28s %ld\n", why.c_str(), n);
+    if (many >= 1000) for (const auto& [name, real] : std::map<std::string, double>{{"M", 76.5}, {"K", 12.1}, {"G", 7.6}, {"F", 3}, {"A", .6}}) // LeDrew 2001, table 2
+        check(share(found.stars[name]) > real / 3 && share(found.stars[name]) < real * 2, "stars of class " + name + " are too rare or too common");
     if (many >= 1000) check(found.giants > 0 && found.giants < found.systems, "giants are nowhere or everywhere"), check(found.withMoons > 0 && found.withMoons < found.systems, "moons are nowhere or everywhere"), check(found.bare > 0, "no star is without a planet");
     std::printf(bad ? "%d checks FAILED\n" : "all is well\n", bad);
     return bad != 0;

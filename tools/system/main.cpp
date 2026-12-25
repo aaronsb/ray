@@ -52,7 +52,7 @@ int main(int count, char** given) try {
         if (dot == std::string::npos) throw std::runtime_error(a + ": write it as p3.mass");
         std::fputs(graph::why(system, a.substr(0, dot), a.substr(dot + 1)).c_str(), stdout);
     }
-    if (asked.empty()) std::fputs((table ? graph::asTable(system, !orbit) : graph::asLines(system, all)).c_str(), stdout);
+    if (asked.empty()) std::fputs((table ? graph::asTable(system, !orbit) : read.about + graph::asLines(system, all)).c_str(), stdout);
     for (const auto& c : system.conflicts()) std::fprintf(stderr, "conflict: %s\n", c.c_str());
     return 0;
 } catch (const std::exception& e) {

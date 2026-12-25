@@ -26,14 +26,18 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **Origin** is `stated`, `drawn` or `follows`. What does not exist has `"value":null` and the reason under `none`.
 - **A name has one unit** for all bodies, so a file can be sorted. `"mass":"2 jupiter"` is turned into that unit when it is read.
 - **Read again,** only what is stated counts, and all else is worked out anew. A bare `"mass":2` is a stated value. A drawn number that was edited but still says `drawn` does not count.
-- **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":null` removes a body.
+- **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body.
+- **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
+- **A note** stands beside a value where its relation was used outside of the range it holds for.
+- **A line with `title` or `sources`** and no `id` is passed on as it came.
 
 ## How it works
 
 - [rules.cpp](rules.cpp) holds one table. A row is a property: name, unit, which bodies have it, the odds or relation with its source, and the formula. No property has code elsewhere.
 - A formula asks for what it needs. Nobody writes down an order, and a circle is an error.
 - Dice are a function of the seed of the body and the name of the property, so a new property moves no old value.
-- The heaviest candidate is settled first. A lighter one needs room beside it and matter that is left in the disk, or the answer is none. Nothing is rolled twice. A body whose weight or path is stated goes before all others.
+- From a star to planets and from a planet to moons it is one step (`roomFor` in rules.cpp) with two tables: the matter that is offered, how it lies around the body, which sorts of things fit and with what odds, and how much room they need.
+- The heaviest candidate is settled first. A lighter one needs room beside it and enough matter left within its reach, or the answer is none. Matter lies in rings, so a heavy planet empties its surroundings and not the far side. Nothing is rolled twice. A body whose weight or path is stated goes before all others.
 - Values are rounded to six digits when they are settled, and what follows reads the rounded ones. So the file holds all there is to know.
 
 [form.cpp](form.cpp) is the only file that knows how the data is written and read.
@@ -43,5 +47,16 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - Weather, the mix of the air, oceans, plates and life. The warmth is that in balance with the light, without what air keeps.
 - Double stars, stars past their main life, and stars that brighten with age.
 - Rings, moons that were caught, and resonances.
-- Free choices, not known odds: the number of candidates, the first day, what a body sends back of the light, and the shares of ice.
+- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, the edges of the disk, the first day, what a body sends back of the light, and the shares of ice.
 - The radius of a planet with a hull of hydrogen may be off by a tenth, and the time until one side faces the star by a factor of ten.
+
+## Against what is seen
+
+The test prints these for 10,000 stars.
+
+| | Here | Seen |
+| --- | ---: | --- |
+| Stars of class M, K, G, F, A, in 100 | 83, 11, 3.4, 1.9, .6 | 76, 12, 7.6, 3.0, .6, main sequence nearby ([LeDrew 2001](https://articles.adsabs.harvard.edu/pdf/2001JRASC..95...32L)) |
+| Planets of 1 to 4 Earth radii within 200 days, for each red dwarf | 1.1 | 2.5 ([Dressing and Charbonneau 2015](https://arxiv.org/abs/1501.01623)) |
+
+So there are too few stars like the Sun by half, and too few planets close to red dwarfs by more than half.

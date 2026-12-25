@@ -82,6 +82,13 @@ class Reader {
         space();
         if (at == end) wrong("a value is missing");
         if (*at == '"') return v.kind = Json::Text, v.text = word(), v;
+        if (take('[')) { // nothing here has a list, but titles and sources may
+            v.kind = Json::Other;
+            if (take(']')) return v;
+            do value(deep + 1); while (take(','));
+            if (!take(']')) wrong("a ] is missing");
+            return v;
+        }
         if (take('{')) {
             v.kind = Json::Object;
             if (take('}')) return v;
@@ -107,6 +114,7 @@ Value valueOf(const Rule& rule, const std::string& written) { // "2 jupiter", ".
     const char *a = written.data(), *b = a + written.size();
     if (a < b && *a == '+') ++a;
     const auto got = std::from_chars(a, b, x);
+    if (written == "none") return Value::nothing("stated");
     if (got.ec != std::errc()) return written;
     std::string unit(got.ptr, b);
     unit.erase(0, unit.find_first_not_of(' '));
@@ -127,6 +135,7 @@ std::string asLines(System& system, bool all) {
             if (!v.is()) out += "\"value\":null,\"none\":" + quoted(v.none);
             else out += "\"value\":" + (v.isText ? quoted(v.text) : shortest(v.number));
             if (!r.unit.empty()) out += ",\"unit\":" + quoted(r.unit);
+            if (!v.note.empty()) out += ",\"note\":" + quoted(v.note);
             out += std::string(",\"origin\":\"") + nameOf(v.origin) + "\"}";
         }
         out += "}\n";
@@ -147,6 +156,7 @@ Read fromLines(const std::string& text) {
         try {
             const Json j = Reader(one).whole();
             const Json *id = j.find("id"), *parent = j.find("parent"), *kind = j.find("kind");
+            if (!id && (j.find("title") || j.find("sources"))) { out.about += one + "\n"; continue; }
             if (!id || id->kind != Json::Text || id->text.empty()) throw std::runtime_error("a body needs an id");
             Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}};
             const Kind is = s.id == "star" ? Star : s.parent == "star" ? Planet : Moon;
@@ -161,7 +171,7 @@ Read fromLines(const std::string& text) {
                 const Json* origin = v.find("origin");
                 if (origin && origin->text != "stated") continue; // worked out again
                 const Json &x = v.kind == Json::Object ? (v.find("value") ? *v.find("value") : throw std::runtime_error("no value")) : v, *unit = v.find("unit"), *none = v.find("none");
-                if (x.kind == Json::Null) s.values[name] = Value::nothing(none ? none->text : "stated");
+                if (x.kind == Json::Null) { if (none) s.values[name] = Value::nothing(none->text); } // null alone: not stated
                 else if (x.kind == Json::Text) s.values[name] = valueOf(*rule, x.text);
                 else if (x.kind == Json::Number) s.values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
                 else throw std::runtime_error("this is no value");
@@ -188,7 +198,7 @@ void state(Read& to, const std::string& said) {
     }
     const Rule* rule = ruleOf(id == "star" ? Star : it->parent == "star" ? Planet : Moon, name);
     if (!rule) throw std::runtime_error(said + ": there is no property " + name);
-    it->values[name] = value == "none" ? Value::nothing("stated") : valueOf(*rule, value);
+    it->values[name] = valueOf(*rule, value);
 }
 
 // ---- For people
@@ -241,6 +251,7 @@ std::string why(System& system, const std::string& id, const std::string& proper
     std::string out = id + "." + property + " = " + (!v.is() ? "none, " + v.none : v.isText ? v.text : shortest(v.number) + (rule->unit.empty() ? "" : " " + rule->unit)) + "  (" + nameOf(v.origin) + ")\n";
     if (v.origin == Origin::Stated) return out + "  somebody stated it\n";
     out += "  " + rule->from + "\n";
+    if (!v.note.empty()) out += "  note: " + v.note + "\n";
     const auto& known = b->known.at(property);
     if (known.dice >= 0) out += "  dice " + three(known.dice) + "\n";
     for (const auto& a : known.asked) {

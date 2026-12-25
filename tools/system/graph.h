@@ -29,6 +29,7 @@ struct Value {
     double number = 0;
     std::string text;     // for the few properties that are words
     std::string none;     // why there is no such thing, or empty
+    std::string note;     // where a relation was used outside of its range, or empty
     Origin origin = Origin::Follows;
     bool isText = false;
     Value() = default;
@@ -37,7 +38,7 @@ struct Value {
     Value(std::string word) : text(std::move(word)), isText(true) {}
     static Value nothing(std::string why) { Value v; v.none = std::move(why); return v; }
     bool is() const { return none.empty(); }
-    bool same(const Value& o) const { return number == o.number && text == o.text && none == o.none && origin == o.origin; }
+    bool same(const Value& o) const { return number == o.number && text == o.text && none == o.none && note == o.note && origin == o.origin; }
 };
 
 class Ask;
@@ -108,9 +109,11 @@ class Ask {
     double dice();
     // The heavier neighbors that have room, heaviest first. Stated ones come
     // before all others.
-    struct Neighbor { std::string id; double mass, orbit, eccentricity, solids; };
+    struct Neighbor { std::string id; double mass, orbit, eccentricity, hydrogen; };
     std::vector<Neighbor> heavier();
     int count(); // of what goes around this body and has room
+    void note(bool outside, const std::string& what) { if (outside) remark = what; }
+    std::string remark;
 
   private:
     System& system;
@@ -129,7 +132,7 @@ uint64_t keyed(uint64_t seed, const std::string& name);
 std::string asLines(System& system, bool all = false);
 std::string asTable(System& system, bool byWell);
 std::string why(System& system, const std::string& id, const std::string& property);
-struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<std::string> remarks; };
+struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<std::string> remarks; std::string about; }; // about: lines with a title or sources, as they came
 Read fromLines(const std::string& text); // throws a runtime_error that names the line
 void state(Read& to, const std::string& assignment); // body.property=value
 

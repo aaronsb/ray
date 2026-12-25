@@ -46,14 +46,32 @@ double periodOf(double orbit, double masses) { return 2 * pi * std::sqrt(std::po
 // Heat that arrives and glows away again, both as if spread over all of the ball.
 double balanceOf(double light, double albedo) { return 278.6 * std::pow(light * (1 - albedo), .25); }
 
-// Kroupa 2001: numbers of stars go with mass^-1.3 up to half a Sun and with
-// mass^-2.3 above. In Suns, from the lightest star to 8.
-double starMass(double u) {
-    constexpr double a = .08, b = .5, c = 8;
-    const double low = (std::pow(a, -.3) - std::pow(b, -.3)) / .3, high = b * (std::pow(b, -1.3) - std::pow(c, -1.3)) / 1.3;
-    const double at = u * (low + high);
-    return at < low ? std::pow(std::pow(a, -.3) - .3 * at, -1 / .3) : std::pow(std::pow(b, -1.3) - 1.3 * (at - low) / b, -1 / 1.3);
+// Stars that live now, in Suns, from the lightest one to 8. As many are born as
+// Kroupa 2001 has it: with mass^-1.3 up to half a Sun and mass^-2.3 above. They
+// are born evenly over 10 billion years, and one that lives shorter is seen only
+// for that share of the time: life goes with mass^-3, and with mass^-2.5 / 1.4 above 2.
+double livingStar(double u) {
+    struct Piece { double from, to, slope, height; };
+    static const Piece pieces[] = {{.08, .5, -1.3, 1}, {.5, 1, -2.3, .5}, {1, 2, -5.3, .5}, {2, 8, -4.8, .5 / 1.4}};
+    const auto stars = [](const Piece& p, double to) { return p.height * (std::pow(to, p.slope + 1) - std::pow(p.from, p.slope + 1)) / (p.slope + 1); };
+    double all = 0;
+    for (const Piece& p : pieces) all += stars(p, p.to);
+    double at = u * all;
+    for (const Piece& p : pieces) {
+        const double here = stars(p, p.to);
+        if (at <= here || &p == std::end(pieces) - 1) return std::min(p.to, std::pow(std::pow(p.from, p.slope + 1) + at * (p.slope + 1) / p.height, 1 / (p.slope + 1)));
+        at -= here;
+    }
+    return 8;
 }
+// Of the light that a star gets, the share between two temperatures of the star
+// lets water be liquid (Kopparapu and others 2014, equation 4 and table 1).
+double waterLimit(double kelvin, double sun, double a, double b, double c, double d) {
+    const double t = std::clamp(kelvin, 2600., 7200.) - 5780;
+    return sun + t * (a + t * (b + t * (c + t * d)));
+}
+double smooth(double from, double to, double x) { const double t = std::clamp((x - from) / (to - from), 0., 1.); return t * t * (3 - 2 * t); }
+
 // The color of a glowing body as a screen shows it, the strongest part at full.
 std::string glowing(double kelvin) {
     const double t = std::clamp(kelvin, 1667., 25000.), a = 1e3 / t, x = t < 4000 ? -.2661239 * a * a * a - .2343589 * a * a + .8776956 * a + .179910 : -3.0258469 * a * a * a + 2.1070379 * a * a + .2226347 * a + .240390;
@@ -72,15 +90,97 @@ std::string glowing(double kelvin) {
     return out;
 }
 
-// How many mutual Hill radii lie between the paths of two neighbors. Systems
-// with less than about 10 come apart (Chambers and others 1996). The paths here
-// are taken at their closest, so less is asked for. Jupiter and Saturn have 6.5.
-constexpr double apart = 6;
+// ---- One step down: from a body to what grows around it
+// It is the same step from a star to planets and from a planet to moons. A body
+// offers matter that lies around it, and conditions. Some sorts of things fit.
+// The heaviest takes its share from the matter within its reach, and a lighter
+// one stays only where there is room and matter left. What it hands on is the
+// next table's business. Another level is another table.
+struct Sort { std::function<double(Ask&)> chance; double low, high, slope; bool share; }; // share: of the mass it goes around
+struct Step {
+    const char *matter, *gas;      // what the parent offers: around it by distance, and in one pot, or none
+    double slope;                  // matter for each step in the logarithm of distance goes with distance^slope. 0 for planets is a free choice: matter drifted inward
+    const char* line;              // beyond this distance there is more, or none
+    double more;                   // so many times
+    double inward, outward;        // it takes from so far inside and outside of its orbit
+    double apart;                  // mutual Hill radii between two paths at their closest
+    double smallest;               // km. What is smaller is not listed
+    double round, flat;            // spreads of eccentricity and, in degrees, of inclination
+    double iron, ironSpread;       // of rock and iron
+    std::vector<Sort> sorts;       // chances add up to 1
+};
+const Step& stepTo(Kind child) {
+    static const Step planets{"solids", "gas", 0, "frost-line", 3, 1.5, 4, 6, 0, .083, 1.5, .325, .06,
+        {{[](Ask& a) { const double cold = a("cold"); return std::min(.5, (.006 + .054 * cold) * a.up("mass") / sunMass * std::pow(10, 1.2 * a.up("metals"))); }, 50, 13 * 317.8, -.31, false},
+         {[](Ask&) { return 1.; }, .03, 30, 0, false}}};
+    static const Step moons{"moon-matter", nullptr, 0, nullptr, 1, 2, 2, 6, 200, .01, 1.5, .13, .06,
+        {{[](Ask& a) { return a.up("hydrogen") > 0 ? 1. : 0.; }, 1e-6, 1e-4, 0, true},
+         {[](Ask&) { return 1.; }, 1e-6, 2e-2, 0, true}}};
+    return child == Planet ? planets : moons;
+}
+double weigh(Ask& a) {
+    double u = a.dice();
+    for (const Sort& s : stepTo(a.kind()).sorts) {
+        const double chance = s.chance(a);
+        if (u < chance) return power(u / chance, s.low, s.high, s.slope) * (s.share ? a.up("mass") : 1);
+        u = (u - chance) / (1 - chance);
+    }
+    return 0;
+}
 double gapBetween(double orbitA, double eccentricityA, double massA, double orbitB, double eccentricityB, double massB, double around) {
     if (orbitA > orbitB) std::swap(orbitA, orbitB), std::swap(eccentricityA, eccentricityB), std::swap(massA, massB);
     return (orbitB * (1 - eccentricityB) - orbitA * (1 + eccentricityA)) / (std::cbrt((massA + massB) / (3 * around)) * (orbitA + orbitB) / 2);
 }
-bool giant(Ask& a) { return a("mass") >= 50; }
+// The solid matter that a body took from around it. A giant took a core, and the
+// rest of what is heavy in it came with the gas.
+double solidPart(double mass, double hydrogen) { return std::min(mass * (1 - hydrogen), mass >= 50 ? 20. : 1e9); }
+
+// The matter around a body, in rings.
+class Rings {
+  public:
+    Rings(Ask& a, const Step& step) : step(step), inner(a.up("inner-edge")), outer(a.up("outer-edge")) {
+        const double line = step.line ? a.up(step.line) : 0, matter = a.up(step.matter);
+        double all = 0;
+        for (int k = 0; k < count; ++k) {
+            const double at = inner * std::pow(outer / inner, (k + .5) / count);
+            all += left[k] = std::pow(at, step.slope) * (line > 0 ? 1 + (step.more - 1) * smooth(.8, 1.25, at / line) : 1);
+        }
+        for (double& x : left) x *= matter / all;
+    }
+    // What is left within reach, and its taking.
+    double within(double orbit) const { double sum = 0; for (int k = 0; k < count; ++k) sum += left[k] * covered(k, orbit); return sum; }
+    void take(double orbit, double mass) {
+        const double all = within(orbit), part = all > 0 ? std::min(1., mass / all) : 0;
+        for (int k = 0; k < count; ++k) left[k] *= 1 - part * covered(k, orbit);
+    }
+  private:
+    static constexpr int count = 48;
+    const Step& step;
+    double inner, outer, left[count];
+    // The share of a ring that lies within reach, so that no ring counts by a hair.
+    double covered(int k, double orbit) const {
+        const double wide = std::log(outer / inner) / count, from = std::log(orbit / step.inward / inner) / wide - k, to = std::log(orbit * step.outward / inner) / wide - k;
+        return std::max(0., std::min(to, 1.) - std::max(from, 0.));
+    }
+};
+Value roomFor(Ask& a) {
+    if (a.pinned()) return "yes";
+    const Step& step = stepTo(a.kind());
+    if (a.up("outer-edge") <= a.up("inner-edge")) return Value::nothing("the star leaves no room");
+    if (a("radius") * earthRadius < 1000 * step.smallest) return Value::nothing("too small to be round");
+    Rings rings(a, step);
+    double gas = a("mass") - solidPart(a("mass"), a("hydrogen"));
+    const bool wants = a("hydrogen") > 0;
+    for (const auto& o : a.heavier()) {
+        if (gapBetween(a("orbit"), a("eccentricity"), a("mass"), o.orbit, o.eccentricity, o.mass, a.up("mass")) < step.apart) return Value::nothing("too close to " + o.id);
+        rings.take(o.orbit, solidPart(o.mass, o.hydrogen)), gas += o.mass - solidPart(o.mass, o.hydrogen);
+    }
+    if (solidPart(a("mass"), a("hydrogen")) > rings.within(a("orbit"))) return Value::nothing("not enough matter around its orbit");
+    if (step.gas && wants && gas > a.up(step.gas)) return Value::nothing("no gas is left");
+    return "yes";
+}
+// The year of the planet, also for its moons: light comes from the star.
+double yearOf(Ask& a) { return a.kind() == Moon ? a.up("period") : a("period"); }
 
 } // namespace
 
@@ -88,7 +188,7 @@ std::vector<Rule> rules() {
     constexpr unsigned any = Star | Planet | Moon, world = Planet | Moon;
     return {
         // ---- The star
-        {"mass", "earth", Star, "odds: numbers go with mass^-1.3 below and mass^-2.3 above half a Sun (Kroupa 2001), .08 to 8 Suns", [](Ask& a) { return starMass(a.dice()) * sunMass; }},
+        {"mass", "earth", Star, "odds: stars that live now, born evenly over 10 billion years, .08 to 8 Suns (births after Kroupa 2001)", [](Ask& a) { return livingStar(a.dice()) * sunMass; }},
         {"metals", "dex", Star, "odds: a bell curve of width .2 around the Sun, as nearby (Casagrande and others 2011)", [](Ask& a) { return .2 * bell(a.dice()); }},
         {"luminosity", "sun", Star, "from mass, on the main sequence (Salaris and Cassisi 2005)", [](Ask& a) {
             const double m = a("mass") / sunMass; return m < .43 ? .23 * std::pow(m, 2.3) : m < 2 ? std::pow(m, 4) : 1.4 * std::pow(m, 3.5); }},
@@ -96,116 +196,103 @@ std::vector<Rule> rules() {
             const double m = a("mass") / sunMass; return sunRadius * std::pow(m, m < 1 ? .8 : .57); }},
         {"temperature", "K", Star, "from light and radius (Stefan and Boltzmann)", [](Ask& a) { return sunlike * std::pow(a("luminosity") / std::pow(a("radius") / sunRadius, 2), .25); }},
         {"color", "", Star, "from temperature, as a black body on a screen (Kim and others 2002)", [](Ask& a) { return glowing(a("temperature")); }},
-        {"life", "Gyr", Star, "from mass and light: 10 for the Sun, fuel over what is burnt", [](Ask& a) { return 10 * a("mass") / sunMass / a("luminosity"); }},
-        {"age", "Gyr", Star, "odds: any time from .1 to 10, the age of the disk of the galaxy, or to the end of its life", [](Ask& a) {
+        {"life", "Gyr", Star, "fuel over what is burnt: a tenth of the hydrogen in a star like the Sun, nearly all of it below .15 Suns, which mix all through (Adams and others 2004)", [](Ask& a) {
+            const double m = a("mass") / sunMass; return 10 * m / a("luminosity") * (1 + 8 * (1 - smooth(std::log(.15), std::log(.45), std::log(m)))); }},
+        {"age", "Gyr", Star, "odds: born at any time in the last 10 billion years, and still alive", [](Ask& a) {
             const double end = std::min(10., a("life")), begin = std::min(.1, .1 * end); return begin + a.dice() * (end - begin); }},
-        {"disk", "earth", Star, "odds: gas and dust at birth, a hundredth of the star, a factor of 2.5 up or down (Andrews and others 2013)", [](Ask& a) {
-            return a("mass") * std::min(.1, .01 * std::pow(2.5, bell(a.dice()))); }},
-        {"solids", "earth", Star, "from disk and metals: .015 of the disk for the Sun (Lodders 2003)", [](Ask& a) { return .015 * a("disk") * std::pow(10, a("metals")); }},
+        {"disk", "earth", Star, "odds: gas and dust at birth, a factor of 2.5 up or down (Andrews and others 2013) around .03 of the star. That is three times what they saw around older stars, a free choice: with less there is not enough for the planets that are seen", [](Ask& a) {
+            return a("mass") * std::min(.1, .03 * std::pow(2.5, bell(a.dice()))); }},
+        {"solids", "earth", Star, "from disk and metals: .015 of the disk for the Sun (Lodders 2003). It lies around the star in rings", [](Ask& a) { return .015 * a("disk") * std::pow(10, a("metals")); }},
+        {"gas", "earth", Star, "the rest of the disk. It flows, so it is one pot", [](Ask& a) { return std::max(0., a("disk") - a("solids")); }},
         {"frost-line", "au", Star, "from light: where a dark grain has 170 K (Hayashi 1981)", [](Ask& a) { return 2.7 * std::sqrt(a("luminosity")); }},
+        {"water-hot", "earth", Star, "the light that boils a sea away (Kopparapu and others 2014, runaway greenhouse, one Earth)", [](Ask& a) {
+            const double t = a("temperature"); a.note(t < 2600 || t > 7200, "holds for stars of 2600 to 7200 K"); return waterLimit(t, 1.107, 1.332e-4, 1.58e-8, -8.308e-12, -1.931e-15); }},
+        {"water-cold", "earth", Star, "the light below which no air keeps water liquid (the same, maximum greenhouse)", [](Ask& a) {
+            const double t = a("temperature"); a.note(t < 2600 || t > 7200, "holds for stars of 2600 to 7200 K"); return waterLimit(t, .356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16); }},
 
-        // ---- Orbits
-        {"orbit", "au", Planet, "odds: evenly in its logarithm, from where dust melts to 40 au, both by the star's mass", [](Ask& a) {
-            const double m = std::cbrt(a.star("mass") / sunMass); return logEven(a.dice(), .04 * m, 40 * m); }},
-        {"eccentricity", "", Planet, "odds: a Rayleigh curve of .05, as in full systems (Van Eylen and others 2019)", [](Ask& a) { return std::min(.8, rayleigh(a.dice(), .05)); }},
-        {"inclination", "degree", world, "odds: a Rayleigh curve of 1.5 (Fabrycky and others 2014)", [](Ask& a) { return rayleigh(a.dice(), 1.5); }},
+        // ---- What each offers to things that may grow around it
+        {"inner-edge", "au", Star, "where the gas turned with the young star, once in 2 days. A free choice", [](Ask& a) { return .031 * std::cbrt(a("mass") / sunMass); }},
+        {"outer-edge", "au", Star, "40 for the Sun, by mass^1.5. A free choice: disks are seen to grow only about in step with mass (Andrews and others 2018), but known planets of dim stars sit close", [](Ask& a) { return 40 * std::pow(a("mass") / sunMass, 1.5); }},
+        {"inner-edge", "au", Planet, "twice the distance at which it tears a moon of 2 g/cm3 apart (Roche)", [](Ask& a) { return 2 * 2.44 * a("radius") * earthRadius / au * std::cbrt(a("density") / 2); }},
+        {"outer-edge", "au", Planet, "half of what the star leaves it is the limit (Domingos and others 2006). Moons grow within a tenth of that, or 40 radii", [](Ask& a) {
+            const double most = .49 * a("hill"); return std::min(most, std::max(.1 * most, 40 * a("radius") * earthRadius / au)); }},
+        {"moon-matter", "earth", Planet, "2 ten thousandths of a planet with a hull of hydrogen (Canup and Ward 2006). For others a fiftieth, thrown out by a blow (Canup 2004)", [](Ask& a) {
+            return a("mass") * (a("hydrogen") > 0 ? 2e-4 : 2e-2); }},
+        {"candidates", "", Star, "odds: 0 to 16 places where a planet may have begun. A free choice", [](Ask& a) { return std::floor(17 * a.dice()); }},
+        {"candidates", "", Planet, "odds: 3 to 8 moons may have begun around one with a hull of hydrogen, one around every third other", [](Ask& a) {
+            const double u = a.dice(); return a("hydrogen") > 0 ? 3 + std::floor(6 * u) : u < 1. / 3 ? 1. : 0.; }},
 
-        // ---- What it is made of
-        {"mass", "earth", Planet, "odds: a giant beyond the frost line with .06 M 10^(1.2 metals), a tenth of that inside (after Johnson and others 2010), "
-                                  "its mass by mass^-.31 up to 13 Jupiters (Cumming and others 2008). Else .02 to 30, small ones most", [](Ask& a) {
-            const double m = a.star("mass") / sunMass, chance = std::min(.5, (a("orbit") > a.star("frost-line") ? .06 : .006) * m * std::pow(10, 1.2 * a.star("metals"))), u = a.dice();
-            return u < chance ? power(u / chance, 50, 13 * 317.8, -.31) : power((u - chance) / (1 - chance), .02, 30, -.2); }},
-        {"ice", "", Planet, "odds: .2 to .6 of the solid part beyond the frost line, up to .002 inside", [](Ask& a) {
-            return a("orbit") > a.star("frost-line") ? .2 + .4 * a.dice() : logEven(a.dice(), 1e-5, 2e-3); }},
-        {"iron", "", Planet, "odds: a bell curve of width .06 around .325 of rock and iron, as the Earth has it", [](Ask& a) {
-            return (1 - a("ice")) * std::clamp(.325 + .06 * bell(a.dice()), .05, .7); }},
+        // ---- What grows there. Planets and moons share these rows, each with its step
+        {"orbit", "au", world, "odds: evenly in its logarithm between the edges of what it goes around", [](Ask& a) {
+            const double low = a.up("inner-edge"), high = a.up("outer-edge"), u = a.dice(); return high > low ? logEven(u, low, high) : low; }},
+        {"eccentricity", "", world, "odds: half a bell curve, .083 for planets as in full systems (Van Eylen and others 2019), .01 for moons, which tides make round", [](Ask& a) {
+            return std::min(.8, std::abs(bell(a.dice())) * stepTo(a.kind()).round); }},
+        {"inclination", "degree", world, "odds: a Rayleigh curve of 1.5 (Fabrycky and others 2014)", [](Ask& a) { return rayleigh(a.dice(), stepTo(a.kind()).flat); }},
+        {"cold", "", Planet, "was ice at hand at birth: 0 inside the frost line, 1 beyond, smooth between .8 and 1.25 of it", [](Ask& a) { return smooth(.8, 1.25, a("orbit") / a.star("frost-line")); }},
+        {"cold", "", Moon, "handed on by the planet", [](Ask& a) { return a.up("cold"); }},
+        {"mass", "earth", world, "odds. Planets: a giant with .06 M 10^(1.2 metals) in the cold, a tenth of that inside (after Johnson and others 2010), by mass^-.31 from 50 Earths to 13 Jupiters "
+                                 "(Cumming and others 2008), else .03 to 30 evenly in its logarithm, a free choice. Moons: a millionth to a ten thousandth of a planet with a hull, up to a fiftieth of others", weigh},
+        {"ice", "", world, "odds: .2 to .6 of the solid part where ice was at hand, up to .002 elsewhere", [](Ask& a) {
+            const double u = a.dice(), cold = a("cold"); return cold * (.2 + .4 * u) + (1 - cold) * logEven(u, 1e-5, 2e-3); }},
+        {"iron", "", world, "odds: a bell curve of width .06 around .325 of rock and iron for planets, as the Earth has it, and around .13 for moons", [](Ask& a) {
+            const Step& s = stepTo(a.kind()); return (1 - a("ice")) * std::clamp(s.iron + s.ironSpread * bell(a.dice()), .02, .7); }},
         {"rock", "", world, "the rest of the solid part", [](Ask& a) { return std::max(0., 1 - a("ice") - a("iron")); }},
-        {"hydrogen", "", Planet, "a giant: what is not solid, 57.9 Earths at one Jupiter, by mass^.61 (Thorngren and others 2016). Else none where the star blows it away: "
-                                 "solid radius under 10^(.37 - .09 log period), seen up to 100 days and kept beyond (Van Eylen and others 2018). Else odds, .003 to a hundredth of the mass in Earths", [](Ask& a) {
-            const double m = a("mass");
-            if (giant(a)) return std::clamp(1 - 57.9 * std::pow(m / 317.8, .61) / m, .1, .97);
-            if (solidRadius(m, a("iron"), a("ice")) < std::pow(10, .37 - .09 * std::log10(std::min(100., a("period"))))) return 0.;
+        {"hydrogen", "", world, "a giant: what is not solid, 57.9 Earths at one Jupiter, by mass^.61 (Thorngren and others 2016). Else none where the star blows it away: "
+                                "solid radius under 10^(.37 - .09 log year), the gap seen by Van Eylen and others 2018. Else odds, .003 to a hundredth of the mass in Earths", [](Ask& a) {
+            const double m = a("mass"), days = yearOf(a);
+            if (m >= 50) return std::clamp(1 - 57.9 * std::pow(m / 317.8, .61) / m, .1, .97);
+            if (solidRadius(m, a("iron"), a("ice")) < std::pow(10, .37 - .09 * std::log10(std::min(100., days)))) return 0.;
+            a.note(days > 100, "the gap was seen for years under 100 days");
             return logEven(a.dice(), .003, std::clamp(m / 100, .01, .5)); }},
-        {"radius", "earth", Planet, "solid: mass^.306 or ^.274 (Sotin and others 2007), iron and ice after Zeng and others 2016 and 2019. A hull of hydrogen after Lopez and Fortney 2014. "
-                                    "Giants through Saturn and Jupiter, then mass^-.04 (Chen and Kipping 2017)", [](Ask& a) {
+        {"radius", "earth", world, "solid: mass^.306 or ^.274 (Sotin and others 2007), iron and ice after Zeng and others 2016 and 2019. A hull of hydrogen after Lopez and Fortney 2014. "
+                                   "Giants through Saturn and Jupiter, then mass^-.04 (Chen and Kipping 2017)", [](Ask& a) {
             const double m = a("mass"), iron = a("iron"), ice = a("ice"), h = a("hydrogen");
-            if (h <= 0) return solidRadius(m, iron, ice);
-            if (m < 50) return hulledRadius(m, iron, ice, h, a("light"), a.star("age"));
+            if (h <= 0) { a.note(m < .01 || m > 10, "holds for .01 to 10 Earths"); return solidRadius(m, iron, ice); }
+            if (m < 50) { a.note(m > 20 || h > .2, "holds up to 20 Earths and a fifth of hydrogen"); return hulledRadius(m, iron, ice, h, a("light"), a.star("age")); }
             const auto between = [&](double m0, double r0, double m1, double r1) { return r0 * std::pow(m / m0, std::log(r1 / r0) / std::log(m1 / m0)); };
             return m < 95.2 ? between(50, 7.2, 95.2, 9.14) : m < 317.8 ? between(95.2, 9.14, 317.8, 10.97) : 10.97 * std::pow(m / 317.8, -.04); }},
-
-        // ---- A moon, from the planet it goes around
-        {"mass", "earth", Moon, "odds: of a giant a millionth to a ten thousandth of it (Canup and Ward 2006). Of others, born of a blow, up to a fiftieth (Canup 2004)", [](Ask& a) {
-            const double m = a.up("mass"); return a.up("hydrogen") > 0 ? m * logEven(a.dice(), 1e-6, 1e-4) : m * logEven(a.dice(), 1e-6, 2e-2); }},
-        {"ice", "", Moon, "odds: .2 to .6 around a planet with ice, none around others", [](Ask& a) { return a.up("ice") > .05 ? .2 + .4 * a.dice() : 0.; }},
-        {"iron", "", Moon, "odds: .02 to .25 of rock and iron", [](Ask& a) { return (1 - a("ice")) * (.02 + .23 * a.dice()); }},
-        {"radius", "earth", Moon, "as for a solid planet", [](Ask& a) { return solidRadius(a("mass"), a("iron"), a("ice")); }},
-        {"innermost", "au", Moon, "twice the distance at which the planet would tear it apart (Roche)", [](Ask& a) {
-            return 2 * 2.44 * a.up("radius") * earthRadius / au * std::cbrt(a.up("density") / a("density")); }},
-        {"outermost", "au", Moon, "about half of the room that the star leaves the planet (Domingos and others 2006)", [](Ask& a) { return .49 * a.up("hill"); }},
-        {"orbit", "au", Moon, "odds: evenly in its logarithm, from innermost to a tenth of outermost, or to 40 radii of the planet if that is more", [](Ask& a) {
-            const double low = a("innermost"), high = std::min(a("outermost"), std::max(.1 * a("outermost"), 40 * a.up("radius") * earthRadius / au));
-            return high > low ? logEven(a.dice(), low, high) : low; }},
-        {"eccentricity", "", Moon, "odds: a Rayleigh curve of .01, tides make it round", [](Ask& a) { return std::min(.3, rayleigh(a.dice(), .01)); }},
+        {"room", "", world, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and enough matter left in the rings within reach", roomFor},
 
         // ---- What follows from mass, radius and place
         {"density", "g/cm3", any, "from mass and radius", [](Ask& a) { return 5.5134 * a("mass") / std::pow(a("radius"), 3); }},
         {"gravity", "m/s2", any, "from mass and radius", [](Ask& a) { return G * a("mass") * earthMass / std::pow(a("radius") * earthRadius, 2); }},
         {"escape", "km/s", any, "the speed that leaves it for good, from mass and radius: how deep its gravity well is", [](Ask& a) {
             return std::sqrt(2 * G * a("mass") * earthMass / (a("radius") * earthRadius)) / 1000; }},
+        {"ground", "", world, "is there one to stand on: not below a hull of hydrogen", [](Ask& a) { return a("hydrogen") > 0 ? "no" : "yes"; }},
         {"period", "day", world, "from orbit and both masses (Kepler)", [](Ask& a) { return periodOf(a("orbit"), a.up("mass") + a("mass")); }},
         {"hill", "au", Planet, "how far its own gravity rules (Hill)", [](Ask& a) { return hillRadius(a("orbit"), a("eccentricity"), a("mass"), a.star("mass")); }},
-        {"light", "earth", world, "from the star's light and the distance, the mean of a year. The Earth gets 1", [](Ask& a) {
-            const bool moon = a.kind() == Moon; const double e = moon ? a.up("eccentricity") : a("eccentricity"), d = moon ? a.up("orbit") : a("orbit");
-            return a.star("luminosity") / (d * d * std::sqrt(1 - e * e)); }},
+        {"light", "earth", Planet, "from the star's light and the distance, the mean of a year. The Earth gets 1", [](Ask& a) {
+            const double e = a("eccentricity"), d = a("orbit"); return a.star("luminosity") / (d * d * std::sqrt(1 - e * e)); }},
+        {"light", "earth", Moon, "that of its planet", [](Ask& a) { return a.up("light"); }},
 
         // ---- Its turning
         {"first-day", "hour", world, "odds: evenly in its logarithm, 6 to 40 at birth", [](Ask& a) { return logEven(a.dice(), 6, 40); }},
         {"lock-time", "Gyr", world, "until one side faces what it goes around, by tides (Gladman and others 1996). A factor of ten or worse", [](Ask& a) {
-            const bool gas = a.kind() == Planet && a("hydrogen") > .05; const double Q = gas ? 1e5 : 100, k2 = gas ? .4 : .3, R = a("radius") * earthRadius, spin = 2 * pi / (a("first-day") * 3600);
+            const bool gas = a("hydrogen") > .05; const double Q = gas ? 1e5 : 100, k2 = gas ? .4 : .3, R = a("radius") * earthRadius, spin = 2 * pi / (a("first-day") * 3600);
             const double pull = a.up("mass") * earthMass; return spin * std::pow(a("orbit") * au, 6) * .33 * a("mass") * earthMass * Q / (3 * G * pull * pull * k2 * R * R * R) / (year * day * 1e9); }},
         {"day", "hour", world, "one turn against the stars: the first day, slowed evenly until lock-time, then the period", [](Ask& a) {
             const double left = 1 - a.star("age") / a("lock-time"), locked = a("period") * 24; return left <= 0 ? locked : std::min(a("first-day") / left, std::max(locked, a("first-day"))); }},
-        {"tilt", "degree", world, "odds: the axis points anywhere (Kokubo and Ida 2007). None once one side faces what it goes around", [](Ask& a) {
-            return a.star("age") >= a("lock-time") ? 0. : std::acos(1 - 2 * a.dice()) * 180 / pi; }},
+        {"tilt", "degree", world, "odds: the axis points anywhere (Kokubo and Ida 2007), and comes upright as one side turns to what it goes around", [](Ask& a) {
+            const double left = 1 - a.star("age") / a("lock-time"); return left <= 0 ? 0. : std::acos(1 - 2 * a.dice()) * 180 / pi * left; }},
         {"sun-day", "hour", world, "from noon to noon", [](Ask& a) -> Value {
-            const double turn = std::cos(a("tilt") * pi / 180) < 0 ? -1 / a("day") : 1 / a("day"), around = 1 / (24 * (a.kind() == Moon ? a.up("period") : a("period"))), rest = std::abs(turn - around);
+            const double turn = std::cos(a("tilt") * pi / 180) < 0 ? -1 / a("day") : 1 / a("day"), around = 1 / (24 * yearOf(a)), rest = std::abs(turn - around);
             if (rest < 1e-5 * around) return Value::nothing("one side always faces the star");
             return 1 / rest; }},
 
         // ---- Warmth and air, without weather
         {"albedo", "", world, "odds: what it sends back of the light, .3 to .5 with a hull of hydrogen, .4 to .8 with ice outside, else .08 to .35. A climate would work it out", [](Ask& a) {
-            const double u = a.dice(); return a.kind() == Planet && a("hydrogen") > 0 ? .3 + .2 * u : a("ice") > .1 ? .4 + .4 * u : .08 + .27 * u; }},
-        {"balance", "K", world, "warmth in balance with the light, without what air keeps", [](Ask& a) { return balanceOf(a("light"), a("albedo")); }},
+            const double u = a.dice(); const double cold = smooth(.05, .2, a("ice")); return a("hydrogen") > 0 ? .3 + .2 * u : cold * (.4 + .4 * u) + (1 - cold) * (.08 + .27 * u); }},
+        {"balance", "K", world, "warmth in balance with the light. Not that of the ground: air keeps more, 34 K on the Earth", [](Ask& a) { return balanceOf(a("light"), a("albedo")); }},
         {"air", "", world, "can it keep one: light under .43 (escape / 5.03)^4, the line through Mars (Zahnle and Catling 2017). Below 30 K even nitrogen lies on the ground", [](Ask& a) {
-            if (a.kind() == Planet && a("hydrogen") > 0) return "hydrogen";
+            if (a("hydrogen") > 0) return "hydrogen";
             return a("light") > .431 * std::pow(a("escape") / 5.03, 4) ? "lost" : a("balance") < 30 ? "frozen" : "can stay"; }},
 
-        // ---- Who is there at all
-        {"candidates", "", Star, "odds: 0 to 16 places where a planet may have begun. A free choice", [](Ask& a) { return std::floor(17 * a.dice()); }},
-        {"candidates", "", Planet, "odds: 3 to 8 moons may have begun around one with a hull of hydrogen, one around every third other", [](Ask& a) {
-            const double u = a.dice(); return a("hydrogen") > 0 ? 3 + std::floor(6 * u) : u < 1. / 3 ? 1. : 0.; }},
-        {"room", "", Planet, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and matter that is left in the disk", [](Ask& a) -> Value {
-            if (a.pinned()) return "yes";
-            double mass = a("mass"), solids = mass * (1 - a("hydrogen"));
-            for (const auto& o : a.heavier()) {
-                if (gapBetween(a("orbit"), a("eccentricity"), a("mass"), o.orbit, o.eccentricity, o.mass, a.star("mass")) < apart) return Value::nothing("too close to " + o.id);
-                mass += o.mass, solids += o.solids;
-            }
-            if (solids > a.star("solids")) return Value::nothing("no solid matter is left");
-            if (mass > a.star("disk")) return Value::nothing("no gas is left");
-            return "yes"; }},
-        {"room", "", Moon, "as for a planet, between innermost and outermost, and at least 200 km in radius. All together keep below 2 ten thousandths of a giant", [](Ask& a) -> Value {
-            if (a.pinned()) return "yes";
-            if (a("innermost") >= a("outermost")) return Value::nothing("the star leaves no room");
-            if (a("radius") * earthRadius < 2e5) return Value::nothing("too small to be round");
-            double mass = a("mass");
-            for (const auto& o : a.heavier()) {
-                if (gapBetween(a("orbit"), a("eccentricity"), a("mass"), o.orbit, o.eccentricity, o.mass, a.up("mass")) < apart) return Value::nothing("too close to " + o.id);
-                mass += o.mass;
-            }
-            if (a.up("hydrogen") > 0 && mass > 2e-4 * a.up("mass")) return Value::nothing("no matter is left");
-            return "yes"; }},
+        {"water", "", world, "can water be liquid on the ground, by light alone and if the air is right (Kopparapu and others 2014)", [](Ask& a) -> Value {
+            if (a("hydrogen") > 0) return Value::nothing("there is no ground");
+            if (a.value("air").text != "can stay") return Value::nothing("there is no air");
+            a.note(a("mass") < .1 || a("mass") > 5, "holds for .1 to 5 Earths");
+            return a("light") > a.star("water-hot") ? "boils away" : a("light") < a.star("water-cold") ? "frozen" : "may be liquid"; }},
+
         {"planets", "", Star, "how many have room", [](Ask& a) { return double(a.count()); }},
         {"moons", "", Planet, "how many have room", [](Ask& a) { return double(a.count()); }},
 
@@ -213,8 +300,8 @@ std::vector<Rule> rules() {
         {"class", "", Star, "from temperature (limits after Pecaut and Mamajek 2013)", [](Ask& a) {
             const double t = a("temperature"); return t >= 30000 ? "O" : t >= 10000 ? "B" : t >= 7500 ? "A" : t >= 6000 ? "F" : t >= 5200 ? "G" : t >= 3900 ? "K" : "M"; }},
         {"class", "", world, "from what it is made of", [](Ask& a) {
-            if (a.kind() == Planet && giant(a)) return "giant";
-            if (a.kind() == Planet && a("hydrogen") > 0) return "hulled";
+            if (a("mass") >= 50) return "giant";
+            if (a("hydrogen") > 0) return "hulled";
             return a("ice") > .1 ? "ice and rock" : "rock"; }},
     };
 }

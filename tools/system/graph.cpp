@@ -53,7 +53,7 @@ const Value& System::get(Body& body, const std::string& name) {
     } else {
         Ask ask(*this, body, k, name);
         Value v = rows[row->second].work(ask);
-        v.origin = k.dice >= 0 ? Origin::Drawn : Origin::Follows, v.number = settled(v.number);
+        v.origin = k.dice >= 0 ? Origin::Drawn : Origin::Follows, v.number = settled(v.number), v.note = ask.remark;
         k.value = std::move(v);
     }
     k.state = 2;
@@ -132,8 +132,7 @@ std::vector<Ask::Neighbor> Ask::heavier() {
     for (Body* b : list) {
         to.asked.push_back(b->id + ".room"), to.asked.push_back(b->id + ".mass"), to.asked.push_back(b->id + ".orbit");
         if (!system.get(*b, "room").is()) continue;
-        const double hydrogen = b->kind == Planet ? system.get(*b, "hydrogen").number : 0;
-        out.push_back({b->id, mass(*b), system.get(*b, "orbit").number, system.get(*b, "eccentricity").number, mass(*b) * (1 - hydrogen)});
+        out.push_back({b->id, mass(*b), system.get(*b, "orbit").number, system.get(*b, "eccentricity").number, system.get(*b, "hydrogen").number});
     }
     return out;
 }
@@ -164,7 +163,7 @@ std::vector<std::string> System::conflicts() {
         const double solid = number(*b, "ice") + number(*b, "iron") + number(*b, "rock");
         if (std::abs(solid - 1) > 1e-4) out.push_back("the solid parts of " + b->id + " do not add up to 1");
         if (number(*b, "orbit") * (1 - number(*b, "eccentricity")) * 1.495978707e8 <= (number(p, "radius") + number(*b, "radius")) * 6371) out.push_back(b->id + " runs into " + p.id);
-        if (b->kind == Moon && number(*b, "orbit") > 2 * number(*b, "outermost")) out.push_back(b->id + " is so far out that the star takes it away");
+        if (b->kind == Moon && number(*b, "orbit") > .5 * number(p, "hill")) out.push_back(b->id + " is so far out that the star takes it away");
     }
     return out;
 }
