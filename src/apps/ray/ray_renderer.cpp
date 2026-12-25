@@ -428,6 +428,8 @@ void RayRenderer::releaseResources() {
         for (auto pipeline : m_shapePipelines) m_devFuncs->vkDestroyPipeline(dev, pipeline, nullptr);
         if (m_lakeLooks) m_devFuncs->vkDestroyPipeline(dev, m_lakeLooks, nullptr);
         m_lakeLooks = VK_NULL_HANDLE;
+        if (m_seaPass) m_devFuncs->vkDestroyPipeline(dev, m_seaPass, nullptr);
+        m_seaPass = VK_NULL_HANDLE;
         m_shapePipelines.clear();
         m_computePipeline = VK_NULL_HANDLE;
     }
@@ -1616,6 +1618,18 @@ void RayRenderer::createComputePipeline() {
         if (!p) qFatal("Failed to create the pipeline that looks from lakes");
         m_lakeLooks = p;
     });
+    if (m_land && m_land->sea) {
+        // The rest of the scene keeps its shader. Only this pass is of the other one.
+        DisplaySettings own = settings;
+        own.onlyPass = 36;
+        own.bare = true;
+        const VkShaderModule wet = createShaderModule(QCoreApplication::applicationDirPath() + "/shaders/lake.spv");
+        m_makingFrom.push_back(wet);
+        makePipeline(wet, m_pipelineLayout, entries, &own, sizeof(own), [this](VkPipeline p) {
+            if (!p) qFatal("Failed to create the pipeline of the sea");
+            m_seaPass = p;
+        });
+    }
 }
 
 // The pipeline made for this pass if there is one, or the one for all.
@@ -2891,10 +2905,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             }
             updateStorage(m_devFuncs, cmdBuf, m_worldTree->canopy, sizeof(words), words, 32 + 5 * 16);
         }
-        if (m_land && !m_land->lakes.empty()) {
+        if (m_land && (!m_land->lakes.empty() || m_land->sea)) {
             const auto words = m_land->lakeWords({pc.camPosX, pc.camPosY, pc.camPosZ});
             updateStorage(m_devFuncs, cmdBuf, m_lakeBuffer, words.size() * 4, words.data());
-            clearLakePicture(cmdBuf);
+            if (m_lakePicture) clearLakePicture(cmdBuf);
         }
         // Light the air before the pixels that look through it: first the shade
         // of the clouds along lines from the eye, then blocks of the picture.
@@ -2934,8 +2948,15 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         const uint32_t across = ((pc.width + 3) / 4 + 15) / 16;
         m_devFuncs->vkCmdDispatch(cmdBuf, across, ((pc.height + 3) / 4 + 15) / 16 + (2304 + 256 * across - 1) / (256 * across), 1);
     }
-    bindPass(cmdBuf, UINT32_MAX);
     mark(cmdBuf, "camera");
+    if (m_seaPass && m_levelPass && showing() == Show::Picture) {
+        VkMemoryBarrier seen{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
+        m_devFuncs->vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &seen, 0, nullptr, 0, nullptr);
+        m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_seaPass);
+        m_devFuncs->vkCmdDispatch(cmdBuf, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+        mark(cmdBuf, "sea");
+    }
+    bindPass(cmdBuf, UINT32_MAX);
     const bool depthPass = m_splatPass || liveSplats() || (capture && m_window->property("splatExport").toBool() && m_lensBuffer);
     if (projectLens || fringe || aa || optics || depthPass) {
         auto post = [&](uint32_t pass, bool indirect = false) {

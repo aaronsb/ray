@@ -21,10 +21,13 @@ bool hitLake(vec3 o, vec3 d, float far, out float t) {
 // slope squared along x, along z, and their product. A wave is drawn when 2.5
 // of its lengths are as long as the pixel is along it, and a pixel as long as
 // the wave takes all of it as roughness.
-vec2 lakeSlope(vec2 at, vec2 view, float across, float along, out vec3 rest) {
-    vec2 side = vec2(-windTo.y,windTo.x), slope = vec2(0.);
-    rest = waveRest.x*vec3(windTo*windTo,windTo.x*windTo.y)+waveRest.y*vec3(side*side,side.x*side.y);
-    for (uint i=0u; i<waveCount; ++i) {
+vec3 spreadOf(vec2 wind, float along, float across) {
+    vec2 side = vec2(-wind.y,wind.x);
+    return along*vec3(wind*wind,wind.x*wind.y)+across*vec3(side*side,side.x*side.y);
+}
+vec2 lakeSlope(vec2 at, vec2 view, float across, float along, inout vec3 rest, uint first, uint count) {
+    vec2 slope = vec2(0.);
+    for (uint i=first; i<first+count; ++i) {
         vec4 w = waves[i];
         float k = length(w.xy);
         vec2 way = w.xy/k;
@@ -50,7 +53,7 @@ vec2 facetsMean = vec2(0.), facetsAlong = vec2(0.);
 // Each counts by the area it shows to the eye.
 vec4 skyInFacet(float off, float share) {
     vec2 slope = facetsMean+off*facetsAlong;
-    share *= max(1.e-3,dot(facetsSeen.xz,slope)-dot(facetsSeen,facetsUp));
+    share *= max(1.e-3,dot(alongSurface(facetsSeen,facetsUp),slope)-dot(facetsSeen,facetsUp));
     return share*vec4(airSky(facetMirror(slope,facetsUp,facetsSeen)),1.);
 }
 vec3 lakeSky() {
@@ -65,10 +68,10 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     LakeSide o;
     o.up = normalize(p+vec3(0.,airRadius,0.));
     float down = max(.02,-dot(d,o.up)), pixel = t*cam.prevCamPos.w/float(pc.height);
-    vec2 view = normalize(d.xz+vec2(1.e-6,0.));
-    vec3 rest;
-    vec2 slope = lakeSlope(p.xz-waveRest.zw,view,pixel,pixel/down,rest);
-    o.normal = normalize(o.up-vec3(slope.x,0.,slope.y));
+    vec2 view = normalize(alongSurface(d,o.up)+vec2(1.e-6,0.));
+    vec3 rest = spreadOf(windTo,waveRest.x,waveRest.y);
+    vec2 slope = lakeSlope(p.xz-waveRest.zw,view,pixel,pixel/down,rest,0u,waveCount);
+    o.normal = normalize(o.up-onSurface(slope,o.up));
     // A facet that looks away from the eye is hidden by the one before it.
     if (dot(o.normal,d) > -.01) o.normal = normalize(o.normal-(dot(o.normal,d)+.02)*d);
     float wide = sqrt(max(0.,rest.x*view.x*view.x+rest.y*view.y*view.y+2.*rest.z*view.x*view.y)), ior = lakes[lake].loss.w;
@@ -101,7 +104,7 @@ LakeSide lakeSide(vec3 p, vec3 d, float t, uint lake) {
     if (getSunLight(sun,color) && dot(sun,o.up) > 0.) {
         vec3 h = normalize(sun-d);
         float level = max(.01,dot(h,o.up));
-        vec2 need = -(h-level*o.up).xz/level-slope;
+        vec2 need = -alongSurface(h,o.up)/level-slope;
         // The disk of the sun is as wide as facets half as far apart.
         float least = .25*pc.sunAngularRadius*pc.sunAngularRadius+1.e-6, xx = rest.x+least, zz = rest.y+least, det = xx*zz-rest.z*rest.z;
         float odds = exp(-.5*(zz*need.x*need.x-2.*rest.z*need.x*need.y+xx*need.y*need.y)/det)/(6.2831853*sqrt(det));

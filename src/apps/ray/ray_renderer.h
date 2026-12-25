@@ -416,6 +416,7 @@ private:
     struct MirrorPass;
     std::shared_ptr<MirrorPass> m_mirror;
     VkPipeline m_lakeLooks = VK_NULL_HANDLE; // sends the rays that lakes need beside the picture
+    VkPipeline m_seaPass = VK_NULL_HANDLE;   // adds what the sea of a planet mirrors
     void createLakePicture();
     void releaseLakePicture();
     void clearLakePicture(VkCommandBuffer cmd);

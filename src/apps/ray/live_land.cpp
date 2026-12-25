@@ -52,13 +52,22 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
         if (!clearing.empty()) planet.emplace(planet->cleared(std::make_shared<parametric::Clearing>(clearing, start.at, start.axis[0], start.axis[1], start.axis[2])));
         double widest = 0;
         for (const auto& it : planet->bodies()) {
-            if (!it.radius) continue; // the sea is ground of the tiles, see Planet::surface()
+            if (!it.radius) {
+                const auto own = liquids.find(it.liquid);
+                sea = Lake{{}, float(it.level), 0, own == liquids.end() ? parametric::Liquid{} : own->second,
+                           own == liquids.end() ? 1.333f : r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior};
+                continue;
+            }
             const double from = Planet::radius + it.level;
             const auto& liquid = liquids.at(it.liquid);
             lakes.push_back({{it.middle[0] * from, it.middle[1] * from, it.middle[2] * from}, float(it.level), float(it.radius * Planet::Body::reach), liquid,
                              r.m_materials.materials().at(r.m_materials.find(it.liquid)).ior});
             widest = std::max(widest, 2 * it.radius);
         }
+        // A scene without wind has some at sea all the same, 6 m/s as on an
+        // ordinary day there. Chosen by eye.
+        const double blows = std::hypot(r.m_wind[0], r.m_wind[1]);
+        if (sea) seaWaves = parametric::Waves(blows > 0 ? r.m_wind[0] : 6, r.m_wind[1], 5e5, 9.81, sea->liquid, mostWaves);
         // Hills around a lake keep about half of the wind away.
         if (!lakes.empty()) waves = parametric::Waves(.5 * r.m_wind[0], .5 * r.m_wind[1], widest, 9.81, lakes[0].liquid, mostWaves);
         const double made = spent.nsecsElapsed() * 1e-9;
@@ -1246,7 +1255,8 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
     // The origin of the waves follows the camera in steps, or their phases
     // would outgrow a float. Each wave keeps its phase at every place.
     if (const auto away = eye - frame.toScene(wavesFrom); !(std::hypot(away.x(), away.z()) < 2000)) {
-        for (auto& w : waves.list) w.phase = std::remainder(w.phase + w.kx * away.x() + w.kz * away.z(), 2 * M_PI);
+        for (auto* waves : {&this->waves, &seaWaves})
+            for (auto& w : waves->list) w.phase = std::remainder(w.phase + w.kx * away.x() + w.kz * away.z(), 2 * M_PI);
         wavesFrom = frame.toWorld({eye.x(), 0, eye.z()});
     }
     std::vector<float> out(lakeBytes / 4);
@@ -1264,9 +1274,28 @@ std::vector<float> RayRenderer::LiveLand::lakeWords(QVector3D eye) {
         std::copy(std::begin(words), std::end(words), out.begin() + 8 + 12 * i);
     }
     float* to = out.data() + 8 + 12 * 8;
-    for (const auto& w : waves.list) {
-        *to++ = float(w.kx), *to++ = float(w.kz), *to++ = float(w.slope);
-        *to++ = float(std::remainder(w.phase - w.speed * r.m_windTime, 2 * M_PI));
+    if (sea) {
+        const auto deep = sea->liquid.endless();
+        const float words[] = {0, 0, 0, 0, sea->liquid.loss(0), sea->liquid.loss(1), sea->liquid.loss(2), sea->ior, deep[0], deep[1], deep[2], sea->level};
+        std::copy(std::begin(words), std::end(words), to);
+        double along = seaWaves.alongRest, across = seaWaves.acrossRest;
+        for (const auto& w : seaWaves.list) {
+            const double part = std::pow(w.kx * seaWaves.x + w.kz * seaWaves.z, 2) / (w.kx * w.kx + w.kz * w.kz);
+            along += .5 * w.slope * w.slope * part, across += .5 * w.slope * w.slope * (1 - part);
+        }
+        const float wind[] = {float(seaWaves.x), float(seaWaves.z), float(along), float(across)};
+        std::copy(std::begin(wind), std::end(wind), to + 12);
+        const float rest[] = {float(seaWaves.alongRest), float(seaWaves.acrossRest), float(seaWaves.list.size()), 0};
+        std::copy(std::begin(rest), std::end(rest), to + 16);
+    }
+    to += 20;
+    for (const auto* list : {&waves.list, &seaWaves.list}) {
+        float* next = to;
+        for (const auto& w : *list) {
+            *next++ = float(w.kx), *next++ = float(w.kz), *next++ = float(w.slope);
+            *next++ = float(std::remainder(w.phase - w.speed * r.m_windTime, 2 * M_PI));
+        }
+        to += mostWaves * 4;
     }
     return out;
 }
