@@ -37,6 +37,7 @@ class SceneSession : public QMainWindow {
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
+    std::function<bool()> busy; // whether the viewer cannot close now without a long wait
     std::function<QString()> address; // of the camera on a planet, or nothing
     // From dispatch: why a command did nothing, when it knows better than the
     // table, or what to know about one that worked.
@@ -52,6 +53,7 @@ class SceneSession : public QMainWindow {
     QString run(const QString& line);
     void ready();
     void arrived(); // where goto has sent the camera
+    std::function<int()> columns; // of the terminal, for lists
     int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that
     bool waiting() const; // for that, or for a scene to show
     std::function<void()> resumed; // the wait is over
@@ -156,5 +158,8 @@ class SceneSession : public QMainWindow {
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
     QTimer* arrival = nullptr; // runs while others wait for the end of a goto
+    QTimer* later = nullptr;   // runs while a wish for another scene waits
+    std::function<void()> postponed;
+    bool postpone(std::function<void()> wish);
     QByteArray pending;
 };

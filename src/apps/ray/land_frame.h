@@ -6,8 +6,8 @@
 #include "../../parametric/transform.h"
 #include <QVector3D>
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <utility>
 
 namespace land_math {
 using Vec = parametric::Planet::Vec;
@@ -19,9 +19,9 @@ inline Vec unit(const Vec& a) {
 }
 template <class V> inline QVector3D narrow(const V& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
 // The turn that takes x, y and z to three directions.
-inline parametric::Quat turnTo(const Vec& x, const Vec& y, const Vec& z) {
+inline std::array<double, 4> turnOf(const Vec& x, const Vec& y, const Vec& z) {
     const double trace = x[0] + y[1] + z[2];
-    double q[4]; // x, y, z, w
+    std::array<double, 4> q; // x, y, z, w
     if (trace > 0) {
         const double s = 2 * std::sqrt(1 + trace);
         q[0] = (y[2] - z[1]) / s, q[1] = (z[0] - x[2]) / s, q[2] = (x[1] - y[0]) / s, q[3] = s / 4;
@@ -35,6 +35,10 @@ inline parametric::Quat turnTo(const Vec& x, const Vec& y, const Vec& z) {
         const double s = 2 * std::sqrt(1 + z[2] - x[0] - y[1]);
         q[0] = (z[0] + x[2]) / s, q[1] = (z[1] + y[2]) / s, q[2] = s / 4, q[3] = (x[1] - y[0]) / s;
     }
+    return q;
+}
+inline parametric::Quat turnTo(const Vec& x, const Vec& y, const Vec& z) {
+    const auto q = turnOf(x, y, z);
     return parametric::Quat{float(q[0]), float(q[1]), float(q[2]), float(q[3])}.normalized();
 }
 // Where a place in a tile lies in the scene, by a matrix of worldFromLocal(),
@@ -66,10 +70,6 @@ struct LandFrame {
     QVector3D toScene(const Vec& world) const { return turned({world[0] - at[0], world[1] - at[1], world[2] - at[2]}); }
     Vec toWorld(QVector3D scene) const;
     QVector3D fromScene(const LandFrame& other, QVector3D direction) const; // how a direction of another frame reads here
-    // How a camera of another frame looks from here, as the angles of an
-    // orbit: azimuth, then elevation. Straight down has no azimuth, so what is
-    // up in the picture helps.
-    std::pair<float, float> anglesFrom(const LandFrame& other, QVector3D forward, QVector3D up) const;
 };
 
 inline LandFrame LandFrame::above(const Vec& place) {
@@ -122,12 +122,4 @@ inline QVector3D LandFrame::fromScene(const LandFrame& other, QVector3D d) const
     for (int k = 0; k < 3; ++k)
         for (int j = 0; j < 3; ++j) world[k] += other.axis[j][k] * d[j];
     return turned(world);
-}
-
-inline std::pair<float, float> LandFrame::anglesFrom(const LandFrame& other, QVector3D forward, QVector3D up) const {
-    const auto ahead = fromScene(other, forward), over = fromScene(other, up);
-    const float elevation = std::clamp(-std::asin(std::clamp(ahead.y(), -1.f, 1.f)), -1.569f, 1.569f);
-    const bool upright = std::hypot(ahead.x(), ahead.z()) > .01f;
-    const auto level = upright ? ahead : ahead.y() < 0 ? over : -over;
-    return {std::atan2(-level.x(), -level.z()), elevation};
 }

@@ -2,7 +2,7 @@
 
 [![Conifers and a few golden trees around open land, with clouds over a range in the distance](media/planet.png)](media/planet.png)
 
-The scenes in [scenes/planet](../scenes/planet) share one planet. Its ground, forests and clouds follow from a single number, the seed, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
+The scenes in [scenes/planet](../scenes/planet) share one planet, except [continents.scene](landforms.md), which has another with a sea. The ground, forests and clouds follow from a few numbers in the scene, and Ray works them out around the camera while it moves. You can stand under a tree, climb through the clouds and go on into space in the same scene.
 
 [How a land grows](how-land-grows.md) explains the engine behind it. The planet is an experiment with [limits](#limits). The [decision records](#decision-records) hold the reasons and measurements.
 
@@ -30,9 +30,9 @@ The planet starts in a wooded valley at 43.7 degrees north. Open land lies to th
 
 ## Land in tiles
 
-The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from the seed and its place alone, and tiles of the same size agree on the points along their shared edge.
+The planet is a cube mapped onto a sphere. Each of its six faces is a quadtree: a square tile that splits into four, 16 times over, from a whole face down to about 128 m. A tile always has 64 × 64 cells, so the finest cells are about 2 m wide. [planet.h](../src/parametric/land/planet.h) makes any tile from its place and the numbers in the scene alone, and tiles of the same size agree on the points along their shared edge.
 
-[live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
+[live_land.cpp](../src/apps/ray/live_land.cpp) chooses the tiles for each view. Ground splits when the camera is closer than 2.2 times the width of a tile, and coasts earlier when seen from high up. The old tile stays until all four that replace it are ready, so a fast camera sees coarser land for a moment and no hole. Threads make the tile that looks largest first. Tiles below the horizon are left out.
 
 A 32-bit number is only good to half a meter at this distance from the center of the ball. Each tile therefore counts from its own middle, and only the middle is stored with more digits. The scene moves too: when the camera is 20 km from its origin, or a quarter of its height if that is more, Ray puts the origin below the camera and turns up to match.
 
@@ -64,7 +64,7 @@ The air reaches up to 100 km. Molecules scatter blue light, haze near the ground
 
 Hills and clouds cast shadows into the air, so shafts of light show between clouds. A map seen from the sun holds the shadows of the clouds. All rays of a view leave the same point, the eye, so in that map they are lines that leave one point. Before each frame, Ray adds up the shade along 1,024 such lines. The mean shade between any two places on a ray is then the difference of two sums, and no gap between clouds falls between two samples. Each sum holds the shade at eight heights, and a ray mixes between the heights it passes, since near and far clouds may shade the same stretch of it. Sheets of high cloud are wide and soft, so two places in each step find their shade. From 4 km over the base of the clouds on, where only towers reach, the same two places stand for all clouds. This is epipolar sampling (Engelhardt and Dachsbacher 2010) with running sums. The formulas are in [shafts.glsl](../shaders/includes/field/shafts.glsl), and [tests/shafts.cpp](../tests/shafts.cpp) compares them with 2,000 samples on each ray. Up to 4.6 km from the eye the map is read directly, at four places in each step. With the sun near the horizon the light runs nearly level and a ray may meet the shade of one cloud after the other for 200 km. So the direct part grows below 4 degrees, and below 2 degrees it is all there is. The shadows of hills are read that way everywhere.
 
-[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. Up to about 50 km away they are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
+[weather.h](../src/parametric/land/weather.h) follows jets, lows and highs around the ball to find where clouds are. In a scene that does not name its weather, all are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each made of up to 9,000 Gaussians. Beyond that, a tile holds one flat Gaussian for each cell. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds of clouds, storms among them, see [ADR-025](adr/ADR-025-clouds-of-all-kinds.md). The wind turns the whole sky around the ball, and the puffs of a cloud roll and change their thickness on the way.
 
 ## Light
 
@@ -107,7 +107,7 @@ Mirrors and glass see the landscape with its sky and clouds, as in [spheres.scen
 
 Ray draws up to 2 million Gaussians while the camera moves. When more are in view, they get wider, first toward the corners of the picture, where they may be twice as wide as in the middle. [focus.h](../src/apps/ray/focus.h) describes that share as a bell curve over the picture.
 
-The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first. After that whole trees give way, though never closer than 200 m.
+The same focus lets single trees show up to twice as far away in the middle of the view, beyond the 1.8 and 3.3 km of the table. It runs ahead of a turn by about 0.3 seconds, because tiles need that long to get ready. If they take too much room, this extra reach shrinks first, and then some tiles stay coarse. Whole trees give way when places for tiles run out, though never closer than 200 m.
 
 Once the camera has been still for 15 frames, the number of Gaussians grows bit by bit up to 4 million, as long as a frame takes the graphics card less than 15 ms.
 
@@ -123,7 +123,7 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 
 ## Limits
 
-- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the sun, the haze and the wind.
+- **One size and one air.** Those of the Earth are fixed in the code. A scene chooses the seed, the [landforms and the sea](landforms.md), the [weather](scene-format.md#lights-and-receivers), the sun, the haze and the wind.
 - **No lake, river or puddle.** The planet of these scenes has no sea either, and its lowest land lies a few meters above the zero level. [Continents and seas](landforms.md) come with other landforms, and that sea is a plain surface without waves or reflections.
 - **The same forest everywhere.** There are no climates. The tree line has the same height at the equator and at the poles.
 - **No physics.** The loader refuses a planet together with physics.

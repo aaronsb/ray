@@ -9,7 +9,8 @@ layout(constant_id=1) const bool towardZero = true; // how the card rounds
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
 void main() {
     if (surface.y < -1.5) {
-        // Levels mix with traced surfaces, so each pixel compares depths.
+        // Levels mix with traced surfaces, so each pixel compares depths. The depth
+        // buffer has dropped most of what is hidden, see traced_depth.glsl.
         float front = abs(uintBitsToFloat(primary[4u*(uint(gl_FragCoord.y)*uint(surface.z)+uint(gl_FragCoord.x))]));
         if (front != 0. && surface.x > front) discard;
     }
