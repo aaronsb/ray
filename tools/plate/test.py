@@ -213,6 +213,61 @@ with tempfile.TemporaryDirectory() as folder:
 out = subprocess.run([sys.argv[1], "--fill", "/nowhere", "a"], input=json.dumps(EARTH).encode(), capture_output=True)
 assert out.returncode == 1 and b"cannot be written" in out.stderr and out.stdout == b""
 
+# A map shows all sides: the same bands as the ball, whose mean is the albedo of the data.
+class Map(Picture):
+    def __init__(self, *bodies, name="a", wide=256):
+        lines = "\n".join(map(json.dumps, bodies)).encode()
+        out = subprocess.run([sys.argv[1], "--map", name, str(wide)], input=lines, capture_output=True)
+        assert out.returncode == 0, out.stderr.decode()
+        self.said, self.wide, self.high = out.stderr.decode(), *struct.unpack(">II", out.stdout[16:24])
+        at, data = 8, b""
+        while at < len(out.stdout):
+            length, kind = struct.unpack(">I4s", out.stdout[at:at + 8])
+            data += out.stdout[at + 8:at + 8 + length] if kind == b"IDAT" else b""
+            at += 12 + length
+        raw, row = zlib.decompress(data), 4 * self.wide + 1
+        self.rows = [raw[y * row + 1:(y + 1) * row] for y in range(self.high)]
+
+    def share(self, x, y):
+        return [(c / 255) ** 2.2 for c in self.rows[y][4 * x:4 * x + 3]]
+
+
+import math
+bands, crust = Map(STAR, {**GIANT, "albedo": .37}), Map(STAR, {**EARTH, "air": "lost", "albedo": .12})
+for m, albedo in ((bands, .37), (crust, .12)):
+    assert (m.wide, m.high) == (256, 128) and all(row[3::4] == b"\xff" * 256 for row in m.rows)
+    weights = [math.cos(math.pi * (.5 - (y + .5) / 128)) for y in range(128)]
+    mean = sum(w * sum(m.share(x, y)) / 3 for y, w in enumerate(weights) for x in range(256)) / 256 / sum(weights)
+    assert abs(mean - albedo) < .02 * albedo + .003, "a mean of %.4f, and the data say %.2f" % (mean, albedo)
+    # The left edge goes on where the right one ends.
+    jump = lambda a, b: sum(abs(p - q) for y in range(128) for p, q in zip(m.share(a, y), m.share(b, y)))
+    assert jump(0, 255) < 2 * max(jump(x, x + 1) for x in range(255)), "a seam at 180 degrees"
+line = [sum(bands.share(x, y)) for y in range(20, 108) for x in range(256)]
+along = sum(abs(line[k + 1] - line[k]) for k in range(len(line) - 1) if (k + 1) % 256) / 88
+across = sum(abs(line[k + 256] - line[k]) for k in range(len(line) - 256)) / 256
+assert across > 1.5 * along, "bands go around: %.2f across, %.2f along" % (across, along)
+# The same places as on the ball: with no tilt its middle is longitude 0, a little north of the equator.
+face = Picture(STAR, {**GIANT, "albedo": .37}, size=256)
+def alike(sign):
+    pairs = []
+    for x in range(-14, 15):
+        for y in range(-14, 15):
+            u, v = x / 22, y / 22
+            z = math.sqrt(1 - u * u - v * v)
+            up, ahead = v * math.cos(.22) + z * math.sin(.22), z * math.cos(.22) - v * math.sin(.22)
+            i, j = int((math.atan2(sign * u, ahead) / 2 / math.pi + .5) * 256), int((.5 - math.asin(up) / math.pi) * 128)
+            a = face.at(u * .92, v * .92 * (1 - flat))
+            b = bands.share(i, j)
+            pairs.append((a[0] / a[2], (b[0] / b[2]) ** (1 / 2.2)))
+    ma, mb = (sum(p[k] for p in pairs) / len(pairs) for k in (0, 1))
+    return sum((a - ma) * (b - mb) for a, b in pairs) / math.sqrt(sum((a - ma) ** 2 for a, _ in pairs) * sum((b - mb) ** 2 for _, b in pairs))
+assert alike(1) > .8 and alike(1) > alike(-1) + .02, "the map against the ball: %.3f, mirrored %.3f" % (alike(1), alike(-1))
+# A ring comes as a strip, from the inner edge, and alpha is what it holds back.
+strip = Map(STAR, GIANT, B, A, name="b", wide=64)
+assert strip.high == 4 and strip.said == "" and .8 < sum(strip.rows[0][3::4]) / 64 / 255 < 1, sum(strip.rows[0][3::4]) / 64 / 255
+gone = subprocess.run([sys.argv[1], "--map", "star", "64"], input=json.dumps(STAR).encode(), capture_output=True)
+assert gone.returncode == 1 and gone.stdout == b"" and b"no map" in gone.stderr
+
 # What cannot be drawn ends with a reason and no picture.
 for out in (run(STAR, name="x"), run(STAR, {"id": "a", "kind": "planet"}), subprocess.run([sys.argv[1]], input=b"garbage {{{", capture_output=True)):
     assert out.returncode == 1 and out.stdout == b"" and out.stderr.startswith(b"plate: ")
