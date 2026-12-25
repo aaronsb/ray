@@ -30,7 +30,7 @@ class Terminal:
     def has(self, text):
         try:
             self.seen += os.read(self.screen, 1 << 16)
-        except OSError:  # nothing yet, or the program has just ended
+        except BlockingIOError:
             pass
         except OSError as gone:  # how Linux says that the program at the other end has ended
             if gone.errno != errno.EIO:
