@@ -128,18 +128,19 @@ class PanelView : public QWidget {
     std::optional<QString> asked; // what the panel on its way or on show is about
     std::future<Panel> coming;
 
+    void fetch() {
+        if (coming.valid() && coming.wait_for(std::chrono::seconds(0)) == std::future_status::ready) show(coming.get());
+    }
     void look() {
-        if (coming.valid()) {
-            if (coming.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-            show(coming.get());
-        }
+        fetch();
+        if (coming.valid()) return;
         const QString now = address ? address() : QString();
         if (asked == now) return;
         asked = now;
         parametric::PanelPlace place;
         if (const auto at = Place::read(now.toStdString())) place = {at->body, at->latitude, at->longitude, at->height};
         coming = std::async(std::launch::async, [&source = source, place] { return source.at(place); });
-        QTimer::singleShot(30, this, [this] { look(); }); // soon, and not only at the next tick
+        QTimer::singleShot(30, this, [this] { fetch(); }); // soon, and not only at the next tick. A new question waits for that, or a moving camera would bring one every 30 ms
     }
     void show(const Panel& panel) {
         title.setText(text(panel.title)), title.setVisible(!panel.title.empty()), words.setText(text(panel.words)), words.setVisible(!panel.words.empty());
