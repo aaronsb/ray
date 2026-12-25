@@ -51,6 +51,13 @@ static Panel cloudAt(const PanelPlace& place) {
         if (place.body != "html") panel.chart = Panel::Chart{"x", "y", {0, 0}, {place.body == "nan" ? NAN : 2e10, 1}, {}, {}, {}};
         return panel;
     }
+    if (place.body == "rows" || place.body == "letters") { // as many as the height says
+        Panel panel;
+        panel.title = place.body;
+        if (place.body == "rows") panel.rows.assign(size_t(place.height), {"name", "value", "from"});
+        else panel.words.assign(size_t(place.height), 'a'), panel.rows = {{panel.words, panel.words, panel.words}};
+        return panel;
+    }
     if (place.body == "tuft") {
         ++waiting;
         while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -152,6 +159,23 @@ int main(int argc, char** argv) {
     const auto begun = std::chrono::steady_clock::now();
     wait(700), dock->grab();
     check(std::chrono::steady_clock::now() - begun < std::chrono::seconds(8), "an axis up to 2e10 does not hold up the window");
+    // More rows and letters than anybody reads.
+    const auto quick = [&](const char* at, auto so, const char* what) {
+        const auto begun = std::chrono::steady_clock::now();
+        where = at;
+        const bool shows = until(so);
+        dock->grab();
+        check(shows && std::chrono::steady_clock::now() - begun < std::chrono::seconds(8), what);
+    };
+    const auto labels = [&] { return dock->findChildren<QLabel*>().size(); };
+    const auto last = [&](const QString& what) { for (auto* l : dock->findChildren<QLabel*>()) if (l->text() == what) return true; return false; };
+    const auto none = [&] { for (auto* l : dock->findChildren<QLabel*>()) if (l->text().contains("left out")) return false; return true; };
+    quick("rows@0,0,200000,0,0", [&] { return last("199,800 more rows are left out"); }, "200,000 rows do not hold up the window, and it says how many are left out");
+    check(labels() <= 4 + 2 * 201, "only the first 200 have labels");
+    quick("rows@0,0,201,0,0", [&] { return last("1 more row is left out"); }, "one row too many is one line");
+    quick("rows@0,0,200,0,0", [&] { return none() && labels() == 4 + 2 * 200; }, "200 rows show, and nothing is left out");
+    quick("letters@0,0,20000000,0,0", [&] { return title->text() == "letters"; }, "a text of twenty million letters does not hold up the window");
+    quick("rows@0,0,3,0,0", [&] { return none() && labels() == 4 + 2 * 3; }, "a short table comes back whole");
     dock->hide();
     wait(100);
     where = "wing@1,1,1,1,1";

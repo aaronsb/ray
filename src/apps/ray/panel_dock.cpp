@@ -28,7 +28,13 @@ using parametric::PanelSource;
 
 namespace {
 
-QString text(const std::string& s) { return QString::fromStdString(s); }
+// A panel can come from elsewhere, and laying out a page without end would hold up the window.
+constexpr size_t mostRows = 200;
+constexpr int mostLetters = 2000;
+QString text(const std::string& s) {
+    const QString out = QString::fromUtf8(s.data(), std::min<qsizetype>(s.size(), 4 * mostLetters));
+    return out.size() > mostLetters ? out.left(mostLetters) + QChar(0x2026) : out;
+}
 
 // At most eight round numbers from one end of an axis to the other.
 std::vector<double> ticksOf(double low, double high, bool whole = false) {
@@ -229,22 +235,24 @@ class PanelView : public QWidget {
         where.setText(about);
         const bool drawn = !panel.chart || drawable(*panel.chart);
         note.setText(text(panel.note) + (drawn ? QString() : QString("\nThe chart holds numbers that cannot be drawn.")));
+        const size_t shown = std::min(panel.rows.size(), mostRows), left = panel.rows.size() - shown, all = shown + (left ? 1 : 0); // and a line for those left out
         // A label lays the whole panel out anew when its text changes, and does nothing when it stays.
-        while (labels.size() > panel.rows.size()) {
+        while (labels.size() > all) {
             for (auto* l : labels.back()) delete l;
             labels.pop_back();
         }
-        while (labels.size() < panel.rows.size()) {
+        while (labels.size() < all) {
             const std::array both{new QLabel, new QLabel};
             both[0]->setTextFormat(Qt::PlainText), both[1]->setTextFormat(Qt::RichText), both[1]->setTextInteractionFlags(Qt::TextSelectableByMouse);
             for (int k : {0, 1}) both[k]->setWordWrap(true), both[k]->setAlignment(Qt::AlignTop), rows.addWidget(both[k], int(labels.size()), k);
             labels.push_back(both);
         }
-        for (size_t k = 0; k < labels.size(); ++k) {
+        for (size_t k = 0; k < shown; ++k) {
             const auto& r = panel.rows[k];
             labels[k][0]->setText(text(r.name));
             labels[k][1]->setText("<b>" + text(r.value).toHtmlEscaped() + "</b> <small>" + text(r.from).toHtmlEscaped() + "</small>");
         }
+        if (left) labels[shown][0]->setText(QString(QChar(0x2026))), labels[shown][1]->setText(QLocale(QLocale::English).toString(qulonglong(left)) + (left == 1 ? " more row is left out" : " more rows are left out"));
         rows.setColumnStretch(0, 1), rows.setColumnStretch(1, 4);
         chart.set(drawn ? panel.chart : std::nullopt);
     }
