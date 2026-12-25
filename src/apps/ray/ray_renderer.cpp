@@ -4,6 +4,16 @@
 #include "live_fall.h"
 #include "pipelines.h"
 #include "show.h"
+#include "ab.h"
+// A trial: side 1 is the shader and the layout from before, with the number of own meshes as a constant and exactly as many images as there are.
+static VkPipeline baseWhole;
+static std::map<uint32_t, VkPipeline> basePasses;
+static std::vector<VkPipeline> baseShapes;
+static VkPipelineLayout baseLayout;
+static VkDescriptorSetLayout baseBindings;
+static VkDescriptorSet baseSet;
+static uint32_t baseImages = 1;
+static int side() { return ab::choose("RAY_AB_SPV", 0); }
 #include "stats.h"
 #include "splat_sweep.h"
 #include "../../parametric/scene/scene_loader.h"
@@ -941,7 +951,7 @@ void RayRenderer::startNextFrame() {
     // Always complete the first full-resolution sweep, even on a short timer.
     const bool photons = photonsPending();
     const bool refine = (m_displaySlices > 1 && m_frameIndex <= m_displaySlices) ||
-        ((photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
+        ((ab::every || photons || m_quietFrames < 5 * m_displaySlices || (m_aaFrames && m_aaRounds)) &&
          (!m_budgetMs || m_frameTimer.elapsed() - m_refineStart < m_budgetMs));
     if ((m_scene && !m_tracksPaused && m_scene->playing(m_trackTime) && (!m_physics || !m_physics->paused())) ||
         (m_physics && m_physics->running()) || m_capturePending || autoOrbit() || (m_walking && m_walkBusy) || (m_autoSpin && !m_meshInstances.empty()) ||
@@ -1529,6 +1539,13 @@ void RayRenderer::createComputePipeline() {
     for (auto& what : pipelines::of(kind)) {
         using pipelines::Role;
         if (what.shader == pipelines::Shader::Photons) continue; // see createCausticsPipeline()
+        if (getenv("RAY_AB_SPV") && !m_field.room && what.role != Role::BodyPass && what.role != Role::BodyShape) {
+            static VkShaderModule base;
+            if (!base) base = m_pipelines->module("base"), baseImages = std::max(1u, uint32_t(m_pictures.size())), baseBindings = m_pipelines->sceneBindings(false, baseImages), baseLayout = m_pipelines->layout(baseBindings, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(RayPushConstants)), printf("side 1 has %u images and %zu own meshes, side 0 %u images\n", baseImages, m_land ? ownInstances() : 0, pipelines::pictureSteps(m_pictures.size()));
+            auto old = what;
+            old.constants.bringsMeshes = m_land ? uint32_t(ownInstances()) : 0;
+            makePipeline(m_pipelines->maker(base, baseLayout, old), [role = what.role, pass = what.constants.onlyPass](VkPipeline p) { if (role == Role::Whole) baseWhole = p; else if (role == Role::Pass) basePasses[pass] = p; else baseShapes.push_back(p); });
+        }
         if (what.role == Role::BodyPass || what.role == Role::BodyShape) {
             auto job = std::make_unique<BodyShaders::Job>();
             job->what = std::move(what);
@@ -1588,6 +1605,7 @@ pipelines::Kind RayRenderer::pipelineKind() const {
 void RayRenderer::bindPass(VkCommandBuffer cmd, uint32_t pass) const {
     if (bodiesShow())
         if (const auto own = m_bodyShaders.pass.find(pass); own != m_bodyShaders.pass.end()) return m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own->second);
+    if (side()) { const auto old = basePasses.find(pass); return m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, old == basePasses.end() ? baseWhole : old->second); }
     const auto own = m_passPipelines.find(pass);
     m_devFuncs->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, own == m_passPipelines.end() ? m_computePipeline : own->second);
 }
@@ -2600,8 +2618,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
             for (size_t i = 1; i < marks.size(); ++i) {
                 const double ms = (at[i] - at[i - 1]) * period * 1e-6;
                 if (m_stats) m_stats->pass(marks[i], ms);
-                parts += QString(" gpu-%1 %2").arg(marks[i]).arg(ms, 0, 'f', 2);
+                parts += QString(" gpu-%1 %2").arg(marks[i]).arg(ms, 0, 'f', 4);
             }
+        if (ab::every && parts.size()) printf("ab %u time %.3f gpu-ms %.4f%s\n", ab::recorded[slot], ab::now(), m_gpuFrameMs, qPrintable(parts));
+        ab::recorded[slot] = ++ab::frame;
         marks.clear();
         m_devFuncs->vkCmdResetQueryPool(cmdBuf, m_markPools[slot], 0, mostMarks);
         mark(cmdBuf, "start");
@@ -2646,9 +2666,28 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     // One photon batch per frame, accumulated into the caustic hash
     recordCausticsPass(cmdBuf);
 
-    m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_computePipeline);
+    static int last = 0;
+    if (side() && !last) { // the set may have changed since
+        m_devFuncs->vkDeviceWaitIdle(m_window->device());
+        if (!baseSet) {
+            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 40}, {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, baseImages}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
+            VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            pi.maxSets = 1, pi.poolSizeCount = 5, pi.pPoolSizes = sizes;
+            VkDescriptorPool pool;
+            m_devFuncs->vkCreateDescriptorPool(m_window->device(), &pi, nullptr, &pool);
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            ai.descriptorPool = pool, ai.descriptorSetCount = 1, ai.pSetLayouts = &baseBindings;
+            if (m_devFuncs->vkAllocateDescriptorSets(m_window->device(), &ai, &baseSet) != VK_SUCCESS) qFatal("no second set");
+        }
+        std::vector<VkCopyDescriptorSet> copies;
+        for (uint32_t i = 0; i < 38; ++i)
+            if (i != 35) copies.push_back({VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, nullptr, m_descriptorSet, i, 0, baseSet, i, 0, i == 36 ? baseImages : 1});
+        m_devFuncs->vkUpdateDescriptorSets(m_window->device(), 0, nullptr, uint32_t(copies.size()), copies.data());
+    }
+    last = side();
+    m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, side() ? baseWhole : m_computePipeline);
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE,
-        m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
+        side() ? baseLayout : m_pipelineLayout, 0, 1, side() ? &baseSet : &m_descriptorSet, 0, nullptr);
 
     const RayCamera view = shiftView();
     RayPushConstants pc{};
@@ -2860,7 +2899,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     mark(cmdBuf, "air");
     bindPass(cmdBuf, 0);
     m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
-    for (auto pipeline : bodiesShow() ? m_bodyShaders.shapes : m_shapePipelines) {
+    for (auto pipeline : side() ? baseShapes : bodiesShow() ? m_bodyShaders.shapes : m_shapePipelines) {
         m_devFuncs->vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         m_devFuncs->vkCmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
     }
@@ -4072,3 +4111,5 @@ bool RayRenderer::physicsKey(QKeyEvent* event) {
     m_window->requestUpdate();
     return true;
 }
+
+void RayRenderer::rebindScene(VkCommandBuffer cmd) const { m_devFuncs->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, side() ? baseLayout : m_pipelineLayout, 0, 1, side() ? &baseSet : &m_descriptorSet, 0, nullptr); }

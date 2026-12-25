@@ -148,12 +148,19 @@ vec3 openSky(vec3 p, vec3 d) {
     return pc.skyAmbient*day*sky+night;
 }
 
+#ifdef BASE_SHADER
+bool ofLand(uint surface) {
+    return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes);
+}
+#else
 // The meshes that the scene of a land brings itself come before those of the land.
 uint ownMeshes() { return bringsMeshes ? bodyRange.w : 0u; }
 // Ground and plants, not the shapes and meshes that the scene brings itself.
 bool ofLand(uint surface) {
     return surface < 2u || (surface >= 0x80000000u && (surface & 0x7fffffffu) >= ownMeshes());
 }
+
+#endif
 
 const int shadeSide = 4096;
 

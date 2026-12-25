@@ -31,6 +31,7 @@ file(MAKE_DIRECTORY ${SHADER_BINARY_DIR})
 
 set(SHADERS
     ray.comp
+    base.comp
     splat_sort.comp
     splat_vertex.vert
     splat_color.frag
@@ -59,7 +60,7 @@ foreach(SHADER ${SHADERS})
     # The main shader goes to the driver as it was written. glslc -O puts every
     # function into every place that calls it, seven times the code. The driver
     # needs longer for that and makes a slower program of it.
-    if(SHADER STREQUAL "ray.comp")
+    if(SHADER STREQUAL "ray.comp" OR SHADER STREQUAL "base.comp")
         set(COMPILE COMMAND ${GLSLC} -O0 --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
     endif()
     add_custom_command(

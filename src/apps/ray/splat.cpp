@@ -1920,7 +1920,7 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
         vk->vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         bindPass(cmd, pass);
     };
-    vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
+    rebindScene(cmd);
     barrier(compute, write, compute, read | write);
     start(32);
     vk->vkCmdDispatch(cmd, 1 + (1 << 24) / 128 / 256, 1, 1); // and drops old results, see sizeSun

@@ -368,6 +368,7 @@ private:
     QString m_title, m_preparing;
     void showTitle(const QString& title) { m_title = title, m_window->setTitle(title + m_preparing); }
     pipelines::Kind pipelineKind() const;
+    void rebindScene(VkCommandBuffer cmd) const;
     bool guidesPhotons() const; // toward what a lamp of the physics scene lights
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
