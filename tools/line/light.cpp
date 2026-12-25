@@ -17,14 +17,15 @@
 static const QString plain = "eye"; // what Ray draws, and what counts as long as nobody has chosen
 
 struct LightPane::Page : QWidget {
-    QPixmap picture;
+    QPixmap picture, gray;
+    bool resting = false;
     QJsonArray places;
     std::function<void(const QJsonObject& place)> clicked;
     std::function<void(double stops, bool over)> dragged;
     QJsonObject scale; // that somebody holds
 
     Page() { setMouseTracking(true); }
-    void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, picture); }
+    void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, resting ? gray : picture); }
     // The last place counts, as in the figure. The map counts the pixels of the picture.
     QJsonObject at(QPointF p) const {
         p *= picture.devicePixelRatio();
@@ -63,6 +64,7 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->addWidget(scroll);
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
+    setFocusProxy(scroll);
     page->clicked = [this](const QJsonObject& place) {
         const auto what = place["what"].toString(), to = place["to"].toString();
         if (what == "mapping") this->link.send("set mapping " + to, "light");
@@ -130,6 +132,8 @@ QJsonObject LightPane::question() const {
 
 LightPane::~LightPane() { figure::end(drawing); }
 
+void LightPane::active(bool is) { page->resting = !is, page->update(); }
+
 void LightPane::front(bool is) {
     seen = is;
     if (is) soon.start();
@@ -164,6 +168,7 @@ void LightPane::take(const QString& error) {
     } else return trouble("The light cannot be read.");
     page->places = what["places"].toArray();
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
+    page->gray = rested(page->picture, what["accents"].toArray(), look);
     page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
     if (!link.tell) return;

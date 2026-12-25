@@ -13,6 +13,7 @@ class LightPane : public QWidget {
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> trouble;
     void draw();
+    void active(bool is); // of all panes the one that gets the keys
     void front(bool is); // Qt calls a pane behind another one visible, too
 
   private:
