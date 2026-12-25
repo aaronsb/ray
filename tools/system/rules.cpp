@@ -6,6 +6,7 @@
 #include "graph.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace graph {
 namespace {
@@ -119,7 +120,75 @@ const Step& stepTo(Kind child) {
          {[](Ask&) { return 1.; }, 1e-6, 2e-2, 0, true}}};
     return child == Planet ? planets : moons;
 }
+// ---- What observers know
+// The pull of a planet makes its star go to and fro. What is measured is its mass
+// times the sine of the angle between the axis of its path and the line of sight:
+// 90 degrees is edge-on. One angle holds for the system, unless a planet has its own.
+constexpr double degree = pi / 180;
+double ownView(const Body& planet) { // in degrees, or -1 if nothing about this planet gives it
+    using namespace named;
+    if (const Value* v = Ask::given(planet, view)) return v->number;
+    const Value *mass = Ask::given(planet, "mass"), *least = Ask::given(planet, leastMass), *seen = Ask::given(planet, transits);
+    if (mass && least && least->number <= mass->number) return std::asin(least->number / mass->number) / degree;
+    return seen && seen->text == "yes" ? 90 : -1;
+}
+Value viewOfStar(Ask& a) {
+    using namespace named;
+    const Body* best = nullptr; // the heaviest that knows it
+    double weight = -1, sine = 0;
+    std::string because;
+    struct Seen { const Body* body; double least, orbit, eccentricity; };
+    std::vector<Seen> seen;
+    for (Body* b : a.around()) {
+        const Value *least = Ask::given(*b, leastMass), *mass = Ask::given(*b, "mass"), *orbit = Ask::given(*b, "orbit"), *period = Ask::given(*b, "period");
+        const double heavy = least ? least->number : mass ? mass->number : 0;
+        if (ownView(*b) >= 0 && heavy > weight) weight = heavy, best = b;
+        if (!least || mass) continue;
+        // Its own mass changes the path by less than counts here, and would need the angle.
+        const double at = orbit ? orbit->number : period ? std::cbrt(G * a("mass") * earthMass * std::pow(period->number * day / (2 * pi), 2)) / au : 0;
+        if (at > 0) seen.push_back({b, least->number, at, a.of(*b, "eccentricity")});
+        const double most = 13 * 317.8;
+        if (least->number < most && least->number / most > sine) sine = least->number / most, because = b->id + " would weigh more than 13 Jupiters";
+    }
+    if (best) return a.say("known from " + best->id), Value(ownView(*best));
+    // Two planets on such paths stay apart for good with 3.5 mutual Hill radii between
+    // them (Gladman 1993). A pair that is closer even edge-on says nothing here: it
+    // is held in some other way, as by a resonance.
+    std::sort(seen.begin(), seen.end(), [](const Seen& x, const Seen& y) { return x.orbit < y.orbit; });
+    for (size_t k = 1; k < seen.size(); ++k) {
+        const Seen &x = seen[k - 1], &y = seen[k];
+        const double gap = y.orbit * (1 - y.eccentricity) - x.orbit * (1 + x.eccentricity);
+        if (gap <= 0) continue;
+        const double needs = (x.least + y.least) / (3 * a("mass") * std::pow(gap / (3.46 * (x.orbit + y.orbit) / 2), 3));
+        if (needs < 1 && needs > sine) sine = needs, because = x.body->id + " and " + y.body->id + " would not stay apart";
+    }
+    const double angle = std::acos(a.dice() * std::sqrt(1 - sine * sine)) / degree;
+    if (sine > .1) { char text[24]; std::snprintf(text, sizeof text, "%.0f", std::asin(sine) / degree); a.say(std::string("drawn above ") + text + " degrees only, since below that " + because); }
+    return angle;
+}
+// Meters a second, on the line of sight.
+double pullOn(Ask& a) {
+    const double e = a("eccentricity");
+    return 28.4329 * a("mass") / 317.8 * std::sin(a(named::view) * degree) * std::pow((a.star("mass") + a("mass")) / sunMass, -2. / 3) * std::cbrt(year / a("period")) / std::sqrt(1 - e * e);
+}
+// Whether somebody measured this system, so that the angle matters.
+bool watched(System& system, Body&) {
+    const auto has = [](const Body& b, const char* name) { return b.stated.count(name) || b.given.count(name); };
+    Body& star = system.star();
+    if (has(star, named::view) || (has(star, named::foundPull) && has(star, named::foundPeriod))) return true;
+    for (const auto& b : system.around(star)) for (const char* name : {named::leastMass, named::view, named::transits}) if (has(*b, name)) return true;
+    return false;
+}
+std::function<bool(System&, Body&)> onlyIfStated(const char* name) { return [name](System&, Body& b) { return b.stated.count(name) || b.given.count(name); }; }
+
 double weigh(Ask& a) {
+    if (a.kind() == Planet && a.stated(named::leastMass) && a.value(named::leastMass).is()) {
+        const double least = a(named::leastMass), angle = a(named::view);
+        char text[120];
+        std::snprintf(text, sizeof text, "measured at least %.4g, angle of view %s %.3g degrees", least, ownView(a.self()) >= 0 ? "of its own" : a.starValue(named::view).origin == Origin::Drawn ? "drawn" : "known for the system", angle);
+        a.say(text);
+        return least / std::sin(std::max(angle, .01) * degree);
+    }
     double u = a.dice();
     for (const Sort& s : stepTo(a.kind()).sorts) {
         const double chance = s.chance(a);
@@ -180,6 +249,15 @@ Value roomFor(Ask& a) {
     if (step.gas && wants && gas > a.up(step.gas)) return Value::nothing("no gas is left");
     return "yes";
 }
+// A planet that found its place may still give way to a list: whoever watched the
+// star long enough would have seen it. The others stay as they were settled.
+Value roomIn(Ask& a) {
+    const Value& fits = a.value(named::fits);
+    if (!fits.is() || a.pinned() || a.kind() == Moon) return fits;
+    if (!a.starStates(named::foundPull) || !a.starStates(named::foundPeriod)) return fits;
+    if (a("period") > a.star(named::foundPeriod) || pullOn(a) < a.star(named::foundPull)) return fits;
+    return Value::nothing("it would have been found");
+}
 // ---- Air
 // Bar over ice, from the triple point and the heat that turns ice into vapor (NIST).
 double overIce(double kelvin, double triple, double bar, double heat) { return bar * std::exp(-heat / 8.314 * (1 / std::max(kelvin, 5.) - 1 / triple)); }
@@ -212,6 +290,9 @@ std::vector<Rule> rules() {
         {"color", "", Star, "from temperature, as a black body on a screen (Kim and others 2002)", [](Ask& a) { return glowing(a("temperature")); }},
         {"life", "Gyr", Star, "fuel over what is burnt: a tenth of the hydrogen in a star like the Sun, nearly all of it below .15 Suns, which mix all through (Adams and others 2004)", [](Ask& a) {
             const double m = a("mass") / sunMass; return 10 * m / a("luminosity") * (1 + 8 * (1 - smooth(std::log(.15), std::log(.45), std::log(m)))); }},
+        {named::view, "degree", Star, "between the axis of the paths and the line of sight, 90 is edge-on. From a planet that knows it, else odds: its cosine evenly from 0 to 1, less where a planet would be a star or two would not stay apart", viewOfStar, watched},
+        {named::foundPull, "m/s", Star, "stated: the weakest pull on the star that the list of its planets covers", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::foundPull)},
+        {named::foundPeriod, "day", Star, "stated: the longest period that the list covers", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::foundPeriod)},
         {"age", "Gyr", Star, "odds: born at any time in the last 10 billion years, and still alive", [](Ask& a) {
             const double end = std::min(10., a("life")), begin = std::min(.1, .1 * end); return begin + a.dice() * (end - begin); }},
         {"disk", "earth", Star, "odds: gas and dust at birth, a factor of 2.5 up or down (Andrews and others 2013) around .03 of the star. That is three times what they saw around older stars, a free choice: with less there is not enough for the planets that are seen", [](Ask& a) {
@@ -237,6 +318,10 @@ std::vector<Rule> rules() {
         {"candidates", "", Planet, "odds: 3 to 8 moons may have begun around one with a hull of hydrogen, one around every third other", [](Ask& a) {
             const double u = a.dice(); return a("hydrogen") > 0 ? 3 + std::floor(6 * u) : u < 1. / 3 ? 1. : 0.; }},
 
+        {named::leastMass, "earth", Planet, "stated: its mass times the sine of view, as the pull on the star gives it", [](Ask&) { return Value::nothing("nobody measured it"); }, onlyIfStated(named::leastMass)},
+        {named::transits, "", Planet, "stated: yes, if it passes before its star", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::transits)},
+        {named::view, "degree", Planet, "from its mass and least-mass, 90 if it transits, else that of the star", [](Ask& a) { const double own = ownView(a.self()); return own >= 0 ? own : a.star(named::view); }, watched},
+
         // ---- What grows there. Planets and moons share these rows, each with its step
         {"orbit", "au", world, "odds: between the edges of what it goes around, evenly in its logarithm for moons, and denser toward a star, by distance^-.15. The last is a free choice. If the period is stated, it follows from that (Kepler)", [](Ask& a) {
             if (a.stated("period") && a.value("period").is()) return std::cbrt(G * (a.up("mass") + a("mass")) * earthMass * std::pow(a("period") * day / (2 * pi), 2)) / au;
@@ -247,7 +332,7 @@ std::vector<Rule> rules() {
         {"cold", "", Planet, "was ice at hand at birth: 0 inside the frost line, 1 beyond, smooth between .8 and 1.25 of it", [](Ask& a) { return smooth(.8, 1.25, a("orbit") / a.star("frost-line")); }},
         {"cold", "", Moon, "handed on by the planet", [](Ask& a) { return a.up("cold"); }},
         {"mass", "earth", world, "odds. Planets: a giant with .06 M 10^(1.2 metals) in the cold, a tenth of that inside (after Johnson and others 2010), by mass^-.31 from 50 Earths to 13 Jupiters "
-                                 "(Cumming and others 2008), else .03 to 30 evenly in its logarithm, a free choice. Moons: a millionth to a ten thousandth of a planet with a hull, up to a fiftieth of others", weigh},
+                                 "(Cumming and others 2008), else .03 to 30 evenly in its logarithm, a free choice. Moons: a millionth to a ten thousandth of a planet with a hull, up to a fiftieth of others. A stated least-mass gives it with the angle of view", weigh},
         {"ice", "", world, "odds: .2 to .6 of the solid part where ice was at hand, up to .002 elsewhere", [](Ask& a) {
             const double u = a.dice(), cold = a("cold"); return cold * (.2 + .4 * u) + (1 - cold) * logEven(u, 1e-5, 2e-3); }},
         {"iron", "", world, "odds: a bell curve of width .06 around .325 of rock and iron for planets, as the Earth has it, and around .13 for moons", [](Ask& a) {
@@ -267,7 +352,8 @@ std::vector<Rule> rules() {
             if (m < 50) { a.note(m > 20 || h > .2, "holds up to 20 Earths and a fifth of hydrogen"); return hulledRadius(m, iron, ice, h, a("light"), a.star("age")); }
             const auto between = [&](double m0, double r0, double m1, double r1) { return r0 * std::pow(m / m0, std::log(r1 / r0) / std::log(m1 / m0)); };
             return m < 95.2 ? between(50, 7.2, 95.2, 9.14) : m < 317.8 ? between(95.2, 9.14, 317.8, 10.97) : 10.97 * std::pow(m / 317.8, -.04); }},
-        {"room", "", world, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and enough matter left in the rings within reach", roomFor},
+        {named::fits, "", world, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and enough matter left in the rings within reach", roomFor, [](System&, Body&) { return false; }},
+        {"room", "", world, "whoever fits, but for a planet that a complete list of this star would hold", roomIn},
 
         // ---- What follows from mass, radius and place
         {"density", "g/cm3", any, "from mass and radius", [](Ask& a) { return 5.5134 * a("mass") / std::pow(a("radius"), 3); }},

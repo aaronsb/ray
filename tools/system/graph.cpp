@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 
 namespace graph {
@@ -38,7 +39,7 @@ System::System(uint64_t seed, std::vector<Statement> said, std::vector<Rule> tab
             if (rows[k].bodies & kind && !index[kind].emplace(rows[k].name, k).second) throw std::runtime_error("Two rules for " + rows[k].name);
     root = std::make_unique<Body>();
     root->id = "star", root->kind = Star, root->seed = keyed(seed, "star");
-    for (const auto& s : statements) if (s.id == "star") root->stated = s.values, root->given = s.given, root->pinned = true;
+    for (const auto& s : statements) if (s.id == "star") root->stated = s.values, root->given = s.given, root->beside = s.beside, root->limits = s.limits, root->pinned = true;
 }
 
 const Value& System::get(Body& body, const std::string& name) {
@@ -55,11 +56,39 @@ const Value& System::get(Body& body, const std::string& name) {
     } else {
         Ask ask(*this, body, k, name);
         Value v = rows[row->second].work(ask);
+        if (const auto held = body.limits.find(name); held != body.limits.end() && k.dice >= 0 && v.is() && !v.isText) v = within(body, k, rows[row->second], held->second), ask.remark = v.note;
         v.origin = k.dice >= 0 ? Origin::Drawn : Origin::Follows, v.number = settled(v.number), v.note = ask.remark;
         k.value = std::move(v);
     }
     k.state = 2;
     return k.value;
+}
+
+// One draw from the part of the odds that lies within the limits. The formula is
+// asked for many even steps of the dice, and the dice of this value then choose
+// among the steps that fit. So it is the same odds, cut, and nothing is rolled twice.
+Value System::within(Body& body, Body::Known& known, const Rule& rule, const Limits& limits) {
+    constexpr int steps = 4096;
+    const auto at = [&](double dice) { Ask ask(*this, body, known, rule.name); ask.forced = dice; Value v = rule.work(ask); v.note = ask.remark; return v; };
+    const double dice = known.dice;
+    std::vector<int> fit;
+    for (int k = 0; k < steps; ++k) if (limits.hold(settled(at((k + .5) / steps).number))) fit.push_back(k);
+    Value v;
+    if (!fit.empty()) {
+        const double place = dice * double(fit.size());
+        const int k = fit[std::min(size_t(place), fit.size() - 1)];
+        v = at((k + place - std::floor(place)) / steps);
+        if (!limits.hold(settled(v.number))) v = at((k + .5) / steps); // a step on the border
+        char text[80];
+        std::snprintf(text, sizeof text, "drawn within its limits, which hold %.3g %% of the odds", 100. * double(fit.size()) / steps);
+        known.said = text;
+    } else {
+        const bool both = std::isfinite(limits.least) && std::isfinite(limits.most);
+        v = both ? limits.least + dice * (limits.most - limits.least) : std::isfinite(limits.least) ? limits.least : limits.most;
+        v.note = "the odds never reach its limits";
+    }
+    known.dice = dice;
+    return v;
 }
 
 const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
@@ -75,10 +104,10 @@ const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
         if (s.parent != body.id) continue;
         auto it = std::find_if(body.around.begin(), body.around.end(), [&](const auto& b) { return b->id == s.id; });
         if (it == body.around.end()) add(s.id), it = body.around.end() - 1, (*it)->pinned = true;
-        (*it)->stated = s.values, (*it)->given = s.given;
+        (*it)->stated = s.values, (*it)->given = s.given, (*it)->beside = s.beside, (*it)->limits = s.limits;
         // Whoever states what it weighs or where it goes wants it to be there.
         // Another color or another tilt pushes nobody away.
-        for (const char* being : {"room", "mass", "orbit", "period", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
+        for (const char* being : {"room", "mass", named::leastMass, "orbit", "period", "eccentricity"}) if (s.values.count(being) || s.limits.count(being)) (*it)->pinned = true;
     }
     body.made = true;
     return body.around;
@@ -107,7 +136,7 @@ Body* System::find(const std::string& id) {
     return nullptr;
 }
 
-double Ask::dice() { return to.dice = double(keyed(body.seed, name) >> 11) * 0x1p-53; }
+double Ask::dice() { return to.dice = forced >= 0 ? forced : double(keyed(body.seed, name) >> 11) * 0x1p-53; }
 
 const Value& Ask::value(Body& of, const std::string& label, const char* property) {
     const Value& v = system.get(of, property);
@@ -132,11 +161,20 @@ std::vector<Ask::Neighbor> Ask::heavier() {
     for (const auto& b : system.around(*body.parent)) if (b.get() != &body && before(*b, body)) list.push_back(b.get());
     std::sort(list.begin(), list.end(), [&](Body* a, Body* b) { return before(*a, *b); });
     for (Body* b : list) {
-        to.asked.push_back(b->id + ".room"), to.asked.push_back(b->id + ".mass"), to.asked.push_back(b->id + ".orbit");
-        if (!system.get(*b, "room").is()) continue;
+        to.asked.push_back(b->id + "." + named::fits), to.asked.push_back(b->id + ".mass"), to.asked.push_back(b->id + ".orbit");
+        if (!system.get(*b, named::fits).is()) continue;
         out.push_back({b->id, mass(*b), system.get(*b, "orbit").number, system.get(*b, "eccentricity").number, system.get(*b, "hydrogen").number});
     }
     return out;
+}
+std::vector<Body*> Ask::around() {
+    std::vector<Body*> out;
+    for (const auto& b : system.around(body)) out.push_back(b.get());
+    return out;
+}
+const Value* Ask::given(const Body& of, const char* property) {
+    for (const auto* from : {&of.stated, &of.given}) if (const auto it = from->find(property); it != from->end() && it->second.is()) return &it->second;
+    return nullptr;
 }
 int Ask::count() {
     int n = 0;
@@ -152,9 +190,11 @@ std::vector<std::string> System::conflicts() {
     std::vector<std::string> out;
     const auto number = [&](Body& b, const char* name) { return get(b, name).number; };
     Body& s = star();
+    if (s.stated.count(named::foundPull) != s.stated.count(named::foundPeriod)) out.push_back(std::string("a list is complete down to a pull and up to a period, so ") + named::foundPull + " and " + named::foundPeriod + " count only together");
     if (number(s, "age") > number(s, "life")) out.push_back("the star is older than it can get");
     for (Body* b : bodies()) {
         if (number(*b, "mass") <= 0 || number(*b, "radius") <= 0) out.push_back(b->id + " has no mass or no size");
+        for (const auto& [name, limits] : b->limits) if (const Value& v = get(*b, name); v.is() && !v.isText && !limits.hold(v.number)) out.push_back(b->id + "." + name + " lies outside of its limits, since it " + (v.origin == Origin::Follows ? "follows from other values" : "was stated"));
         if (b->kind == Star) continue;
         if (const Value& room = get(*b, "room"); !room.is()) {
             if (room.origin != Origin::Stated) out.push_back(b->id + " is not there (" + room.none + "), so what is stated about it shows nowhere");
