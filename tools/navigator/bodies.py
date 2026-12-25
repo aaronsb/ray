@@ -66,6 +66,7 @@ QUANTITIES = {
     "tilt": ("tilt, degrees", degrees),
 }
 WORDS = ("class", "air", "water")
+EDGES = ("inner", "outer")  # of a ring, from the middle of the body that it lies around
 
 
 class Value:
@@ -132,6 +133,40 @@ class Body:
         return value.sign + text + ("?" if value.note else "")
 
 
+class Ring(Body):
+    """Countless small pieces that circle a body and are kept as one thing. It lies above the equator of that body."""
+
+    def __init__(self, data):
+        super().__init__(data)
+        if self.parent is None:
+            raise ValueError("a ring needs a parent")
+        for what in EDGES:
+            if not isinstance(data.get(what), dict) or data[what].get("value") is None:
+                raise ValueError(f"no {what!r}")
+            self.values[what] = Value(what, data[what])
+        if not 0 < self.get("inner") <= self.get("outer"):
+            raise ValueError("the inner edge of a ring lies outside of its outer one")
+        through = (data.get("lets-through") or {}).get("value")
+        if through is not None and not (isinstance(through, (int, float)) and 0 <= through <= 1):
+            raise ValueError("lets-through is no share between 0 and 1")
+        self.through = through or 0
+
+    def reach(self, body):
+        """Its edges in radii of the body that it lies around."""
+        return tuple(self.get(edge) / body.get("radius") for edge in EDGES)
+
+    def span(self):
+        """Its edges in the unit that suits them."""
+        inner, outer = (self.get(edge) for edge in EDGES)
+        return f"{digits(inner / AU)} to {digits(outer / AU)} au" if outer > 1.5e10 else f"{inner / 1e3:,.0f} to {outer / 1e3:,.0f} km"
+
+
+def across(rings, body):
+    """From the inmost edge to the outmost one, in radii of the body, as it stands in a table."""
+    inner, outer = (f"{pick(ring.reach(body)[i] for ring in rings):.2f}" for i, pick in enumerate((min, max)))
+    return rings[0].values["outer"].sign + (inner if inner == outer else f"{inner}-{outer}")
+
+
 def label(what):
     return what if what in WORDS else QUANTITIES[what][0]
 
@@ -160,13 +195,15 @@ class System:
     """The bodies of one file, with its title. A line without an id speaks of the whole file."""
 
     def __init__(self, lines, name=""):
-        self.about, self.bodies = {}, []
+        self.about, self.bodies, self.rings = {}, [], []
         for number, line in enumerate(lines, 1):
             if not line.strip():
                 continue
             try:
                 data = json.loads(line)
-                if "id" in data:
+                if "id" in data and data.get("kind") == "ring":
+                    self.rings.append(Ring(data))
+                elif "id" in data:
                     self.bodies.append(Body(data))
                     self.about.setdefault("seed", data.get("seed"))
                 else:
@@ -177,8 +214,17 @@ class System:
                 raise ValueError(f"line {number}: {e}") from None
         if not self.bodies:
             raise ValueError("no body in the data")
-        if len({b.id for b in self.bodies}) < len(self.bodies):
+        ids = {b.id for b in self.bodies}
+        if len(ids | {ring.id for ring in self.rings}) < len(self.bodies) + len(self.rings):
             raise ValueError("two bodies with one id")
+        for ring in self.rings:
+            if ring.parent not in ids:
+                raise ValueError(f"the ring {ring.id} lies around {ring.parent}, which is not there")
+        self.inside = {}  # what circles each body
+        for b in self.bodies:
+            self.inside.setdefault(b.parent, []).append(b)
+        for around in self.inside.values():
+            around.sort(key=lambda b: (b.get("distance") or 0, b.id))
         self.seed = self.about.get("seed")
         title = f"Seed {self.seed}" if self.seed is not None and name in ("", f"seed-{self.seed}") else name
         self.title = printable(self.about.get("title", title + (f", kept {self.about['kept']}" if "kept" in self.about else "")))
@@ -204,7 +250,11 @@ class System:
 
     def around(self, body):
         """What circles a body, from the inside out."""
-        return sorted((b for b in self.bodies if b.parent == body.id), key=lambda b: (b.get("distance") or 0, b.id))
+        return self.inside.get(body.id, [])
+
+    def rings_of(self, body):
+        """The rings of a body, from the inside out."""
+        return sorted((ring for ring in self.rings if ring.parent == body.id), key=lambda ring: (ring.get("inner"), ring.id))
 
     def roots(self):
         ids = {b.id for b in self.bodies}

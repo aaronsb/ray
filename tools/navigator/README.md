@@ -24,26 +24,39 @@ The chosen body stands at the left, what circles it in a line to the right from 
 - **Sizes** follow the radius to the power of .4, so ten times as large is drawn 2.5 times as large, in one figure for all bodies.
 - **Distances** stand on a scale above the bodies, and a line leads from each place on it down to the body in its column. The scale is true but for its cuts. The widest gap is cut out if it takes more than 40 % of the scale and squeezes others to less than 30 pixels, and torn edges show where, with the length that is missing.
 - **Signs** at a body: its axis with an arrow for the way the near side moves, or a small triangle if it always turns one side to what it circles, and a second ring if air can stay.
+- **Rings** lie around a body, half of each behind it and half before it. They lean with its equator, and their edges are true in radii of that body. The hatching says ice or rock. A ring that lets more than 90 % of the light through keeps its edges only, and a narrow one is a single line. A ring that reaches further than 4 radii, such as a belt around a star, is named below the table and not drawn.
 - **Known and made up:** where the place of at least one planet is given, a body of which nothing is given has a dashed outline. In a system that is all made up, nothing is dashed.
 - **Origin of a value:** one without a sign is given, by a person or by a measurement. `*` is drawn from the seed, `=` follows from others, and `^` marks a mass that follows from a given `least-mass` and the angle of view. Where only a limit is given and no value, it stands as `>` or `<`. `-` does not apply, and `?` says that a relation was used beyond its range.
 - **Makers of the data:** if the data name their `sources`, the figure gives them credit in its last lines.
 
+A ring is a line of the data like any body, with `kind` "ring", the `parent` it lies around, and its edges `inner` and `outer` from the middle of that body in km or au. `class` and `lets-through`, a share from 0 to 1, may be missing. It has no tilt of its own. `--at` with a ring shows the body it lies around.
+
 `--plates FOLDER` puts pictures into the row of squares, one file `ID.png` for each body. A body without a file keeps an empty square, so pictures may come one after another. A picture with a PNG text named `guessed` gets a broken square frame, and the figure says what is guessed. `--above` puts the row over the figure.
+
+## A long strip
+
+A body can have a hundred others around it. No column gets narrower than 82 pixels, and if they do not all fit, the figure shows a part of a longer strip. The body at the left stays, and everything else moves as one: scale, bodies, pictures and table. Torn edges show where the strip goes on, and how many bodies lie there. `--from 3.5` begins in the middle of the fourth column. The scale holds the part in view, while sizes and heights follow from the whole strip, so nothing jumps while somebody pans. Only what shows is drawn.
+
+A filter hands over a file with one id on a line. `--hide FILE` leaves these bodies out, and the figure says how many. `--back FILE` lets them step back: they stay in their places, but pale.
+
+## For a window
 
 `--width` sets the width of the figure, and the height follows. `--mode svg` writes the light one as an SVG.
 
 `--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked:
 
 ```json
-{"format": "ray.map", "version": 1, "width": 1280, "height": 756, "at": "p4", "outward": "star",
+{"format": "ray.map", "version": 1, "width": 1280, "height": 756, "at": "p4", "outward": "star", "strip": null, "hidden": 0,
  "bodies": [{"id": "p4.m1", "name": "p4.m1", "kind": "moon", "parent": "p4", "around": 0}],
  "places": [{"what": "plate", "body": "p4.m1", "file": "p4.m1.png", "drawn": false, "x": 364, "y": 354, "width": 130, "height": 130}]}
 ```
 
 - **`at`** is the body at the left, and `outward` the one it circles, or null.
 - **`bodies`** has each body of the figure once, with the number of bodies `around` it.
-- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, name, plate, breadcrumb or torn.
+- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, ring, name, plate, breadcrumb, torn or edge. A ring has a rectangle at each of its two ends.
 - **A plate** names its `file` also if it is not there yet, and `drawn` says whether the figure holds it. `guessed` has the words of a guess.
+- **`strip`** is null if all bodies fit. Otherwise it says which column the figure begins `from`, how many `columns` are in view `of` how many, how many pixels a `column` takes, and between which `left` and `right` they move. A drag by d pixels leads to `from` - d / `column`. At a torn edge stands a place named edge with its `side` and the `count` of bodies beyond.
+- **`hidden`** counts the bodies left out, and those that step back have `back`.
 - **A cut** (torn) has `before`, the body behind it, and `cut`, its length in meters.
 
 ## For tuning the generator
@@ -67,5 +80,7 @@ Between rows of one system a line joins each body with itself, and it stands upr
 ## What it does not do yet
 
 - There is no window. The figure is a picture, and the map says what was clicked.
-- Rings, a second star, and orbits that are not round are not drawn.
+- A second star and orbits that are not round are not drawn.
+- The rows for tuning leave out rings.
+- The figure needs a radius for each body and takes distance as the order along the line. Data without them, such as a family over some generations, get a table only.
 - At most eight minors stand in a column, and the figure says how many more there are.

@@ -52,6 +52,17 @@ def small():
                   body("d.m1", "moon", "d", orbit=.003, radius=.3, escape=2, **{"class": value("ice and rock"), "air": value("lost")}))
 
 
+def ring(id, parent, inner, outer, unit="km", through=None, **more):
+    return {"id": id, "kind": "ring", "parent": parent, "inner": value(inner, unit, "stated"), "outer": value(outer, unit, "stated"),
+            "class": value("ice and rock"), **({} if through is None else {"lets-through": value(through)}), **more}
+
+
+def ringed(*rings, tilt=30, at=None, ids="abc"):
+    """Bodies of 10,000 km around a star, with rings at the middle one."""
+    bodies = [body(id, "planet", "s", radius=10000 / 6371, orbit=i + 1, tilt=tilt, **{"class": value("giant")}) for i, id in enumerate(ids)]
+    return Scope(system(body("s", "star", radius=100), *bodies, *rings), at)
+
+
 def texts(figure):
     return [step[3] for step in figure.steps if step[0] == "text"]
 
@@ -217,7 +228,8 @@ class OneFigure(unittest.TestCase):
                 x, y = place["x"] + place["width"] // 2, place["y"] + place["height"] // 2
                 on_top = [p for p in made["places"] if p["x"] <= x < p["x"] + p["width"] and p["y"] <= y < p["y"] + p["height"]][-1]
                 self.assertIs(on_top, place)
-                self.assertIn(place.get("body", place.get("before")), ids)
+                if place["what"] != "edge":
+                    self.assertIn(place.get("body", place.get("before")), ids)
                 self.assertLessEqual(place["x"] + place["width"], made["width"])
                 self.assertLessEqual(place["y"] + place["height"], made["height"])
 
@@ -245,12 +257,183 @@ class OneFigure(unittest.TestCase):
 
     def fits(self, scope, width):
         self.assertGreater(max(scope.xs), width - 180)
-        for text, x, anchor in [(s[3], s[1], s[4]) for s in scope.g.steps if s[0] == "text"]:
+        inside = False  # what is cut at the edge of the strip may go beyond it
+        for step in scope.g.steps:
+            inside = step[1] is not None if step[0] == "only" else inside
+            if step[0] != "text" or inside:
+                continue
+            _, x, _, text, anchor, *_ = step
             self.assertLessEqual(x + Figure.wide(text) * {"start": 1, "middle": .5, "end": 0}[anchor], width, text)
+
+    def test_a_body_without_a_size_is_an_error_in_words(self):
+        with self.assertRaisesRegex(ValueError, "b has no radius"):
+            Scope(system(body("s", "star"), body("b", "planet", "s") | {"radius": None}))
 
     def test_the_figure_knows_no_planets(self):
         code = (HERE / "scope.py").read_text().split('"""', 2)[2]
         self.assertNotRegex(code, "planet|moon")
+
+
+class Rings(unittest.TestCase):
+    def arcs(self, scope):
+        return [step for step in scope.g.steps if step[0] == "path" and len(step[1]) == 41 and step[2] in KINDS]
+
+    def test_a_ring_leans_with_the_equator_and_is_true_in_radii(self):
+        for tilt in (0, 30, 98, 177):
+            scope = ringed(ring("b.ring", "b", 15000, 25000), tilt=tilt)
+            x, radius = scope.xs[1], scope.size(scope.majors[1])
+            arcs = self.arcs(scope)
+            self.assertEqual(len(arcs), 4)  # two edges, half of each behind the body
+            y = next(p["y"] + p["height"] / 2 for p in scope.places if p["what"] == "body" and p["body"] == "b")
+            for arc, edge in zip(arcs, (1.5, 2.5, 1.5, 2.5)):
+                (x0, y0), (x1, y1) = arc[1][0], arc[1][-1]
+                self.assertAlmostEqual(math.dist((x0, y0), (x1, y1)) / 2, edge * radius, 5)
+                self.assertAlmostEqual((x0 + x1) / 2, x, 0)
+                self.assertAlmostEqual(math.degrees(math.atan2(y1 - y0, x1 - x0)) % 180, tilt % 180, 5)
+            self.assertLess(arcs[0][1][20][1], y)     # the half behind lies above the middle,
+            self.assertGreater(arcs[2][1][20][1], y)  # and the one before it below, whatever the tilt
+
+    def test_the_body_lies_between_the_halves_of_its_ring(self):
+        scope = ringed(ring("b.ring", "b", 15000, 25000))
+        order = ["body" if len(step[1]) == 81 else "ring" for step in scope.g.steps if step[0] == "path" and step[4]
+                 and step[4].endswith("tint") and abs(sum(x for x, _ in step[1]) / len(step[1]) - scope.xs[1]) < 30]
+        self.assertEqual(order[:3], ["ring", "body", "ring"])
+
+    def test_a_ring_meets_nothing_beside_it(self):
+        for rings in ([ring("b.r", "b", 20000, 39000)], [ring(f"{id}.r", id, 20000, 39000) for id in "abcdefghi"]):
+            scope = ringed(*rings, tilt=0, ids="abcdefghi")
+            spans = [(x - scope.size(b) * scope.reach(b)[0], x + scope.size(b) * scope.reach(b)[0]) for b, x in zip(scope.majors, scope.xs)]
+            for left, right in zip(spans, spans[1:]):
+                self.assertGreater(right[0] - left[1], 10)
+        self.assertGreaterEqual(min(x for arc in self.arcs(ringed(ring("b.r", "b", 20000, 39000), at="b")) for x, _ in arc[1]), 23.9)
+
+    def test_ice_and_rock_and_thin_ones_look_different(self):
+        def ways(**more):
+            """The directions of the lines within reach of the body, 1 for down to the right."""
+            scope = ringed(ring("b.r", "b", 15000, 25000, **more))
+            lines = [s[1] for s in scope.g.steps if s[0] == "path" and len(s[1]) == 2 and s[2] in ("ice", "rock") and abs(s[1][0][0] - scope.xs[1]) < 120]
+            return {way: sum((q[0] - p[0]) * (q[1] - p[1]) * way > 0 for p, q in lines) for way in (1, -1)}
+        ice, rock, thin = ways(), ways(**{"class": value("rock")}), ways(through=.95)
+        self.assertGreater(min(ice.values()), 5)
+        self.assertEqual((rock[1], rock[-1] > 5), (0, True))
+        self.assertEqual(thin, {1: 0, -1: 0})
+        self.assertEqual(len(self.arcs(ringed(ring("b.r", "b", 20000, 20100)))), 2)  # one line where the edges are one
+
+    def test_a_ring_is_a_body_for_a_click_and_none_in_the_rows(self):
+        scope = ringed(ring("b.ring", "b", 15000, 25000), ring("b.far", "b", 60000, 90000), ring("belt", "s", 2.1, 3.3, "au"))
+        made = scope.map()
+        self.assertEqual([p["what"] for p in made["places"] if p.get("body") == "b.ring"], ["ring", "ring"])
+        self.assertEqual(next(b for b in made["bodies"] if b["id"] == "b.ring"), {"id": "b.ring", "name": "b.ring", "kind": "ring", "parent": "b", "around": 0})
+        for place in (p for p in made["places"] if p["what"] == "ring"):
+            x, y = place["x"] + place["width"] // 2, place["y"] + place["height"] // 2
+            self.assertIs([p for p in made["places"] if p["x"] <= x < p["x"] + p["width"] and p["y"] <= y < p["y"] + p["height"]][-1], place)
+        said = texts(scope.g)
+        self.assertIn("1.50-2.50", said)
+        self.assertIn("Too wide to draw at this size: belt, 2.10 to 3.30 au, b.far, 60,000 to 90,000 km.", said)
+        self.assertNotIn("b.ring", wells.table(scope.system))
+        self.assertEqual([b.id for b in scope.majors], ["a", "b", "c"])
+
+    def test_a_ring_is_shown_at_its_body(self):
+        made = ringed(ring("b.ring", "b", 15000, 25000), at="b.ring").map()
+        self.assertEqual((made["at"], made["outward"]), ("b.ring", "b"))
+        self.assertEqual([p["body"] for p in made["places"] if p["what"] == "breadcrumb"], ["s", "b", "b.ring"])
+
+    def test_wrong_rings_say_why(self):
+        for wrong, why in ((ring("r", "b", 3, 2), "outside"), (ring("r", "q", 2, 3), "not there"), (ring("b", "b", 2, 3), "one id"),
+                           (ring("r", "b", 2, 3, through=1.5), "share"), (ring("r", "b", None, 3), "inner"), (ring("r", None, 2, 3), "parent")):
+            with self.assertRaisesRegex(ValueError, why):
+                ringed(wrong)
+
+
+def many(count=100, **options):
+    """A planet with so many moons, the first ones close together and one of them large."""
+    moons = [body(f"m{i}", "moon", "p", radius=9 if i == 60 else .05 + .3 * (i % 7 == 3), orbit=.001 * 1.05 ** i, day=20, year=30, **{"class": value(("rock", "ice and rock")[i % 2])})
+             for i in range(count)]
+    return Scope(system(body("p", "planet", radius=11, **{"class": value("giant")}), *moons), **options)
+
+
+class Strip(unittest.TestCase):
+    def spots(self, scope, what="body"):
+        return {p["body"]: p["x"] + p["width"] / 2 for p in scope.places if p["what"] == what}
+
+    def test_a_hundred_bodies_go_on_beyond_the_edge(self):
+        made = many().map()
+        self.assertEqual({k: made["strip"][k] for k in ("from", "of", "column", "left", "right")}, {"from": 0, "of": 100, "column": 82, "left": 264, "right": 1256})
+        self.assertEqual([(p["side"], p["count"]) for p in made["places"] if p["what"] == "edge"], [("behind", 88)])
+        said = texts(many(start=40.6).g)
+        self.assertIn("41 before", said)
+        self.assertIn("47 more", said)
+        self.assertEqual([p["side"] for p in many(start=1e9).places if p["what"] == "edge"], ["before"])
+        self.assertIsNone(Scope(small()).map()["strip"])
+
+    def test_everything_moves_as_one(self):
+        """A drag by some pixels moves all that belongs to a body by as many."""
+        one, two = many(start=30), many(start=30 + 25 / 82)
+        for what in ("body", "plate", "name"):
+            a, b = self.spots(one, what), self.spots(two, what)
+            whole = [id for id in a if id in b and 330 < a[id] < 1150 and id != "p"]
+            self.assertGreater(len(whole), 7)
+            for id in whole:
+                self.assertLessEqual(abs(a[id] - b[id] - 25), 1, (what, id))
+            if what != "name":
+                self.assertEqual(a["p"], b["p"])
+        columns = {step[3]: step[1] for step in two.g.steps if step[0] == "text" and step[3] in self.spots(two)}
+        self.assertTrue(all(abs(x - two.xs[int(id[1:])]) < .01 for id, x in columns.items() if id != "p"))
+
+    def test_nothing_jumps_while_one_pans(self):
+        views = [many(start=i / 4) for i in range(0, 352, 7)]
+        self.assertEqual({(v.g.height, v.scale) for v in views}, {(views[0].g.height, views[0].scale)})
+        lines = {next(p["y"] for p in v.places if p["what"] == "body" and p["body"] == "p") for v in views}
+        self.assertEqual(len(lines), 1)
+
+    def test_the_scale_stays_true_in_every_part(self):
+        for start in (0, 7.3, 50, 88):
+            scope = many(start=start)
+            dots = [step[2] for step in scope.g.steps if step[0] == "mark" and step[1] == "dot"]
+            seen = [b for b, x in zip(scope.majors, scope.xs) if 264 < x < 1256]
+            self.assertEqual(len(dots), len(seen))
+            ratios = [(dots[i + 1] - dots[i]) / (seen[i + 1].get("distance") - seen[i].get("distance")) for i in range(len(seen) - 1)]
+            self.assertLess(max(ratios) / min(ratios), 1.001)
+            self.assertTrue(263 < min(dots) < 400 and 1150 < max(dots) < 1256, dots)  # it holds the part in view and no more
+            self.assertEqual(start > 0 and [p for p in scope.places if p["what"] == "torn"], [] if start else False)
+
+    def test_only_what_shows_is_drawn(self):
+        self.assertLess(len(many(1000, start=500).g.steps), 1.3 * len(many(30, start=10).g.steps))
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "m90.png").write_text("no picture")  # it would fail if anybody read it
+            many(plates=folder)
+
+    def test_the_strip_is_cut_at_its_edges(self):
+        scope = many(start=20.3)
+        kept = np.asarray(scope.g.pixels())
+        page = tuple(kept[2, 2])
+        self.assertTrue((kept[90:380, 1264:] == page).all())
+        scope.g.steps = [s for s in scope.g.steps if s[0] != "only"]
+        self.assertFalse((np.asarray(scope.g.pixels())[90:380, 1264:] == page).all())
+        scope = many(start=20.3)
+        self.assertEqual(scope.g.paper().count("<g clip-path"), scope.g.paper().count("</g>"))
+
+    def test_places_in_a_strip_can_be_hit(self):
+        for start in (0, 3.5, 40.2, 88):
+            made = many(start=start).map()
+            for place in made["places"]:
+                x, y = place["x"] + place["width"] // 2, place["y"] + place["height"] // 2
+                self.assertIs([p for p in made["places"] if p["x"] <= x < p["x"] + p["width"] and p["y"] <= y < p["y"] + p["height"]][-1], place)
+
+    def test_what_does_not_match_closes_up_or_steps_back(self):
+        without = {f"m{i}" for i in range(100) if i % 10}
+        hidden = many(hide=without)
+        self.assertEqual([b.id for b in hidden.majors], [f"m{i}" for i in range(0, 100, 10)])
+        self.assertEqual((hidden.map()["hidden"], hidden.map()["strip"]), (90, None))
+        self.assertIn("90 hidden, since they do not match.", texts(hidden.g))
+        back = many(back=without)
+        self.assertEqual(back.xs, many().xs)
+        self.assertEqual({b["id"] for b in back.map()["bodies"] if not b.get("back")}, {"p", "m0", "m10"})
+        pale = {step[3] for step in back.g.steps if step[0] == "text" and step[5] == "faint"}
+        self.assertTrue({"m1", "m9"} <= pale and not {"m0", "m10", "p"} & pale)
+        below = Scope(small(), hide={"d.m1"})
+        self.assertEqual((below.hidden, below.minors["d"]), (1, []))
+        self.assertEqual(Scope(small(), hide={"d"}).hidden, 2)
 
 
 class Wells(unittest.TestCase):
@@ -314,6 +497,17 @@ class Program(unittest.TestCase):
             with Image.open(f"{folder}/a-dark.png") as picture:
                 self.assertEqual(picture.size, (made["width"], made["height"]))
             self.assertEqual(made["at"], "p4")
+
+    def test_a_part_of_a_strip_with_a_filter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "back").write_text("p5\np1\n")
+            Path(folder, "hide").write_text("p13\n")
+            done = self.run_it(str(KEPT), "--from", "1.5", "--width", "960", "--back", f"{folder}/back", "--hide", f"{folder}/hide",
+                               "--mode", "dark", "--draw", f"{folder}/a", "--map", f"{folder}/a.json")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            made = json.loads(Path(folder, "a.json").read_text())
+            self.assertEqual((made["strip"]["of"], made["hidden"]), (9, 2))  # with its moon
+            self.assertAlmostEqual(made["strip"]["from"], 9 - 672 / 82)  # no further than to the end
 
     def test_faults_are_one_line(self):
         for arguments, text in ((["-"], '{"id":"a"}'), (["/no/such/file"], None), ([str(KEPT), "--at", "p99", "--draw", "/tmp/x"], None)):
