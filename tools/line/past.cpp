@@ -50,8 +50,11 @@ void Past::entry(const QJsonObject& e) {
     if (it == items.rend()) items.push_back({}), it = items.rbegin();
     if (e["open"].toBool() && !it->entry["open"].toBool()) it->open = true;
     it->entry = e;
+    const bool last = it == items.rbegin(), end = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - u(row);
     if (items.size() > most) items.erase(items.begin());
     arrange();
+    // A long answer shows from its beginning, unless somebody reads above.
+    if (last && end) reveal(items.back());
 }
 
 int Past::note(const QString& text) {
@@ -134,7 +137,8 @@ void Past::arrange(bool follow) {
         return at;
     };
     for (; item < int(items.size()); ++item) {
-        const auto& i = items[item];
+        auto& i = items[item];
+        i.top = i.bottom = y;
         if (!shows(i)) continue;
         if (i.entry.isEmpty()) {
             if (!i.picture.isNull()) {
@@ -172,8 +176,8 @@ void Past::arrange(bool follow) {
                 middle = bottom + u(6);
             }
         }
-        for (const auto& n : e["notes"].toArray()) middle += text(u(words), middle, n.toString(), thin, small) + u(small);
-        y = std::max(top + u(row), middle - u(row / 2));
+        for (const auto& n : e["notes"].toArray()) middle += text(u(typed ? words : words + name), middle, n.toString(), thin, small) + u(small);
+        i.bottom = y = std::max(top + u(row), middle - u(row / 2));
     }
     tall = y + u(4);
     bar->setPageStep(viewport()->height()), bar->setSingleStep(u(small));
@@ -251,7 +255,12 @@ void Past::mouseReleaseEvent(QMouseEvent* e) {
     if (!s) return;
     if (s->what == 2) return copy ? copy(s->text) : void();
     auto& i = items[s->item];
-    (s->what ? i.rest : i.open) ^= true;
-    // The row under the hand stays where it is.
+    const bool rest = s->what;
+    (rest ? i.rest : i.open) ^= true;
     arrange(false);
+    if (rest ? i.rest : i.open) reveal(i);
+}
+void Past::reveal(const Item& i) {
+    auto* bar = verticalScrollBar();
+    bar->setValue(std::min(i.top, std::max(bar->value(), i.bottom + u(4) - viewport()->height())));
 }

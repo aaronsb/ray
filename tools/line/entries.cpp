@@ -10,7 +10,7 @@ constexpr int most = 400;
 
 QString figures(double v) {
     const double size = std::abs(v);
-    if (size >= 1000 && size < 1e7) return QLocale::c().toString(v, 'f', 0);
+    if (size >= 1000 && size < 1e7) return QLocale(QLocale::English, QLocale::UnitedStates).toString(v, 'f', 0); // 690,948
     return QString::number(v, 'g', size < 1000 && size >= 1 ? 4 : 3);
 }
 // A value as a table shows it. A star is measured by the sun, and in km.

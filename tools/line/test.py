@@ -238,6 +238,7 @@ def entries(folder):
     rows = table["rows"]
     assert table["columns"] == ["body", "value", "before", "after"] and ["star", "class", "G", "K"] in rows[:table["first"]] and ["p12", "water", "may be liquid", "frozen"] in rows[:table["first"]]
     assert {r[0] for r in rows[:table["first"]]} == {"star", "p12"} and len({tuple(r[:2]) for r in rows}) == len(rows) > 100
+    assert ["star", "radius", "690,948 km", "461,804 km"] in rows
     # What the summary leaves out: all but the class, the light, the water, and the mass that was stated.
     assert less["more"] == len(rows) - 4 and table["bodies"] == len({r[0] for r in rows[table["first"]:]})
     first, second = changed(lines, "bodies")[:2]

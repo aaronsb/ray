@@ -2,6 +2,7 @@
 #include "panes.h"
 #include <QAbstractScrollArea>
 #include <QImage>
+#include <QMouseEvent>
 
 // The history as the window draws it: what somebody typed after the sign of the
 // prompt, what a pane did after its name, and a caret in a square where an entry
@@ -28,6 +29,7 @@ class Past : public QAbstractScrollArea {
         QString note;
         QImage picture;
         bool open = false, rest = false; // rest: also the rows that matter less
+        int top = 0, bottom = 0;
     };
     struct Piece { // what stands where
         enum Kind { Words, Line, Caret, Swatch, Picture } kind;
@@ -50,9 +52,11 @@ class Past : public QAbstractScrollArea {
     int u(double figure) const { return int(std::lround(figure * unit())); }
     bool shows(const Item& item) const;
     void arrange(bool follow = true);     // follow: stay at the end if it shows
+    void reveal(const Item& item);        // as much of it as there is room for, its beginning first
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override { arrange(); }
     void scrollContentsBy(int, int) override { viewport()->update(); }
+    void mousePressEvent(QMouseEvent* e) override { e->accept(); } // or the release goes elsewhere
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void leaveEvent(QEvent*) override { hover = -1, viewport()->update(); }

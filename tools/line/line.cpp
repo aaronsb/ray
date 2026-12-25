@@ -233,11 +233,11 @@ Line::Line() {
              if (!Ray::knows(w[1])) return "Ray has no word " + w[1] + ". help ray lists them.";
              return ray ? ray->run(w.mid(1).join(' ')) : "Ray is not here.";
          }},
-        {"show", "show [NUMBER]", "All that an answer holds, by the number behind it. Alone, it takes the last one that has more to say. With a word it is Ray's own show.", none,
+        {"show", "show [NUMBER]", "All that an answer holds, by the number behind it. Alone, it takes the last one that has more to say.", none,
          [this](const QStringList& w, QString& said) -> QString {
              bool number = w.size() < 2;
              const int id = w.value(1).toInt(&number) * (w.size() > 1);
-             if (w.size() > 1 && !number) return !Ray::knows(w[0]) ? w[1] + " is no number." : ray ? ray->run(w.join(' ')) : "Ray is not here."; // Ray has a word like this, too
+             if (w.size() > 1 && !number) return w[1] + " is no number.";
              said = entries.text(id);
              answer.open = true;
              return said.isEmpty() ? w.size() > 1 ? "There is no answer " + w[1] + "." : "No answer has more to say." : QString();
