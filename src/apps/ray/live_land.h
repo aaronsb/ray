@@ -219,6 +219,15 @@ struct RayRenderer::LiveLand {
     VkDeviceMemory spareMemory{};
     char* spareMap = nullptr;
     Frame next; // that the maps in work are for
+    // Two maps of clouds, one of which may still be fading out.
+    struct CloudMap {
+        Frame sky; // the clouds stood so
+        QVector3D sun;
+        float u = 0, v = 0, cell = 1;
+    } cloudMaps[2];
+    int cloudMap = -1; // the one in use, none at first
+    QElapsedTimer fading;
+    void fadeClouds(VkCommandBuffer cmd);
     void refreshMaps(VkCommandBuffer cmd, bool first);
     void move(VkCommandBuffer cmd, const Frame& to);
     void recast(const Frame& from, const Frame& to, const Vec& eyeAt);

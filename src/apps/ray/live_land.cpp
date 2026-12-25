@@ -666,6 +666,8 @@ void RayRenderer::LiveLand::arrive(VkCommandBuffer cmd) {
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 4, &none, r.m_worldTree->hillStart + 12);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 0);
         updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, 12, far, 16);
+        cloudMap = -1, fading.invalidate(); // the last map is of another place
+        fadeClouds(cmd);
         dropMaps = !maps.empty();
         cloudReach = 0, mappedAt = 0; // which asks for maps at once
     }
@@ -859,6 +861,7 @@ void RayRenderer::LiveLand::update(VkCommandBuffer cmd, QVector3D at) {
                 else ++it;
             }
     refreshMaps(cmd, first);
+    if (weather) fadeClouds(cmd);
     if (first && qEnvironmentVariableIsSet("RAY_LOG_LAND")) printf("land first frame %lld ms\n", begun.elapsed());
 }
 
@@ -1310,6 +1313,33 @@ void RayRenderer::LiveLand::fillClouds(const std::vector<Cast>& clouds, QVector3
     for (int k = 0; k < 2; ++k) memcpy(to + 16 + 16 * k + 12, &means[k], 4);
 }
 
+// Tells the shaders how the map of clouds lies in the scene of now, and for half
+// a second also the one before it. The scene and the wind have moved on since.
+void RayRenderer::LiveLand::fadeClouds(VkCommandBuffer cmd) {
+    constexpr float seconds = .5f;
+    float to[8][4]{{0, 0, 0, -1e9f}, {}, {}, {1, 0, float(r.m_worldTree->cloudCells[0]), 0}}; // off the map
+    const auto describe = [&](int which, float (*rows)[4]) {
+        const auto& map = cloudMaps[which];
+        const auto u = QVector3D::crossProduct(WorldTree::above, map.sun).normalized(), v = QVector3D::crossProduct(map.sun, u);
+        const auto corner = map.sky.toScene(sky.toWorld({0, 0, 0}));
+        const auto row = [&](float* out, const QVector3D& axis, float size, float from) {
+            for (int k = 0; k < 3; ++k) out[k] = QVector3D::dotProduct(map.sky.fromScene(sky, QVector3D(k == 0, k == 1, k == 2)), axis) / size;
+            out[3] = (QVector3D::dotProduct(corner, axis) - from) / size;
+        };
+        row(rows[0], u, map.cell, map.u + .5f * map.cell), row(rows[1], v, map.cell, map.v + .5f * map.cell), row(rows[2], map.sun, 1, 0);
+        rows[3][0] = map.cell, rows[3][2] = float(r.m_worldTree->cloudCells[which]);
+    };
+    if (cloudMap >= 0) describe(cloudMap, to);
+    if (fading.isValid()) {
+        const float past = std::min(1.f, fading.nsecsElapsed() * 1e-9f / seconds);
+        if (past >= 1) fading.invalidate();
+        describe(1 - cloudMap, to + 4);
+        to[3][1] = 1 - past * past * (3 - 2 * past);
+        r.settleLevels();
+    }
+    updateStorage(r.m_devFuncs, cmd, r.m_worldTree->canopy, sizeof(to), to, WorldTree::cloudMaps);
+}
+
 // Threads draw new maps into a second buffer, and the GPU copies them over.
 void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     auto& tree = *r.m_worldTree;
@@ -1380,6 +1410,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     }
     if (maps.empty()) return;
     if (!first && maps[0].wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    if (nextClouds && fading.isValid()) return; // only two fit
     maps[0].get();
     maps.clear();
     if (std::exchange(dropMaps, false)) return;
@@ -1400,7 +1431,13 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
     r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.shade, 1, &shadow);
     r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.canopy, 3, crown);
     if (nextClouds) {
-        const VkBufferCopy clouds[] = {{cloudStart, 16, 16}, {cloudStart + 16, head + cells, cloudBytes - 16}};
+        const bool before = cloudMap >= 0;
+        cloudMap = cloudMap == 0;
+        auto& map = cloudMaps[cloudMap];
+        map.sky = sky, map.sun = cloudSun;
+        memcpy(&map.u, spareMap + cloudStart, 12);
+        if (before && !r.m_capturePending) fading.start();
+        const VkBufferCopy clouds[] = {{cloudStart, 16, 16}, {cloudStart + 16, head + 16 * VkDeviceSize(tree.cloudCells[cloudMap]), cloudBytes - 16}};
         r.m_devFuncs->vkCmdCopyBuffer(cmd, spare, tree.canopy, 2, clouds);
     }
     b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;

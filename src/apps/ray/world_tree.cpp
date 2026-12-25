@@ -168,7 +168,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
 
 void RayRenderer::WorldTree::createCanopy() {
     constexpr int n = canopySide;
-    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.m_eyeAdapts ? 0.f : 1.f, r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}};
+    struct { float x, z, cell, haze, u, v, size, base, color[8][4], eye[4]; parametric::Suspension suspension[parametric::suspensionRows]; float maps[8][4]; } head{0, 0, 1, r.m_lights.haze(), 0, 0, 1, -1e9f, {}, {std::exp2(r.m_exposure), r.m_eyeAdapts ? 0.f : 1.f, r.m_land && r.m_land->weather ? 0.f : 1.f, r.sheetsAbove()}, {}, {{0, 0, 0, -1e9f}, {}, {}, {1, 0, float(n * n), 0}}};
     static_assert(sizeof(head) == canopyHead);
     std::copy_n(r.m_suspensions.begin(), std::min(r.m_suspensions.size(), std::size(head.suspension)), head.suspension);
     for (size_t i = 0; i < colors.size(); ++i) std::copy_n(colors[i].data(), 3, head.color[i]);
@@ -205,6 +205,9 @@ void RayRenderer::WorldTree::createCanopy() {
         head.size = 1.02f * std::max(high[0] - low[0], high[1] - low[1]) / (side - 8);
         head.u = low[0] - 4 * head.size;
         head.v = low[1] - 4 * head.size;
+        const auto row = [&](int k, const QVector3D& axis, float size, float from) { head.maps[k][0] = axis.x() / size, head.maps[k][1] = axis.y() / size, head.maps[k][2] = axis.z() / size, head.maps[k][3] = -from / size; };
+        row(0, u, head.size, head.u + .5f * head.size), row(1, v, head.size, head.v + .5f * head.size), row(2, sun, 1, 0);
+        head.maps[3][0] = head.size;
         const size_t first = cells.size();
         cells.resize(first + size_t(side) * side);
         std::vector<double> squares(size_t(side) * side); // too large for a float
@@ -237,8 +240,10 @@ void RayRenderer::WorldTree::createCanopy() {
     // tables of the air, and a map of the sky, as in field/air.glsl.
     const AirTables air(r.m_lights.haze());
     constexpr VkDeviceSize blocks = 480 * 271 * 16 * 16, map = 192 * 108 * 16;
-    const VkDeviceSize clouded = sizeof(head) + (n * n + 2048 * 2048ull + 256 * 256) * 16; // the map of clouds and its coarse level
-    r.createBuffer(clouded + blocks + air.cells.size() * 16 + map + hillBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
+    constexpr VkDeviceSize cloudMap = (2048 * 2048ull + 256 * 256) * 16; // the map of clouds and its coarse level
+    const VkDeviceSize clouded = sizeof(head) + n * n * 16 + cloudMap, all = clouded + blocks + air.cells.size() * 16 + map + hillBytes;
+    cloudCells = {uint32_t(n * n), uint32_t((all - sizeof(head)) / 16)};
+    r.createBuffer(all + (planet ? cloudMap : 0), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, canopy, canopyMemory);
     void* data = nullptr;
     if (r.m_devFuncs->vkMapMemory(r.m_window->device(), canopyMemory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) qFatal("Cannot map the canopy");
     memcpy(data, &head, sizeof(head));
