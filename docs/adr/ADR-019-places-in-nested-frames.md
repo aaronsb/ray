@@ -26,6 +26,7 @@ Later there may be more bodies: a moon, other planets, other stars. A double hol
 | Scene | at height 0 below the camera, or near it | east, up, south | 1 mm at 10 km, since these are floats |
 
 2. **Only the scene frame reaches the GPU.** Everything else is worked out in doubles and handed over relative to it. Today's `LandFrame` is this frame, and it already follows the camera. Its parent is the body.
+   The scene frame is nothing but the origin for drawing. The camera has its place and its turn in the frame of the body: three doubles and a quaternion in doubles. When the scene frame follows the camera, neither of them changes, so the picture cannot turn. The shaders get the top of the picture handed over and do not take it from the y of the scene.
 3. **Two places are compared in their nearest common ancestor frame.** To see a moon from a planet, both go up to the system and are subtracted there. Nothing goes further up than it has to, so the precision near the ground never depends on the size of the galaxy.
 4. **The camera belongs to the smallest body whose reach it is in,** and changes over with some slack, so that it does not switch back and forth. Its speed is converted as well. On the ground it turns with the body, and far away it does not.
 5. **One clock.** Turning bodies and orbits are functions of the time and not of the frames drawn, so a time is part of a place that is meant to look the same again.
@@ -42,11 +43,27 @@ Later there may be more bodies: a moon, other planets, other stars. A double hol
 - Heading is clockwise from north, pitch is up from the horizon, both in degrees. They may be left out.
 - More fields can follow as `;name=value`, first of all `;time=`. A reader ignores fields it does not know, and refuses an address when such a field is marked as necessary with `!`.
 
+## Up depends on the height
+
+A camera that knows only its azimuth and elevation has a pole straight below it, and that is where one looks to see the whole planet from space. The mouse stops there or spins the view, and each new scene frame gives the same view another roll. So what counts as up changes with the height above the ball:
+
+| Height | Horizon | Mouse | Keys |
+| --- | --- | --- | --- |
+| below 100 km | level against the ground below the eye | around the vertical, with a stop at 86 degrees | right along the ground, up away from it |
+| above 1,000 km | none, the camera is free | around the axes of the picture, with no stop | along the axes of the picture |
+
+In between, one goes over into the other with the logarithm of the height. Both heights are guesses until somebody has flown with them. A camera that comes down leaning levels itself, and only while it moves or turns: by about 33 degrees a second at most while it moves, and faster while the mouse turns it. One that rests keeps every bit, or a still picture would never settle.
+
+An address has no roll, so a view from one is level. Where it looks straight up or down, its heading is that of the top of the picture.
+
+**A known limit:** the walker, which moves the camera in flight as well, counts in floats of the scene frame. At a height of 5,000 km two such numbers lie half a meter apart, and at 60,000 km four meters. The camera adds up the steps in doubles, so nothing drifts, but slow motion that far out goes in steps of that size. Nobody can see that against a planet. It will show once something small is close by out there, such as a station or a moon to land on.
+
 ## What exists and what is missing
 
 | Part | State |
 | --- | --- |
 | Body and scene frame | `Planet` and `LandFrame`, for one body |
+| Place and turn of the camera in the frame of the body | `RayCamera` |
 | Address, a command to go there, and a display of where one is | `Place` and `Spot`, `goto` and `copy-address`. Pictures carry the address |
 | The body turns, and the sun is a place and not a direction | Missing. A scene gives the direction of its sun |
 | Tiles, clouds, air and light memory store which body they belong to | Missing. Radius and air are constants |
