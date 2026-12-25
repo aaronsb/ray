@@ -84,6 +84,14 @@ int main() {
             }
         printf("\n");
     }
+    // Beside a dark cloud or a dim sky the sun keeps its color. Only a glow above .6 whitens it.
+    for (float glow = .05f; glow < .6f; glow += .05f)
+        for (const float peak : {2.f, 20.f, 1000.f}) {
+            const float now = discChannel(0, glow, .3f * peak, peak), kept = .3f * pressPeak(peak);
+            check(std::abs(now - kept) < 1e-4f, "the sun keeps its color beside a dim sky", now - kept);
+        }
+    check(discChannel(0, 1, 300, 1000) > .95f, "beside a white glow the sun turns white", discChannel(0, 1, 300, 1000));
+    check(freePeak(1) > 8 && freePeak(1) < 10 && std::isfinite(freePeak(1.01f)), "the way back from white ends", freePeak(1));
     for (float light = .1f; light < 8; light *= 1.3f) check(std::abs(freePeak(pressPeak(light)) / light - 1) < .01, "the curve and its way back agree", freePeak(pressPeak(light)) / light);
     return bad != 0;
 }

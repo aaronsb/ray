@@ -153,6 +153,20 @@ def test_cloud_before_glass(directory):
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
+def test_glass_in_the_open(directory):
+    # The pass for glass that splits colors keeps them in the words that tell a
+    # later pass of the sun. Colors left there lit the crystals from behind. The
+    # cloud in the test above hides that.
+    source = Path("scenes/planet/crystals.scene")
+    shutil.copy(source.with_name("shard.obj"), directory)
+    scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
+    scene = re.sub(r"\(viewpoint .*\)\n", "", scene) + "(wind (speed 0) (azimuth 115))\n"
+    found = blocks(*(capture(directory, scene.replace("(dispersion 0.03)", "(dispersion %s)" % d), 80) for d in ("0", "0.0001")))
+    high = found[len(found) * 99 // 100]
+    print("glass in the open: mean %.2f, one in 100 above %.1f, worst %.1f" % (sum(found) / len(found), high, found[-1]))
+    assert high < 5 and found[-1] < 8, "glass that splits colors has light of its own"
+
+
 def test_sun_behind_cloud(directory):
     # A cloud lets a few in a thousand of the light by near its edge. The sun is
     # bright enough for that. It was pressed to white first, and lost there.
@@ -264,6 +278,6 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_mesh_under_roof,
-                     test_cloud_before_glass, test_sun_behind_cloud, test_sun_in_haze,
-                     test_cover_at_edge):
+                     test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
+                     test_sun_in_haze, test_cover_at_edge):
             test(Path(temp))

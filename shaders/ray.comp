@@ -2127,7 +2127,9 @@ void main() {
     }
     if (thisPass == 34u) { // after 7, which reads the colors of neighbors
         uint id = lensIndex(pixel);
-        if (lens[id].surface != 0u) lens[id].rg = lens[historyAt(id)].rg;
+        // The colors of glass were in these words, and pass 7 of
+        // splat_resolve.comp would take them for the sun.
+        if (lens[id].surface != 0u) { lens[id].rg = lens[historyAt(id)].rg; lens[id].work = 0u; }
         return;
     }
     if (thisPass == 7u) {
@@ -2260,8 +2262,10 @@ void main() {
                 lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
 #ifndef ROOM_FIELD
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.
-                lens[id].work = (pc.fieldFlags & 1048576u) != 0u ? packLight(exposed(discSeen)) : 0u;
-                if (lens[id].work != 0u) lens[id].blueRadius = floatBitsToUint(discDepth);
+                if ((pc.fieldFlags & 1048576u) != 0u) {
+                    lens[id].work = packLight(exposed(discSeen));
+                    if (lens[id].work != 0u) lens[id].blueRadius = floatBitsToUint(discDepth);
+                }
 #endif
                 // storeCenter() needs that place for the colors of glass.
                 if (fringing() && !antialiasing()) lens[historyAt(id)].rg = lens[id].rg;
