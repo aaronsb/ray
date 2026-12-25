@@ -113,9 +113,6 @@ Panel navigatorAt(const PanelPlace& place) {
 
 } // namespace
 
-const std::vector<PanelSource>& panels() {
-    static const std::vector<PanelSource> all{{"navigator", "Navigator", navigatorAt}};
-    return all;
-}
+PanelSource navigatorPanel() { return {"navigator", "Navigator", navigatorAt}; }
 
 } // namespace parametric

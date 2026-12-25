@@ -17,8 +17,16 @@ static void check(bool ok, const char* what) {
 }
 
 int main() {
-    check(panels().size() == 1 && panels()[0].id == "navigator", "there is one panel");
-    const auto& navigator = panels()[0].at;
+    const auto nothing = [](const PanelPlace&) { return Panel(); };
+    check(addPanel({"elsewhere", "From elsewhere", nothing}).empty(), "a panel from elsewhere can be added");
+    check(addPanel({"elsewhere", "Another", nothing}) == "There is a panel elsewhere already.", "but not two with one id");
+    check(!addPanel({"navigator", "Another", nothing}).empty() && !addPanel({"", "Nameless", nothing}).empty() && !addPanel({"empty", "Empty", nullptr}).empty(), "nor the navigator again, one without an id or one that shows nothing");
+    const auto find = [](const char* id) { return std::find_if(panels().begin(), panels().end(), [&](const auto& p) { return p.id == id; }); };
+    check(panels().size() == 2 && find("elsewhere") != panels().end(), "both are in the list");
+    const auto* before = panels().data();
+    check(!addPanel({"late", "Late", nothing}).empty() && panels().size() == 2 && panels().data() == before, "which is closed once somebody has read it");
+    if (find("navigator") == panels().end()) return printf("FAILED: there is no navigator\n"), 1;
+    const auto& navigator = find("navigator")->at;
     const auto start = navigator({"1", 43.6907387, -10.0435876, 500});
     printf("%s, %s\n", start.title.c_str(), start.words.c_str());
     for (const auto& r : start.rows) printf("  %-32s %s (%s)\n", r.name.c_str(), r.value.c_str(), r.from.c_str());

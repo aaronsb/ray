@@ -39,6 +39,12 @@ struct PanelSource {
     std::string id, name;
     std::function<Panel(const PanelPlace&)> at;
 };
+// All of them, the navigator first. The first call closes the list, since the
+// windows keep references to what is in it.
 const std::vector<PanelSource>& panels();
+// Adds one from elsewhere, at the start of the program and from its main
+// thread. Says why not if the id is taken or the list is closed, else nothing.
+std::string addPanel(PanelSource source);
+PanelSource navigatorPanel();
 
 } // namespace parametric

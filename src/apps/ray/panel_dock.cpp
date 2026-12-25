@@ -11,13 +11,16 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollArea>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
-#include <future>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <utility>
 
 using parametric::Panel;
 using parametric::PanelSource;
@@ -135,7 +138,7 @@ class PanelView : public QWidget {
 
   protected:
     void showEvent(QShowEvent*) override { look(), ask.start(); }
-    void hideEvent(QHideEvent*) override { ask.stop(); }
+    void hideEvent(QHideEvent*) override { ask.stop(), coming.reset(), asked.reset(); }
 
   private:
     const PanelSource& source;
@@ -146,25 +149,50 @@ class PanelView : public QWidget {
     ChartView chart;
     QTimer ask;
     std::optional<QString> asked; // what the panel on its way or on show is about
-    std::future<Panel> coming;
+    // An answer on its way. Whoever lets go of it never sees it, so one that
+    // comes late cannot take the place of what one looks at by then.
+    struct Answer {
+        QString address, subject;
+        std::mutex lock;
+        std::optional<Panel> panel;
+    };
+    std::shared_ptr<Answer> coming;
+    // What a place is about: the name before its numbers. Within one planet an
+    // answer for a place just left is still welcome.
+    static QString subjectOf(const QString& address) { return address.section('@', 0, 0); }
+    QString here() const { return address ? address() : QString(); }
 
-    void fetch() {
-        if (coming.valid() && coming.wait_for(std::chrono::seconds(0)) == std::future_status::ready) show(coming.get());
+    void fetch(const QString& now) {
+        if (coming && coming->subject != subjectOf(now)) coming.reset(), asked.reset();
+        if (!coming) return;
+        std::optional<Panel> panel;
+        if (std::lock_guard hold(coming->lock); true) panel.swap(coming->panel);
+        if (panel) show(*panel, std::exchange(coming, nullptr)->address);
     }
     void look() {
-        fetch();
-        if (coming.valid()) return;
-        const QString now = address ? address() : QString();
-        if (asked == now) return;
+        const QString now = here();
+        fetch(now);
+        if (coming || asked == now) return;
         asked = now;
         parametric::PanelPlace place;
         if (const auto at = Place::read(now.toStdString())) place = {at->body, at->latitude, at->longitude, at->height};
-        coming = std::async(std::launch::async, [&source = source, place] { return source.at(place); });
-        QTimer::singleShot(30, this, [this] { fetch(); }); // soon, and not only at the next tick. A new question waits for that, or a moving camera would bring one every 30 ms
+        coming = std::make_shared<Answer>();
+        coming->address = now, coming->subject = subjectOf(now);
+        QThreadPool::globalInstance()->start([answer = coming, &source = source, place] {
+            Panel panel;
+            try {
+                panel = source.at(place);
+            } catch (const std::exception& e) {
+                panel.note = source.name + " could not answer: " + e.what();
+            }
+            std::lock_guard hold(answer->lock);
+            answer->panel = std::move(panel);
+        });
+        QTimer::singleShot(30, this, [this] { fetch(here()); }); // soon, and not only at the next tick. A new question waits for that, or a moving camera would bring one every 30 ms
     }
-    void show(const Panel& panel) {
+    void show(const Panel& panel, const QString& about) {
         title.setText(text(panel.title)), title.setVisible(!panel.title.empty()), words.setText(text(panel.words)), words.setVisible(!panel.words.empty());
-        where.setText(asked.value_or(QString())), note.setText(text(panel.note));
+        where.setText(about), note.setText(text(panel.note));
         // A label lays the whole panel out anew when its text changes, and does nothing when it stays.
         while (labels.size() > panel.rows.size()) {
             for (auto* l : labels.back()) delete l;
