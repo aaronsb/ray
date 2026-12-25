@@ -1,5 +1,6 @@
 """Vulkan image checks for focus, reflections and diffuse bounce. Run from the project root with Pillow."""
 from pathlib import Path
+import json
 import math
 import re
 import subprocess
@@ -310,16 +311,20 @@ def test_slow_shaders(directory):
     """)
     seen = []
     for delay in ("0", "2500"):
-        image = directory / f"slow-{delay}.png"
-        run = subprocess.run(["./build/ray", "--debug", "--scene", str(scene), "--frames", "2", "--screenshot", str(image)],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=gpu.environment(RAY_SHADER_DELAY=delay), text=True, timeout=180)
+        image, early = (directory / f"{name}-{delay}.png" for name in ("slow", "early"))
+        run = subprocess.run(["./build/ray", "--debug", "--control-stdin", "--scene", str(scene), "--frames", "40", "--screenshot", str(image)],
+                             input=json.dumps(["save-image", str(early)]) + "\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=gpu.environment(RAY_SHADER_DELAY=delay), text=True, timeout=180)
         gpu.check(run, image)
         assert delay == "0" or ("Preparing the shaders" in run.stdout and "Shaders are ready" in run.stdout), run.stdout
-        assert "Frames: 2," in run.stdout or "Frames: 3," in run.stdout, run.stdout
-        with Image.open(image) as frame:
-            seen.append(frame.convert("RGB"))
-    assert seen[0].getpixel((seen[0].width // 2, seen[0].height // 2))[0] > 100
-    off = max(ImageStat.Stat(ImageChops.difference(*seen)).mean)
+        assert "Frames: 40," in run.stdout or "Frames: 41," in run.stdout, run.stdout
+        assert early.exists(), "the command from before the first picture was lost"
+        for path in (image, early):
+            with Image.open(path) as frame:
+                seen.append(frame.convert("RGB"))
+    middle = [frame.getpixel((frame.width // 2, frame.height // 2))[0] for frame in seen]
+    assert min(middle) > 100, f"a picture does not show the scene, {middle}"
+    off = max(ImageStat.Stat(ImageChops.difference(seen[0], seen[2])).mean)
     print("picture after slow shaders differs by", off)
     assert off < .1, "waiting for the shaders changed the picture"
 

@@ -277,15 +277,16 @@ bool RayRenderer::pipelinesReady(int milliseconds) {
     return true;
 }
 
-// A frame with a line of text, made of nothing but filled rectangles, since
-// there is no shader yet to draw it with.
-void RayRenderer::showPreparing() {
+bool RayRenderer::preparing() const {
+    return std::any_of(m_making.begin(), m_making.end(), [](const auto& m) { return m.pipeline.wait_for(std::chrono::seconds(0)) != std::future_status::ready; });
+}
+
+// A frame with a few words, made of nothing but filled rectangles, since there
+// may be no shader yet to draw it with.
+void RayRenderer::showNotice(const QString& text) {
     const QSize size = m_window->swapChainImageSize();
-    const int seconds = int(m_makingSince.elapsed() / 1000);
     std::vector<VkClearRect> marks;
-    if (seconds) { // not for a blink
-        static bool told = false;
-        if (!std::exchange(told, true)) printf("Preparing the shaders for this graphics card. The first start of a version can take minutes.\n"), fflush(stdout);
+    if (!text.isEmpty()) {
         QImage page(size, QImage::Format_Grayscale8);
         page.fill(0);
         QPainter painter(&page);
@@ -294,9 +295,7 @@ void RayRenderer::showPreparing() {
         font.setStyleStrategy(QFont::NoAntialias);
         painter.setFont(font);
         painter.setPen(Qt::white);
-        painter.drawText(page.rect().adjusted(size.width() / 20, 0, -size.width() / 20, 0), Qt::AlignCenter | Qt::TextWordWrap,
-                         QCoreApplication::translate("RayWindow", "Preparing the shaders for this graphics card.\nThe first start of a version can take minutes.\n\n%1:%2")
-                             .arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
+        painter.drawText(page.rect().adjusted(size.width() / 20, 0, -size.width() / 20, 0), Qt::AlignCenter | Qt::TextWordWrap, text);
         painter.end();
         for (int y = 0; y < size.height(); ++y) {
             const uchar* row = page.constScanLine(y);
@@ -325,7 +324,11 @@ void RayRenderer::showPreparing() {
     m_devFuncs->vkCmdEndRenderPass(cmd);
     m_window->frameReady();
     // Look again soon, without drawing at full speed beside the compiler.
-    QTimer::singleShot(100, m_window, [window = m_window] { window->requestUpdate(); });
+    if (!m_noticeAgain.isActive()) {
+        if (!m_noticeAgain.isSingleShot()) m_noticeAgain.callOnTimeout(m_window, [window = m_window] { window->requestUpdate(); });
+        m_noticeAgain.setSingleShot(true);
+        m_noticeAgain.start(100);
+    }
 }
 
 // Note the time at which all work so far has ended.
@@ -377,7 +380,8 @@ void RayRenderer::releaseSwapChainResources() {
 }
 
 void RayRenderer::releaseResources() {
-    pipelinesReady(-1); // no driver lets go of one half way
+    if (preparing()) printf("The driver still compiles shaders. Ray goes on when it is done.\n"), fflush(stdout);
+    pipelinesReady(-1);
     if (qEnvironmentVariableIsSet("RAY_LOG_DEVICE")) printf("Vulkan device released\n"), fflush(stdout);
     m_splatPass.reset();
     m_livePass.reset();
@@ -682,7 +686,15 @@ void RayRenderer::cancelExport() {
 }
 
 void RayRenderer::startNextFrame() {
-    if (!pipelinesReady(0)) return showPreparing();
+    if (!pipelinesReady(0)) {
+        const int seconds = int(m_makingSince.elapsed() / 1000);
+        if (!seconds) return showNotice({}); // no text for a blink
+        const auto why = QCoreApplication::translate("RayWindow", "Preparing the shaders for this graphics card.\nThis can take minutes the first time a scene of this kind is shown.");
+        if (!std::exchange(m_toldPreparing, true)) printf("%s\n", qPrintable(QString(why).replace('\n', ' '))), fflush(stdout);
+        return showNotice(why + QString("\n\n%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
+    }
+    // The first frame of a land takes seconds of its own.
+    if (m_land && !std::exchange(m_toldGrowing, true)) return showNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."));
     // Temporary repro hook: force repeated swapchain recreations mid-run
     if (getenv("RAY_TEST_RESIZE") && m_frameIndex > 0 && m_frameIndex % 20 == 0) {
         static const QSize sizes[] = {{1100, 800}, {1920, 1200}, {2400, 1500},
@@ -1892,6 +1904,7 @@ void RayRenderer::createCausticsPipeline() {
         if (!p) qWarning("Failed to create caustics compute pipeline");
         m_causticsPipeline = p;
         m_causticsActive = p != VK_NULL_HANDLE;
+        if (!p) dropSplatCaustics();
     });
 
     // Specialize away the reverse walk in the much wider forward pass.
@@ -1902,7 +1915,7 @@ void RayRenderer::createCausticsPipeline() {
             m_reversePipeline = p;
         });
     }
-    printf("  Caustics pipeline created%s\n", guide || m_solarMesh ? " with reverse guidance" : "");
+    printf("  Caustics pipeline requested%s\n", guide || m_solarMesh ? " with reverse guidance" : "");
 }
 
 // Without the slots that a land fills with ground, plants and clouds.

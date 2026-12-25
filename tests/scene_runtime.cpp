@@ -1245,6 +1245,22 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(&session, &next);
     app.processEvents();
     CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    // A viewer that cannot close yet keeps its scene until it can. Of several
+    // wishes the last one counts.
+    bool compiling = true;
+    session.busy = [&] { return compiling; };
+    const auto pass = [&](int milliseconds) {
+        QTimer::singleShot(milliseconds, &app, [&] { app.exit(); });
+        app.exec();
+    };
+    CHECK(session.open("scenes/optics/lens-study.scene") && session.open("scenes/optics/glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    compiling = false;
+    pass(600);
+    CHECK(loads == 4 && session.path.endsWith("glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 4);
     CHECK(session.open("scenes/physics/gumballs.scene"));
     auto* project = session.findChild<QTreeWidget*>("projectTree");
     auto* shade = session.findChild<QToolButton*>("projectToggle");

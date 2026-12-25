@@ -259,6 +259,7 @@ int main(int argc, char* argv[]) {
                              &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
+        session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         session.address = [&window] {
             auto* r = window.renderer();
