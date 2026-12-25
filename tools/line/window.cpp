@@ -13,8 +13,10 @@
 #include <QMainWindow>
 #include <QLoggingCategory>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QScreen>
+#include <QStyle>
 #include <QStyleHints>
 #include <QTabBar>
 #include <QVBoxLayout>
@@ -28,7 +30,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QCommandLineParser options;
     options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"light", "The one that draws the light. Without it, spectrum.py beside the other.", "file"}, {"tell", "For tests: print what each pane shows."},
-                        {"letters", "Pixels per pixel of a letter, in the history and in the line.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
+                        {"letters", "Pixels per pixel of a letter, for all text and for headings.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
     options.process(app);
     Link link;
     if (options.isSet("tell")) link.tell = [](const QString& text) { printf("%s\n", qPrintable(text)), fflush(stdout); };
@@ -116,8 +118,9 @@ int main(int argc, char** argv) {
     top->raise();
     QObject::connect(second, &QDockWidget::visibilityChanged, light, [light](bool is) { light->front(is); });
     QObject::connect(third, &QDockWidget::visibilityChanged, space, [space](bool is) { space->front(is); });
+    QObject::connect(side, &QDockWidget::visibilityChanged, drawing, [drawing](bool is) { if (std::exchange(drawing->valued, is) != is) drawing->draw(); });
     const auto names = [&] {
-        for (auto* bar : window.findChildren<QTabBar*>()) bar->setExpanding(false), bar->setFocusPolicy(Qt::NoFocus);
+        for (auto* bar : window.findChildren<QTabBar*>()) bar->setFont(letters::font(look.small, look.scale)), bar->setExpanding(false), bar->setFocusPolicy(Qt::NoFocus);
     };
     // A pane has a bar only while one moves panes about.
     bool bars = true;
@@ -187,6 +190,60 @@ int main(int argc, char** argv) {
         QTimer::singleShot(400, &window, [&window, to] { window.restoreState(to); });
     };
     drawing->trouble = light->trouble = [&](const QString& why) { line->note(why); };
+    // What a pane shows has to fit without scroll bars: the border above the line
+    // moves down for it, and if that is not enough the window grows, as far as the
+    // screen goes. Neither ever gets smaller by itself, or all would jump with each
+    // body, and a border that somebody has dragged stays where it is.
+    struct Hand : QObject {
+        bool dragged = false;
+        bool eventFilter(QObject* of, QEvent* e) override {
+            // The borders between the panes belong to the window itself.
+            if (e->type() == QEvent::MouseMove && of->isWidgetType() && static_cast<QMouseEvent*>(e)->buttons() & Qt::LeftButton) dragged = true;
+            return false;
+        }
+    } hand;
+    window.installEventFilter(&hand);
+    QHash<QWidget*, QSize> wants;
+    bool widened = false;
+    int tries = 0;
+    std::function<void()> once;
+    const std::function<void()> fit = [&] {
+        for (auto* dock : {top, second}) {
+            const QSize size = wants.value(dock);
+            if (size.isEmpty() || hand.dragged || dock->isFloating() || dock->visibleRegion().isEmpty()) continue;
+            const auto screen = window.screen()->availableSize() * .95;
+            const bool fixed = window.isMaximized() || window.isFullScreen();
+            // First the width: a figure has a least one, and the bar at its right side.
+            const int bar = window.style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 2, lacks = size.width() + bar - dock->width();
+            const int wide = lacks > 4 ? lacks + 8 : 0; // it takes what room there is, so only a real lack counts
+            if (wide && !std::exchange(widened, true)) {
+                const bool beside = !side->isHidden() && !side->isFloating();
+                const int spare = beside ? std::max(0, side->width() - values->minimumSizeHint().width()) : 0;
+                if (!fixed && wide > spare) window.resize(std::min(window.width() + wide - spare, std::max(window.width(), screen.width())), window.height());
+                if (beside) window.resizeDocks({dock, side}, {window.width() - values->minimumSizeHint().width(), values->minimumSizeHint().width()}, Qt::Horizontal);
+                QTimer::singleShot(100, &window, once); // with the sizes that came of it
+                return;
+            }
+            widened = false;
+            const int needs = size.height() + 1 + (wide ? bar : 0), more = needs - dock->height(), rest = below->isFloating() ? 0 : below->height();
+            if (more <= 0) continue;
+            const int grown = fixed ? 0 : std::clamp(more - std::max(0, rest - low()), 0, std::max(0, screen.height() - window.height()));
+            const int line = std::max(low() * 2 / 3, rest + grown - more), both = dock->height() + rest + grown;
+            const int tabs = window.height() - dock->height() - rest; // Qt counts the row of names as a part of the upper pane
+            window.resizeDocks({dock, below}, {both - line + std::max(0, tabs), line}, Qt::Vertical);
+            if (grown) window.resize(window.width(), window.height() + grown);
+            // The desktop gives a window its size later, and then the border may stand elsewhere.
+            if (tries++ < 3) QTimer::singleShot(100, &window, once);
+            return;
+        }
+        tries = 0;
+    };
+    once = fit;
+    drawing->drawn = [&, fit](const QSize& size) { wants[top] = size, tries = 0, QTimer::singleShot(0, &window, fit); };
+    light->drawn = [&, fit](const QSize& size) { wants[second] = size, tries = 0, QTimer::singleShot(0, &window, fit); };
+    for (auto* dock : {top, second}) QObject::connect(dock, &QDockWidget::visibilityChanged, &window, [&window, fit](bool is) { if (is) QTimer::singleShot(0, &window, fit); });
+    // The values take the width they need, and the figure has the rest.
+    if (!known && !side->isHidden()) QTimer::singleShot(50, &window, [&] { window.resizeDocks({top, side}, {window.width() - values->minimumSizeHint().width(), values->minimumSizeHint().width()}, Qt::Horizontal); });
     drawing->more = light->more = space->more = line->more = [&](QMenu& menu) {
         auto* arrange = menu.addMenu("Panes");
         for (auto* dock : panes)
@@ -208,28 +265,20 @@ int main(int argc, char** argv) {
         });
         apart->setCheckable(true), apart->setChecked(!together.isEmpty());
         arrange->addAction("As at first", [&] {
+            hand.dragged = false;
             back(first);
+            QTimer::singleShot(600, &window, fit); // after the sizes that come back
         });
-    };
-    // The first figure may ask for a larger window, as far as the screen goes.
-    bool sized = known;
-    drawing->drawn = [&](const QSize& size) {
-        if (std::exchange(sized, true) || window.isMaximized() || window.isFullScreen()) return;
-        int tabs = 0; // the row of tabs above the figure
-        for (const auto* bar : window.findChildren<QTabBar*>())
-            if (bar->isVisible()) tabs = std::max(tabs, bar->sizeHint().height() + 8); // 8: the margins in the style
-        const int wanted = size.height() + 1 + tabs + low();
-        window.resize(QSize(window.width(), std::max(window.height(), wanted)).boundedTo(window.screen()->availableSize() * .95));
-        window.resizeDocks({top, below}, {window.height() - low(), low()}, Qt::Vertical);
     };
     line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
     const auto again = [&] {
-        const auto settings = link.now["settings"].toObject();
+        const auto settings = link.now.contains("settings") ? link.now["settings"].toObject() : remembered; // until the line has said more
         const bool other = sizes(settings["size"].toString());
         if (!dress(settings["mode"].toString()) && !other) return;
         names(), line->resized(), values->resized(), strip();
         drawing->draw(), light->draw(), space->update();
         if (!other) return;
+        hand.dragged = false; // the panes fit again once the figures have the new size
         if (lower->height() < low()) window.resizeDocks({top, below}, {window.height() - low(), low()}, Qt::Vertical);
         if (link.tell) link.tell(QString("{\"size\":%1}").arg(letters::size));
     };

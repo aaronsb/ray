@@ -206,6 +206,7 @@ void FigurePane::draw() {
     auto now = link.now;
     if (moving) now["from"] = from; // the line hears of it when the move is over
     auto words = figure::arguments(program, data, now, now["at"].toString(), look.mode, width, folder.filePath("figure"), folder.filePath("map")).mid(1);
+    if (valued) words << "--valued";
     // Bare bytes are faster than a PNG, but there are only dark ones.
     if (look.mode == "dark") words.replace(words.indexOf("--draw"), "--raw");
     if (drawing.state() == QProcess::NotRunning) drawing.start("python3", {program, "--serve"});
@@ -243,11 +244,16 @@ void FigurePane::take(const QString& error) {
 struct LinePane::Entry : QLineEdit {
     QStringList* history = nullptr;
     qsizetype back = 0;
+    QString begun;
     std::function<void()> escape, tab;
     bool focusNextPrevChild(bool) override { return false; } // Tab completes
-    // Keys always go to the line, also after a click into the history.
+    // Keys always go to the line, also after a click into the history. Up and Down
+    // recall what was typed there, too, and Page Up and Page Down scroll.
     bool eventFilter(QObject*, QEvent* e) override {
-        if (e->type() != QEvent::KeyPress || static_cast<QKeyEvent*>(e)->text().isEmpty() || static_cast<QKeyEvent*>(e)->modifiers() & Qt::ControlModifier) return false;
+        if (e->type() != QEvent::KeyPress) return false;
+        const auto* key = static_cast<QKeyEvent*>(e);
+        const bool recalls = key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;
+        if ((key->text().isEmpty() && !recalls) || key->modifiers() & Qt::ControlModifier) return false;
         setFocus();
         return QApplication::sendEvent(this, e);
     }
@@ -255,8 +261,9 @@ struct LinePane::Entry : QLineEdit {
         if (e->key() == Qt::Key_Escape) return clear(), back = 0, escape();
         if (e->key() == Qt::Key_Tab) return tab();
         if (e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) return QLineEdit::keyPressEvent(e);
+        if (!back) begun = text(); // what one was typing comes back at the end
         back = std::clamp<qsizetype>(back + (e->key() == Qt::Key_Up ? 1 : -1), 0, history->size());
-        setText(back ? (*history)[history->size() - back] : QString());
+        setText(back ? (*history)[history->size() - back] : begun);
     }
 };
 
@@ -266,10 +273,9 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
     past->copy = [this](const QString& text) { QGuiApplication::clipboard()->setText(text), note("Copied: " + text); };
     if (link.tell) past->tell = [this, last = QString()](const QString& text) mutable { if (std::exchange(last, text) != text) this->link.tell(QJsonDocument(QJsonObject{{"past", text}}).toJson(QJsonDocument::Compact)); };
     choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
-    choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->setContentsMargins(4, 2, 4, 2), choices->hide();
+    choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->hide();
+    bottom->addWidget(prompt), bottom->addWidget(entry, 1);
     resized();
-    auto* bottom = new QHBoxLayout;
-    bottom->setContentsMargins(4, 0, 4, 4), bottom->setSpacing(6), bottom->addWidget(prompt), bottom->addWidget(entry, 1);
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->setSpacing(0);
     all->addWidget(past, 1), all->addWidget(choices), all->addLayout(bottom);
@@ -303,8 +309,13 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
 }
 
 void LinePane::resized() {
-    past->resized(), choices->setFont(letters::font(look.small, look.scale));
-    for (QWidget* w : {static_cast<QWidget*>(prompt), static_cast<QWidget*>(entry)}) w->setFont(letters::font(look.large, look.scale));
+    past->resized();
+    for (QWidget* w : {static_cast<QWidget*>(choices), static_cast<QWidget*>(prompt), static_cast<QWidget*>(entry)}) w->setFont(letters::font(look.small, look.scale));
+    // The sign and the words begin where they do in the history.
+    const auto [sign, words] = past->begins();
+    const int gap = words - sign - prompt->fontMetrics().horizontalAdvance('>') - 2; // 2: inside of a QLineEdit
+    bottom->setContentsMargins(sign, 2, 4, int(std::lround(8 * letters::unit(look.small, look.scale)))), bottom->setSpacing(std::max(0, gap));
+    choices->setContentsMargins(words, 2, 4, 2);
 }
 
 // With Ctrl the wheel changes the size, as elsewhere. The history lets it through.

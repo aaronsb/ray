@@ -17,6 +17,7 @@ class Past : public QAbstractScrollArea {
     void picture(int place, const QImage& of);       // in the place of a note
     void clear() { items.clear(), arrange(); }
     void resized(); // the letters have another size
+    std::pair<int, int> begins() const; // where the sign of the prompt stands, and the words after it
     int lines(int count) const { return count * u(17); }
     int room() const;                                // for a picture, in Qt's pixels
     std::function<void(const QString& text)> copy;   // takes a command

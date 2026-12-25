@@ -35,6 +35,7 @@ Past::Past(const Look& look) : look(look) {
 void Past::resized() { setFont(letters::font(look.small, look.scale)), setMinimumHeight(lines(2)), arrange(); }
 
 double Past::unit() const { return letters::unit(look.small, look.scale); }
+std::pair<int, int> Past::begins() const { return {u(sign) - fontMetrics().horizontalAdvance('m') / 2, u(words)}; }
 int Past::room() const { return viewport()->width() - u(words) - u(8); }
 
 bool Past::shows(const Item& i) const {

@@ -262,6 +262,14 @@ class OneFigure(unittest.TestCase):
         self.assertEqual({id for id, p in plates.items() if "guessed" in p}, {"p3"})
         self.assertTrue(any(t.endswith("Guessed there: warmth from air, water.") for t in texts(scope.g)))
 
+    def test_values_that_stand_beside_the_figure(self):
+        alone, beside = (texts(Scope(kept(), "p12", valued=v).g) for v in (False, True))
+        self.assertIn("radius, km", alone)
+        self.assertNotIn("radius, km", beside)
+        self.assertIn("p12", beside)
+        # Several bodies are compared by them.
+        self.assertEqual(*(texts(Scope(kept(), "p4", valued=v).g) for v in (False, True)))
+
     def test_a_larger_picture_and_its_map(self):
         scope = Scope(kept())
         plain, made = np.array(scope.g.pixels()), scope.map()

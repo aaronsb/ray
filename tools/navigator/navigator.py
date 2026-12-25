@@ -78,6 +78,8 @@ def arguments():
                         help="where the figure begins if not all bodies fit, in columns. 3.5 is the middle of the fourth")
     parser.add_argument("--hide", metavar="FILE", help="leave out the bodies whose ids stand in this file, one on a line, and say how many")
     parser.add_argument("--back", metavar="FILE", help="let these bodies step back: they stay in their places, but pale")
+    parser.add_argument("--valued", action="store_true",
+                        help="something beside the figure shows the values, so a body that stands alone does without them")
     parser.add_argument("--map", metavar="FILE", help="what lies where in the picture, as JSON")
     parser.add_argument("--by", choices=("well", "orbit"), help="all bodies in one row, by gravity well or by orbit, with all values")
     parser.add_argument("--on", choices=wells.AXES, default="escape", help="what several systems are compared by")
@@ -96,7 +98,7 @@ def draw(options, read):
     else:
         if not math.isfinite(options.start):
             raise ValueError("--from takes a number of columns")
-        scope = Scope(systems[0], options.at, options.plates, options.above, int((options.width or 1280) / options.size), options.start, ids(options.hide), ids(options.back))
+        scope = Scope(systems[0], options.at, options.plates, options.above, int((options.width or 1280) / options.size), options.start, ids(options.hide), ids(options.back), options.valued)
         figure = scope.g
         if options.map:
             put(options.map, lambda part: part.write_text(json.dumps(painters.larger(scope.map(), options.size), indent=1) + "\n", encoding="utf-8"))

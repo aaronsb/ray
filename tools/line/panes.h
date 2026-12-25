@@ -1,5 +1,6 @@
 #pragma once
 #include "letters.h"
+#include <QBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalSocket>
@@ -20,7 +21,7 @@ class QTreeWidget;
 // The colors of the figure (tools/navigator/painters.py).
 struct Look {
     QString mode, page, ink, thin, faint, accent;
-    int small = 1, large = 2; // pixels for a pixel of a letter
+    int small = 1, large = 2; // pixels for a pixel of a letter: of all text, and of a heading
     double scale = 1;         // of the screen
 };
 
@@ -51,6 +52,7 @@ class FigurePane : public QWidget {
     ~FigurePane() override;
     std::function<void(QMenu&)> more;              // for a menu beside a body
     std::function<void(const QSize&)> drawn;       // the size of a new figure
+    bool valued = false;                           // the values stand beside it, so a single body does without them
     std::function<void(const QString&)> trouble;
     void draw();
 
@@ -96,6 +98,7 @@ class LinePane : public QWidget {
     QString program;
     Past* past;
     QLabel *prompt, *choices;
+    QHBoxLayout* bottom = new QHBoxLayout; // the prompt and the entry
     Entry* entry;
     QTemporaryDir folder;
     int pictures = 0;

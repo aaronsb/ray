@@ -504,6 +504,7 @@ def sizes(folder):
             two = Navigator(folder)
             try:
                 until(lambda: two.shows() and two.shows()[-1]["width"] >= 1.5 * 960, "the next window forgets the size", 20)
+                assert all(s["width"] >= 1.5 * 960 for s in two.shows()) and not told(two), "the next window begins with another size"
             finally:
                 two.close()
             whole.type("set size none")
