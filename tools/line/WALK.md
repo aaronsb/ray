@@ -2,7 +2,7 @@
 
 You look at a star, change it, and then stand on one of its planets in the new light. `undo` takes back every change, and `help` lists all words.
 
-Type into the large line at the bottom of the window. A click does the same as a word, and stands in the history as that word.
+Type into the large line at the bottom of the window. A click does the same as a word. Each answer has one short line, and a click on the triangle before it shows the rest.
 
 ## 1. A star drawn from dice
 
@@ -34,7 +34,7 @@ Type `why p12.light`. The answer names the rule and what it asked: the brightnes
 
 Type `state star.mass 0.6 sun`. Until now it was .99 suns.
 
-The answer lists what followed, first at the star and then at p12: the star is of class K now, smaller and cooler. This is what became of p12:
+The answer names the most important changes: the star is of class K now, and p12 gets less light. The triangle opens the whole list. This is what became of p12:
 
 | | before | after |
 |---|---|---|
@@ -45,7 +45,7 @@ The answer lists what followed, first at the star and then at p12: the star is o
 
 p12 lies on its side, and before the change its summers thawed the water. Each row can be asked for: `why p12.warmth`, `why p12.water`, `why p12.white`.
 
-A picture shows a planet in one state only. After a change its square holds the picture of the new state if there is one, and is empty if not. Type `undo`, and all is as before.
+A picture shows a planet in one state only. After a change its square is empty until there is a picture of the new state. Type `undo`, and all is as before.
 
 With masses in between, the climate can still get colder with more light, which is a known fault of the model.
 
@@ -55,19 +55,19 @@ With masses in between, the climate can still get colder with more light, which 
 
 Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in much weaker light. Leave it like that for the next step.
 
-.13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. On this shore clouds lie before it.
+.13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. The grass is gone, and snow covers the land.
 
 To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two taps on the space bar start and end flight. Each time Ray loads, it needs F7 once more.
 
 *Why:* Ray gets the light from the same values that you have just read in the table. It knows nothing of stars and orbits.
 
-**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. After the change you should stand in snow beside a frozen sea, and you see grass and open water. The line names what differs each time.
+**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. The snow lies where the climate of p12 puts it. The sea should be frozen too, but in Ray it stays open. The line names what differs each time.
 
 ## 6. Look at the light itself
 
 Click on **light** at the top of the navigator, beside **system**. The curve shows how the star's light is spread over the wavelengths, from ultraviolet at the left to infrared at the right. The peak lies at 682 nm, a deep red. An eye sees only the part in colors, now 26 % of the light in the figure. The peak has the same height for every star, so how much light arrives stands beside it as a number.
 
-Below the star at the left is a scale of stops. Each stop doubles the light in Ray's picture, or halves it. Drag the mark to **+3**, which is eight times the light. The shore gets about as bright as it was under the old star, but it stays more orange: exposure brings back the brightness, and not the color. Drag the mark back to 0.
+Below the star at the left is a scale of stops. Each stop doubles the light in Ray's picture, or halves it. Drag the mark to **+3**, which is eight times the light. The sky gets about as bright as it was under the old star, but it stays more orange: exposure brings back the brightness, and not the color. Drag the mark back to 0.
 
 Type `undo`, and watch the curve while Ray loads. The peak moves back to 504 nm, and the eye sees 39 % again.
 
@@ -81,7 +81,7 @@ The names in the first line, such as **vegetation**, show how other light could 
 
 Type `go p12 orbit`, and you see the same planet from space. `go p12 coast` leads down again.
 
-From up there the change of the star is hard to see, so make it at the coast.
+Change the star once more from up there, with `state star.mass 0.6 sun`: all land turns white, and the sea stays blue. `undo` brings the green back.
 
 The navigator is still open beside it, and everything you did stands in its history as words. Those words are also a script: somebody else can type them and gets the same.
 
