@@ -21,6 +21,7 @@ class Line {
     struct Ran { int code = 0; QByteArray out, error; };
     std::function<Ran(const QStringList&, const QByteArray&)> generate; // tools/system with these arguments and this input
     Ray* ray = nullptr;                                 // without it, its words are refused
+    std::function<void()> quit;                         // ends all
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
@@ -70,6 +71,7 @@ class Line {
         bool operator==(const State&) const = default;
     };
     struct Body { QString id, parent, kind; QJsonObject data; };
+    QString what(const Body& body) const; // rock planet, star of class G
     struct Ask { QString question, kind; QStringList options; }; // kind: body, property, value, place, or nothing
     enum class Takes { Nothing, Body, Value, Place }; // what a name after it can be
     struct Word {
@@ -81,6 +83,12 @@ class Line {
         std::function<QStringList(const QStringList&, const QString& start)> more = {};
         Takes takes = Takes::Nothing;
     };
+    // Names that people know from a shell, each for words of ours. They are put in before
+    // anything else reads a line, and never hide a word of Ray's.
+    struct Alias { QString name, words, alone; }; // alone: what follows if nobody says more
+    static const std::vector<Alias>& aliases();
+    static void unalias(QStringList& all);
+    static QString helpOf(const Word& word);  // with its other names
     std::vector<Word> words;
     const Word* find(const QString& name) const;
     State state;
@@ -133,6 +141,18 @@ class Line {
     QStringList names() const;            // of all commands, those of Ray too
     QMap<QString, QString> kept() const;  // the files in systems, by a short name
     std::vector<QJsonObject> values() const;
+    // Lists (lists.cpp). offered: the names of a kind, for the list and for Tab alike.
+    static const std::vector<std::pair<QString, QString>>& lists(); // each with what it is
+    QStringList offered(const QString& what, const QString& at = {}) const;
+    QStringList listsHere() const;        // those first that have something here
+    QString list(const QString& of, QString& said);
+    QString around(const QString& id, QString& said);
+    QString allValues(const QString& id, QString& said);
+    QString tree(const QString& id, bool all, QString& said);
+    QString search(const QString& text, QString& said);
+    static bool major(const Body& body); // has a line of its own in a tree
+    // Rows as the answer. A click on one sends the command of the same place in clicks.
+    void rowsAre(const QString& summary, const QStringList& columns, const std::vector<QStringList>& rows, const QStringList& clicks, int first, QString& said);
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well
     Ran make(const State& of, const QStringList& more = {}) const;
     static QString read(State& to, const QString& file);

@@ -15,7 +15,7 @@
 // open (it is read rather than looked up), view (it changes nothing but what one
 // looks at, so only `lines all` shows it) and done (false while it still runs).
 // details: text, or columns and rows, of which the `first` ones matter most,
-// and commands, to copy.
+// clicks, the command that a click on each row sends, and commands, to copy.
 struct Answer {
     QString summary, refused;
     QStringList notes;
@@ -45,6 +45,9 @@ class Entries {
     QString word; // of the entry that runs
     int at = -1, count = 0;
 };
+
+// A value as a table shows it, with its unit. A star is measured by the sun, and in km.
+QString shownValue(const QJsonObject& body, const QString& name);
 
 // Which values of the bodies are others now, as an answer. first: the bodies that
 // matter most. stated: "star.mass" if somebody has just stated it.

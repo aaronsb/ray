@@ -9,13 +9,14 @@ QJsonValue valueOf(const QJsonObject& body, const QString& name) {
     const auto v = body[name];
     return v.isObject() ? v.toObject()["value"] : v;
 }
-bool some(const QJsonValue& v) {
+} // namespace
+
+bool Filter::some(const QJsonValue& v) {
     if (v.isDouble()) return v.toDouble() != 0;
     if (v.isBool()) return v.toBool();
     static const QStringList nothing{"", "no", "none", "lost"};
     return v.isString() && !nothing.contains(v.toString());
 }
-} // namespace
 
 QString Filter::read(const QStringList& words, const QStringList& names) {
     static const QRegularExpression form("^([a-z][a-z0-9-]*)(?:(<=|>=|!=|=|<|>)(.+))?$");

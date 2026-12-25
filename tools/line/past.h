@@ -21,6 +21,7 @@ class Past : public QAbstractScrollArea {
     int room() const;                                // for a picture, in Qt's pixels
     int sight() const { return viewport()->height() - lines(2); } // and how high one shows whole, with its note
     std::function<void(const QString& text)> copy;   // takes a command
+    std::function<void(const QString& text)> send;   // a row was clicked that stands for one
     std::function<void(const QString&)> tell;        // for tests: what shows, once it changes
     QString text() const;                            // all that shows
     QRect find(const QString& word, int which = 0) const; // for tests: where a text begins like this
@@ -41,7 +42,7 @@ class Past : public QAbstractScrollArea {
         bool open = false;
         int item = 0;
     };
-    struct Spot { QRect at; int item, what; QString text; }; // what: 0 opens it, 1 the rest, 2 copies the text
+    struct Spot { QRect at; int item, what; QString text; }; // what: 0 opens it, 1 the rest, 2 copies the text, 3 sends it
     const Look& look;
     QString amount = "summary";
     bool resting = false;

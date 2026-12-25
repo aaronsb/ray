@@ -196,6 +196,11 @@ QString Ray::go(const QString& place) {
 }
 
 QString Ray::scenes() { return QStringLiteral(RAY_SCENE_DIR); }
+QStringList Ray::scenesHere() {
+    QStringList all;
+    for (const auto& name : commands::complete("scene ").second) all << QString::fromStdString(name);
+    return all;
+}
 bool Ray::knows(const QString& word) { return commands::find(word); }
 QStringList Ray::words() { return commands::names(); }
 QString Ray::help(const QString& about) { return commands::help(about.isEmpty() ? "help" : "help " + about, 100).trimmed(); }

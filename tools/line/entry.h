@@ -17,6 +17,7 @@ struct Entry : QLineEdit {
     bool resting = false; // another pane gets the keys
     std::function<QColor()> cursor;
     std::function<void()> escape;
+    std::function<void()> tidy; // Ctrl+L: an empty view of the history, and nothing else changes
     std::function<void(const QString& text)> ask;
     std::function<void(const QStringList& names)> offer; // after Tab
 
@@ -43,7 +44,7 @@ struct Entry : QLineEdit {
         if (e->type() != QEvent::KeyPress) return false;
         const auto* key = static_cast<QKeyEvent*>(e);
         const bool recalls = key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;
-        if ((key->text().isEmpty() && !recalls) || key->modifiers() & Qt::ControlModifier) return false;
+        if ((key->text().isEmpty() && !recalls) || (key->modifiers() & Qt::ControlModifier && key->key() != Qt::Key_L)) return false;
         setFocus();
         return QApplication::sendEvent(this, e);
     }
@@ -52,13 +53,14 @@ struct Entry : QLineEdit {
     bool focusNextPrevChild(bool) override { return false; } // Tab completes
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_Escape) return clear(), back = 0, escape();
+        if (e->key() == Qt::Key_L && e->modifiers() & Qt::ControlModifier) return tidy();
         if (e->key() == Qt::Key_Tab) {
             if (const auto more = rest(); !more.isEmpty()) return setText(text() + more), offer({});
             wanted = true;
             return ask(text());
         }
         if (e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) return QLineEdit::keyPressEvent(e);
-        if (!back) begun = text(); // what one was typing comes back at the end
+        if (!back) begun = text(); // it comes back at the end
         back = std::clamp<qsizetype>(back + (e->key() == Qt::Key_Up ? 1 : -1), 0, history->size());
         setText(back ? (*history)[history->size() - back] : begun);
     }

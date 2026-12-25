@@ -56,10 +56,24 @@ Line::Line() {
              next.at = here->parent;
              return change(next, said);
          }},
+        {"list", "list [WHAT]", "What is here: what circles the body. Or places, systems, settings, mappings, changes, scenes, history, commands. With a body, what circles that one.", none,
+         [this](const QStringList& w, QString& said) { return list(w.value(1), said); },
+         [this](const QStringList& w, const QString& start) { return w.size() > 1 ? QStringList() : start.isEmpty() ? listsHere() : listsHere() + idsFromHere(); }},
+        {"tree", "tree [-a] [BODY]", "All that is below a body, indented by what circles what. A moon from 1,000 km in radius and a ring that takes a tenth of the light have a line each, smaller ones are counted. -a gives each its line.", none,
+         [this](const QStringList& w, QString& said) -> QString {
+             auto rest = w.mid(1);
+             const bool all = rest.removeAll("-a") > 0;
+             if (rest.size() > 1 || (!rest.isEmpty() && rest[0].startsWith('-'))) return "tree takes -a and one body.";
+             return tree(rest.value(0, state.at), all, said);
+         },
+         [this](const QStringList& w, const QString& start) { return w.size() < 2 ? (start.startsWith('-') ? QStringList{"-a"} : idsFromHere()) : w.size() == 2 && w[1] == "-a" ? idsFromHere() : QStringList(); }},
+        {"grep", "grep TEXT", "Find bodies by a part of their name, kind or class, or by what they have: ice, moon, water, ring, liquid. It hides nothing, filter does that.",
+         [](const QStringList& w) { return w.size() < 2 ? Ask{"grep for what?", "", {}} : Ask{}; },
+         [this](const QStringList& w, QString& said) { return search(w.mid(1).join(' '), said); }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
          [this](const QStringList& w) {
              if (w.size() < 2) return Ask{"go to which body?", "body", reachable()}; // Tab offers the places here too
-             const auto there = worlds[w[1]].toVariant().toStringList();
+             const auto there = offered("places", w[1]);
              return w.size() < 3 && !there.isEmpty() ? Ask{"go where on " + w[1] + "?", "place", there} : Ask{};
          },
          [this](const QStringList& w, QString& said) -> QString {
@@ -128,7 +142,7 @@ Line::Line() {
              const auto* k = Settings::find(w[1]);
              if (!k || k->quiet) return Ask{};
              const auto is = settings ? settings->value(w[1]) : QString();
-             return Ask{"set " + w[1] + ", now " + (is.isEmpty() ? "as at first" : is) + ". To what?", "setting", w[1] == "mapping" ? mappings.names() : k->options};
+             return Ask{"set " + w[1] + ", now " + (is.isEmpty() ? "as at first" : is) + ". To what?", "setting", w[1] == "mapping" ? offered("mappings") : k->options};
          },
          [this](const QStringList& w, QString& said) -> QString {
              if (!settings) return "Nothing here keeps settings.";
@@ -156,12 +170,7 @@ Line::Line() {
              if (w[1] == "exposure" && ray) ray->expose(true);
              return {};
          },
-         [](const QStringList& w, const QString&) {
-             QStringList names;
-             for (const auto& k : Settings::known())
-                 if (w.size() < 2 && !k.quiet) names << k.name;
-             return names;
-         }},
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? offered("settings") : QStringList(); }},
         {"mapping", "mapping NAME CHANGE", "Change which light becomes which color: band 1 at 860, range 1 to 450 640, add band 700 40 10 610, drop band 2. Or mapping copy, save, rename, remove NAME. One that comes along stays as it is, and a copy of it changes.",
          [this](const QStringList& w) {
              const auto next = MappingEdits::next(w.mid(1), mappings);
@@ -223,7 +232,7 @@ Line::Line() {
              return ran.code ? QString::fromUtf8(ran.error).trimmed() : QString();
          }},
         {"load", "load FILE", "Look at a system from a file, one body on a line as JSON. The kept ones have short names, such as 1797.",
-         [this](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", kept().keys()} : Ask{}; },
+         [this](const QStringList& w) { return w.size() < 2 ? Ask{"load which file?", "", offered("systems")} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
              State next;
              next.sort = state.sort;
@@ -279,6 +288,16 @@ Line::Line() {
              before.pop_back();
              return {};
          }},
+        {"where", "where", "The body that one looks at, from where short names go, with the way to it.", none,
+         [this](const QStringList&, QString& said) -> QString {
+             QString way;
+             for (const auto* b = body(state.at); b && !b->parent.isEmpty(); b = body(b->parent)) way = "/" + b->id.section('.', -1) + way;
+             said = (way.isEmpty() ? "/" : way) + "   " + state.at + ", " + what(*body(state.at)) + (state.file.isEmpty() ? ", seed " : ", ") + state.seed.section('/', -1);
+             return {};
+         }},
+        {"values", "values [BODY]", "All values of a body, and where each comes from.", none,
+         [this](const QStringList& w, QString& said) { return allValues(w.value(1, state.at), said); },
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? idsFromHere() : QStringList(); }},
         {"navigator", "navigator", "Open a window with the figure. There can be several.", none,
          [this](const QStringList&, QString&) { return openNavigator ? openNavigator() : "There is no display here."; }},
         {"ray", "ray COMMAND", "A command of Ray, whatever its word. A word that is not one of these goes there by itself.",
@@ -296,14 +315,16 @@ Line::Line() {
              answer.open = true;
              return said.isEmpty() ? w.size() > 1 ? "There is no answer " + w[1] + "." : "No answer has more to say." : QString();
          }},
+        {"quit", "quit", "End the program and its windows.", none,
+         [this](const QStringList&, QString&) { return quit ? quit(), QString() : "Nothing here can end."; }},
         {"help", "help [WORD]", "All words, or one of them. help ray lists those of Ray.", none,
          [this](const QStringList& w, QString& said) -> QString {
              said = help(w.mid(1));
              return said.isEmpty() ? "There is no word " + w.mid(1).join(' ') + "." : QString();
          },
-         [this](const QStringList& w, const QString&) { return w.size() < 2 ? names() : QStringList(); }},
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? offered("commands") : QStringList(); }},
     };
-    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "picture"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
+    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "picture", "list", "values", "tree"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
 }
 
 QString Line::prompt() const { return question.isEmpty() ? question : question + choices(asked.options); }
@@ -334,7 +355,8 @@ QStringList Line::reachable() const {
 QStringList Line::names() const {
     QStringList all;
     for (const auto& w : words) all << w.name;
-    return all + Ray::words();
+    all += Ray::words();
+    return all.removeDuplicates(), all; // a word of Ray's that is one here too goes through `ray`
 }
 std::vector<QJsonObject> Line::values() const {
     std::vector<QJsonObject> all;
@@ -583,6 +605,28 @@ QString Line::text(const Body& of, const QString& property) {
     return (v["value"].isString() ? v["value"].toString() : QString::number(v["value"].toDouble(), 'g', 4)) + (v.contains("unit") ? " " + v["unit"].toString() : QString()) + ", " + v["origin"].toString();
 }
 
+const std::vector<Line::Alias>& Line::aliases() {
+    static const std::vector<Alias> all{{"ls", "list", ""}, {"cd", "at", "/"}, {"pwd", "where", ""}, {"cat", "values", ""}, {"man", "help", ""}, {"history", "list history", ""}, {"exit", "quit", ""}};
+    return all;
+}
+void Line::unalias(QStringList& all) {
+    if (all.isEmpty()) return;
+    for (const auto& a : aliases())
+        if (a.name == all[0] && !Ray::knows(a.name)) {
+            auto rest = all.mid(1);
+            if (a.name == "ls") rest.removeIf([](const QString& w) { return w.startsWith('-'); }); // the hand types ls -l by itself
+            if (rest.isEmpty() && !a.alone.isEmpty()) rest << a.alone;
+            all = split(a.words) + rest;
+            return;
+        }
+}
+QString Line::helpOf(const Word& word) {
+    QStringList also;
+    for (const auto& a : aliases())
+        if (a.words.section(' ', 0, 0) == word.name) also << a.name + (a.words == word.name ? QString() : " for " + a.words);
+    return word.help + (also.isEmpty() ? QString() : " Also: " + also.join(", ") + ".");
+}
+
 QStringList Line::split(const QString& text) { return text.simplified().split(' ', Qt::SkipEmptyParts); }
 
 // ---- Names, from the body that one looks at
@@ -606,12 +650,13 @@ bool Line::has(const QString& id, const QString& property) const { return body(i
 
 QString Line::whole(QStringList& all) const {
     const auto* word = all.size() > 1 ? find(all[0]) : nullptr;
-    if (!word || word->takes == Takes::Nothing || body(all[1])) return {};
-    const auto name = all[1];
+    const int k = word && all.size() > 2 && all[1] == "-a" ? 2 : 1; // tree -a BODY
+    if (!word || word->takes == Takes::Nothing || body(all[k])) return {};
+    const auto name = all[k];
     if (name == ".." && step(state.at, name).isEmpty()) return state.at + " circles nothing here.";
     const auto dot = name.lastIndexOf('.'), slash = name.lastIndexOf('/');
     if (word->takes == Takes::Body) {
-        if (const auto id = reach(name); !id.isEmpty()) all[1] = id;
+        if (const auto id = reach(name); !id.isEmpty()) all[k] = id;
         return {};
     }
     // "p4.m1.mass" means the same from everywhere, and what one is at comes after that.
@@ -654,7 +699,7 @@ QStringList Line::offers(Takes takes, const QString& start) const {
     QStringList all;
     const auto add = [&](const QStringList& names, const QString& before) { for (const auto& n : names) all << before + n; };
     if (slash >= 0) add(near(here), start.left(slash + 1));
-    else if (takes == Takes::Place) add(worlds[here].toVariant().toStringList(), {});
+    else if (takes == Takes::Place) add(offered("places", here), {});
     if (takes == Takes::Value && body(here)) add(properties[body(here)->kind], start.left(slash + 1));
     if (takes == Takes::Value && dot > 0)
         if (const auto* b = body(reach(start.left(dot)))) add(properties[b->kind], start.left(dot + 1));
@@ -680,6 +725,7 @@ bool Line::take(const QString& line, const QString& from, const QString& pane) {
     if (!waiting.isEmpty()) {
         if (all.isEmpty()) return cancel(from), true;
         // A whole command ends the one that waits. Anything else is the answer.
+        if (!asked.options.contains(all[0])) unalias(all);
         if (!asked.options.contains(all[0]) && (find(all[0]) || Ray::knows(all[0]))) cancel(from);
         else {
             if (all.size() == 1 && !asked.options.isEmpty())
@@ -691,6 +737,7 @@ bool Line::take(const QString& line, const QString& from, const QString& pane) {
         if (last.isEmpty()) return true;
         text = last, all = split(last);
     }
+    unalias(all);
     const auto trouble = whole(all);
     if (const auto* word = find(all[0]); word && trouble.isEmpty())
         if (const auto next = word->missing(all); !next.question.isEmpty()) {
@@ -774,11 +821,13 @@ bool Line::finish(const QStringList& all, const QString& from, const QString& pa
 QString Line::help(const QStringList& about) const {
     if (about.isEmpty()) {
         QString text;
-        for (const auto& w : words) text += w.usage.leftJustified(28) + w.help + "\n";
+        for (const auto& w : words) text += w.usage.leftJustified(28) + helpOf(w) + "\n";
         return text + "\nA word that lacks something asks for it. An empty line repeats the last command, or ends one that asks. Tab completes.\nhelp ray lists the commands of Ray, which work here too.";
     }
     if (about[0] == "ray") return Ray::help();
-    if (const auto* w = find(about[0])) return w->usage + "\n" + w->help;
+    auto full = about;
+    unalias(full);
+    if (const auto* w = find(full[0])) return w->usage + "\n" + helpOf(*w);
     return Ray::knows(about[0]) ? Ray::help(about.join(' ')) : QString();
 }
 
@@ -788,6 +837,11 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
     const auto head = text.left(cut), start = text.mid(cut);
     // An answer goes on with the command that waits, unless a whole one begins.
     auto done = split(head);
+    if (done.size() == 1 && done[0] != "cd") unalias(done);
+    else if (!done.isEmpty()) { // cd alone goes to the star, and here somebody goes on
+        auto word = done.mid(0, 1);
+        unalias(word), done = word.mid(0, word[0] == "at" ? 1 : word.size()) + done.mid(1);
+    }
     if (!waiting.isEmpty() && (done.isEmpty() || !(find(done[0]) || Ray::knows(done[0])))) done = waiting + done;
     whole(done);
     const auto ofRay = [](const QString& what) {
@@ -818,6 +872,9 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
             while (!o.startsWith(common)) common.chop(1);
             like.push_back(o.toStdString());
         }
+    if (like.empty() && done.isEmpty() && !start.isEmpty())
+        for (const auto& a : aliases())
+            if (a.name.startsWith(start)) return {(a.name + (a.name == "cd" || a.name == "cat" || a.name == "man" ? " " : "")).toStdString(), {}};
     if (like.empty()) return {typed, {}};
     if (like.size() > 1) return {(head + common).toStdString(), like};
     // A space, if something has to come next, or can come after the word itself.

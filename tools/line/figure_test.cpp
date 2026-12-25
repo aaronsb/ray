@@ -43,15 +43,16 @@ int main(int argc, char** argv) {
     FigurePane pane(link, look, argv[1]);
     QJsonObject card;
     QString shows; // of which body the figure is
+    int places = 0; // the star has many, p4 few. A figure of p4 can still come when the line is at the star again
     link.tell = [&](const QString& text) {
         const auto o = QJsonDocument::fromJson(text.toUtf8()).object();
         if (o.contains("card")) card = o;
-        else if (o.contains("shows")) shows = o["shows"].toString();
+        else if (o.contains("shows")) shows = o["shows"].toString(), places = o["places"].toInt();
     };
     pane.resize(1700, 850), pane.show();
     link.now = {{"at", "star"}, {"seed", "190"}, {"sort", "well"}, {"from", 0}, {"bodies", bodies}, {"worlds", QJsonObject{{"p12", QJsonArray{"coast", "orbit", "home"}}}}, {"paints", true}};
     for (const auto& l : link.listeners) l({{"now", link.now}});
-    check(until([&] { return shows == "star"; }), "no figure");
+    check(until([&] { return shows == "star" && places > 30; }), "no figure");
     auto* page = pane.findChild<QScrollArea*>()->widget();
 
     const auto click = [&](QPointF at) {
@@ -99,10 +100,10 @@ int main(int argc, char** argv) {
     click(p4), link.now["at"] = "p4";
     for (const auto& l : link.listeners) l({{"changed", "at"}, {"to", "p4"}});
     card = {}, page->grab();
-    check(until([&] { return shows == "p4"; }) && card.isEmpty(), "a card stays while the figure goes elsewhere");
+    check(until([&] { return shows == "p4" && places < 30; }) && card.isEmpty(), "a card stays while the figure goes elsewhere");
     link.now["at"] = "star", link.now["paints"] = false;
     for (const auto& l : link.listeners) l({{"changed", "at"}, {"to", "star"}});
-    check(until([&] { return shows == "star"; }), "the figure does not come back");
+    check(until([&] { return shows == "star" && places > 30; }), "the figure does not come back");
     find("p4");
     check(names() == "near", "without a program that draws bodies it offers: " + names());
     // While the line asks for a body, a click is the answer.
