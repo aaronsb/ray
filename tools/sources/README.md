@@ -12,13 +12,18 @@ python3 tools/sources/test.py build-system/system         # all stars in the tes
 
 ## The lists
 
-| File | What | License |
+Read on 25 December 2026:
+
+| File | What | What the source asks for |
 | --- | --- | --- |
-| `hyg.csv` | [HYG 4.4](https://codeberg.org/astronexus/hyg), 119,614 stars | CC BY-SA 4.0. It holds data of Hipparcos, which ESA gives under CC BY-NC 3.0 IGO |
-| `planets.csv` | [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu), composite parameters, one row a planet | None found. The archive [asks for a credit](https://exoplanetarchive.ipac.caltech.edu/docs/acknowledge.html) |
+| `hyg.csv` | [HYG 4.4](https://codeberg.org/astronexus/hyg), 119,614 stars, joined from Hipparcos, the Yale Bright Star Catalog and the catalog of Gliese | "Creative Commons Attribution-ShareAlike 4.0 International License", in its [LICENSE](https://codeberg.org/astronexus/hyg/src/branch/main/data/hyg/CURRENT/LICENSE) |
+| Hipparcos, inside of HYG | Places, distances, brightness | "CC BY-NC 3.0 IGO", and the words "Credit: ESA", on the [page of ESA](https://www.cosmos.esa.int/web/hipparcos/catalogues). So no commercial use |
+| `planets.csv` | [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu), composite parameters, one row a planet | No license stated, a credit is wished, on its [page of acknowledgments](https://exoplanetarchive.ipac.caltech.edu/docs/acknowledge.html) |
 | `names.json` | Other names of the hosts within 10 parsecs, from the same archive, one question a host | The same |
 
-`sources.json` beside them keeps address, edition, day, checksum, license and credit, and each system that is written out carries them. The lists do not belong into this repository. The archive is slow at times: a question may take a minute, and the script asks again.
+Whether HYG may pass on the data of Hipparcos under its own license is not clear to us. **Until that is decided, nothing made from these lists is published here,** no table and no picture. The lists themselves never belong into this repository. `sources.json` beside them keeps address, edition, day, checksum, license and credit, and each system that is written out carries them.
+
+The archive is slow at times: a question may take a minute, and the script asks again.
 
 ## Who is who
 
@@ -43,11 +48,18 @@ The form is that of `tools/system`, with more beside each value: `source`, `at` 
 - **A limit is no value.** Most planets near us were found by their pull along our line of sight, which gives a least mass. It stands as `"mass":{"value":null,"least":1.055,...}`, and `most` is the other kind. 927 masses are of this sort.
 - **A guess of the archive is left out,** and the system says so under `left out`. It works out 3,037 masses from the radius, and many radii from the mass. The generator has its own relation for that.
 - **Not known** does not appear at all.
+- **Path and period** at times come from different papers. If they do not fit the mass of the star, the period stays, which is measured far better.
 - **Distance:** the parallax rules, since it is measured. The archive's own distance contradicts its parallax by more than a fifth for 54 hosts, such as GJ 411 with 5.68 parsecs in place of 2.55. HYG is off as much for 35. The other values stay visible under `others`.
-- **Not taken over:** the tilt of a path against our line of sight, which is not the tilt that the generator means, and the light of a star in HYG, which counts visible light only.
+- **Not taken over:** the light of a star in HYG, which counts visible light only.
 
 ## Filling up
 
-The generator keeps what is stated, but knows no limits. `settle.py` asks it for one seed after the other and takes the first where each mass keeps its limit, between the least and four times as much, and where no drawn planet pulls its star harder than the faintest known one. Such a planet would have been found too. It holds only for periods below 4,000 days, and the bound by the faintest known planet is a rough stand-in for how well somebody looked.
+The generator keeps what is stated and draws the rest, but knows no limits. `settle.py` turns them into values first. Nothing is tried until it fits: each is one draw that is valid by the way it is made.
 
-For tau Ceti none of 20,000 seeds fits. Its three planets are disputed as well.
+- **A least mass** is the true one times the sine of the angle between the axis of the path and our line of sight. One angle is drawn for the whole system, with its cosine even between 0 and 1, as for axes that point anywhere. All masses follow from it. Half of all draws lie within 1.155 times the least mass.
+- **It is not drawn where it is known:** from a stated angle, from a planet with both masses stated, or from a transit, which means close to 90 degrees. A planet that lies more than 10 degrees out of the plane of the others is named under `line of sight`.
+- **The range ends before the draw** where a planet would weigh more than 13 Jupiters, or two neighbors would come closer than 3.5 of their mutual Hill radii ([Gladman 1993](https://ui.adsabs.harvard.edu/abs/1993Icar..106..247G)), which holds for round paths.
+- **Any other limit,** such as "older than 7 billion years", is drawn evenly between it and a plain bound. The bounds are a free choice.
+- **A further planet of the generator** has no room if it pulls the star harder than the faintest known one and goes around in less than 4,000 days. It would have been found. That is a rough stand-in for how well somebody looked.
+
+Such a value goes into the generator as a stated one, with `least` beside it and `"how":"least mass, angle drawn"`. All 61 systems within 10 parsecs go through, with every known value unchanged.

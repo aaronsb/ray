@@ -17,9 +17,9 @@ NAMES = "https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslooku
 NEAR = 10  # parsecs. The archive answers for one host at a time, so ask for few
 # One planet a row, each value from the publication that `reflink` names. A
 # value may be worked out by the archive, which `prov` tells for the mass.
-VALUES = ["pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_orbincl", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
+VALUES = ["pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_orbincl", "pl_masse", "pl_msinie", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
 PLAIN = ["pl_name", "pl_letter", "hostname", "hd_name", "hip_name", "tic_id", "gaia_dr3_id", "gaia_dr2_id", "sy_snum", "sy_dist", "sy_plx", "ra", "dec",
-         "discoverymethod", "disc_year", "pl_controv_flag", "pl_bmassprov", "st_spectype"]
+         "discoverymethod", "disc_year", "pl_controv_flag", "tran_flag", "pl_bmassprov", "st_spectype"]
 COLUMNS = PLAIN + [v + end for v in VALUES for end in ("", "err1", "err2", "lim", "_reflink")]
 
 
@@ -52,7 +52,7 @@ def planets(folder):
     (folder / "planets.csv").write_bytes(text)
     today = datetime.date.today().isoformat()
     return {"file": "planets.csv", "name": "NASA Exoplanet Archive", "edition": "Planetary Systems Composite Parameters, " + today, "address": ARCHIVE + " (pscomppars)",
-            "rows": text.count(b"\n") - 1, "sha256": hashlib.sha256(text).hexdigest(), "license": "None found. The archive asks for the credit.",
+            "rows": text.count(b"\n") - 1, "sha256": hashlib.sha256(text).hexdigest(), "license": "None stated, a credit is wished.",
             "credit": "This research has made use of the NASA Exoplanet Archive, which is operated by the California Institute of Technology, under contract with the National Aeronautics and Space Administration under the Exoplanet Exploration Program. DOI 10.26133/NEA13"}
 
 
@@ -68,7 +68,7 @@ def names(folder):
     text = json.dumps(found, indent=1, ensure_ascii=False).encode() + b"\n"
     (folder / "names.json").write_bytes(text)
     return {"file": "names.json", "name": "NASA Exoplanet Archive, names", "edition": datetime.date.today().isoformat(), "address": NAMES, "rows": len(found),
-            "sha256": hashlib.sha256(text).hexdigest(), "license": "None found. The archive asks for the credit.", "credit": "NASA Exoplanet Archive"}
+            "sha256": hashlib.sha256(text).hexdigest(), "license": "None stated, a credit is wished.", "credit": "NASA Exoplanet Archive"}
 
 
 def main():

@@ -17,7 +17,7 @@ SPELLED = {"alf": "alp", "tet": "the", "ksi": "xi", "alpha": "alp", "beta": "bet
            "kappa": "kap", "lambda": "lam", "omicron": "omi", "sigma": "sig", "upsilon": "ups", "omega": "ome"}
 
 
-VALUE_COLUMNS = ["pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
+VALUE_COLUMNS = ["pl_orbincl", "pl_orbper", "pl_orbsmax", "pl_orbeccen", "pl_bmasse", "pl_rade", "st_mass", "st_rad", "st_teff", "st_lum", "st_met", "st_age"]
 
 
 # ---- Names. A key is a list and a number, and the letter of a star in a double one.
@@ -161,13 +161,19 @@ def write_system(host, join, about):
         body = {"id": p["pl_letter"] or p["pl_name"]}
         if v := value(p, "pl_bmasse", "earth", archive):
             if p["pl_bmassprov"] == "Msini" and v["value"] is not None:
-                # Seen by the pull along our line of sight alone: the true mass is
-                # this one divided by a sine that nobody knows.
-                v = {"value": None, "unit": "earth", "least": v["value"], **({"error": v["error"]} if "error" in v else {}), **{k: v[k] for k in ("source", "at", "edition") if k in v}}
+                # Seen by the pull along our line of sight alone.
+                v = {"value": None, "unit": "earth", "least": v["value"], "of": "mass times the sine of the angle", **({"error": v["error"]} if "error" in v else {}), **{k: v[k] for k in ("source", "at", "edition") if k in v}}
             body["mass"] = v
         elif p["pl_bmasse"]: left_out.append(p["pl_name"] + ": the mass is a guess of the archive from the radius")
-        for to, column, unit in (("radius", "pl_rade", "earth"), ("orbit", "pl_orbsmax", "au"), ("eccentricity", "pl_orbeccen", "")):
+        for to, column, unit in (("radius", "pl_rade", "earth"), ("orbit", "pl_orbsmax", "au"), ("period", "pl_orbper", "day"), ("eccentricity", "pl_orbeccen", ""),
+                                 ("angle", "pl_orbincl", "degree")):  # angle: between the axis of the path and our line of sight
             if v := value(p, column, unit, archive): body[to] = v
+        if p["tran_flag"] == "1": body["transits"] = True
+        if p["pl_bmassprov"] == "Mass" and p["pl_masse"] and p["pl_msinie"]: body["sine"] = float("%.6g" % (float(p["pl_msinie"]) / float(p["pl_masse"])))
+        path, period, weight = body.get("orbit", {}).get("value"), body.get("period", {}).get("value"), star.get("mass", {}).get("value")
+        if path and period and weight and abs(period / 365.25 / math.sqrt(path ** 3 / weight) - 1) > .015:
+            # The two come from different papers. The period is measured far better.
+            left_out.append(f"{p['pl_name']}: a path of {path} au, which contradicts the period and the mass of the star"); del body["orbit"]
         if p["pl_controv_flag"] == "1": body["note"] = "disputed"
         lines.append(body)
     title = {"title": host, "names": sorted({n for n in (host, first["hip_name"], first["hd_name"], row and row["gl"], row and row["proper"]) if n}), "distance": {"value": join.distance(host)[0], "unit": "parsec", "from": join.distance(host)[1], "others": join.others(host)},
