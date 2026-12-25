@@ -29,6 +29,8 @@ cmake --build build --parallel
 ./build/ray --scene scenes/physics/pendant.scene --inspect
 ```
 
+The first time a scene of a new kind is shown, the driver may compile shaders for a minute or two. The window says so.
+
 [![Ray’s editor with the pendant scene open, Explorer on the left and Developer controls on the right](docs/media/workspace-pendant.png)](docs/media/workspace-pendant.png)
 
 In **Explorer → Scene**, double-click `../lib/pendant.inc` to see how the
