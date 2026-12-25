@@ -181,7 +181,7 @@ void compare(const std::string& what, const std::vector<Content>& a, const std::
 
 // The models of single clouds grow once in a process, on several threads, and all
 // worlds share them. So other processes have to say whether they come out alike.
-// Each gets another number of cores, and with it of threads.
+// Each gets another number of cores, so that the threads take turns differently.
 std::string modelsOfClouds() {
     uint64_t sum = 0xcbf29ce484222325u;
     size_t puffs = 0;
