@@ -17,7 +17,7 @@ set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp $
 add_executable(ray_line main.cpp line.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")
 target_link_libraries(ray_line PRIVATE Qt6::Gui Qt6::Network)
-add_executable(ray_navigator window.cpp)
+add_executable(ray_navigator window.cpp panes.cpp)
 target_link_libraries(ray_navigator PRIVATE Qt6::Widgets Qt6::Network)
 add_dependencies(ray_line system ray_navigator)
 

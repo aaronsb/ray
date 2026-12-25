@@ -58,6 +58,7 @@ class Line {
     QJsonArray about;                      // lines of the data that speak of the whole system
     QMap<QString, QJsonObject> first;      // the bodies as they were at the beginning
     QString plates;
+    bool explained = false; // that Ray's planet stands in for another
     void findPlates();
     QMap<QString, QStringList> properties; // by kind
     QStringList history, waiting; // waiting: the words of a command that lacks something

@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <algorithm>
+#include <utility>
 
 namespace {
 QString choices(const QStringList& options) {
@@ -54,7 +55,7 @@ Line::Line() {
              if (places().isEmpty()) return "Ray is not here. scene NAME starts it.";
              const auto place = pick(w.value(2), places());
              if (place.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + places().join(", ") + ".";
-             said = "Ray's own planet stands in for " + shown + ".";
+             if (!std::exchange(explained, true)) said = "Ray's own planet stands in for " + shown + ".";
              return ray->go(place);
          }},
         {"snapshot", "snapshot [BODY] [> FILE]", "Put the figure of a body into the history, as things are now. It stays as it was. > FILE keeps the picture.", none,

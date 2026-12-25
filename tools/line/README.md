@@ -44,6 +44,15 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body of the system at the beginning. They may arrive later. A body that has changed since shows none.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
+## The window
+
+It opens with the figure above and the line below, and the border between them can be dragged. A right click offers what one can do with a body, and under "Panes":
+
+- **Values** shows all values of the body one looks at. A click on one asks why.
+- **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window. "As at first" puts all back.
+
+Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
+
 ## Over the socket
 
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:

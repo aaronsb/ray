@@ -240,13 +240,19 @@ def with_windows(folder):
 class Navigator:
     """The real window, on a display that nobody sees."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, *options):
         self.log = open(folder / f"navigator-{time.monotonic_ns()}", "w+")
-        self.run = subprocess.Popen([BUILD / "ray_navigator", "--socket", folder / "s", "--draw", ROOT / "tools/navigator/navigator.py", "--tell"],
-                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+        self.run = subprocess.Popen([BUILD / "ray_navigator", "--socket", folder / "s", "--draw", ROOT / "tools/navigator/navigator.py", "--tell", *options],
+                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=str(folder / "settings")))
 
     def shows(self):
         return [told for line in Path(self.log.name).read_text().splitlines() if "shows" in (told := json.loads(line))]
+
+    def panes(self):
+        return [told["panes"] for line in Path(self.log.name).read_text().splitlines() if "panes" in (told := json.loads(line))][-1:]
+
+    def width(self, pane):
+        return [told[pane] for line in Path(self.log.name).read_text().splitlines() if "panes" in (told := json.loads(line))][-1]
 
     def follows(self, body, **more):
         return until(lambda: (last := self.shows()[-1:]) and last[0]["shows"] == body and all(last[0][k] == v for k, v in more.items()) and last[0], f"a window does not show {body} {more}: {self.shows()[-1:]}", 20)
@@ -271,7 +277,14 @@ def two_navigators(folder):
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
+            assert two.panes() == ["Figure Line"], "a new window does not look as it should"
+            one = Navigator(folder, "--values")
+            one.follows("p4.m1")
+            until(lambda: one.panes() == ["Figure Line Values"], "the values do not open")
+            until(lambda: one.width("figure") > one.width("values") > 100, "the values take the room of the figure")
+            one.close()
             one = Navigator(folder)
+            until(lambda: one.panes() == ["Figure Line Values"], "the arrangement is not remembered")
             one.follows("p4.m1")
             assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
             whole.type("snapshot p4")

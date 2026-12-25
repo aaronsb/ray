@@ -1,0 +1,104 @@
+#pragma once
+#include "letters.h"
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLocalSocket>
+#include <QPixmap>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QWidget>
+#include <functional>
+#include <vector>
+
+class QLabel;
+class QMenu;
+class QScrollArea;
+class QTextEdit;
+class QTreeWidget;
+
+// The colors of the figure (tools/navigator/painters.py).
+struct Look {
+    QString mode, page, ink, thin, faint, accent;
+    int small = 1, large = 2; // pixels for a pixel of a letter
+};
+
+// The connection to the command line, which is the program. All that the panes
+// know comes through here, and all that they can do is to send a line.
+class Link {
+  public:
+    QLocalSocket socket;
+    QJsonObject now;      // the last that is known of everything
+    QStringList history;
+    std::vector<std::function<void(const QJsonObject& change)>> listeners;
+    std::function<void(const QString&)> tell; // for tests
+
+    bool open(const QString& path);
+    void send(const QString& text) { socket.write(text.toUtf8() + "\n"); }
+    void hear();
+    // What one can do with a body, each as a word of the line.
+    void menu(QMenu& menu, const QString& id);
+};
+
+// The figure of the body that one looks at. Another program draws it and says
+// what lies where. A click is a word, or the answer if the line asks for a body.
+class FigurePane : public QWidget {
+  public:
+    FigurePane(Link& link, const Look& look, const QString& program);
+    std::function<void(QMenu&)> more;              // for a menu beside a body
+    std::function<void(const QSize&)> drawn;       // the size of a new figure
+    std::function<void(const QString&)> trouble;
+
+  private:
+    struct Page;
+    Link& link;
+    const Look& look;
+    QString program;
+    Page* page;
+    QScrollArea* scroll;
+    QTemporaryDir folder;
+    QProcess drawing;
+    QTimer soon;
+    bool stale = false;
+    void draw();
+    void take(int code);
+    void ask(const QPoint& at, const QString& id);
+    void resizeEvent(QResizeEvent*) override { soon.start(); }
+};
+
+// The line, as the terminal has it: the history of everybody, the question of
+// a word that lacks something with its answers, and what one types.
+class LinePane : public QWidget {
+  public:
+    LinePane(Link& link, const Look& look, const QString& program);
+    std::function<void()> grow; // the first snapshot asks for room
+    void note(const QString& text);
+    int lowest() const; // the height for five lines
+
+  private:
+    struct Entry;
+    Link& link;
+    const Look& look;
+    QString program;
+    QTextEdit* past;
+    QLabel *prompt, *choices;
+    Entry* entry;
+    QTemporaryDir folder;
+    int pictures = 0;
+    void hear(const QJsonObject& change);
+    void ask();
+    void offer(const QJsonArray& options);
+    void put(const QString& body); // a snapshot
+};
+
+// All values of the body that one looks at. A click asks why.
+class ValuesPane : public QWidget {
+  public:
+    ValuesPane(Link& link, const Look& look);
+
+  private:
+    Link& link;
+    QLabel* title;
+    QTreeWidget* rows;
+    void show();
+};
