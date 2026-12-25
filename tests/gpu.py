@@ -19,3 +19,15 @@ def reports(text):
 def check(run, output):
     found = reports(run.stdout)
     assert run.returncode == 0 and output.exists() and not found, (found, run.stdout)
+
+
+def land_complete(log):
+    """Whether no tile of the land is on its way, by the newest figures of --stats log that tell it.
+
+    A complete view at rest is not drawn any more, and then the figures leave it out."""
+    for line in reversed(log.splitlines()):
+        if line.startswith("stats ") and " waiting " in line:
+            words = line.split()
+            waiting, busy, forest = (float(words[words.index(name) + 1]) for name in ("waiting", "busy", "forest"))
+            return not waiting and not busy and forest > 0
+    return False
