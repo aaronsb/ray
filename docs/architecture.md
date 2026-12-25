@@ -68,6 +68,9 @@ No driver stops halfway, and the device has to outlive the work. Another
 scene is therefore opened only when the shaders are ready. Quitting waits
 for them as well.
 
+On a cold start of the planet the process peaked at 5.4 GB of system memory,
+and at 4.9 GB when the driver knew the shaders.
+
 | From the start to the first picture | One after the other | Side by side | Known shaders |
 | --- | ---: | ---: | ---: |
 | [Cornell box](../scenes/showcase/cornell.scene), RX 7900 XTX with RADV | 31 s | 20 s | 0.2 s |
