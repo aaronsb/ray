@@ -8,6 +8,7 @@ uint packPrimaryNormal(vec3 n) {
 
 // Light of any brightness in one word: 9 bits for each channel and 5 for the
 // exponent they share. 0 is black. For the disc of the sun, see discShare().
+#define LIGHT_PACKED // field/lakes.glsl brings the same for shaders without this file
 uint packLight(vec3 c) {
     float peak = max(c.r,max(c.g,c.b));
     if (peak < 1.e-4) return 0u;
