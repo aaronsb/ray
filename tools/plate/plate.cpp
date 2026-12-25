@@ -37,6 +37,19 @@ struct Body {
         const double x = std::strtod(w.c_str(), &end);
         return w.empty() || end == w.c_str() || !std::isfinite(x) ? other : x;
     }
+    std::vector<double> list(const std::string& key) const { // [260, 263, ...], or nothing if it is anything else
+        const std::string w = word(key);
+        std::vector<double> out;
+        for (size_t at = 1; w.size() > 1 && w[0] == '[' && at < w.size();) {
+            char* end = nullptr;
+            const double x = std::strtod(w.c_str() + at, &end);
+            if (end == w.c_str() + at || !std::isfinite(x)) return {};
+            out.push_back(x), at = size_t(end - w.c_str());
+            while (at < w.size() && (w[at] == ' ' || w[at] == ',')) ++at;
+            if (at < w.size() && w[at] == ']') return out;
+        }
+        return {};
+    }
 };
 static Body read(const std::string& line) {
     Body body;
@@ -45,7 +58,8 @@ static Body read(const std::string& line) {
     const auto token = [&] {
         std::string out;
         if (at < line.size() && line[at] == '[') {
-            // A list, such as an error in both directions. Nothing here needs one.
+            // A list comes as it stands, see list(). Most are not needed here.
+            const size_t begins = at;
             bool quoted = false;
             for (int deep = 0; at < line.size();) {
                 const char c = line[at++];
@@ -54,6 +68,8 @@ static Body read(const std::string& line) {
                 else if (!quoted && c == '[') ++deep;
                 else if (!quoted && c == ']' && !--deep) break;
             }
+            at = std::min(at, line.size());
+            out = line.substr(begins, at - begins);
         } else if (at < line.size() && line[at] == '"') {
             for (++at; at < line.size() && line[at] != '"'; ++at) out += line[at] == '\\' && at + 1 < line.size() ? line[++at] : line[at];
             ++at;
@@ -146,6 +162,11 @@ struct Look {
     bool air, hot, icy; // icy: ice lies outside
     bool veiled = false; // clouds all around
     double thick = 1;    // how much the edge of the air shows, 1 for ours
+    // From the climate, if the data have one: warmth in K from the south pole to the
+    // north, and the shares of the ball under ice and cloud.
+    std::vector<double> warm;
+    double white = 0, cloud = 0, freezes = 271, thins = 9, haze = 0, meters = 1, lapse = 0;
+    bool known = false, loose = false; // loose: its years do not repeat
     std::vector<Crater> craters;
     std::vector<V> cracks; // the axes of the great circles that they follow
     V pale{}, dark{};
@@ -164,7 +185,18 @@ struct Look {
         // One case is no rule, so this counts as a guess.
         const double pressure = b.number("pressure", 1);
         veiled = air && !icy && pressure > 10 && b.number("carbon-dioxide", 0) > .5;
-        thick = air ? std::min(1.3, std::pow(std::max(0., pressure), .25)) : 0;
+        // Above clouds all around about a tenth of a bar is left, as over Venus.
+        thick = air ? std::min(1.3, std::pow(std::max(0., veiled ? .1 : pressure), .25)) : 0;
+        // Where the climate doubts itself, the body lies outside of what its model
+        // was tried on, and the guess for a body without a climate stays.
+        known = air && !veiled && b.word("doubt").empty() && b.list("latitudes").size() > 1;
+        if (known) warm = b.list("latitudes"), white = b.number("white", 0), cloud = std::clamp(b.number("cloud", 0), 0., 1.);
+        loose = known && (b.word("settled") == "false" || b.word("settled") == "no");
+        lapse = .0065 * b.number("gravity", 9.8) / 9.8; // K per meter: grows with the pull
+        // Sunlight makes orange haze from methane, if there is more than a tenth as
+        // much of it as of carbon dioxide (Trainer and others 2006).
+        const double methane = b.number("methane", 0);
+        if (air && !veiled) haze = std::min(1., pressure) * ramp(.1, 1, methane / std::max(1e-9, b.number("carbon-dioxide", 0))) * ramp(1e-4, 1e-2, methane);
         const bool gas = made == "giant" || made == "hulled";
         flat = std::min(.4, 2.5 * pull / (1 + 6.25 * std::pow(1 - 1.5 * (gas ? .26 : .33), 2)));
         // Jets as wide as eddies grow on a turning ball (Rhines 1975). The wind
@@ -178,9 +210,17 @@ struct Look {
     // count, only what decides about the whole look.
     std::string guessed() const {
         if (bands > 0) return "wind";
-        if (!air || icy) return air ? "frost" : "";
-        if (veiled) return "clouds";
-        return std::string(state == "boils away" ? "" : state == "frozen" ? "depth of the water, " : "warmth from air, depth of the water, ") + "clouds";
+        std::string out;
+        const auto add = [&](bool so, const char* what) { if (so) out += (out.empty() ? "" : ", ") + std::string(what); };
+        add(air && icy && !known, "frost");
+        add(loose, "climate");
+        if (air && !icy && !veiled) {
+            add(!known && (state.empty() || state == "may be liquid"), "warmth from air");
+            add(state != "boils away" && body.word("sea").empty() && (water > 1 || body.word("ice").empty()), "depth of the water");
+        }
+        add(veiled || (air && !icy && !known), "clouds");
+        add(haze > .05, "haze");
+        return out;
     }
 
     void gasColors() {
@@ -224,24 +264,51 @@ struct Look {
         // the warmth of the air tell. Held as steam it covers no ground.
         state = body.word("water");
         if (state.empty() && warmth + fromAir > 373) state = "boils away";
-        // Water as deep as its share of the body makes it, in the lowest places.
-        // No data says how much of it lies outside, so all of it does here.
-        if (!icy && air && state != "boils away") {
-            water = body.number("ice", 0) * body.number("mass", 1) * 5.97e24 / (4 * M_PI * std::pow(body.number("radius", 1) * 6.371e6, 2) * 1000); // meters
-            std::vector<double> heights;
+        std::vector<double> heights;
+        if (air && !veiled) {
             for (int k = 0; k < 3000; ++k) heights.push_back(land(odds.way("sound", k)));
             std::sort(heights.begin(), heights.end());
             // From the lowest to the highest ground of the ball there are about 12 km.
-            const double meters = 12000 / std::max(.1, heights.back() - heights.front());
+            meters = 12000 / std::max(.1, heights.back() - heights.front());
+        }
+        // Water as deep as its share of the body makes it, in the lowest places.
+        // No data says how much of it lies outside, so all of it does here.
+        if (!icy && !heights.empty() && state != "boils away") {
+            water = body.number("ice", 0) * body.number("mass", 1) * 5.97e24 / (4 * M_PI * std::pow(body.number("radius", 1) * 6.371e6, 2) * 1000); // meters
             double held = 0;
             size_t k = 0;
             while (k + 1 < heights.size() && held < water) ++k, held += double(k) / double(heights.size()) * (heights[k] - heights[k - 1]) * meters;
             level = water > 1 ? heights[k] : -9;
+            const double sea = body.number("sea", -1);
+            if (sea >= 0) level = sea <= 0 ? -9 : heights[std::min(heights.size() - 1, size_t(sea * double(heights.size())))], water = sea > 0 ? std::max(water, 2.) : 0;
         }
+        // The limits of ice and cloud are set so that they cover the share that the
+        // climate gives them. Where they lie follows from the warmth and from odds.
+        const auto limit = [&](double share, auto value) {
+            std::vector<double> all;
+            for (int k = 0; k < 3000; ++k) all.push_back(value(odds.way("sound", k)));
+            std::sort(all.begin(), all.end());
+            return share <= 0 ? all.front() - 1 : share >= 1 ? all.back() + 1 : all[size_t(share * 2999)];
+        };
+        if (known) freezes = limit(white, [&](const V& p) { return cold(p, land(p)); });
+        if (cloud > 0) thins = -limit(cloud, [&](const V& p) { return -sky(p); });
     }
+    // How warm a place is for ice: lower on heights, and water freezes later.
+    double cold(const V& p, double rock) const {
+        const double at = std::clamp((std::asin(std::clamp(p[1], -1., 1.)) / M_PI + .5) * double(warm.size()) - .5, 0., double(warm.size()) - 1.001);
+        const double t = warm[size_t(at)] + (at - std::floor(at)) * (warm[size_t(at) + 1] - warm[size_t(at)]);
+        return t + 9 * rough(p * 4, 4, grain + 50) + (rock < level ? 4 : -lapse * std::max(0., rock - std::max(level, -2.)) * meters);
+    }
+    // Where clouds are likely: drawn out along the turning, and wound up.
+    double sky(const V& p) const {
+        const V q{p[0], p[1] * 1.9, p[2]}, bend{noise(q * 2.3, grain + 110), noise(q * 2.3, grain + 111), noise(q * 2.3, grain + 112)};
+        return rough(q * 2.1 + bend * .8, 6, grain + 113);
+    }
+    double clouded(const V& p) const { return cloud > 0 ? .95 * ramp(thins - .10, thins + .14, sky(p)) : 0; }
+
     double land(const V& p) const {
         const V bend{noise(p * 1.7, grain + 90), noise(p * 1.7, grain + 91), noise(p * 1.7, grain + 92)};
-        return rough(p * 1.6 + bend * .5, 6, grain);
+        return rough(p * 1.6 + bend * .2, 6, grain); // more would fold the ground over itself
     }
 
     double height(const V& p) const {
@@ -305,10 +372,10 @@ struct Look {
         if (!air) return c;
         const double sunny = std::pow(std::max(.02, yearly(p[1], tilt)), .25);
         const V ice{.72, .75, .78};
-        // Frost of the air itself, where the year is darkest.
-        if (icy) return mix(c, ice * 1.1, .75 * (1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
-        // Air carries warmth to the poles.
-        const double here = (warmth + fromAir) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50), rock = land(p);
+        // Frost of the air itself, where the climate has it or the year is darkest.
+        if (icy) return mix(c, ice * 1.1, .75 * (known ? 1 - ramp(269.5, 272.5, 271 + cold(p, land(p)) - freezes) : 1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
+        // Without a climate in the data: air carries warmth to the poles.
+        const double rock = land(p), here = known ? 271 + cold(p, rock) - freezes : (warmth + fromAir) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50);
         if (rock < level) {
             smooth = 1;
             const double shelf = ramp(.12, 0, level - rock); // paler where the ground is near
@@ -317,6 +384,7 @@ struct Look {
             const double lead = std::abs(noise(p * 2.6 + V{noise(p * 5, grain + 53), 0, noise(p * 5, grain + 54)} * .35, grain + 52));
             return ice * (.86 + .22 * rough(p * 5, 4, grain + 55)) * (1 - .38 * (1 - ramp(.006, .03, lead)));
         }
+        if (known) return mix(c, ice, .92 * (1 - ramp(269.5, 272.5, here)));
         return water > 1 ? mix(c, ice, .9 * (1 - ramp(255, 266, here + 12 * (level - rock)))) : c;
     }
 };
@@ -430,6 +498,11 @@ int main(int count, char** words) {
                 if (look.bands > 0) lit = std::pow(lit, .85) * (.55 + .45 * std::max(0., normal[2])); // light goes into gas and comes out again
                 light = tint * glow * (lit + .012);
                 if (smooth > 0 && air && tint[2] < .3) light = light + glow * (.05 * smooth * std::pow(std::max(0., dot(unit(sun + V{0, 0, 1}), normal)), 45)); // the glint, weak enough not to pass for ice
+                if (air) {
+                    const double even = std::max(0., facing) * ramp(-.05, .12, facing) + .012, over = look.clouded(p);
+                    if (over > 0) light = mix(light, V{.80, .81, .83} * glow * even, over);
+                    if (look.haze > 0) light = mix(light, V{.60, .37, .13} * glow * even, .93 * look.haze);
+                }
             }
         }
         if (air) {
@@ -437,7 +510,7 @@ int main(int count, char** words) {
             // wider than true, or nobody would see it, and fades with the pressure.
             // r: how near the look passes the middle, 1 at the outline of a flat ball too.
             const double r = std::sqrt(std::max(0., dot(from, from) - b * b / a)), day = ramp(-.35, .5, (px * sun[0] + py * sun[1]) / std::max(.01, r) * .6 + sun[2] * std::sqrt(std::max(0., 1 - r * r)));
-            const V blue = V{.20, .38, .80} * glow;
+            const V blue = mix(V{.20, .38, .80}, V{.62, .40, .20}, look.haze) * glow;
             const double haze = q > 0 ? .10 + .55 * std::pow(std::min(1., r), 14) : .75 * std::exp(-(r - 1) / .014);
             if (q > 0) light = light + blue * (.30 * haze * day * look.thick);
             else opaque = std::min(1., haze * day * look.thick), light = blue * (.6 * opaque);

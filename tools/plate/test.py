@@ -86,6 +86,8 @@ assert veiled.said == "guessed: clouds\n" and min(veiled.mean(0, 0, .5)[:3]) > m
 assert Picture(STAR, {**EARTH, "pressure": 90, "carbon-dioxide": .01}).said != veiled.said, "it takes both"
 rim = lambda p: sum(row[3::4].count(0) for row in p.rows)
 assert rim(Picture(STAR, {**EARTH, "pressure": .0001})) > rim(earth), "the edge has to fade"
+# Above clouds all around little air is left, however thick it is below them.
+assert rim(veiled) > rim(Picture(STAR, {**EARTH, "pressure": 90})), "the edge of the air above clouds"
 # The edge of the air follows a ball that is flat from turning fast: as wide at the pole as at the equator.
 fast = Picture(STAR, {**EARTH, "day": 4}, size=384)
 edge = lambda cells: sum(0 < c < 250 for c in cells)
@@ -103,6 +105,40 @@ hue = lambda p, x, y: (lambda c: c[0] / c[2])(p.mean(x, y, .04))
 upright, tipped = Picture(STAR, {**EARTH, "balance": 245}), Picture(STAR, {**EARTH, "balance": 235, "tilt": 90})
 assert hue(upright, 0, .82) > .95 > .85 > hue(upright, -.3, 0), "ice at the poles: %.2f %.2f" % (hue(upright, 0, .82), hue(upright, -.3, 0))
 assert hue(tipped, -.1, 0) > .95 > .85 > hue(tipped, .8, 0), "ice at the equator: %.2f %.2f" % (hue(tipped, -.1, 0), hue(tipped, .8, 0))
+
+# A climate in the data takes the place of the guesses: ice and cloud cover the
+# share that it gives them, ice where its latitudes are cold.
+def share(p, test):  # of the middle of the disc, where the ground shows plainly
+    spots = [p.at(x / 20, y / 20) for x in range(-14, 15) for y in range(-14, 15) if x * x + y * y < 200]
+    return sum(map(test, spots)) / len(spots)
+pale = lambda c: .9 < c[0] / c[2] < 1.15
+POLES = [230 + 70 * (1 - abs(k - 8.5) / 8.5) for k in range(18)]
+CLIMATE = {**EARTH, "ice": 0, "warmth": 288, "latitudes": POLES, "white": 0, "cloud": 0, "settled": True, "doubt": ""}
+plain, white, capped = (Picture(STAR, {**CLIMATE, "white": w}) for w in (0, 1, .15))
+assert share(plain, pale) < .05 and share(white, pale) > .95, "%.2f %.2f" % (share(plain, pale), share(white, pale))
+assert hue(capped, 0, .82) < 1.15 and hue(capped, 0, 0) > 1.25, "caps of ice: %.2f, middle %.2f" % (hue(capped, 0, .82), hue(capped, 0, 0))
+belt = Picture(STAR, {**CLIMATE, "white": .3, "latitudes": [530 - t for t in POLES]})
+assert hue(belt, 0, 0) < 1.15 and hue(belt, 0, .75) > 1.25, "a belt of ice: %.2f, at the pole %.2f" % (hue(belt, 0, 0), hue(belt, 0, .75))
+north = Picture(STAR, {**CLIMATE, "white": .15, "latitudes": [300 - 3 * k for k in range(18)]})
+assert hue(north, 0, .82) < 1.15 and hue(north, 0, -.75) > hue(plain, 0, -.75) - .02, "the list begins in the south: %.2f %.2f" % (hue(north, 0, .82), hue(north, 0, -.75))
+half, full = (share(Picture(STAR, {**CLIMATE, "cloud": c}), pale) for c in (.5, 1))
+assert .3 < half < .7 and full > .95, "cloud covers %.2f and %.2f" % (half, full)
+# What the climate gives is no guess. Where it doubts itself, the old guess stays, and says so.
+wet = {**CLIMATE, "ice": EARTH["ice"]}
+assert plain.said == "" and Picture(STAR, wet).said == "guessed: depth of the water\n" and Picture(STAR, {**wet, "sea": .7}).said == ""
+assert Picture(STAR, {**wet, "doubt": "too dense", "white": 1, "cloud": 1}).file == earth.file
+assert "climate" in Picture(STAR, {**wet, "settled": False}).said
+# A sea covers the share that the data gives it.
+seas = [share(Picture(STAR, {**wet, "sea": s}), lambda c: c[2] > c[0]) for s in (0, .5, 1)]
+assert seas[0] < .02 and .25 < seas[1] < .75 and seas[2] > .95, seas
+
+# Sunlight makes orange haze from methane, but not where carbon dioxide outweighs it.
+titan = {**EARTH, "class": "ice and rock", "ice": .5, "balance": 85, "water": "frozen", "pressure": 1.5, "methane": .05, "nitrogen": .95}
+orange, clear = Picture(STAR, titan), Picture(STAR, {**titan, "carbon-dioxide": .9})
+assert warm(orange) > 1.6 > 1.3 > warm(clear), "%.2f %.2f" % (warm(orange), warm(clear))
+assert "haze" in orange.said and "haze" not in clear.said
+side = lambda p: next(c for c in (p.rows[48][4 * x:4 * x + 4] for x in range(96)) if c[3] > 40)  # the first of the edge
+assert side(orange)[0] > side(orange)[2] and side(clear)[0] < side(clear)[2], "the edge has the color of the air"
 
 # Craters are rough where there is no air. Ice is paler than rock.
 bare, ice = Picture(STAR, {**EARTH, "air": "lost"}), Picture(STAR, {**EARTH, "air": "lost", "class": "ice and rock", "ice": .5, "balance": 100})

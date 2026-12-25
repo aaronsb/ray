@@ -21,8 +21,11 @@ Without a name it draws the last body it reads. The background is transparent. T
 | `day`, `gravity`, `radius` | How flat the ball is, and how many bands a giant has |
 | `water` | Seas, ice, or neither where it boils away. Without this word the warmth decides |
 | `pressure`, `carbon-dioxide` | How much the blue edge shows. Above 10 bar and one half of carbon dioxide, clouds all around |
-| `tilt` | Which way bands and caps lie. Beyond 54 degrees the ice moves to the equator |
-| `air` | A thin blue edge, brown rock, few craters |
+| `methane` | Orange haze, made from it by sunlight, if there is more than about a tenth as much as of carbon dioxide |
+| `latitudes`, `white`, `cloud` | A climate: warmth from the south pole to the north, and the shares under ice and under cloud. The picture covers just these shares, ice in the coldest places and on heights |
+| `sea` | The share under water |
+| `tilt` | Which way bands and caps lie. Without a climate the ice moves to the equator beyond 54 degrees |
+| `air` | A thin edge, blue or as orange as the haze, brown rock, few craters |
 | `age` of the star | The number of craters |
 | `color` of the star | The color of all light |
 
@@ -32,9 +35,12 @@ Everything else is odds from the seed of the star and the name of the body, so a
 
 If a guess decides the look, the program says so in one line on its error output, such as `guessed: warmth from air, depth of the water, clouds`. The picture carries the same words as PNG text under the name `guessed`, so a figure can mark it.
 
-- **Warmth from air.** `system` does not work out the mix of the air. Rock that can keep air gets 33 K on top, as on Earth. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
-- **Water.** The share of ice stands for all water, and all of it lies outside, in the lowest places.
-- **Clouds.** Thick air of carbon dioxide lies under clouds, after the one case of Venus.
+- **Warmth from air.** Without a climate in the data, rock that can keep air gets 33 K on top, as on Earth. The same holds where the climate says in `doubt` that the body lies outside of what its model was tried on. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
+- **Climate.** With `settled` false the years of the climate do not repeat, and the picture shows the last one.
+- **Water.** Without `sea`, the share of ice stands for all water, and all of it lies outside, in the lowest places.
+- **Frost** of the air itself lies where the year is darkest, unless a climate says where.
+- **Haze.** That methane makes haze is known from Titan and from the laboratory. How dense it gets is a guess.
+- **Clouds** are drawn only by a climate, or around the whole ball: thick air of carbon dioxide lies under clouds, after the one case of Venus.
 - **Air.** The blue edge is wider than true, or nobody would see it.
 - **Life, weather, rings.** Nothing is known about them, so there is no green, no weather, and no ring.
 - **Wind on giants** is drawn between 20 and 150 m/s.
