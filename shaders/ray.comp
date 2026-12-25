@@ -1970,9 +1970,10 @@ void sampleLight(uint i) {
         float thick = sqrt(max(0.,dot(sunward,placed.cov*sunward)));
         // Trial: a heap is placed at its base, see Weather::clouds. Pieces of distant
         // fields are not, and keep the one base for all.
-        if ((pc.fieldFlags & 4194304u) != 0u && isHeap(material) && meshInstances[surface & 0x7fffffffu].materialId != 0xffffffffu) {
+        if (isHeap(material) && meshInstances[surface & 0x7fffffffu].materialId != 0xffffffffu) {
             MeshInstance whole = meshInstances[surface & 0x7fffffffu];
-            heapBase = airHeight(vec3(whole.l2w0.w,whole.l2w1.w,whole.l2w2.w));
+            if ((pc.fieldFlags & 4194304u) != 0u) heapBase = airHeight(vec3(whole.l2w0.w,whole.l2w1.w,whole.l2w2.w));
+            if ((pc.fieldFlags & 2097152u) != 0u) heapSky = placed.sky;
         }
         // A sheet is one however wide its pieces are, or tiles of two levels would
         // meet in a line of light and dark.

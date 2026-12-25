@@ -1860,7 +1860,7 @@ bool RayRenderer::showLevels(bool on) {
     }
     std::vector<std::future<SplatLevels>> growing;
     for (const auto &group : m_worldTree->far)
-        growing.push_back(std::async(std::launch::async, [&group] {
+        growing.push_back(std::async(std::launch::async, [&group, sky = m_land && m_land->weather ? &parametric::Weather::models()[growing.size()].sky : nullptr] {
             std::map<uint32_t, std::vector<SplatLevels::Piece>> puffs;
             for (const auto &p : group) {
                 SplatLevels::Piece piece;
@@ -1868,6 +1868,7 @@ bool RayRenderer::showLevels(bool on) {
                 piece.area = 2 * p.area; // half of a piece that faces any way shows
                 for (int k = 0; k < 6; ++k) piece.cov[k] = p.cov[k];
                 for (int k : {0, 3, 5}) piece.facing[k] = piece.area / 3;
+                if (sky) piece.sky = (*sky)[size_t(&p - group.data())] / 255.;
                 puffs[p.kind == 0 ? cloudMaterial : standMaterial + uint32_t(p.kind) - 1].push_back(piece);
             }
             SplatLevels built;

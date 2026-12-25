@@ -46,6 +46,7 @@ struct SplatLevels {
         QVector3D at;
         double area = 0;
         std::array<double, 6> cov{}, facing{}; // facing sums area * n nT
+        double sky = -1; // of a cloud: the share of the open sky that it sees, if known
     };
     struct Triangle {
         QVector3D a, b, c;
@@ -68,11 +69,13 @@ struct SplatLevels {
     static Piece merge(const Piece* p, size_t n) {
         Piece out;
         double x[3]{};
+        double sky = 0;
         for (size_t i = 0; i < n; ++i) {
-            out.area += p[i].area;
+            out.area += p[i].area, sky += p[i].area * p[i].sky;
             for (int j = 0; j < 3; ++j) x[j] += p[i].area * p[i].at[j];
             for (int k = 0; k < 6; ++k) out.facing[k] += p[i].facing[k];
         }
+        out.sky = sky / out.area;
         out.at = QVector3D(float(x[0] / out.area), float(x[1] / out.area), float(x[2] / out.area));
         for (size_t i = 0; i < n; ++i) {
             const auto d = p[i].at - out.at;
@@ -233,6 +236,8 @@ struct SplatLevels {
         const float strongest = QVector3D::dotProduct(n, apply(n));
         s.spread = std::clamp(1.5f * (1 - strongest), 0.f, 1.f);
         s.normal = packNormal(n);
+        // Clouds face all ways alike, so their direction has no effect.
+        if (p.sky >= 0) s.normal = (s.normal & ~255u) | uint32_t(std::lround(255 * std::min(1., p.sky)));
         return s;
     }
 };

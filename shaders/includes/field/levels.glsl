@@ -80,7 +80,7 @@ layout(std430, binding=31) buffer SunSeen {
 };
 
 vec3 rollPuff(uint material, vec3 at, float size, out float breath); // clouds.glsl
-struct PlacedLevel { vec3 p, n; mat3 cov; float alpha, spread; uint surface, material; };
+struct PlacedLevel { vec3 p, n; mat3 cov; float alpha, spread, sky; uint surface, material; }; // sky: the share that a puff of a near heap sees, else no number
 
 // Place a splat. False if it is out of view, or behind what the camera rays
 // met, or behind the splats of the last frame.
@@ -93,6 +93,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.p += rollPuff(a.material,vec3(a.at[0],a.at[1],a.at[2]),sqrt(a.shape[0]+a.shape[3]+a.shape[5]),breath);
     s.n = normalize(turn*primaryNormal(a.normal));
     s.spread = a.spread;
+    s.sky = float(a.normal & 255u)/255.;
     s.surface = 0x80000000u | instance;
     s.material = inst.materialId == 0xffffffffu ? a.material : inst.materialId;
     float scale2 = dot(inst.l2w0.xyz,inst.l2w0.xyz);

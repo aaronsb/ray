@@ -316,6 +316,91 @@ struct Grown {
     std::vector<Footprint> footprints;
 };
 
+// How much of the sky each puff sees past the rest of its cloud: the mean over
+// straight up and four ways at 45 degrees of what comes through, with light
+// that goes on forward counted as through. It is smoothed over 36 m, so that
+// neighbors agree. The recipe is Omar's (Codex).
+std::vector<uint8_t> openSky(const std::vector<Weather::Puff>& puffs) {
+    if (puffs.empty()) return {};
+    float lo[3], hi[3];
+    std::fill_n(lo, 3, 1e30f), std::fill_n(hi, 3, -1e30f);
+    constexpr int own[3] = {0, 3, 5};
+    for (const auto& p : puffs)
+        for (int k = 0; k < 3; ++k) {
+            const float far = 3 * std::sqrt(p.shape[own[k]]);
+            lo[k] = std::min(lo[k], p.at[k] - far), hi[k] = std::max(hi[k], p.at[k] + far);
+        }
+    const float cell = std::max({9.f, (hi[0] - lo[0]) / 220, (hi[1] - lo[1]) / 220, (hi[2] - lo[2]) / 220});
+    int n[3];
+    for (int k = 0; k < 3; ++k) n[k] = int((hi[k] - lo[k]) / cell) + 2;
+    const auto at = [&](int x, int y, int z) { return (size_t(y) * n[2] + z) * n[0] + x; };
+    std::vector<float> dense(size_t(n[0]) * n[1] * n[2]), open(dense.size()), next(dense.size());
+    for (const auto& p : puffs) {
+        // No narrower than half a cell.
+        const double more = .25 * cell * cell, a = p.shape[0] + more, b = p.shape[1], c = p.shape[2], d = p.shape[3] + more, e = p.shape[4], f = p.shape[5] + more;
+        const double A = d * f - e * e, B = c * e - b * f, C = b * e - c * d, D = a * f - c * c, E = b * c - a * e, F = a * d - b * b, det = a * A + b * B + c * C;
+        const double peak = p.area / std::sqrt(8 * M_PI * M_PI * M_PI * det), wide[3] = {a, d, f};
+        int from[3], to[3];
+        for (int k = 0; k < 3; ++k) {
+            const double middle = (p.at[k] - lo[k]) / cell, far = 3 * std::sqrt(wide[k]) / cell;
+            from[k] = std::max(0, int(std::ceil(middle - far))), to[k] = std::min(n[k] - 1, int(middle + far));
+        }
+        for (int y = from[1]; y <= to[1]; ++y)
+            for (int z = from[2]; z <= to[2]; ++z)
+                for (int x = from[0]; x <= to[0]; ++x) {
+                    const double u = lo[0] + x * cell - p.at[0], v = lo[1] + y * cell - p.at[1], w = lo[2] + z * cell - p.at[2];
+                    dense[at(x, y, z)] += float(peak * std::exp(-.5 * (A * u * u + D * v * v + F * w * w + 2 * (B * u * v + C * u * w + E * v * w)) / det));
+                }
+    }
+    constexpr int ways[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    std::vector<float> above(size_t(n[0]) * n[2]), here(above.size());
+    for (const auto& way : ways) {
+        const float step = cell * (way[0] || way[1] ? float(M_SQRT2) : 1.f);
+        std::fill(above.begin(), above.end(), 0.f);
+        for (int y = n[1] - 1; y >= 0; --y) {
+            for (int z = 0; z < n[2]; ++z)
+                for (int x = 0; x < n[0]; ++x) {
+                    const int i = x + way[0], j = z + way[1];
+                    const float over = i < 0 || j < 0 || i >= n[0] || j >= n[2] ? 0 : above[size_t(j) * n[0] + i], in = dense[at(x, y, z)] * step;
+                    open[at(x, y, z)] += .2f * std::exp(-.31f * (over + .5f * in));
+                    here[size_t(z) * n[0] + x] = over + in;
+                }
+            above.swap(here);
+        }
+    }
+    const float wide = 36 / cell;
+    const int far = int(3 * wide) + 1;
+    std::vector<float> share(2 * far + 1);
+    float sum = 0;
+    for (int k = -far; k <= far; ++k) sum += share[k + far] = std::exp(-.5f * float(k * k) / (wide * wide));
+    for (float& s : share) s /= sum;
+    const size_t steps[3] = {1, size_t(n[2]) * n[0], size_t(n[0])};
+    for (int k = 0; k < 3; ++k) {
+        std::fill(next.begin(), next.end(), 0.f);
+        for (int y = 0; y < n[1]; ++y)
+            for (int z = 0; z < n[2]; ++z)
+                for (int x = 0; x < n[0]; ++x) {
+                    const int place = k == 0 ? x : k == 1 ? y : z;
+                    const size_t i = at(x, y, z), start = i - place * steps[k];
+                    for (int q = -far; q <= far; ++q) next[i] += share[q + far] * open[start + std::clamp(place + q, 0, n[k] - 1) * steps[k]];
+                }
+        open.swap(next);
+    }
+    std::vector<uint8_t> out;
+    for (const auto& p : puffs) {
+        int c[3];
+        float f[3], seen = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float x = std::clamp((p.at[k] - lo[k]) / cell, 0.f, n[k] - 1.001f);
+            c[k] = int(x), f[k] = x - float(c[k]);
+        }
+        for (int k = 0; k < 8; ++k)
+            seen += (k & 1 ? f[0] : 1 - f[0]) * (k & 2 ? f[1] : 1 - f[1]) * (k & 4 ? f[2] : 1 - f[2]) * open[at(c[0] + (k & 1), c[1] + (k >> 1 & 1), c[2] + (k >> 2))];
+        out.push_back(uint8_t(std::lround(255 * std::clamp(seen, 0.f, 1.f))));
+    }
+    return out;
+}
+
 Weather::Model grow(int index, Footprint& foot) {
     const auto [wide, tall, flat] = kindsOfCloud[index];
     Random random{tupleHash({index, 31})};
@@ -368,7 +453,7 @@ Weather::Model grow(int index, Footprint& foot) {
     }
     double middle[2]{}, weight = 0;
     for (const auto& b : all) middle[0] += b.x * b.r * b.r, middle[1] += b.z * b.r * b.r, weight += b.r * b.r;
-    Weather::Model out{{}, 0, 0, 0, 0, flat};
+    Weather::Model out{{}, 0, 0, 0, 0, flat, {}};
     for (auto& b : all) {
         b.x -= float(middle[0] / weight), b.z -= float(middle[1] / weight);
         // Puffs are a little flat, along the surface they roll over. None
@@ -402,6 +487,7 @@ Weather::Model grow(int index, Footprint& foot) {
         out.hidden += hides * cell * cell, out.mean += hides * cell * cell * high[k];
     }
     out.mean /= out.hidden;
+    out.sky = openSky(out.puffs);
     return out;
 }
 

@@ -27,6 +27,7 @@ class Weather {
         float hidden;     // square meters that nobody sees through from above
         float mean;       // height of the cloud, averaged over what it hides
         bool flat;
+        std::vector<uint8_t> sky; // how much of the open sky each puff sees, 255 for all
     };
     // Grown at the first call, on several threads.
     static const std::vector<Model>& models();
