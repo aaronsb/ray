@@ -520,13 +520,17 @@ class Scope:
         before, behind = sum(x < COLUMNS for x in self.xs), sum(x > self.right for x in self.xs)
         if self.is_strip and before:
             g.text(LEFT, y + 17, f"{before:,} before", color="ink")
-        if self.is_strip and behind:
-            g.text(self.right - 12, y, f"{behind:,} more", "end", "ink")
 
         edges = [COLUMNS]
         for i in range(len(points) - 1):
             edges.append(edges[-1] + (TEAR if i in self.gone else (points[i + 1] - points[i]) * per_meter))
         tears = [edges[i] + TEAR / 2 for i in self.gone]
+        if self.is_strip and behind:
+            more, x = f"{behind:,} more", self.right - 12
+            for tear in reversed(tears):  # not over the words above a cut
+                if x > tear - 28 and x - g.wide(more) < tear + 28:
+                    x = tear - 34
+            g.text(x, y, more, "end", "ink")
         step = round_step(rest / 6 / unit) * unit
         for i in range(len(points) - 1):
             a, b, start, end = edges[i], edges[i + 1], points[i], points[i + 1]

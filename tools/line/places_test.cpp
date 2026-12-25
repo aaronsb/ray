@@ -1,5 +1,6 @@
-// The sky in Ray and the orbits tab show the same system: what tools/system/places.h
-// says, and with it tools/looks, is where the tab draws the bodies. places_test SYSTEM.jsonl
+// The orbits tab draws the bodies where tools/system/places.h says, and with it tools/looks,
+// so the sky in Ray shows the same system. orbits_test holds the numbers of some places.
+// places_test SYSTEM.jsonl
 #include "../system/places.h"
 #include "orbits.h"
 #include <QApplication>
@@ -27,17 +28,7 @@ int main(int argc, char** argv) {
         return places::invent(p, id.toStdString()), p;
     };
 
-    // The axis is not in the picture, so the two functions stand side by side.
-    for (const auto& id : all.keys()) {
-        orbits::Path tab;
-        const auto sky = pathOf(id);
-        tab.size = sky.size, tab.eccentricity = sky.eccentricity, tab.lean = sky.lean;
-        orbits::invent(tab, id);
-        const auto a = orbits::axisOf(tab, is(id, "tilt") * places::pi / 180), b = places::axisOf(sky, is(id, "tilt") * places::pi / 180);
-        check(a == b && tab.body() == sky.body(), "another place or axis for " + id);
-    }
-
-    // And the picture of the tab itself, in the true scale, from above and from the front.
+    // The picture of the tab, in the true scale, from above and from the front.
     const Look look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
     Link link;
     QJsonObject told;

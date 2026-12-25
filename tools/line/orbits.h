@@ -1,4 +1,5 @@
 #pragma once
+#include "../system/places.h"
 #include "panes.h"
 #include <QElapsedTimer>
 #include <QHash>
@@ -7,28 +8,11 @@
 #include <cmath>
 #include <optional>
 
-// Orbits in space, and an eye that looks at them. Axes as in Ray: x to the
-// right, y up, z toward the viewer. The plane of reference is y = 0.
+// Orbits in space (tools/system/places.h), and an eye that looks at them. Axes as in
+// Ray: x to the right, y up, z toward the viewer. The plane of reference is y = 0.
 namespace orbits {
-using Vec = std::array<double, 3>;
-inline Vec operator+(const Vec& a, const Vec& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
-inline Vec operator-(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-inline Vec operator*(const Vec& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
-inline double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-// An ellipse with what it goes around in one focus, at the origin. Seen from
-// above a body goes around against the clock. Angles in radians.
-struct Path {
-    double size = 1, eccentricity = 0, lean = 0; // size: half of the long axis
-    double node = 0, nearest = 0, place = 0;     // where it rises through the plane, its nearest point from there, and where the body is
-    double axis = 0;                             // which way the axis of the body leans
-    Vec at(double turn) const;                   // turn: around the middle of the ellipse, 0 at the nearest point
-    Vec body() const { return at(place); }
-};
-// What the data do not say: node, nearest, place and axis, from the name alone.
-void invent(Path& path, const QString& id);
-Vec axisOf(const Path& path, double tilt); // of the body's own turning, one long
-std::vector<Vec> around(const Vec& axis, double radius, double up); // a circle of latitude, or a ring, from the middle of the body
+using namespace places;
+std::vector<Vec> around(const Vec& axis, double radius, double up, int pieces = 48); // a circle of latitude, or a ring, from the middle of the body
 
 struct View {
     double yaw = 0, pitch = 0; // of the eye around the target
@@ -70,6 +54,7 @@ class OrbitsPane : public QWidget {
         double tilt = 0;
         bool air = false;
     };
+    enum Step { Alone, Main, All }; // how much of a body shows: itself with its rings, the main group of what circles it, or all of that
     struct State { orbits::View view; orbits::Vec away{}; double mix = 0; };
     struct Spot { QString id, word, line; QPointF middle; double size = 0; QRectF box; }; // line: what a click sends
     Link& link;
@@ -87,6 +72,7 @@ class OrbitsPane : public QWidget {
     QString at, stand;
     State now, from, to;
     bool fitted = true; // as `fit` says, until somebody zooms or moves it
+    Step shows = Main;
     QElapsedTimer clock;
     int lasts = 300;
     std::vector<Spot> spots;
@@ -100,14 +86,16 @@ class OrbitsPane : public QWidget {
     double sizeOf(const Body& b, double mix) const;
     orbits::Vec placeOf(const QString& id, double mix) const;
     double lengthOf(const QString& parent, double au, double mix) const; // a distance from a body, as orbits of that size are drawn
+    double ownSize(const Body& b, double mix) const; // the radius of the body itself, as orbits close to it are drawn
     double reachOf(const QString& id, double mix, bool all) const;       // of the orbits around it, or of the main group of them
     double extents(const State& s) const;                                // the scale that shows the whole system
-    double scaleFor(double reach, double pitch) const;
+    double scaleFor(double reach, double pitch, bool ball = false) const;
     int strip() const { return 14 + int(std::lround(48 * letters::unit(look.small, look.scale))); } // for the words at the top
     int foot() const { return 8 + int(std::lround(17 * letters::unit(look.small, look.scale))); }   // and for the line below
-    double fit(const State& s, const QString& id, bool all = false) const; // the scale that shows a body with what circles it
-    void visit(const QString& id, bool all = false);
-    void stepOut();
+    double fit(const State& s, const QString& id, Step step) const; // the scale that shows so much of a body
+    void visit(const QString& id, Step step = Main);
+    QString inView(const Spot* spot) const; // the body that one means: below the pointer, or nearest to the middle of a moved view
+    void stepOut(const QString& body);
     void glide(const State& there, int milliseconds);
     void step();
     void act(const QString& word);
