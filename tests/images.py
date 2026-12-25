@@ -339,6 +339,31 @@ def test_rough_metal_under_projector(directory):
              for rough in ("0", "0.15")]
     print("floor under a projector, in a mirror and in rough metal", light)
     assert light[0] > 80 and light[1] > .8 * light[0], "rough metal loses the light of the projector"
+def test_slow_shaders(directory):
+    # While the driver compiles, the window shows a line of text. Those frames
+    # must not count, and a command that comes early has to wait for the scene.
+    scene = directory / "slow.scene"
+    scene.write_text("""(physics off)
+    (camera (at 0 0 5) (target 0 0 0))
+    (sun (intensity 0) (ambient 1))
+    (background 0 0 0)
+    (material red (type diffuse) (rgb 0.8 0.1 0.1))
+    (shape (sphere (at 0 0 0) (r 1)) red)
+    """)
+    seen = []
+    for delay in ("0", "2500"):
+        image = directory / f"slow-{delay}.png"
+        run = subprocess.run(["./build/ray", "--debug", "--scene", str(scene), "--frames", "2", "--screenshot", str(image)],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=gpu.environment(RAY_SHADER_DELAY=delay), text=True, timeout=180)
+        gpu.check(run, image)
+        assert delay == "0" or ("Preparing the shaders" in run.stdout and "Shaders are ready" in run.stdout), run.stdout
+        assert "Frames: 2," in run.stdout or "Frames: 3," in run.stdout, run.stdout
+        with Image.open(image) as frame:
+            seen.append(frame.convert("RGB"))
+    assert seen[0].getpixel((seen[0].width // 2, seen[0].height // 2))[0] > 100
+    off = max(ImageStat.Stat(ImageChops.difference(*seen)).mean)
+    print("picture after slow shaders differs by", off)
+    assert off < .1, "waiting for the shaders changed the picture"
 
 
 def test_rotated_caustic(directory):
@@ -443,5 +468,6 @@ if __name__ == "__main__":
         test_projected_spectrum(Path(temp))
         test_edges_under_projector(Path(temp))
         test_rough_metal_under_projector(Path(temp))
+        test_slow_shaders(Path(temp))
         test_rotated_caustic(Path(temp))
         test_rotated_receiver(Path(temp))

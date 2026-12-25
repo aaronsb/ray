@@ -55,6 +55,28 @@ allocations. The compiler reported a drop in Cornell scratch size from
 fell from 9.8 to 3.0 ms for Cornell and from 50.9 to 34.1 ms for the dragon.
 Resolution, scene topology and driver compilation all affect these numbers.
 
+A driver that has not seen a version of the shaders compiles them at the
+first start. The whole of `ray.comp` takes it about a minute on one thread,
+and a planet adds six smaller variants. Ray asks for all pipelines side by
+side on threads of their own. If they are not there within half a second,
+the window opens with a line of text and a clock, drawn as filled rectangles
+because there is no shader yet. Those frames do not count for `--frames`,
+and commands wait for the first picture of the scene.
+
+| From the start to the first picture | One after the other | Side by side | Known shaders |
+| --- | ---: | ---: | ---: |
+| [Cornell box](../scenes/showcase/cornell.scene), RX 7900 XTX with RADV | 31 s | 20 s | 0.2 s |
+| [Planet](../scenes/planet/planet.scene), the same card | 70 s | 47 s | 7 to 13 s |
+| Cornell box, RTX 4060 Ti | 48 s | 53 s | 0.3 s |
+| [Gem Spectrum](../scenes/optics/gem-spectrum.scene), the same card | 98 s | 68 s | 0.3 s |
+| Planet, the same card | 121 s | 117 s | 14 to 18 s |
+| [Box in the meadow](../scenes/planet/cornell-meadow.scene), the same card | 129 s | 96 s | 13 s |
+
+These are single runs beside other work. Ray keeps no store
+of its own. The driver's store has a limit, and shaders that fall out of it
+are compiled again. Mesa takes `MESA_SHADER_CACHE_MAX_SIZE`, NVIDIA
+`__GL_SHADER_DISK_CACHE_SIZE` in bytes.
+
 The [Gaussian rendering pipeline](splats/pipeline.md) accepts one optional
 3DGS PLY. The [splat pass](../src/apps/ray/splat.cpp) projects the capture
 and combines it with native hits using depth. Reflected views and scheduled
