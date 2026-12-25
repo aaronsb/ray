@@ -117,7 +117,7 @@ QJsonObject LightPane::question() const {
     if (const auto shown = link.now["shown"].toString(); !bodies.contains(body["parent"].toString()) && bodies.contains(shown)) body = bodies.value(shown);
     auto star = body;
     for (qsizetype k = 0; k < bodies.size() && bodies.contains(star["parent"].toString()); ++k) star = bodies.value(star["parent"].toString());
-    const auto value = [](const QJsonObject& of, const char* name) { return of[name].toObject()["value"]; };
+    const auto value = [](const QJsonObject& of, const char* name) -> QJsonValue { return of[name].toObject()["value"]; };
     const bool alone = star["id"] == body["id"];
     // What the air of a generated body takes away is not known.
     const auto air = body["id"] == "earth" ? QJsonValue("earth") : alone || value(body, "air") == "lost" ? QJsonValue("none") : QJsonValue();
