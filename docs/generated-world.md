@@ -93,6 +93,19 @@ The middle values are those of a [prairie in Kansas](https://lter.konza.ksu.edu/
 
 **Our own planet,** which has no sea, comes out 55 % arid and 42 % cold, with hardly any tropical or polar land. This rests on one assumption: that air far from any sea is 40 % as wet as air above one. The valley of the start lies on the border between cold desert and cold steppe, with 150 mm a year, while a forest stands there today.
 
+**The forest does not ask the climate.** It covers about the same share of the ground whether much rain falls or little. At 4,000 places of equal area, seed 1, 25 December 2026, each with the cover of its tile of about 128 m:
+
+| Places | Share | Forest | Rain, mm a year |
+| --- | ---: | ---: | ---: |
+| All | 100 % | 65 % | 383 |
+| Group B of Köppen, arid | 55 % | 65 % | 363 |
+| Group D, cold | 42 % | 67 % | 386 |
+| Rain below a twentieth of what the light could lift | 1 % | 80 % | 17 |
+| More rain than the light could lift | 1.3 % | 40 % | 1,055 |
+| Above 1,350 m | 9 % | 6 % | 456 |
+
+Only height tells. The places with the most rain have less forest because more than half of them lie above 1,350 m. By the limit of [the UN for drylands](https://fao.org/dryland-forestry/background/what-are-drylands/en), rain below .65 of what could evaporate, 92 % of this planet is dryland, against 41 % of the land on Earth. So plants that ask would probably take much of today's forest away, the valley of the start included, until the planet has a sea.
+
 **Bodies without plants or air.** The first two numbers exist everywhere, although without air the swing from day to night counts for more than that of the year. Rain becomes whatever falls there: methane on Titan, and nothing on the Moon. Climate then acts on the substance of the body at two points. Warmth and pressure decide which substance is solid, liquid or gas, so ice is a rock on Europa and a passing cover on Earth. And they say what breaks rock and rounds it: water and frost where there is air and something that flows, impacts and age where there is not. The classes of Köppen follow the plants of the Earth and name nothing there. ADR-024 extends his idea to such bodies by four questions.
 
 | Number | What the first version takes |

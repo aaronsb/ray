@@ -34,12 +34,12 @@ Points 2 and 3 are the operator's direction of 25 December 2026. Whether somethi
 
 | Question | Answers | Limit |
 | --- | --- | --- |
-| What falls and pools here? | A substance, and *wet*, *dry*, *frost* or *bare* | Wet if it lies there as a liquid. Dry if more could rise than falls. Frost if it only goes between solid and gas. The freezing and boiling points at the local pressure decide |
+| What falls and pools here? | A substance, and *rain to spare*, *short of rain*, *frost* or *bare* | Rain to spare if more falls than could rise. Short of rain if more could rise than falls. Frost if it only goes between solid and gas. The freezing and boiling points at the local pressure decide |
 | Which lines does it cross, and on which clock? | None, *freezes and melts*, or *settles and leaves* for frost without a liquid, each *by day*, *by year* or *by place* | The freezing point of each substance, and the warmth at which its vapor settles. Each line has its own clock: crossed within a day, or only between seasons. By place where the star never moves in the sky |
 | Does the air even out sun and shade? | *Yes* or *no* | How long the air keeps its warmth, against the length of the day |
 | Where does the heat come from? | *Star*, *below* or *both* | Both if neither gives more than three times the other |
 
-Wet or dry is a balance: the rain of a year against what the light could lift, after what the ground radiates away. On the Earth that leaves [.30 of the light taken in](../generated-world.md#standpoints) over land. It is a mean of all land, and perhaps low for a wet forest. Köppen's limit of dryness stays out of it, since it was fitted to plants. The limit of three is ours, and so is the rule that rain reaches the ground if the air there is at least a third full. What one stands on (rock, ice, a liquid) comes from the ground layer and completes the class.
+The first two are a balance: the rain of a year against what the light could lift, after what the ground radiates away. On the Earth that leaves [.30 of the light taken in](../generated-world.md#standpoints) over land. It is a mean of all land, and perhaps low for a wet forest. Köppen's limit of dryness stays out of it, since it was fitted to plants. It also lies much lower, so the words *dry* and *wet* stay with him. The limit of three is ours, and so is the rule that rain reaches the ground if the air there is at least a third full. What one stands on (rock, ice, a liquid) comes from the ground layer and completes the class.
 
 **Lines replace the sizes of the swing,** which were *even* below 10 degrees and *strong* above 50. Those limits were ours, and nothing in matter changes at them. The swing stays a number beside the class, since a desert with 40 degrees and a rain forest with 15 may both cross no line.
 
@@ -67,8 +67,8 @@ So *what falls* takes two readings: does air that rises get full, and do the dro
 | Ganymede | Frost of water | None. 85 to 148 K by day | No | Star | Bare dark ice, and frost beyond 69 degrees. Really beyond 40 |
 | Io | Frost of sulfur dioxide | Sulfur dioxide by day, up to 34 degrees. 94 to 126 K | No | Star, and below at volcanoes | Two, and distance to a volcano tells more than latitude |
 | Mars | Frost of water, and of carbon dioxide beyond 37 degrees. Really beyond 50 | Water by day, near the poles by year. Carbon dioxide by day from 37 degrees, and by year from 60. 169 to 279 K at the equator | No | Star | Three. [An atlas](https://phys.org/news/2021-03-pocket-mars-atlas-red-planet.pdf) has thirteen |
-| Earth | Water | Water by year, from 28 degrees | Yes | Star | Two on land: wet with frost in winter, and dry without. Inside them the 30 of Köppen and Geiger. And the sea |
-| Titan | Methane | Methane by year, from 39 degrees. Really none | Yes | Star | Dry everywhere. Really wet with lakes toward the poles |
+| Earth | Water | Water by year, from 28 degrees | Yes | Star | Two on land: rain to spare and frost in winter, and short of rain without frost. Inside them the 30 of Köppen and Geiger. And the sea |
+| Titan | Methane | Methane by year, from 39 degrees. Really none | Yes | Star | Short of rain everywhere. Really with lakes toward the poles |
 | Venus | Nothing that reaches the ground | None | Yes | Star | One |
 | Jupiter, at 1 bar | Nothing, below the clouds of ammonia | None | Yes | Both | One |
 | Saturn, at 1 bar | Ammonia, inside its clouds | None | Yes | Both | As above |
@@ -84,7 +84,7 @@ All of this but the Earth's classes comes out of one function that names no body
 - **Giants.** Heat from below tells Neptune from Uranus. Jupiter and Saturn differ only by where 1 bar lies in the clouds.
 - **The Earth gets no ice that stays,** so Antarctica is missing. Its poles come out with rain that freezes in winter and melts in summer.
 - **Ice** is wrong three times on other bodies. 24 Themis is reported to have it all over, and Ganymede's caps reach further, since particles from outside spread the frost. What brings ice up or carries it around is not among the questions.
-- **Titan's poles stay dry,** because wet or dry depends on where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
+- **Titan's poles stay short of rain,** because the balance depends on where the wind carries what falls. As on the Earth, that takes a climate, and not the values of the body alone.
 - **The Moon and Mercury** get the same name. Only the ground may tell them apart to the eye.
 
 ### Who did this before
@@ -105,7 +105,7 @@ A value is on the list only if it changes the picture.
 | Substance and age of the surface | Color, broken pieces, craters |
 | Length of a day, tilt, or locked to its star | How the sun moves, seasons, a side of endless night |
 
-**A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, with no air to even out its day*. The Earth is a *world with a sea of water, its land wet with frost in winter, and dry without*. That comes from the trial with the share of light for land, .30, and the same rain everywhere, so it waits for a climate. Köppen's groups may follow as a second line: B has 30 % of the land and D 25.
+**A name** is the noun and every class with at least a fifth of the ground, the largest first. A sea is named apart. The Moon is a *world, bare, with no air to even out its day*. The Earth is a *world with a sea of water, its land with rain to spare and frost in winter, or short of rain without frost*. That comes from the trial with the share of light for land, .30, and the same rain everywhere, so it waits for a climate. Ray's own planet has one but no sea, and only 1 % of it has rain to spare. Köppen's groups may follow as a second line: B has 30 % of the land and D 25.
 
 **"Ocean"** is a liquid with one level for the whole body, open to the sky. One [below ice](https://ntrs.nasa.gov/citations/20190000935) is a *buried ocean* and no part of a name, since nobody stands at it.
 

@@ -22,7 +22,7 @@ Ray should be able to show planets of any kind. Today there is one kind, and mos
 
 - **There are two kinds of node.** One is worked out once and coarsely for the whole body, as plates, sea level and fronts are today. The other answers for a tile from its place alone, and the first may ask it at coarse places. Weather is both: fronts once, clouds for each tile.
 - **An edge has a name, a unit and a finest cell.** Climate reads heights of 25 km and never those of 2 m. The order follows from the edges, and a circle is an error when the scene loads. So height is two fields: buildings stand on the natural one and hand on the finished one.
-- **A node's seed** is a hash of the world's seed and the node's name, unless the scene gives one. So a world is a cluster of seeds, all derived from one, and any of them can be replaced. A new seed for the plants leaves the mountains as they are.
+- **A node's seed** is a hash of the world's seed and the node's name, unless the scene gives one. So a world is a cluster of seeds, all derived from one, and any can be replaced. A new seed for the plants leaves the mountains alone.
 - **Today's planet states every seed,** all of them 1, since its parts share one now. The models of clouds take none, and the shapes of high clouds follow their place.
 
 ### Data and code
@@ -39,9 +39,9 @@ Our noise comes in bands, one for each wavelength, with random numbers of their 
 
 ### Classes speak of matter
 
-The operator's direction of 25 December: a standpoint class is about phases of matter, and Köppen's classes lie inside it, where water falls and can be liquid. His limits carry the needs of plants. So plants are a module that asks, and a world without life leaves it out.
+The operator's direction of 25 December: a standpoint class is about phases of matter, and Köppen's classes lie inside it, where water falls and can be liquid. His limits carry the needs of plants. So plants are a module that asks, and a world without life leaves it out. Today [they do not ask](../generated-world.md#climate).
 
-[ADR-024](ADR-024-kinds-of-planets-and-stars.md#the-four-questions) has the changed questions and a trial on thirteen bodies. Phases say what falls and which lines a place crosses. Wet or dry is a balance. Air and the source of heat hold a place at its warmth.
+[ADR-024](ADR-024-kinds-of-planets-and-stars.md#the-four-questions) has the changed questions and a trial on thirteen bodies. Phases say what falls and which lines a place crosses. Rain against light is a balance. Air and the source of heat hold a place at its warmth.
 
 ### Above the body: the star system (later)
 
