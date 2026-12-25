@@ -72,6 +72,7 @@ class LinePane : public QWidget {
   public:
     LinePane(Link& link, const Look& look, const QString& program);
     std::function<void()> grow; // the first snapshot asks for room
+    std::function<void(QMenu&)> more; // for the menu of the history
     void note(const QString& text);
     int lowest() const; // the height for five lines
 
@@ -98,7 +99,9 @@ class ValuesPane : public QWidget {
 
   private:
     Link& link;
+    const Look& look;
     QLabel* title;
     QTreeWidget* rows;
+    bool whole = false; // all of them, or only those that one asks for first
     void show();
 };

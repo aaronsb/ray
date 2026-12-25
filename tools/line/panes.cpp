@@ -1,5 +1,6 @@
 #include "panes.h"
 #include "figure.h"
+#include "known.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QHeaderView>
@@ -17,6 +18,7 @@
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <memory>
 
 // ---- The connection
 
@@ -202,6 +204,12 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
         entry->setText(text.left(text.lastIndexOf(' ') + 1) + option + " ");
         entry->setFocus(), offer(this->link.now["options"].toArray());
     });
+    past->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(past, &QTextEdit::customContextMenuRequested, this, [this](const QPoint& at) {
+        const std::unique_ptr<QMenu> menu(past->createStandardContextMenu());
+        if (more) menu->addSeparator(), more(*menu);
+        menu->exec(past->mapToGlobal(at));
+    });
     link.listeners.push_back([this](const QJsonObject& change) { hear(change); });
 }
 
@@ -272,17 +280,20 @@ void LinePane::put(const QString& of) {
 
 // ---- The values
 
-ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), title(new QLabel), rows(new QTreeWidget) {
+ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), title(new QLabel), rows(new QTreeWidget) {
     title->setFont(letters::font(look.large)), title->setContentsMargins(8, 8, 8, 4);
     rows->setFont(letters::font(look.small)), rows->setColumnCount(3), rows->setHeaderHidden(true), rows->setRootIsDecorated(false), rows->setIndentation(0);
     rows->setFrameShape(QFrame::NoFrame), rows->setFocusPolicy(Qt::NoFocus), rows->setSelectionMode(QAbstractItemView::NoSelection), rows->setContextMenuPolicy(Qt::CustomContextMenu);
     rows->header()->setStretchLastSection(false), rows->header()->setSectionResizeMode(QHeaderView::ResizeToContents), rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* all = new QVBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0), all->setSpacing(0), all->addWidget(title), all->addWidget(rows, 1);
-    connect(rows, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* row) { this->link.send("why " + this->link.now["at"].toString() + "." + row->text(0)); });
+    connect(rows, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* row) {
+        if (row->data(0, Qt::UserRole).toBool()) return whole = !whole, QTimer::singleShot(0, this, [this] { show(); });
+        this->link.send("why " + this->link.now["at"].toString() + "." + row->text(0));
+    });
     connect(rows, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         const auto* row = rows->itemAt(at);
-        if (!row) return;
+        if (!row || row->data(0, Qt::UserRole).toBool()) return;
         const auto name = this->link.now["at"].toString() + "." + row->text(0);
         QMenu menu(this);
         menu.addSection(name);
@@ -303,9 +314,11 @@ void ValuesPane::show() {
     for (const auto& b : link.now["bodies"].toArray()) {
         const auto body = b.toObject();
         if (body["id"] != at) continue;
-        for (const auto& name : body.keys()) {
+        int left = 0;
+        for (const auto& name : knownFirst(body.keys())) {
             const auto v = body[name].toObject();
             if (!body[name].isObject()) continue;
+            if (!whole && !known.contains(name) && v["origin"] != "stated") { ++left; continue; }
             const auto origin = v["origin"].toString();
             const bool none = v["value"].isNull() || v["value"].isUndefined();
             const auto value = none ? "-" : v["value"].isString() ? v["value"].toString() : QString::number(v["value"].toDouble(), 'g', 5);
@@ -313,6 +326,8 @@ void ValuesPane::show() {
             auto* row = new QTreeWidgetItem(rows, {name, (none ? "" : origin == "drawn" ? "*" : origin == "follows" ? "=" : "") + value, v["unit"].toString()});
             row->setToolTip(1, none ? v["none"].toString() : origin);
         }
+        auto* more = new QTreeWidgetItem(rows, {whole ? "fewer" : "more", whole ? QString() : QString::number(left)});
+        more->setData(0, Qt::UserRole, true), more->setForeground(0, QColor(look.accent)), more->setForeground(1, QColor(look.accent));
         int wide = rows->verticalScrollBar()->sizeHint().width() + 8;
         for (int k = 0; k < 3; ++k) rows->resizeColumnToContents(k), wide += rows->columnWidth(k);
         rows->setMinimumWidth(std::max(rows->minimumWidth(), wide)); // so that it does not jump from body to body

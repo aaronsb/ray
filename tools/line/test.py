@@ -66,13 +66,15 @@ def by_text():
     after = script("state p12.mass 2 jupiter\n")
     assert value(after, "p12", "mass")["origin"] == "stated" and 600 < value(after, "p12", "mass")["value"] < 700
     assert value(after, "p12", "radius") != value(before, "p12", "radius")
-    assert changed(after, "stated")[-1] == {"p12.mass": "2 jupiter"}
+    assert changed(after, "stated")[-1] == {"p12.mass": "2 jupiter"} and "no longer follows" not in all_of(after, "said")[-1]
+    assert "no longer follows from mass, iron" in all_of(script("state p12.radius 1\n"), "said")[-1]
     back = script("state p12.mass 2 jupiter\nundo\n")
     assert changed(back, "bodies")[-1] == changed(before, "bodies")[-1] and changed(back, "stated")[-1] == {}
     assert "asked mass" in all_of(script("why p12.radius\n"), "said")[-1]
 
     # A word that lacks something asks, takes the first letters, and ends with an empty line.
     lines = script("state\np12\nmas\n3\n")
+    assert next(a["options"] for a in lines if a.get("asks") == "property")[:3] == ["class", "mass", "radius"]
     assert [a["asks"] for a in lines if "asks" in a] == ["body", "property", "value", ""], lines
     assert all_of(lines, "line") == ["state p12.mass 3"] and value(lines, "p12", "mass")["value"] == 3
     lines = script("state\n\nat p4\n")

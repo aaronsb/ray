@@ -35,6 +35,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - **An empty line repeats** the last command. Tab completes words, bodies and properties. In the window, the answers to a question can be clicked.
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
+- **A stated value overrules its cause.** The answer names what it no longer follows from.
 - **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.
 - **A script** ends with code 1 if anything in it was refused.
 
@@ -48,8 +49,9 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 
 It opens with the figure above and the line below, and the border between them can be dragged. A right click offers what one can do with a body, and under "Panes":
 
-- **Values** shows all values of the body one looks at. A click on one asks why.
-- **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window. "As at first" puts all back.
+- **Values** shows the values of the body one looks at, the best known and the stated ones first, and the others after "more". A click on one asks why.
+- **Move them about** gives each pane a bar to drag it by: to another side, onto another pane as a tab, or out of the window.
+- **All on the desktop** takes every pane out at once and leaves the line in the window. The same again brings them back, and "As at first" does so from anywhere.
 
 Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
 

@@ -1,4 +1,5 @@
 #include "line.h"
+#include "known.h"
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -100,9 +101,11 @@ Line::Line() {
              auto next = state;
              next.stated[w[1] + "." + w[2]] = w.mid(3).join(' ');
              const auto was = now(w[1], w[2]);
+             const auto from = causes(w[1], w[2]);
              QString table;
              if (const auto why = change(next, table); !why.isEmpty()) return why;
              said = w[1] + "." + w[2] + ": " + was + " -> " + now(w[1], w[2]);
+             if (!from.isEmpty()) said += "\nIt no longer follows from " + from.join(", ") + ", so the two can contradict each other. undo lets it follow again.";
              if (!body(w[1])) said = w[1] + " has no room any more.";
              return {};
          }},
@@ -194,6 +197,7 @@ QString Line::begin(const QString& system) {
         const auto cells = row.split('\t');
         for (const auto& kind : cells.value(1).split(',')) properties[kind] << cells[0];
     }
+    for (auto& names : properties) names = knownFirst(names);
     State first;
     first.seed = system;
     bool number = false;
@@ -253,6 +257,16 @@ void Line::findPlates() {
 void Line::renew() {
     findPlates();
     if (tell) tell({{"changed", "plates"}, {"to", plates}});
+}
+
+// What a value follows from, or nothing if somebody stated it or it was drawn.
+QStringList Line::causes(const QString& id, const QString& property) const {
+    QStringList names;
+    const auto* b = body(id);
+    if (!b || b->data[property].toObject()["origin"] != "follows") return names;
+    static const QRegularExpression asked("^  asked (\\S+) =", QRegularExpression::MultilineOption);
+    for (auto all = asked.globalMatch(QString::fromUtf8(make(state, {"--why", id + "." + property}).out)); all.hasNext();) names << all.next().captured(1);
+    return names;
 }
 
 QJsonObject Line::json() const {

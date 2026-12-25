@@ -73,6 +73,7 @@ class Line {
     static QString read(State& to, const QString& file);
     QStringList split(const QString& text) const;
     QString now(const QString& id, const QString& property) const;
+    QStringList causes(const QString& id, const QString& property) const;
     QJsonObject json() const;
     void ask(const Ask& next);
     bool finish(const QStringList& all, const QString& from);

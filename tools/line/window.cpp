@@ -97,15 +97,42 @@ int main(int argc, char** argv) {
     window.installEventFilter(&changes);
     for (auto* dock : panes) dock->installEventFilter(&changes), QObject::connect(dock, &QDockWidget::dockLocationChanged, &keep, [&] { keep.start(); });
 
+    QByteArray together; // the arrangement before all panes went to the desktop
+    QSize size;
+    // A new size right after a menu can get lost, since the desktop answers the
+    // end of the menu with the old one. And the sizes in an arrangement count
+    // only in a window that is large enough. So one thing after the other.
+    const auto back = [&](const QByteArray& to) {
+        show(false);
+        window.restoreState(to);
+        if (std::exchange(together, {}).isEmpty() || window.isMaximized() || window.isFullScreen()) return;
+        QTimer::singleShot(200, &window, [&] { window.resize(size); });
+        QTimer::singleShot(400, &window, [&window, to] { window.restoreState(to); });
+    };
     figure->trouble = [&](const QString& why) { line->note(why); };
-    figure->more = [&](QMenu& menu) {
+    figure->more = line->more = [&](QMenu& menu) {
         auto* arrange = menu.addMenu("Panes");
         for (auto* dock : panes)
             if (dock != below) arrange->addAction(dock->toggleViewAction());
         arrange->addSeparator();
         auto* move = arrange->addAction("Move them about", [&](bool on) { show(on); });
         move->setCheckable(true), move->setChecked(bars);
-        arrange->addAction("As at first", [&] { show(false), window.restoreState(first); });
+        // Every pane on the desktop, and the line alone in this window. The
+        // panes keep their bars then, or one could not take hold of them.
+        auto* apart = arrange->addAction("All on the desktop", [&](bool on) {
+            if (on) {
+                together = window.saveState(), size = window.size();
+                show(true);
+                for (auto* dock : panes)
+                    if (dock != below && !dock->isHidden()) dock->setFloating(true);
+                QTimer::singleShot(200, &window, [&] { if (!together.isEmpty()) window.resize(window.width(), line->lowest() + 30); });
+            } else
+                back(QByteArray(together));
+        });
+        apart->setCheckable(true), apart->setChecked(!together.isEmpty());
+        arrange->addAction("As at first", [&] {
+            back(first);
+        });
     };
     // The first figure may ask for a larger window, as far as the screen goes.
     bool sized = known;
