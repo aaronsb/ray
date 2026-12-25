@@ -10,6 +10,7 @@
 #include <QDockWidget>
 #include <QFileInfo>
 #include <QMainWindow>
+#include <QLoggingCategory>
 #include <QMenu>
 #include <QPalette>
 #include <QScreen>
@@ -20,6 +21,8 @@
 #include <utility>
 
 int main(int argc, char** argv) {
+    // Remarks of Qt about the desktop would write over the prompt in the terminal.
+    QLoggingCategory::setFilterRules("qt.qpa.wayland.warning=false\nqt.qpa.services.warning=false");
     QApplication app(argc, argv);
     QCommandLineParser options;
     options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"light", "The one that draws the light. Without it, spectrum.py beside the other.", "file"}, {"tell", "For tests: print what each pane shows."},

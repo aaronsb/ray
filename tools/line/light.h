@@ -9,6 +9,7 @@
 class LightPane : public QWidget {
   public:
     LightPane(Link& link, const Look& look, const QString& program);
+    ~LightPane() override;
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> trouble;
     void draw();

@@ -29,7 +29,7 @@ class Terminal:
     def has(self, text):
         try:
             self.seen += os.read(self.screen, 1 << 16)
-        except BlockingIOError:
+        except OSError:  # nothing yet, or the program has just ended
             pass
         return text.encode() in self.seen
 

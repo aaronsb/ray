@@ -59,8 +59,11 @@ int main(int argc, char** argv) {
     past.showing("summary");
     for (int k = 6; k < 700; ++k) past.entry({{"id", k}, {"by", ""}, {"command", QString("at p%1").arg(k)}, {"done", true}});
     check(past.verticalScrollBar()->value() == past.verticalScrollBar()->maximum() && past.text().contains("at p699") && !past.text().contains("go p12"), "the end shows, and very old entries go");
-    past.verticalScrollBar()->setValue(100), past.entry({{"id", 700}, {"by", ""}, {"command", "why"}, {"done", true}});
-    check(past.verticalScrollBar()->value() == 100, "somebody who reads above is torn to the end");
+    const auto pane = [&](int id) { past.entry({{"id", id}, {"by", "light"}, {"command", "set"}, {"done", true}, {"summary", QString("pane %1").arg(id)}}); };
+    past.verticalScrollBar()->setValue(100), pane(1000), past.note("from Ray");
+    check(past.verticalScrollBar()->value() == 100, "a pane tears somebody away who reads above");
+    past.entry({{"id", 700}, {"by", ""}, {"command", "why"}, {"done", true}});
+    check(past.verticalScrollBar()->value() == past.verticalScrollBar()->maximum(), "what somebody types stays out of sight, because they read above before");
     // What opens comes into view, its beginning first.
     past.resize(1230, 150), past.verticalScrollBar()->setValue(past.verticalScrollBar()->maximum());
     past.entry(object(R"({"id":701,"by":"","command":"state","done":true,"summary":"a short table","details":{"columns":["body"],"rows":[["p1"],["p2"]]}})"));
@@ -68,6 +71,16 @@ int main(int argc, char** argv) {
     check(click("a short table") && seen("p2") && seen("a short table"), "a table opens below the edge");
     past.entry(object(R"({"id":702,"by":"","command":"help","done":true,"open":true,"summary":"all words","details":{"text":"first\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\nlast"}})"));
     check(seen("all words") && seen("first") && !seen("last"), "a long answer does not show from its beginning");
+    // It holds its place while Ray says something, and until the next entry comes, whoever made it.
+    past.note("Ray shows p12."), check(seen("all words"), "a note pushes a long answer away");
+    pane(1001), check(seen("pane 1001"), "what a pane did stays out of sight after a long answer");
+    past.entry(object(R"({"id":703,"by":"","command":"help","done":true,"open":true,"summary":"all of it","details":{"text":"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15"}})"));
+    past.entry(object(R"({"id":704,"by":"","command":"at p99","done":false})")), past.entry(object(R"({"id":704,"by":"","command":"at p99","done":true,"refused":"There is no body p99."})"));
+    check(seen("at p99") && seen("There is no body p99."), "a refusal stays out of sight after a long answer");
+    // Somebody opens an entry far above, and then types.
+    past.verticalScrollBar()->setValue(past.find("a short table").top() - 30), check(click("a short table"), "no row to click");
+    past.showing("all"), past.entry(object(R"({"id":705,"by":"","command":"state p12.mass 3","done":true,"summary":"nothing else follows"})"));
+    check(seen("state p12.mass 3") && seen("nothing else follows"), "a command stays out of sight after a click above");
     printf("%s\n", bad ? "failed" : "The history opens, shuts and keeps its place.");
     return bad != 0;
 }

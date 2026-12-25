@@ -161,7 +161,7 @@ void Ray::start() {
     });
     process->start(program, {"--view", "--control-stdin", "--scene", scene});
     probe();
-    said("Ray starts, and shows its scene in some ten seconds.");
+    said("Ray starts.");
     runs(true);
 }
 
@@ -182,7 +182,7 @@ QString Ray::run(const QString& typed) {
     const bool here = running();
     if (!here) begin(scene), start();
     const bool other = args[0] == "scene" && args.size() > 1;
-    if (here && !ready) said("Ray is still loading, and does this once its scene shows.");
+    if (here && !ready) said("Ray does this once it has loaded.");
     else if (!other) asked.start();
     process->write(QJsonDocument(args).toJson(QJsonDocument::Compact) + "\n");
     if (other) probe();
