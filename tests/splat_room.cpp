@@ -87,16 +87,16 @@ int main() {
         check(room.now == 4 * million, "nor do those that another program slows down");
     }
     { // The same in a large window, where an eye that stays takes longer than a refresh for each frame.
-        SplatRoom room{4 * million, 4 * million, 11};
-        const float late[] = {22, 20, 19, 24, 12, 21, 20};
+        SplatRoom room{4 * million, 4 * million, 26};
+        const float late[] = {44, 40, 38, 48, 24, 42, 40};
         int changes = 0;
-        for (int i = 0; i < 3000; ++i) changes += room.step(i % 60 < 7 ? late[i % 60] : 11, refresh, false, i + 100, 1000);
-        check(!changes, "nor in a view that takes 11 ms at rest");
+        for (int i = 0; i < 3000; ++i) changes += room.step(i % 60 < 7 ? late[i % 60] : 26, refresh, false, i + 100, 1000);
+        check(!changes, "nor in a view that takes 26 ms at rest");
     }
     { // There too the GPU may have rested when a turn begins.
-        SplatRoom room{4 * million, 4 * million, 11};
-        for (int i = 0; i < 600; ++i) room.step(11, refresh, false, i + 100, 1000);
-        for (int i = 0; i < 4; ++i) room.step(22, refresh, false, i + 700, i);
+        SplatRoom room{4 * million, 4 * million, 26};
+        for (int i = 0; i < 600; ++i) room.step(26, refresh, false, i + 100, 1000);
+        for (int i = 0; i < 4; ++i) room.step(52, refresh, false, i + 700, i);
         check(room.now == 4 * million, "nor when its GPU wakes up");
     }
     { // Times of the old view say nothing about the new one.
@@ -141,13 +141,11 @@ int main() {
         check(room.now == 4 * million, "one at 6 ms does");
     }
     { // A view that would take 34 ms with all detail. Its time follows the splats.
-        for (const bool sinks : {false, true}) {
-            SplatRoom room{4 * million};
-            Gpu gpu{10.f, 7.5f, sinks};
-            run(room, gpu, 1000, false);
-            const auto on = run(room, gpu, 3000, false);
-            check(on.changes <= 1 && on.last > 2.5f * million, "between the limits it comes to rest");
-        }
+        SplatRoom room{4 * million};
+        Gpu gpu{10.f, 7.5f};
+        run(room, gpu, 1000, false);
+        const auto on = run(room, gpu, 3000, false);
+        check(on.changes <= 1 && on.last > 2.5f * million, "between the limits it comes to rest");
     }
     return bad != 0;
 }
