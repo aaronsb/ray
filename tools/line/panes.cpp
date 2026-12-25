@@ -1,4 +1,5 @@
 #include "panes.h"
+#include "entry.h"
 #include "past.h"
 #include "figure.h"
 #include "known.h"
@@ -239,27 +240,6 @@ void FigurePane::take(const QString& error) {
 
 // ---- The line
 
-// Up and Down go through the history of everybody, Escape ends a word that asks.
-struct LinePane::Entry : QLineEdit {
-    QStringList* history = nullptr;
-    qsizetype back = 0;
-    std::function<void()> escape, tab;
-    bool focusNextPrevChild(bool) override { return false; } // Tab completes
-    // Keys always go to the line, also after a click into the history.
-    bool eventFilter(QObject*, QEvent* e) override {
-        if (e->type() != QEvent::KeyPress || static_cast<QKeyEvent*>(e)->text().isEmpty() || static_cast<QKeyEvent*>(e)->modifiers() & Qt::ControlModifier) return false;
-        setFocus();
-        return QApplication::sendEvent(this, e);
-    }
-    void keyPressEvent(QKeyEvent* e) override {
-        if (e->key() == Qt::Key_Escape) return clear(), back = 0, escape();
-        if (e->key() == Qt::Key_Tab) return tab();
-        if (e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) return QLineEdit::keyPressEvent(e);
-        back = std::clamp<qsizetype>(back + (e->key() == Qt::Key_Up ? 1 : -1), 0, history->size());
-        setText(back ? (*history)[history->size() - back] : QString());
-    }
-};
-
 LinePane::LinePane(Link& link, const Look& look, const QString& program)
     : link(link), look(look), program(program), past(new Past(look)), prompt(new QLabel(">")), choices(new QLabel), entry(new Entry) {
     past->installEventFilter(entry);
@@ -278,7 +258,8 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
 
     entry->history = &link.history;
     entry->escape = [this] { this->link.send("\x1b"); };
-    entry->tab = [this] { this->link.send("\t" + entry->text()); };
+    entry->ask = [this](const QString& text) { this->link.send("\t" + text); };
+    entry->offer = [this](const QStringList& names) { offer(QJsonArray::fromStringList(names)); };
     connect(entry, &QLineEdit::returnPressed, this, [this] { this->link.send(entry->text()), entry->clear(), entry->back = 0; });
     // An answer goes off at once. A name that Tab has offered only completes the line.
     connect(choices, &QLabel::linkActivated, this, [this](const QString& to) {
@@ -316,7 +297,7 @@ void LinePane::hear(const QJsonObject& o) {
     for (const char* key : {"said", "refused"}) // the entry says it, unless no command did
         if (!inside && o.contains(key)) note(o[key].toString());
     if (o.contains("picture")) put(o["of"].toString());
-    if (o.contains("completed")) entry->setText(o["completed"].toString()), offer(o["offers"].toArray());
+    if (o.contains("completed")) entry->answer(o["of"].toString(), o["completed"].toString(), o["offers"].toVariant().toStringList());
 }
 
 void LinePane::ask() {

@@ -1,6 +1,6 @@
 # A walk of seven steps
 
-You look at a star, change it, and then stand on one of its planets in the new light. `undo` takes back every change, and `help` lists all words.
+You look at a star, change it, and then stand on one of its planets in the new light. `undo` takes back every change, and `help` lists all words. While you type, gray letters show the rest of a word as soon as only one fits. Tab takes them, or shows what there is.
 
 Type into the large line at the bottom of the window. A click does the same as a word. A long answer is cut to one line, and a click on the small triangle before it opens the rest.
 

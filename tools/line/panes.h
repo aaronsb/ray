@@ -16,6 +16,7 @@ class QMenu;
 class QScrollArea;
 class Past;
 class QTreeWidget;
+struct Entry;
 
 // The colors of the figure (tools/navigator/painters.py).
 struct Look {
@@ -88,7 +89,6 @@ class LinePane : public QWidget {
     int lowest() const; // the height for a short answer
 
   private:
-    struct Entry;
     Link& link;
     const Look& look;
     QString program;
