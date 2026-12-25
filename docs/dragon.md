@@ -38,6 +38,9 @@ silhouette speckles remain.
 | Default view, 800 × 600, 80 frames | 59.5 ms | 60.4 ms |
 | Close view above, 1280 × 960, 128 frames | 66.2 ms | 78.3 ms |
 
+The clock of the card was not recorded. It can change the time of the same
+work by up to 60 % from start to start, so small differences mean little.
+
 These are GPU averages for individual runs, including the photon passes.
 Extra work depends on how much glass fills the image and how quickly
 nearby rays diverge. The [close camera commands](#why-the-floor-can-also-lose-detail)
@@ -58,6 +61,7 @@ On a Radeon RX 7900 XTX at 800 × 600, two runs in opposite order averaged
 31.6 ms per frame without the pinhole cache and 16.5 ms with it. The
 first pair of final images differed by less than 0.03 levels per channel
 on average on an 8-bit scale. These measurements cover a stationary view.
+The clock of the card was not recorded, so the size of the gain is uncertain.
 Orbiting exposes new paths, and enabling sunlight caustics adds separate
 photon work. Neither cost is represented by that speedup.
 
@@ -129,7 +133,7 @@ view and 66.2 ms for the improved photon pass before camera antialiasing.
 At the default camera and 800 × 600,
 an 80-frame run took 60.0 and 59.5 ms respectively. Both builds used 0.02
 cells for these comparisons. These figures include rendering during
-convergence. The improved photon pass rotates the spectral work after the first
+convergence, and the clock of the card was not recorded. The improved photon pass rotates the spectral work after the first
 two passes, so the ray counts differ.
 
 In one eight-pass verification run the interior samples reached a receiver
