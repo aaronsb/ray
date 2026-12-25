@@ -140,7 +140,7 @@ This takes Python 3 with NumPy and a source folder that can be written to. CMake
 - **Far clouds can look like a gray deck.** From orbit, the cover toward the horizon has little shape, as the picture above shows. Shadows between clouds end where their map ends, 50 km away or at twice the height of the camera.
 - **Whole clouds do not form or vanish.** They only drift with the wind.
 - **The haze does not catch the light of lamps.** A beam shows where it lands and not on its way. Ground in the shadow of a tree still sends light back, because the thread that follows this light does not see the trees. On its last way to what you see, trees do block it.
-- **An empty night sky.** There is a little light from moon and stars, and neither is in the picture.
+- **An empty night sky.** There is a little light from moon and stars, and neither is in the picture. A scene can name [balls and lights beyond the planet](scene-format.md#beyond-the-planet), and they do not light the ground.
 - **Much memory.** On the graphics card, the buffer for the Gaussians of tiles alone takes 1.3 GB. In system memory, tiles take [up to 8 GB](architecture.md#which-tiles-stay), so that places you come back to are there at once.
 
 ## Decision records

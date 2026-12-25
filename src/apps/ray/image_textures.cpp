@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 // How solid a surface is at each texel. A mask counts by its alpha if any of
 // it is transparent, else by its brightness.
@@ -104,12 +105,15 @@ void RayRenderer::createImageBuffer() {
         uses[i].color = keep(texture::compress(texture::levels(linearColors(image), std::move(weight)), texture::Kind::Color), path);
     }
     std::vector<uint32_t> around;
+    std::map<QString, uint32_t> kept; // bodies may share a picture
     for (const auto& path : distantPictures()) {
-        around.push_back(0);
-        if (path.isEmpty() || !limit) continue;
-        const auto image = QImage(path).convertToFormat(QImage::Format_RGBX8888);
-        if (image.isNull()) qWarning("Cannot read %s, using a plain color", qPrintable(path));
-        else around.back() = keep(texture::compress(texture::levels(linearColors(image), {}), texture::Kind::Color), path);
+        const auto [at, first] = kept.emplace(path, 0);
+        if (first && !path.isEmpty() && limit) {
+            const auto image = QImage(path).convertToFormat(QImage::Format_RGBX8888);
+            if (image.isNull()) qWarning("Cannot read %s, using a plain color", qPrintable(path));
+            else at->second = keep(texture::compress(texture::levels(linearColors(image), {}), texture::Kind::Color), path);
+        }
+        around.push_back(at->second);
     }
     if (m_distant) createDistantBuffer(std::move(around));
     uploadPictures(pictures);

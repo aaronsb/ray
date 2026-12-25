@@ -355,6 +355,39 @@ crown or a tuft can lean over the edge. Forest in the distance leaves out the
 same places. Repeat the form for more boxes. They may overlap, and thousands
 are fine. Other plants, and the ground itself, stay as they were.
 
+### Beyond the planet
+
+```lisp
+(planet (seed 1))
+(distant ringed (at 0 30000000 -90000000) (r 2600000) (axis 0.3 0.9 0.2) (turn 30)
+  (picture "ringed.png") (rings (inner 3400000) (outer 6000000) (picture "rings.png")))
+(distant gray (at 384400000 0 0) (r 1737400) (color 0.12 0.12 0.12))
+(far-lights "sky.lights")
+```
+
+`distant` puts a ball into the sky, lit by the sun of the scene. It needs a name, a place and a radius.
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `at` | | Meters from the center of the planet. y leads to its north pole, and longitude 0 lies toward +z |
+| `r` | | Radius in meters |
+| `axis` | 0 1 0 | Toward the north pole of the ball |
+| `turn` | 0 | Degrees that the ball is turned to the east around its axis |
+| `color` | 1 1 1 | The share of red, green and blue that it sends back |
+| `picture` | | An image around the ball, from 180 degrees west on the left to 180 east, with north at the top. `color` multiplies it |
+| `rings` | | A flat disc around its equator with `inner` and `outer` in meters and a `picture` from the inner edge on the left to the outer one. The alpha of the picture is what the disc hides, seen from straight above |
+
+The planet, its clouds and its air lie in front of these balls, also where one is nearer than the planet. They do not move and throw no shadow on the planet or on each other. Mirrors and glass do not show them.
+
+`far-lights` names a file, relative to the file with this line. It has a line for each light, at most 65,536:
+
+```text
+# x y z, lux, red green blue
+0.31 0.80 -0.51  0.0000025  1 0.95 0.9
+```
+
+The first three numbers are a direction along the axes of the planet. Lux is the light that arrives before any air, and of the color only the ratio counts. Exponents such as `2.5e-6` work in this file. A light fills few pixels and keeps its brightness at any size of the picture. Such lights are faint, so they only show in the dark with an [exposure](scene-controls.md#commands-and-keys) that is long enough.
+
 ## Lights and receivers
 
 - `(sun (azimuth 35) (elevation 60) (intensity 1.2) (color 1 0.98 0.94) (radius 0.27) (ambient 0.05))`
