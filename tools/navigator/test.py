@@ -79,6 +79,11 @@ class Reading(unittest.TestCase):
         self.assertEqual([b.says("mass") for b in given.bodies], ["^1.19e25", "1.19e25"])
         self.assertIn("^ from a least mass that is given", wells.table(given))
 
+    def test_a_number_that_a_source_has_drawn_does_not_pass_as_given(self):
+        b = system(body("b", "planet", mass=value(2, "earth", "stated", least=1, how="least mass, angle drawn"),
+                        light=value(2, "earth", "stated", most=3, how="at most this, drawn within"))).bodies[0]
+        self.assertEqual([b.says("mass"), b.says("light")], ["^1.19e25", "*2.00"])
+
     def test_the_makers_of_the_data_are_named(self):
         given = system(body("a", "planet"), sources=[{"name": "A list", "credit": "Lists by A."}, {"name": "B"}], title="x")
         self.assertEqual(given.credits(), ["Lists by A.", "B"])
