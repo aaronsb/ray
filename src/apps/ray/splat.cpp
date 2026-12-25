@@ -727,10 +727,11 @@ struct RayRenderer::LevelPass {
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
         // Nothing is known to be hidden in the part of the picture that the last
-        // view did not show, so there all splats count.
+        // view did not show, so there all splats count. This is roughly that
+        // part: a roll is left out. With another lens it is the whole picture.
         const float ahead = std::max(.1f, QVector3D::dotProduct(lastForward, forward));
         const float across = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, right)) / (ahead * 2 * wide)), along = std::min(1.f, std::abs(QVector3D::dotProduct(lastForward, down)) / (ahead * 2 * high));
-        const float fresh = 1 - (1 - across) * (1 - along);
+        const float fresh = seenView.filmScale == r.m_camera.filmScale ? 1 - (1 - across) * (1 - along) : 1;
         lastEye = eye, lastForward = forward;
         resting = moved ? 0 : resting + 1;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
