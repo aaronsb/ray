@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_log.h"
 #include <algorithm>
 #include <condition_variable>
 #include <functional>
@@ -53,6 +54,7 @@ class Workers {
 
   private:
     void work() {
+        nameThread("ray ground");
         std::unique_lock hold(lock);
         while (true) {
             ++idle;

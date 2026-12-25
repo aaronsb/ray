@@ -2759,6 +2759,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_landChanged = m_land->replanted;
         m_landMoved |= m_land->replanted;
         m_treeDirty |= m_land->replanted;
+        m_frameLog.step("bodies");
         m_falls->place(cmdBuf);
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
