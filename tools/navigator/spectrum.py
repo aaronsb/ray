@@ -70,16 +70,27 @@ def color(nm):
 class Pin:
     """What a mapping takes, first to last in nm with a falloff on both sides, and where it goes on the screen.
 
-    A band goes to one wavelength, a range to as many as lie between two.
+    A band goes to one wavelength, a range to as many as lie between two. Of a range, only what the figure has room for
+    is drawn. What lies outside of the figure altogether is beyond it.
     """
 
     def __init__(self, kind, first, last, falloff, to):
-        self.kind, self.first, self.last, self.falloff, self.to = kind, first, last, falloff, to
-        if not (LIGHT[0] <= first < last <= LIGHT[1] and falloff >= 0 and all(SCREEN[0] <= nm <= SCREEN[1] for nm in to)):
-            raise ValueError(f"a {kind} goes from {LIGHT[0]} to {LIGHT[1]} nm, and to {SCREEN[0]} to {SCREEN[1]}")
+        if not (first < last and falloff >= 0 and all(map(math.isfinite, (first, last, falloff, *to)))):
+            raise ValueError(f"a {kind} needs two ends, the shorter wave first, and no falloff below 0")
+        if kind == "range":
+            if to[0] == to[1]:
+                raise ValueError("a range needs two colors")
+            along = lambda nm, a, b: (nm - a) / (b - a)
+            ends = [sorted((along(SCREEN[0], *to), along(SCREEN[1], *to))), [along(nm, first, last) for nm in LIGHT]]
+            a, b = max(0, *(e[0] for e in ends)), min(1, *(e[1] for e in ends))
+            if a < b:
+                first, last, to = first + a * (last - first), first + b * (last - first), [to[0] + s * (to[1] - to[0]) for s in (a, b)]
+        self.kind, self.first, self.last, self.falloff = kind, first, last, falloff
+        self.to = [min(SCREEN[1], max(SCREEN[0], nm)) for nm in to]
         self.middle = (first + last) / 2
+        self.beyond = not LIGHT[0] <= self.middle <= LIGHT[1]
         self.name = f"pin {to[0]:g}"
-        painters.DARK[self.name] = painters.LIGHT[self.name] = "#%02x%02x%02x" % tuple(np.maximum(70, color(to[0])[0]))  # a thin line of pure blue is hard to see
+        painters.DARK[self.name] = painters.LIGHT[self.name] = "#%02x%02x%02x" % tuple(np.maximum(70, color(self.to[0])[0]))  # a thin line of pure blue is hard to see
 
     def takes(self, nm):
         return np.clip((self.last - self.first + 2 * self.falloff - abs(2 * nm - self.first - self.last)) / max(2 * self.falloff, 1e-6), 0, 1)
@@ -96,9 +107,12 @@ class Mapping:
     def __init__(self, data):
         try:
             self.id, self.title, self.note = data["name"], printable(data.get("title") or data["name"]), printable(data.get("note") or "")
-            self.pins = [Pin("range", *map(float, a["from"]), float(a.get("falloff", 0)), [float(v) for v in a["to"]]) for a in data.get("ranges") or []]
+            self.pins = []
+            for a in data.get("ranges") or []:
+                (first, last), (one, other) = a["from"], a["to"]
+                self.pins.append(Pin("range", float(first), float(last), float(a.get("falloff", 0)), [float(one), float(other)]))
             for a in data.get("bands") or []:
-                at, half = float(a["at"]), float(a["width"]) / 2
+                at, half = float(a["at"]), max(.05, float(a["width"]) / 2)
                 self.pins.append(Pin("band", at - half, at + half, float(a.get("falloff", 0)), [float(a["to"])]))
         except KeyError as e:
             raise ValueError(f"the mapping {data.get('name', '')} has no {e}") from None
@@ -106,6 +120,10 @@ class Mapping:
             raise ValueError(f"the mapping {data.get('name', '')}: {e}") from None
         if not self.pins:
             raise ValueError(f"the mapping {self.id} takes nothing")
+
+    @property
+    def short(self):
+        return printable(self.id.replace("-", " "))
 
     def price(self):
         """What it costs to draw, and at which wavelengths."""
@@ -170,8 +188,15 @@ class Light:
         self.at_body = asked["light"] if isinstance(asked["light"], (int, float)) else None
         if self.air not in ("", "none", "earth"):
             refuse("air", "is earth, none or null")
-        self.mappings = [Mapping(m) for m in asked["mappings"]]
-        self.mapping = next((m for m in self.mappings if m.id == asked["mapping"]), None) or refuse("mapping", f"{asked['mapping']} is not in the list")
+        self.mappings, faults = [], {}
+        for m in asked["mappings"]:
+            try:
+                self.mappings.append(Mapping(m))
+            except ValueError as e:  # it takes no other along
+                faults[m.get("name")] = e
+        self.mapping = next((m for m in self.mappings if m.id == asked["mapping"]), None)
+        if not self.mapping:
+            raise faults.get(asked["mapping"]) or ValueError(f"mapping {asked['mapping']} is not in the list")
         self.drawn = asked["drawn"]  # the mapping that Ray draws now
         width = int(number("width", 1, 8000))
         self.places = []
@@ -234,10 +259,19 @@ class Light:
                 self.g.line(x, y + 5, x + wide, y + 5, "accent")
             self.spot(what, x - gap / 2, y - 16, x + wide + gap / 2, y + 10, id)
             x += wide + gap
+        return x
 
     def heading(self):
         self.g.text(LEFT, 40, "light", style="b", big=2)
-        self.choices(X0, 40, "mapping", [(m.id, m.title.lower()) for m in self.mappings], self.mapping.id, 24)
+        # The chosen one is always there, also if not all have room.
+        room, names = self.right - X0 - 60, []
+        for m in sorted(self.mappings, key=lambda m: m is not self.mapping):
+            room -= Figure.wide(m.short) + 24
+            if room > 0:
+                names.append(m)
+        x = self.choices(X0, 40, "mapping", [(m.id, m.short) for m in self.mappings if m in names], self.mapping.id, 24)
+        if len(names) < len(self.mappings):
+            self.g.text(x, 40, f"{len(self.mappings) - len(names)} more", color="thin")
         self.g.line(LEFT, 56, self.right, 56, "faint")
 
     def star(self):
@@ -296,12 +330,13 @@ class Light:
         fill[..., :3], fill[..., 3] = paints, 255 * ((height < 0) & (seen | lines | edge)) * (.6 + .4 * taken)
 
         for p in self.mapping.pins:
-            if p.kind == "range":
+            if p.kind == "range" and not p.beyond:
                 self.flow(p, high)
         paint(g, X0, high, fill)
         g.path([(X0 + i, base - 4 - v * rise) for i, v in enumerate(self.sent)], "star")
         for p in self.mapping.pins:
-            self.pin(p)
+            if not p.beyond:
+                self.pin(p)
 
         g.line(X0, base, self.x1, base)
         for v in (300, *range(500, 2501, 500)):
@@ -378,7 +413,7 @@ class Light:
             many = p.kind == "range"
             closest = min(range(3), key=lambda k: abs(SHOWN[k] - p.to[0]))
             rows.append(("a range" if many else NAMES[closest], f"{nm(p.first)}-{nm(p.last)}" if many else nm(p.middle), nm(p.last - p.first), nm(p.falloff),
-                         "-".join(map(nm, p.to)), share(each[i])))
+                         "-".join(map(nm, p.to)), "beyond" if p.beyond else share(each[i])))
         if len(pins) > 1:
             rows.append(("together", "-", "-", "-", "-", share(together)))
         rows.append(("by eye", "400-700", "300", "-", "400-700", share(eye)))
@@ -404,13 +439,13 @@ class Light:
         g.text(X0, y, self.mapping.price())
         if self.mapping.id != self.drawn:
             g.text(LEFT, y + 18, "in Ray", color="thin")
-            sees = "what the eye sees" if self.drawn == PLAIN else next((m.title.lower() for m in self.mappings if m.id == self.drawn), self.drawn)
+            sees = "what the eye sees" if self.drawn == PLAIN else next((m.short for m in self.mappings if m.id == self.drawn), self.drawn)
             g.text(X0, y + 18, f"Ray draws {sees}. Other mappings are for looking at here.")
             y += 18
         air = {"earth": f"The air is that of Earth{'' if self.body.lower() in ('', 'earth') else ' and stands in for the air of ' + self.body}, the sun 42 degrees up, from the table ASTM G173-03.", "none": "", "": "What the air here takes away is not known, so only the light of the star is shown."}
         sees = "arrives" if self.air else "the star sends"
         y += 26
-        for text in (self.mapping.note, air[self.air],
+        for text in (self.mapping.note or self.mapping.title + ".", air[self.air],
                      f"= follows from the others   Curves show power for each nm, against the peak of the star. The share counts what {sees} from 300 to 2,500 nm.",
                      "The colors of the spectrum are the nearest that a screen can show."):
             if text:

@@ -12,7 +12,7 @@ import spectrum
 from spectrum import Light, Mapping, planck
 
 HERE = Path(__file__).resolve().parent
-EYE = {"name": "eye", "title": "Human eye", "own": False, "ranges": [{"from": [400, 700], "to": [400, 700]}], "bands": []}
+EYE = {"name": "eye", "title": "Human eye", "own": False, "ranges": [{"from": [380, 700], "to": [380, 700]}], "bands": []}
 INFRARED = {"name": "near-infrared", "title": "Near infrared", "own": False, "ranges": [{"from": [700, 1000], "to": [450, 640]}], "bands": []}
 ALPHA = {"name": "h-alpha", "title": "Hydrogen alpha", "own": False, "ranges": [], "bands": [{"at": 656.28, "width": 1, "to": 610, "falloff": 0}]}
 PLANTS = {"name": "vegetation", "title": "Vegetation", "own": True, "ranges": [],
@@ -63,11 +63,27 @@ def test_shares(folder):
 
 def test_mappings(folder):
     assert [round(nm) for nm in Mapping(INFRARED).pins[0].bands()] == [953, 856, 724]
+    # Of a range, what the figure has room for. The colors stay with their light.
+    eye, = Mapping({"name": "eye", "ranges": [{"from": [380, 780], "to": [380, 780]}]}).pins
+    assert [round(v) for v in (eye.first, eye.last, *eye.to)] == [400, 700, 400, 700]
+    turned, = Mapping({"name": "x", "ranges": [{"from": [100, 500], "to": [700, 500]}]}).pins
+    assert [round(v) for v in (turned.first, turned.last, *turned.to)] == [300, 500, 600, 500]
+    heat = {"name": "heat", "bands": [{"at": 10000, "width": 2000, "to": 610}, {"at": 2030, "width": 0, "to": 380}]}
+    assert [p.beyond for p in Mapping(heat).pins] == [True, False]
+    drawn = light(mapping="heat", mappings=[EYE, heat])
+    assert "beyond" in words(drawn) and drawn.g.pixels()
+    # One that makes no sense takes no other along, and says why if it is chosen.
     band = {"at": 850, "width": 100, "to": 610}
-    for bands, *why in (([], "nothing"), ([{"at": 850, "to": 610}], "width"), ([band | {"at": 5000}], "2500"), ([band | {"to": 900}], "700"), ([band | {"at": "red"}], "red")):
-        refused(lambda: Mapping({"name": "mine", "bands": bands}), "mine", *why)
+    for wrong, *why in (({"bands": []}, "nothing"), ({"bands": [{"at": 850, "to": 610}]}, "width"), ({"bands": [band | {"at": "red"}]}, "red"), ({"bands": [band | {"falloff": -1}]}, "falloff"),
+                        ({"ranges": [{"from": [900, 800], "to": [450, 640]}]}, "shorter"), ({"ranges": [{"from": [800], "to": [450, 640]}]}, "mine")):
+        both = [EYE, {"name": "mine"} | wrong]
+        assert light(mappings=both)
+        refused(lambda: light(mappings=both, mapping="mine"), "mine", *why)
     for wrong, *why in (({"mapping": "x"}, "x"), ({"kelvin": "hot"}, "kelvin"), ({"stops": 11}, "stops"), ({"exposure": "none"}, "exposure"), ({"colour": 1}, "colour")):
         refused(lambda: light(**wrong), *why)
+    # With many of them, the chosen one is still there to see.
+    many = light(mapping="number-29", mappings=[{"name": f"number-{k}", "bands": [band]} for k in range(30)])
+    assert "number-29" in [p.get("to") for p in many.places] and " more" in words(many)
 
 
 def test_places(folder):
