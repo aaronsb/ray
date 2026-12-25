@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
     active.add(below, [line](bool is) { line->active(is); });
     active.add(top, [drawing](bool is) { drawing->active(is); });
     active.add(second, [light](bool is) { light->active(is); });
-    active.add(third, [](bool) {});
+    active.add(third, [space](bool is) { space->active(is); });
     active.add(side, [values](bool is) { values->active(is); });
     if (link.tell) active.told = [&](const QString& name) { link.tell("{\"active\":\"" + name + "\"}"); };
     link.typing = [&] { active.to(below); };

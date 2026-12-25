@@ -460,6 +460,7 @@ def light(folder):
         shows = lambda why, **those: until(lambda: (last := told()[-1:]) and all(last[0]["light"].get(k) == v for k, v in those.items()) and last[0], f"the light does not {why}: {[t['light'] for t in told()[-1:]]}", 20)
         try:
             star = shows("begin at the star", star="star", body="", air="none", mapping="eye", exposure="eye", stops=0)
+            assert [t["active"] for line in Path(one.log.name).read_text().splitlines() if "active" in (t := json.loads(line))] == ["Line"], "the keys do not go to the line at first"
             # As long as nobody has chosen a planet, it is the one that Ray shows.
             whole.type("go p12 coast")
             shows("take the body that Ray shows", star="star", body="p12", air=None)
