@@ -1,0 +1,20 @@
+# The core. A program links graph and brings a module. Built alone, it comes with its
+# example and tests:
+#   cmake -S tools/graph -B build-graph && cmake --build build-graph && ctest --test-dir build-graph
+cmake_minimum_required(VERSION 3.16)
+project(graph CXX)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+add_library(graph STATIC graph.cpp form.cpp program.cpp)
+target_include_directories(graph PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(graph PUBLIC cxx_std_17)
+target_compile_options(graph PUBLIC -Wall -Wextra)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    add_executable(family family/main.cpp family/family.cpp)
+    target_link_libraries(family graph)
+    add_executable(graph_test family/test.cpp family/family.cpp)
+    target_link_libraries(graph_test graph)
+    enable_testing()
+    add_test(NAME graph COMMAND graph_test)
+endif()

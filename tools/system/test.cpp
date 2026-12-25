@@ -1,121 +1,26 @@
-// The rules that a generated system keeps. test [HOW MANY SYSTEMS] [folder of the files]
-#include "graph.h"
-#include <algorithm>
+// The rules that a generated system keeps, beside those of tools/graph/checks.h. test [HOW MANY SYSTEMS] [folder of the files]
+#include "../graph/checks.h"
+#include "stars.h"
 #include <cmath>
-#include <cstdio>
 #include <fstream>
 #include <iterator>
-#include <set>
-#include <sstream>
-#include <stdexcept>
 
-using namespace graph;
-static int bad = 0;
-static void check(bool ok, const std::string& what) {
-    if (!ok && ++bad <= 40) std::printf("FAILED: %s\n", what.c_str());
-}
-static const std::vector<Rule> table = rules();
-
-// All values of a system, also of what found no room.
-using All = std::map<std::string, Value>;
-static All everything(System& s) {
-    All out;
-    for (Body* b : s.bodies(true)) for (const Rule& r : s.table()) if (r.bodies & b->kind) out[b->id + "." + r.name] = s.get(*b, r.name);
-    return out;
-}
-static std::vector<std::string> differences(const All& a, const All& b) {
-    std::vector<std::string> out;
-    for (const auto& [name, v] : a) if (const auto it = b.find(name); it == b.end() || !it->second.same(v)) out.push_back(name);
-    for (const auto& [name, v] : b) if (!a.count(name)) out.push_back(name);
-    return out;
-}
-
-// Ask for everything in an order of its own, on a system that knows nothing yet.
-static void anyOrder(uint64_t seed) {
-    System first(seed);
-    const std::string expected = asLines(first, true);
-    std::vector<std::pair<std::string, std::string>> asks;
-    for (const auto& [name, v] : everything(first)) asks.emplace_back(name.substr(0, name.rfind('.')), name.substr(name.rfind('.') + 1));
-    for (uint64_t round = 1; round < 4; ++round) {
-        System s(seed);
-        std::sort(asks.begin(), asks.end(), [&](const auto& a, const auto& b) { return keyed(round, a.first + a.second) < keyed(round, b.first + b.second); });
-        const auto reach = [&](const std::string& id) -> Body& { // without a look at any other value
-            if (id == "star") return s.star();
-            const size_t dot = id.find('.');
-            for (const auto& p : s.around(s.star())) {
-                if (p->id == id) return *p;
-                if (dot != std::string::npos && p->id == id.substr(0, dot)) for (const auto& m : s.around(*p)) if (m->id == id) return *m;
-            }
-            throw std::runtime_error("no " + id);
-        };
-        for (const auto& [id, name] : asks) s.get(reach(id), name);
-        check(asLines(s, true) == expected, "seed " + std::to_string(seed) + " depends on the order of asking");
-    }
-}
-
-// Two new rows, one that rolls dice, at the front and at the back of the table.
-static void newProperty(uint64_t seed) {
-    System before(seed);
-    for (const bool front : {true, false}) {
-        auto more = table;
-        const std::vector<Rule> rows{{"luck", "", Star | Planet | Moon, "test", [](Ask& a) { return a.dice(); }}, {"twice", "", Star | Planet | Moon, "test", [](Ask& a) { return 2 * a("luck") + a("mass"); }}};
-        more.insert(front ? more.begin() : more.end(), rows.begin(), rows.end());
-        System after(seed, {}, more);
-        All now = everything(after);
-        for (auto it = now.begin(); it != now.end();) it = it->first.find(".luck") != std::string::npos || it->first.find(".twice") != std::string::npos ? now.erase(it) : std::next(it);
-        check(differences(everything(before), now).empty(), "a new property changes old values of seed " + std::to_string(seed));
-    }
-}
-
-// What needs a value, all the way down, as the formulas themselves asked.
-static std::set<std::string> below(System& s, const std::string& changed) {
-    std::map<std::string, std::vector<std::string>> readers;
-    for (Body* b : s.bodies(true)) for (const auto& [name, k] : b->known) for (const std::string& a : k.asked)
-        readers[a.find('.') == std::string::npos ? b->id + "." + a : a].push_back(b->id + "." + name);
-    std::set<std::string> out{changed};
-    std::vector<std::string> todo{changed};
-    while (!todo.empty()) {
-        const std::string at = todo.back();
-        todo.pop_back();
-        for (const auto& r : readers[at]) if (out.insert(r).second) todo.push_back(r);
-    }
-    return out;
-}
-static bool isNumber(const Value& v) { return v.is() && !v.isText; }
-
-// One cause is stated anew. Only what asked for it, before or after, may move.
-static void oneCause(uint64_t seed) {
-    System before(seed);
-    const All old = everything(before);
-    std::vector<std::string> drawn;
-    for (const auto& [name, v] : old) if (v.origin == Origin::Drawn && isNumber(v) && name.find("candidates") == std::string::npos) drawn.push_back(name);
-    const std::string cause = drawn[keyed(seed, "which") % drawn.size()];
-    const Value& was = old.at(cause);
-    Read read;
-    char text[64];
-    std::snprintf(text, sizeof text, "=%.6g", was.number * (cause.find("ice") != std::string::npos || cause.find("iron") != std::string::npos ? .7 : 1.3) + (was.number == 0 ? .01 : 0));
-    state(read, cause + text);
-    System after(seed, read.statements);
-    const All now = everything(after);
-    std::set<std::string> may = below(before, cause);
-    const std::string id = cause.substr(0, cause.rfind('.'));
-    { const auto s = below(after, cause); may.insert(s.begin(), s.end()); }
-    bool puts = false;
-    for (const char* being : {".mass", ".orbit", ".eccentricity"}) puts |= cause == id + being;
-    if (puts) { // it goes first now, and every neighbor may ask it
-        const bool moon = id.find('.') != std::string::npos;
-        const std::string parent = moon ? id.substr(0, id.find('.')) + "." : "";
-        for (Body* b : after.bodies(true)) if ((b->kind == Moon) == moon && b->kind != Star && b->id.rfind(parent, 0) == 0) for (const auto& s : {below(before, b->id + ".fits"), below(after, b->id + ".fits")}) may.insert(s.begin(), s.end());
-    }
-    int moved = 0;
-    for (const auto& name : differences(old, now)) {
-        bool allowed = may.count(name);
-        if (const size_t m = name.find(".m"); !allowed && m != std::string::npos && name[1 + m + 1] >= '0' && name[1 + m + 1] <= '9') // a moon comes and goes with its planet
-            for (const char* of : {".room", ".candidates"}) allowed |= may.count(name.substr(0, m) + of) && !(old.count(name.substr(0, m) + of) && now.count(name.substr(0, m) + of) && old.at(name.substr(0, m) + of).same(now.at(name.substr(0, m) + of)));
-        check(allowed, "seed " + std::to_string(seed) + ": " + cause + " changed " + name + ", which never asked for it"), ++moved;
-    }
-    check(moved > 0, "seed " + std::to_string(seed) + ": " + cause + " changed nothing");
-}
+using namespace stars;
+using namespace checks;
+using Body = Entry;
+// The climate takes long, so all but its own test go without.
+static const Module bare = [] {
+    Module m = systems();
+    m.rules.erase(std::remove_if(m.rules.begin(), m.rules.end(), [](const Rule& r) { return !r.part.empty(); }), m.rules.end());
+    return m;
+}();
+struct System : Graph {
+    explicit System(uint64_t seed, std::vector<Statement> statements = {}, std::string kept = {}) : Graph(bare, seed, std::move(statements), std::move(kept)) {}
+};
+static Read fromLines(const std::string& text) { return graph::fromLines(systems(), text); }
+static void state(Read& to, const std::string& said) { graph::state(systems(), to, said); }
+static std::string keeping(const std::string& date) { return graph::keeping(systems(), date); }
+static const std::vector<Rule>& table = bare.rules;
 
 // A planet far out gets 30 Earths. It may empty the rings around it and push its
 // neighbors away, but close to the star nothing moves, to the last digit.
@@ -123,7 +28,7 @@ static long farTried = 0, farMoved = 0;
 static void farSide(uint64_t seed) {
     System before(seed);
     Body* far = nullptr;
-    for (Body* b : before.bodies()) if (b->kind == Planet) far = b;
+    for (Body* b : before.entries()) if (b->kind == Planet) far = b;
     if (!far || before.get(*far, "mass").number > 25) return;
     const double at = before.get(*far, "orbit").number;
     Read read;
@@ -132,49 +37,43 @@ static void farSide(uint64_t seed) {
     const All old = everything(before), now = everything(after);
     bool any = false;
     std::set<std::string> close;
-    for (Body* b : before.bodies(true)) if (b->kind == Planet && before.get(*b, "orbit").number < at / 30) close.insert(b->id);
+    for (Body* b : before.entries(true)) if (b->kind == Planet && before.get(*b, "orbit").number < at / 30) close.insert(b->id);
     if (close.empty()) return;
     ++farTried;
     for (const auto& name : differences(old, now)) any |= close.count(name.substr(0, name.find('.'))) > 0;
     farMoved += any;
 }
 
-static void outAndIn(uint64_t seed) {
-    Read read;
-    read.seed = seed;
+static void plainSeed(uint64_t seed) {
     System plain(seed);
     const std::string one = asLines(plain);
     for (const char* name : {"view", "least-mass", "transits", "found-pull", "found-period", "fits"}) check(one.find("\"" + std::string(name) + "\"") == std::string::npos, std::string("a plain seed shows ") + name);
-    const Read back = fromLines(one);
-    check(back.seed == seed && back.statements.empty(), "a generated file states something, seed " + std::to_string(seed));
-    System again(back.seed, back.statements);
-    check(asLines(again) == one, "out and in again differs, seed " + std::to_string(seed));
-    // With stated things: a mass, a removed planet, a planet and a moon of one's own.
-    for (const char* s : {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}) state(read, s);
-    System changed(seed, read.statements);
-    const std::string two = asLines(changed);
-    const Read third = fromLines(two);
-    System same(third.seed, third.statements);
-    check(asLines(same) == two, "stated things do not survive out and in, seed " + std::to_string(seed));
-    check(two != one && two.find("\"home\"") != std::string::npos, "stated things are not there, seed " + std::to_string(seed));
 }
 
-struct Count { long systems = 0, planets = 0, moons = 0, bare = 0, giants = 0, withMoons = 0, crowded = 0; std::map<std::string, long> refused, classes, stars; long red = 0, redSmall = 0, yellow = 0, yellowGiants = 0, yellowSmall = 0, wet = 0; } found;
+struct Count { long systems = 0, planets = 0, moons = 0, bare = 0, giants = 0, withMoons = 0, crowded = 0, rings = 0, clear = 0; std::map<std::string, long> refused, classes, stars; long red = 0, redSmall = 0, yellow = 0, yellowGiants = 0, yellowSmall = 0, wet = 0; } found;
 static void keepsRules(uint64_t seed) {
     System s(seed);
     const std::string at = "seed " + std::to_string(seed) + ": ";
     for (const auto& c : s.conflicts()) check(false, at + c);
     const auto number = [&](Body& b, const char* name) { return s.get(b, name).number; };
-    Body& star = s.star();
+    Body& star = s.root();
     const std::string star_ = s.get(star, "class").text;
     double mass = 0, solids = 0;
     bool giant = false, moons = false;
-    std::vector<Body*> planets, all = s.bodies(true);
+    std::vector<Body*> planets, all = s.entries(true);
     for (Body* b : all) {
-        for (const Rule& r : table) if (r.bodies & b->kind) {
+        for (const Rule& r : table) if (r.kinds & b->kind) {
             const Value& v = s.get(*b, r.name);
             check(!v.is() || v.isText || std::isfinite(v.number), at + b->id + "." + r.name + " is no number");
             check(v.isText || !v.is() || v.number >= 0 || r.name == "metals", at + b->id + "." + r.name + " is below 0");
+        }
+        if (b->kind == Ring) {
+            if (!s.get(*b, "room").is() || !s.get(*b->parent, "room").is()) continue;
+            ++found.rings, found.clear += number(*b, "lets-through") > .99;
+            check(number(*b, "inner") > number(*b->parent, "radius") * 6371 && number(*b, "outer") > number(*b, "inner"), at + b->id + " does not lie around its planet");
+            check(number(*b, "outer") * 1000 < number(*b->parent, "inner-edge") * 1.495978707e11, at + b->id + " reaches to where moons are");
+            check(number(*b, "lets-through") >= 0 && number(*b, "lets-through") <= 1 && number(*b, "smallest") < number(*b, "largest"), at + b->id + " has odd pieces");
+            continue;
         }
         if (b->kind != Star && s.get(*b, "pressure").is()) {
             check(s.get(*b, "air").text == "can stay" && s.get(*b, "ground").text == "yes", at + b->id + " has a pressure without air or ground");
@@ -197,7 +96,7 @@ static void keepsRules(uint64_t seed) {
     check(double(planets.size()) == number(star, "planets"), at + "the star counts its planets wrong");
     std::map<Body*, Body*> last; // of those around one body, which come sorted by orbit
     for (Body* b : all) {
-        if (b->kind == Star || !s.get(*b, "room").is()) continue;
+        if (b->kind & (Star | Ring) || !s.get(*b, "room").is()) continue;
         if (Body*& inner = last[b->parent]; inner) check(number(*b, "orbit") * (1 - number(*b, "eccentricity")) > number(*inner, "orbit") * (1 + number(*inner, "eccentricity")), at + "paths of " + b->id + " and " + inner->id + " cross"), inner = b;
         else inner = b;
     }
@@ -228,22 +127,21 @@ static void ownSystem(const std::string& file) {
     }
     for (const auto& [id, air] : std::map<std::string, std::string>{{"mercury", "lost"}, {"venus", "can stay"}, {"earth", "can stay"}, {"mars", "can stay"}, {"moon", "lost"}, {"io", "lost"}, {"titan", "can stay"}, {"jupiter", "hydrogen"}})
         check(s.get(*s.find(id), "air").text == air, "the air of " + id + " is " + s.get(*s.find(id), "air").text);
-    std::printf("our own system: periods within %.2f %%\n", 100 * worst);
-}
-
-// One body as the root: its line, that of what it goes around, and all below, word for word.
-static void anyRoot(uint64_t seed) {
-    System s(seed);
-    std::map<std::string, std::string> lines;
-    std::istringstream all(asLines(s));
-    for (std::string l; std::getline(all, l);) lines[l.substr(7, l.find('"', 7) - 7)] = l;
-    for (Body* b : s.bodies()) {
-        if (b->kind == Star) continue;
-        std::istringstream some(asLines(s, false, b->id));
-        size_t count = 0;
-        for (std::string l; std::getline(some, l); ++count) check(lines[l.substr(7, l.find('"', 7) - 7)] == l, "another line from " + b->id);
-        check(count == 2 + size_t(b->kind == Planet ? s.get(*b, "moons").number : 0), "a wrong number of lines from " + b->id);
+    // The four rings are stated. Worked out instead, their outer edges come close.
+    Read without = read;
+    without.statements.erase(std::remove_if(without.statements.begin(), without.statements.end(), [](const Statement& s) { return s.kind == Ring; }), without.statements.end());
+    check(without.statements.size() + 4 == read.statements.size(), "four rings are not in the file");
+    System free(without.seed, without.statements);
+    double wide = 0;
+    for (const char* id : {"jupiter.r1", "saturn.r1", "uranus.r1", "neptune.r1"}) {
+        Body *seen = s.find(id), *made = free.find(id);
+        if (!seen || !made || !free.there(*made)) { check(false, std::string("there is no ") + id); continue; }
+        const double off = std::abs(free.get(*made, "outer").number / s.get(*seen, "outer").number - 1);
+        wide = std::max(wide, off), check(off < .2, std::string(id) + " ends elsewhere");
     }
+    for (const char* id : {"earth.r1", "mars.r1"}) check(!s.find(id), std::string(id) + " is there");
+    std::printf("our own system: rings end within %.0f %% of where they do\n", 100 * wide);
+    std::printf("our own system: periods within %.2f %%\n", 100 * worst);
 }
 
 // A file that version 1 wrote, read today: the same bodies with the same drawn
@@ -270,7 +168,7 @@ static void keptFile(const std::string& file) {
         check(!read.kept.empty(), "the kept file is not taken as kept");
         if (tuned) state(read, "p12.tilt=23");
         System s(read.seed, read.statements, read.kept);
-        check(s.bodies(true).size() == bodies, "a kept system won or lost a body");
+        check(s.entries(true).size() == bodies, "a kept system won or lost a body");
         const std::string now = asLines(s);
         for (const auto& [name, was] : drawn) {
             const size_t dot = name.rfind('.');
@@ -288,14 +186,6 @@ static void keptFile(const std::string& file) {
     const Read open = fromLines(text.substr(text.find('\n') + 1));
     check(open.kept.empty() && open.statements.empty(), "a file without the mark is taken as kept");
 }
-static void keepNow(uint64_t seed) {
-    System s(seed);
-    const std::string one = asLines(s);
-    const Read read = fromLines(keeping("2026-12-25") + one);
-    System kept(read.seed, read.statements, read.kept);
-    check(asLines(kept) == one, "keeping changes seed " + std::to_string(seed));
-}
-
 // Things that lists of real planets bring along.
 static void fromLists() {
     const std::string text = "{\"id\":\"star\",\"candidates\":0,\"mass\":\"1 sun\"}\n{\"id\":\"home\",\"mass\":{\"value\":1,\"unit\":\"earth\",\"origin\":\"stated\",\"source\":\"Su\\u00e1rez, \\\"2020\\\"\",\"error\":[0.1,-0.2],\"at\":{\"page\":3}},\"period\":365.25,\"remark\":\"disputed\"}\n";
@@ -320,7 +210,7 @@ static void leastMasses(long many) {
     for (long k = 1; k <= many; ++k) {
         const Read r = system(uint64_t(k), one);
         System s(r.seed, r.statements);
-        const Value& view = s.get(s.star(), "view");
+        const Value& view = s.get(s.root(), "view");
         const double mass = s.get(*s.find("b"), "mass").number, sine = std::sin(view.number * M_PI / 180);
         check(view.origin == Origin::Drawn && s.get(*s.find("b"), "mass").origin == Origin::Follows && std::abs(mass * sine / 5 - 1) < 1e-4, "a mass does not follow from least-mass and view, seed " + std::to_string(k));
         sum += std::cos(view.number * M_PI / 180), light += mass < 5 * 2 / std::sqrt(3.);
@@ -328,11 +218,13 @@ static void leastMasses(long many) {
         const Read many_ = system(uint64_t(k), three);
         System t(many_.seed, many_.statements);
         const auto of = [&](const char* id, const char* name) { return t.get(*t.find(id), name).number; };
-        lowest = std::min(lowest, t.get(t.star(), "view").number);
-        const double gap = (of("c", "orbit") * (1 - of("c", "eccentricity")) - of("b", "orbit")) / (std::cbrt((of("b", "mass") + of("c", "mass")) / (3 * t.get(t.star(), "mass").number)) * (of("b", "orbit") + of("c", "orbit")) / 2);
+        lowest = std::min(lowest, t.get(t.root(), "view").number);
+        const double gap = (of("c", "orbit") * (1 - of("c", "eccentricity")) - of("b", "orbit")) / (std::cbrt((of("b", "mass") + of("c", "mass")) / (3 * t.get(t.root(), "mass").number)) * (of("b", "orbit") + of("c", "orbit")) / 2);
         check(gap > 3.45 && of("d", "mass") < 13.001 * 317.8, "the angle of seed " + std::to_string(k) + " makes a system that cannot last");
         { const Read h = system(uint64_t(k), heavy); System u(h.seed, h.statements); check(u.get(*u.find("d"), "mass").number < 13.001 * 317.8, "a planet weighs as much as a star, seed " + std::to_string(k)); }
-        check(t.bodies().size() >= 4 && t.conflicts().empty(), "a measured planet has no room, seed " + std::to_string(k));
+        // Two that are too close at any angle, as in a resonance.
+        { const Read h = system(uint64_t(k), one + "{\"id\":\"c\",\"orbit\":0.104,\"eccentricity\":0,\"least-mass\":9}\n"); System u(h.seed, h.statements); check(u.get(*u.find("c"), "mass").number < 18.001, "a close pair gets any mass, seed " + std::to_string(k)); }
+        check(t.entries().size() >= 4 && t.conflicts().empty(), "a measured planet has no room, seed " + std::to_string(k));
     }
     const double n = double(many), off = 3 / std::sqrt(n);
     check(std::abs(sum / n - .5) < off && std::abs(light / n - .5) < 1.5 * off, "the angles do not spread evenly in their cosine");
@@ -340,7 +232,7 @@ static void leastMasses(long many) {
     {   // One planet knows its angle, by its true mass. No dice, and the others take it over.
         const Read r = system(5, one + "{\"id\":\"c\",\"orbit\":0.9,\"mass\":20,\"least-mass\":10}\n{\"id\":\"d\",\"orbit\":3,\"least-mass\":4,\"view\":80}\n");
         System s(r.seed, r.statements);
-        const Value& view = s.get(s.star(), "view");
+        const Value& view = s.get(s.root(), "view");
         check(view.origin == Origin::Follows && std::abs(view.number - 30) < 1e-3, "a known angle is not taken for the system");
         check(std::abs(s.get(*s.find("b"), "mass").number - 10) < 1e-3 && std::abs(s.get(*s.find("d"), "mass").number - 4 / std::sin(80 * M_PI / 180)) < 1e-3, "a planet does not use the angle that counts for it");
         check(why(s, "b", "mass").find("measured at least 5, angle of view known for the system 30 degrees") != std::string::npos, "nobody says how a mass came from a least one");
@@ -367,24 +259,24 @@ static void completeList(uint64_t seed) {
     for (const char* s : {"star.found-pull=1", "star.found-period=1000"}) state(read, s);
     System watched(seed, read.statements);
     std::map<std::string, Body*> now;
-    for (Body* b : watched.bodies()) now[b->id] = b;
+    for (Body* b : watched.entries()) now[b->id] = b;
     size_t left = 0;
-    for (Body* b : open.bodies()) {
-        if (b->kind == Moon) continue;
+    for (Body* b : open.entries()) {
+        if (b->kind & (Moon | Ring)) continue;
         const auto it = now.find(b->id);
         if (b->kind == Planet) {
-            const double m = open.get(*b, "mass").number, period = open.get(*b, "period").number, e = open.get(*b, "eccentricity").number, view = watched.get(watched.star(), "view").number * M_PI / 180;
-            const double newton = 6.6743e-11, star = open.get(open.star(), "mass").number * 5.9722e24, mass = m * 5.9722e24; // K from its definition
+            const double m = open.get(*b, "mass").number, period = open.get(*b, "period").number, e = open.get(*b, "eccentricity").number, view = watched.get(watched.root(), "view").number * M_PI / 180;
+            const double newton = 6.6743e-11, star = open.get(open.root(), "mass").number * 5.9722e24, mass = m * 5.9722e24; // K from its definition
             const double pull = std::cbrt(2 * M_PI * newton / (period * 86400)) * mass * std::sin(view) / std::pow(star + mass, 2. / 3) / std::sqrt(1 - e * e);
             if (std::abs(pull - 1) > .01) check((it == now.end()) == (pull > 1 && period <= 1000), "seed " + std::to_string(seed) + ": " + b->id + " pulls with " + std::to_string(pull) + " m/s and is " + (it == now.end() ? "gone" : "there"));
             ++(it == now.end() ? gone : stayed);
             if (it == now.end()) { check(watched.get(*watched.find(b->id), "room").none == "it would have been found", "a planet gave way for another reason"); continue; }
         }
         ++left;
-        for (const Rule& r : table) if (r.bodies & b->kind && r.name != "planets" && !r.shown) check(open.get(*b, r.name).same(watched.get(*it->second, r.name)), "a complete list changed " + b->id + "." + r.name + " of seed " + std::to_string(seed));
+        for (const Rule& r : table) if (r.kinds & b->kind && r.name != "planets" && !r.shown) check(open.get(*b, r.name).same(watched.get(*it->second, r.name)), "a complete list changed " + b->id + "." + r.name + " of seed " + std::to_string(seed));
     }
     size_t planets = 0;
-    for (const auto& [id, b] : now) planets += b->kind != Moon;
+    for (const auto& [id, b] : now) planets += !(b->kind & (Moon | Ring));
     check(planets == left, "a planet moved up, seed " + std::to_string(seed));
 }
 
@@ -420,12 +312,63 @@ static void limits(long many) {
     }
     check(inside > 0 && std::abs(mean / double(all) - reference / double(inside)) < 4 * .4 / std::sqrt(double(inside)), "limits do not cut the odds, they change them");
     check(std::abs(double(below) / double(all) - .5) < 2 / std::sqrt(double(all)), "masses between limits do not spread as their odds say"); // evenly in the logarithm: half of them under 4
+    { const Read known = fromLines("{\"id\":\"b\",\"mass\":5,\"view\":{\"value\":null,\"most\":89,\"unit\":\"degree\"}}\n"); System held(known.seed, known.statements); check(asLines(held).find("\"most\":89") != std::string::npos, "a limit is lost where its row is not shown"); }
     bool wrong = false;
     try { fromLines("{\"id\":\"b\",\"mass\":{\"value\":null,\"least\":3,\"most\":2}}"); } catch (const std::exception&) { wrong = true; }
     check(wrong, "least above most is taken");
     Read r = fromLines("{\"id\":\"star\",\"mass\":\"1 sun\",\"candidates\":0}\n{\"id\":\"b\",\"mass\":1,\"radius\":{\"value\":null,\"least\":3}}\n");
     System s(r.seed, r.statements);
     check(s.conflicts().size() == 1, "a radius that follows breaks its limit without a word");
+}
+
+// A period and nothing else, and a body that somebody took away.
+static void sparse(uint64_t seed) {
+    const Read r = fromLines("{\"id\":\"star\",\"seed\":" + std::to_string(seed) + ",\"mass\":\"1 sun\"}\n{\"id\":\"b\",\"period\":365.25}\n{\"id\":\"p1\",\"room\":\"none\",\"tilt\":5}\n");
+    System s(r.seed, r.statements);
+    check(std::abs(s.get(*s.find("b"), "orbit").number - 1) < .005 && s.get(*s.find("b"), "mass").origin == Origin::Drawn, "a stated period alone gives no orbit");
+    const std::string out = asLines(s);
+    const size_t at = out.find("{\"id\":\"p1\"");
+    check(at != std::string::npos && out.substr(at, out.find('\n', at) - at) == "{\"id\":\"p1\",\"kind\":\"planet\",\"parent\":\"star\",\"room\":{\"value\":null,\"none\":\"stated\",\"origin\":\"stated\"},\"tilt\":{\"value\":5,\"unit\":\"degree\",\"origin\":\"stated\"}}", "a body that was taken away leaves more than a short line");
+    const Read b = fromLines(out);
+    System again(b.seed, b.statements);
+    check(asLines(again) == out, "a system with a gap changes when it goes out and in again");
+}
+
+// What the climate makes of our own system, and of any other.
+static void climates(const std::string& file) {
+    std::ifstream in(file);
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    Read read = fromLines(text);
+    state(read, "earth.volcanoes=1"), state(read, "mars.volcanoes=0");
+    Graph sun(systems(), read.seed, read.statements);
+    const auto of = [&](const char* id, const char* name) -> const Value& { return sun.get(*sun.find(id), name); };
+    const double warm = of("earth", "warmth").number, sea = of("earth", "sea").number, mars = of("mars", "warmth").number;
+    std::printf("our own system: the Earth %.1f C with %.2f under the sea, Mars %.0f K\n", warm - 273.15, sea, mars);
+    check(warm > 273.15 + 13 && warm < 273.15 + 17, "the Earth is too warm or too cold");
+    check(sea > .66 && sea < .76, "the sea of the Earth is too large or too small"); // .71, and its width was chosen so
+    check(mars > 205 && mars < 215 && of("mars", "sea").number == 0, "Mars is not as measured");
+    check(of("earth", "latitudes").list.size() == 19 && of("earth", "latitudes").list[9] > of("earth", "latitudes").list[0] + 20, "the poles of the Earth are not colder");
+    for (const char* id : {"venus", "titan", "jupiter"}) check(!of(id, "warmth").is() && !of(id, "warmth").none.empty() && !of(id, "latitudes").is(), std::string("a climate for ") + id + ", which the model does not hold for");
+    check(asLines(sun).find("\"warmth\"") == std::string::npos, "the climate shows without being asked for");
+    { Read r = fromLines(text); for (const char* s : {"earth.warmth=300", "earth.ice=0"}) state(r, s); Graph g(systems(), r.seed, r.statements);
+      check(asLines(g).find("\"warmth\":{\"value\":300,\"unit\":\"K\",\"origin\":\"stated\"}") != std::string::npos && g.get(*g.find("earth"), "sea").number == 0, "a stated warmth is lost, or a sea without water"); }
+    long there = 0;
+    for (uint64_t seed : {1, 14, 17, 276, 312, 539}) {
+        Graph g(systems(), seed);
+        g.parts = {"climate"};
+        const std::string out = asLines(g);
+        check(out.find("nan") == std::string::npos && out.find("inf") == std::string::npos, "a climate that is no number, seed " + std::to_string(seed));
+        const Read back = fromLines(out);
+        Graph again(systems(), back.seed, back.statements);
+        again.parts = g.parts;
+        check(back.statements.empty() && asLines(again) == out, "a climate changes when it goes out and in again, seed " + std::to_string(seed));
+        for (Entry* e : g.entries()) if (e->kind & (Planet | Moon) && g.get(*e, "warmth").is()) {
+            const auto number = [&](const char* name) { return g.get(*e, name).number; };
+            ++there;
+            check(number("warmth") > 0 && number("warmth") < 1500 && number("white") >= 0 && number("white") <= 1 && number("cloud") >= 0 && number("cloud") <= 1 && number("sea") >= 0 && number("sea") <= 1, e->id + " has an odd climate, seed " + std::to_string(seed));
+        }
+    }
+    check(there > 5, "hardly any body has a climate");
 }
 
 static void refuses() {
@@ -435,17 +378,17 @@ static void refuses() {
     check(fromLines("{\"title\":\"mine\",\"sources\":[\"a\",{\"b\":[1,2]}]}\n{\"id\":\"p1\",\"mass\":null}").statements.empty(), "a title or a bare null counts as a statement");
     check(!fromLines("{\"id\":\"p1\",\"room\":\"none\"}").statements.at(0).values.at("room").is(), "none is not read as none");
     says("{\"id\":\"p1\",\"mass\":2", "line 1"), says("\n{\"mass\":2}", "line 2"), says("{\"id\":\"p1\",\"mass\":\"2 parsec\"}", "mass"), says("{\"id\":\"p1\"}\n{\"id\":\"p1\"}", "twice"), says("{\"id\":\"p1\",\"kind\":\"moon\"}", "planet");
+    { Read r; state(r, "star.radius=2 sun"), state(r, "star.mass=2 sun"), state(r, "p1.radius=6371 km"); System s(1, r.statements);
+      check(std::abs(s.get(s.root(), "radius").number - 218.152) < 1e-9 && std::abs(s.get(s.root(), "mass").number - 665892) < 1e-6 && std::abs(s.get(*s.find("p1"), "radius").number - 1) < 1e-9, "a unit is turned with the number of another property"); }
     check(!fromLines("{\"id\":\"p1\",\"mood\":2}").remarks.empty(), "an unknown property is passed on without a word");
-    bool circle = false;
-    try { auto t = table; t.push_back({"egg", "", Star, "", [](Ask& a) { return a("hen"); }}), t.push_back({"hen", "", Star, "", [](Ask& a) { return a("egg"); }}); System s(1, {}, t); s.get(s.star(), "egg"); } catch (const std::exception&) { circle = true; }
-    check(circle, "a circle of properties is not noticed");
 }
 
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k)), keepNow(uint64_t(k)), completeList(uint64_t(k));
-    refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) any(bare, uint64_t(k), {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}, "fits", {"ice", "iron"}),
+        plainSeed(uint64_t(k)), farSide(uint64_t(k)), completeList(uint64_t(k)), sparse(uint64_t(k));
+    circle(systems()), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
     { Read r; state(r, "star.found-pull=1"); System s(1, r.statements); check(s.conflicts().size() == 1, "half of a completeness passes without a word"); }
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.
@@ -455,9 +398,10 @@ int main(int count, char** given) try {
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
     keptFile(folder + "kept-190.jsonl");
-    ownSystem(folder + "sun.jsonl");
+    ownSystem(folder + "sun.jsonl"), climates(folder + "sun.jsonl");
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
+    std::printf("  %.2f rings for each system, %.0f %% of them let 99 %% of the light through\n", double(found.rings) / double(found.systems), 100. * double(found.clear) / double(found.rings));
     for (const auto& [name, n] : found.classes) std::printf("  %-14s %5.1f %% of the planets\n", name.c_str(), 100. * double(n) / double(found.planets));
     std::printf("  stars, in 100:");
     for (const auto& [name, n] : found.stars) std::printf(" %s %.2f", name.c_str(), share(n));
