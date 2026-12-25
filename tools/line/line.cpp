@@ -142,13 +142,13 @@ Line::Line() {
              const auto* k = Settings::find(w[1]);
              if (!k || k->quiet) return Ask{};
              const auto is = settings ? settings->value(w[1]) : QString();
-             return Ask{"set " + w[1] + ", now " + (is.isEmpty() ? "as at first" : is) + ". To what?", "setting", w[1] == "mapping" ? offered("mappings") : k->options};
+             return Ask{"set " + w[1] + ", now " + Settings::holds(w[1], is) + ". To what?", "setting", w[1] == "mapping" ? offered("mappings") : k->options};
          },
          [this](const QStringList& w, QString& said) -> QString {
              if (!settings) return "Nothing here keeps settings.";
              if (w.size() < 2) {
                  for (const auto& k : Settings::known())
-                     if (!k.quiet) said += k.usage.leftJustified(40) + (settings->value(k.name).isEmpty() ? "as at first" : settings->value(k.name)) + "\n";
+                     if (!k.quiet) said += k.usage.leftJustified(40) + Settings::holds(k.name, settings->value(k.name)) + "\n";
                  said += "They stand in " + settings->file();
                  return {};
              }

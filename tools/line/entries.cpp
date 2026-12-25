@@ -93,7 +93,7 @@ QJsonObject Entries::end(const Answer& a) {
             if (a.setting.size() == 3) {
                 int k = 0;
                 while (k < rows.size() && rows[k].toArray()[0] != a.setting[0]) ++k;
-                const QJsonArray row{a.setting[0], k < rows.size() ? rows[k].toArray()[1] : QJsonValue(a.setting[1].isEmpty() ? "as at first" : a.setting[1]), a.setting[2].isEmpty() ? "as at first" : a.setting[2]};
+                const QJsonArray row{a.setting[0], k < rows.size() ? rows[k].toArray()[1] : QJsonValue(Settings::holds(a.setting[0], a.setting[1])), Settings::holds(a.setting[0], a.setting[2])};
                 if (k < rows.size()) rows[k] = row;
                 else rows.append(row);
             }
@@ -101,10 +101,11 @@ QJsonObject Entries::end(const Answer& a) {
             QJsonArray commands;
             for (const auto& r : rows) {
                 const auto name = r.toArray()[0].toString(), now = r.toArray()[2].toString();
-                auto says = Settings::text(name, now == "as at first" ? QString() : now); // "Exposure: camera", and here several in a row
+                auto says = Settings::text(name, now); // "Exposure: camera", and here several in a row
                 says[0] = says[0].toLower();
                 all << says.remove(says.indexOf(':'), 1);
-                commands.append("set " + name + " " + (now == "as at first" ? "none" : now));
+                const auto* k = Settings::find(name); // what usually holds can be no word that set takes
+                commands.append("set " + name + " " + (k && k->wrong(now.split(' ')).isEmpty() ? now : "none"));
             }
             summary = all.size() > 3 ? QString("%1 settings").arg(all.size()) : all.join(", ");
             details = {{"columns", QJsonArray{"setting", "before", "now"}}, {"rows", rows}, {"commands", commands}};

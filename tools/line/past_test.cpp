@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     past.entry(object(R"({"id":2,"by":"","command":"state star.mass 0.6 sun","done":true,"summary":"star G to K, p12 light 0.99 to 0.13, water frozen","more":2,
         "details":{"columns":["body","value","before","after"],"rows":[["star","class","G","K"],["p12","water","may be liquid","frozen"],["p4","light","0.04","0.005"]],"first":2,"bodies":1}})"));
     past.entry(object(R"({"id":3,"by":"system","command":"pan 4.88","done":true,"view":true,"summary":"strip moved to p4","details":{"commands":["pan 4.88"]}})"));
-    past.entry(object(R"({"id":4,"by":"light","command":"set exposure camera -1","done":true,"summary":"exposure camera, -1 stop","details":{"columns":["setting","before","now"],"rows":[["exposure","as at first","camera -1"]],"commands":["set exposure camera -1"]}})"));
+    past.entry(object(R"({"id":4,"by":"light","command":"set exposure camera -1","done":true,"summary":"exposure camera, -1 stop","details":{"columns":["setting","before","now"],"rows":[["exposure","eye","camera -1"]],"commands":["set exposure camera -1"]}})"));
 
     const auto shut = past.text();
     check(shut.contains("> go p12 coast\nRay shows p12."), "a typed line and its short answer");
@@ -43,12 +43,12 @@ int main(int argc, char** argv) {
     check(click("star G to K"), "the row cannot be clicked");
     check(past.text().contains("p12 water may be liquid frozen") && !past.text().contains("0.005"), "the table opens, and the rest stays shut");
     check(click("1 more, of 1 body") && past.text().contains("p4 light 0.04 0.005"), "the rest opens");
-    check(click("exposure camera, -1 stop") && past.text().contains("exposure as at first camera -1"), "the pane's entry opens");
+    check(click("exposure camera, -1 stop") && past.text().contains("exposure eye camera -1"), "the pane's entry opens");
     QString copied;
     past.copy = [&](const QString& text) { copied = text; };
     check(click("copy") && copied == "set exposure camera -1", "the command can be copied");
-    past.entry(object(R"({"id":4,"by":"light","command":"set exposure camera -2","done":true,"summary":"exposure camera, -2 stops","details":{"columns":["setting","before","now"],"rows":[["exposure","as at first","camera -2"]],"commands":["set exposure camera -2"]}})"));
-    check(past.text().contains("-2 stops") && !past.text().contains("-1 stop") && past.text().contains("exposure as at first camera -2"), "an entry changes in its place and stays open");
+    past.entry(object(R"({"id":4,"by":"light","command":"set exposure camera -2","done":true,"summary":"exposure camera, -2 stops","details":{"columns":["setting","before","now"],"rows":[["exposure","eye","camera -2"]],"commands":["set exposure camera -2"]}})"));
+    check(past.text().contains("-2 stops") && !past.text().contains("-1 stop") && past.text().contains("exposure eye camera -2"), "an entry changes in its place and stays open");
     if (argc > 1) past.grab().save(argv[1]);
     check(click("star G to K") && !past.text().contains("may be liquid"), "a second click shuts it");
 

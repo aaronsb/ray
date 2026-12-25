@@ -183,7 +183,7 @@ QString Line::list(const QString& of, QString& said) {
     if (of == "settings") {
         for (const auto& n : names) {
             const auto value = settings ? settings->value(n) : QString();
-            row({n, value.isEmpty() ? "as at first" : value, n == "mapping" ? mappings.names().join(" | ") : Settings::find(n)->usage.section(' ', 1)}, "set " + n);
+            row({n, Settings::holds(n, value) + (value.isEmpty() ? " (default)" : ""), n == "mapping" ? mappings.names().join(" | ") : Settings::find(n)->usage.section(' ', 1)}, "set " + n);
         }
         return done(number(int(names.size()), "setting"), {"setting", "now", "choices"});
     }
