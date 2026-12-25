@@ -1921,7 +1921,7 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
 uint32_t RayRenderer::levelsSeen(const QVector3D &eye) const {
     if (!m_levelPass || !m_prevCamValid || m_levelPass->seenFrame + 1 != uint32_t(m_totalFrames)) return 0;
     if (m_levelPass->seenView == m_restView) return 1048576 | 2097152;
-    return m_levelPass->seenView.filmScale == m_restView.filmScale && (eye - QVector3D(m_prevCam[0], m_prevCam[1], m_prevCam[2])).length() < 50 ? 1048576 : 0;
+    return m_levelPass->seenView.filmScale == m_restView.filmScale && (eye - m_prevCam[0]).length() < 50 ? 1048576 : 0;
 }
 
 // Camera rays stop where the splats of the last frame closed a pixel. With no
