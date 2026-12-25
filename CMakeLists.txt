@@ -63,6 +63,7 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    blend_probe_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -163,6 +164,7 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/blend_rounding.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
@@ -294,6 +296,11 @@ if(BUILD_TESTING)
         endforeach()
     endif()
 
+    find_program(SPIRV_DIS spirv-dis)
+    if(SPIRV_DIS AND Python3_FOUND)
+        add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
+    endif()
+
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
         src/apps/ray/scene_editor.cpp src/apps/ray/scene_graph.cpp src/apps/ray/workspace.cpp src/apps/ray/commands.cpp)
     target_link_libraries(scene_runtime_test PRIVATE raycore Qt6::Widgets ray_physics)
@@ -346,6 +353,12 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(texture_test tests/texture.cpp)
+    target_link_libraries(texture_test PRIVATE Threads::Threads)
+    add_test(NAME texture COMMAND texture_test)
+    add_executable(splat_precision_test tests/splat_precision.cpp)
+    target_link_libraries(splat_precision_test PRIVATE Qt6::Core)
+    add_test(NAME splat_precision COMMAND splat_precision_test)
     add_executable(show_test tests/show.cpp)
     target_link_libraries(show_test PRIVATE Qt6::Core)
     add_test(NAME show COMMAND show_test ${CMAKE_SOURCE_DIR}/shaders/includes/show.glsl)

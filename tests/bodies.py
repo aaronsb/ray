@@ -9,9 +9,8 @@ import tempfile
 import time
 
 import numpy as np
-from PIL import Image
 
-from live_splats import Viewer, written
+from live_splats import Viewer
 from places import address, here
 
 
@@ -24,11 +23,7 @@ def pixels(viewer, path):
 
 def at_once(viewer, path):
     """The very next frame. pixels() waits until nothing changes any more, and by then an old shadow has faded."""
-    path.unlink(missing_ok=True)
-    viewer.send("save-image", str(path))
-    viewer.wait(lambda: written(path))
-    with Image.open(path) as shot:
-        return np.asarray(shot.convert("RGB")).astype(int)
+    return np.asarray(viewer.save(path)).astype(int)
 
 
 def settled(viewer, path):
