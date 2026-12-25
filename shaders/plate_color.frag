@@ -11,7 +11,9 @@ layout(push_constant) uniform Push {
 layout(location = 0) out vec4 color; // multiplied by its alpha
 
 void main() {
-    const ivec2 p = (ivec2(gl_FragCoord.xy) - corner) / scale;
+    // The card also runs this for pixels beside the plate, to complete blocks of
+    // 2 x 2 at its edge. Reading outside of the page there can lose the device.
+    const ivec2 p = clamp((ivec2(gl_FragCoord.xy) - corner) / scale, ivec2(0), size - 1);
     const uint at = uint(p.y * size.x + p.x), tone = page.tones[at >> 2] >> 8 * (at & 3) & 255;
     color = tone == 0 ? vec4(.025, .031, .044, .8) : tone == 1 ? vec4(.8, .84, .89, 1) : tone == 2 ? vec4(1) : vec4(1, .8, .3, 1);
 }

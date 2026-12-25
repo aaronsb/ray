@@ -413,7 +413,8 @@ def test_stats_on_the_window_alone(folder):
                 viewer.wait(window.exists)
                 time.sleep(.2)
                 saved, shown = corner(path), corner(window)
-                box = ImageChops.difference(saved, shown).convert("L").point(lambda v: 255 * (v > 24)).getbbox()
+                # Green alone, since Qt's grab of the window can have red and blue swapped.
+                box = ImageChops.difference(saved, shown).getchannel("G").point(lambda v: 255 * (v > 24)).getbbox()
                 if bool(box) == there:
                     return saved, box
             raise AssertionError(f"{name}: the window differs from the picture in {box}")
