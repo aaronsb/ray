@@ -192,12 +192,43 @@ int main(int argc, char** argv) {
     // Everybody on the socket gets all of it now, and each change later.
     QLocalServer server;
     std::vector<QLocalSocket*> listeners;
+    const auto amount = [&] { return settings.value("lines").isEmpty() ? QString("summary") : settings.value("lines"); };
+    // What a pane does shows once the hand rests, since a line that stands here stays.
+    QTimer rests;
+    rests.setSingleShot(true), rests.setInterval(700);
+    QJsonObject moving;
+    QString inside; // the entry whose command speaks now: typed, or of a pane
+    const auto print = [&](const QJsonObject& e) {
+        const auto by = e["by"].toString();
+        const bool faulty = e.contains("refused");
+        if (!by.isEmpty() && !faulty && (amount() == "quiet" || (e["view"].toBool() && amount() != "all"))) return;
+        auto text = !faulty && (e["open"].toBool() || amount() == "all") && e.contains("details") ? Entries::text(e) : Entries::line(e);
+        if (!faulty && e.contains("details") && !e["open"].toBool() && amount() != "all") text += QString("   show %1").arg(e["id"].toInt());
+        if (!by.isEmpty()) text = by + ": " + text;
+        for (const auto& n : e["notes"].toArray()) text += (text.isEmpty() ? "" : "\n") + n.toString();
+        if (!text.isEmpty()) screen.say(text);
+    };
+    rests.callOnTimeout([&] { print(std::exchange(moving, {})); });
+    const auto answers = [&](const QJsonObject& e) {
+        if (!e["done"].toBool()) return;
+        if (!moving.isEmpty() && moving["id"] != e["id"]) rests.stop(), print(std::exchange(moving, {}));
+        if (e["by"].toString().isEmpty()) return print(e);
+        moving = e, rests.start();
+    };
     const auto hear = [&](const QJsonObject& change) {
         for (auto* one : listeners) one->write(json(change));
         if (plain) printf("%s", json(change).constData()), fflush(stdout);
         if (change.contains("refused")) refused = true;
         if (plain) return;
         const auto from = change["from"].toString();
+        // At a terminal, entries stand for all that commands say. A script gets every answer whole.
+        if (screen.typing && change.contains("entry")) {
+            const auto e = change["entry"].toObject();
+            inside = e["done"].toBool() ? QString() : e["by"].toString().isEmpty() ? "typed" : "pane";
+            return answers(e);
+        }
+        if (screen.typing && (change.contains("said") || change.contains("refused")) && (!inside.isEmpty() || (amount() == "quiet" && !change.contains("refused")))) return;
+        if (screen.typing && change.contains("line") && inside == "pane") return;
         if (change.contains("line") && (from != "terminal" || !screen.typing)) screen.say("> " + change["line"].toString() + (from == "terminal" ? QString() : "   (" + from + ")"));
         else if (change.contains("line")) screen.say("> " + change["line"].toString());
         for (const char* key : {"said", "refused"})
@@ -270,6 +301,7 @@ int main(int argc, char** argv) {
                     // The first line may say who is there.
                     if (!one->property("spoken").toBool() && text.startsWith("hello ")) one->setProperty("name", text.mid(6).left(40));
                     else if (text == "\x1b") line.cancel(one->property("name").toString());
+                    else if (text.startsWith('@')) line.take(text.section(' ', 1), one->property("name").toString(), text.section(' ', 0, 0).mid(1));
                     else line.take(text, one->property("name").toString());
                     one->setProperty("spoken", true);
                 }

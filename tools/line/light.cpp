@@ -65,8 +65,8 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
     page->clicked = [this](const QJsonObject& place) {
         const auto what = place["what"].toString(), to = place["to"].toString();
-        if (what == "mapping") this->link.send("set mapping " + to);
-        if (what == "exposure") this->link.send("set exposure " + to + " " + QString::number(exposure().second));
+        if (what == "mapping") this->link.send("set mapping " + to, "light");
+        if (what == "exposure") this->link.send("set exposure " + to + " " + QString::number(exposure().second), "light");
     };
     // The picture follows the hand, and the line hears of it once, at the end.
     page->dragged = [this](double stops, bool over) {
@@ -75,7 +75,7 @@ LightPane::LightPane(Link& link, const Look& look, const QString& program) : lin
         held = stops;
         // Until the line has answered, or the old value would come up once more.
         if (over && stops == before.second) held.reset();
-        else if (over) this->link.send("set exposure " + before.first + " " + QString::number(stops)), QTimer::singleShot(1000, this, [this] { if (page->scale.isEmpty() && held) held.reset(), draw(); });
+        else if (over) this->link.send("set exposure " + before.first + " " + QString::number(stops), "light"), QTimer::singleShot(1000, this, [this] { if (page->scale.isEmpty() && held) held.reset(), draw(); });
         draw();
     };
     soon.setSingleShot(true), soon.setInterval(50);
