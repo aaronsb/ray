@@ -26,6 +26,7 @@
 #include "../../parametric/mesh/mesh.h"
 #include "../../parametric/transform.h"
 #include <string>
+#include <thread>
 #include "../../parametric/csg/csg.h"
 #include "../../parametric/csg/csg_bvh.h"
 #include "../../parametric/materials/material.h"
@@ -307,13 +308,9 @@ private:
     void recordField(VkCommandBuffer cmd, RayPushConstants& pc);
 
     // Vulkan resources
-    struct Pipelines {
-        VkPipeline whole = VK_NULL_HANDLE;
-        std::map<uint32_t, VkPipeline> pass; // for landscapes, by pass
-        std::vector<VkPipeline> shapes;      // for the parts of a landscape that shapes change
-    };
-    Pipelines m_pipelines, m_bodyPipelines; // the second ones also know things that fall on a land
-    const Pipelines& pipelines() const;
+    VkPipeline m_computePipeline = VK_NULL_HANDLE;
+    std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
+    std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
     // A driver that has not seen these shaders may take minutes to compile them.
     // They are made side by side on other threads, and the window says so.
@@ -324,13 +321,41 @@ private:
     };
     std::vector<MadePipeline> m_making;
     std::vector<VkShaderModule> m_makingFrom;
-    // Made after all others, so that they do not hold up the first picture.
-    std::function<void()> m_makeForBodies;
-    std::vector<MadePipeline> m_makingForBodies;
-    bool bodiesReady(bool wait = false); // true once the shaders for bodies are there
+    // Versions of the passes that know bodies on a land. They are made in small
+    // pieces when the land has settled, or at the first throw, and used while
+    // there are bodies. Nothing waits for them but a throw, and the end of Ray
+    // for a piece that a thread has begun.
+    struct BodyShaders {
+        enum State { Making, Ready, Failed };
+        struct Job {
+            std::vector<VkSpecializationMapEntry> entries;
+            std::vector<char> constants;
+            uint32_t pass = 0;
+            bool needed = false, shape = false, taken = false;
+            std::function<VkPipeline()> make;
+            VkPipeline made = VK_NULL_HANDLE; // by a thread, before `done`
+            float seconds = 0;
+            std::atomic<bool> done{false};
+        };
+        std::vector<std::unique_ptr<Job>> plan; // what a throw needs first
+        std::vector<std::thread> workers;
+        std::atomic<size_t> next{0};
+        std::atomic<bool> stop{false};
+        VkShaderModule module = VK_NULL_HANDLE;
+        State state = Making;
+        size_t taken = 0;
+        std::map<uint32_t, VkPipeline> pass;
+        std::vector<VkPipeline> shapes;
+    } m_bodyShaders;
+    void startBodyShaders(bool urgent);
+    BodyShaders::State bodyShaders(); // takes over what is made
+    void endBodyShaders();
+    bool bodiesShow() const;
+    void lookAgain();
     QElapsedTimer m_makingSince;
     void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
-                      const void* constants, size_t size, std::function<void(VkPipeline)> keep, bool forBodies = false);
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+    std::function<VkPipeline()> pipelineMaker(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries, const void* constants, size_t size) const;
     bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
     void showNotice(const QString& text);
     QTimer m_noticeAgain;
@@ -749,6 +774,7 @@ public:
     // Runs a command as if it had been typed. Keys use it.
     std::function<bool(const QJsonArray&)> command;
 
+    bool stays() const { return m_screenshotFilename.isEmpty(); } // open, and not for one picture from the command line
     // Screenshot on start: takes screenshot after N frames then optionally exits
     void setScreenshotOnStart(const QString& filename, uint32_t waitFrames = 30, bool exitAfter = true) {
         m_screenshotFilename = filename;

@@ -106,7 +106,11 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
     const auto kind = std::find(std::begin(names), std::end(names), what);
     if (kind == std::end(names)) return false;
     r.m_window->requestUpdate();
-    if (!r.bodiesReady()) return waiting.push_back({what, bool(carried)}), true;
+    if (const auto state = r.bodyShaders(); state != BodyShaders::Ready) {
+        if (state == BodyShaders::Failed) return false;
+        waiting = {what, bool(carried)};
+        return r.startBodyShaders(true), r.lookAgain(), true;
+    }
     const auto& land = *r.m_land;
     if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
     if (!fall) {
@@ -139,7 +143,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carri
 }
 
 std::string RayRenderer::LiveFall::tell() const {
-    if (!waiting.empty()) return "The shaders for things are still being made. What you have thrown follows.";
+    if (waiting && !count()) return "Throwing gets ready. Nothing is there yet.";
     if (!count()) return "Nothing has been dropped.";
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
@@ -158,7 +162,7 @@ std::string RayRenderer::LiveFall::tell() const {
 
 void RayRenderer::LiveFall::clear() {
     if (fall) fall->clear();
-    waiting.clear();
+    waiting.reset();
     rests.clear(), moved.clear();
     r.m_treeDirty = true;
     r.markCameraMotion();
@@ -166,13 +170,17 @@ void RayRenderer::LiveFall::clear() {
 }
 
 void RayRenderer::LiveFall::advance(double seconds) {
-    // What came before the shaders were there.
-    if (!waiting.empty() && r.bodiesReady())
-        for (const auto& [what, thrown] : std::exchange(waiting, {})) drop(what, thrown ? &r.m_walkSpeed : nullptr);
+    if (waiting || count()) {
+        // There can be bodies without shaders when the graphics card came back.
+        const bool shown = r.bodiesShow();
+        const auto state = r.bodyShaders();
+        if (state == BodyShaders::Making) r.startBodyShaders(true), r.lookAgain();
+        else if (const auto next = std::exchange(waiting, {}); next && state == BodyShaders::Ready) drop(next->first, next->second ? &r.m_walkSpeed : nullptr);
+        if (r.bodiesShow() != shown) r.markCameraMotion();
+    }
     // The view does not start anew. Only pixels where a body or its shadow
     // moves do, see bodyMoves in field/landscape.glsl.
     if (!running()) return;
-    if (!count()) return r.m_window->requestUpdate();
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
     fall->viewer = r.m_land->frame.toWorld({eye.x, eye.y, eye.z});
@@ -250,7 +258,8 @@ bool RayRenderer::lampShows(const std::string& what, std::string* remark) const 
 }
 
 bool RayRenderer::fell(bool done, std::string* remark) const {
-    if (done && remark && m_falls->waits()) *remark = "The shaders for things are still being made. It follows as soon as they are there.";
+    if (remark && m_falls->waits()) *remark = "Throwing gets ready. The last thing you threw follows in a moment.";
+    if (remark && !done && m_bodyShaders.state == BodyShaders::Failed) *remark = "Nothing can be thrown here, because the driver cannot make the shaders for it.";
     return done;
 }
 

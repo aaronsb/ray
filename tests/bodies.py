@@ -40,13 +40,13 @@ def bodies(viewer):
     """What Ray says of each body: how far away it is, how fast, how long since its drop, and whether it rests."""
     told = len(viewer.output())
     viewer.send("bodies")
-    viewer.wait(lambda: re.search(r"^(\d+ bod(y|ies) in all|Nothing has been dropped|The shaders for things .*)\.$", viewer.output()[told:], re.M))
+    viewer.wait(lambda: re.search(r"^(\d+ bod(y|ies) in all|Nothing has been dropped|Throwing gets ready. Nothing is there yet)\.$", viewer.output()[told:], re.M))
     lines = re.findall(r"^\d+ (\w+), ([\d.]+) m from the camera, ([\d.]+) m/s, ([\d.]+) s after its drop(, at rest)?$", viewer.output()[told:], re.M)
     return [Body(kind, float(far), float(speed), float(age), bool(rests)) for kind, far, speed, age, rests in lines]
 
 
 def shaders(viewer):
-    """Wait for the shaders that know bodies. They are made after the others, and a driver that has not seen them takes minutes."""
+    """Wait for the shaders that know bodies. A driver that has not seen them takes a while."""
     viewer.send("drop", "ball")
     viewer.wait(lambda: bodies(viewer), 400)
     viewer.send("drop", "nothing")
@@ -201,6 +201,25 @@ def test_shadow(viewer, folder):
     print(f"The shadow of a box takes {dark.mean():.1%} of the picture. Both stay in place over a trip, {off[changed].mean():.1%} of their pixels differ. Of the shadow, {left:.1%} is left right after the box is gone.")
 
 
+def test_behind(viewer, folder):
+    """A ball behind the camera must not change the picture, though other shaders draw it."""
+    before = settled(viewer, folder / "behind-before.png")
+    viewer.send("turn", 180)
+    viewer.send("toss", "ball")
+    viewer.send("turn", 180)
+    viewer.wait(lambda: len(bodies(viewer)) == 1)
+    first = at_once(viewer, folder / "behind-first.png")
+    until_rest(viewer)
+    during = settled(viewer, folder / "behind.png")
+    viewer.send("drop", "nothing")
+    gone = at_once(viewer, folder / "behind-gone.png")
+    after = settled(viewer, folder / "behind-after.png")
+    off = [np.abs(a - before).mean() for a in (first, during, gone, after)]
+    print("With a ball behind the camera the picture is off by %.2f of 255 in the first frame and %.2f at rest, and %.2f and %.2f without it again." % tuple(off))
+    # The first frames are not smoothed yet. The light in them has to be there.
+    assert max(off[1], off[3]) < 1 and max(off[0], off[2]) < 4, off
+
+
 def test_throw(viewer, folder):
     picture = folder / "throw.png"
     viewer.send("walk", True)
@@ -229,6 +248,7 @@ if __name__ == "__main__":
                 test_rest_of_picture(viewer, folder)
                 test_trail(viewer, folder)
                 test_shadow(viewer, folder)
+                test_behind(viewer, folder)
                 test_throw(viewer, folder)
             except AssertionError:
                 if keep := os.environ.get("RAY_KEEP"): # a folder for the pictures of a failure
