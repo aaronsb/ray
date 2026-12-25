@@ -1,14 +1,16 @@
 #pragma once
 #include "spot.h"
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-// Running figures of performance for a terminal, with --stats. Nothing here
-// knows Qt or Vulkan. What a scene does not have stays empty and is left out.
+// Running figures of performance, for a terminal with --stats and for the plate
+// on the picture. Nothing here knows Qt or Vulkan. What a scene does not have stays empty and is left out.
 namespace stats {
 
 struct Figures {
@@ -25,25 +27,48 @@ struct Figures {
     std::optional<double> cpu; // 100 is one core
     std::optional<uint64_t> threads;
     std::optional<Spot> spot; // on a planet
+    std::optional<double> speed; // of the camera there, meters per second
 };
 
-// What the renderer notes for each frame, until somebody takes it.
+// What the renderer notes for each frame. The terminal and the picture read the
+// same notes, each at its own pace.
 class Frames {
   public:
-    void frame(double ms) { ++count, ms > 0 ? times.push_back(ms) : void(); } // 0 after a rest
-    void gpu(double ms) { gpuSum += ms, ++gpuCount; }
+    using Clock = std::chrono::steady_clock;
+    using Vec = std::array<double, 3>;
+    explicit Frames(Clock::time_point start = Clock::now()) : taken(start) {}
+    // Starts the notes of a frame. `ms` is the time since the one before, or 0 after a rest.
+    void frame(double ms, Clock::time_point now = Clock::now());
+    // These belong to the frame that was started last.
+    void gpu(double ms) { auto& n = last(); n.gpuSum += ms, ++n.gpuCount; }
     void pass(const char* name, double ms);
     void rays(std::optional<uint64_t> pixels, uint64_t splats); // that were asked for
-    void take(Figures& to);
+    void place(const Vec& meters) { last().place = meters; }    // of the camera
+    void jumped() { for (auto& n : notes) n.place.reset(); }    // to somewhere else, which is no flight
+    void take(Figures& to, Clock::time_point now = Clock::now()); // since the last time
+    // Over the last second with frames, and it takes nothing away. While the
+    // picture is `resting`, fps and speed are 0. Only the renderer knows that,
+    // since no frame comes during a freeze either.
+    void recent(Figures& to, bool resting) const;
+    // The newest frame that recent() tells of.
+    std::optional<Clock::time_point> newest() const;
 
   private:
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point since = Clock::now();
-    uint32_t count = 0, gpuCount = 0;
-    std::optional<uint64_t> pixelRays, splatRays;
-    std::vector<double> times;
-    double gpuSum = 0;
-    std::vector<std::pair<const char*, double>> passes; // in the order of a frame
+    struct Note {
+        Clock::time_point when;
+        bool drawn = true, taken = false;
+        double ms = 0, gpuSum = 0;
+        uint32_t gpuCount = 0;
+        std::vector<std::pair<const char*, double>> passes; // in the order of a frame
+        std::optional<uint64_t> pixelRays, splatRays;
+        std::optional<Vec> place;
+    };
+    std::deque<Note> notes;
+    Clock::time_point taken;
+    Note& last();
+    using At = std::deque<Note>::const_iterator;
+    void sum(At from, At to, Figures& out) const;
+    At behindNewest() const;
 };
 
 // Memory, threads and load of this process.
@@ -57,6 +82,9 @@ class Process {
     std::optional<uint64_t> before;
     std::chrono::steady_clock::time_point at;
 };
+
+std::string grouped(uint64_t v); // 1,234,567
+std::string gib(uint64_t bytes);
 
 // One line of "key value" pairs. A key never changes its meaning.
 std::string logLine(const Figures& f);
