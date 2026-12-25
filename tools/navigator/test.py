@@ -298,6 +298,9 @@ class Painters(unittest.TestCase):
         g.text(5, 20, "<b>&\x1b")
         self.assertIn("&lt;b>&amp;", g.paper())
         self.assertEqual(painters.plain("σ ≤ 3°"), "? ? 3 deg")
+        g.text(5, 30, "one   two")
+        self.assertNotIn("  ", g.paper().split("one")[1])
+        self.assertEqual(g.paper().split("one")[1].split("two")[0].count("\u00a0") + 1, 3)
 
     def test_a_line_that_turns_slowly_has_one_pixel_in_each_column(self):
         curve = [(10 + i, 50 + 5 * math.sin(i / 40)) for i in range(200)]

@@ -104,7 +104,7 @@ class Figure:
             elif kind == "text":
                 x, y, text, anchor, color, style, big = step
                 look = {"": "", "i": ' font-style="italic"', "b": ' font-weight="600"'}[style]
-                text = text.replace("&", "&amp;").replace("<", "&lt;")
+                text = text.replace("&", "&amp;").replace("<", "&lt;").replace("  ", "\u00a0 ").replace("  ", "\u00a0 ")  # an SVG drops double spaces
                 out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{14 * (1.45 if big > 1 else 1)}" text-anchor="{anchor}" fill="{LIGHT[color]}"{look} '
                            f'paint-order="stroke" stroke="{page}" stroke-width="2.5">{text}</text>')
             elif kind == "mark":
