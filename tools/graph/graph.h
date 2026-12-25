@@ -80,11 +80,15 @@ struct Column { std::string head, unit; bool left; std::function<std::string(Gra
 // The contract of an add-on: a property that others have to give, in this unit, for each
 // of these kinds. Names are all that modules know of each other.
 struct Need { std::string property, unit; Kinds kinds; };
+// A property of others that the add-on knows better while its part is wanted. It gets the
+// value as it was.
+struct Better { std::string property; Kinds kinds; std::string part; std::function<Value(Ask&, const Value&)> work; };
 struct Addon {
     std::string name;
     std::vector<Need> needs;
     std::vector<Rule> rules;
     std::vector<Column> columns = {};
+    std::vector<Better> betters = {};
 };
 
 // All that a subject brings along. The names in it are its own.
@@ -106,6 +110,7 @@ struct Module {
     std::string ranked, ordered;       // both orders in words
     std::string example, examples;     // of a stated value, and more of them
     std::map<std::string, std::vector<Need>> contracts = {}; // of the add-ons that joined
+    std::vector<std::pair<std::string, Better>> bettered = {}; // and who they are
 
     const Kind& kind(Kinds bit) const;
     const Rule* rule(Kinds kind, const std::string& name) const; // or null
@@ -204,6 +209,8 @@ class Ask {
     static const Value* given(const Entry& of, const char* property);
     bool rootStates(const char* property) { return given(graph.root(), property) != nullptr; }
     void say(const std::string& what) { to.said = what; }
+    // Whether somebody wants this part of the table (Graph::parts), for a rule that a part knows better.
+    bool wants(const char* part) const { return graph.parts.count(part) > 0; }
     // One number from 0 to 1 for this entry and this property, always the same.
     double dice();
     std::vector<Entry*> children();

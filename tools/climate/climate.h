@@ -286,6 +286,7 @@ struct Climate {
     std::array<std::array<double, heights>, places> snow; // share of the year under snow or frost, for land of a latitude and height
     std::array<double, places> snowLine;  // m, where snow of a year outlasts it. HUGE_VAL if that is above all heights here
     double equator = NAN, poles = NAN;    // K
+    double warmest = NAN;          // K, the warmest half month of any latitude, on low land or at sea
     double white = NAN, cloud = NAN, albedo = NAN; // shares of the ball under snow or ice and under cloud, and of the light sent back
     double carbonDioxide = NAN, pressure = NAN;    // bar, as given or as they came to be
     std::string freezes;           // which substances lie frozen somewhere in the year: water, carbon dioxide, both or none
@@ -327,8 +328,8 @@ inline Climate climateOf(const Body& body) {
     if (c.pressure < 100 && out.note.empty()) out.note = "with so little air days are far hotter than nights, and this is their mean";
     if (swings) out.note = "it swings between green and white, and this is the green state";
     out.warmth = r.mean, out.white = r.white, out.cloud = r.cloud, out.albedo = r.albedo, out.settled = r.settled && !swings, out.carbonDioxide = c.carbon / 1e5, out.pressure = c.pressure / 1e5;
-    bool wet = false, dry = false;
-    for (const Band& b : r.bands) for (int s = 0; s < steps; ++s) wet |= b.snow[s] > 1 || (b.sea > 0 && b.floe[s] > .01), dry |= b.frost[s] > 1 && c.carbon < dioxide.pressure;
+    bool wet = false, dry = false; out.warmest = 0;
+    for (const Band& b : r.bands) for (int s = 0; s < steps; ++s) out.warmest = std::max({out.warmest, b.sea < 1 ? b.land[s] : 0., b.sea > 0 ? b.water[s] : 0.}), wet |= b.snow[s] > 1 || (b.sea > 0 && b.floe[s] > .01), dry |= b.frost[s] > 1 && c.carbon < dioxide.pressure;
     out.freezes = wet && dry ? "water, carbon dioxide" : wet ? "water" : dry ? "carbon dioxide" : "none";
     for (int i = 0; i < Climate::places; ++i) { // each place lies on the edge of two bands
         const Band &a = r.bands[std::max(0, i - 1)], &b = r.bands[std::min(bands - 1, i)]; Band here = a; double sum = 0;

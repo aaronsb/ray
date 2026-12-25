@@ -74,6 +74,11 @@ std::vector<std::string> Module::faults() const {
         }
         if (missing) out.push_back(who + " needs " + n.property + " of " + named(*this, missing) + ", and nobody gives it");
     }
+    for (size_t k = 0; k < bettered.size(); ++k) {
+        const auto& [who, b] = bettered[k];
+        for (const Kind& kind : kinds) if (kind.bit & b.kinds && !rule(kind.bit, b.property)) out.push_back(who + " knows " + b.property + " of " + kind.name + " better, and nobody gives it");
+        for (size_t j = 0; j < k; ++j) if (bettered[j].second.property == b.property && bettered[j].second.kinds & b.kinds) out.push_back(bettered[j].first + " and " + who + " both know " + b.property + " better");
+    }
     std::vector<std::string> once; // several kinds may show the same fault
     for (auto& f : out) if (std::find(once.begin(), once.end(), f) == once.end()) once.push_back(std::move(f));
     return once;
@@ -82,6 +87,11 @@ void Module::join(Addon addon) {
     if (addon.name.empty() || !contracts.emplace(addon.name, std::move(addon.needs)).second) throw std::runtime_error("an add-on needs a name of its own: " + addon.name);
     for (Rule& r : addon.rules) r.by = addon.name, rules.push_back(std::move(r));
     for (Column& c : addon.columns) columns.push_back(std::move(c));
+    for (Better& b : addon.betters) {
+        for (Rule& r : rules) if (r.name == b.property && r.kinds & b.kinds && r.by != addon.name)
+            r.work = [was = r.work, b](Ask& a) { Value v = was(a); return a.wants(b.part.c_str()) && a.kind() & b.kinds ? b.work(a, v) : v; };
+        bettered.emplace_back(addon.name, std::move(b));
+    }
 }
 
 // ---- Ids

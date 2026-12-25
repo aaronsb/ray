@@ -31,9 +31,9 @@ A formula gets an `Ask` and asks for what it needs: `a("mass")` of its own entry
 
 ## Add-ons and their contract
 
-A module may be made of parts that know nothing of each other but names. An add-on is a `graph::Addon`: its name, its rules, and its **needs**, which are the properties that others have to give, each with its unit and its kinds. `module.join(addon)` takes it in.
+A module may be made of parts that know nothing of each other but names. An add-on is a `graph::Addon`: its name, its rules, and its **needs**, which are the properties that others have to give, each with its unit and its kinds. `module.join(addon)` takes it in. An add-on may also **better** a property of others while its part is wanted: it gets the value as it was and gives another.
 
-`module.faults()` names all that does not fit: a need that nobody gives or that comes in another unit, two rules for one name, a name with two units, a kind that cannot be counted, sorted or found missing. A program looks at it before anything else and ends with these words. `--contract` prints what each add-on needs and gives.
+`module.faults()` names all that does not fit: a need that nobody gives or that comes in another unit, two rules for one name, a name with two units, two add-ons that better the same property, a kind that cannot be counted, sorted or found missing. A program looks at it before anything else and ends with these words. `--contract` prints what each add-on needs and gives.
 
 A formula is C++, so nobody can see from outside what it will ask. The test does: `checks::contracts(module, seeds)` works everything out and reports a question that the contract does not name, and a need that is never asked.
 

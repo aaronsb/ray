@@ -54,6 +54,17 @@ int main() try {
     { Module m = family(); m.rules.push_back({"died", "month", 1u << 5, "", [](Ask&) { return 1.; }}); says(m, "died comes in year and in month"); }
     { Module m = family(); m.placing.push_back("brith"); says(m, "nothing has brith"); }
     { Module m = town({}, "home", "born"); check(beyondContract(m, {1}).size() == 2, "a question outside of the contract passes"); }
+    {   // One that knows a property of others better, and two that both do.
+        Module m = family();
+        const auto poet = [](const char* name, const char* of) { return Addon{name, {}, {{name, "", ~0u, "", [](Ask&) { return "yes"; }, {}, "verse"}}, {}, {{of, 3, "verse", [](Ask&, const Value& was) { return "sky " + was.text; }}}}; };
+        m.join(poet("poet", "eyes"));
+        Graph plain(m, 3), sung(m, 3);
+        sung.parts = {"verse"};
+        check(m.faults().empty() && plain.get(plain.root(), "eyes").text == "blue" && sung.get(sung.root(), "eyes").text == "sky blue", "nobody listens to who knows better");
+        m.join(poet("singer", "eyes")), says(m, "poet and singer both know eyes better");
+        Module n = family();
+        n.join(poet("poet", "hair")), check(n.faults().size() == 2, "somebody knows better what nobody gives");
+    }
     { Module m = town({{"born", "year", 3}, {"died", "year", 3}}, "home", "born"); check(beyondContract(m, {1}).size() == 1, "a need that nobody asks for passes"); }
     refuses("state that first", [] { Read r; state(family(), r, "anna.c1.born=1790"); });
     refuses("nobody knows that", [] { fromLines(family(), "{\"id\":\"x\",\"parent\":\"y\"}"); });

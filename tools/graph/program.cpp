@@ -67,6 +67,7 @@ int run(const Module& module, int count, char** given) try {
     if (contract) {
         for (const auto& [name, needs] : module.contracts) {
             for (const Need& n : needs) std::printf("%s\tneeds\t%s\t%s\t%s\n", name.c_str(), n.property.c_str(), kindsOf(n.kinds).c_str(), n.unit.c_str());
+            for (const auto& [who, b] : module.bettered) if (who == name) std::printf("%s\tbetters\t%s\t%s\twith --with %s\n", name.c_str(), b.property.c_str(), kindsOf(b.kinds).c_str(), b.part.c_str());
             for (const Rule& r : module.rules) if (r.by == name) std::printf("%s\tgives\t%s\t%s\t%s\n", name.c_str(), r.name.c_str(), kindsOf(r.kinds).c_str(), r.unit.c_str());
         }
         return 0;

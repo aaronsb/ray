@@ -456,11 +456,14 @@ std::vector<Rule> rules() {
             if (a("hydrogen") > 0) return "hydrogen";
             return a("light") > .431 * std::pow(a("escape") / 5.03, 4) ? "lost" : a("balance") < 30 ? "frozen" : "can stay"; }},
 
-        {"water", "", world, "can water be liquid on the ground, by light alone and if the air is right (Kopparapu and others 2014)", [](Ask& a) -> Value {
+        // Air and sea ask for this one. What is printed is the row water, which a climate may know better.
+        {"water-by-light", "", world, "can water be liquid on the ground, by light alone and if the air is right (Kopparapu and others 2014)", [](Ask& a) -> Value {
             if (a("hydrogen") > 0) return Value::nothing("there is no ground");
             if (a.value("air").text != "can stay") return Value::nothing("there is no air");
             a.note(a("mass") < .1 || a("mass") > 5, "holds for .1 to 5 Earths");
-            return a("light") > a.root("water-hot") ? "boils away" : a("light") < a.root("water-cold") ? "frozen" : "may be liquid"; }},
+            return a("light") > a.root("water-hot") ? "boils away" : a("light") < a.root("water-cold") ? "frozen" : "may be liquid"; }, [](System&, Body&) { return false; }},
+        {"water", "", world, "can water be liquid on the ground: by light alone, or by the climate where there is one", [](Ask& a) {
+            const Value v = a.value("water-by-light"); a.note(!v.note.empty(), v.note); return v; }},
 
         {"pressure", "bar", world, "odds: evenly in its logarithm from .001 to 100 at the ground, less near the line for keeping air, and never more than nitrogen gives off over its ice. A free choice", [](Ask& a) -> Value {
             if (!hasAir(a)) return airless(a);
@@ -469,7 +472,7 @@ std::vector<Rule> rules() {
         {"carbon-dioxide", "", world, "odds: most of the air, but a hundredth to nearly nothing where water may be liquid, since rain takes it into the rock (Walker and others 1981). "
                                       "No more than stands over its ice. A share of the molecules, a free choice", [](Ask& a) -> Value {
             if (!hasAir(a)) return airless(a);
-            const double u = a.dice(), share = a.value("water").text == "may be liquid" ? logEven(u, 1e-4, .1) : 1 - logEven(u, .01, .5);
+            const double u = a.dice(), share = a.value("water-by-light").text == "may be liquid" ? logEven(u, 1e-4, .1) : 1 - logEven(u, .01, .5);
             return std::min(share * stays(a, 44), overDryIce(a("balance")) / a("pressure")); }},
         {"methane", "", world, "odds: up to a tenth of the molecules where ice was at hand, up to a thousandth elsewhere. A free choice", [](Ask& a) -> Value {
             if (!hasAir(a)) return airless(a);
@@ -489,7 +492,7 @@ std::vector<Rule> rules() {
         {"sea", "", world, "share of the ground under a sea, open or under ice: from its water, which is the row ice, and the relief of the ground. None of the water is taken to be in the rock. 0 without air, "
                            "under .006 bar or where the light boils it away", [](Ask& a) -> Value {
             if (a("hydrogen") > 0) return Value::nothing("there is no ground");
-            if (!hasAir(a) || a("pressure") < .00612 || a.value("water").text == "boils away") return 0.;
+            if (!hasAir(a) || a("pressure") < .00612 || a.value("water-by-light").text == "boils away") return 0.;
             if (a.value("sea-of").text != "water") return Value::nothing("how much " + a.value("sea-of").text + " there is, nobody knows");
             const double depth = a("ice") * a("mass") * earthMass / (4 * pi * std::pow(a("radius") * earthRadius, 2)) / 1e6; // km of water
             const double share = underSea(depth, a("gravity")); return share < .001 ? 0. : share; }},
