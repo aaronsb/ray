@@ -21,6 +21,7 @@ class Line {
     struct Ran { int code = 0; QByteArray out, error; };
     std::function<Ran(const QStringList&, const QByteArray&)> generate; // tools/system with these arguments and this input
     Ray* ray = nullptr;                                 // without it, its words are refused
+    std::function<void()> quit;                         // ends all
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
@@ -44,6 +45,8 @@ class Line {
     std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same)> pictures;
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
     std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
+    // Draws a body large, and tells when it is there. A reason, or nothing.
+    std::function<QString(const QJsonArray& bodies, const QString& of)> paint;
 
     Line();
     QString begin(const QString& system); // a seed or a file. Returns a reason, or nothing
@@ -51,6 +54,7 @@ class Line {
     bool take(const QString& text, const QString& from, const QString& pane = {});
     void cancel(const QString& from); // the command that waits for an answer
     void aside(const QString& text) { if (runs) asides << text; } // what Ray says while a command runs belongs to its entry
+    QString here() const { return bodies.empty() || state.at == bodies[0].id ? QString() : state.at; } // where one is, but for the star
     QString prompt() const; // the question of the command that waits, with its options
     // What Tab makes of a line, and the names that are possible if there are several.
     std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
@@ -67,7 +71,9 @@ class Line {
         bool operator==(const State&) const = default;
     };
     struct Body { QString id, parent, kind; QJsonObject data; };
+    QString what(const Body& body) const; // rock planet, star of class G
     struct Ask { QString question, kind; QStringList options; }; // kind: body, property, value, place, or nothing
+    enum class Takes { Nothing, Body, Value, Place }; // what a name after it can be
     struct Word {
         QString name, usage, help;
         // What is missing from the words so far, or a question that is empty.
@@ -75,7 +81,14 @@ class Line {
         std::function<QString(const QStringList&, QString& said)> run; // a reason, or nothing
         // What Tab offers though nothing is missing, after these words and the beginning of the next.
         std::function<QStringList(const QStringList&, const QString& start)> more = {};
+        Takes takes = Takes::Nothing;
     };
+    // Names that people know from a shell, each for words of ours. They are put in before
+    // anything else reads a line, and never hide a word of Ray's.
+    struct Alias { QString name, words, alone; }; // alone: what follows if nobody says more
+    static const std::vector<Alias>& aliases();
+    static void unalias(QStringList& all);
+    static QString helpOf(const Word& word);  // with its other names
     std::vector<Word> words;
     const Word* find(const QString& name) const;
     State state;
@@ -114,14 +127,36 @@ class Line {
 
     const Body* body(const QString& id) const;
     QStringList ids() const;
+    QStringList near(const QString& of) const; // what circles it, by short names
+    QStringList idsFromHere() const;      // and then all
     QStringList reachable() const;        // the bodies that Ray can show
+    // One lookup for all words, and for Tab. A whole name (p4.m1, p12.water) means the same
+    // everywhere. Any other goes from the body one looks at: a value of it, what circles it,
+    // a place there. "." is the body itself, ".." what it circles, and / goes on from there.
+    QString step(const QString& from, const QString& name) const;
+    QString reach(const QString& name) const; // the body, or nothing
+    bool has(const QString& id, const QString& property) const;
+    QString whole(QStringList& all) const;    // puts the whole names in. A reason, or nothing
+    QStringList offers(Takes takes, const QString& start) const;
     QStringList names() const;            // of all commands, those of Ray too
     QMap<QString, QString> kept() const;  // the files in systems, by a short name
     std::vector<QJsonObject> values() const;
+    // Lists (lists.cpp). offered: the names of a kind, for the list and for Tab alike.
+    static const std::vector<std::pair<QString, QString>>& lists(); // each with what it is
+    QStringList offered(const QString& what, const QString& at = {}) const;
+    QStringList listsHere() const;        // those first that have something here
+    QString list(const QString& of, QString& said);
+    QString around(const QString& id, QString& said);
+    QString allValues(const QString& id, QString& said);
+    QString tree(const QString& id, bool all, QString& said);
+    QString search(const QString& text, QString& said);
+    static bool major(const Body& body); // has a line of its own in a tree
+    // Rows as the answer. A click on one sends the command of the same place in clicks.
+    void rowsAre(const QString& summary, const QStringList& columns, const std::vector<QStringList>& rows, const QStringList& clicks, int first, QString& said);
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well
     Ran make(const State& of, const QStringList& more = {}) const;
     static QString read(State& to, const QString& file);
-    QStringList split(const QString& text) const;
+    static QStringList split(const QString& text);
     QJsonArray data() const;
     static QString text(const Body& of, const QString& property);
     QString now(const QString& id, const QString& property) const;
@@ -130,7 +165,8 @@ class Line {
     QStringList causes(const QString& id, const QString& property) const;
     QJsonObject json() const;
     void ask(const Ask& next);
-    bool finish(const QStringList& all, const QString& from, const QString& pane);
+    // typed: what somebody wrote, unless it answered a question. trouble: why it cannot be done.
+    bool finish(const QStringList& all, const QString& from, const QString& pane, const QString& typed, const QString& trouble);
     Entries entries;
     Answer answer; // of the command that runs
     bool runs = false;

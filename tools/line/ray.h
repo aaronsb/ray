@@ -53,6 +53,7 @@ class Ray {
     static bool knows(const QString& word);
     static QStringList words(); // that can be typed
     static QString help(const QString& about = {});
+    static QStringList scenesHere(); // by the names that scene takes
     static std::pair<std::string, std::vector<std::string>> complete(const std::string& typed);
 
   private:

@@ -13,6 +13,7 @@ class Screen {
     bool typing = false;    // somebody sits at a terminal
     bool pictures = false;  // which can show them. It is asked, since its name says nothing
     stats::Prompt prompt;
+    QString where;          // stands before the sign of the prompt
     QByteArray early;       // what was typed while the terminal answered
 
     void say(QString text);

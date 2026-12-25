@@ -14,7 +14,6 @@ QString figures(double v) {
     if (size >= 1000 && size < 1e7) return QLocale(QLocale::English, QLocale::UnitedStates).toString(v, 'f', 0); // 690,948
     return QString::number(v, 'g', size < 1000 && size >= 1 ? 4 : 3);
 }
-// A value as a table shows it. A star is measured by the sun, and in km.
 QString shown(const QJsonObject& body, const QString& name) {
     const auto v = body[name].toObject();
     const QJsonValue value = v.value("value");
@@ -40,6 +39,8 @@ QString phrase(const QJsonObject& a, const QJsonObject& b, const QString& name) 
 }
 } // namespace
 
+QString shownValue(const QJsonObject& body, const QString& name) { return shown(body, name); }
+
 void Answer::read(const QString& said) {
     if (said.isEmpty() || !summary.isEmpty()) return;
     const auto rows = said.split('\n');
@@ -50,7 +51,7 @@ void Answer::read(const QString& said) {
     details["text"] = rows.size() == 1 ? said : rows.mid(1).join('\n');
 }
 
-QJsonObject Entries::begin(const QStringList& words, const QString& command, const QString& pane) {
+QJsonObject Entries::begin(const QStringList& words, const QString& command, const QString& pane, const QString& typed) {
     word = words.value(0);
     const bool view = !pane.isEmpty() && QStringList{"at", "up", "pan"}.contains(word);
     // What a hand does in one go is one entry: the settings of one pane in a row, also
@@ -71,6 +72,7 @@ QJsonObject Entries::begin(const QStringList& words, const QString& command, con
     auto e = kept[at].toObject();
     e["command"] = command, e["done"] = false;
     if (view) e["view"] = true;
+    if (pane.isEmpty() && !typed.isEmpty() && typed != command) e["typed"] = typed;
     kept[at] = e;
     return e;
 }
@@ -91,7 +93,7 @@ QJsonObject Entries::end(const Answer& a) {
             if (a.setting.size() == 3) {
                 int k = 0;
                 while (k < rows.size() && rows[k].toArray()[0] != a.setting[0]) ++k;
-                const QJsonArray row{a.setting[0], k < rows.size() ? rows[k].toArray()[1] : QJsonValue(a.setting[1].isEmpty() ? "as at first" : a.setting[1]), a.setting[2].isEmpty() ? "as at first" : a.setting[2]};
+                const QJsonArray row{a.setting[0], k < rows.size() ? rows[k].toArray()[1] : QJsonValue(Settings::holds(a.setting[0], a.setting[1])), Settings::holds(a.setting[0], a.setting[2])};
                 if (k < rows.size()) rows[k] = row;
                 else rows.append(row);
             }
@@ -99,10 +101,11 @@ QJsonObject Entries::end(const Answer& a) {
             QJsonArray commands;
             for (const auto& r : rows) {
                 const auto name = r.toArray()[0].toString(), now = r.toArray()[2].toString();
-                auto says = Settings::text(name, now == "as at first" ? QString() : now); // "Exposure: camera", and here several in a row
+                auto says = Settings::text(name, now); // "Exposure: camera", and here several in a row
                 says[0] = says[0].toLower();
                 all << says.remove(says.indexOf(':'), 1);
-                commands.append("set " + name + " " + (now == "as at first" ? "none" : now));
+                const auto* k = Settings::find(name); // what usually holds can be no word that set takes
+                commands.append("set " + name + " " + (k && k->wrong(now.split(' ')).isEmpty() ? now : "none"));
             }
             summary = all.size() > 3 ? QString("%1 settings").arg(all.size()) : all.join(", ");
             details = {{"columns", QJsonArray{"setting", "before", "now"}}, {"rows", rows}, {"commands", commands}};

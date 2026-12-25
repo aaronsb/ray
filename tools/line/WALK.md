@@ -18,7 +18,7 @@ At the left stands a star, and beside it the ten planets that circle it, from th
 
 ## 2. Look around
 
-Click on **p4**, the giant. It moves to the left, and its three moons take the line. To go back, click on **star** in the first line behind the title, or type `up`.
+Click on **p4**, the giant. A card shows its key figures. Click on **near** there. The giant moves to the left, and its three moons take the line. To go back, click on **star** in the first line behind the title, or type `up`.
 
 Type `filter water`. The planets on which water plays no part turn pale, and four stay. `filter` alone brings all back.
 
