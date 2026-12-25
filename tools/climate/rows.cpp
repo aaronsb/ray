@@ -1,5 +1,6 @@
 #include "rows.h"
 #include "climate.h"
+#include <cstdio>
 
 using namespace graph;
 namespace {
@@ -37,6 +38,23 @@ template <typename Read> std::function<Value(Ask&)> from(Read read) {
         return read(c);
     };
 }
+// The word for water, where a climate is known. Without one, the word by light stays.
+Value waterThen(Ask& a, const Value& byLight) {
+    const Value& settled = a.value("settled");
+    if (!byLight.is() || !settled.is() || !settled.whole) { if (byLight.is() && !settled.is()) a.say("by light alone, since there is no climate: " + settled.none); return byLight; }
+    a.note(false, "");
+    if (byLight.text == "boils away") { a.say("this light boils a sea away, so the climate is that of dry ground"); return byLight; }
+    const auto& c = *static_cast<const climate::Climate*>(settled.whole.get());
+    const double air = a("climate-pressure"), warmth = a("warmth"), white = a("white"), boils = 1 / (1 / 373.15 - 8.314 * std::log(air / 1.01325) / 40700); // the heat that turns water into vapor, J/mol
+    if (air < climate::water.pressure / 1e5) return a.say("by the climate: under so little air ice turns into vapor and never into water"), "frozen";
+    if (warmth > boils) return a.say("by the climate: under this air water boils above " + std::to_string(int(boils)) + " K"), "boils away";
+    if (c.warmest <= 273.15) return a.say("by the climate: it freezes the whole year, at every latitude"), "frozen";
+    char text[120];
+    if (white > .9) return std::snprintf(text, sizeof text, "by the climate: %.2g of it is white in the mean of the year", white), a.say(text), "frozen";
+    if (*std::max_element(c.latitudes.begin(), c.latitudes.end()) > 273.15) return a.say("by the climate: at some latitudes the mean of the year lies above freezing"), "may be liquid";
+    std::snprintf(text, sizeof text, "by the climate: the mean of the year lies below freezing, but summers thaw it. %.2g of it is white in the mean", white);
+    return a.say(text), "may be liquid";
+}
 template <size_t n> std::vector<double> list(const std::array<double, n>& a) { return {a.begin(), a.end()}; }
 
 } // namespace
@@ -55,6 +73,10 @@ void addClimate(Module& to, Kinds kinds) {
     add("climate-albedo", "", "the light sent back, with this ice and cloud. The row albedo is what is guessed without a climate", from([](const Climate& c) { return c.albedo; }));
     add("climate-carbon-dioxide", "bar", "where sea, land and volcanoes are there it follows the warmth, and the row carbon-dioxide is only where it began (Walker, Hays and Kasting 1981)", from([](const Climate& c) { return c.carbonDioxide; }));
     add("climate-pressure", "bar", "of the air with that carbon dioxide", from([](const Climate& c) { return c.pressure; }));
+    for (Rule& r : to.rules) if (r.name == "water" && r.kinds & kinds) r.work = [byLight = r.work](Ask& a) {
+        const Value v = byLight(a);
+        return a.wants("climate") ? waterThen(a, v) : v;
+    };
     const auto column = [&](const char* name, const char* unit) { to.columns.push_back({name, unit, false, [=](Graph& g, Entry& e) { return e.kind & kinds && g.get(e, name).is() ? cell(g, e, name) : ""; }, "climate"}); };
     column("warmth", "K"), column("white", ""), column("cloud", "");
 }
