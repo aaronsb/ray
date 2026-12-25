@@ -5,6 +5,7 @@
 // that leave the eye, see shafts.glsl. Then pass 30 follows the light along one
 // ray for each block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 #include "shafts.glsl"
+#include "airway.glsl"
 const float airRadius = 6371000., airTop = 100000.;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airWide = 256, airHigh = 64, airBounce = 32;
@@ -456,11 +457,8 @@ vec3 airLight(vec3 dir, float far) {
 }
 // What the air between the camera and a surface does to its color.
 vec3 throughAir(vec3 color, vec3 dir, float far) {
-    float a = airHeight(pc.camPos), b = airHeight(pc.camPos+far*dir), rise = b-a;
-    vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(b),0.)/size);
-    vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
-    float ozone = .25*(airLayers(a).z+2.*airLayers(.5*(a+b)).z+airLayers(b).z);
-    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozone))+airLight(dir,far);
+    vec3 end = pc.camPos+far*dir, way = airWay(airHeight(pc.camPos),airHeight(end),airRadius*dir.y+dot(end,dir),far,airRadius);
+    return color*exp(-(airBlue*way.x+canopyPlace.w*way.y+airOzone*way.z))+airLight(dir,far);
 }
 // The sun in the last airSeen(), and how much cloud the map has between it and
 // the camera, for discShare().
