@@ -63,6 +63,9 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    traced_depth_vertex.vert
+    traced_depth_color.frag
+    blend_probe_color.frag
 )
 
 foreach(SHADER ${SHADERS})
@@ -71,7 +74,7 @@ foreach(SHADER ${SHADERS})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
     # Collect all include files as dependencies
     file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
-    if(SHADER MATCHES "^splat_")
+    if(SHADER MATCHES "^(splat|traced_depth)_")
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
@@ -163,10 +166,13 @@ add_demo(ray ${CMAKE_SOURCE_DIR}/src/apps/ray
     src/apps/ray/ray_renderer.cpp
     src/apps/ray/image_textures.cpp
     src/apps/ray/splat.cpp
+    src/apps/ray/blend_rounding.cpp
     src/apps/ray/light_memory.cpp
     src/apps/ray/shadow_cache.cpp
     src/apps/ray/world_tree.cpp
     src/apps/ray/live_land.cpp
+    src/apps/ray/residency.cpp
+    src/apps/ray/tile_store.cpp
     src/apps/ray/walk.cpp
     src/apps/ray/lamps.cpp
     src/apps/ray/smooth.cpp
@@ -234,6 +240,16 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    # The tests that take longest come first and in a row. GitHub gives every third
+    # test to one of three machines, so each gets two of them, whatever is added below.
+    if(Python3_FOUND)
+        add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
+    endif()
+    add_test(NAME weather COMMAND weather_test)
+    add_test(NAME kinds COMMAND kinds_test)
+    add_test(NAME planet COMMAND planet_test)
+    add_test(NAME high_clouds COMMAND high_clouds_test)
+    add_test(NAME sea COMMAND sea_test)
     add_test(NAME version COMMAND ray --version)
     set_tests_properties(version PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         PASS_REGULAR_EXPRESSION "ray 2[.]0")
@@ -253,6 +269,11 @@ if(BUILD_TESTING)
             get_filename_component(name "${shader}" NAME_WE)
             add_test(NAME shader-${name} COMMAND ${SPIRV_VAL} --target-env vulkan1.2 "${shader}")
         endforeach()
+    endif()
+
+    find_program(SPIRV_DIS spirv-dis)
+    if(SPIRV_DIS AND Python3_FOUND)
+        add_test(NAME nonuniform COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/nonuniform.py ${SPIRV_DIS} ${SHADER_BINARY_DIR}/ray.spv)
     endif()
 
     add_executable(scene_runtime_test tests/scene_runtime.cpp src/apps/ray/scene_session.cpp
@@ -301,14 +322,31 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(traced_depth_test tests/traced_depth.cpp)
+    add_test(NAME traced_depth COMMAND traced_depth_test)
+    add_executable(texture_test tests/texture.cpp)
+    target_link_libraries(texture_test PRIVATE Threads::Threads)
+    add_test(NAME texture COMMAND texture_test)
+    add_executable(splat_precision_test tests/splat_precision.cpp)
+    target_link_libraries(splat_precision_test PRIVATE Qt6::Core)
+    add_test(NAME splat_precision COMMAND splat_precision_test)
     add_executable(show_test tests/show.cpp)
     target_link_libraries(show_test PRIVATE Qt6::Core)
     add_test(NAME show COMMAND show_test ${CMAKE_SOURCE_DIR}/shaders/includes/show.glsl)
     add_executable(projected_area_test tests/projected_area.cpp)
     target_link_libraries(projected_area_test PRIVATE Qt6::Gui)
     add_test(NAME projected_area COMMAND projected_area_test)
+    add_executable(cloud_shade_test tests/cloud_shade.cpp)
+    target_link_libraries(cloud_shade_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME cloud_shade COMMAND cloud_shade_test)
+    add_executable(cloud_between_test tests/cloud_between.cpp)
+    target_link_libraries(cloud_between_test PRIVATE ray_land Qt6::Gui)
+    add_test(NAME cloud_between COMMAND cloud_between_test)
     add_executable(stats_test tests/stats.cpp src/apps/ray/stats.cpp)
     add_test(NAME stats COMMAND stats_test)
+    add_executable(frame_log_test tests/frame_log.cpp)
+    target_link_libraries(frame_log_test PRIVATE Threads::Threads)
+    add_test(NAME frame_log COMMAND frame_log_test)
     add_executable(commands_test tests/commands.cpp src/apps/ray/commands.cpp)
     target_link_libraries(commands_test PRIVATE Qt6::Gui)
     target_compile_definitions(commands_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
@@ -322,6 +360,7 @@ if(BUILD_TESTING)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(terminal_test tests/terminal.cpp src/apps/ray/console.cpp src/apps/ray/terminal.cpp src/apps/ray/stats.cpp src/apps/ray/commands.cpp)
         target_link_libraries(terminal_test PRIVATE Qt6::Gui util)
+        target_compile_definitions(terminal_test PRIVATE RAY_SCENE_DIR="${CMAKE_SOURCE_DIR}/scenes")
         add_test(NAME terminal COMMAND terminal_test)
     endif()
     add_executable(land_test tests/land.cpp)
@@ -329,16 +368,23 @@ if(BUILD_TESTING)
     add_test(NAME land COMMAND land_test)
     add_executable(planet_test tests/planet.cpp)
     target_link_libraries(planet_test PRIVATE ray_land Threads::Threads)
-    add_test(NAME planet COMMAND planet_test)
-    add_executable(tile_pages_test tests/tile_pages.cpp)
-    target_link_libraries(tile_pages_test PRIVATE Qt6::Gui)
+    add_executable(residency_test tests/residency.cpp src/apps/ray/residency.cpp)
+    target_include_directories(residency_test PRIVATE src/apps/ray)
+    target_link_libraries(residency_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME residency COMMAND residency_test)
+    add_executable(tile_store_test tests/tile_store.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
+    target_include_directories(tile_store_test PRIVATE src/apps/ray)
+    target_link_libraries(tile_store_test PRIVATE ray_land Qt6::Gui Threads::Threads)
+    add_test(NAME tile_store COMMAND tile_store_test)
+    add_executable(residency_time tests/residency_time.cpp src/apps/ray/residency.cpp)
+    add_executable(tile_pages_test tests/tile_pages.cpp src/apps/ray/residency.cpp src/apps/ray/tile_store.cpp)
+    target_link_libraries(tile_pages_test PRIVATE Qt6::Gui Threads::Threads)
     add_test(NAME tile_pages COMMAND tile_pages_test)
     add_executable(clearing_test tests/clearing.cpp)
     target_link_libraries(clearing_test PRIVATE ray_land)
     add_test(NAME clearing COMMAND clearing_test)
     add_executable(weather_test tests/weather.cpp)
     target_link_libraries(weather_test PRIVATE ray_land Threads::Threads)
-    add_test(NAME weather COMMAND weather_test)
     if(TARGET planet_models)
         add_test(NAME town COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
             ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/town/check.py --ground $<TARGET_FILE:town_ground> --faults)
@@ -348,22 +394,16 @@ if(BUILD_TESTING)
     add_test(NAME climate COMMAND climate_test)
     add_executable(sea_test tests/sea.cpp)
     target_link_libraries(sea_test PRIVATE ray_land Threads::Threads)
-    add_test(NAME sea COMMAND sea_test)
     add_executable(reference_test tests/reference.cpp)
     target_link_libraries(reference_test PRIVATE ray_land Threads::Threads)
     add_test(NAME reference COMMAND reference_test)
     add_executable(landforms_test tests/landforms.cpp)
     target_link_libraries(landforms_test PRIVATE ray_land Threads::Threads)
     add_test(NAME landforms COMMAND landforms_test)
-    if(Python3_FOUND)
-        add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
-    endif()
     add_executable(kinds_test tests/kinds.cpp)
     target_link_libraries(kinds_test PRIVATE ray_land Threads::Threads)
-    add_test(NAME kinds COMMAND kinds_test)
     add_executable(high_clouds_test tests/high_clouds.cpp)
     target_link_libraries(high_clouds_test PRIVATE ray_land Threads::Threads)
-    add_test(NAME high_clouds COMMAND high_clouds_test)
     set_tests_properties(scene-runtime PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

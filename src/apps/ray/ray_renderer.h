@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "focus.h"
+#include "frame_log.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
@@ -12,6 +13,7 @@
 #include <QtMath>
 #include <array>
 #include <QVector3D>
+#include <QTimer>
 #include <QVulkanWindow>
 #include <QElapsedTimer>
 #include <QString>
@@ -33,6 +35,7 @@
 #include "light_field.h"
 #include "even_time.h"
 #include "ray_camera.h"
+#include "texture_blocks.h"
 
 using parametric::CSGScene;
 using parametric::CSGPrimitive;
@@ -135,6 +138,8 @@ public:
     bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
+    // The driver still compiles, so letting go of this renderer would wait for it.
+    bool preparing() const;
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
     void setAntialias(bool on) {
@@ -238,6 +243,11 @@ public:
     PhysicsWorld* physics() { return m_physics.get(); }
     bool physicsCommand(const QJsonArray& args);
     bool physicsKey(QKeyEvent* event);
+    // A saved picture is the last frame. It has to say when a command has come since.
+    void expectChange() {
+        m_outdated = true;
+        m_window->requestUpdate();
+    }
     bool saveScreenshot(const QString& filename);
 
 private:
@@ -298,6 +308,22 @@ private:
     std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
     std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
+    // A driver that has not seen these shaders may take minutes to compile them.
+    // They are made side by side on other threads, and the window says so.
+    // A job cannot be stopped, and the device has to outlive it.
+    struct MadePipeline {
+        std::future<VkPipeline> pipeline;
+        std::function<void(VkPipeline)> keep;
+    };
+    std::vector<MadePipeline> m_making;
+    std::vector<VkShaderModule> m_makingFrom;
+    QElapsedTimer m_makingSince;
+    void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+    bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
+    void showNotice(const QString& text);
+    QTimer m_noticeAgain;
+    bool m_toldPreparing = false, m_toldGrowing = false;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
@@ -329,7 +355,12 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
+    // Splats behind what was traced, in a pass with a depth buffer, are dropped.
+    // Wrong draws only these, into nothing, to count what must not be among them.
+    // Planted draws the others the same way, to show that the count finds something.
+    enum class Draws { Window, Splats, TracedDepth, SplatsInFront, Wrong, Planted };
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
+    bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
     std::shared_ptr<MemoryPass> m_memoryPass;
@@ -385,6 +416,7 @@ private:
                       const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
+    void dropSplatCaustics();
     struct SmoothPass;
     std::shared_ptr<SmoothPass> m_smooth;
     RayCamera m_restView;
@@ -467,6 +499,7 @@ private:
     std::array<float, 5> m_reportedOrbit{};
     std::optional<Place> m_reportedPlace;
     std::optional<Place> m_recordedPlace; // of the last frame, for pictures of it
+    bool m_outdated = false; // a command has come since that frame
     uint32_t m_totalFrames = 0;    // Frames rendered, including frames during motion
 
     // GPU frame timing: a ring of timestamp query pools, read back three frames later
@@ -505,6 +538,10 @@ private:
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
     VkBuffer m_imageBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
+    struct Picture { VkImage image; VkImageView view; };
+    std::vector<Picture> m_pictures; // the first is white
+    std::vector<VkDeviceMemory> m_pictureMemory;
+    VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -570,6 +607,7 @@ private:
     bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
+    FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
@@ -607,6 +645,7 @@ private:
     void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
+    void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
@@ -645,6 +684,9 @@ private:
     void createCSGBuffers();
     void createMaterialBuffer();
     void createImageBuffer();
+    void uploadPictures(const std::vector<texture::Compressed>& pictures);
+    void bindPictures();
+    void destroyPictures();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();
@@ -670,7 +712,7 @@ private:
     void findEmissiveLights();  // Scan CSG roots for emissive materials
     void createImage(uint32_t width, uint32_t height, VkFormat format,
                      VkImageUsageFlags usage, VkImage& image, VkDeviceMemory& memory);
-    VkImageView createImageView(VkImage image, VkFormat format);
+    VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
     void transitionImageLayout(VkCommandBuffer cmdBuf, VkImage image,
                                VkImageLayout oldLayout, VkImageLayout newLayout,
                                VkAccessFlags srcAccess, VkAccessFlags dstAccess,

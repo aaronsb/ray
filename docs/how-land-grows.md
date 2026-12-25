@@ -1,16 +1,16 @@
 # How a land grows
 
-[A planet as big as the Earth](planet.md) has forests, mountains and clouds, and no file says where any of them are. A single number, the seed, decides what stands where. While you fly, Ray works out what is near, roughly sketches what is far and throws away what lies behind you. This page explains how. It continues [How Ray draws a frame](how-it-works.md).
+[A planet as big as the Earth](planet.md) has forests, mountains and clouds, and no file says where any of them are. They follow from a few numbers in the scene: the seed, and [landforms, a sea](landforms.md) and [weather](scene-format.md#lights-and-receivers) if it names them. While you fly, Ray works out what is near, roughly sketches what is far and throws away what lies behind you. This page explains how. It continues [How Ray draws a frame](how-it-works.md).
 
 ## Tiles that split
 
-The height of the ground at a place follows from the seed and the place alone, and so do its color and its trees. Any piece of land can therefore be made at any time, without knowing the pieces beside it.
+The height of the ground at a place follows from these numbers and the place alone, and so do its color and its trees. Any piece of land can therefore be made at any time, without knowing the pieces beside it.
 
 The pieces are square **tiles**. The largest is a sixth of the planet. A tile can split into four, 16 times over, down to 128 m. Each has 64 × 64 cells, so the ground has cells of 2 m at best and of 130 km at worst.
 
-In each frame Ray walks through this tree from the top and checks for each tile whether it would look too coarse from here. Ground splits when the camera is closer than 2.2 times the width of the tile. So detail falls off evenly in all directions, and a tile looks about as large on the screen wherever it is.
+In each frame Ray walks through this tree from the top and checks for each tile whether it would look too coarse from here. Ground splits when the camera is closer than 2.2 times the width of the tile. So detail falls off evenly in all directions, and a tile looks about as large on the screen wherever it is. There are two exceptions. Seen from high up, coasts split earlier, down to cells about 2 pixels wide, because a shoreline shows its corners before the ground does. And a long lens asks for finer tiles inside its view.
 
-Ground, forest and clouds have a tree each, since they need detail at different distances.
+Ground, forest and low clouds have a tree each, since they need detail at different distances. High clouds and storms have a fourth, in scenes that name their weather.
 
 | The ridge from the valley | Its tiles |
 | --- | --- |
@@ -28,7 +28,7 @@ In the first landscape, which was flat, a tile took 1 to 7 ms to make on one thr
 
 Finished tiles then wait for the frame to put them in place. It spends up to 3 ms on that. The splats of a tile [go straight onto the card](how-it-works.md#memory-and-a-short-way-into-it). Ground also needs a structure that rays can search, which the card builds in the same frame.
 
-**A tile stays until all four that replace it are there.** A fast camera sees coarse land for a moment and never a hole. A tile that is out of use keeps its place for 1,200 frames unless another needs it, so a look back costs nothing.
+**A tile stays until all four that replace it are there.** A fast camera sees coarse land for a moment and never a hole. A tile that is out of use keeps its place on the card until another needs it, and a copy in system memory for longer still, so a look back costs little or nothing. [Which tiles stay](architecture.md#which-tiles-stay) has the rules.
 
 A view needs hundreds of tiles of ground and up to 2,000 of forest at once, as [this table](how-it-works.md#how-much-is-in-a-frame) shows. A window opens with what is there after 0.6 seconds and refines the rest.
 
@@ -38,7 +38,7 @@ A view needs hundreds of tiles of ground and up to 2,000 of forest at once, as [
 
 Up close a tree is a mesh with every leaf. The largest model has 167,000 triangles. When its leaves shrink to about the width of a pixel, splats take over.
 
-Ray makes them once for each of the 35 models. At first each flat piece, such as a leaf, becomes one splat. Then groups of four merge into one, again and again, up to a few that stand for the whole tree. [splat_levels.h](../src/apps/ray/splat_levels.h) sees to it that a merged splat keeps the area of its leaves, their place, how far they spread and the main direction they face. That keeps color and light nearly the same. The groups are cut so that they come out thin where they can, or the limbs of a tree would merge into one round splat.
+Ray makes them once for each of the 35 models. At first each flat piece, such as a leaf, becomes one splat. Then groups of four merge into one, again and again, up to a few that stand for the whole tree. [splat_levels.h](../src/apps/ray/splat_levels.h) sees to it that a merged splat keeps the area of its leaves, their place, how far they spread and the main direction they face. That keeps the color of the leaves. The light is less exact: compared with the leaves of a fir and an aspen, without shadows, merged levels send back sunlight that is 1.4 to 4.4 % off on average, and light of the sky that is up to 34 % off in blue. (Calculated on the processor on 24 December 2026.) The groups are cut so that they come out thin where they can, or the limbs of a tree would merge into one round splat.
 
 From 700 m on, a tree is no longer an object of its own. The tile of forest holds about ten splats for each of its trees, and from 1.8 km on about four. From 3.3 km on, one splat stands for all trees on a cell of the ground, which is 16 m wide or more. Tiles from 131 km in width carry the forest only in the color of the ground.
 
@@ -104,7 +104,7 @@ Tiles need a moment to get ready. So the focus that chooses them runs ahead in a
 
 *A turn to the left at 45 degrees per second. Yellow is full detail and blue is half, with a ring at each tenth. The red cross marks the focus of the tiles, which is already further to the left.*
 
-If the buffer for the splats of tiles gets full, this extra reach shrinks first. Only after that do whole trees reach less far, and never less than 200 m.
+If the buffer for the splats of tiles gets full, this extra reach shrinks first. If that is not enough, some tiles stay coarse. Whole trees reach less far when places for tiles run out, but never less than 200 m. Finer coasts give way before all of this when places for ground run short.
 
 The focus is not there to save time. Both ways draw as many splats as the budget allows. With the focus more tiles of forest are in use, because single trees reach further out in the middle, so the same budget goes to where you look.
 
@@ -131,7 +131,7 @@ Where splats already cover a pixel, the ray from the camera stops behind them. I
 
 The air dims what is behind it and adds light of its own. To add that up for each pixel would take many steps. The light in the air changes slowly from pixel to pixel, though. So Ray follows one ray for each block of 8 × 8 pixels, stores the sum at 16 distances, and every pixel and splat reads between them. Above 15 km the air is a thin layer far below, and there each pixel follows its own ray.
 
-Clouds are splats too. Up to about 50 km away they are copies of 24 models, each of up to 9,000 splats, and beyond that a tile holds one flat splat for each of its cells. A map seen from the sun tells how much cloud the light has crossed. It gives the clouds their shape, the land their shadows and the air its shafts of light. [Sky and clouds](planet.md#sky-and-clouds) shows the result.
+Clouds are splats too. In a scene that does not name its weather, they are one layer of cumulus. Up to about 50 km away these are copies of 24 models, each of up to 9,000 splats, and beyond that a tile holds one flat splat for each of its cells. A scene with [weather by name](scene-format.md#lights-and-receivers) has ten kinds: heaps like these, sheets at three heights, and storms. A map seen from the sun tells how much cloud the light has crossed, in one layer for heaps and storms and one for the sheets above. It gives the clouds their shape, the land their shadows and the air its shafts of light. [Sky and clouds](planet.md#sky-and-clouds) shows the result.
 
 ## An origin that shifts
 

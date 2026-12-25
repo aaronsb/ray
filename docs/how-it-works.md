@@ -15,7 +15,7 @@ Ray **traces** what is large on the screen. For each pixel it sends a ray from t
 
 This fails for a tree far away. Its leaves are smaller than a pixel, so a ray hits or misses a leaf by chance, and the tree flickers. There Ray draws **splats**: soft, see-through ellipsoids whose thickness falls off along a bell curve, a Gaussian. One splat stands for one leaf or for thousands, and it covers its pixels smoothly.
 
-A **land** is a landscape that Ray makes from a number, such as the planet. These pages call every other scene a **room**. A room uses rays alone. A land uses both, and both end up in the same picture, sorted by **depth**, which is how far away a thing is along the view. Splats of another kind, from a photographed scene, are described in the [rendering pipeline](splats/pipeline.md).
+A **land** is a landscape that Ray makes from a few numbers, such as the planet. These pages call every other scene a **room**. A room uses rays alone. A land uses both, and both end up in the same picture, sorted by **depth**, which is how far away a thing is along the view. Splats of another kind, from a photographed scene, are described in the [rendering pipeline](splats/pipeline.md).
 
 ## One frame from start to end
 
@@ -34,8 +34,8 @@ Between two steps on the card stands a barrier. It makes sure that what the firs
 | `find` | Groups of splats that are out of view or hidden drop out | List of groups | Depth of this frame, and of the splats in the last one |
 | `light` | Each splat that is left gets its place, its size and its light | Splats, queue of sun rays | List of groups, map of shadows |
 | `sunrays` | The queued rays of all splats are sent together. On a land with lamps, the rays that pixels have queued go out earlier, between `camera` and `find`, and the time of `sunrays` is the sum of both | [Cache of sun rays](how-light-gathers.md#sunlight-on-a-splat) for the next frame | The queue of this frame |
-| `draw` | Splats are sorted by distance and drawn from far to near | Splat picture | Splats, depth |
-| `resolve` | The splat picture is laid over the traced one. Each pixel notes how far one can see into it | Picture, depth of splats | Both pictures |
+| `draw` | Splats are sorted by distance and drawn from far to near. The card drops those behind a traced surface before it shades them | Splat picture | Splats, depth |
+| `resolve` | The splat picture is laid over the traced one. Each pixel notes how far one can see into it. Once no splat is left in view, these depths are cleared | Picture, depth of splats | Both pictures |
 | `smooth` | Edges are smoothed. While the camera rests, pictures that are a part of a pixel apart add up | Final picture | The last smoothed picture |
 
 A triangle that covers the screen then shows the final picture. A room goes a shorter way. It has no splats, no land and no air. Instead it has these steps:
@@ -63,7 +63,7 @@ Most of the light and visibility that a frame needs was already found a frame ag
 3. **Queue.** Put the query in a queue. A pass sends the rays of the whole queue and stores what they find.
 4. **Refresh.** Trace again now and then. New results are checked often, old ones rarely.
 
-The queue matters as much as the cache. Ray hands work to the graphics card in groups of 256 pixels or splats. The card runs them in bundles of 32 or 64 that go through the program in step, and each bundle waits for its slowest member. If two or three of them send a ray, that costs nearly as much as if all did. With a queue, every one in a bundle has a ray to send. ADR-016 measured this on the first landscape, on a Radeon RX 7900 XTX at 1833 × 997. That version is older than the planet, so only the comparison counts:
+The queue matters as much as the cache. Ray hands work to the graphics card in groups of 256 pixels or splats. The card runs them in bundles of 32 or 64 that go through the program in step, and each bundle waits for its slowest member. If two or three of them send a ray, that costs nearly as much as if all did. With a queue, every one in a bundle has a ray to send. Patches of bounce light send 32 rays each, so eight of them share a group. ADR-016 measured this on the first landscape, on a Radeon RX 7900 XTX at 1833 × 997. That version is older than the planet, so only the comparison counts:
 
 | Sunlight of the splats | Time on the card for a frame |
 | --- | ---: |
@@ -77,7 +77,7 @@ Each queue has a fixed length, its budget. What does not fit is dropped and come
 
 | Work | Budget for one frame | Where |
 | --- | --- | --- |
-| Bounce light of a patch | 192 patches with 32 rays each | [cache.glsl](../shaders/includes/field/cache.glsl) |
+| Bounce light of a patch | 768 patches with 32 rays each | [cache.glsl](../shaders/includes/field/cache.glsl) |
 | Reflection in rough metal | 2,048 patches with 16 rays each | [gloss.glsl](../shaders/includes/field/gloss.glsl) |
 | Bounce light of moving lamps, off by default | 1,024 patches with 64 rays each | [memory.glsl](../shaders/includes/field/memory.glsl) |
 | Sun, seen from splats | 524,288 rays | [levels.glsl](../shaders/includes/field/levels.glsl) |
@@ -100,9 +100,9 @@ Vulkan has a remedy, the specialization constant. It is a number that is filled 
 
 The small one draws land without shapes. The matte one also knows the shadows of shapes, and shapes that are matte, which means without gloss, mirror or glass, and the whole one knows everything. The small one counts 17,064 lines of SPIR-V, the language between source and driver, against 39,161 for the whole one. These numbers are for the camera step of commit c6279cb, with all constants filled in by `spirv-opt`.
 
-At first one stone anywhere in a scene brought back the whole shader for every pixel. Now the `air` step works out for each block of 16 × 16 pixels what its rays could meet: a shape, only the shadow of one, or neither. All three programs run over the picture, and each skips the blocks that belong to the others. A land without any shape needs no blocks. There the small program draws everything.
+At first one stone anywhere in a scene brought back the whole shader for every pixel. Now the `air` step works out for each block of 16 × 16 pixels what its rays could meet: a shape, only the shadow of one, or neither. All three programs run over the picture, and each skips the blocks that belong to the others. A land without any shape or mesh of its own needs no blocks. There the small program draws everything.
 
-Ray makes the small programs only for a land without a floor, glowing shapes, point lights or spotlights. The [town](how-light-gathers.md#a-town-of-lamps) has lamps, so the whole shader runs for each of its pixels.
+Ray makes the small programs for a land without a floor, glowing shapes, point lights or spotlights. A room gets one too if it has at least 32 meshes, all of them matte, and no shapes, physics, caustics or any of those lights. The lamps of a land are none of these, so the small one draws the whole [town](how-light-gathers.md#a-town-of-lamps).
 
 | The box in the meadow | Who draws what |
 | --- | --- |
@@ -110,7 +110,7 @@ Ray makes the small programs only for a land without a floor, glowing shapes, po
 
 The small shader draws the green part, the matte one the orange and the whole one the red. The orange band is wider than the shadow on the grass. The test uses a box around each shape and takes its shadow as a beam that goes on through the ground. That makes the test quick, and its result is never too small.
 
-Before the blocks, a stone behind the camera took the valley from 14 to 26 ms, although nobody saw it (commit adea87b). This is what the small shaders save today, and `RAY_ONE_SHADER=1` lets you compare on your card:
+Before the blocks, a stone behind the camera took the valley from 14 to 26 ms, although nobody saw it (commit adea87b). This is what the small shaders saved at commit a8b73d4, and `RAY_ONE_SHADER=1` lets you compare on your card:
 
 <!-- times:shaders -->
 
@@ -137,7 +137,7 @@ There is a shorter way. A card shows a part of its memory to the processor throu
 
 | What | Size | How it is used |
 | --- | ---: | --- |
-| Splats of models and of all tiles | 24 million of 56 bytes for tiles, 1.3 GB | A finished tile is written straight into a gap that no frame reads which the card still works on. See `LiveLand::store` |
+| Splats of models and of all tiles | 24 million of 56 bytes for tiles, 1.3 GB | The buffer is divided into pages of 256 splats, and a finished tile is written straight into any free ones. When room gets short, the tiles that have been out of use longest give their pages back, but only once no frame that the card still works on can read them. See [tile_pages.h](../src/apps/ray/tile_pages.h) |
 | Maps of shadows, leaves, hills and clouds | 128 MiB for the shadows of plants alone | Threads draw a new map and write it into a spare buffer on the card. When it is done, the card copies it over the old one. See `refreshMaps` |
 | Photographed scenes | 144 bytes for each splat | Written once when the scene loads. See `createDirectBuffer` |
 
@@ -154,7 +154,7 @@ This way has limits of its own. Writing one long run is fast, so a tile is finis
 
 Other things take other ways:
 
-- **A staging copy** brings textures in at the start and, in each frame, the list of plants with their levels. The [light memory](how-light-gathers.md#lamps-that-move) of moving lamps goes back and forth between both memories this way.
+- **A staging copy** brings textures in at the start, with their mip levels and compressed as BC7 or BC4, and, in each frame, the list of plants with their levels. The [light memory](how-light-gathers.md#lamps-that-move) of moving lamps goes back and forth between both memories this way.
 - **Inside the commands** travel small things that change often: the camera, the lamps and the places of things that moved. Vulkan allows up to 64 KiB for one such update, and Ray strings several together.
 - **Corners and triangles** of meshes are in memory that the processor can write and that need not lie on the card. On the card used here this is system memory. The hardware does not need them to search, because its ray trees hold what it takes. Ray looks them up for the triangles that a ray has met.
 - **What the card makes itself** never leaves it: patches, cells, sun rays, depth and all pictures. Only a few counts come back.
@@ -163,7 +163,7 @@ A photographed scene falls back to system memory on a computer without resizable
 
 ## What it costs
 
-The tables on these pages come from one script, and the line below each says from which commit, card and day they are. They count milliseconds on the graphics card for one frame unless they say otherwise. The load is the number of threads that wanted to run on the processor, one number for each round. The computer had other work to do, and a busier round was sometimes slower, up to 25 %, and sometimes faster, up to 13 %. So a smaller difference between two rows says little. Compare within a table, since Ray changes from day to day.
+The tables on these pages come from one script, and the line below each says from which commit, card and day they are. All are from commit a8b73d4. Since then, main has gained clouds of all kinds, coasts, more patches of light in a frame and mip levels, so times today can differ. They count milliseconds on the graphics card for one frame unless they say otherwise. The load is the number of threads that wanted to run on the processor, one number for each round. The computer had other work to do, and a busier round was sometimes slower, up to 25 %, and sometimes faster, up to 13 %. So a smaller difference between two rows says little. Compare within a table, since Ray changes from day to day.
 
 ### Time for each step
 
@@ -211,7 +211,7 @@ The rays are those that splats and pixels queue in one frame, once the view has 
 
 What a frame draws is kept small. Each splat in view takes 32 bytes on its way to the screen. Before commit 983cd05 it took 128, and the view from the ridge needed 5,584 MiB instead of 5,218 and 12.3 ms instead of 11.7, on the same kind of card.
 
-Some numbers follow from the code and hold on any card. The 35 models of plants have 1.9 million triangles together, and the largest, a hemlock, has 167,000. A tile of 128 m holds up to 800 trees, and up to 320 such tiles have a place at the same time. At most 1,536 tiles of ground have a place on the card, with 8,704 triangles each. All land of the planet follows from a single number, so none of it is on disk.
+Some numbers follow from the code and hold on any card. The 35 models of plants have 1.9 million triangles together, and the largest, a hemlock, has 167,000. A tile of 128 m holds up to 800 trees, and up to 320 such tiles have a place at the same time. At most 1,536 tiles of ground have a place on the card, with 8,704 triangles each. All land of the planet follows from a few numbers in the scene, so none of it is on disk.
 
 ### In motion
 

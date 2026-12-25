@@ -1245,6 +1245,46 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(&session, &next);
     app.processEvents();
     CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    // A viewer that cannot close yet keeps its scene until it can. Of several
+    // wishes the last one counts.
+    bool compiling = true;
+    session.busy = [&] { return compiling; };
+    const auto pass = [&](int milliseconds) {
+        QTimer::singleShot(milliseconds, &app, [&] { app.exit(); });
+        app.exec();
+    };
+    CHECK(session.open("scenes/optics/lens-study.scene") && session.open("scenes/optics/glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    compiling = false;
+    pass(600);
+    CHECK(loads == 4 && session.path.endsWith("glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 4);
+    // One scene after another by name, in one session. What does not fit one
+    // scene, or does not load, leaves the open one as it is.
+    for (const char* name : {"planet", "pendant", "Meadow"}) {
+        const int before = loads;
+        const QPointer<QWidget> old = viewer;
+        CHECK(session.command({"scene", name}) && loads == before + 1 && !old && viewer);
+    }
+    CHECK(session.path.endsWith("planet/cornell-meadow.scene"));
+    {
+        const int before = loads;
+        CHECK(session.run("scene weather").startsWith("weather could be weather-") && session.run("scene pendnat").contains("Did you mean pendant"));
+        CHECK(session.run("scene qqqqqqqqqq").endsWith("Type scene for the list."));
+        CHECK(session.run("scene").isEmpty() && session.command({"scene"}) && !session.command({"scene", 7}));
+        session.here = [] { commands::Here h; h.exporting = true; return h; };
+        CHECK(session.run("scene pendant").contains("cancel-export"));
+        session.here = nullptr;
+        QTemporaryDir folder;
+        const auto broken = folder.filePath("broken.scene");
+        QFile file(broken);
+        CHECK(file.open(QIODevice::WriteOnly) && file.write("(nothing\n") > 0);
+        file.close();
+        CHECK(session.run("scene " + broken).contains("did not open"));
+        CHECK(loads == before && session.path.endsWith("planet/cornell-meadow.scene"));
+    }
     CHECK(session.open("scenes/physics/gumballs.scene"));
     auto* project = session.findChild<QTreeWidget*>("projectTree");
     auto* shade = session.findChild<QToolButton*>("projectToggle");
