@@ -288,7 +288,7 @@ Press **F7**, or use **View → Walk through the scene** or the checkbox in
 Developer controls. The view drops to the floor below the camera, and lamps
 and other tracks keep moving around you.
 
-On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight.
+On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight. From about 100 km up the horizon lets go, and above 1,000 km you turn freely, as in space: the mouse and the keys follow the picture, also across the middle of the planet. On the way down the horizon levels itself again while you move.
 
 | Input | Result |
 | --- | --- |

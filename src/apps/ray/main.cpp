@@ -338,7 +338,7 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (args[0] == "distance") {
-                renderer->camera().distance = args[1].toDouble();
+                renderer->camera().setDistance(args[1].toDouble());
                 renderer->markCameraMotion();
                 return true;
             }
@@ -365,10 +365,7 @@ int main(int argc, char* argv[]) {
                 return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
                                           args[4].toDouble());
             if (args[0] == "target") {
-                auto& camera = renderer->camera();
-                camera.targetX = args[1].toDouble();
-                camera.targetY = args[2].toDouble();
-                camera.targetZ = args[3].toDouble();
+                renderer->camera().setTarget(QVector3D(args[1].toDouble(), args[2].toDouble(), args[3].toDouble()));
                 renderer->markCameraMotion();
                 return true;
             }

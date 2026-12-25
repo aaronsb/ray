@@ -205,7 +205,7 @@ vec3 airLight(vec3 dir, float far) {
         }
         return scale*light;
     }
-    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,vec3(0.,1.,0.))), up = cross(right,forward);
+    vec3 forward = normalize(pc.camTarget-pc.camPos), right = normalize(cross(forward,cam.camUp.xyz)), up = cross(right,forward);
     vec2 film = vec2(dot(dir,right),-dot(dir,up))/max(1.e-3,dot(dir,forward))/cam.prevCamPos.w*float(pc.height)+.5*vec2(pc.width,pc.height);
     vec2 at = clamp(film/8.,vec2(0.),vec2(airGrid())-1.001), span = airSpan();
     uvec2 c = uvec2(at);
