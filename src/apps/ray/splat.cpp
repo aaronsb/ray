@@ -43,11 +43,6 @@ struct View {
     QVector4D plane;
 };
 static_assert(sizeof(View) == 128);
-// From near to far a half float loses light: what a layer adds gets smaller and
-// smaller beside what is there, and no random share can make up for it. Up to 7
-// of 255 were missing in thin sheets of cloud. The steps of whole numbers are the
-// same size everywhere. From far to near half floats do, and are quicker.
-constexpr auto batchedFormat = VK_FORMAT_R16G16B16A16_UNORM;
 constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
 // As the buffer Sort in splat.glsl
 constexpr uint32_t mostBatches = SplatBatches::most, startsAt = (mostBatches + 1) * 16, binsAt = startsAt + 20 * 4, histogramBytes = binsAt + 65536 * 4;
@@ -145,17 +140,22 @@ struct RayRenderer::SplatPass {
     uint32_t wrongFrames = 0, countedFrames = 0;
     // They can also be drawn from near to far in batches. Between two batches a
     // mark in the depth buffer closes the pixels that need no more splats.
+    // From near to far a layer adds less and less, and beside a large sum a half
+    // float would lose it: up to 7 of 255 in thin sheets of cloud. So the sum
+    // begins at the color of the last frame, below 0, and goes to 0 as the pixel
+    // closes. Its steps then shrink as fast as what is added. splat_resolve.comp
+    // gives the color back.
     struct Batched {
         VkRenderPass pass{};
         VkFramebuffer framebuffer{};
-        VkPipeline traced{}, project{}, mark{};
+        VkPipeline begin{}, project{}, mark{};
         VkDescriptorSetLayout bindings{};
         VkPipelineLayout layout{};
         VkDescriptorPool pool{};
         VkDescriptorSet set{};
         VkQueryPool passed{}, shaded{}; // see countBatches
-        Image picture;
-        VkDescriptorSet resolve{}; // as set, with this picture
+        Image last; // the mean color of the splats in each pixel, in 8 bits
+        bool empty = true;
     } batched;
     SplatBatches plan;
     // What the queries of each frame in flight belong to.
@@ -336,19 +336,18 @@ struct RayRenderer::SplatPass {
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, order.handle, order.memory);
-        VkDescriptorSetLayoutBinding b[15]{};
-        for (uint32_t i = 0; i < 15; i++) {
+        VkDescriptorSetLayoutBinding b[16]{};
+        for (uint32_t i = 0; i < 16; i++) {
             auto type = i == 8                          ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
-                        : i == 4                        ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-                        : (i >= 3 && i <= 5) || i == 14 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                        : (i >= 3 && i <= 5) || i >= 14 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
                                                         : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             b[i] = {i, type, 1, (i <= 2 || i == 7) ? stages
-                                : i == 13 ? VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
+                                : i == 13 || i == 15 ? VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
                                           : VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
                     nullptr};
         }
         VkDescriptorSetLayoutCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        desc.bindingCount = 15;
+        desc.bindingCount = 16;
         desc.pBindings = b;
         check(vk->vkCreateDescriptorSetLayout(device, &desc, nullptr, &bindings));
         VkPushConstantRange range{stages, 0, sizeof(View)};
@@ -413,14 +412,11 @@ struct RayRenderer::SplatPass {
             ci.queryCount = uint32_t(r.m_window->concurrentFrameCount());
             check(vk->vkCreateQueryPool(device, &ci, nullptr, &dropped));
         }
-        // A card may do without blending in whole numbers, and keeps to the one draw then.
-        VkFormatProperties blends{};
-        r.m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFormatProperties(r.m_window->physicalDevice(), batchedFormat, &blends);
-        if (hasDepth && (blends.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT)) {
+        if (hasDepth) {
             VkPhysicalDeviceFeatures can;
             r.m_window->vulkanInstance()->functions()->vkGetPhysicalDeviceFeatures(r.m_window->physicalDevice(), &can);
             canCount = can.pipelineStatisticsQuery && can.occlusionQueryPrecise;
-            targets[0].format = batchedFormat;
+            targets[0].loadOp = targets[1].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // the first draw fills them
             // The marks read the picture while it is drawn.
             refs[0].layout = VK_IMAGE_LAYOUT_GENERAL;
             sub.inputAttachmentCount = 1;
@@ -438,9 +434,9 @@ struct RayRenderer::SplatPass {
             check(vk->vkCreatePipelineLayout(device, &pl, nullptr, &batched.layout));
             const VkBool32 both[]{towardZero, VK_TRUE};
             const VkSpecializationMapEntry entries[]{{1, 0, sizeof(VkBool32)}, {2, sizeof(VkBool32), sizeof(VkBool32)}};
-            const VkSpecializationInfo whole{2, entries, sizeof both, both};
-            batched.traced = r.graphicsPipeline(batched.pass, layout, "traced_depth_vertex", "traced_depth_color", Draws::TracedDepth);
-            batched.project = r.graphicsPipeline(batched.pass, layout, "splat_vertex", "splat_color", Draws::NearToFar, &whole);
+            const VkSpecializationInfo fromLast{2, entries, sizeof both, both};
+            batched.begin = r.graphicsPipeline(batched.pass, layout, "traced_depth_vertex", "traced_depth_color", Draws::Begin);
+            batched.project = r.graphicsPipeline(batched.pass, layout, "splat_vertex", "splat_color", Draws::NearToFar, &fromLast);
             batched.mark = r.graphicsPipeline(batched.pass, batched.layout, "splat_mark_vertex", "splat_mark_color", Draws::Marks);
         }
         auto compute = [&](QString name, VkPipeline &pipeline) {
@@ -475,8 +471,8 @@ struct RayRenderer::SplatPass {
             if (local && r.m_field.probes.table.empty()) continue;
             constexpr auto side = LightField::ProbeSchedule::side;
             r.createImage(local ? side : view.width, local ? side : view.height, format,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                              (local ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0), layer.image,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                              (local ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0) | (batched.pass && &layer == layers ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0), layer.image,
                           layer.memory);
             layer.view = r.createImageView(layer.image, format);
         }
@@ -494,12 +490,12 @@ struct RayRenderer::SplatPass {
         fb.layers = 1;
         check(vk->vkCreateFramebuffer(device, &fb, nullptr, &framebuffer));
         if (batched.pass) {
-            r.createImage(view.width, view.height, batchedFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT, batched.picture.image, batched.picture.memory);
-            attachments[0] = batched.picture.view = r.createImageView(batched.picture.image, batchedFormat);
+            r.createImage(view.width, view.height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, batched.last.image, batched.last.memory);
+            batched.last.view = r.createImageView(batched.last.image, VK_FORMAT_R8G8B8A8_UNORM);
+            batched.empty = true;
             fb.renderPass = batched.pass;
             check(vk->vkCreateFramebuffer(device, &fb, nullptr, &batched.framebuffer));
             fb.renderPass = pass;
-            attachments[0] = layers[0].view;
             const VkDescriptorPoolSize one{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1};
             VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
             pi.poolSizeCount = pi.maxSets = 1;
@@ -510,7 +506,7 @@ struct RayRenderer::SplatPass {
             alloc.descriptorSetCount = 1;
             alloc.pSetLayouts = &batched.bindings;
             check(vk->vkAllocateDescriptorSets(device, &alloc, &batched.set));
-            const VkDescriptorImageInfo picture{{}, batched.picture.view, VK_IMAGE_LAYOUT_GENERAL};
+            const VkDescriptorImageInfo picture{{}, layers[0].view, VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet = batched.set;
             write.descriptorCount = 1;
@@ -528,22 +524,19 @@ struct RayRenderer::SplatPass {
             fb.width = fb.height = LightField::ProbeSchedule::side;
             check(vk->vkCreateFramebuffer(device, &fb, nullptr, &probe));
         }
-        const uint32_t sets = batched.pass ? 2 : 1;
-        VkDescriptorPoolSize counts[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 10 * sets},
-                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * sets},
-                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, sets},
-                                         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, sets}};
+        VkDescriptorPoolSize counts[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 10},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5},
+                                         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1}};
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pi.poolSizeCount = 4;
+        pi.poolSizeCount = 3;
         pi.pPoolSizes = counts;
-        pi.maxSets = sets;
+        pi.maxSets = 1;
         check(vk->vkCreateDescriptorPool(device, &pi, nullptr, &pool));
         VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         alloc.descriptorPool = pool;
         alloc.descriptorSetCount = 1;
         alloc.pSetLayouts = &bindings;
         check(vk->vkAllocateDescriptorSets(device, &alloc, &set));
-        if (batched.pass) check(vk->vkAllocateDescriptorSets(device, &alloc, &batched.resolve));
         VkBuffer buffers[] = {centers.handle,
                               shapes.handle,
                               order.handle,
@@ -558,8 +551,9 @@ struct RayRenderer::SplatPass {
                               r.m_meshBoundsBuffer,
                               r.m_meshInstanceBuffer,
                               r.m_lensBuffer,
+                              {},
                               {}};
-        for (uint32_t i = 0; i < 15; i++) {
+        for (uint32_t i = 0; i < 16; i++) {
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet = set;
             write.dstBinding = i;
@@ -573,22 +567,19 @@ struct RayRenderer::SplatPass {
                 as.pAccelerationStructures = &r.m_topLevel.handle;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
                 write.pNext = &as;
-            } else if ((i >= 3 && i <= 5) || i == 14) {
+            } else if ((i >= 3 && i <= 5) || i >= 14) {
+                // Without batches nothing asks for the last one, but it has to be there.
                 image.imageView = i == 14  ? layers[reflected ? 2 : 0].view
-                                  : i == 3 ? r.m_storageImageView
+                                  : i == 15 && batched.pass ? batched.last.view
+                                  : i == 3 || i == 15 ? r.m_storageImageView
                                            : layers[i - 4].view;
                 image.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                write.descriptorType = i == 4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                 write.pImageInfo = &image;
             } else {
                 write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 write.pBufferInfo = &buffer;
             }
-            vk->vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-            if (!batched.pass) continue;
-            write.dstSet = batched.resolve;
-            if (i == 4) image.imageView = batched.picture.view;
-            if (i == 14) image.imageView = layers[1].view; // nothing is mirrored, and the first image may never have been drawn
             vk->vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         }
     }
@@ -636,9 +627,9 @@ struct RayRenderer::SplatPass {
     }
     void releaseImages() {
         vk->vkDestroyFramebuffer(device, batched.framebuffer, nullptr);
-        vk->vkDestroyImageView(device, batched.picture.view, nullptr);
-        vk->vkDestroyImage(device, batched.picture.image, nullptr);
-        vk->vkFreeMemory(device, batched.picture.memory, nullptr);
+        vk->vkDestroyImageView(device, batched.last.view, nullptr);
+        vk->vkDestroyImage(device, batched.last.image, nullptr);
+        vk->vkFreeMemory(device, batched.last.memory, nullptr);
         vk->vkDestroyDescriptorPool(device, batched.pool, nullptr);
         vk->vkDestroyFramebuffer(device, probe, nullptr);
         vk->vkDestroyFramebuffer(device, framebuffer, nullptr);
@@ -674,7 +665,7 @@ struct RayRenderer::SplatPass {
         vk->vkCmdResetQueryPool(cmd, dropped, slot, 1);
     }
     ~SplatPass() {
-        for (auto pipeline : {sort, project, resolve, traced, wrong, batched.traced, batched.project, batched.mark})
+        for (auto pipeline : {sort, project, resolve, traced, wrong, batched.begin, batched.project, batched.mark})
             vk->vkDestroyPipeline(device, pipeline, nullptr);
         for (auto pool : {dropped, batched.passed, batched.shaded}) vk->vkDestroyQueryPool(device, pool, nullptr);
         for (auto way : {pass, batched.pass}) vk->vkDestroyRenderPass(device, way, nullptr);
@@ -1050,6 +1041,18 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &p.set, 0, nullptr);
     barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT | compute, VK_ACCESS_TRANSFER_WRITE_BIT | write);
+    if (p.batched.last.image && std::exchange(p.batched.empty, false)) {
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = p.batched.last.image;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        const VkClearColorValue black{};
+        vk->vkCmdClearColorImage(cmd, b.image, b.newLayout, &black, 1, &b.subresourceRange);
+        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | compute, read | write);
+    }
     vk->vkCmdFillBuffer(cmd, p.order.handle, 0, histogramBytes, 0);
     std::array<uint32_t, 20> starts{};
     for (uint32_t k = 0; k <= batches; ++k) starts[k] = uint32_t(cuts[k] * (1 << 24));
@@ -1090,7 +1093,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
     vk->vkCmdSetScissor(cmd, 0, 1, &begin.renderArea);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &p.set, 0, nullptr);
     if (p.hasDepth) {
-        vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.nearToFar ? p.batched.traced : p.traced);
+        vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.nearToFar ? p.batched.begin : p.traced);
         vk->vkCmdDraw(cmd, 3, 1, 0, 0);
     }
     for (uint32_t k = 0; k < batches; ++k) {
@@ -2245,7 +2248,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
-    vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, p.view.nearToFar ? &p.view.batched.resolve : &p.view.set, 0, nullptr);
+    vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = p.view.nearToFar ? 7 | 256 : 7;
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);

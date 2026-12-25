@@ -1,7 +1,11 @@
 // Splats blended from near to far, with closed pixels left out, against exact
 // numbers and against the single draw from far to near.
 using uint = unsigned;
+#include <cmath>
+using vec3 = double;
+using std::floor;
 #include "../shaders/includes/closed.glsl"
+#include "../shaders/includes/last_color.glsl"
 #include "../shaders/includes/splat_share.glsl"
 
 #include <algorithm>
@@ -37,11 +41,9 @@ template <class To, class From> To bits(From from) {
 bool towardZero = false;
 double half(double x) {
     qfloat16 h = qfloat16(float(x));
-    if (towardZero && double(float(h)) > x) h = bits<qfloat16>(uint16_t(bits<uint16_t>(h) - 1)); // nothing here is below 0
+    if (towardZero && std::abs(double(float(h))) > std::abs(x)) h = bits<qfloat16>(uint16_t(bits<uint16_t>(h) - 1));
     return float(h);
 }
-// The picture of the batches. Its steps are the same size everywhere.
-double whole(double x) { return std::round(std::clamp(x, 0., 1.) * 65535) / 65535; }
 double covers(const Layer& l) { return half(l.alpha - splatShare(bits<uint>(l.x), bits<uint>(l.y), towardZero)); }
 
 Pixel exact(const std::vector<Layer>& layers) {
@@ -66,9 +68,13 @@ Pixel farToNear(const std::vector<Layer>& layers, bool shares = true) {
     return p;
 }
 
-// early plants a fault: a mark that already counts the batch to come.
-Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, bool early = false) {
+// The sum begins at the mean color of the last frame, below 0, as in
+// traced_depth_color.frag. early plants a fault: a mark that already counts the
+// batch to come.
+Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, double last, bool early = false) {
     Pixel p;
+    last = lastColor(std::round(255 * std::clamp(last, 0., 1.)) / 255);
+    p.color = half(-last);
     double passes = 1;
     for (size_t k = 0; k < batches; ++k) {
         const size_t from = layers.size() * k / batches, to = layers.size() * (k + 1) / batches;
@@ -78,13 +84,15 @@ Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, bool early = f
         if (k && passes <= openAt) break;
         for (size_t i = from; i < to; ++i) {
             const auto& l = layers[i];
-            const double d = l.soft ? 0 : covers(l);
-            p.color = whole(p.passes * l.alpha * l.color + p.color), p.passes = whole(p.passes * (1 - l.alpha));
+            const double a = covers(l), d = l.soft ? 0 : a;
+            p.color = half(p.passes * half(a * l.color) + p.color), p.passes = half(p.passes * (1 - a));
             const auto adds = [&](double& sum, double what) { sum = half(p.open * (l.soft ? 0 : half(l.alpha * what)) + sum); };
             adds(p.depth, l.depth), adds(p.cover, 1), p.open = half(p.open * (1 - d));
             ++p.shaded;
         }
     }
+    p.color += last;
+    if (p.passes <= openAt) p.color /= 1 - p.passes, p.passes = 0; // as splat_resolve.comp does
     return p;
 }
 } // namespace
@@ -115,10 +123,10 @@ int main() {
     double faulty = 0;
     for (const bool zero : {false, true}) {
         towardZero = zero;
-        printf("half floats rounded %s\n%-18s %38s %20s %34s %12s\n", zero ? "toward zero" : "to the nearest", "of 255: worst, spread, mean", "far to near, one draw", "without shares", "near to far, 1 to 16 batches", "layers");
+        printf("half floats rounded %s\n%-18s %24s %16s %30s %24s %12s\n", zero ? "toward zero" : "to the nearest", "of 255: worst, spread, mean", "far to near, one draw", "without shares", "near to far, 1 to 16 batches", "in motion", "layers");
         for (const auto& kind : kinds) {
             constexpr int pixels = 1500;
-            double worst[2]{}, spread[2]{}, mean[2]{}, plain = 0, hides = 0, deepest = 0, all = 0, shaded = 0;
+            double worst[3]{}, spread[3]{}, mean[3]{}, plain = 0, hides = 0, deepest = 0, all = 0, shaded = 0;
             for (int k = 0; k < pixels; ++k) {
                 std::vector<Layer> layers;
                 const float base = between(.2f, .9f), behind = kind.light * between(0, 1);
@@ -137,10 +145,12 @@ int main() {
                 note(0, farToNear(layers), 1. / pixels);
                 const double off = shown(farToNear(layers, false)) - shown(right);
                 plain += off * off / pixels;
-                const auto one = nearToFar(layers, 1);
+                // At rest the last frame is right, and in motion it is a little off.
+                const double last = right.color / std::max(.001, 1 - right.passes), moved = last + between(-.05f, .05f);
+                const auto one = nearToFar(layers, 1, last);
                 for (size_t batches : {1, 4, 8, 16}) {
-                    const auto now = nearToFar(layers, batches);
-                    note(1, now, .25 / pixels);
+                    const auto now = nearToFar(layers, batches, last);
+                    note(1, now, .25 / pixels), note(2, nearToFar(layers, batches, moved), .25 / pixels);
                     // The next frame hides what lies behind land that is closed to 97 %.
                     // A mark may leave such land open, but must not close any, nor
                     // move its depth.
@@ -148,14 +158,15 @@ int main() {
                     if (now.open < .03) deepest = std::max(deepest, std::abs(now.middle() / right.middle() - 1));
                     if (batches == 16) all += layers.size(), shaded += now.shaded;
                 }
-                faulty = std::max(faulty, std::abs(shown(nearToFar(layers, 16, true)) - shown(right)));
+                faulty = std::max(faulty, std::abs(shown(nearToFar(layers, 16, last, true)) - shown(right)));
             }
             printf("%-18s", kind.name);
             for (double& s : spread) s = std::sqrt(s);
             plain = std::sqrt(plain);
-            printf("%20.2f %6.2f %+6.2f %14.2f %20.2f %6.2f %+6.2f", worst[0], spread[0], mean[0], plain, worst[1], spread[1], mean[1]);
+            printf("%10.2f %6.2f %+6.2f %14.2f %16.2f %6.2f %+6.2f %16.2f %6.2f", worst[0], spread[0], mean[0], plain, worst[1], spread[1], mean[1], worst[2], spread[2]);
             printf(" %8.0f of %3.0f\n", shaded / pixels, all / pixels);
-            check(worst[1] < 1, kind.name, "near to far is exact to a step", worst[1]);
+            check(spread[1] < .25 + 1.5 * spread[0], kind.name, "near to far is about as good as one draw", spread[1]);
+            check(spread[2] < 1.2 + 1.5 * spread[0], kind.name, "and in motion too", spread[2]);
             check(std::abs(mean[1]) < .3, kind.name, "nothing gets darker or brighter as a whole", mean[1]);
             check(hides == 0, kind.name, "a mark closes no land that is open", hides);
             check(deepest < .03, kind.name, "land behind clouds keeps its depth", deepest);

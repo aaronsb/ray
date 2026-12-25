@@ -3002,7 +3002,7 @@ void RayRenderer::createPresentPipeline() {
 
 VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertexName, const QString& colorName,
                                          Draws draws, const VkSpecializationInfo* constants) {
-    const bool marks = draws == Draws::Marks, splats = draws != Draws::Window && draws != Draws::TracedDepth && !marks;
+    const bool marks = draws == Draws::Marks, traced = draws == Draws::TracedDepth || draws == Draws::Begin, splats = draws != Draws::Window && !traced && !marks;
     const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
@@ -3037,8 +3037,8 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth.depthTestEnable = draws != Draws::Window && draws != Draws::Splats;
-    depth.depthWriteEnable = draws == Draws::TracedDepth || marks;
-    depth.depthCompareOp = draws == Draws::TracedDepth || marks ? VK_COMPARE_OP_ALWAYS : draws == Draws::Wrong ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL;
+    depth.depthWriteEnable = traced || marks;
+    depth.depthCompareOp = traced || marks ? VK_COMPARE_OP_ALWAYS : draws == Draws::Wrong ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL;
     VkPipelineColorBlendAttachmentState attachment{};
     attachment.colorWriteMask = draws == Draws::TracedDepth || draws == Draws::Wrong || draws == Draws::Planted || marks ? 0 : 0xf;
     VkPipelineColorBlendStateCreateInfo blend{};

@@ -1,16 +1,18 @@
 #version 460
 #extension GL_EXT_ray_query : require
-#extension GL_EXT_samplerless_texture_functions : require
 #include "splat.glsl"
 #include "primary.glsl"
 #include "show.glsl"
 #include "spatial_hash.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) uniform image2D displayImage;
-layout(binding=4) uniform texture2D splat; // half floats, or whole numbers for batches
+layout(rgba16f,binding=4) readonly uniform image2D splat;
 layout(rgba16f,binding=5) readonly uniform image2D geometry;
 layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
 layout(rgba16f,binding=14) readonly uniform image2D reflected;
+layout(rgba8,binding=15) uniform image2D last;
+#include "last_color.glsl"
+#include "closed.glsl"
 layout(std430,binding=7) buffer LevelDepth { float levelDepth[]; };
 layout(std430,binding=13) buffer Hits { float header[5]; uint primary[]; };
 layout(binding=8) uniform accelerationStructureEXT tlas;
@@ -99,14 +101,21 @@ void main() {
         return;
     }
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(pixel,textureSize(splat,0))))return;
+    if(any(greaterThanEqual(pixel,imageSize(splat))))return;
     uint j=4u*(uint(pixel.y)*view.width+uint(pixel.x));
     if(view.pass==4u) {
         primary[j+3u]=floatBitsToUint(60000.);
         return;
     }
     if((view.pass&255u)==7u) {
-        vec4 over=gathered(texelFetch(splat,pixel,0)), under=imageLoad(displayImage,pixel);
+        vec4 over=gathered(imageLoad(splat,pixel)), under=imageLoad(displayImage,pixel);
+        if(view.pass!=7u) { // from near to far
+            over.rgb=max(vec3(0.),over.rgb+lastColor(imageLoad(last,pixel).rgb));
+            // What a mark has left out looks more like the splats before it than like the ground behind.
+            if(over.a>=1.-openAt) over/=over.a;
+        }
+        // The mean and not the sum, so that the next sum is as far below 0 as light still passes.
+        imageStore(last,pixel,vec4(over.rgb/max(.001,over.a),1.));
         vec4 seen=gathered(imageLoad(geometry,pixel));
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
@@ -135,7 +144,7 @@ void main() {
         // between them stays dark, and past an outline the sky shows through.
         float hit=uintBitsToFloat(primary[j]);
         if(hit<0.) return;
-        vec4 over=gathered(texelFetch(splat,pixel,0));
+        vec4 over=gathered(imageLoad(splat,pixel));
         vec3 behind=hit==0. ? imageLoad(displayImage,pixel).rgb : vec3(0.);
         imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*behind,1.));
         return;
@@ -146,7 +155,7 @@ void main() {
     float depth=g.w>.5 ? g.x/g.w : 60000.;
     float first=uintBitsToFloat(primary[j]);
     bool inspect=view.pass==3u;
-    vec3 rgb=texelFetch(splat,pixel,0).rgb;
+    vec3 rgb=imageLoad(splat,pixel).rgb;
     if (inspect) rgb=vec3(.035,.05,.07)+.28*rgb;
     if (inspect) depth=60000.;
     if(inspect || g.y>.03) {
