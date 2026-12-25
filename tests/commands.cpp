@@ -237,6 +237,12 @@ int main(int argc, char** argv) {
         ball.land = ball.landscape = ball.planet = true;
         CHECK(press("F3", ball) == QJsonArray{"copy-address"} && press("F3", plain).isEmpty() && press("F3", land).isEmpty());
         CHECK(press("B", ball) == QJsonArray{"toss"} && press("Shift+B", ball) == QJsonArray({"toss", "lamp"}) && press("T", ball) == QJsonArray{"throw"} && press("B", plain).isEmpty() && press("T", dispenser).isEmpty());
+        const auto inView = [](QKeyCombination key, const Here& here) {
+            const auto p = pressedInView(key, here);
+            return p ? pressArguments(p, {}) : QJsonArray();
+        };
+        CHECK(inView(Qt::Key_B, ball) == QJsonArray{"toss"} && inView(Qt::SHIFT | Qt::Key_B, ball) == QJsonArray({"toss", "lamp"}) && inView(Qt::SHIFT | Qt::Key_T, ball).isEmpty());
+        CHECK(inView(Qt::CTRL | Qt::Key_R, ball).isEmpty() && inView(Qt::CTRL | Qt::SHIFT | Qt::Key_B, ball).isEmpty() && inView(Qt::Key_Escape, plain).isEmpty());
         walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
         CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));

@@ -373,6 +373,12 @@ Press pressed(const QKeySequence& key, const Here& here) {
     return {};
 }
 
+Press pressedInView(QKeyCombination key, const Here& here) {
+    if (key.keyboardModifiers() & ~Qt::ShiftModifier) return {};
+    const auto press = pressed(QKeySequence(key), here);
+    return press && press.command->example ? press : Press{};
+}
+
 QJsonArray pressArguments(const Press& press, const QJsonArray& now) {
     const auto& [command, key] = press;
     QJsonArray args{command->name};

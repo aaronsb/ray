@@ -12,6 +12,7 @@ layout(binding=1) uniform sampler2D last;
 layout(rgba16f,binding=2) writeonly uniform image2D next;
 layout(push_constant) uniform Push { ivec2 size; float share; uint pass; vec2 ahead; float edge; };
 #include "show.glsl"
+#include "body_history.glsl"
 
 // The focus of src/apps/ray/focus.h: how much of the detail each place gets, a
 // line at each tenth, and a cross where the focus of the tiles runs ahead.
@@ -68,39 +69,31 @@ void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q,size))) return;
     if (pass == 0u) {
-        // The history counts its frames in a. That is below 0 where a body
-        // moved. Its fraction tells which one showed here or next to here.
+        // The history counts its frames in a, see body_history.glsl.
         vec4 now = imageLoad(picture,q), past = texelFetch(last,q,0);
         bool moves = show != showBlocks && now.a < .75;
         if (share == 1.) past = vec4(now.rgb,0.);
-        float frames = min((past.a < 0. ? floor(-past.a) : past.a)+1.,1./share);
-        if (!moves && past.a < 0.) frames = 1.;
-        uint shown = past.a < 0. ? uint(round(128.*fract(-past.a))) : 0u;
+        float kept = !moves && past.a < 0. ? 1. : min(past.a+1.,1./share);
         if (moves) {
             vec3 low = now.rgb, high = now.rgb;
-            uint here = bodyIn(now.a), other = here;
-            bool stays = shown == 0u;
+            uint here = bodyIn(now.a), beside = here, shown = historyBody(past.a);
+            bool near = false;
             for (int k=0; k<9; ++k) {
                 vec4 c = imageLoad(picture,clamp(q+ivec2(k%3-1,k/3-1),ivec2(0),size-1));
                 low = min(low,c.rgb), high = max(high,c.rgb);
                 uint body = bodyIn(c.a);
-                if (body == shown || body == 1u) stays = true;
-                if (other == 0u) other = body;
+                if (body == shown || body == 1u) near = true;
+                if (beside == 0u) beside = body;
             }
             past.rgb = clamp(past.rgb,low,high);
-            // Another body shows here now, though the last one is still next to it.
-            if (here > 1u && shown > 1u && here != shown) stays = false;
-            // Nothing of a body may stay, neither in its shadow nor on another
-            // body that moves.
-            frames = stays ? min(frames,4.) : 1.;
-            if (shown == 0u || !stays) shown = other;
+            kept = bodyHistory(past.a,1./share,here,beside,near);
         }
-        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./frames),moves ? -frames-float(shown)/128. : frames));
+        imageStore(next,q,vec4(mix(past.rgb,now.rgb,1./historyFrames(kept)),kept));
         return;
     }
     // Here `last` is what the first pass wrote. Enough frames need no help.
     vec4 made = texelFetch(last,q,0);
-    float help = smoothstep(.08,.3,1./(made.a < 0. ? floor(-made.a) : made.a));
+    float help = smoothstep(.08,.3,1./historyFrames(made.a));
     vec3 color = help > 0. ? mix(made.rgb,smoothEdge(q),help) : made.rgb;
     if (show == showFocus) color = paintFocus(vec2(q)+.5,color);
     imageStore(picture,q,vec4(color,1.));

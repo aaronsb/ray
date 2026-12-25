@@ -3979,13 +3979,13 @@ bool RayRenderer::fieldCommand(const QString& name, bool on) {
     return true;
 }
 
-bool RayRenderer::fieldKey(int key) {
+bool RayRenderer::fieldKey(QKeyCombination key) {
     const auto& run = static_cast<RayWindow*>(m_window)->command;
     if (!run) return false;
     for (const auto& [name, preset] : m_viewpoints)
-        if (key == Qt::Key_A + preset.key - 'a') return run({"viewpoint", QString::fromStdString(name)});
-    const auto press = commands::pressed(QKeySequence(key), here());
-    if (!press || !press.command->example) return false;
+        if (key == QKeyCombination(Qt::Key(Qt::Key_A + preset.key - 'a'))) return run({"viewpoint", QString::fromStdString(name)});
+    const auto press = commands::pressedInView(key, here());
+    if (!press) return false;
     const auto args = commands::pressArguments(press, setting(press.command->name));
     return !args.isEmpty() && run(args);
 }
@@ -4000,8 +4000,7 @@ void RayWindow::keyPressEvent(QKeyEvent* event) {
         if (command) command({"walk", false});
         return;
     }
-    if (m_renderer && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat() &&
-        m_renderer->fieldKey(event->key())) return;
+    if (m_renderer && !event->isAutoRepeat() && m_renderer->fieldKey(event->keyCombination())) return;
     if (event->key() == Qt::Key_Escape) {
         if (parent()) emit closeRequested();
         else close();

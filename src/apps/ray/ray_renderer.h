@@ -198,7 +198,7 @@ public:
 
     // Keys and commands. A key looks up its command in commands.h, which changes
     // the setting that holds now.
-    bool fieldKey(int key);
+    bool fieldKey(QKeyCombination key);
     commands::Here here() const;
     QJsonArray setting(const QString& command) const;
     bool fieldCommand(const QString& name, bool on);

@@ -203,6 +203,7 @@ def test_throw(viewer, folder):
     heights = []
     while len(heights) < 4 or max(heights[-3:]) - min(heights[-3:]) > .005:  # until it stands
         assert len(heights) < 200, f"The walker does not land: {heights[-5:]}"
+        time.sleep(.1)  # or three pictures could show the same frame
         heights.append(here(viewer, picture)[2] - start[2])
     # 9 m/s up make 4.1 m.
     assert 2.5 < max(heights) < 4.6, f"Thrown {max(heights):.1f} m high"
