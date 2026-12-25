@@ -86,6 +86,19 @@ int main() {
         for (int i = 0; i < 2000; ++i) room.step(i % 60 < 16 ? late[i % 60] : 7, refresh, false, 0);
         check(room.now == 4 * million, "nor do those that another program slows down");
     }
+    { // The same in a large window, where an eye that stays takes longer than a refresh for each frame.
+        SplatRoom room{4 * million, 4 * million, 11};
+        const float late[] = {22, 20, 19, 24, 12, 21, 20};
+        int changes = 0;
+        for (int i = 0; i < 3000; ++i) changes += room.step(i % 60 < 7 ? late[i % 60] : 11, refresh, false, i + 100);
+        check(!changes, "nor in a view that takes 11 ms at rest");
+    }
+    { // There too the GPU may have rested when a turn begins.
+        SplatRoom room{4 * million, 4 * million, 11};
+        for (int i = 0; i < 600; ++i) room.step(11, refresh, false, i + 100);
+        for (int i = 0; i < 4; ++i) room.step(22, refresh, false, i + 700);
+        check(room.now == 4 * million, "nor when its GPU wakes up");
+    }
     { // Times of the old view say nothing about the new one.
         SplatRoom room{4 * million};
         room.step(1, refresh, true, 0);

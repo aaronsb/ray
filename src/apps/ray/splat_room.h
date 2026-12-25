@@ -9,7 +9,7 @@ struct SplatRoom {
     float most;             // splats, no view gets more
     float now = most / 2;   // no view has to do with less than half
     float spent = 0;        // ms of recent frames, smoothed
-    int over = 0;           // recent frames that took too long for a moving eye, less those that did not
+    int over = 0;           // recent frames that took too long, less those that did not
     int waiting = 0;        // frames until times of a new view arrive
 
     // Shares of a refresh. Between them nothing changes. The gap is wide, since
@@ -33,12 +33,11 @@ struct SplatRoom {
         }
         if (waiting && --waiting) return false;
         spent += (ms - spent) * (spent > 0 ? .1f : 1.f);
-        const float quick = tooMuch * refresh;
-        over = std::clamp(over + (ms > quick ? 1 : -1), 0, patience + 4);
         // An eye that stays can take its time, up to 1/60 s.
         const bool stays = standing > 15;
         const float low = stays ? std::max(15.f, enough * refresh) : enough * refresh;
-        const float high = stays ? std::max(18.f, quick) : quick;
+        const float high = stays ? std::max(18.f, tooMuch * refresh) : tooMuch * refresh;
+        over = std::clamp(over + (ms > high ? 1 : -1), 0, patience + 4);
         if (ms > high && over >= patience)
             now = std::max(most / 2, std::max(.95f, high / ms) * now);
         else if (ms <= high && spent < low && (spent > 0 || stays)) // slower, the less time is left

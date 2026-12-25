@@ -729,8 +729,9 @@ struct RayRenderer::LevelPass {
         const bool moved = eye != lastEye || forward != lastForward;
         const bool jumped = !r.m_frameMoved && ((eye - lastEye).length() > 50 || QVector3D::dotProduct(forward, lastForward) < .9f);
         r.m_frameMoved = false;
-        // A turn moves the eye by rounding only, and a walk by 1 cm in a frame.
-        const bool stays = (eye - lastEye).length() <= .002f && (SplatRoom::keepsInTurn || !moved);
+        // A turn moves the eye by rounding only, which grows with the distance
+        // from the origin, and a walk moves it by 1 cm in a frame.
+        const bool stays = (eye - lastEye).length() <= std::max(.002f, 2.5e-7f * eye.length()) && (SplatRoom::keepsInTurn || !moved);
         standing = stays ? standing + 1 : 0;
         lastEye = eye, lastForward = forward;
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
@@ -749,7 +750,7 @@ struct RayRenderer::LevelPass {
         };
         const uint32_t ago = r.m_window->concurrentFrameCount();
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
-            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.2f); // above 1 where things keep a finer level
+            const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.5f); // above 1 where things keep a finer level
             share = std::max(now, share + .25f * (now - share)); // quick to grow
         }
         used = std::max(used, least);
