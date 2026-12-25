@@ -172,7 +172,7 @@ QString Line::list(const QString& of, QString& said) {
         auto others = ids();
         others.removeIf([&](const QString& id) { return !worlds.contains(id); });
         if (names.isEmpty()) return done("Ray cannot show " + state.at + (others.isEmpty() ? "." : ". It can show " + others.join(", ") + "."), {});
-        for (const auto& n : names) row({n, n == "coast" ? "on a shore" : n == "orbit" ? "above it" : n == "home" ? "where the scene starts" : ""}, "go " + state.at + " " + n);
+        for (const auto& n : names) row({n, n == "coast" ? "on a shore" : n == "orbit" ? "above it" : n == "night" ? "on a shore, with other bodies in the sky" : n == "home" ? "where the scene starts" : ""}, "go " + state.at + " " + n);
         return done(number(int(names.size()), "place") + " on " + state.at, {"place", "where"});
     }
     if (of == "systems") {

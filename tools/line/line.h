@@ -38,7 +38,7 @@ class Line {
         QStringList places, said;
         QString refused; // why there is nothing to see
     };
-    std::function<Scene(const QJsonArray& bodies, const QString& of)> scene;
+    std::function<Scene(const QJsonArray& bodies, const QString& of, const QString& place)> scene; // the hour can depend on the place
     std::function<QStringList(const QJsonArray& bodies, const QString& of)> places; // the same without a file: where one can go there, or nothing
     // A folder with pictures of the bodies that have one now, as ID.png, or
     // nothing. same: those that are as they were before anybody stated anything.

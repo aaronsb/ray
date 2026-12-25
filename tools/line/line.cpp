@@ -79,9 +79,9 @@ Line::Line() {
          [this](const QStringList& w, QString& said) -> QString {
              if (!body(w[1])) return "There is no body " + w[1] + ".";
              if (!ray || !scene) return "Ray is not here.";
-             const auto next = scene(data(), w[1]);
+             const auto to = pick(w.value(2), offered("places", w[1]));
+             const auto next = scene(data(), w[1], to);
              if (!next.refused.isEmpty()) return next.refused;
-             const auto to = pick(w.value(2), next.places);
              if (to.isEmpty()) return "There is no place " + w.value(2) + " on " + w[1] + ". There are " + next.places.join(", ") + ".";
              shown = w[1], world = next, place = to;
              explain();
@@ -466,7 +466,7 @@ void Line::showing() {
 void Line::follow() {
     if (!scene || shown.isEmpty()) return;
     const auto was = world;
-    world = body(shown) ? scene(data(), shown) : Scene{{}, {}, {}, {}, "There is no " + shown + " any more."};
+    world = body(shown) ? scene(data(), shown, place) : Scene{{}, {}, {}, {}, "There is no " + shown + " any more."};
     if (!ray || !ray->shows(was.file)) return;
     if (!world.refused.isEmpty()) {
         const auto why = std::exchange(world.refused, {});

@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
                         {"draw", "The program that draws the figure.", "file", QStringLiteral(LINE_ROOT "/tools/navigator/navigator.py")},
                         {"letters", "How large the letters in the navigator's history and line are.", "small,large", "1,2"},
                         {"window", "The program of the navigator's window.", "file", beside + "ray_navigator"},
+                        {"sky", "This Ray can draw other bodies in the sky of the one it shows."},
                         {"ray", "The program of Ray.", "file", QStringLiteral(LINE_ROOT "/build/ray")}});
     options.process(app);
 
@@ -158,14 +159,14 @@ int main(int argc, char** argv) {
         return to.path();
     };
     // tools/looks says what a body looks like, in the words of a scene file.
-    line.places = [](const QJsonArray& bodies, const QString& of) {
-        const auto made = looks::scene(bodies, of, Ray::scenes(), false);
+    line.places = [&](const QJsonArray& bodies, const QString& of) {
+        const auto made = looks::scene(bodies, of, Ray::scenes(), {.names = true, .sky = options.isSet("sky")});
         return made.refused.isEmpty() ? Ray::places(made.text) : QStringList();
     };
     int scenes = 0;
     QHash<QString, QString> written; // the file with this text and this snow
-    line.scene = [&](const QJsonArray& bodies, const QString& of) -> Line::Scene {
-        const auto made = looks::scene(bodies, of, Ray::scenes());
+    line.scene = [&](const QJsonArray& bodies, const QString& of, const QString& place) -> Line::Scene {
+        const auto made = looks::scene(bodies, of, Ray::scenes(), {.sky = options.isSet("sky"), .place = place});
         if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
         auto& file = written[made.text + made.snow];
         if (file.isEmpty()) {

@@ -1,4 +1,4 @@
-add_library(looks STATIC ${CMAKE_CURRENT_LIST_DIR}/looks.cpp)
+add_library(looks STATIC ${CMAKE_CURRENT_LIST_DIR}/looks.cpp ${CMAKE_CURRENT_LIST_DIR}/sky.cpp)
 target_include_directories(looks PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(looks PUBLIC Qt6::Core)
 

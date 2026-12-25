@@ -115,7 +115,7 @@ An edit of one that comes along makes a copy, such as `vegetation-2`, and that o
 
 ## What Ray shows
 
-[tools/looks](../looks) turns a body with ground into a scene file for Ray, whose own planet stands in for it, and says in words what Ray cannot show. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs. `--shown p12` names the body whose values are told after a change before anybody went to one.
+[tools/looks](../looks) turns a body with ground into a scene file for Ray, whose own planet stands in for it, and says in words what Ray cannot show. With `--sky`, for a Ray that can draw other bodies in the sky, they are in that file too, and there is one more place, `night`. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs. `--shown p12` names the body whose values are told after a change before anybody went to one.
 
 After each change of the system the scene is made again. If it is another one and Ray shows p12, Ray loads it, which takes about ten seconds. If only the light and the air changed, the line asks Ray for the address of its camera first (`copy-address`) and sends the camera back there (`goto`), so somebody stays where they stand, but has to press F7 again to walk. If the ground changed too, the camera goes to the last named place. Several changes while Ray loads are one.
 
