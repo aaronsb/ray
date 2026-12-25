@@ -315,7 +315,7 @@ def completes(folder):
             assert answer["of"] == text, answer
             return answer["completed"], answer["offers"]
 
-        assert tab("set ") == ("set ", ["mode", "lines", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
+        assert tab("set ") == ("set ", ["mode", "size", "lines", "exposure", "mapping"]) and tab("set ex") == ("set exposure ", [])
         assert tab("set exposure c") == ("set exposure camera", []) and "vegetation" in tab("set mapping ")[1]
         # Kept systems have short names, and any other file goes folder by folder.
         assert tab("load ") == ("load ", ["1797", "190", "sun"]) and tab("load 17") == ("load 1797", [])
@@ -389,9 +389,11 @@ def lists(folder):
         for what, asks in {"places": "go p12 ", "systems": "load ", "settings": "set ", "mappings": "set mapping ", "scenes": "scene ", "commands": "help "}.items():
             assert names("list " + what) == tab(asks) != [], f"list {what} and Tab differ"
         # A setting says what holds, also if nobody has chosen it.
-        assert [row[1] for row in answer("list settings")["details"]["rows"]] == ["desktop (default)", "summary (default)", "eye (default)", "eye (default)"]
+        assert [row[1] for row in answer("list settings")["details"]["rows"]] == ["desktop (default)", "as the screen needs it (default)", "summary (default)", "eye (default)", "eye (default)"]
         answer("set mode dark")
         assert answer("list settings")["details"]["rows"][0][1] == "dark" and answer("set mode none")["summary"] == "Mode: desktop"
+        answer("set size 2")
+        assert answer("set size none")["summary"] == "Size: as the screen needs it"
         one.send("set exposure")
         until(lambda: any(a.get("prompt") == "set exposure, now eye. To what?" for a in one.heard()), "the question does not say what holds")
         one.send("")
@@ -662,6 +664,30 @@ def light(folder):
             one.close()
 
 
+def sizes(folder):
+    """Letters and figures get larger while the window is open, and the next window has them so too."""
+    with Whole(folder) as whole:
+        one = Navigator(folder)
+        told = lambda n: [t["size"] for line in Path(n.log.name).read_text().splitlines() if "size" in (t := json.loads(line))]
+        try:
+            before = one.follows("star")["width"]
+            whole.type("set size 1.5")
+            until(lambda: told(one)[-1:] == [1.5] and one.shows()[-1]["width"] >= 1.5 * 960 > before * .9, f"the figure does not get larger: {before}, {one.shows()[-1:]}", 20)
+            whole.type("set size 1.3")
+            until(lambda: any("size: it takes" in line for line in Path(one.log.name).read_text().splitlines()), "a size between the quarters is not refused")
+            assert told(one)[-1] == 1.5
+            two = Navigator(folder)
+            try:
+                until(lambda: two.shows() and two.shows()[-1]["width"] >= 1.5 * 960, "the next window forgets the size", 20)
+                assert all(s["width"] >= 1.5 * 960 for s in two.shows()) and not told(two), "the next window begins with another size"
+            finally:
+                two.close()
+            whole.type("set size none")
+            until(lambda: told(one)[-1] == 1 and one.shows()[-1]["width"] < 1.5 * 960, "the size does not go back", 20)
+        finally:
+            one.close()
+
+
 def orbits(folder):
     """The pane with the orbits goes where the line goes. orbits_test.cpp clicks into it."""
     with Whole(folder) as whole:
@@ -846,7 +872,7 @@ def main():
     from_here_down()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):
+    for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, sizes, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

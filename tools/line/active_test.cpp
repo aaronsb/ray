@@ -72,11 +72,15 @@ int main(int argc, char** argv) {
     check(typing, "and back to the line");
 
     auto* bar = window.findChild<QTabBar*>();
+    app.setStyleSheet("QTabBar[active=\"true\"]::tab:selected { color: red }");
+    auto large = app.font();
+    large.setPointSizeF(31), bar->setFont(large);
     check(bar && !bar->property("active").toBool(), "the tab is gray while the line is active");
     if (bar) QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(1).center());
     QTest::qWait(50);
     type("x");
     check(two->active && two->typed == "x" && bar->property("active").toBool(), "a click on a tab makes its pane the active one");
+    check(bar->font().pointSizeF() == 31, "the tab keeps its letters");
     if (bar) QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(1).center());
     QTest::qWait(50);
     check(two->active, "also a second one");

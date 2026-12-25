@@ -262,6 +262,33 @@ class OneFigure(unittest.TestCase):
         self.assertEqual({id for id, p in plates.items() if "guessed" in p}, {"p3"})
         self.assertTrue(any(t.endswith("Guessed there: warmth from air, water.") for t in texts(scope.g)))
 
+    def test_values_that_stand_beside_the_figure(self):
+        alone, beside = (texts(Scope(kept(), "p12", valued=v).g) for v in (False, True))
+        self.assertIn("radius, km", alone)
+        self.assertNotIn("radius, km", beside)
+        self.assertIn("p12", beside)
+        # Several bodies are compared by them.
+        self.assertEqual(*(texts(Scope(kept(), "p4", valued=v).g) for v in (False, True)))
+
+    def test_a_larger_picture_and_its_map(self):
+        scope = Scope(kept())
+        plain, made = np.array(scope.g.pixels()), scope.map()
+        for size in painters.SIZES:
+            picture, larger = np.array(scope.g.pixels(size)), painters.larger(made, size)
+            self.assertEqual(picture.shape[:2], (larger["height"], larger["width"]))
+            for before, place in zip(made["places"], larger["places"]):  # what one clicks on is where the map says
+                x, y = place["x"] + place["width"] / 2, place["y"] + place["height"] / 2
+                self.assertAlmostEqual(x, (before["x"] + before["width"] / 2) * size, delta=.02)
+                self.assertLessEqual(place["x"] + place["width"], larger["width"] + 1)
+                box = picture[int(place["y"]):int(y * 2 - place["y"]) + 1, int(place["x"]):int(x * 2 - place["x"]) + 1]
+                self.assertTrue((box != picture[0, 0]).any(), (size, place))
+        # The letters: with whole sizes each of their pixels is a square, and in between as much is covered.
+        letters = painters.word("Seed 190", 1)[0].size
+        self.assertEqual(painters.word("Seed 190", 2)[0].size, 4 * letters)
+        for quarters in (5, 6, 7):
+            self.assertAlmostEqual(painters.smooth("Seed 190", quarters).sum(), letters * (quarters / 4) ** 2, places=2)
+        self.assertTrue((np.array(scope.g.pixels()) == plain).all())
+
     def test_the_map_knows_every_pixel_of_the_accent(self):
         orange = tuple(int(painters.DARK["accent"][i:i + 2], 16) for i in (1, 3, 5))
         for scope in (Scope(kept()), Scope(kept(), "p4.m1")):
@@ -270,6 +297,11 @@ class OneFigure(unittest.TestCase):
             for left, top, right, bottom in scope.map()["accents"]:
                 picture[top:bottom + 1, left:right + 1] = 0
             self.assertFalse((picture == orange).all(axis=2).any())
+            for size in (1.25, 2):
+                picture = np.array(scope.g.pixels(size))
+                for left, top, right, bottom in painters.larger(scope.map(), size)["accents"]:
+                    picture[top:bottom + 1, left:right + 1] = 0
+                self.assertFalse((picture == orange).all(axis=2).any())
 
     def test_every_place_on_the_map_can_be_hit(self):
         for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True), Scope(kept(), width=960), Scope(kept(), width=2560)):

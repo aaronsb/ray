@@ -22,6 +22,7 @@ QString name(const QStringList& w) {
     static const QRegularExpression form("^[a-z0-9][a-z0-9-]*$");
     return w.size() == 1 && form.match(w[0]).hasMatch() ? QString() : "it takes the name of a mapping.";
 }
+const QStringList sizes{"1", "1.25", "1.5", "1.75", "2", "2.25", "2.5", "2.75", "3"};
 QString bytes(const QStringList& w) {
     static const QRegularExpression form("^[A-Za-z0-9+/=]+$");
     return w.size() == 1 && w[0].size() < 100000 && form.match(w[0]).hasMatch() ? QString() : "a window writes it, and nobody else can.";
@@ -31,6 +32,7 @@ QString bytes(const QStringList& w) {
 const std::vector<Settings::Known>& Settings::known() {
     static const std::vector<Known> all{
         {"mode", "mode dark | light | desktop", "The colors of the window. desktop follows the settings there.", {"dark", "light", "desktop"}, false, one({"dark", "light", "desktop"}), "desktop"},
+        {"size", "size 1 ... 3", "How large the letters and the figures of the window are, in steps of a quarter. Without it, as the screen needs it.", sizes, false, one(sizes), "as the screen needs it"},
         {"lines", "lines quiet | summary | all", "How much the command line prints.", {"quiet", "summary", "all"}, false, one({"quiet", "summary", "all"}), "summary"},
         {"exposure", "exposure eye | camera | fixed [STOPS]", "How bright Ray's picture is, and what sets it. Each stop doubles or halves the light.", {"eye", "camera", "fixed"}, false, exposure, "eye"},
         {"mapping", "mapping NAME", "Which light becomes which color, a file in the folder mappings.", {}, false, name, "eye"},
@@ -52,7 +54,7 @@ QString Settings::holds(const QString& name, const QString& value) {
 }
 QString Settings::text(const QString& name, const QString& value) {
     const auto stops = name == "exposure" ? value.section(' ', 1) : QString();
-    return name.left(1).toUpper() + name.mid(1) + ": " + holds(name, value).section(' ', 0, 0) + (stops.isEmpty() ? "" : ", " + stops + (std::abs(stops.toDouble()) == 1 ? " stop" : " stops"));
+    return name.left(1).toUpper() + name.mid(1) + ": " + (value.isEmpty() ? holds(name, value) : value.section(' ', 0, 0)) + (stops.isEmpty() ? "" : ", " + stops + (std::abs(stops.toDouble()) == 1 ? " stop" : " stops"));
 }
 
 QString Settings::usual() {

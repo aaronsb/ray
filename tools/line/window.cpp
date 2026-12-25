@@ -21,6 +21,7 @@
 #include <QStyleHints>
 #include <QTabBar>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <cstdio>
 #include <utility>
 
@@ -30,7 +31,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QCommandLineParser options;
     options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"light", "The one that draws the light. Without it, spectrum.py beside the other.", "file"}, {"tell", "For tests: print what each pane shows."},
-                        {"letters", "Pixels per pixel of a letter, in the history and in the line.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
+                        {"letters", "Pixels per pixel of a letter, for all text and for headings.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
     options.process(app);
     Link link;
     if (options.isSet("tell")) link.tell = [](const QString& text) { printf("%s\n", qPrintable(text)), fflush(stdout); };
@@ -38,6 +39,7 @@ int main(int argc, char** argv) {
     auto remembered = link.first["settings"].toObject(); // also how this window was
 
     Look look;
+    const auto px = [](double plain) { return int(std::lround(plain * letters::size)); };
     const auto dress = [&](const QString& mode) {
         const bool light = mode == "light" || (mode != "dark" && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
         const auto was = look;
@@ -45,19 +47,37 @@ int main(int argc, char** argv) {
         look.small = was.small, look.large = was.large, look.scale = was.scale;
         const QPalette rest{QColor(look.page)}; // scroll bars and menus
         app.setPalette(rest);
-        app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, Past, QTreeWidget, QLabel, FigurePane, LightPane, OrbitsPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
+        const auto sheet = QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, Past, QTreeWidget, QLabel, FigurePane, LightPane, OrbitsPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
                                   "QLineEdit { placeholder-text-color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
                                   "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
                                   // The names of panes that lie behind each other, as the figure underlines the body one looks at.
-                                  "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: 6px 0 2px 24px; padding: 2px 0 }"
+                                  "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: %6px 0 %7px %8px; padding: %7px 0 }"
                                   "QTabBar::tab:selected { color: %2; border-bottom-color: %3 } QTabBar::tab:hover { color: %2 }"
                                   // The pane that gets the keys has the accent, and the others are gray.
                                   "QTabBar[active=\"true\"]::tab:selected { border-bottom-color: %5 } QLabel[rest=\"true\"] { color: %3 }")
-                              .arg(look.page, look.ink, look.thin, look.faint, look.accent));
+                              .arg(look.page, look.ink, look.thin, look.faint, look.accent).arg(px(6)).arg(px(2)).arg(px(24));
+        // A new sheet gives every widget its first font back, so the sizes come after it.
+        if (sheet != app.styleSheet()) app.setStyleSheet(sheet);
         return look.mode != was.mode;
     };
     look.small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), look.large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
     look.scale = app.primaryScreen()->devicePixelRatio();
+    // The setting, or what the screen needs: on one with many pixels and a scale
+    // of 1 the letters would be too small to read. True if it is another size.
+    const auto menus = QApplication::font("QMenu");
+    QWidget* shown = nullptr; // the window, once it is on a screen
+    const auto sizes = [&](const QString& wanted) {
+        const auto* screen = shown && shown->windowHandle() ? shown->windowHandle()->screen() : QGuiApplication::primaryScreen();
+        const bool fine = screen->devicePixelRatio() < 1.1 && (screen->physicalDotsPerInch() >= 130 || screen->size().height() >= 2000);
+        const double size = wanted.isEmpty() ? fine ? 1.5 : 1 : wanted.toDouble();
+        for (const char* of : {"QMenu", "QTabBar", "QToolTip"}) {
+            auto font = menus;
+            font.pointSizeF() > 0 ? font.setPointSizeF(menus.pointSizeF() * size) : font.setPixelSize(int(menus.pixelSize() * size));
+            app.setFont(font, of);
+        }
+        return std::exchange(letters::size, size) != size;
+    };
+    sizes(remembered["size"].toString());
     dress(remembered["mode"].toString());
 
     QMainWindow window;
@@ -85,7 +105,7 @@ int main(int argc, char** argv) {
     auto* order = new QVBoxLayout(lower);
     order->setContentsMargins(0, 0, 0, 0), order->setSpacing(0);
     auto* loading = new LoadingStrip(link, look);
-    const int low = line->lowest() + loading->height();
+    const auto low = [&] { return line->lowest() + loading->height(); }; // the height for a short answer
     order->addWidget(loading), order->addWidget(line, 1);
     lower->setFocusProxy(line);
     auto* below = pane("Line", lower, Qt::BottomDockWidgetArea);
@@ -114,6 +134,7 @@ int main(int argc, char** argv) {
     top->raise();
     QObject::connect(second, &QDockWidget::visibilityChanged, light, [light](bool is) { light->front(is); });
     QObject::connect(third, &QDockWidget::visibilityChanged, space, [space](bool is) { space->front(is); });
+    QObject::connect(side, &QDockWidget::visibilityChanged, drawing, [drawing](bool is) { if (std::exchange(drawing->valued, is) != is) drawing->draw(); });
     const auto names = [&] {
         for (auto* bar : window.findChildren<QTabBar*>()) bar->setFont(letters::font(look.small, look.scale)), bar->setExpanding(false), bar->setFocusPolicy(Qt::NoFocus);
     };
@@ -130,8 +151,8 @@ int main(int argc, char** argv) {
     };
     show(false);
     // The narrowest figure has to fit.
-    window.resize(std::max(1280, int(figure::least * letters::whole(look.scale) / look.scale) + 40), 860);
-    window.resizeDocks({top, below}, {window.height() - low, low}, Qt::Vertical);
+    window.resize(QSize(std::max(px(1280), int(figure::least * letters::unit(1, look.scale)) + 40), px(860)).boundedTo(window.screen()->availableSize() * .95));
+    window.resizeDocks({top, below}, {window.height() - low(), low()}, Qt::Vertical);
     const auto first = window.saveState();
 
     // The line remembers the arrangement. Which panes are open stands there in words too,
@@ -222,8 +243,8 @@ int main(int argc, char** argv) {
             widened = false;
             const int needs = size.height() + 1 + (wide ? bar : 0), more = needs - dock->height(), rest = below->isFloating() ? 0 : below->height();
             if (more <= 0) continue;
-            const int grown = fixed ? 0 : std::clamp(more - std::max(0, rest - low), 0, std::max(0, screen.height() - window.height()));
-            const int line = std::max(low * 2 / 3, rest + grown - more), both = dock->height() + rest + grown;
+            const int grown = fixed ? 0 : std::clamp(more - std::max(0, rest - low()), 0, std::max(0, screen.height() - window.height()));
+            const int line = std::max(low() * 2 / 3, rest + grown - more), both = dock->height() + rest + grown;
             const int tabs = window.height() - dock->height() - rest; // Qt counts the row of names as a part of the upper pane
             window.resizeDocks({dock, below}, {both - line + std::max(0, tabs), line}, Qt::Vertical);
             if (grown) window.resize(window.width(), window.height() + grown);
@@ -255,7 +276,7 @@ int main(int argc, char** argv) {
                 show(true);
                 for (auto* dock : panes)
                     if (dock != below && !dock->isHidden()) dock->setFloating(true);
-                QTimer::singleShot(200, &window, [&] { if (!together.isEmpty()) window.resize(window.width(), low + 30); });
+                QTimer::singleShot(200, &window, [&] { if (!together.isEmpty()) window.resize(window.width(), low() + 30); });
             } else
                 back(QByteArray(together));
         });
@@ -268,14 +289,36 @@ int main(int argc, char** argv) {
     };
     line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
     const auto again = [&] {
-        if (dress(link.now["settings"].toObject()["mode"].toString())) drawing->draw(), light->draw(), space->update();
+        const auto settings = link.now.contains("settings") ? link.now["settings"].toObject() : remembered; // until the line has said more
+        const bool other = sizes(settings["size"].toString());
+        if (!dress(settings["mode"].toString()) && !other) return;
+        names(), line->resized(), values->resized(), loading->resized();
+        drawing->draw(), light->draw(), space->update();
+        if (!other) return;
+        hand.dragged = false; // the panes fit again once the figures have the new size
+        if (lower->height() < low()) window.resizeDocks({top, below}, {window.height() - low(), low()}, Qt::Vertical);
+        if (link.tell) link.tell(QString("{\"size\":%1}").arg(letters::size));
     };
+    // By keys in the whole window, and with Ctrl and the wheel in the line.
+    const auto larger = [&](int quarters) {
+        const double to = std::clamp(std::round(letters::size * 4) + quarters, 4., 12.) / 4;
+        if (to != letters::size) link.send("set size " + QString::number(to), "line");
+    };
+    line->sized = larger;
+    for (const auto& [keys, quarters] : {std::pair{QList<QKeySequence>{QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")}, 1}, {{QKeySequence("Ctrl+-")}, -1}, {{QKeySequence("Ctrl+0")}, 0}}) {
+        auto* key = new QAction(&window);
+        key->setShortcuts(keys), key->setShortcutContext(Qt::ApplicationShortcut);
+        window.addAction(key);
+        QObject::connect(key, &QAction::triggered, &window, [&, quarters] { quarters ? larger(quarters) : link.send("set size none", "line"); });
+    }
     link.listeners.push_back([&](const QJsonObject& o) {
         if (o["changed"].toString() == "settings") again();
     });
     QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &window, again);
     window.show();
     names();
+    shown = &window;
+    QObject::connect(window.windowHandle(), &QWindow::screenChanged, &window, again), again();
     active.to(below);
     link.hear();
     return app.exec();

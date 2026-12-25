@@ -3,7 +3,6 @@
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QPainter>
-#include <QStyle>
 #include <QTabBar>
 #include <algorithm>
 
@@ -84,7 +83,7 @@ void Active::tabs() {
         const bool is = at < panes.size() && bar->tabText(bar->currentIndex()) == panes[at].dock->windowTitle();
         if (bar->property("active").toBool() == is) continue;
         bar->setProperty("active", is);
-        bar->style()->unpolish(bar), bar->style()->polish(bar), bar->update();
+        restyle(bar);
     }
 }
 

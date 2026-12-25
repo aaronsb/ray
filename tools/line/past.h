@@ -16,6 +16,8 @@ class Past : public QAbstractScrollArea {
     int note(const QString& text);                   // from nobody's command. Returns its place
     void picture(int place, const QImage& of);       // in the place of a note
     void clear() { items.clear(), arrange(); }
+    void resized(); // the letters have another size
+    std::pair<int, int> begins() const; // where the sign of the prompt stands, and the words after it
     void active(bool is) { if (resting == is) resting = !is, arrange(); } // gray signs, while another pane gets the keys
     int lines(int count) const { return count * u(17); }
     int room() const;                                // for a picture, in Qt's pixels
@@ -61,6 +63,7 @@ class Past : public QAbstractScrollArea {
     void arrange();
     void to(int value);                   // moves the bar
     void reveal(const Item& item);        // as much of it as there is room for, its beginning first
+    void wheelEvent(QWheelEvent* e) override { e->modifiers() & Qt::ControlModifier ? e->ignore() : QAbstractScrollArea::wheelEvent(e); }
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override { arrange(); }
     void changeEvent(QEvent* e) override { QAbstractScrollArea::changeEvent(e), e->type() == QEvent::StyleChange ? arrange() : void(); } // other colors

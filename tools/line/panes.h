@@ -1,10 +1,12 @@
 #pragma once
 #include "letters.h"
+#include <QBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QPixmap>
 #include <QProcess>
+#include <QStyle>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWidget>
@@ -21,7 +23,7 @@ struct Entry;
 // The colors of the figure (tools/navigator/painters.py).
 struct Look {
     QString mode, page, ink, thin, faint, accent;
-    int small = 1, large = 2; // pixels for a pixel of a letter
+    int small = 1, large = 2; // pixels for a pixel of a letter: of all text, and of a heading
     double scale = 1;         // of the screen
 };
 
@@ -45,6 +47,11 @@ class Link {
     void menu(QMenu& menu, const QString& id);
 };
 
+// Asks the style again after a property has changed. Qt would give the widget its first font back.
+inline void restyle(QWidget* w) {
+    const auto font = w->font();
+    w->style()->unpolish(w), w->style()->polish(w), w->setFont(font), w->update();
+}
 // Whether this takes its accent color from the style, or is gray since another pane is active.
 void rest(QWidget* w, bool is);
 // The same for a picture. where: the places in it that have the accent.
@@ -59,6 +66,7 @@ class FigurePane : public QWidget {
     ~FigurePane() override;
     std::function<void(QMenu&)> more;              // for a menu beside a body
     std::function<void(const QSize&)> drawn;       // the size of a new figure
+    bool valued = false;                           // the values stand beside it, so a single body does without them
     std::function<void(const QString&)> trouble;
     void draw();
     void active(bool is); // of all panes the one that gets the keys
@@ -95,6 +103,8 @@ class LinePane : public QWidget {
     std::function<void()> grow; // the first snapshot asks for room
     std::function<void(QMenu&)> more; // for the menu of the history
     void note(const QString& text);
+    void resized(); // the letters have another size
+    std::function<void(int)> sized; // somebody wants them larger, or smaller below 0
     void active(bool is);
     int lowest() const; // the height for a short answer
 
@@ -104,6 +114,7 @@ class LinePane : public QWidget {
     QString program;
     Past* past;
     QLabel *prompt, *choices;
+    QHBoxLayout* bottom = new QHBoxLayout; // the prompt and the entry
     Entry* entry;
     QTemporaryDir folder;
     int pictures = 0;
@@ -113,12 +124,15 @@ class LinePane : public QWidget {
     void offer(const QJsonArray& options);
     void put(const QString& body); // a snapshot
     void paste(const QString& file, const QString& body); // a body drawn large
+    int turned = 0;
+    void wheelEvent(QWheelEvent*) override;
 };
 
 // All values of the body that one looks at. A click asks why.
 class ValuesPane : public QWidget {
   public:
     ValuesPane(Link& link, const Look& look);
+    void resized();
     void active(bool is);
 
   private:
