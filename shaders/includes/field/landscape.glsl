@@ -41,10 +41,13 @@ float skyShare(vec3 p) { return exp(-.5*leafAbove(p)); }
 // A good guess at the share of the sun, whose light comes in at a slant.
 float sunShare(vec3 p, vec3 sun) { return exp(-.5*leafAbove(p+sun*4.)/max(.15,sun.y)); }
 
-// The maps end about where the camera was when they were made. All that stands
-// or lies far off leaves them behind long before, slowly and by its distance
-// from here, so neither that edge nor a new map shows.
-float leftMaps(vec3 p) { return shadePlace.w > 1. ? smoothstep(.5,.85,length(p-pc.camPos)/shadePlace.w) : 0.; }
+// The maps reach as far around the place where the camera was when they were
+// made. All that stands or lies far off leaves them before that, slowly and by
+// its distance from here, so neither their edge nor a new map shows. Trees have
+// a function to go over to and start early. Ground has none, so it keeps the
+// shadows of trees as long as the maps are sure to hold them.
+float leftMaps(vec3 p, float from) { return shadePlace.w > 1. ? smoothstep(from,.85,length(p-pc.camPos)/shadePlace.w) : 0.; }
+float leftMaps(vec3 p) { return leftMaps(p,.72); }
 
 // Blue from above, the ground's warm reflection from below, and the green
 // light that leaves pass on to each other. ambient scales all of it.
