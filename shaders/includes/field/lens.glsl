@@ -5,6 +5,10 @@ struct LensPixel {
     uint surface;        // same identity as the field, plus the two flags below
     uint work;           // packed edge mask followed by the physical pixel queue
 };
+// Under the splats of a landscape a pixel holds something else, see
+// splat_resolve.comp: rg the depth of its surface, or 0 for the sky, work the
+// light of the sun behind it by packLight(), or 0, and with that blueRadius the
+// depth of cloud before the sun.
 layout(std430, binding=17) buffer LensProjection {
     uint lensGroups, lensY, lensZ, lensCount, largeEdge;
     LensPixel lens[];
