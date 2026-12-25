@@ -30,7 +30,7 @@ cmake --build build --parallel
 ./build/ray --scene scenes/physics/pendant.scene --inspect
 ```
 
-The first time a scene of a new kind is shown, the driver may compile shaders for a minute or two. The window says so.
+At the first start the driver compiles the shaders of the scene, which may take a minute. The window says so. Ray then compiles those of all other scenes beside the picture, once for each version and driver, and the title counts them.
 
 [![Ray’s editor with the pendant scene open, Explorer on the left and Developer controls on the right](docs/media/workspace-pendant.png)](docs/media/workspace-pendant.png)
 
