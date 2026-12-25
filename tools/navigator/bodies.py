@@ -162,9 +162,11 @@ class Ring(Body):
 
 
 def across(rings, body):
-    """From the inmost edge to the outmost one, in radii of the body, as it stands in a table."""
-    inner, outer = (f"{pick(ring.reach(body)[i] for ring in rings):.2f}" for i, pick in enumerate((min, max)))
-    return rings[0].values["outer"].sign + (inner if inner == outer else f"{inner}-{outer}")
+    """From the inmost edge to the outmost one, in radii of the body, as it stands in a table. Each has its own origin."""
+    inner, outer = min(rings, key=lambda ring: ring.get("inner")), max(rings, key=lambda ring: ring.get("outer"))
+    a, b = f"{inner.reach(body)[0]:.2f}", f"{outer.reach(body)[1]:.2f}"
+    first, last = inner.values["inner"].sign, outer.values["outer"].sign
+    return first + a if a == b and first == last else f"{first}{a}-{last if last != first else ''}{b}"
 
 
 def label(what):

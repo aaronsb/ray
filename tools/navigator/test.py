@@ -333,6 +333,13 @@ class Rings(unittest.TestCase):
         self.assertNotIn("b.ring", wells.table(scope.system))
         self.assertEqual([b.id for b in scope.majors], ["a", "b", "c"])
 
+    def test_each_edge_of_a_ring_has_its_own_origin(self):
+        def row(inner, outer):
+            made = ring("b.r", "b", 15000, 25000)
+            made["inner"]["origin"], made["outer"]["origin"] = inner, outer
+            return [t for t in texts(ringed(made).g) if "2.50" in t]
+        self.assertEqual([row("drawn", "follows"), row("follows", "follows"), row("stated", "drawn")], [["*1.50-=2.50"], ["=1.50-2.50"], ["1.50-*2.50"]])
+
     def test_a_ring_is_shown_at_its_body(self):
         made = ringed(ring("b.ring", "b", 15000, 25000), at="b.ring").map()
         self.assertEqual((made["at"], made["outward"]), ("b.ring", "b"))
