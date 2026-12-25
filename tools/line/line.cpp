@@ -565,6 +565,7 @@ bool Line::finish(const QStringList& all, const QString& from, const QString& pa
     answer = {};
     if (const auto e = entries.begin(all, command, pane); tell) tell({{"entry", e}, {"from", from}});
     hear("line", command);
+    runs = true, asides.clear();
     QString said, why;
     if (word) why = word->run(all, said);
     else if (!Ray::knows(all[0])) why = "There is no word " + all[0] + ". help lists them.";
@@ -572,6 +573,7 @@ bool Line::finish(const QStringList& all, const QString& from, const QString& pa
     hear("refused", why), hear("said", said);
     answer.refused = why, answer.notes = std::exchange(news, {});
     hear("said", answer.notes.join('\n'));
+    runs = false, answer.notes = asides + answer.notes; // these have been heard already
     const auto kind = all[0];
     if (why.isEmpty() && answer.summary.isEmpty()) {
         if (kind != "show" && said.contains("\nbody ")) { // the figure shows what this table says

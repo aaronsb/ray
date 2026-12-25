@@ -284,9 +284,15 @@ def entries(folder):
         # An empty line repeats what somebody typed, and not what a pane did.
         whole.type("")
         until(lambda: len(ended(other.heard())) == 5 and ended(other.heard())[4]["command"] == "set exposure eye", "an empty line repeats what a pane did")
+        # What Ray says to a command stands in its entry, once, and a script hears it as well.
+        whole.type("go p12 coast"), whole.type("go p12 orbit")
+        until(lambda: len(ended(other.heard())) == 7, "going somewhere is no entry")
+        first, second = ended(other.heard())[5:]
+        assert first["notes"].count("Ray starts.") == 1 and second["notes"].count("Ray does this once it has loaded.") == 1, (first, second)
+        assert {"said": "Ray does this once it has loaded.", "from": "ray"} in other.heard()
         late = Visitor(folder / "s", "late")
         now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
-        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
+        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5, 6, 7] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
 
 
 def with_windows(folder):

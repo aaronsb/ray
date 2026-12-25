@@ -45,6 +45,7 @@ class Line {
     // A line from somebody. True unless it was refused. pane: which one sent it, if nobody typed it.
     bool take(const QString& text, const QString& from, const QString& pane = {});
     void cancel(const QString& from); // the command that waits for an answer
+    void aside(const QString& text) { if (runs) asides << text; } // what Ray says while a command runs belongs to its entry
     QString prompt() const; // the question of the command that waits, with its options
     // What Tab makes of a line, and the names that are possible if there are several.
     std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
@@ -116,6 +117,8 @@ class Line {
     bool finish(const QStringList& all, const QString& from, const QString& pane);
     Entries entries;
     Answer answer; // of the command that runs
+    bool runs = false;
+    QStringList asides;
     QString outline() const; // the system in a few words
     QString help(const QStringList& about) const;
 };
