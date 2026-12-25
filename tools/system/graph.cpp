@@ -191,7 +191,7 @@ std::vector<std::string> System::conflicts() {
     const auto number = [&](Body& b, const char* name) { return get(b, name).number; };
     Body& s = star();
     if (s.stated.count(named::foundPull) != s.stated.count(named::foundPeriod)) out.push_back(std::string("a list is complete down to a pull and up to a period, so ") + named::foundPull + " and " + named::foundPeriod + " count only together");
-    if (number(s, "age") > number(s, "life")) out.push_back("the star is older than it can get");
+    if (number(s, "age") > number(s, "life")) out.push_back("the star is older than the time it burns hydrogen, and the generator knows no later life");
     for (Body* b : bodies()) {
         if (number(*b, "mass") <= 0 || number(*b, "radius") <= 0) out.push_back(b->id + " has no mass or no size");
         for (const auto& [name, limits] : b->limits) if (const Value& v = get(*b, name); v.is() && !v.isText && !limits.hold(v.number)) out.push_back(b->id + "." + name + " lies outside of its limits, since it " + (v.origin == Origin::Follows ? "follows from other values" : "was stated"));

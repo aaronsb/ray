@@ -420,6 +420,7 @@ static void limits(long many) {
     }
     check(inside > 0 && std::abs(mean / double(all) - reference / double(inside)) < 4 * .4 / std::sqrt(double(inside)), "limits do not cut the odds, they change them");
     check(std::abs(double(below) / double(all) - .5) < 2 / std::sqrt(double(all)), "masses between limits do not spread as their odds say"); // evenly in the logarithm: half of them under 4
+    { const Read known = fromLines("{\"id\":\"b\",\"mass\":5,\"view\":{\"value\":null,\"most\":89,\"unit\":\"degree\"}}\n"); System held(known.seed, known.statements); check(asLines(held).find("\"most\":89") != std::string::npos, "a limit is lost where its row is not shown"); }
     bool wrong = false;
     try { fromLines("{\"id\":\"b\",\"mass\":{\"value\":null,\"least\":3,\"most\":2}}"); } catch (const std::exception&) { wrong = true; }
     check(wrong, "least above most is taken");

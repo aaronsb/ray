@@ -73,6 +73,8 @@ double waterLimit(double kelvin, double sun, double a, double b, double c, doubl
 }
 double smooth(double from, double to, double x) { const double t = std::clamp((x - from) / (to - from), 0., 1.); return t * t * (3 - 2 * t); }
 
+// Light of a star that burns hydrogen, in Suns.
+double burning(double m) { return m < .43 ? .23 * std::pow(m, 2.3) : m < 2 ? std::pow(m, 4) : 1.4 * std::pow(m, 3.5); }
 // The color of a glowing body as a screen shows it, the strongest part at full.
 std::string glowing(double kelvin) {
     const double t = std::clamp(kelvin, 1667., 25000.), a = 1e3 / t, x = t < 4000 ? -.2661239 * a * a * a - .2343589 * a * a + .8776956 * a + .179910 : -3.0258469 * a * a * a + 2.1070379 * a * a + .2226347 * a + .240390;
@@ -283,13 +285,14 @@ std::vector<Rule> rules() {
         {"mass", "earth", Star, "odds: stars that live now, born evenly over 10 billion years, .08 to 8 Suns (births after Kroupa 2001)", [](Ask& a) { return livingStar(a.dice()) * sunMass; }},
         {"metals", "dex", Star, "odds: a bell curve of width .2 around the Sun, as nearby (Casagrande and others 2011)", [](Ask& a) { return .2 * bell(a.dice()); }},
         {"luminosity", "sun", Star, "from mass, on the main sequence (Salaris and Cassisi 2005)", [](Ask& a) {
-            const double m = a("mass") / sunMass; return m < .43 ? .23 * std::pow(m, 2.3) : m < 2 ? std::pow(m, 4) : 1.4 * std::pow(m, 3.5); }},
+            return burning(a("mass") / sunMass); }},
         {"radius", "earth", Star, "from mass, on the main sequence: mass^.8, above one Sun mass^.57", [](Ask& a) {
             const double m = a("mass") / sunMass; return sunRadius * std::pow(m, m < 1 ? .8 : .57); }},
         {"temperature", "K", Star, "from light and radius (Stefan and Boltzmann)", [](Ask& a) { return sunlike * std::pow(a("luminosity") / std::pow(a("radius") / sunRadius, 2), .25); }},
         {"color", "", Star, "from temperature, as a black body on a screen (Kim and others 2002)", [](Ask& a) { return glowing(a("temperature")); }},
         {"life", "Gyr", Star, "fuel over what is burnt: a tenth of the hydrogen in a star like the Sun, nearly all of it below .15 Suns, which mix all through (Adams and others 2004)", [](Ask& a) {
-            const double m = a("mass") / sunMass; return 10 * m / a("luminosity") * (1 + 8 * (1 - smooth(std::log(.15), std::log(.45), std::log(m)))); }},
+            // A stated light may be that of a star in old age, which burnt less all its life.
+            const double m = a("mass") / sunMass; return 10 * m / (a.stated("luminosity") ? burning(m) : a("luminosity")) * (1 + 8 * (1 - smooth(std::log(.15), std::log(.45), std::log(m)))); }},
         {named::view, "degree", Star, "between the axis of the paths and the line of sight, 90 is edge-on. From a planet that knows it, else odds: its cosine evenly from 0 to 1, less where a planet would be a star or two would not stay apart", viewOfStar, watched},
         {named::foundPull, "m/s", Star, "stated: the weakest pull on the star that the list of its planets covers", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::foundPull)},
         {named::foundPeriod, "day", Star, "stated: the longest period that the list covers", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::foundPeriod)},
@@ -306,10 +309,12 @@ std::vector<Rule> rules() {
             const double t = a("temperature"); a.note(t < 2600 || t > 7200, "holds for stars of 2600 to 7200 K"); return waterLimit(t, .356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16); }},
 
         // ---- What each offers to things that may grow around it
-        {"inner-edge", "au", Star, "where the gas turned with the young star and the disk ended, once in 2 days. The 2 days are a free choice: the innermost planet of TRAPPIST-1 has 1.5", [](Ask& a) { return .031 * std::cbrt(a("mass") / sunMass); }},
+        {"inner-edge", "au", Star, "where the gas turned with the young star and the disk ended, once in 2 days. The 2 days are a free choice: the innermost planet of TRAPPIST-1 has 1.5. Around a star that has swollen, twice its radius", [](Ask& a) {
+            return std::max(.031 * std::cbrt(a("mass") / sunMass), 2 * a("radius") * earthRadius / au); }},
         {"outer-edge", "au", Star, "odds: the size of its disk of dust, 59 for the Sun, by mass^.58, with a scatter of .3 dex (Andrews and others 2018)", [](Ask& a) {
             return 59 * std::pow(a("mass") / sunMass, .58) * std::pow(10, .3 * std::clamp(bell(a.dice()), -2.5, 2.5)); }},
-        {"inner-edge", "au", Planet, "twice the distance at which it tears a moon of 2 g/cm3 apart (Roche)", [](Ask& a) { return 2 * 2.44 * a("radius") * earthRadius / au * std::cbrt(a("density") / 2); }},
+        {"inner-edge", "au", Planet, "twice the distance at which it tears a moon of 2 g/cm3 apart (Roche), at least one and a half radii", [](Ask& a) {
+            return a("radius") * earthRadius / au * std::max(1.5, 2 * 2.44 * std::cbrt(a("density") / 2)); }},
         {"outer-edge", "au", Planet, "half of what the star leaves it is the limit (Domingos and others 2006). Moons grow within a tenth of that, or 40 radii", [](Ask& a) {
             const double most = .49 * a("hill"); return std::min(most, std::max(.1 * most, 40 * a("radius") * earthRadius / au)); }},
         {"moon-matter", "earth", Planet, "2 ten thousandths of a planet with a hull of hydrogen (Canup and Ward 2006). For others a fiftieth, thrown out by a blow (Canup 2004)", [](Ask& a) {

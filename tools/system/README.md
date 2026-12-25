@@ -37,7 +37,7 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 
 ## Real stars and planets
 
-What is known about a real system is stated, and the generator draws the rest. Three things that observers bring along have rows of their own. A plain seed does not show them.
+What is known about a real system is stated, and the generator draws the rest. Such a file needs a `seed` of its own on the line of the star, for example made from its name. Without one it is seed 1, and all such stars get the same dice. Three things that observers bring along have rows of their own. A plain seed does not show them.
 
 - **`least-mass`** is what the pull on a star gives: the mass times the sine of the angle between the axis of the path and our line of sight. The star has one such angle, **`view`**, for all its planets: 90 degrees is edge-on. The mass follows from both.
 - **`view` is drawn once,** with its cosine spread evenly, as for paths that lie any way in space. The smallest angles are left out if a planet would weigh more than 13 Jupiters or two neighbors would not stay apart, and `--why star.view` says so. If a planet has a `view` of its own, a true mass beside the least one, or `"transits":"yes"`, no dice are rolled, and its angle counts for the others too.
