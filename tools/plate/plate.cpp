@@ -406,7 +406,7 @@ int main(int count, char** words) {
                 double lit = std::max(0., dot(n, sun)) * ramp(-.05, .12, facing);
                 if (look.bands > 0) lit = std::pow(lit, .85) * (.55 + .45 * std::max(0., normal[2])); // light goes into gas and comes out again
                 light = tint * glow * (lit + .012);
-                if (smooth > 0 && air && tint[2] < .3) light = light + glow * (.25 * smooth * std::pow(std::max(0., dot(unit(sun + V{0, 0, 1}), normal)), 90));
+                if (smooth > 0 && air && tint[2] < .3) light = light + glow * (.05 * smooth * std::pow(std::max(0., dot(unit(sun + V{0, 0, 1}), normal)), 45)); // the glint, weak enough not to pass for ice
             }
         }
         if (air) {
