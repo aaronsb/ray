@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "focus.h"
+#include "frame_log.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
@@ -645,6 +646,7 @@ private:
     bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
+    FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     struct LiveFall; // see live_fall.h

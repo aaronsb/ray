@@ -37,8 +37,9 @@ def display():
     with tempfile.TemporaryDirectory() as folder:
         Path(folder, "kwinrulesrc").write_text(f"[General]\nOrder=size\n\n[size]\nDescription=size\nsize={WINDOW}\nsizerule=2\ntypes=1\nwmclassmatch=0\n")
         name = f"ray-explainer-{os.getpid()}"
+        # With settings of its own, it would write KDE's list of programs anew in ~/.cache, and the real desktop would wait for that.
         run = subprocess.Popen(["dbus-run-session", "--", "kwin_wayland", "--virtual", "--width", "1920", "--height", "1200", "--no-lockscreen",
-                                "--no-global-shortcuts", "--socket", name], env=dict(os.environ, XDG_CONFIG_HOME=folder),
+                                "--no-global-shortcuts", "--socket", name], env=dict(os.environ, XDG_CONFIG_HOME=folder, KDESYCOCA=f"{folder}/ksycoca"),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             socket = Path(os.environ["XDG_RUNTIME_DIR"], name)
