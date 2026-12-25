@@ -45,6 +45,19 @@ def test_order(directory):
     assert rows[0] and turns == 1, "bank and wall are out of order in the water"
 
 
+def test_distant_forest(directory):
+    # Forest and clouds are splats, laid over the picture after the mirror has
+    # read them. Still water shows them as they stand above it, where they are
+    # far away. The mirror has to read their images as splat_resolve.comp does.
+    image = capture(directory, lake(0, "(camera (at 1500 141.3 -2520) (target 1530 139 -2760))"), 90).convert("L")
+    pixel, horizon = 30 / 24 * image.height, image.height * (.5 - 2.3 / 241.9 * 30 / 24)
+    for low, high in ((.016, .036), (.036, .064), (.064, .096)):
+        band = lambda a, b: ImageStat.Stat(image.crop([round(.25 * image.width), round(horizon + a * pixel), round(.33 * image.width), round(horizon + b * pixel)])).mean[0]
+        above, below = band(-high, -low), band(low, high)
+        print("forest and clouds %.0f, their image %.0f" % (above, below))
+        assert .8 < below / above < 1.2, "the water shows splats that differ from those above it"
+
+
 def test_grain(directory):
     # In wind each pixel mirrors a wide piece of the world. Taken by chance
     # that was grain of 16 steps.
@@ -63,5 +76,5 @@ def test_grain(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        for test in (test_order, test_grain):
+        for test in (test_order, test_distant_forest, test_grain):
             test(Path(temp))
