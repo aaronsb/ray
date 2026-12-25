@@ -78,6 +78,7 @@ class Reading(unittest.TestCase):
         given = system(found, weighed)
         self.assertEqual([b.says("mass") for b in given.bodies], ["^1.19e25", "1.19e25"])
         self.assertIn("^ from a least mass that is given", wells.table(given))
+        self.assertFalse(any("least mass" in t for t in texts(Scope(given).g)))  # that table has no masses
 
     def test_the_makers_of_the_data_are_named(self):
         given = system(body("a", "planet"), sources=[{"name": "A list", "credit": "Lists by A."}, {"name": "B"}], title="x")
@@ -235,7 +236,7 @@ class OneFigure(unittest.TestCase):
         real = kept()  # with every sign that the legend can have
         for b in real.bodies:
             b.made_up, b.placed = b.id != "p9", b.id == "p9"
-        real.bodies[2].values["mass"].sign, real.bodies[2].values["radius"].note = "^", "beyond"
+        real.bodies[2].values["light"].sign, real.bodies[2].values["radius"].note = "<", "beyond"
         scope = Scope(real, width=960)
         self.assertLessEqual({"not known, made up", "distance cut out"}, set(texts(scope.g)))
         self.fits(scope, 960)

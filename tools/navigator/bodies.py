@@ -141,9 +141,9 @@ def used(bodies):
     return [what for what in (*WORDS, *QUANTITIES) if any(what in b.values for b in bodies)]
 
 
-def explained(bodies):
-    """The signs that stand at the values of these bodies, each with its meaning."""
-    values = [value for b in bodies for value in b.values.values() if value]
+def explained(bodies, shown=(*WORDS, *QUANTITIES)):
+    """The signs that stand at the shown values of these bodies, each with its meaning."""
+    values = [b.values[what] for b in bodies for what in shown if b.values.get(what)]
     signs = {value.sign for value in values}
     out = ["no sign: given", "* drawn from the seed", "= follows from the others"]
     if FROM_LEAST in signs:

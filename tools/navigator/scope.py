@@ -344,12 +344,12 @@ class Scope:
         g = self.g
         g.line(LEFT, y + 4, self.right, y + 4)
         y += 18
-        shown = ["class", "air", "water", "radius", "light", "day", "tilt"]
+        self.shown = ["class", "air", "water", "radius", "light", "day", "tilt"]
         if not any("water" in body.values for body, _ in self.columns):
-            shown.remove("water")
+            self.shown.remove("water")
         for body, x in self.columns:
             g.text(x, y, body.name, "middle", style="b")
-        for what in shown:
+        for what in self.shown:
             y += 17
             g.text(LEFT, y, label(what), color="thin", style="i")
             for body, x in self.columns:
@@ -414,7 +414,7 @@ class Scope:
                 lowest = max(lowest, 2 * radius - 20)
 
         y += 22 + lowest
-        y = g.paragraph(LEFT, y, "   ".join(explained([body for body, _ in self.columns])), self.right - LEFT, "thin") - 15
+        y = g.paragraph(LEFT, y, "   ".join(explained([body for body, _ in self.columns], self.shown)), self.right - LEFT, "thin") - 15
         if not self.plates:
             y += 18
             g.text(LEFT, y, "The empty squares wait for their pictures.", color="thin")
