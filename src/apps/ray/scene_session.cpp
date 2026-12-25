@@ -262,6 +262,19 @@ bool SceneSession::command(const QJsonArray& args) {
     }
     if (op == "reload")
         return open(path) || refuse(tr("The scene could not be loaded and stays as it was."));
+    if (op == "scene") {
+        const QDir root(QStringLiteral(RAY_SCENE_DIR));
+        if (args.size() == 1) {
+            printf("%s", qPrintable(sceneList(root, path, columns ? columns() : 100)));
+            fflush(stdout);
+            if (!direct) statusBar()->showMessage(tr("The terminal lists the scenes"), 8000);
+            return true;
+        }
+        if (const auto now = here ? here() : commands::Here{}; now.exporting) return refuse(commands::noEffect(args, now));
+        const auto found = findScene(args[1].toString(), root);
+        if (found.file.isEmpty()) return refuse(found.problem);
+        return open(found.file) || refuse(tr("%1 did not open, and the scene stays as it was.").arg(found.file));
+    }
     if (op == "copy-address") {
         const auto text = address ? address() : QString();
         if (text.isEmpty()) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));
