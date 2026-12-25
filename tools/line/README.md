@@ -22,23 +22,26 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `at BODY`, `up` | look at a body, or at what it circles |
 | `state BODY.PROPERTY VALUE` | state one value, and what depends on it follows |
 | `why BODY.PROPERTY` | where a value comes from |
+| `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
 | `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file |
 | `sort well`, `sort orbit` | the order of the table |
 | `undo` | take back the last change |
 | `go BODY PLACE` | send Ray to a place on the body for which it stands in |
 | `navigator` | open a window. There can be several |
-| `help`, `quit` | |
+| `ray COMMAND` | a command of Ray |
+| `help [WORD]`, `quit` | |
 
 - **A word that lacks something asks for it.** `state` asks for the body, the property and the value, and the first letters are enough for an answer. A click on a body answers as well. An empty line or Escape ends the question.
 - **An empty line repeats** the last command. Tab completes words, bodies and properties in the terminal.
 - **The history is a script.** Clicks and answers stand in it as whole commands.
-- **Ray's own commands** work here too, and `scene NAME` starts Ray. The program ends at its start if one of its words is also one of Ray's.
+- **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
+- **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.
 - **A script** ends with code 1 if anything in it was refused.
 
 ## Who holds what
 
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
-- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, which may arrive later.
+- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body of the system at the beginning. They may arrive later. A body that has changed since shows none.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## Over the socket
@@ -46,12 +49,13 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
 ```json
-{"now":{"seed":"190","at":"star","sort":"well","stated":{},"bodies":[],"history":[],"prompt":"","asks":"","options":[],"shown":"","places":[],"plates":"","running":false}}
+{"now":{"seed":"190","at":"star","sort":"well","stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"shown":"","places":[],"plates":"","running":false}}
 {"line":"at p4","from":"navigator"}
 {"changed":"at","to":"p4"}
 {"prompt":"state which body?","asks":"body","options":["star","p9"]}
 {"said":"p4.mass: 0.03571 earth, drawn -> 2 earth, stated","from":"terminal"}
 {"refused":"There is no body p99.","from":"terminal"}
+{"picture":"/tmp/.../1-p4-dark.png","of":"p4","text":"the same as a table"}
 {"ray":"a line that Ray has printed"}
 ```
 
@@ -59,10 +63,11 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 
 ## What ties it to Ray
 
-[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [main.cpp](main.cpp) borrows the prompt from `terminal.cpp`. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
+[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [screen.cpp](screen.cpp) borrows the prompt from `terminal.cpp`. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
 
 ## What it does not do yet
 
 - `go` jumps. Ray shows only its own planet, which stands in for the body that `--shown` names.
 - There is no standpoint map of a generated body.
+- The window does not show snapshots, only the terminal.
 - In the window, the options of a question are shown and cannot be clicked, and Tab does not complete.

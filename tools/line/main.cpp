@@ -2,55 +2,30 @@
 // the terminal, from a script and from a local socket, and tells everybody on
 // that socket what changed, one JSON object on a line. Windows are programs of
 // their own: they can end, or be ended, without this one.
-#include "../../src/apps/ray/terminal.h" // for the prompt alone
+#include "figure.h"
 #include "line.h"
 #include "ray.h"
+#include "screen.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileSystemWatcher>
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
 #include <QSocketNotifier>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <csignal>
 #include <memory>
-#include <termios.h>
 #include <unistd.h>
 
 namespace {
 QByteArray json(const QJsonObject& o) { return QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n"; }
 int wake[2]; // a signal arrives as a byte, since a handler may do little else
 void stop(int) { [[maybe_unused]] const auto n = write(wake[1], "", 1); }
-
-// Standard output, with the line that somebody types always below it.
-struct Screen {
-    bool typing = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
-    stats::Prompt prompt;
-    std::function<QString()> asks;
-    termios usual{};
-    Screen() {
-        typing = typing && !tcgetattr(STDIN_FILENO, &usual);
-        if (!typing) return;
-        auto now = usual;
-        now.c_lflag &= ~tcflag_t(ICANON | ECHO);
-        tcsetattr(STDIN_FILENO, TCSANOW, &now);
-    }
-    ~Screen() {
-        if (typing) printf("\r\x1b[J"), fflush(stdout), tcsetattr(STDIN_FILENO, TCSANOW, &usual);
-    }
-    void say(QString text) {
-        while (text.endsWith('\n')) text.chop(1);
-        printf("%s%s\n", typing ? "\r\x1b[J" : "", qPrintable(text));
-        draw();
-    }
-    void draw() {
-        if (typing) printf("\r\x1b[J%s", prompt.show(std::max(20, stats::Terminal::width()), true).c_str());
-        fflush(stdout);
-    }
-};
 
 } // namespace
 
@@ -72,13 +47,12 @@ int main(int argc, char** argv) {
                         {"window", "The program of the navigator's window.", "file", beside + "ray_navigator"},
                         {"ray", "The program of Ray.", "file", QStringLiteral(LINE_ROOT "/build/ray")}});
     options.process(app);
-    if (const auto both = Line::clashes(); !both.isEmpty()) return fprintf(stderr, "Ray has the same words: %s\n", qPrintable(both.join(", "))), 2;
 
     Screen screen;
     Line line;
     const bool plain = options.isSet("json");
     bool refused = false, over = false; // over: nothing more comes on standard input
-    line.shown = options.value("shown"), line.plates = options.isSet("plates") ? QDir(options.value("plates")).absolutePath() : QString();
+    line.shown = options.value("shown");
     line.generate = [&](const QStringList& arguments, const QByteArray& input) {
         QProcess run;
         run.start(options.value("generator"), arguments);
@@ -88,6 +62,32 @@ int main(int argc, char** argv) {
         if (!run.waitForFinished(20000)) return run.kill(), run.waitForFinished(), Line::Ran{1, {}, "The generator takes too long."};
         const bool good = run.exitStatus() == QProcess::NormalExit && !run.exitCode();
         return Line::Ran{good ? 0 : 1, run.readAllStandardOutput(), run.readAllStandardError()};
+    };
+
+    QTemporaryDir own; // figures, and what belongs to them
+    QDir(own.path()).mkdir("plates");
+    // The pictures are those of the system at the beginning. A body that is no
+    // longer as it was has none.
+    const auto pictures = options.isSet("plates") ? QDir(options.value("plates")).absolutePath() : QString();
+    line.pictures = [&](const QStringList& bodies) {
+        if (pictures.isEmpty()) return QString();
+        const QDir to(own.filePath("plates"));
+        for (const auto& old : to.entryList(QDir::Files | QDir::System)) QFile::remove(to.filePath(old));
+        for (const auto& id : bodies)
+            if (const QFileInfo file(pictures + "/" + id + ".png"); !id.contains('/') && file.isFile()) QFile::link(file.filePath(), to.filePath(id + ".png"));
+        return to.path();
+    };
+    int snapshots = 0;
+    line.snapshot = [&](const QJsonObject& now, const QString& of, QString& png) -> QString {
+        const auto name = own.filePath(QString("%1-%2").arg(++snapshots).arg(QString(of).replace('/', '_')));
+        if (const auto why = figure::write(name + ".jsonl", now); !why.isEmpty()) return why;
+        QProcess run;
+        run.start("python3", figure::arguments(options.value("draw"), name + ".jsonl", of, "dark", screen.pictures ? screen.width() : 1280, now["plates"].toString(), name));
+        if (!run.waitForFinished(20000)) return run.kill(), run.waitForFinished(), "The figure cannot be drawn: " + run.errorString();
+        QFile::remove(name + ".jsonl");
+        if (run.exitCode()) return QString::fromUtf8(run.readAllStandardError()).trimmed().section('\n', -1);
+        png = name + "-dark.png";
+        return {};
     };
 
     // Everybody on the socket gets all of it now, and each change later.
@@ -103,6 +103,11 @@ int main(int argc, char** argv) {
         else if (change.contains("line")) screen.say("> " + change["line"].toString());
         for (const char* key : {"said", "refused", "ray"})
             if (change.contains(key)) screen.say(change[key].toString());
+        if (change.contains("picture")) {
+            const auto png = change["picture"].toString();
+            if (screen.pictures) screen.show(png);
+            else screen.say(change["text"].toString() + "\n" + png);
+        }
         if (change.contains("prompt")) !line.prompt().isEmpty() ? screen.say(line.prompt()) : screen.draw();
     };
     line.tell = hear;
@@ -126,6 +131,12 @@ int main(int argc, char** argv) {
         windows.back()->start(options.value("window"), {"--socket", server.fullServerName(), "--draw", options.value("draw")});
         return {};
     };
+    QFileSystemWatcher arrivals; // pictures may come one after another
+    QTimer soon;
+    soon.setSingleShot(true), soon.setInterval(150);
+    soon.callOnTimeout([&] { line.renew(); });
+    if (!pictures.isEmpty()) arrivals.addPath(pictures);
+    QObject::connect(&arrivals, &QFileSystemWatcher::directoryChanged, &soon, [&] { soon.start(); });
 
     const auto folder = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     const auto name = options.isSet("socket") ? options.value("socket") : folder + QString("/ray-line-%1").arg(QCoreApplication::applicationPid());
@@ -194,6 +205,8 @@ int main(int argc, char** argv) {
 
     if (options.isSet("scene") && !line.take("scene " + options.value("scene"), "start")) return 1;
     if (options.isSet("navigator")) line.take("navigator", "start");
+    if (!screen.early.isEmpty())
+        for (const auto& text : screen.prompt.type(screen.early.toStdString())) one(QString::fromStdString(text));
     screen.draw();
     app.exec();
     for (auto& w : windows) end(*w);

@@ -57,6 +57,26 @@ Line::Line() {
              said = "Ray's own planet stands in for " + shown + ".";
              return ray->go(place);
          }},
+        {"snapshot", "snapshot [BODY] [> FILE]", "Put the figure of a body into the history, as things are now. It stays as it was. > FILE keeps the picture.", none,
+         [this](const QStringList& w, QString&) -> QString {
+             auto rest = w.mid(1);
+             QString file;
+             if (const auto to = rest.indexOf(">"); to >= 0) {
+                 file = rest.mid(to + 1).join(' '), rest = rest.mid(0, to);
+                 if (file.isEmpty()) return "snapshot > needs the name of a file.";
+                 if (!file.endsWith(".png", Qt::CaseInsensitive)) return "A snapshot is a .png file.";
+                 if (QFile::exists(file)) return file + " exists already.";
+             }
+             const auto of = rest.value(0, state.at);
+             if (!body(of)) return "There is no body " + of + ".";
+             if (!snapshot) return "Nothing here can draw.";
+             QString png;
+             if (const auto why = snapshot(everything()["now"].toObject(), of, png); !why.isEmpty()) return why;
+             if (!file.isEmpty() && !QFile::copy(png, file)) return file + " cannot be written.";
+             const auto table = make(state, {"--table", "--at", of});
+             if (tell) tell({{"picture", png}, {"of", of}, {"text", QString::fromUtf8(table.out).trimmed()}});
+             return {};
+         }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
          [this](const QStringList& w, QString& said) -> QString {
@@ -129,6 +149,12 @@ Line::Line() {
          }},
         {"navigator", "navigator", "Open a window with the figure. There can be several.", none,
          [this](const QStringList&, QString&) { return openNavigator ? openNavigator() : "There is no display here."; }},
+        {"ray", "ray COMMAND", "A command of Ray, whatever its word. A word that is not one of these goes there by itself.",
+         [](const QStringList& w) { return w.size() < 2 ? Ask{"ray which command?", "", Ray::words()} : Ask{}; },
+         [this](const QStringList& w, QString&) -> QString {
+             if (!Ray::knows(w[1])) return "Ray has no word " + w[1] + ". help ray lists them.";
+             return ray ? ray->run(w.mid(1).join(' ')) : "Ray is not here.";
+         }},
         {"help", "help [WORD]", "All words, or one of them. help ray lists those of Ray.", none,
          [this](const QStringList& w, QString& said) -> QString {
              said = help(w.mid(1));
@@ -151,14 +177,6 @@ QStringList Line::ids() const {
     QStringList all;
     for (const auto& b : bodies) all << b.id;
     return all;
-}
-
-QStringList Line::clashes() {
-    QStringList both;
-    const Line line;
-    for (const auto& w : line.words)
-        if (Ray::words().contains(w.name)) both << w.name;
-    return both;
 }
 
 QString Line::read(State& to, const QString& name) {
@@ -198,9 +216,11 @@ QString Line::change(const State& wanted, QString& said) {
     const auto ran = make(next);
     if (ran.code) return QString::fromUtf8(ran.error).trimmed();
     std::vector<Body> made;
+    QJsonArray speaks;
     for (const auto& line : ran.out.split('\n')) {
         const auto o = QJsonDocument::fromJson(line).object();
         if (o.contains("id")) made.push_back({o["id"].toString(), o["parent"].toString(), o["kind"].toString(), o});
+        else if (!o.isEmpty()) speaks << o;
     }
     if (made.empty()) return "The generator made nothing.";
     // A statement can push away the body that one looks at.
@@ -211,7 +231,10 @@ QString Line::change(const State& wanted, QString& said) {
     while (said.endsWith('\n')) said.chop(1);
     const auto was = json();
     if (!(next == state)) before.push_back(state);
-    state = next, bodies = std::move(made);
+    state = next, bodies = std::move(made), about = speaks;
+    if (first.isEmpty())
+        for (const auto& b : bodies) first[b.id] = b.data;
+    findPlates();
     // One line for each thing that is not as it was.
     const auto is = json();
     for (const auto& key : is.keys())
@@ -220,12 +243,23 @@ QString Line::change(const State& wanted, QString& said) {
     return {};
 }
 
+void Line::findPlates() {
+    QStringList same;
+    for (const auto& b : bodies)
+        if (first.value(b.id) == b.data) same << b.id;
+    if (pictures) plates = pictures(same);
+}
+void Line::renew() {
+    findPlates();
+    if (tell) tell({{"changed", "plates"}, {"to", plates}});
+}
+
 QJsonObject Line::json() const {
     QJsonObject stated;
     for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
     QJsonArray all;
     for (const auto& b : bodies) all << b.data;
-    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"bodies", all}};
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", all}};
 }
 QJsonObject Line::everything() const {
     auto o = json();

@@ -1,12 +1,16 @@
 """The command line over a generated system, driven by text alone. Scripts stand in for Ray and the navigator's window, so it needs no display."""
+import base64
+import fcntl
 import json
 import os
 import pty
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from pathlib import Path
 
@@ -78,7 +82,8 @@ def by_text():
 
     # What is wrong is refused with a reason, and changes nothing.
     for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
-                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go p12 coast": "none of these", "undo": "nothing to take back"}.items():
+                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go p12 coast": "none of these", "undo": "nothing to take back",
+                          "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png"}.items():
         lines = script(wrong + "\n", code=1)
         assert reason in all_of(lines, "refused")[-1] and all_of(lines, "refused")[-1], (wrong, lines)
         assert len(changed(lines, "bodies")) == 1, wrong
@@ -89,6 +94,15 @@ def by_text():
         again = script("\n".join(all_of(first, "line")) + "\n")
         for key in ("bodies", "at", "seed", "stated", "sort"):
             assert changed(first, key)[-1:] == changed(again, key)[-1:], key
+        # A snapshot stays as it was, and looks at another body without going there.
+        lines = script(f"snapshot p12 > {folder}/before.png\nstate p12.mass 30\nsnapshot p12 > {folder}/after.png\n")
+        assert all_of(lines, "of") == ["p12", "p12"] and changed(lines, "at") == ["star"], lines[-1]
+        before, after = Path(folder, "before.png").read_bytes(), Path(folder, "after.png").read_bytes()
+        assert before[:4] == after[:4] == b"\x89PNG" and before != after
+        assert "7,783" not in all_of(lines, "text")[0] and all_of(lines, "text")[0] != all_of(lines, "text")[1]
+        assert "exists" in all_of(script(f"snapshot > {folder}/before.png\n", code=1), "refused")[-1]
+        assert Path(folder, "before.png").read_bytes() == before, "a snapshot has written over a file"
+
         kept = Path(folder, "kept.jsonl")
         first = script(f"state p12.mass 2\nkeep {kept}\nload {kept}\n")
         assert value(first, "p12", "mass")["value"] == 2 and changed(first, "stated")[-1] == {}
@@ -193,6 +207,8 @@ def with_windows(folder):
         until(lambda: any("stands in for p12" in a.get("said", "") for a in click.heard()), "nothing says that this is not p12")
         whole.type("turn 90")
         until(lambda: '["turn",90]\n' in whole.read("ray.in"), "Ray's own words do not reach it")
+        whole.type("ray turn 70")
+        until(lambda: '["turn",70]\n' in whole.read("ray.in"), "Ray cannot be asked by name")
         click.send("go p4 coast")
         until(lambda: any("only p12" in a.get("refused", "") for a in click.heard()), "one can go to a body that Ray does not show")
         whole.type("screenshot")
@@ -257,6 +273,11 @@ def two_navigators(folder):
             (folder / "p4.m1.png").write_bytes((ROOT / "docs/media/system-navigator.png").read_bytes())
             (folder / "p4.m1.png").rename(plates / "p4.m1.png")
             one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
+            # It shows the body as it was, so it goes when the body changes.
+            whole.type("state p4.m1.mass .02")
+            one.follows("p4.m1", plates=0), two.follows("p4.m1", plates=0)
+            whole.type("undo")
+            one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
         finally:
             one.close(), two.close()
 
@@ -269,27 +290,40 @@ def killed(folder):
         until(lambda: not any(alive(p) for p in whole.pids("ray") + whole.pids("window")), "windows outlive a killed parent")
 
 
-def in_a_terminal():
+def in_a_terminal(pictures):
     pid, screen = pty.fork()
     if not pid:
         os.execv(BUILD / "ray_line", ["ray_line", str(KEPT)])
     os.set_blocking(screen, False)
     seen = b""
 
+    def look():
+        nonlocal seen
+        try:
+            seen += os.read(screen, 1 << 16)
+        except BlockingIOError:
+            pass
+
     def shows(text, what):
         nonlocal seen
-
-        def look():
-            nonlocal seen
-            try:
-                seen += os.read(screen, 1 << 16)
-            except BlockingIOError:
-                pass
-            return text in seen
-        until(look, what)
+        until(lambda: look() or text in seen, what)
         seen = seen[seen.index(text) + len(text):]
 
+    fcntl.ioctl(screen, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 150, 1500, 1000))
+    shows(b"\x1b[c", "it does not ask what the terminal can")
+    os.write(screen, (b"\x1b_Gi=31;OK\x1b\\" if pictures else b"") + b"\x1b[?62;c")
     shows(b"ype a command", "no prompt")
+    os.write(screen, b"snapshot p4\r")
+    if pictures:
+        shows(b"\x1b_Ga=T,f=100", "no picture")
+        until(lambda: look() or b"m=0;" in seen and b"\x1b\\" in seen[seen.index(b"m=0;"):], "the picture does not end")
+        whole = seen[:seen.index(b"\x1b\\", seen.index(b"m=0;"))]
+        parts = [part.split(b";", 1)[1] for part in whole.split(b"\x1b\\")]
+        picture = base64.b64decode(b"".join(parts))
+        assert picture[:4] == b"\x89PNG" and struct.unpack(">I", picture[16:20])[0] == 1500, "the picture is not as wide as the terminal"
+        shows(b"ype a command", "no prompt after a picture")
+    else:
+        shows(b"-dark.png", "no file for a terminal without pictures")
     os.write(screen, b"at p4.m\t")
     shows(b"p4.m1", "Tab shows no names")
     os.write(screen, b"1\r")
@@ -305,7 +339,8 @@ def in_a_terminal():
 
 def main():
     by_text()
-    in_a_terminal()
+    in_a_terminal(True)
+    in_a_terminal(False)
     for part in (by_socket, with_windows, two_navigators, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))

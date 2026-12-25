@@ -14,7 +14,7 @@ add_subdirectory(../system generator)
 
 # These three files are Ray's, and are all that ties this folder to it (README.md).
 set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp ${ROOT}/src/apps/ray/stats.cpp)
-add_executable(ray_line main.cpp line.cpp ray.cpp ${SHARED})
+add_executable(ray_line main.cpp line.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")
 target_link_libraries(ray_line PRIVATE Qt6::Gui Qt6::Network)
 add_executable(ray_navigator window.cpp)

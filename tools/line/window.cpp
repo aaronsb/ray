@@ -1,12 +1,11 @@
 // A window on the command line. It holds nothing of its own: every click sends
 // a line of text, and it draws what the line says there is. Another program
 // draws the figure and tells what lies where.
+#include "figure.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QCommandLineParser>
 #include <QFile>
-#include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QFontDatabase>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -121,9 +120,9 @@ int main(int argc, char** argv) {
     auto* all = new QWidget;
     auto* rows = new QVBoxLayout(all);
     rows->setContentsMargins(0, 0, 0, 0), rows->setSpacing(0);
-    auto* figure = new Figure;
+    auto* page = new Figure;
     auto* scroll = new QScrollArea;
-    scroll->setWidget(figure), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter);
+    scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter);
     auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(13);
     auto* entry = new Entry;
@@ -152,21 +151,14 @@ int main(int argc, char** argv) {
     // An upright scroll bar takes room, so a tall figure is drawn that much
     // narrower. Each figure can change that once, or it could go on for ever.
     bool tall = false, settled = false, first = true;
-    constexpr int least = 960; // the narrowest figure
     const auto note = [&](const QString& text) { past->appendPlainText(text); };
     const auto draw = [&] {
         if (drawing.state() != QProcess::NotRunning) return void(stale = true);
         stale = false;
         const int width = scroll->maximumViewportSize().width() - (tall ? scroll->verticalScrollBar()->sizeHint().width() : 0);
-        QFile data(folder.filePath("system.jsonl"));
-        if (!data.open(QIODevice::WriteOnly)) return note(data.errorString());
-        const auto seed = now["seed"].toString();
-        data.write(QJsonDocument(QJsonObject{{"title", seed.contains('.') || seed.contains('/') ? seed.section('/', -1) : "Seed " + seed}}).toJson(QJsonDocument::Compact) + "\n");
-        for (const auto& b : now["bodies"].toArray()) data.write(QJsonDocument(b.toObject()).toJson(QJsonDocument::Compact) + "\n");
-        data.close();
-        QStringList arguments{options.value("draw"), data.fileName(), "--at", now["at"].toString(), "--mode", mode, "--draw", folder.filePath("figure"), "--map", folder.filePath("map"), "--width", QString::number(std::max(least, width))};
-        if (const auto plates = now["plates"].toString(); QFileInfo(plates).isDir()) arguments << "--plates" << plates;
-        drawing.start("python3", arguments);
+        const auto data = folder.filePath("system.jsonl");
+        if (const auto why = figure::write(data, now); !why.isEmpty()) return note(why);
+        drawing.start("python3", figure::arguments(options.value("draw"), data, now["at"].toString(), mode, width, now["plates"].toString(), folder.filePath("figure"), folder.filePath("map")));
     };
     QObject::connect(&drawing, &QProcess::errorOccurred, &window, [&](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) note("The figure needs python3: " + drawing.errorString());
@@ -175,19 +167,19 @@ int main(int argc, char** argv) {
         if (stale) return draw(); // something changed meanwhile
         if (code) return note(QString::fromUtf8(drawing.readAllStandardError()).trimmed().section('\n', -1));
         QFile map(folder.filePath("map"));
-        if (!map.open(QIODevice::ReadOnly) || !figure->picture.load(folder.filePath("figure-" + mode + ".png"))) return note("The figure cannot be read.");
+        if (!map.open(QIODevice::ReadOnly) || !page->picture.load(folder.filePath("figure-" + mode + ".png"))) return note("The figure cannot be read.");
         // The first figure may ask for a larger window, as far as the screen goes.
         const auto most = window.screen()->availableSize() * .95;
         if (std::exchange(first, false) && !window.isMaximized() && !window.isFullScreen())
-            window.resize(window.size().expandedTo(figure->picture.size() + QSize(0, past->height() + below->sizeHint().height())).boundedTo(most));
-        else if (const bool taller = figure->picture.height() > scroll->maximumViewportSize().height(); taller != tall && !settled)
+            window.resize(window.size().expandedTo(page->picture.size() + QSize(0, past->height() + below->sizeHint().height())).boundedTo(most));
+        else if (const bool taller = page->picture.height() > scroll->maximumViewportSize().height(); taller != tall && !settled)
             return tall = taller, settled = true, draw();
         settled = false;
-        figure->places = QJsonDocument::fromJson(map.readAll()).object()["places"].toArray();
-        figure->resize(figure->picture.size());
-        figure->update();
-        if (options.isSet("tell")) printf("%s\n", QJsonDocument(QJsonObject{{"shows", now["at"]}, {"width", figure->width()}, {"room", scroll->viewport()->width()}, {"places", figure->places.size()},
-                                                 {"plates", int(std::count_if(figure->places.begin(), figure->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); }))}}).toJson(QJsonDocument::Compact).constData()), fflush(stdout);
+        page->places = QJsonDocument::fromJson(map.readAll()).object()["places"].toArray();
+        page->resize(page->picture.size());
+        page->update();
+        if (options.isSet("tell")) printf("%s\n", QJsonDocument(QJsonObject{{"shows", now["at"]}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()},
+                                                 {"plates", int(std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); }))}}).toJson(QJsonDocument::Compact).constData()), fflush(stdout);
     });
     const auto ask = [&] {
         const auto question = now["prompt"].toString();
@@ -196,12 +188,9 @@ int main(int argc, char** argv) {
         for (const auto& o : now["options"].toArray()) some << o.toString();
         entry->setPlaceholderText(question.isEmpty() ? "type a word, or help" : some.mid(0, 10).join("  "));
     };
-    // Pictures may come one after another.
-    QFileSystemWatcher arrivals;
     QTimer soon;
     soon.setSingleShot(true), soon.setInterval(150);
     soon.callOnTimeout(&window, draw);
-    QObject::connect(&arrivals, &QFileSystemWatcher::directoryChanged, &soon, [&] { soon.start(); });
     Resized resized;
     resized.then = [&] { soon.start(); };
     scroll->installEventFilter(&resized);
@@ -214,9 +203,8 @@ int main(int argc, char** argv) {
                 now = o["now"].toObject(), other = true;
                 for (const auto& h : now["history"].toArray()) history << h.toString(), note("> " + h.toString());
                 ask();
-                if (const auto plates = now["plates"].toString(); !plates.isEmpty()) arrivals.addPath(plates);
             }
-            if (const auto key = o["changed"].toString(); !key.isEmpty()) now[key] = o["to"], other |= key == "at" || key == "bodies";
+            if (const auto key = o["changed"].toString(); !key.isEmpty()) now[key] = o["to"], other |= key == "at" || key == "bodies" || key == "plates";
             if (o.contains("prompt")) now["prompt"] = o["prompt"], now["asks"] = o["asks"], now["options"] = o["options"], ask();
             if (o.contains("line")) history << o["line"].toString(), note("> " + o["line"].toString());
             // The figure shows what a table would say.
@@ -232,8 +220,8 @@ int main(int argc, char** argv) {
     QObject::connect(entry, &QLineEdit::returnPressed, &window, [&] { send(entry->text()), entry->clear(), entry->back = 0; });
 
     // A click is a word, or the answer if the line asks for a body.
-    figure->chosen = [&](const QString& id) { send(now["asks"].toString() == "body" ? id : "at " + id); };
-    figure->asked = [&](const QString& id, QPoint at) {
+    page->chosen = [&](const QString& id) { send(now["asks"].toString() == "body" ? id : "at " + id); };
+    page->asked = [&](const QString& id, QPoint at) {
         QMenu menu(&window);
         const auto word = [&](QMenu* in, const QString& label, const QString& text) { in->addAction(label, [&send, text] { send(text); }); };
         const auto no = [&](const QString& text) { menu.addAction(text)->setEnabled(false); };

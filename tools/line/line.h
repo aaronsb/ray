@@ -19,7 +19,10 @@ class Line {
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
     QString shown;                                      // the body for which the scene in Ray stands in
-    QString plates;                                     // a folder with pictures of the bodies, as ID.png
+    // A folder with pictures of these bodies, as ID.png, or nothing.
+    std::function<QString(const QStringList&)> pictures;
+    // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
+    std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
 
     Line();
     QString begin(const QString& system); // a seed or a file. Returns a reason, or nothing
@@ -30,8 +33,7 @@ class Line {
     // What Tab makes of a line, and the names that are possible if there are several.
     std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
     QJsonObject everything() const; // for somebody who has just come
-    // Words that Ray has too. There must be none, or one of the two could never run.
-    static QStringList clashes();
+    void renew(); // more pictures of bodies are there
 
   private:
     struct State {
@@ -53,6 +55,10 @@ class Line {
     State state;
     std::vector<State> before;
     std::vector<Body> bodies;
+    QJsonArray about;                      // lines of the data that speak of the whole system
+    QMap<QString, QJsonObject> first;      // the bodies as they were at the beginning
+    QString plates;
+    void findPlates();
     QMap<QString, QStringList> properties; // by kind
     QStringList history, waiting; // waiting: the words of a command that lacks something
     QString question, last;
