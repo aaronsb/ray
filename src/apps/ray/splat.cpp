@@ -834,10 +834,11 @@ struct RayRenderer::LevelPass {
         };
         if (const float before = asked[(frame - ago) % asked.size()]; splatCount && before > 0) {
             const float now = std::clamp(std::max(splatCount / before, lastSeen[1] / (.45f * runs) * (.4f * room) / before), .02f, 1.5f); // above 1 where things keep a finer level
-            // A view at rest is shifted by part of a pixel in every frame, which
-            // lets one see past more outlines. The frame after a change of the
-            // tiles is not, see shiftView(), so it draws far fewer splats. That
-            // is no reason to ask for finer ones.
+            // A view at rest is shifted by part of a pixel in every frame, so the
+            // depth of the last one does not fit its outlines, and one sees past
+            // many. When the tiles change, two frames are not shifted, see
+            // shiftView(). The second fits and draws far fewer splats. That is no
+            // reason to ask for finer ones.
             const bool single = sinceChange > 1 && sinceChange <= int(ago) + 1;
             share = std::max(now, single ? share : share + .25f * (now - share)); // quick to grow
         }
