@@ -257,6 +257,7 @@ int main(int argc, char** argv) {
     ray.printed = [&](const QString& text) { hear({{"ray", text}}); };
     ray.said = [&](const QString& text) { hear({{"said", text}, {"from", "ray"}}), done(); };
     ray.refused = [&](const QString& why) { hear({{"refused", why}, {"from", "ray"}}); };
+    ray.loads = [&](const QString& what) { hear({{"changed", "loading"}, {"to", what}}); };
     ray.runs = [&](bool now) { hear({{"changed", "running"}, {"to", now}}); };
     line.openNavigator = [&]() -> QString {
         if (!server.isListening()) return "There is no socket for it: " + server.errorString();

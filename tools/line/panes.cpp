@@ -166,6 +166,8 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     });
 }
 
+FigurePane::~FigurePane() { figure::end(drawing); }
+
 void FigurePane::move(double to, bool over) {
     const double most = std::max(0., page->strip["of"].toDouble() - page->strip["columns"].toDouble());
     from = std::clamp(to, 0., most);
