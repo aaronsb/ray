@@ -3,15 +3,6 @@
 // normal. It mirrors the sun, the sky and the clouds, and lets the rest of the
 // light through to what lies below.
 
-// The sun at a place after the clouds, for light that keeps its direction. The
-// shafts in the air read the same map and lose light by the same rule, so one
-// that reaches the surface ends where its light on the surface does.
-float sunThroughClouds(vec3 p, vec3 sun) {
-    if (!cloudy()) return 1.;
-    CloudAt cloud = cloudToward(p,sun);
-    return mix(cloudMean(1),exp(-cloud.above),cloud.known);
-}
-
 // The sky over a place, seen from there. The map of the sky holds for the eye,
 // so from high up a simpler one takes over that knows the hour at the place.
 vec3 skyOver(vec3 p, vec3 up, vec3 d, float low) {
