@@ -126,6 +126,8 @@ poses and the number of falling stones can differ between runs.
 | Pendant (384 × 384 grid) | 28.3 ms, 28.1 ms | 30.7 ms, 30.1 ms |
 | Gem Drop (512 × 512 grid) | 16.8 ms, 16.6 ms | 19.1 ms, 18.5 ms |
 
+The clock of the card was not recorded, and it can differ from run to run.
+
 ## What stays sharp in a reflection?
 
 [![Teapot handle and checkerboard reflected in a blue cube](media/basic.png)](media/basic.png)

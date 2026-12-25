@@ -35,7 +35,7 @@ The first version of `tools/landscape/generate.py` wrote a valley 1,000 units lo
 | GPU time | 17 to 21 ms | 32 to 38 ms |
 | GPU time without shadow rays for splats | | 23 ms |
 
-Shimmer is the change between two frames beyond what the reference changes. Errors are on a scale of 0 to 255. Times are short runs with about 15% spread.
+Shimmer is the change between two frames beyond what the reference changes. Errors are on a scale of 0 to 255. Times are short runs with about 15% spread, and the clock of the card was not recorded.
 
 - The merged levels keep color and light. Mean colors match the reference within 0.4 of 255.
 - Splats look too soft. Making them narrower and more opaque did not lower the error. A forest needs many see-through layers per pixel, so halving the width needs about four times as many.
@@ -53,6 +53,8 @@ The generator now grows eight species of western North America at real sizes, wi
 | Mean error of blocks of 16 pixels | 0.48 | 0.78 to 0.94 |
 | GPU time, edge smoothing on, two fresh runs each | 36 ms | 62 to 63 ms |
 | GPU time, edge smoothing off, one session | 35 to 46 ms | 43 to 44 ms |
+
+The clock of the card was not recorded for these times either.
 
 - 35 models with all levels take 67 MB as splats and half a second to build. Many species are cheap, because memory grows with the number of models and not with the number of plants.
 - Splats do not save time with real trees either. Both ways take almost twice as long as in the first valley.
