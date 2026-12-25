@@ -1,11 +1,6 @@
 // Splats blended from near to far, with closed pixels left out, against exact
 // numbers and against the single draw from far to near.
 using uint = unsigned;
-double min(double a, double b) { return a < b ? a : b; }
-double max(double a, double b) { return a > b ? a : b; }
-double clamp(double x, double a, double b) { return min(max(x, a), b); }
-#include <cmath>
-using std::log;
 #include "../shaders/includes/closed.glsl"
 #include "../shaders/includes/splat_share.glsl"
 
@@ -25,10 +20,12 @@ struct Layer {
     bool soft; // clouds and sky, which leave no depth
     float x, y; // where in the splat, as splat_color.frag sees it
 };
-// What passes the splats, and what passes those that leave a depth.
+// What passes the splats, and what passes those that leave a depth. cover adds
+// up as the depth does, so it loses the same share by rounding.
 struct Pixel {
-    double color = 0, passes = 1, depth = 0, open = 1;
+    double color = 0, passes = 1, depth = 0, open = 1, cover = 0;
     int shaded = 0;
+    double middle() const { return depth / cover; }
 };
 template <class To, class From> To bits(From from) {
     static_assert(sizeof(To) == sizeof(From));
@@ -43,6 +40,8 @@ double half(double x) {
     if (towardZero && double(float(h)) > x) h = bits<qfloat16>(uint16_t(bits<uint16_t>(h) - 1)); // nothing here is below 0
     return float(h);
 }
+// The picture of the batches. Its steps are the same size everywhere.
+double whole(double x) { return std::round(std::clamp(x, 0., 1.) * 65535) / 65535; }
 double covers(const Layer& l) { return half(l.alpha - splatShare(bits<uint>(l.x), bits<uint>(l.y), towardZero)); }
 
 Pixel exact(const std::vector<Layer>& layers) {
@@ -50,7 +49,7 @@ Pixel exact(const std::vector<Layer>& layers) {
     for (const auto& l : layers) {
         const double a = l.alpha, d = l.soft ? 0 : a;
         p.color += p.passes * a * l.color, p.passes *= 1 - a;
-        p.depth += p.open * d * l.depth, p.open *= 1 - d;
+        p.depth += p.open * d * l.depth, p.cover += p.open * d, p.open *= 1 - d;
     }
     return p;
 }
@@ -79,15 +78,12 @@ Pixel nearToFar(const std::vector<Layer>& layers, size_t batches, bool early = f
         if (k && passes <= openAt) break;
         for (size_t i = from; i < to; ++i) {
             const auto& l = layers[i];
-            const double a = covers(l), d = l.soft ? 0 : a;
-            p.color = half(p.passes * half(l.alpha * l.color) + p.color), p.passes = half(p.passes * (1 - a));
-            p.depth = half(p.open * (l.soft ? 0 : half(l.alpha * l.depth)) + p.depth), p.open = half(p.open * (1 - d));
+            const double d = l.soft ? 0 : covers(l);
+            p.color = whole(p.passes * l.alpha * l.color + p.color), p.passes = whole(p.passes * (1 - l.alpha));
+            const auto adds = [&](double& sum, double what) { sum = half(p.open * (l.soft ? 0 : half(l.alpha * what)) + sum); };
+            adds(p.depth, l.depth), adds(p.cover, 1), p.open = half(p.open * (1 - d));
             ++p.shaded;
         }
-    }
-    if (towardZero) { // as splat_resolve.comp does
-        p.color *= colorBack(p.passes, p.open);
-        p.depth *= depthBack(p.open);
     }
     return p;
 }
@@ -149,7 +145,7 @@ int main() {
                     // A mark may leave such land open, but must not close any, nor
                     // move its depth.
                     hides += one.open >= .03 && now.open < .03;
-                    if (now.open < .03) deepest = std::max(deepest, std::abs(now.depth / (1 - now.open) / (one.depth / (1 - one.open)) - 1));
+                    if (now.open < .03) deepest = std::max(deepest, std::abs(now.middle() / right.middle() - 1));
                     if (batches == 16) all += layers.size(), shaded += now.shaded;
                 }
                 faulty = std::max(faulty, std::abs(shown(nearToFar(layers, 16, true)) - shown(right)));
@@ -159,12 +155,10 @@ int main() {
             plain = std::sqrt(plain);
             printf("%20.2f %6.2f %+6.2f %14.2f %20.2f %6.2f %+6.2f", worst[0], spread[0], mean[0], plain, worst[1], spread[1], mean[1]);
             printf(" %8.0f of %3.0f\n", shaded / pixels, all / pixels);
-            if (zero) { // the others keep to the one draw, see rasterSplats()
-                check(spread[1] < std::max(.8, plain), kind.name, "as good as far to near without shares", spread[1]);
-                check(std::abs(mean[1]) < .3 + .5 * plain, kind.name, "nothing gets darker or brighter as a whole", mean[1]);
-            }
-            if (zero) check(hides == 0, kind.name, "a mark closes no land that is open", hides);
-            if (zero) check(deepest < .02, kind.name, "the marks keep the depth of the land", deepest);
+            check(worst[1] < 1, kind.name, "near to far is exact to a step", worst[1]);
+            check(std::abs(mean[1]) < .3, kind.name, "nothing gets darker or brighter as a whole", mean[1]);
+            check(hides == 0, kind.name, "a mark closes no land that is open", hides);
+            check(deepest < .03, kind.name, "land behind clouds keeps its depth", deepest);
             const auto closes = exact(std::vector<Layer>(size_t(kind.count), {1, kind.alpha(), 1, true, 0, 0})).passes < .0005;
             if (closes && kind.name[0] == 'e' && kind.clouds == 1) check(shaded < .95 * all, kind.name, "thin layers close a pixel", shaded / all);
         }

@@ -5,6 +5,7 @@ layout(location=2) flat in vec3 surface;
 layout(location=0) out vec4 rgb;
 layout(location=1) out vec4 geometry;
 layout(constant_id=1) const bool towardZero = true; // how the card rounds
+layout(constant_id=2) const bool wholeNumbers = false; // the picture of batches, see splat.cpp
 #include "splat_share.glsl"
 layout(std430,binding=13) readonly buffer Hits { float header[5]; uint primary[]; };
 void main() {
@@ -20,7 +21,7 @@ void main() {
     if (a<1./255.) discard;
     // Premultiplied, and the images gather the transmittance, see splat_share.glsl.
     float covers = a-splatShare(floatBitsToUint(uv.x),floatBitsToUint(uv.y),towardZero);
-    rgb = vec4(a*color.rgb,covers);
+    rgb = vec4(a*color.rgb,wholeNumbers ? a : covers);
     // The image holds half floats, which end at 65504, so far land counts in
     // units of 2 km. splat_resolve.comp turns them back.
     float unit = surface.y < -1.5 ? 1./2048. : 1.;
