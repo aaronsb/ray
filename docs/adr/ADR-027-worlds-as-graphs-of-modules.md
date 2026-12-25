@@ -22,7 +22,7 @@ Ray should be able to show planets of any kind. Today there is one, and most of 
 
 - **There are two kinds of node.** One is worked out once and coarsely for the whole body, as plates, sea level and fronts are today. The other answers for a tile from its place alone.
 - **An edge has a name, a unit and a finest cell.** Climate reads heights of 25 km and never those of 2 m. The order follows from the edges, and a circle is an error when the scene loads.
-- **A node's seed** is a hash of the world's seed and the node's name, unless the scene gives one. A new seed for the plants leaves the mountains as they are.
+- **A node's seed** is a hash of the world's seed and the node's name, unless the scene gives one. So a world is a cluster of seeds, all derived from one, and any of them can be replaced. A new seed for the plants leaves the mountains as they are.
 - **Today's planet states every seed,** all of them 1, since its parts share one seed now. Two parts take none: the models of clouds are the same on every world, and the shapes of high clouds follow their place.
 
 ### Data and code
@@ -44,7 +44,8 @@ Our noise is [wavelet noise](https://graphics.pixar.com/library/WaveletNoise/) a
 
 The thought: a class is a stable place on the [phase diagrams](https://en.wikipedia.org/wiki/Phase_diagram) of its substances. It was tried on the thirteen bodies in the code of ADR-024, with warmth, pressure and vapor at the ground and nothing else.
 
-- **Right for nine.** Io, Mars with its frost of carbon dioxide from 37 degrees, Saturn, Uranus, Neptune, and WASP-43 b by day and by night. Nothing falls on Venus, on Jupiter at 1 bar and on the Moon, which has no substance to ask about.
+- **Right for six where something falls:** Io, Mars with its frost of carbon dioxide from 37 degrees, Saturn, Uranus, Neptune, and WASP-43 b by day and by night.
+- **Right for three where nothing does,** which is easier: Venus, Jupiter at 1 bar, and the Moon, which has no substance to ask about.
 - **Wrong for two.** It says no rain on Titan, and on the Earth none within 19 degrees of the equator. The air at the ground is not full. Rain forms higher up, where it is colder.
 - **Not enough for two,** Ganymede and 24 Themis. Their ice is solid everywhere, and what shows depends on how much is lost in a billion years.
 
@@ -68,7 +69,7 @@ The first would be the navigator: the class where you stand, its answers, and th
 
 ## First trial
 
-1. **Today's planet from a graph, equal to the last bit.** One program makes both: ground, plants and far forest of 200 tiles on all levels and faces, the map of the world, clouds and weather. A tile takes at most 1 % longer, measured in turns.
+1. **Today's planet from a graph, equal to the last bit.** One test program makes both, from the graph and with the classes `Planet` and `Weather` as they are on main, and compares ground, plants and far forest of 200 tiles on all levels and faces, clouds, weather, and the picture of `worldmap`. It also times both in turns: a tile may take 1 % longer.
 2. **A second class by values alone:** cold, dry, without plants. No line of a module changes.
 3. **A new seed for the plants** changes no height, no cover of bare ground and no cloud.
 4. **A hill of 1 km, raised by hand.** Tiles agree to the bit where they meet, coarse and fine ones show the same hill, and the forest follows it.
