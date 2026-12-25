@@ -14,7 +14,8 @@ constexpr uint64_t roomBesideMeshes(bool land, uint64_t pixels) { return (land ?
 
 // used and budget are what the driver tells of the memory of the card, for this
 // process and what it could have. A budget of 0 stands for not known. Then the
-// allocation itself tells.
+// allocation itself tells. Meshes of a few megabytes, such as the shapes that one
+// can throw in any scene, make no difference to the room.
 constexpr bool meshesFitOnCard(uint64_t size, uint64_t used, uint64_t budget, bool land, uint64_t pixels) {
-    return !budget || used + size + roomBesideMeshes(land, pixels) <= budget;
+    return !budget || size < 16000000 || used + size + roomBesideMeshes(land, pixels) <= budget;
 }

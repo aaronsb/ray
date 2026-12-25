@@ -44,6 +44,7 @@ int main() {
     CHECK(!meshesFitOnCard(meshes, gb / 5, 5 * gb, true, hd) && !meshesFitOnCard(meshes, 16 * gb, 21 * gb, true, hd));
     CHECK(meshesFitOnCard(meshes, gb / 5, 5 * gb, false, uhd) && !meshesFitOnCard(meshes, gb / 5, gb, false, hd));
     CHECK(meshesFitOnCard(meshes, 0, 0, true, uhd)); // not known
+    CHECK(meshesFitOnCard(164000, gb / 3, gb, false, hd)); // the shapes to throw
     const auto full = landscape(), small = roomy();
     for (int width = 1; width <= 200; ++width)
         for (const auto& f : {full, small}) {

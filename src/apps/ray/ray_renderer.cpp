@@ -1201,7 +1201,7 @@ void RayRenderer::createMeshBuffers() {
         pixels = std::max(pixels, uint64_t(size.width()) * uint64_t(size.height()));
     }
     const bool fits = meshesFitOnCard(vertSize + triSize + nodeSize, used, budget, bool(m_land), pixels);
-    if (!fits && !m_meshTriangles.empty()) printf("The meshes stay in system memory, since the graphics card has little room. Rays that meet them take longer.\n");
+    if (!fits) printf("The meshes stay in system memory, since the graphics card has little room. Rays that meet them take longer.\n");
     const bool direct = fits && !qEnvironmentVariableIntValue("RAY_MESHES_IN_RAM");
     const auto place = [&](VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) {
         if (!direct || !createDirectBuffer(size, usage, buffer, memory))
