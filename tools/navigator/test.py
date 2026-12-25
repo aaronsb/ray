@@ -171,6 +171,19 @@ class OneFigure(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "p99"):
             Scope(kept(), "p99")
 
+    def test_a_diamond_beside_the_root_leads_up(self):
+        def up(scope):
+            return [p for p in scope.places if p["what"] == "up"]
+        self.assertEqual(up(Scope(kept())), [])  # the star circles nothing here
+        for at, parent in (("p4", "star"), ("p12", "star"), ("p4.m1", "p4")):
+            scope = Scope(kept(), at)
+            (sign,), (root,) = up(scope), [p for p in scope.places if p["what"] == "body" and p["body"] == at]
+            self.assertEqual(sign["body"], parent)
+            self.assertLess(sign["x"] + sign["width"] / 2, root["x"])
+            self.assertGreaterEqual(min(sign["width"], sign["height"]), 30)  # easy to hit
+            middle = root["y"] + root["height"] / 2
+            self.assertTrue(sign["y"] < middle < sign["y"] + sign["height"])
+
     def test_the_bands_of_a_giant_are_seen_as_its_rings_are(self):
         """The same eye looks at both, so the equator is the front half of a ring that touches the ground."""
         def lines(draw):

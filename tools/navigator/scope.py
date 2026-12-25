@@ -30,6 +30,7 @@ LEFT = 24                    # the margin
 NARROWEST = 960
 ROOT, ROOT_RADIUS = 140, 96  # the middle of the root, and its largest radius
 COLUMNS = 264                # where the columns of the majors begin
+UP, DIAMOND = 20, 16         # the middle of the sign that leads up, and half its width
 POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no circle has fewer pixels
 NARROW = 82                  # a column gets no narrower. What does not fit then lies on a strip that goes on
 TEAR = 64                    # pixels for a cut in the scale
@@ -434,6 +435,7 @@ class Scope:
         if self.majors:
             self.distances(y, line)
 
+        self.way_up(line)
         self.draw(self.root, ROOT, line)
         draw_turning(g, self.root, ROOT, line, self.size(self.root))
         g.text(ROOT, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
@@ -450,6 +452,18 @@ class Scope:
             for body, x in self.seen:
                 self.major(body, x, line, spots[body.id])
         return lowest
+
+    def way_up(self, line):
+        """A diamond left of the root for what it circles. A click on it leads there."""
+        chain = self.chain + ([self.ring] if self.ring else [])
+        if len(chain) < 2:
+            return
+        g, up, kind = self.g, chain[-2], kind_of(chain[-2])
+        g.line(UP + DIAMOND, line, ROOT - self.size(self.root), line, "thin")
+        g.path([(UP - DIAMOND, line), (UP, line - DIAMOND), (UP + DIAMOND, line), (UP, line + DIAMOND), (UP - DIAMOND, line)], kind, fill=kind)
+        wide = g.wide(up.name)
+        g.text(max(4, UP - wide / 2), line + DIAMOND + 16, up.name)
+        self.place("up", 0, line - DIAMOND - 6, max(UP + DIAMOND + 4, 8 + wide), line + DIAMOND + 22, body=up.id)
 
     def major(self, body, x, line, spots):
         """A body of the line with those below it."""
