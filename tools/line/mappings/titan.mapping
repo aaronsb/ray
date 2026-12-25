@@ -1,0 +1,6 @@
+; Titan's haze and methane let light through in a few windows. These are three of
+; them. The widths are chosen to lie inside, and are no measurement.
+(mapping titan "Titan through its windows"
+  (band (at 2030) (width 100) (falloff 20) (to 610))
+  (band (at 1590) (width 80)  (falloff 20) (to 549))
+  (band (at 1270) (width 40)  (falloff 10) (to 465)))

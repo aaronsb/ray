@@ -20,6 +20,7 @@ class Pictures {
   public:
     QString given;                                   // the folder drawn ahead, or nothing
     QString program;                                 // tools/plate, or nothing
+    QString first;                                   // a body to draw first, beside the one somebody looks at
     std::function<bool()> watched;                   // whether anybody would see them
     std::function<void()> arrived;                   // folder() has more to show now
     std::function<void(const QString&)> trouble;

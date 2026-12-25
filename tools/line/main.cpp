@@ -8,6 +8,7 @@
 #include "pictures.h"
 #include "ray.h"
 #include "screen.h"
+#include "settings.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
@@ -43,6 +44,7 @@ int main(int argc, char** argv) {
                         {"scene", "Open Ray with this scene at once.", "name"},
                         {"shown", "The body that Ray will show first. What changes there is told from the beginning.", "id"},
                         {"plates", "A folder with pictures of the bodies, as ID.png, or with one such folder for each system, named by its number.", "folder"},
+                        {"settings", "The folder with what lasts from one time to the next: the file navigator, and mappings.", "folder", Settings::usual()},
                         {"plate", "The program that draws the pictures that are missing (tools/plate). Nothing for none.", "file", beside + "plate"},
                         {"socket", "Where other programs can connect.", "file"},
                         {"json", "Print the lines that go to the socket, and not those for people."},
@@ -57,6 +59,22 @@ int main(int argc, char** argv) {
     const bool plain = options.isSet("json");
     bool refused = false, over = false; // over: nothing more comes on standard input
     line.shown = options.value("shown");
+    Settings settings(options.value("settings"));
+    line.settings = &settings;
+    line.readMappings = [&] { return Mappings(QStringLiteral(LINE_ROOT "/tools/line/mappings"), settings.folder() + "/mappings"); };
+    // Soon after a change, and at the end.
+    QTimer writing;
+    writing.setSingleShot(true), writing.setInterval(400);
+    const auto write = [&] {
+        const auto was = settings.all();
+        if (const auto why = settings.write(); !why.isEmpty() && line.tell) line.tell({{"said", "The settings are not kept: " + why}, {"from", "settings"}});
+        if (settings.all() == was) return;
+        // Somebody has edited the file meanwhile, and that counts from now on.
+        if (line.tell) line.tell({{"changed", "settings"}, {"to", line.remembered()}});
+        if (line.ray && settings.value("exposure") != was.value("exposure")) line.ray->tellAgain();
+    };
+    writing.callOnTimeout(write);
+    line.keep = [&] { writing.start(); };
     line.generate = [&](const QStringList& arguments, const QByteArray& input) {
         QProcess run;
         run.start(options.value("generator"), arguments + (arguments.contains("--rules") ? QStringList() : QStringList{"--with", "climate"}));
@@ -72,7 +90,7 @@ int main(int argc, char** argv) {
     Pictures pictures(own.path());
     if (options.isSet("plates")) pictures.given = QDir(options.value("plates")).absolutePath();
     pictures.program = options.value("plate");
-    line.pictures = [&](const QString& seed, const QJsonArray& bodies, const QStringList& same, const QString& at) { return pictures.folder(seed, bodies, same, at); };
+    line.pictures = [&](const QString& seed, const QJsonArray& bodies, const QStringList& same, const QString& at) { return pictures.first = line.shown, pictures.folder(seed, bodies, same, at); };
     // tools/looks says what a body looks like, in the words of a scene file.
     line.places = [](const QJsonArray& bodies, const QString& of) {
         const auto made = looks::scene(bodies, of, Ray::scenes());
@@ -131,6 +149,7 @@ int main(int argc, char** argv) {
     Ray ray;
     line.ray = &ray;
     ray.program = options.value("ray");
+    ray.standing = [&] { return Ray::words("exposure", settings.value("exposure")); };
     const auto alone = [&] { // when the last window goes, and nobody can type
         const auto open = [](const auto& p) { return p && p->state() != QProcess::NotRunning; };
         return over && !ray.running() && std::none_of(windows.begin(), windows.end(), open);
@@ -196,6 +215,7 @@ int main(int argc, char** argv) {
         }
     });
 
+    line.remember(settings.read());
     if (const auto why = line.begin(options.positionalArguments().value(0, "1")); !why.isEmpty()) return fprintf(stderr, "%s\n", qPrintable(why)), 1;
 
     QByteArray typed;
@@ -244,5 +264,6 @@ int main(int argc, char** argv) {
     app.exec();
     for (auto& w : windows) end(*w);
     ray.leave();
+    write();
     return refused && !screen.typing ? 1 : 0;
 }

@@ -17,6 +17,8 @@ from pathlib import Path
 BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else "build-line").absolute()
 ROOT = Path(__file__).resolve().parents[2]
 KEPT = ROOT / "tools/system/kept-190.jsonl"
+REMEMBERED = tempfile.TemporaryDirectory()  # never the folder of whoever runs this
+os.environ["SPLATIVERSE_SETTINGS"] = REMEMBERED.name
 STAND_IN = """#!/usr/bin/env python3
 import os, sys, time
 here = "{folder}/{name}"
@@ -25,6 +27,7 @@ with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
 for line in sys.stdin:
     with open(here + ".in", "a") as f: f.write(line)
     if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
+    if line.startswith('["exposure"') and os.path.exists("{folder}/a-room"): print("Rejected scene command: exposure works only on a planet.", flush=True)
     if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
     if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more
@@ -103,7 +106,7 @@ def by_text():
     assert all_of(script("pan 3\npan 4\npan 5\n"), "line")[-1] == "pan 5"
 
     # What is wrong is refused with a reason, and changes nothing.
-    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
+    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "wants a number and a unit, such as 1.1 earth", "seed x": "whole number",
                           "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
@@ -299,7 +302,7 @@ class Navigator:
     def __init__(self, folder, *options):
         self.log = open(folder / f"navigator-{time.monotonic_ns()}", "w+")
         self.run = subprocess.Popen([BUILD / "ray_navigator", "--socket", folder / "s", "--draw", ROOT / "tools/navigator/navigator.py", "--tell", *options],
-                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=str(folder / "settings")))
+                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
     def shows(self):
         return [told for line in Path(self.log.name).read_text().splitlines() if "shows" in (told := json.loads(line))]
@@ -324,10 +327,11 @@ def two_navigators(folder):
     with Whole(folder, "--plates", str(plates), "--plate", "") as whole:
         one, two = Navigator(folder), Navigator(folder)
         try:
-            assert one.follows("star", plates=0)["places"] == two.follows("star", plates=0)["places"] > 20
+            one.follows("star", plates=0), two.follows("star", plates=0)
+            until(lambda: one.shows()[-1]["places"] == two.shows()[-1]["places"] > 20, "two windows show different things")
             whole.type("at p4")
-            places = one.follows("p4")["places"]
-            assert places == two.follows("p4")["places"]
+            one.follows("p4"), two.follows("p4")
+            until(lambda: one.shows()[-1]["places"] == two.shows()[-1]["places"], "two windows show different things")
             # As wide as its place, next to the scroll bar, or as narrow as it can be.
             until(lambda: all(w.shows()[-1]["width"] in (960, w.shows()[-1]["room"]) for w in (one, two)), "the figure does not fit its window")
             one.close()
@@ -365,6 +369,32 @@ def two_navigators(folder):
             one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
         finally:
             one.close(), two.close()
+
+
+def draws_what_is_missing(folder):
+    """A program draws the bodies without a picture, the shown one first, and again after a change."""
+    drawer = folder / "drawer.py"
+    drawer.write_text(f"""#!/usr/bin/env python3
+import json, sys
+mass = {{b["id"]: b["mass"]["value"] for b in map(json.loads, sys.stdin) if "mass" in b}}
+with open("{folder}/drawn", "a") as f: print(*sys.argv[3:], file=f)
+for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str(mass.get(body))), print(body, flush=True)
+""")
+    drawer.chmod(0o755)
+    with Whole(folder, "--plate", drawer) as whole:
+        one = Visitor(folder / "s", "one")
+        plates = Path(until(lambda: one.heard(), "silence")[0]["now"]["plates"])
+        drawn = lambda: whole.read("drawn").split()  # several programs share the bodies
+        firsts = lambda: {line.split()[0] for line in whole.read("drawn").splitlines()}
+        until(lambda: (plates / "p4.m1.png").exists() and len(list(plates.iterdir())) == 16, "not all bodies are drawn")
+        assert "p12" in firsts() and len(drawn()) == 16, "the shown one is not among the first"
+        one.send("at p4"), one.send("up")
+        until(lambda: any(a.get("line") == "up" for a in one.heard()), "silence")
+        assert len(drawn()) == 16, "looking elsewhere draws anew"
+        one.send("at p4"), one.send("state p12.mass 3")
+        until(lambda: (plates / "p12.png").exists() and (plates / "p12.png").read_text() == "3", "a changed body keeps its old picture")
+        assert set(drawn()[16:]) <= {"p12"}, "bodies that did not change are drawn anew"
+        assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
 
 
 def killed(folder):
@@ -483,7 +513,7 @@ def pictures(folder):
 
         count = 15  # without p13
         all_there()
-        assert {run[1] for run in runs()} == {"star", *[b["id"] for b in bodies() if b.get("parent") == "star"][:3]}, "what one looks at does not come first"
+        assert {run[1] for run in runs()} == {"star", "p12", *[b["id"] for b in bodies() if b.get("parent") == "star"][:2]}, "what one looks at does not come first"
         until(lambda: any(a.get("said") == "plate: p13 for the test" for a in one.heard()), "nobody hears what cannot be drawn")
         assert len(runs()) == 4, "what cannot be drawn is tried again"
 
@@ -525,7 +555,7 @@ def pictures(folder):
         one.send("at p4")
         one.send("state star.mass 0.9 sun")
         until(lambda: len(runs()) == before + 4, "nothing is drawn")
-        assert {run[1] for run in runs()[before:]} == {"p4", "p4.m1", "p4.m3", "p4.m2"}, runs()[before:]
+        assert {run[1] for run in runs()[before:]} == {"p4", "p12", "p4.m1", "p4.m3"}, runs()[before:]
         whole.run.send_signal(signal.SIGTERM)
         whole.run.wait(10)
         until(lambda: not any(alive(int(run[0])) for run in runs()), "something draws on after the end")
@@ -535,7 +565,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, with_windows, two_navigators, pictures, killed):
+    for part in (by_socket, with_windows, two_navigators, draws_what_is_missing, pictures, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

@@ -88,7 +88,7 @@ QString Pictures::folder(const QString& seed, const QJsonArray& bodies, const QS
             if (kept.contains(key)) files[id] = file(key);
             else if (!failed.contains(key)) wishes.push_back({id, key});
         }
-    const auto far = [&](const QString& id) { return id == at ? 0 : parents[id] == at ? 1 : parents[parents[id]] == at ? 2 : 3; };
+    const auto far = [&](const QString& id) { return id == at || id == first ? 0 : parents[id] == at ? 1 : parents[parents[id]] == at ? 2 : 3; };
     std::stable_sort(wishes.begin(), wishes.end(), [&](const Wish& a, const Wish& b) { return far(a.id) < far(b.id); });
 
     // Links that still fit stay, since somebody may be reading them.

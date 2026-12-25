@@ -1,6 +1,8 @@
 #pragma once
 #include "filter.h"
+#include "mapping.h"
 #include "ray.h"
+#include "settings.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
@@ -19,6 +21,9 @@ class Line {
     Ray* ray = nullptr;                                 // without it, its words are refused
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
+    Settings* settings = nullptr;                       // what lasts. Without it, set is refused
+    std::function<Mappings()> readMappings;             // the files as they are now
+    std::function<void()> keep;                         // the settings have changed
     QString shown;                                      // the body that Ray shows, or will show first
     // What Ray can show of a body, as a file for it that is new whenever something in it is.
     struct Scene {
@@ -45,6 +50,8 @@ class Line {
     std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
     QJsonObject everything() const; // for somebody who has just come
     void renew(); // more pictures of bodies are there
+    QJsonObject remembered() const; // the settings
+    void remember(const QStringList& remarks); // the settings have been read, and this was wrong with them
 
   private:
     struct State {
@@ -80,6 +87,8 @@ class Line {
     QString plates;
     Scene world;   // of the body that Ray can show
     QString place; // the last one that somebody went to
+    Mappings mappings;
+    void findMappings();
     QStringList explained; // what was said about it
     QStringList news;      // for people, once a command is done
     void explain();        // what is new about it
