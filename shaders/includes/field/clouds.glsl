@@ -140,6 +140,7 @@ float cloudShade(vec3 p) {
 }
 
 vec3 lampGlow(vec3 p); // lamps.glsl
+float heapBase = -1.e9; // trial: where the heap that is lit begins, if it is known
 float lobe(float g, float c) { return (1.-g*g)/pow(1.+g*g-2.*g*c,1.5); }
 
 // Light that a piece of a cloud sends to the camera. Particles throw most light
@@ -200,7 +201,7 @@ vec3 cloudLight(vec3 p, vec3 dir, float thick, float level, float own, uint row)
         far = mix(far,3.1*max(.05,high)*mix((1.-1./(1.+k*whole))*throws*through,through*worn,deep),slab);
     }
     // Blue from the sky above, dimmer near the base, and some light from below.
-    float rise = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-cloudPlace.w)/900.,0.,1.);
+    float rise = clamp(((standColor[4].w > 0. ? airHeight(p) : p.y)-(heapBase > -1.e8 ? heapBase : cloudPlace.w))/900.,0.,1.);
     vec3 day = vec3(1.), tint = mix(kept,throws,many);
     if (standColor[4].w > 0.) day = airDay(airMu(p,sun))/airDay(standColor[4].w);
     float open = mix(mix(.42,1.05,rise),mix(1.05,.25+.8*through,deep),slab);

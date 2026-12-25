@@ -2745,6 +2745,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) pc.fieldFlags |= 524288u;
     static const bool cloudPixels = qEnvironmentVariable("RAY_CLOUD_LIGHT").toFloat() > 0;
     if (cloudPixels) pc.fieldFlags |= 8388608u;
+    static const bool ownBase = qEnvironmentVariableIntValue("RAY_CLOUD_BASE") == 1; // trial: the sky lights each heap from its own base up
+    if (ownBase) pc.fieldFlags |= 4194304u;
     if (m_land) {
         // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.

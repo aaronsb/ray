@@ -1149,6 +1149,13 @@ std::vector<RayRenderer::LiveLand::Cast> RayRenderer::LiveLand::casting(const Fr
             if (!n->splats.levels.empty()) out.push_back({n->splats.splats.data() + n->splats.levels[0].first, n->splats.levels[0].count, placed(*n, in)});
             continue;
         }
+        if (static const bool list = qEnvironmentVariableIsSet("RAY_CLOUD_LIST"); list)
+            for (const auto& c : n->plants) {
+                float m[12];
+                placed(*n, c, in).worldFromLocal(m);
+                const Vec up{m[3], m[7] + Planet::radius, m[11]};
+                fprintf(stderr, "heap %d base %.0f at %.0f %.0f %.0f\n", int(c.model), std::sqrt(dot(up, up)) - Planet::radius, m[3], m[7], m[11]);
+            }
         for (const auto& c : n->plants) out.push_back({cloudSketches[c.model].data(), uint32_t(cloudSketches[c.model].size()), placed(*n, c, in)});
     }
     return out;
