@@ -8,6 +8,8 @@ cmake -S tools/plate -B build-plate && cmake --build build-plate
 ./build-system/system 190 | ./build-plate/plate p4.m1 96 > m1.png  # any size from 8 to 2048
 ```
 
+`--fill FOLDER BODY...` draws many at once, in the order given. Each file gets its name `FOLDER/BODY.png` when it is whole, and the program prints the name of the body then, so a window can fill in its pictures one by one.
+
 Without a name it draws the last body it reads. The background is transparent. The ball fills 92 % of the width at its equator, whatever its true size. The tilt leans to the right, and the light comes from the upper left.
 
 `ctest --test-dir build-plate` checks that the same data gives the same picture, and that kinds of bodies differ as they should.
@@ -27,7 +29,7 @@ Without a name it draws the last body it reads. The background is transparent. T
 | `tilt` | Which way bands and caps lie. Without a climate the ice moves to the equator beyond 54 degrees |
 | `air` | A thin edge, blue or as orange as the haze, brown rock, few craters |
 | `age` of the star | The number of craters |
-| `color` of the star | The color of all light |
+| `color` of the star | The color of all light, but weaker than it is, since an eye gets used to it. Else ice under a red star would look like a desert |
 
 ## Rings
 

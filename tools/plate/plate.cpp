@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <string>
@@ -382,8 +384,9 @@ struct Look {
         if (rock < level) {
             smooth = 1;
             const double shelf = ramp(.12, 0, level - rock); // paler where the ground is near
-            if (here > 271 && (known || state != "frozen")) return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
-            // A sea that is frozen over: old ice, and long leads where it broke.
+            if (here > 271 && (known ? cold(p, rock) > 250 : state != "frozen")) return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
+            // A sea that is frozen over, as any is in a mean of 250 K, however much
+            // ground the climate leaves bare: old ice, and long leads where it broke.
             const double lead = std::abs(noise(p * 2.6 + V{noise(p * 5, grain + 53), 0, noise(p * 5, grain + 54)} * .35, grain + 52));
             return ice * (.86 + .22 * rough(p * 5, 4, grain + 55)) * (1 - .38 * (1 - ramp(.006, .03, lead)));
         }
@@ -466,7 +469,7 @@ struct Ring {
 };
 
 // ---- PNG, not packed, so that no library is needed
-static void writePicture(const std::vector<unsigned char>& pixels, int size, const std::string& guessed, const std::string& ball) {
+static std::string picture(const std::vector<unsigned char>& pixels, int size, const std::string& guessed, const std::string& ball) {
     std::string out("\x89PNG\r\n\x1a\n", 8);
     std::array<uint32_t, 256> table;
     for (uint32_t n = 0; n < 256; ++n) {
@@ -495,33 +498,31 @@ static void writePicture(const std::vector<unsigned char>& pixels, int size, con
     }
     chunk("IDAT", packed + big(b << 16 | a));
     chunk("IEND", "");
-    std::fwrite(out.data(), 1, out.size(), stdout);
+    return out;
 }
 
-int main(int count, char** words) {
-    const std::string wanted = count > 1 ? words[1] : "";
-    const int size = count > 2 ? std::atoi(words[2]) : 192;
-    if (count > 3 || size < 8 || size > 2048 || wanted == "--help") {
-        std::fprintf(stderr, "system SEED | plate [BODY] [SIZE] > picture.png\nReads bodies, one a line, and draws the one with this id, or the last. Without a star in the data the light is white.\n");
-        return 2;
-    }
+// Draws one body of the data. Without a picture `said` gives the reason, else
+// what is guessed.
+static std::string draw(const std::vector<Body>& all, const std::string& wanted, int size, std::string& said) {
     Body star, body;
     std::vector<Body> others;
     bool found = false;
-    for (std::string line; std::getline(std::cin, line);) {
-        const Body b = read(line);
+    for (const Body& b : all) {
         if (b.word("kind") == "star") star = b;
         if (b.word("kind") == "ring") others.push_back(b);
-        if (b.word("kind") != "ring" && !b.word("id").empty() && (wanted.empty() || b.word("id") == wanted)) body = b, found = true;
+        else if (!b.word("id").empty() && (wanted.empty() || b.word("id") == wanted)) body = b, found = true;
     }
-    if (!found) { std::fprintf(stderr, "plate: no body %s\n", wanted.empty() ? "in the data" : ("with the id " + wanted).c_str()); return 1; }
+    if (!found) return said = "no body " + (wanted.empty() ? "in the data" : "with the id " + wanted), "";
     const bool shines = body.word("kind") == "star";
-    if (!shines && body.word("class").empty()) { std::fprintf(stderr, "plate: %s has no class, so nothing says how it looks\n", body.word("id").c_str()); return 1; }
+    if (!shines && body.word("class").empty()) return said = body.word("id") + " has no class, so nothing says how it looks", "";
 
     uint64_t seed = stir(uint64_t(star.number("seed", 0)));
     for (const char c : body.word("id")) seed = stir(seed ^ uint8_t(c));
     const Odds odds{seed};
-    const V glow = fromHex(shines ? body.word("color") : star.word("color"));
+    // An eye gets used to the color of its light, though not wholly. Else ice under
+    // a red star would look like a desert.
+    V glow = fromHex(shines ? body.word("color") : star.word("color"));
+    if (!shines) for (double& c : glow) c = std::pow(c, .4);
     const Look look(body, star, seed);
     const bool air = !shines && look.air;
 
@@ -549,10 +550,8 @@ int main(int count, char** words) {
         // The radius is that of a ball of the same volume. A flat one is wider.
         const double equator = body.number("radius", 1) * 6371 / std::cbrt(1 - look.flat);
         for (const Body* b : own) {
-            for (const char* side : {"inner", "outer"}) if (b->word(std::string(side) + " unit") != "km") {
-                std::fprintf(stderr, "plate: %s of %s has to be in km\n", side, b->word("id").c_str());
-                return 1;
-            }
+            for (const char* side : {"inner", "outer"}) if (b->word(std::string(side) + " unit") != "km") 
+                return said = std::string(side) + " of " + b->word("id") + " has to be in km", "";
             rings.emplace_back(*b, equator, own.size() == 1, seed);
             // One that holds back less than a tenth even at this slant would not be
             // seen, and only make the ball small. That of Jupiter is such a one.
@@ -657,8 +656,45 @@ int main(int count, char** words) {
     }
     std::string guessed = shines ? "" : look.guessed();
     if (rings.size() == 1 && rings[0].drawn) guessed += (guessed.empty() ? "" : ", ") + std::string("bands of the ring");
-    if (!guessed.empty()) std::fprintf(stderr, "guessed: %s\n", guessed.c_str());
+    said = guessed;
     char ball[16] = "";
     if (!rings.empty()) std::snprintf(ball, sizeof ball, "%.3f", edge);
-    writePicture(pixels, size, guessed, ball);
+    return picture(pixels, size, guessed, ball);
+}
+
+int main(int count, char** words) {
+    // --fill FOLDER ID...: many at once, each in its place as soon as it is done.
+    const bool fill = count > 3 && !std::strcmp(words[1], "--fill");
+    const std::string wanted = count > 1 ? words[1] : "";
+    const int size = !fill && count > 2 ? std::atoi(words[2]) : 192;
+    if (!fill && (count > 3 || size < 8 || size > 2048 || wanted.rfind("--", 0) == 0)) {
+        std::fprintf(stderr, "system SEED | plate [BODY] [SIZE] > picture.png\nsystem SEED | plate --fill FOLDER BODY...\nReads bodies, one a line, and draws the one with this id, or the last. Without a star in the data the light is white.\n--fill draws each of the named bodies into FOLDER/BODY.png and prints its id when the file is there.\n");
+        return 2;
+    }
+    std::vector<Body> all;
+    for (std::string line; std::getline(std::cin, line);) all.push_back(read(line));
+    std::string said;
+    if (!fill) {
+        const std::string png = draw(all, wanted, size, said);
+        if (png.empty()) return std::fprintf(stderr, "plate: %s\n", said.c_str()), 1;
+        if (!said.empty()) std::fprintf(stderr, "guessed: %s\n", said.c_str());
+        return std::fwrite(png.data(), 1, png.size(), stdout) != png.size();
+    }
+    int failed = 0;
+    for (int k = 3; k < count; ++k) {
+        const std::string id = words[k], to = std::string(words[2]) + "/" + id + ".png", part = to + ".part";
+        const std::string png = id.find('/') == std::string::npos ? draw(all, id, size, said) : (said = "an id has no /", "");
+        // Nobody sees half a file: it gets its name when it is whole.
+        bool good = false;
+        if (!png.empty()) {
+            if (std::FILE* f = std::fopen(part.c_str(), "wb")) {
+                good = std::fwrite(png.data(), 1, png.size(), f) == png.size();
+                good = !std::fclose(f) && good && !std::rename(part.c_str(), to.c_str());
+            }
+            if (!good) said = to + " cannot be written";
+        }
+        if (good) std::printf("%s\n", id.c_str()), std::fflush(stdout);
+        else std::fprintf(stderr, "plate: %s\n", said.c_str()), failed = 1;
+    }
+    return failed;
 }

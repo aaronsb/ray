@@ -1,5 +1,5 @@
 """plate draws the same picture from the same data, and kinds of bodies differ as they should."""
-import json, struct, subprocess, sys, zlib
+import json, pathlib, struct, subprocess, sys, tempfile, zlib
 
 STAR = {"id": "star", "kind": "star", "seed": 7, "age": 4.5, "color": "#fff0e9", "class": "G"}
 EARTH = {"id": "a", "kind": "planet", "class": "rock", "radius": 1, "mass": 1, "gravity": 9.8, "day": 24, "period": 365, "tilt": 0,
@@ -72,7 +72,7 @@ cold, hot = Picture(STAR, {**GIANT, "balance": 50}), Picture(STAR, {**GIANT, "ba
 warm = lambda p: p.mean(0, 0, .4)[0] / p.mean(0, 0, .4)[2]
 saturn, uranus = Picture(STAR, {**GIANT, "balance": 81}), Picture(STAR, {**GIANT, "class": "hulled", "balance": 58})
 sand = saturn.mean(0, 0, .4)[0] / saturn.mean(0, 0, .4)[1]
-assert sand > 1.13 and warm(uranus) < .95, "sand and pale blue, not green: %.3f %.2f" % (sand, warm(uranus))
+assert sand > 1.09 and warm(uranus) < .95, "sand and pale blue, not green: %.3f %.2f" % (sand, warm(uranus))
 assert warm(cold) < .95 and warm(hot) < .95 and warm(giant) > 1.1, "%.2f %.2f %.2f" % (warm(cold), warm(hot), warm(giant))
 
 # Water stands blue on the ball, frozen it is white, and without any the ground is brown.
@@ -133,6 +133,12 @@ assert Picture(STAR, {**wet, "latitudes": None, "white": None, "cloud": None}).f
 assert "climate" in Picture(STAR, {**wet, "settled": False}).said
 # The climate goes before a word that rests on the light alone.
 assert Picture(STAR, {**wet, "water": "frozen"}).file == Picture(STAR, wet).file
+# No sea is open in a mean of 217 K, even if the climate leaves some ground bare.
+white = Picture(STAR, {**wet, "sea": .5, "white": .8, "latitudes": [t - 60 for t in POLES]})
+assert share(white, lambda c: c[2] > 1.3 * c[0]) < .02 < .2 < share(Picture(STAR, {**wet, "sea": .5, "white": .1}), lambda c: c[2] > 1.3 * c[0])
+# Under a red star ice is still pale and no desert.
+red = Picture({**STAR, "color": "#ffbb7b"}, {**CLIMATE, "white": 1})
+assert 1.1 < warm(red) < 1.45, "ice under a red star: %.2f" % warm(red)
 # A sea covers the share that the data gives it.
 seas = [share(Picture(STAR, {**wet, "sea": s}), lambda c: c[2] > c[0]) for s in (0, .5, 1)]
 assert seas[0] < .02 and .25 < seas[1] < .75 and seas[2] > .95, seas
@@ -195,6 +201,17 @@ assert sum(star.mean(0, 0)[:3]) > sum(star.mean(.82, 0, .02)[:3]) + 60 and star.
 # What is guessed is said, beside the picture and in it.
 assert earth.said == "guessed: warmth from air, depth of the water, clouds\n" and earth.text == "guessed\0" + earth.said[9:-1]
 assert bare.said == bare.text == star.said == ""
+
+# Many at once: each gets its file, whole, in the order asked for, and one that
+# cannot be drawn does not stop the others.
+with tempfile.TemporaryDirectory() as folder:
+    out = subprocess.run([sys.argv[1], "--fill", folder, "b", "x", "a", "star"], input="\n".join(map(json.dumps, (STAR, EARTH, {**EARTH, "id": "b"}))).encode(), capture_output=True)
+    assert out.stdout == b"b\na\nstar\n" and out.returncode == 1 and out.stderr == b"plate: no body with the id x\n", out
+    files = {f.name: f.read_bytes() for f in pathlib.Path(folder).iterdir()}
+    assert set(files) == {"a.png", "b.png", "star.png"}
+    assert files["a.png"] == Picture(STAR, EARTH, size=192).file and files["star.png"] == Picture(STAR, name="star", size=192).file
+out = subprocess.run([sys.argv[1], "--fill", "/nowhere", "a"], input=json.dumps(EARTH).encode(), capture_output=True)
+assert out.returncode == 1 and b"cannot be written" in out.stderr and out.stdout == b""
 
 # What cannot be drawn ends with a reason and no picture.
 for out in (run(STAR, name="x"), run(STAR, {"id": "a", "kind": "planet"}), subprocess.run([sys.argv[1]], input=b"garbage {{{", capture_output=True)):
