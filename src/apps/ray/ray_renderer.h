@@ -31,6 +31,7 @@
 #include "../../parametric/lights/lights.h"
 #include "../../parametric/scene/scene_loader.h"
 #include "light_field.h"
+#include "texture_blocks.h"
 
 using parametric::CSGScene;
 using parametric::CSGPrimitive;
@@ -423,7 +424,8 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& name, bool splats);
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, bool splats, const VkSpecializationInfo* constants = nullptr);
+    bool blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
     std::shared_ptr<MemoryPass> m_memoryPass;
@@ -599,6 +601,10 @@ private:
     VkDeviceMemory m_materialBufferMemory = VK_NULL_HANDLE;
     VkBuffer m_imageBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_imageBufferMemory = VK_NULL_HANDLE;
+    struct Picture { VkImage image; VkImageView view; };
+    std::vector<Picture> m_pictures; // the first is white
+    std::vector<VkDeviceMemory> m_pictureMemory;
+    VkSampler m_pictureSampler = VK_NULL_HANDLE;
 
     // Light buffer
     VkBuffer m_lightBuffer = VK_NULL_HANDLE;
@@ -701,6 +707,7 @@ private:
     void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
+    void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
     void createWorldTree();
@@ -739,6 +746,9 @@ private:
     void createCSGBuffers();
     void createMaterialBuffer();
     void createImageBuffer();
+    void uploadPictures(const std::vector<texture::Compressed>& pictures);
+    void bindPictures();
+    void destroyPictures();
     void createLightBuffer();
 
     void createEmissiveLightBuffer();

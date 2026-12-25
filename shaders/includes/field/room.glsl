@@ -160,7 +160,8 @@ void updateGI(bool background) {
         // Coprime permutation spreads each pass across every wall.
         id=((pc.fieldFrame%80u*64u+job)*1597u)%(5u*area);
     } else {
-        id=nextPatch(tier);
+        id=nextPatch(job,tier);
+        if (id>=patches) return;
     }
     uint face=id/area;
     uint batch=gi.samples[id].batches;

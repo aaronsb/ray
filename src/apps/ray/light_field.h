@@ -7,7 +7,7 @@
 // demand, four tier counts and the work lists
 // (shaders/includes/field/cache.glsl).
 struct LightField {
-    static constexpr size_t budget = 192;
+    static constexpr size_t budget = 768; // of patches in a frame, 192 in the projection room
     static constexpr size_t queue = (8 + 4 * budget) * 4;
     static constexpr size_t capacity = 262144;
     static constexpr size_t record = 32;
