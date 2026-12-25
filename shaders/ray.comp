@@ -1985,7 +1985,7 @@ void sampleLight(uint i) {
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
         // The middle of a wide sheet lies below it, since the ball bends down on all
         // sides. Lifted by that, it does not count as below the ground.
-        if (standColor[4].w > 0.) placed.p += high*(placed.cov[0][0]+placed.cov[1][1]+placed.cov[2][2]-tall*tall)/(2.*6371000.);
+
         storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;
     }
