@@ -54,7 +54,7 @@ class Viewer:
         self.first = first
         ours, its = pty.openpty()
         self.lines = []
-        self.run = subprocess.Popen(["./build/ray", "--view", "--control-stdin", "--stats", "off", "--scene", str(scene)],
+        self.run = subprocess.Popen(["./build/ray", "--view", "--control-stdin", "--stats", "log", "--scene", str(scene)],
                                     env=gpu.environment(RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1", RAY_SAVE_FIRST=str(first)), stdin=subprocess.PIPE, stdout=its, stderr=its, text=True)
         os.close(its)
         threading.Thread(target=self.read, args=(ours,), daemon=True).start()
@@ -86,9 +86,7 @@ class Viewer:
         return sum(line.startswith("frame ") for line in self.lines[start:])
 
     def settle(self, start):
-        """Until the last frames since a line of the log ask for the same groups, or no more come.
-
-        Tiles may still be on their way before."""
+        """Until the forest is complete and the last frames since a line of the log ask for the same groups, or no more come."""
         seen, since = 0, time.monotonic()
         def rests():
             nonlocal seen, since
@@ -96,8 +94,9 @@ class Viewer:
             if len(groups) != seen:
                 seen, since = len(groups), time.monotonic()
             time.sleep(.02)
-            return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3)
-        self.wait(rests, 200)
+            figures = any(line.startswith("stats ") for line in self.lines[start:])
+            return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3) and figures and gpu.land_complete("".join(self.lines))
+        self.wait(rests, 300)
 
     def save(self, path):
         path.unlink(missing_ok=True)
