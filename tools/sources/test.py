@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Joining by names, limits, and the way into the generator. All stars here are made up.
+"""Joining by names, what a value is, and the way into the generator. All stars here are made up.
 
     tools/sources/test.py [PATH/TO/system]
 """
-import json, pathlib, random, subprocess, sys
+import json, math, random, subprocess, sys
 from join import Join, VALUE_COLUMNS, key, write_system
-from settle import HEAVIEST, settle
-
-HERE = pathlib.Path(__file__).parent
-
 
 def star(i, **more): return {**dict.fromkeys(("hip", "hd", "hr", "gl", "flam", "bayer", "con", "proper", "pmra", "pmdec"), ""), "id": str(i), "ra": "1", "dec": "10", "dist": "5", **more}
 
@@ -66,7 +62,7 @@ assert far.distance("HD 201") == (2.5, "parallax") and far.others("HD 201") == {
 text = write_system("HD 201", join, ABOUT)
 known = lines(text)
 assert known["b"]["mass"] == {"value": 2.5, "origin": "stated", "unit": "earth", "error": [-.25, .5], "source": "Doe & Muñoz 2020", "at": "https://example.org/paper", "edition": "Archive, today"}
-assert known["c"]["mass"]["value"] is None and known["c"]["mass"]["least"] == 4 and "origin" not in known["c"]["mass"]
+assert "mass" not in known["c"] and known["c"]["least-mass"]["value"] == 4 and known["c"]["least-mass"]["origin"] == "stated"
 assert "mass" not in known["d"] and known["d"]["radius"]["value"] is None and known["d"]["radius"]["most"] == 2 and "guess" in known["title"]["left out"][0]
 assert "eccentricity" not in known["b"], "what is not known does not appear"
 
@@ -75,75 +71,30 @@ torn = Join(STARS, [planet("HD 201", "b", hd_name="HD 201", pl_orbper=3, pl_orbp
 torn = lines(write_system("HD 201", torn, ABOUT))
 assert "orbit" not in torn["b"] and torn["b"]["period"]["value"] == 3 and "contradicts" in torn["title"]["left out"][0]
 
-# Two masses give the angle only if one paper states both. If the mass is but bounded, what the pull says counts.
-both = lambda other, limit=0: lines(write_system("HD 201", Join(STARS, [planet("HD 201", "b", hd_name="HD 201", pl_orbper=3, pl_bmasse=4, pl_bmasselim=limit, pl_bmasse_reflink=PAPER,
-    pl_masse=4, pl_masselim=limit, pl_masse_reflink=PAPER, pl_msinie=2, pl_msinielim=0, pl_msinie_reflink=other)]), ABOUT))["b"]
-assert both(PAPER)["sine"] == .5 and both(PAPER)["mass"]["value"] == 4 and "sine" not in both("<a>Roe 2001</a>")
-assert both(PAPER, -1)["mass"]["least"] == 2 and both(PAPER, -1)["mass"]["of"].startswith("mass times") and "sine" not in both(PAPER, -1)
+# Two masses give the angle, so both stand only if one paper gives them. If the mass is but bounded, what the pull says counts.
+both = lambda other, limit=0, **more: lines(write_system("HD 201", Join(STARS, [planet("HD 201", "b", hd_name="HD 201", pl_orbper=3, pl_bmasse=4, pl_bmasselim=limit, pl_bmasse_reflink=PAPER,
+    pl_masse=4, pl_masselim=limit, pl_masse_reflink=PAPER, pl_msinie=2, pl_msinielim=0, pl_msinie_reflink=other, **more)]), ABOUT))["b"]
+assert both(PAPER)["least-mass"]["value"] == 2 and both(PAPER)["mass"]["value"] == 4
+assert "least-mass" not in both("<a>Roe 2001</a>") and both("<a>Roe 2001</a>")["mass"]["value"] == 4
+assert both(PAPER, -1)["least-mass"]["value"] == 2 and "mass" not in both(PAPER, -1)
 
-# One angle for a system, and every least mass follows from it.
-def system(*planets, **star): return [{"title": "Made up"}, {"id": "star", "mass": {"value": .5, "unit": "sun"}, **star}, *planets]
-def world(i, days, **more): return {"id": i, "period": {"value": days, "unit": "day"}, **more}
-def least(x): return {"value": None, "unit": "earth", "least": x, "of": "mass times the sine of the angle"}
-def mass(x): return {"value": x, "unit": "earth", "origin": "stated"}
-def result(lines, seed=1):
-    title, bodies = settle(lines, seed)
-    return title.get("line of sight", {}), {b["id"]: b for b in bodies}
-
-
-pair = system(world("b", 5, mass=least(1)), world("c", 50, mass=least(3)))
-factors = []
-for seed in range(4000):
-    says, by = result(pair, seed)
-    b, c = by["b"]["mass"]["value"], by["c"]["mass"]["value"]
-    assert b >= 1 and abs(c / b - 3) < 1e-4 and by["b"]["mass"]["how"] == "least mass, angle drawn" and by["b"]["mass"]["least"] == 1
-    factors.append(b)
-# With axes that point anywhere, half of all lie within 1.155 times the least mass, and 13 of 100 above twice.
-factors.sort()
-assert abs(factors[2000] - 1.155) < .01 and abs(sum(f > 2 for f in factors) / 4000 - .134) < .02, (factors[2000], sum(f > 2 for f in factors) / 4000)
-
-# Where the angle is known it is not drawn.
-says, by = result(system(world("b", 5, transits=True, mass=mass(2)), world("c", 50, mass=least(3))))
-assert abs(by["c"]["mass"]["value"] - 3) < 1e-6 and "transit" in says["how"] and by["c"]["mass"]["how"] == "least mass, angle known"
-says, by = result(system(world("b", 5, sine=.5, mass=mass(2)), world("c", 50, mass=least(3))))
-assert abs(by["c"]["mass"]["value"] - 6) < 1e-4 and says["angle"] == 30
-says, by = result(system(world("b", 5, transits=True, mass=mass(2)), world("c", 50, angle={"value": 40}, mass=least(3)), world("d", 500, mass=least(1))))
-assert abs(by["c"]["mass"]["value"] - 3 / .6427876) < 1e-3 and by["d"]["mass"]["value"] == 1 and says["out of the plane"] == {"c": -50}, says
-
-# The range ends where a planet would be none, or two would come too close.
-for made, name in ((system(world("b", 500, mass=least(2000))), "no planet"), (system(world("b", 10, mass=least(2)), world("c", 11.5, mass=least(2))), "too close")):
-    every = [result(made, seed) for seed in range(500)]
-    assert name in every[0][0]["set by"] and max(by["b"]["mass"]["value"] for _, by in every) <= HEAVIEST
-    if name == "too close":
-        a, c = ((.5 * (d / 365.25) ** 2) ** (1 / 3) for d in (10, 11.5))
-        hill = ((max(by["b"]["mass"]["value"] + by["c"]["mass"]["value"] for _, by in every)) / (3 * .5 * 332946)) ** (1 / 3) * (a + c) / 2
-        assert (c - a) / hill > 2 * 3 ** .5 - 1e-6
-
-# Other limits are drawn within, and say so.
-for seed in range(200):
-    _, by = result(system(world("b", 5, mass={"value": None, "most": 8}, eccentricity={"value": None, "most": .3}), age={"value": None, "least": 7}), seed)
-    assert 0 < by["b"]["mass"]["value"] <= 8 and 0 <= by["b"]["eccentricity"]["value"] <= .3 and 7 <= by["star"]["age"]["value"] <= 13 and "at most" in by["b"]["mass"]["how"]
-
-# A period without a mass gives the path.
-_, by = result(system(world("b", 365.25, radius={"value": 1})))
-assert abs(by["b"]["orbit"]["value"] - .5 ** (1 / 3)) < 1e-5 and "period" not in by["b"] and "from the period" in by["b"]["orbit"]["how"]
+# The angle to our line of sight, folded to at most 90 degrees, and transits.
+seen = both(PAPER, pl_orbincl=93, pl_orbinclerr1=2, pl_orbinclerr2=-1, pl_orbincllim=0, tran_flag=1)
+assert seen["view"]["value"] == 87 and seen["view"]["error"] == [-2, 1] and seen["transits"]["value"] == "yes" and "transits" not in both(PAPER)
 
 if len(sys.argv) > 1:
-    run = lambda t, *seed: subprocess.run([sys.executable, HERE / "settle.py", sys.argv[1], *seed], input=t, capture_output=True, text=True)
-    settled = run(text)
-    assert settled.returncode == 0, settled.stderr
-    full = lines(settled.stdout)
-    assert full["b"]["mass"]["value"] == 2.5 and full["b"]["mass"]["source"] == "Doe & Muñoz 2020" and full["c"]["orbit"]["value"] == .15
-    assert full["c"]["mass"]["value"] >= 4 and full["c"]["mass"]["how"].startswith("least mass") and full["d"]["radius"]["value"] <= 2 and full["d"]["mass"]["origin"] == "drawn"
-    alone = run("".join(json.dumps(b) + "\n" for b in system(world("b", 365.25, radius={"value": 1, "unit": "earth"}))))
-    assert alone.returncode == 0 and abs(lines(alone.stdout)["b"]["period"]["value"] - 365.25) < 1, alone.stderr
-    for seed in "123":
-        nameless = lines(run("".join(json.dumps(b) + "\n" for b in [{"id": "star"}, world("b", 9, radius={"value": 1, "unit": "earth"})]), seed).stdout)
-        assert abs(nameless["b"]["period"]["value"] - 9) < .02, "a star without a mass gets the one that the generator draws"
-    assert run(text).stdout == settled.stdout and run(text, "7").stdout != settled.stdout
-    # A planet that would have been found is not there.
-    for seed in range(30):
-        by = lines(run(text, str(seed)).stdout)
-        limit = min(2.5 * by["b"]["period"]["value"] ** (-1 / 3), 4 * by["c"]["period"]["value"] ** (-1 / 3), by["d"]["mass"]["value"] * by["d"]["period"]["value"] ** (-1 / 3) if "least" in by["d"]["mass"] else 9e9)
-        assert all(b["id"] in "bcd" or b["period"]["value"] > 4000 or .785 * b["mass"]["value"] * b["period"]["value"] ** (-1 / 3) <= limit * 1.001 for i, b in by.items() if b.get("kind") == "planet"), seed
-print("names, limits" + (" and the generator" if len(sys.argv) > 1 else "") + " as they should be")
+    # Through the generator: what is known stays, and one angle holds for all planets.
+    def full(text, seed): return lines(subprocess.run([sys.argv[1], "-"], input=text.replace('{"id": "star"', '{"id": "star", "seed": %d' % seed), capture_output=True, text=True, check=True).stdout)
+    pull = {"pl_bmassprov": "Msini", "pl_bmasselim": 0, "pl_bmasse_reflink": PAPER}
+    two = [planet("HD 201", "b", hd_name="HD 201", pl_orbper=5, pl_bmasse=1, **pull), planet("HD 201", "c", hd_name="HD 201", pl_orbper=50, pl_bmasse=3, **pull)]
+    drawn, passing = (write_system("HD 201", Join(STARS, x), ABOUT) for x in (two, [{**two[0], "tran_flag": "1"}, two[1]]))
+    factors = []
+    for seed in range(40):
+        by, edge, stated = full(drawn, seed), full(passing, seed), full(text, seed)
+        b, c = by["b"]["mass"]["value"], by["c"]["mass"]["value"]
+        assert b >= .9999 and math.isclose(c, 3 * b, rel_tol=1e-4) and by["b"]["least-mass"]["source"] == "Doe & Muñoz 2020"
+        assert math.isclose(edge["c"]["mass"]["value"], 3, rel_tol=1e-4), "a transit tells the angle of all"
+        assert stated["b"]["mass"]["value"] == 2.5 and stated["c"]["orbit"]["value"] == .15 and stated["c"]["mass"]["value"] >= 3.9999
+        factors.append(b)
+    assert max(factors) > 1.5 and len(set(factors)) == 40
+print("names, values" + (" and the generator" if len(sys.argv) > 1 else "") + " as they should be")

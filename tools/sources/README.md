@@ -6,7 +6,7 @@ A trial: known stars near the Sun and their known planets go into the generator 
 tools/sources/fetch.py ~/catalogs                         # once, to a folder of yours outside of any git checkout
 tools/sources/join.py ~/catalogs                          # how well the lists fit
 tools/sources/join.py ~/catalogs --near 10                # hosts within 10 parsecs
-tools/sources/join.py ~/catalogs --system "Proxima Cen" | tools/sources/settle.py build-system/system > proxima.jsonl
+tools/sources/join.py ~/catalogs --system "Proxima Cen" | build-system/system - > proxima.jsonl
 python3 tools/sources/test.py build-system/system         # all stars in the test are made up
 ```
 
@@ -45,7 +45,10 @@ On 25 December 2026, of 4,877 hosts with 6,488 planets:
 
 The form is that of `tools/system`, with more beside each value: `source`, `at` (its address), `edition`, `error` as lower and upper.
 
-- **A limit is no value.** Most planets near us were found by their pull along our line of sight, which gives a least mass. It stands as `"mass":{"value":null,"least":1.055,...}`, and `most` is the other kind. 942 masses are of this sort. Where the archive has only a bounded mass and beside it what the pull says, the latter counts.
+- **Only what was measured is stated.** Most planets near us were found by their pull along our line of sight. That gives the mass times the sine of an angle, and it stands as `least-mass`, not as a mass. 942 planets have nothing better. The generator draws the angle.
+- **The angle** stands as `view` where the archive has it, 90 degrees for edge-on, and `transits` says that a planet passes before its star. Two masses of one planet would tell the angle as well, so both stand only if one paper gives them. Of 452 such planets that holds for 124.
+- **A limit** is `"value":null` with `least` or `most` beside it.
+- **How well somebody looked** for planets is not in the archive, so nothing is said about it.
 - **A guess of the archive is left out,** and the system says so under `left out`. It works out 3,037 masses from the radius, and many radii from the mass. The generator has its own relation for that.
 - **Not known** does not appear at all.
 - **Path and period** at times come from different papers. If they do not fit the mass of the star, the period stays, which is measured far better.
@@ -54,12 +57,6 @@ The form is that of `tools/system`, with more beside each value: `source`, `at` 
 
 ## Filling up
 
-The generator keeps what is stated and draws the rest, but knows no limits. `settle.py` turns them into values first. Nothing is tried until it fits: each is one draw that is valid by the way it is made.
+That is the work of the generator, see "Real stars and planets" in [its README](../system/README.md). What is stated here stays, and it draws the rest.
 
-- **A least mass** is the true one times the sine of the angle between the axis of the path and our line of sight. One angle is drawn for the whole system, with its cosine even between 0 and 1, as for axes that point anywhere. All masses follow from it. Half of all draws lie within 1.155 times the least mass.
-- **It is not drawn where it is known:** from a stated angle, from a planet of which one paper states both masses, or from a transit, which means close to 90 degrees. A planet that lies more than 10 degrees out of the plane of the others is named under `line of sight`.
-- **The range ends before the draw** where a planet would weigh more than 13 Jupiters, or two neighbors would come closer than 3.5 of their mutual Hill radii ([Gladman 1993](https://ui.adsabs.harvard.edu/abs/1993Icar..106..247G)), which holds for round paths.
-- **Any other limit,** such as "older than 7 billion years", is drawn evenly between it and a plain bound. The bounds are a free choice.
-- **A further planet of the generator** has no room if it pulls the star harder than the faintest known one and goes around in less than 4,000 days. It would have been found. That is a rough stand-in for how well somebody looked.
-
-Such a value goes into the generator as a stated one, with `least` beside it and `"how":"least mass, angle drawn"`. All 4,850 systems with a known distance go through, with every known value unchanged. A planet with a period but no mass gets its path from the period and the star.
+All 61 systems within 10 parsecs go through with every value unchanged. Farther out 1,631 of 4,850 do not yet: for a planet with a period but no mass, the generator needs the mass for the path and the path for the mass.
