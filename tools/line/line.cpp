@@ -1,5 +1,4 @@
 #include "line.h"
-#include "commands.h"
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -46,16 +45,17 @@ Line::Line() {
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
          [this, which](const QStringList& w) {
              if (const auto first = which(w); !first.question.isEmpty()) return first;
-             return w.size() < 3 && w[1] == shown && places && !places().isEmpty() ? Ask{"go where on " + w[1] + "?", "place", places()} : Ask{};
+             return w.size() < 3 && w[1] == shown && !places().isEmpty() ? Ask{"go where on " + w[1] + "?", "place", places()} : Ask{};
          },
-         [this](const QStringList& w, QString&) -> QString {
+         [this](const QStringList& w, QString& said) -> QString {
              if (!body(w[1])) return "There is no body " + w[1] + ".";
              if (shown.isEmpty()) return "Ray shows none of these bodies.";
              if (w[1] != shown) return "Ray shows only " + shown + " so far.";
-             if (!places || places().isEmpty()) return "The scene in Ray names no places.";
-             const auto place = places ? pick(w.value(2), places()) : QString();
-             if (place.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + (places ? places() : QStringList()).join(", ") + ".";
-             return toRay ? toRay({"viewpoint", place}) : "Ray is not here.";
+             if (places().isEmpty()) return "Ray is not here. scene NAME starts it.";
+             const auto place = pick(w.value(2), places());
+             if (place.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + places().join(", ") + ".";
+             said = "Ray's own planet stands in for " + shown + ".";
+             return ray->go(place);
          }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",
          [this](const QStringList& w) { return w.size() < 2 ? Ask{"seed, now " + state.seed + "?", "", {}} : Ask{}; },
@@ -157,7 +157,7 @@ QStringList Line::clashes() {
     QStringList both;
     const Line line;
     for (const auto& w : line.words)
-        if (commands::names().contains(w.name)) both << w.name;
+        if (Ray::words().contains(w.name)) both << w.name;
     return both;
 }
 
@@ -231,7 +231,8 @@ QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["shown"] = shown, o["places"] = QJsonArray::fromStringList(places ? places() : QStringList());
+    o["shown"] = shown, o["places"] = QJsonArray::fromStringList(places());
+    o["running"] = ray && ray->running(), o["plates"] = plates;
     return {{"now", o}};
 }
 
@@ -272,7 +273,7 @@ bool Line::take(const QString& text, const QString& from) {
     if (!waiting.isEmpty()) {
         if (all.isEmpty()) return cancel(from), true;
         // A whole command ends the one that waits. Anything else is the answer.
-        if (!asked.options.contains(all[0]) && (find(all[0]) || commands::find(all[0]))) cancel(from);
+        if (!asked.options.contains(all[0]) && (find(all[0]) || Ray::knows(all[0]))) cancel(from);
         else {
             if (all.size() == 1 && !asked.options.isEmpty())
                 if (const auto option = pick(all[0], asked.options); !option.isEmpty()) all[0] = option;
@@ -303,11 +304,8 @@ bool Line::finish(const QStringList& all, const QString& from) {
     if (tell) tell({{"line", last}, {"from", from}});
     QString said, why;
     if (word) why = word->run(all, said);
-    else {
-        const auto [args, wrong] = commands::parse(last);
-        if (!commands::find(all[0])) why = "There is no word " + all[0] + ". help lists them.";
-        else why = !wrong.isEmpty() ? wrong : toRay ? toRay(args) : "Ray is not here.";
-    }
+    else if (!Ray::knows(all[0])) why = "There is no word " + all[0] + ". help lists them.";
+    else why = ray ? ray->run(last) : "Ray is not here.";
     if (!why.isEmpty() && tell) tell({{"refused", why}, {"from", from}});
     if (!said.isEmpty() && tell) tell({{"said", said}, {"from", from}});
     return why.isEmpty();
@@ -319,9 +317,9 @@ QString Line::help(const QStringList& about) const {
         for (const auto& w : words) text += w.usage.leftJustified(28) + w.help + "\n";
         return text + "\nA word that lacks something asks for it. An empty line repeats the last command, or ends one that asks. Tab completes.\nhelp ray lists the commands of Ray, which work here too.";
     }
-    if (about[0] == "ray") return commands::help("help", 100).trimmed();
+    if (about[0] == "ray") return Ray::help();
     if (const auto* w = find(about[0])) return w->usage + "\n" + w->help;
-    return commands::find(about[0]) ? commands::help("help " + about.join(' '), 100).trimmed() : QString();
+    return Ray::knows(about[0]) ? Ray::help(about.join(' ')) : QString();
 }
 
 std::pair<std::string, std::vector<std::string>> Line::complete(const std::string& typed) const {
@@ -333,7 +331,7 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
     if (!waiting.isEmpty() && done.isEmpty()) options = asked.options;
     else if (done.isEmpty()) {
         for (const auto& w : words) options << w.name;
-        options << commands::names();
+        options << Ray::words();
     } else if (const auto* word = find(done[0])) {
         options = word->missing(done).options;
         if (done.size() == 1 && (done[0] == "state" || done[0] == "why")) // p3.mass in one piece
@@ -341,7 +339,7 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
                 if (const auto* b = body(start.left(dot)))
                     for (const auto& p : properties[b->kind]) options << b->id + "." + p;
     } else
-        return commands::complete(typed);
+        return Ray::complete(typed);
     std::vector<std::string> like;
     QString common;
     for (const auto& o : options)

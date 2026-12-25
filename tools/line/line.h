@@ -1,4 +1,5 @@
 #pragma once
+#include "ray.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
@@ -14,11 +15,11 @@ class Line {
   public:
     struct Ran { int code = 0; QByteArray out, error; };
     std::function<Ran(const QStringList&, const QByteArray&)> generate; // tools/system with these arguments and this input
-    std::function<QString(const QJsonArray&)> toRay;    // why Ray does not take a command, or nothing
+    Ray* ray = nullptr;                                 // without it, its words are refused
     std::function<QString()> openNavigator;             // the same for another window
-    std::function<QStringList()> places;                // the names that Ray knows on the body it shows
     std::function<void(const QJsonObject&)> tell;       // one change
-    QString shown;                                      // the body that the scene in Ray stands for
+    QString shown;                                      // the body for which the scene in Ray stands in
+    QString plates;                                     // a folder with pictures of the bodies, as ID.png
 
     Line();
     QString begin(const QString& system); // a seed or a file. Returns a reason, or nothing
@@ -57,6 +58,7 @@ class Line {
     QString question, last;
     Ask asked;
 
+    QStringList places() const { return ray ? ray->places() : QStringList(); }
     const Body* body(const QString& id) const;
     QStringList ids() const;
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well

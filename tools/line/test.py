@@ -10,8 +10,9 @@ import tempfile
 import time
 from pathlib import Path
 
-BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else "build").absolute()
-KEPT = Path(__file__).resolve().parents[1] / "tools/system/kept-190.jsonl"
+BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else "build-line").absolute()
+ROOT = Path(__file__).resolve().parents[2]
+KEPT = ROOT / "tools/system/kept-190.jsonl"
 STAND_IN = """#!/usr/bin/env python3
 import os, sys, time
 here = "{folder}/{name}"
@@ -154,7 +155,7 @@ class Whole:
 def alive(pid):
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
 
 
@@ -189,6 +190,7 @@ def with_windows(folder):
         until(lambda: click.heard()[-1].get("options") == ["coast", "orbit", "home"], "go does not ask for the place")
         click.send("coast")
         until(lambda: '["viewpoint","coast"]\n' in whole.read("ray.in"), "a click does not reach Ray")
+        until(lambda: any("stands in for p12" in a.get("said", "") for a in click.heard()), "nothing says that this is not p12")
         whole.type("turn 90")
         until(lambda: '["turn",90]\n' in whole.read("ray.in"), "Ray's own words do not reach it")
         click.send("go p4 coast")
@@ -214,6 +216,49 @@ def with_windows(folder):
         whole.run.send_signal(signal.SIGTERM)
         whole.run.wait(10)
         until(lambda: not any(alive(p) for p in whole.pids("ray") + whole.pids("window")), "something stays behind")
+
+
+class Navigator:
+    """The real window, on a display that nobody sees."""
+
+    def __init__(self, folder):
+        self.log = open(folder / f"navigator-{time.monotonic_ns()}", "w+")
+        self.run = subprocess.Popen([BUILD / "ray_navigator", "--socket", folder / "s", "--draw", ROOT / "tools/navigator/navigator.py", "--tell"],
+                                    stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+
+    def shows(self):
+        return [json.loads(line) for line in Path(self.log.name).read_text().splitlines()]
+
+    def follows(self, body, **more):
+        return until(lambda: (last := self.shows()[-1:]) and last[0]["shows"] == body and all(last[0][k] == v for k, v in more.items()) and last[0], f"a window does not show {body} {more}: {self.shows()[-1:]}", 20)
+
+    def close(self):
+        self.run.terminate()
+        self.run.wait(10)
+
+
+def two_navigators(folder):
+    plates = folder / "plates"
+    plates.mkdir()
+    with Whole(folder, "--plates", str(plates)) as whole:
+        one, two = Navigator(folder), Navigator(folder)
+        try:
+            assert one.follows("star", plates=0)["places"] == two.follows("star", plates=0)["places"] > 20
+            whole.type("at p4")
+            places = one.follows("p4")["places"]
+            assert places == two.follows("p4")["places"]
+            one.close()
+            whole.type("at p4.m1")
+            two.follows("p4.m1")
+            one = Navigator(folder)
+            one.follows("p4.m1")
+            assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
+            # A picture that arrives later comes into both.
+            (folder / "p4.m1.png").write_bytes((ROOT / "docs/media/system-navigator.png").read_bytes())
+            (folder / "p4.m1.png").rename(plates / "p4.m1.png")
+            one.follows("p4.m1", plates=1), two.follows("p4.m1", plates=1)
+        finally:
+            one.close(), two.close()
 
 
 def killed(folder):
@@ -261,10 +306,10 @@ def in_a_terminal():
 def main():
     by_text()
     in_a_terminal()
-    for part in (by_socket, with_windows, killed):
+    for part in (by_socket, with_windows, two_navigators, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
-    print("The command line works by text, over its socket, in a terminal and with two windows.")
+    print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")
 
 
 if __name__ == "__main__":

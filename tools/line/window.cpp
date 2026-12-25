@@ -5,6 +5,8 @@
 #include <QClipboard>
 #include <QCommandLineParser>
 #include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFontDatabase>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -20,14 +22,18 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTextOption>
+#include <QTimer>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <cstdio>
 #include <functional>
+#include <utility>
 
 namespace {
 struct Figure : QWidget {
@@ -65,6 +71,14 @@ struct Figure : QWidget {
     }
 };
 
+struct Resized : QObject {
+    std::function<void()> then;
+    bool eventFilter(QObject*, QEvent* e) override {
+        if (e->type() == QEvent::Resize) then();
+        return false;
+    }
+};
+
 // What the line at the bottom shows is the line of the program. Up and Down go
 // through the history of everybody, Escape ends a word that asks.
 struct Entry : QLineEdit {
@@ -88,7 +102,7 @@ struct Entry : QLineEdit {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QCommandLineParser options;
-    options.addOptions({{"socket", "", "file"}, {"draw", "", "file"}});
+    options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"tell", "For tests: print what each figure shows."}});
     options.process(app);
     // As the figure has them (tools/navigator/painters.py).
     const bool light = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
@@ -135,17 +149,24 @@ int main(int argc, char** argv) {
     QTemporaryDir folder;
     QProcess drawing;
     bool stale = false;
+    // An upright scroll bar takes room, so a tall figure is drawn that much
+    // narrower. Each figure can change that once, or it could go on for ever.
+    bool tall = false, settled = false, first = true;
+    constexpr int least = 960; // the narrowest figure
     const auto note = [&](const QString& text) { past->appendPlainText(text); };
     const auto draw = [&] {
         if (drawing.state() != QProcess::NotRunning) return void(stale = true);
         stale = false;
+        const int width = scroll->maximumViewportSize().width() - (tall ? scroll->verticalScrollBar()->sizeHint().width() : 0);
         QFile data(folder.filePath("system.jsonl"));
         if (!data.open(QIODevice::WriteOnly)) return note(data.errorString());
         const auto seed = now["seed"].toString();
         data.write(QJsonDocument(QJsonObject{{"title", seed.contains('.') || seed.contains('/') ? seed.section('/', -1) : "Seed " + seed}}).toJson(QJsonDocument::Compact) + "\n");
         for (const auto& b : now["bodies"].toArray()) data.write(QJsonDocument(b.toObject()).toJson(QJsonDocument::Compact) + "\n");
         data.close();
-        drawing.start("python3", {options.value("draw"), data.fileName(), "--at", now["at"].toString(), "--mode", mode, "--draw", folder.filePath("figure"), "--map", folder.filePath("map")});
+        QStringList arguments{options.value("draw"), data.fileName(), "--at", now["at"].toString(), "--mode", mode, "--draw", folder.filePath("figure"), "--map", folder.filePath("map"), "--width", QString::number(std::max(least, width))};
+        if (const auto plates = now["plates"].toString(); QFileInfo(plates).isDir()) arguments << "--plates" << plates;
+        drawing.start("python3", arguments);
     };
     QObject::connect(&drawing, &QProcess::errorOccurred, &window, [&](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) note("The figure needs python3: " + drawing.errorString());
@@ -155,10 +176,18 @@ int main(int argc, char** argv) {
         if (code) return note(QString::fromUtf8(drawing.readAllStandardError()).trimmed().section('\n', -1));
         QFile map(folder.filePath("map"));
         if (!map.open(QIODevice::ReadOnly) || !figure->picture.load(folder.filePath("figure-" + mode + ".png"))) return note("The figure cannot be read.");
+        // The first figure may ask for a larger window, as far as the screen goes.
+        const auto most = window.screen()->availableSize() * .95;
+        if (std::exchange(first, false) && !window.isMaximized() && !window.isFullScreen())
+            window.resize(window.size().expandedTo(figure->picture.size() + QSize(0, past->height() + below->sizeHint().height())).boundedTo(most));
+        else if (const bool taller = figure->picture.height() > scroll->maximumViewportSize().height(); taller != tall && !settled)
+            return tall = taller, settled = true, draw();
+        settled = false;
         figure->places = QJsonDocument::fromJson(map.readAll()).object()["places"].toArray();
         figure->resize(figure->picture.size());
         figure->update();
-        if (!window.isMaximized() && !window.isFullScreen()) window.resize(window.size().expandedTo(figure->size() + QSize(0, past->height() + below->sizeHint().height())));
+        if (options.isSet("tell")) printf("%s\n", QJsonDocument(QJsonObject{{"shows", now["at"]}, {"width", figure->width()}, {"room", scroll->viewport()->width()}, {"places", figure->places.size()},
+                                                 {"plates", int(std::count_if(figure->places.begin(), figure->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); }))}}).toJson(QJsonDocument::Compact).constData()), fflush(stdout);
     });
     const auto ask = [&] {
         const auto question = now["prompt"].toString();
@@ -167,6 +196,15 @@ int main(int argc, char** argv) {
         for (const auto& o : now["options"].toArray()) some << o.toString();
         entry->setPlaceholderText(question.isEmpty() ? "type a word, or help" : some.mid(0, 10).join("  "));
     };
+    // Pictures may come one after another.
+    QFileSystemWatcher arrivals;
+    QTimer soon;
+    soon.setSingleShot(true), soon.setInterval(150);
+    soon.callOnTimeout(&window, draw);
+    QObject::connect(&arrivals, &QFileSystemWatcher::directoryChanged, &soon, [&] { soon.start(); });
+    Resized resized;
+    resized.then = [&] { soon.start(); };
+    scroll->installEventFilter(&resized);
     QObject::connect(&line, &QLocalSocket::disconnected, &app, &QCoreApplication::quit);
     const auto hear = [&] {
         bool other = false;
@@ -176,6 +214,7 @@ int main(int argc, char** argv) {
                 now = o["now"].toObject(), other = true;
                 for (const auto& h : now["history"].toArray()) history << h.toString(), note("> " + h.toString());
                 ask();
+                if (const auto plates = now["plates"].toString(); !plates.isEmpty()) arrivals.addPath(plates);
             }
             if (const auto key = o["changed"].toString(); !key.isEmpty()) now[key] = o["to"], other |= key == "at" || key == "bodies";
             if (o.contains("prompt")) now["prompt"] = o["prompt"], now["asks"] = o["asks"], now["options"] = o["options"], ask();
@@ -201,6 +240,7 @@ int main(int argc, char** argv) {
         if (!history.isEmpty()) word(&menu, "Repeat: " + history.last(), "");
         menu.addSection(id);
         const auto shown = now["shown"].toString();
+        if (id == shown) no("Ray's own planet stands in for " + id);
         const auto places = now["places"].toArray();
         if (shown.isEmpty()) no("Go there: Ray shows none of these bodies");
         else if (id != shown) no("Go there: Ray shows only " + shown + " so far");

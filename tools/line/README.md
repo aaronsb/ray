@@ -1,0 +1,68 @@
+# A command line over a generated system
+
+`ray_line` is the program. It holds a system that [`system`](../system/README.md) has generated, and everybody talks to it in lines of text: somebody at a terminal, a script, the navigator's window, another program. It is a trial, apart from Ray's build.
+
+![Two pictures of the navigator's window: the system of seed 190 with the menu of p12, and p4 with its moons](../../docs/media/command-line-navigator.png)
+
+```sh
+cmake -S tools/line -B build-line && cmake --build build-line
+./build-line/ray_line 190                                  # alone, in the terminal
+./build-line/ray_line 190 --navigator                      # with the window of the navigator
+./build-line/ray_line tools/system/kept-190.jsonl --navigator --scene continents --shown p12
+printf 'at p4\nup\nstate p4.mass 2 jupiter\n' | ./build-line/ray_line 190 --json
+ctest --test-dir build-line
+```
+
+It needs Qt 6 with Network and Widgets. The navigator also needs what [its figures](../navigator/README.md) need. Ray is taken from `build/ray`, or from where `--ray` says.
+
+## Words
+
+| Word | What it does |
+| --- | --- |
+| `at BODY`, `up` | look at a body, or at what it circles |
+| `state BODY.PROPERTY VALUE` | state one value, and what depends on it follows |
+| `why BODY.PROPERTY` | where a value comes from |
+| `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file |
+| `sort well`, `sort orbit` | the order of the table |
+| `undo` | take back the last change |
+| `go BODY PLACE` | send Ray to a place on the body for which it stands in |
+| `navigator` | open a window. There can be several |
+| `help`, `quit` | |
+
+- **A word that lacks something asks for it.** `state` asks for the body, the property and the value, and the first letters are enough for an answer. A click on a body answers as well. An empty line or Escape ends the question.
+- **An empty line repeats** the last command. Tab completes words, bodies and properties in the terminal.
+- **The history is a script.** Clicks and answers stand in it as whole commands.
+- **Ray's own commands** work here too, and `scene NAME` starts Ray. The program ends at its start if one of its words is also one of Ray's.
+- **A script** ends with code 1 if anything in it was refused.
+
+## Who holds what
+
+- `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
+- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, which may arrive later.
+- If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
+
+## Over the socket
+
+`--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
+
+```json
+{"now":{"seed":"190","at":"star","sort":"well","stated":{},"bodies":[],"history":[],"prompt":"","asks":"","options":[],"shown":"","places":[],"plates":"","running":false}}
+{"line":"at p4","from":"navigator"}
+{"changed":"at","to":"p4"}
+{"prompt":"state which body?","asks":"body","options":["star","p9"]}
+{"said":"p4.mass: 0.03571 earth, drawn -> 2 earth, stated","from":"terminal"}
+{"refused":"There is no body p99.","from":"terminal"}
+{"ray":"a line that Ray has printed"}
+```
+
+`now` comes once, to whoever connects. `--json` prints the same lines on standard output.
+
+## What ties it to Ray
+
+[ray.cpp](ray.cpp) is the only file that knows Ray: its words, its scenes, and how a command is written for it. It uses Ray's table of commands (`commands.cpp`) and the lookup of scenes (`scene_files.h`) from its sources. [main.cpp](main.cpp) borrows the prompt from `terminal.cpp`. These are the places to cut if this folder moves to a repository of its own. Ray could then print its table itself.
+
+## What it does not do yet
+
+- `go` jumps. Ray shows only its own planet, which stands in for the body that `--shown` names.
+- There is no standpoint map of a generated body.
+- In the window, the options of a question are shown and cannot be clicked, and Tab does not complete.
