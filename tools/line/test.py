@@ -111,7 +111,7 @@ def by_text():
     assert all_of(script("pan 3\npan 4\npan 5\n"), "line")[-1] == "pan 5"
 
     # What is wrong is refused with a reason, and changes nothing.
-    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
+    for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "wants a number and a unit, such as 1.1 earth", "seed x": "whole number",
                           "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
@@ -408,6 +408,28 @@ def light(folder):
             one.close()
 
 
+def draws_what_is_missing(folder):
+    """A program draws the bodies without a picture, the shown one first, and again after a change."""
+    drawer = folder / "drawer.py"
+    drawer.write_text(f"""#!/usr/bin/env python3
+import json, sys
+mass = {{b["id"]: b["mass"]["value"] for b in map(json.loads, sys.stdin) if "mass" in b}}
+with open("{folder}/drawn", "a") as f: print(*sys.argv[3:], file=f)
+for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str(mass.get(body))), print(body, flush=True)
+""")
+    drawer.chmod(0o755)
+    with Whole(folder, "--plate", drawer) as whole:
+        one = Visitor(folder / "s", "one")
+        plates = Path(until(lambda: one.heard(), "silence")[0]["now"]["plates"])
+        drawn = lambda: [line.split() for line in whole.read("drawn").splitlines()]
+        until(lambda: (plates / "p4.m1.png").exists() and len(list(plates.iterdir())) == 16, "not all bodies are drawn")
+        assert drawn()[0][0] == "p12" and len(drawn()[0]) == 16
+        one.send("at p4"), one.send("state p12.mass 3")
+        until(lambda: (plates / "p12.png").exists() and (plates / "p12.png").read_text() == "3", "a changed body keeps its old picture")
+        assert len(drawn()) == 2, "looking elsewhere draws anew"
+        assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
+
+
 def killed(folder):
     with Whole(folder, "--navigator", "--scene", "continents") as whole:
         until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
@@ -467,7 +489,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, with_windows, two_navigators, light, killed):
+    for part in (by_socket, with_windows, two_navigators, light, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

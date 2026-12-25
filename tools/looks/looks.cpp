@@ -49,6 +49,11 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (!file.open(QIODevice::ReadOnly)) return {{}, {}, {}, "Cannot read " + file.fileName() + "."};
     auto text = QString::fromUtf8(file.readAll());
     text.replace("\"plants.inc\"", "\"" + scenes + "/planet/plants.inc\"");
+    // Another coast than in that scene, where few clouds stand before a low sun
+    // over the sea, so that its color and strength show at a glance.
+    static const QRegularExpression coast(R"(\(viewpoint coast .*\))");
+    if (!coast.match(text).hasMatch()) return {{}, {}, {}, "continents.scene has no coast any more."};
+    text.replace(coast, "(viewpoint coast (at 1040358.63 -9890966.04 -5207420.87) (target 1039626.55 -9890531.97 -5207945.88) (focal-length 30) (key k))");
     // The sun of that scene is the Sun at the Earth, low and a little warm.
     static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
     const auto m = form.match(text);
@@ -61,7 +66,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     text.replace(m.captured(0), "(sun (azimuth " + m.captured(1) + ") (elevation " + m.captured(2) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
         + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + m.captured(7) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
-    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants and air."};
+    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", "The hour and the place are our choice: a coast with a low sun."};
     if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
     if (strength < seen.strength) said << "The light is drawn weaker than it is, or the picture would be white.";
     if (value(body, "air").toString() == "lost") said << id + " has no air. Its sky would be black.";
