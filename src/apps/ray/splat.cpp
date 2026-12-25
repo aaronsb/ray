@@ -505,6 +505,7 @@ struct RayRenderer::LevelPass {
     uint32_t still = 0;               // an instance that is not moved or turned
     uint32_t count = 0, drawn = 0, splatCount = 0; // groups to test, instances, splats in view
     uint32_t plants = 0;              // of those instances, single plants
+    bool closes = true;               // the depths may stop camera rays, also those of a new buffer, which holds anything
     float used = 0;                   // the splat width in pixels that fits, in the middle of the picture
     QVector3D lastEye, lastForward;
     float room = capacity / 2;        // what the splats in view may come to
@@ -1912,6 +1913,23 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     mark(cmd, "sunrays");
 }
 
+// Camera rays stop where the splats of the last frame closed a pixel. With no
+// splats in view, no pass writes these depths again, and the last splats would
+// stay in the picture as dark shapes.
+void RayRenderer::reopenView(VkCommandBuffer cmd) {
+    auto &p = *m_levelPass;
+    if (p.count || !p.closes) return;
+    p.closes = false;
+    auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags src, VkPipelineStageFlags to, VkAccessFlags dst) {
+        const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, src, dst};
+        m_devFuncs->vkCmdPipelineBarrier(cmd, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
+    };
+    constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    barrier(compute, VK_ACCESS_SHADER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+    m_devFuncs->vkCmdFillBuffer(cmd, p.view.samples.handle, 0, VK_WHOLE_SIZE, 0);
+    barrier(transfer, VK_ACCESS_TRANSFER_WRITE_BIT, compute, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+}
+
 void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     auto &p = *m_levelPass;
     auto &v = p.view.view;
@@ -1968,5 +1986,6 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.pass = 7;
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    p.closes = true;
     mark(cmd, "resolve");
 }
