@@ -29,6 +29,7 @@ For today’s implementation see [architecture](../architecture.md),
 | [024 · Worlds classified from where one stands, and stars](ADR-024-kinds-of-planets-and-stars.md) | Working draft, all of it later work. The standpoint classification, after Köppen: four questions about matter at each place give its class, with Köppen's classes inside it where water falls, and a world is the set of its classes with their shares. A star is a temperature, a radius and a distance |
 | [025 · Clouds of all kinds](ADR-025-clouds-of-all-kinds.md) | Working draft. Fronts, highs and lows decide which kinds of clouds occur, in three sheets and towers. Built and measured. Storms cost more than the limit until hidden pieces are skipped. |
 | [027 · Worlds as graphs of modules](ADR-027-worlds-as-graphs-of-modules.md) | Working draft, not built. A class of planet as modules joined by named fields, each with a seed of its own, changes stored as differences, and windows that modules bring along. Later, a star system above the body narrows which matter it has. |
+| [028 · A view of the system](ADR-028-a-view-of-the-system.md) | Working draft, not built. Live line figures from the planet outward to the galaxy, each level a summary of the one inside it, as a light page or a dark star chart. They become the start of `./play`, from which one enters a world and to which one returns |
 
 The repository has no record numbered 007.
 
