@@ -3,20 +3,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
-#include <pthread.h>
 #include <string>
 #include <time.h>
 #include <unistd.h>
-
-// A name for the calling thread, as top, perf and /proc show it. At most 15
-// letters count.
-inline void nameThread(const char* name) {
-#ifdef __linux__
-    pthread_setname_np(pthread_self(), name);
-#else
-    (void)name;
-#endif
-}
 
 // With RAY_LOG_FRAMES, where the time of each frame goes on the thread that
 // draws it. A step has three figures in milliseconds: how long it took, how

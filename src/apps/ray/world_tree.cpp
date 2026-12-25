@@ -1,6 +1,7 @@
 // One hardware tree over all mesh instances, for scenes with many copies.
 // hitWorldTree in shaders/includes/mesh.glsl follows it.
 #include "world_tree.h"
+#include "background.h"
 #include "live_land.h"
 #include "air_tables.h"
 #include <QVulkanFunctions>

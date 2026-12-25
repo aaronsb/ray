@@ -1,4 +1,5 @@
 #include "live_land.h"
+#include "background.h"
 #include <QElapsedTimer>
 #include <QVulkanFunctions>
 #include <algorithm>
@@ -208,7 +209,7 @@ float RayRenderer::LiveLand::height(float x, float z) const {
 // ---- Threads
 
 void RayRenderer::LiveLand::work() {
-    nameThread("ray tiles");
+    workInBackground("ray tiles");
     for (;;) {
         Node* n = nullptr;
         {
@@ -1382,7 +1383,7 @@ void RayRenderer::LiveLand::refreshMaps(VkCommandBuffer cmd, bool first) {
         const auto clouds = nextClouds ? casting(nextSky) : std::vector<Cast>();
         const float valid = std::max(2.f, all - 100);
         maps.push_back(std::async(std::launch::async, [this, &tree, all = standing(next), sketched, ground, valid, clouds, cloudedBy = weather ? next.fromScene(frame, cloudSun) : sun, reach = cloudReach, withClouds = nextClouds, in = next, around, sun] {
-            nameThread("ray maps");
+            workInBackground("ray maps");
             QElapsedTimer timer;
             timer.start();
             fillHills(ground, in, around, sun, reinterpret_cast<float*>(spareMap + WorldTree::shadeBytes + 12 + cells));
