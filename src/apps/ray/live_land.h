@@ -5,15 +5,12 @@
 #include "world_tree.h"
 #include "splat_levels.h"
 #include "tile_pages.h"
+#include "tile_store.h"
 #include "../../parametric/land/high_clouds.h"
-#include <atomic>
-#include <condition_variable>
+#include <QTimer>
 #include <future>
 #include <map>
-#include <mutex>
 #include <optional>
-#include <thread>
-#include <unordered_map>
 
 // A landscape that grows around the camera. Tiles of ground, whole plants
 // close by and merged Gaussians further away come from a seed. Threads make
@@ -39,11 +36,9 @@ struct RayRenderer::LiveLand {
         parametric::Quat turn;
         float scale;
     };
-    struct Node : TilePages::Guest {
+    struct Node : TileStore::Tile {
         Kind kind;
-        Tile tile;
-        std::atomic<bool> made{false};
-        std::atomic<float> urgency{0};    // how large it looks from here, roughly
+        Planet::Tile tile;
         bool coast = false;               // of ground: a part lies under the sea and a part does not
         Vec origin{};
         QVector3D axis[3], lo, hi;        // a box around it, with the second axis up
@@ -53,11 +48,11 @@ struct RayRenderer::LiveLand {
         std::vector<Plant> plants;        // trees first, on a tile of level 0
         uint32_t trees = 0;
         std::vector<QVector3D> middles;   // of single clouds, in the scene
-        int slot = -1, small = -1;        // of ground, trees or an anchor, and of small plants
         SplatLevels splats;
         LevelAsset asset;                 // its center is in the scene
         QVector3D own;                    // the same center from the origin
         PageLayout layout;                // of its Gaussians
+        bool stale = false;               // its trees stand where they were before the scene moved
         uint64_t stamp = 0;
         uint64_t seen = 0;                // the last frame that showed it
         float height = 0;                 // about that of its ground, from the tile around it
@@ -69,6 +64,7 @@ struct RayRenderer::LiveLand {
     };
 
     static constexpr uint32_t groundSlots = ground_split::room, treeSlots = 320, smallSlots = 64, treesEach = Land::mostTrees, smallEach = 1640, anchors = 4096, skySlots = 384, skyEach = Weather::mostClouds;
+    static constexpr uint32_t tileSplats = 24000000, tilePages = tileSplats / PageLayout::size; // the Gaussians of all tiles
     static constexpr int side = Land::cells + 1;
     static constexpr uint32_t vertsEach = side * side + 4 * side, trisEach = 2 * Land::cells * Land::cells + 8 * Land::cells;
     static constexpr float treeReach = 700, sketchReach = 1800, smallReach = 230; // whole trees, their models as 10 Gaussians, grass
@@ -94,10 +90,9 @@ struct RayRenderer::LiveLand {
     void sunFromStart();
     float height(float x, float z) const;
     bool busy() const { return pending || !maps.empty(); }
-    // For a display, without the lock: tiles that are not there yet, and threads.
+    // For a display: tiles that are not there yet, and what they all take.
     int waiting() const { return pending; }
-    int working() const { return making.load(std::memory_order_relaxed); }
-    size_t workers() const { return threads.size(); }
+    const TileStore& tiles() const { return *store; }
     QVector3D heading() const { return soon.forward; } // where the view is turning to
     uint32_t treeBase(const Node& n) const { return firstTree + uint32_t(n.slot) * treesEach; }
     uint32_t smallBase(const Node& n) const { return firstSmall + uint32_t(n.small) * smallEach; }
@@ -132,8 +127,6 @@ struct RayRenderer::LiveLand {
     static Vec wide(QVector3D v) { return {v.x(), v.y(), v.z()}; }
     uint32_t firstAnchor = 0, firstSky = 0;
     uint32_t firstMesh = 0, firstGround = 0, firstTree = 0, firstSmall = 0;
-    std::unordered_map<uint64_t, std::unique_ptr<Node>> nodes[kinds];
-    std::vector<Node*> groundOwner, treeOwner, smallOwner, anchorOwner, skyOwner;
     uint64_t now = 0, stamps = 0; // frames so far
     int pending = 0;
     Focus focus, soon;         // the view, and where it is turning to
@@ -144,15 +137,11 @@ struct RayRenderer::LiveLand {
     float coasts = 1;        // of what the lines of coasts ask for, less when ground has no slots left
     float lens = 1;          // how much closer the picture brings things than an ordinary one
 
-    std::vector<std::thread> threads;
-    std::atomic<int> making{0}; // threads that have a tile in work
-    std::mutex lock;
-    std::condition_variable wake, done;
-    std::vector<Node*> jobs;
-    bool stop = false;
-    void work();
     void make(Node& n) const;
+    void weigh(Node& n) const;
 
+    static uint64_t keyOf(Kind kind, const Tile& t) { return uint64_t(kind) << 62 | uint64_t(t.face) << 59 | uint64_t(t.level) << 54 | uint64_t(t.x) << 27 | uint64_t(t.z); }
+    static Node& node(TileStore::Tile& t) { return static_cast<Node&>(t); }
     Node& want(Kind kind, const Tile& tile, const Node* parent = nullptr);
     void rank(Node& n) const;
     bool splits(Node& n) const;
@@ -166,12 +155,14 @@ struct RayRenderer::LiveLand {
     void pack(Node& n, std::map<uint32_t, std::vector<SplatLevels::Piece>>& pieces) const;
     void placeClouds(VkCommandBuffer cmd, Node& n);
     void visit(Node& n);
-    bool place(VkCommandBuffer cmd, Node& n);
+    void place(VkCommandBuffer cmd, Node& n);
+    void plantSmall(VkCommandBuffer cmd, Node& n);
+    void plantAll(VkCommandBuffer cmd, Node& n);
+    void wantGrass();
+    bool lacking() const;
     void plant(VkCommandBuffer cmd, uint32_t base, const Node& n, uint32_t from, uint32_t count);
     parametric::Transform placed(const Node& n, const Plant& p, const Frame& in) const;
     parametric::Transform placed(const Node& n, const Frame& in) const;
-    int take(std::vector<Node*>& owners, int Node::* slot, Node& n);
-    void drop(Node& n);
 
     // Ground is built into the hierarchies that the slots had from the start.
     parametric::GPUVertex* vertexMap = nullptr;
@@ -185,10 +176,8 @@ struct RayRenderer::LiveLand {
     void rebuild(VkCommandBuffer cmd);
 
     SplatLevels::Splat* splatMap = nullptr;
-    TilePages room;    // of that buffer
-    std::vector<TilePages::Guest*> wanted; // that found no place in it in this frame
-    bool store(Node& n);
-    int makeRoom();
+    uint32_t firstPage = 0; // where their part of that buffer begins
+    void fill(Node& n);
 
     // The maps of canopy and shadow follow the camera.
     std::vector<std::future<void>> maps;
@@ -226,4 +215,8 @@ struct RayRenderer::LiveLand {
     void moveSky(VkCommandBuffer cmd);
     std::vector<WorldTree::Placed> standing(const Frame& in) const;
     void fillHills(const std::vector<const Node*>& ground, const Frame& in, QVector3D around, QVector3D sun, float* to) const;
+    float trade = 0; // whether a tile in view gives way to one that looks so many times as large
+    std::unique_ptr<QTimer> idle; // looks at the memory while no frame is drawn
+    uint64_t idleSince = 0;       // the frame that was the last when it looked before
+    std::unique_ptr<TileStore> store; // last, since its threads read what stands above
 };
