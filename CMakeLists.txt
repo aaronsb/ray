@@ -238,9 +238,8 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    # The tests that take minutes come first and in a row, the longest three before
-    # the others. GitHub gives every third test to one of three machines, so each
-    # gets two of them, whatever is added below.
+    # The tests that take longest come first and in a row. GitHub gives every third
+    # test to one of three machines, so each gets two of them, whatever is added below.
     if(Python3_FOUND)
         add_test(NAME worldmap COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/worldmap.py $<TARGET_FILE:worldmap>)
     endif()

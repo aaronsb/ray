@@ -46,7 +46,7 @@ jobs:
           # download has a limit, since nothing may stop apt while it unpacks.
           for try in 1 2 3; do
             sudo timeout -k 10 120 sh -c "apt-get update -q && apt-get install -y -q --no-install-recommends --download-only $(echo $packages)" && break
-            [ $try != 3 ] || { echo "::error::The package servers did not deliver in three tries"; exit 1; }
+            [ $try != 3 ] || { echo "::error::The packages could not be downloaded in three tries, see the messages of apt above"; exit 1; }
           done
           sudo apt-get install -y -qq --no-install-recommends $packages
       - uses: actions/cache@v6
