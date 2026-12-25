@@ -1,0 +1,15 @@
+# A program of its own, apart from Ray's build:
+#   cmake -S tools/climate -B build-climate && cmake --build build-climate && ctest --test-dir build-climate
+cmake_minimum_required(VERSION 3.16)
+project(climate CXX)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_compile_options(-Wall -Wextra)
+add_executable(climate main.cpp)
+add_executable(climate_test test.cpp)
+enable_testing()
+add_test(NAME climate COMMAND climate_test)
