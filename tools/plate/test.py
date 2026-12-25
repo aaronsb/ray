@@ -81,6 +81,12 @@ assert veiled.said == "guessed: clouds\n" and min(veiled.mean(0, 0, .5)[:3]) > m
 assert Picture(STAR, {**EARTH, "pressure": 90, "carbon-dioxide": .01}).said != veiled.said, "it takes both"
 rim = lambda p: sum(row[3::4].count(0) for row in p.rows)
 assert rim(Picture(STAR, {**EARTH, "pressure": .0001})) > rim(earth), "the edge has to fade"
+# The edge of the air follows a ball that is flat from turning fast: as wide at the pole as at the equator.
+fast = Picture(STAR, {**EARTH, "day": 4}, size=384)
+edge = lambda cells: sum(0 < c < 250 for c in cells)
+pole, equator = edge([row[4 * 192 + 3] for row in fast.rows[:192]]), edge(fast.rows[192][3:4 * 192:4])
+assert abs(pole - equator) <= 3, f"{pole} pixels of air at the pole, {equator} at the equator"
+assert fast.height() < fast.width() - 20, "the air must not fill up the ball to a round one"
 # The word of the data goes before the guess.
 said = Picture(STAR, {**EARTH, "water": "frozen"})
 assert warm(said) > warm(earth) + .1 and "warmth" not in said.said, "%.2f %.2f" % (warm(said), warm(earth))

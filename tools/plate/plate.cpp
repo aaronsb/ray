@@ -425,7 +425,8 @@ int main(int count, char** words) {
         if (air) {
             // Any clear gas throws blue light around most (Rayleigh). The edge is
             // wider than true, or nobody would see it, and fades with the pressure.
-            const double r = std::sqrt(px * px + py * py), day = ramp(-.35, .5, (px * sun[0] + py * sun[1]) / std::max(.01, r) * .6 + sun[2] * std::sqrt(std::max(0., 1 - r * r)));
+            // r: how near the look passes the middle, 1 at the outline of a flat ball too.
+            const double r = std::sqrt(std::max(0., dot(from, from) - b * b / a)), day = ramp(-.35, .5, (px * sun[0] + py * sun[1]) / std::max(.01, r) * .6 + sun[2] * std::sqrt(std::max(0., 1 - r * r)));
             const V blue = V{.20, .38, .80} * glow;
             const double haze = q > 0 ? .10 + .55 * std::pow(std::min(1., r), 14) : .75 * std::exp(-(r - 1) / .014);
             if (q > 0) light = light + blue * (.30 * haze * day * look.thick);
