@@ -1,4 +1,4 @@
-"""Checks the figure for light: its numbers, the files of the mappings, and the program that serves."""
+"""Checks the figure for light: its numbers, what it says about the air, what can be clicked, and the program that serves."""
 import json
 import subprocess
 import sys
@@ -9,9 +9,23 @@ from pathlib import Path
 import numpy as np
 
 import spectrum
-from spectrum import Light, mappings, place, planck, texts
+from spectrum import Light, Mapping, planck
 
 HERE = Path(__file__).resolve().parent
+EYE = {"name": "eye", "title": "Human eye", "own": False, "ranges": [{"from": [380, 700], "to": [380, 700]}], "bands": []}
+INFRARED = {"name": "near-infrared", "title": "Near infrared", "own": False, "ranges": [{"from": [700, 1000], "to": [450, 640]}], "bands": []}
+ALPHA = {"name": "h-alpha", "title": "Hydrogen alpha", "own": False, "ranges": [], "bands": [{"at": 656.28, "width": 1, "to": 610, "falloff": 0}]}
+PLANTS = {"name": "vegetation", "title": "Vegetation", "own": True, "ranges": [],
+          "bands": [{"at": 850, "width": 100, "to": 610, "falloff": 20}, {"at": 660, "width": 40, "to": 549, "falloff": 10}, {"at": 560, "width": 40, "to": 465, "falloff": 10}]}
+ASKED = {"body": "p12", "light": .986, "mappings": [EYE, INFRARED, ALPHA, PLANTS]}
+
+
+def light(**more):
+    return Light(ASKED | more)
+
+
+def words(figure):
+    return " ".join(step[3] for step in figure.g.steps if step[0] == "text")
 
 
 def refused(what, *words):
@@ -32,92 +46,64 @@ def test_numbers(folder):
     assert abs(part - .367) < .004, part
 
 
-def write(folder):
-    value = lambda v, **more: {"value": v, "origin": "stated", **more}
-    system = folder / "system.jsonl"
-    system.write_text("\n".join(map(json.dumps, (
-        {"title": "A test"}, {"id": "star", "kind": "star", "temperature": value(5772, unit="K")},
-        {"id": "earth", "kind": "planet", "parent": "star", "light": value(1), "air": value("can stay")},
-        {"id": "p2", "kind": "planet", "parent": "star", "light": value(.5), "air": value("can stay")},
-        {"id": "p3", "kind": "planet", "parent": "star", "light": value(.1), "air": value("lost")},
-        {"id": "p2.m1", "kind": "moon", "parent": "p2", "air": value("lost")}))) + "\n")
-    return system
-
-
 def test_air(folder):
-    system = write(folder)
-    assert [place(system, at).air for at in ("earth", "p2", "p3", None)] == ["earth", "", "none", "none"]
-    assert place(system, "p2.m1").light == .5, "a moon has the light of its planet"
-    refused(lambda: place(system, "p9"), "p9")
-    said = lambda at: words(light(system, at))
-    assert "air not known" in said("p2") and "ozone" not in said("p2") and "ozone" in said("earth") and "there is no air" in said("p3")
-
-
-def light(system, at, chosen="eye", files=HERE / "mappings", drawn="eye", width=1280, exposure="eye", stops=0):
-    return Light(place(system, at), texts(files), chosen, drawn, width).set(exposure, stops)
-
-
-def words(figure):
-    return " ".join(step[3] for step in figure.g.steps if step[0] == "text")
+    assert "air not known" in words(light()) and "ozone" not in words(light())
+    assert "there is no air" in words(light(air="none"))
+    said = words(light(air="earth"))
+    assert "ozone" in said and "stands in for the air of p12" in said, said
+    assert "stands in" not in words(light(air="earth", body="earth"))
 
 
 def test_shares(folder):
-    system = write(folder)
-    narrow, eye = light(system, "p2", "h-alpha").shares()[0::2]
+    narrow, _, eye = light(mapping="h-alpha").shares()
     assert .05 < narrow < .16, narrow  # 1 nm of 2,200, near the peak
-    assert abs(eye - light(system, "p2", width=960).shares()[-1]) < 1e-9, "the share hangs on the width of the picture"
+    assert abs(eye - light(width=960).shares()[-1]) < 1e-9, "the share hangs on the width of the picture"
     assert abs(eye - 39.3) < .3, eye
 
 
 def test_mappings(folder):
-    system = write(folder)
-    found, faults = mappings(texts(HERE / "mappings"))
-    assert [m.id for m in found] == ["eye", "h-alpha", "near-infrared", "titan", "vegetation"] and not faults
-    assert [round(nm) for nm in found[2].pins[0].bands()] == [953, 856, 724]
-    # What somebody writes: remarks behind words, several in one file, light and colors that the figure has no room for.
-    own = folder / "own"
-    own.mkdir()
-    (own / "two.mapping").write_text('''; mine
-(mapping eye "Eye" (range (from 380 780) (to 380 780))) ; all of it
-(mapping heat "Heat; far (out)" ; a remark with a ( in it
-  (band (at 10000) (width 2000) (to 610)) (band (at 2030) (width 0) (to 380)))''')
-    both = {m.id: m for m in mappings(texts(own))[0]}
-    assert [round(v) for v in (both["eye"].pins[0].first, both["eye"].pins[0].last, *both["eye"].pins[0].to)] == [400, 700, 400, 700]
-    assert both["heat"].title == "Heat; far (out)" and [p.beyond for p in both["heat"].pins] == [True, False]
-    drawn = light(system, "p2", "heat", own)
+    assert [round(nm) for nm in Mapping(INFRARED).pins[0].bands()] == [953, 856, 724]
+    # Of a range, what the figure has room for. The colors stay with their light.
+    eye, = Mapping({"name": "eye", "ranges": [{"from": [380, 780], "to": [380, 780]}]}).pins
+    assert [round(v) for v in (eye.first, eye.last, *eye.to)] == [400, 700, 400, 700]
+    turned, = Mapping({"name": "x", "ranges": [{"from": [100, 500], "to": [700, 500]}]}).pins
+    assert [round(v) for v in (turned.first, turned.last, *turned.to)] == [300, 500, 600, 500]
+    heat = {"name": "heat", "bands": [{"at": 10000, "width": 2000, "to": 610}, {"at": 2030, "width": 0, "to": 380}]}
+    assert [p.beyond for p in Mapping(heat).pins] == [True, False]
+    drawn = light(mapping="heat", mappings=[EYE, heat])
     assert "beyond" in words(drawn) and drawn.g.pixels()
-    # A mapping that cannot be read takes no other along, and says why if somebody chooses it.
-    for text, *why in (("(mapping bad \"A\")", "nothing"), ("(mapping bad \"A\" (band (at 850) (to 610)))", "width"), ("(mapping bad \"A\"", ") is missing"),
-                       ("(mapping bad (range (from 900 800) (to 450 640)))", "shorter"), ("(mapping bad \"A\" (tone (at 850) (to 610)))", "tone"), ("(mapping bad (band))", "to")):
-        (own / "bad.map").write_text(text)
-        assert light(system, "p2", "heat", own)
-        refused(lambda: light(system, "p2", "bad", own), "bad.map", *why)
-    refused(lambda: light(system, "p2", "none", own), "none")
+    # One that makes no sense takes no other along, and says why if it is chosen.
+    band = {"at": 850, "width": 100, "to": 610}
+    for wrong, *why in (({"bands": []}, "nothing"), ({"bands": [{"at": 850, "to": 610}]}, "width"), ({"bands": [band | {"at": "red"}]}, "red"), ({"bands": [band | {"falloff": -1}]}, "falloff"),
+                        ({"ranges": [{"from": [900, 800], "to": [450, 640]}]}, "shorter"), ({"ranges": [{"from": [800], "to": [450, 640]}]}, "mine")):
+        both = [EYE, {"name": "mine"} | wrong]
+        assert light(mappings=both)
+        refused(lambda: light(mappings=both, mapping="mine"), "mine", *why)
+    for wrong, *why in (({"mapping": "x"}, "x"), ({"kelvin": "hot"}, "kelvin"), ({"stops": 11}, "stops"), ({"exposure": "none"}, "exposure"), ({"colour": 1}, "colour")):
+        refused(lambda: light(**wrong), *why)
     # With many of them, the chosen one is still there to see.
-    for k in range(30):
-        (own / f"{k}.map").write_text(f"(mapping number-{k:02} (band (at 800) (width 10) (to 500)))")
-    many = light(system, "p2", "number-29", own)
-    assert "number-29" in [p["to"] for p in many.places] and " more" in words(many)
+    many = light(mapping="number-29", mappings=[{"name": f"number-{k}", "bands": [band]} for k in range(30)])
+    assert "number-29" in [p.get("to") for p in many.places] and " more" in words(many)
 
 
 def test_places(folder):
-    drawn = light(write(folder), "p2", "vegetation")
+    drawn = light(mapping="vegetation", exposure="camera", stops=-2.5)
     where = drawn.map()
-    assert {(p["what"], p["to"]) for p in where["places"]} == {("mapping", m.id) for m in drawn.mappings} | {("exposure", e) for e in spectrum.EXPOSURES} | {("stops", k) for k in range(-4, 5)}
-    square, = (step for step in light(write(folder), "p2", stops=-2).g.steps if step[0] == "mark" and step[1] == "square")
-    at, = (p for p in where["places"] if p["what"] == "stops" and p["to"] == -2)
-    assert at["x"] < square[2] < at["x"] + at["width"], "the mark does not stand where a click would put it"
+    assert [(p["what"], p.get("to")) for p in where["places"] if p["what"] != "stops"] == [("mapping", m["name"]) for m in ASKED["mappings"]] + [("exposure", e) for e in spectrum.EXPOSURES]
+    scale, = (p for p in where["places"] if p["what"] == "stops")
+    assert (scale["from"], scale["to"]) == (-10, 10)
+    square, = (step for step in drawn.g.steps if step[0] == "mark" and step[1] == "square")
+    assert abs(scale["x"] + scale["width"] * (-2.5 + 10) / 20 - square[2]) < 1, "the mark does not stand where a click would put it"
     for i, a in enumerate(where["places"]):
         assert 0 <= a["x"] and a["x"] + a["width"] <= where["width"] and 0 <= a["y"] and a["y"] + a["height"] <= where["height"], a
         for b in where["places"][i + 1:]:
             assert a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"] or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"], ("two places for one click", a, b)
-    assert "Ray draws what the eye sees." in words(drawn) and "Ray draws" not in words(light(write(folder), "p2"))
-    assert "Ray draws titan." in words(light(write(folder), "p2", "vegetation", drawn="titan"))
+    assert "Ray draws what the eye sees." in words(drawn) and "Ray draws" not in words(light())
 
 
 def test_unseen_is_never_filled(folder):
     """Beyond what an eye sees, less than half of the pixels have a color, also where two patterns meet."""
-    drawn = light(write(folder), "p2")
+    drawn = light()
     pixels = np.asarray(drawn.g.pixels())[400:440]
     dark = np.array([7, 9, 13])
     for a, b in ((310, 390), (720, 900), (950, 1050), (1100, 1600)):
@@ -127,29 +113,25 @@ def test_unseen_is_never_filled(folder):
 
 
 def test_serve(folder):
-    system = write(folder)
-    lines = [[str(system), "--at", "p2", "--raw", str(folder / "a.raw"), "--map", str(folder / "a.json")], [str(system), "--mapping", "none", "--raw", str(folder / "b.raw")],
-             [str(system), "--stops", "nan", "--raw", str(folder / "b.raw")], [str(system), "--mapping", "titan", "--draw", str(folder / "c"), "--mode", "dark"]]
-    run = subprocess.run([sys.executable, str(HERE / "spectrum.py"), "--serve"], input="\n".join(map(json.dumps, lines)), capture_output=True, text=True, timeout=60)
-    first, second, third, last = map(json.loads, run.stdout.splitlines())
+    lines = [ASKED | {"mapping": "vegetation", "raw": str(folder / "a"), "map": str(folder / "a.json")}, {"mapping": "none"}, [], {"stops": 2, "raw": str(folder / "b")}]
+    run = subprocess.run([sys.executable, str(HERE / "spectrum.py"), "--serve"], input="\n".join(map(json.dumps, lines)) + "\n{\n", capture_output=True, text=True, timeout=60)
+    first, second, third, fourth, last = map(json.loads, run.stdout.splitlines())
     where = json.loads((folder / "a.json").read_text())
-    assert "done" in first and (folder / "a.raw").stat().st_size == 4 * where["width"] * where["height"]
-    assert "none" in second["error"] and "error" in third and "done" in last and (folder / "c-dark.png").exists()
+    assert first == {"done": str(folder / "a")} and (folder / "a").stat().st_size == 4 * where["width"] * where["height"]
+    assert "none" in second["error"] and "error" in third and "error" in last
+    assert fourth == {"done": str(folder / "b")}, "a mistake is kept"
+    same = Light(ASKED | {"mapping": "vegetation", "stops": 2}).g.pixels().convert("RGBA").tobytes()
+    assert (folder / "b").read_bytes() == same, "what a line leaves out does not stay"
 
 
-def test_drag(folder):
-    """While somebody drags along the stops, each picture is as if it were drawn alone. How long it takes is only told, since the computer may be busy."""
-    system, name = write(folder), str(folder / "a")
-    options = lambda stops: spectrum.arguments().parse_args([str(system), "--at", "p2", "--mapping", "near-infrared", "--raw", name, "--map", name + ".json", "--stops", str(stops)])
+def test_speed(folder):
+    """Somebody drags along the stops. It is only a warning, since the computer may be busy."""
+    asked = ASKED | {"mapping": "near-infrared", "raw": str(folder / "a"), "map": str(folder / "b")}
     times = []
     for k in range(12):
         begin = time.perf_counter()
-        spectrum.draw(options(k / 4))
+        spectrum.draw(asked | {"stops": k / 4})
         times.append(1000 * (time.perf_counter() - begin))
-    assert Path(name).read_bytes() == light(system, "p2", "near-infrared", stops=11 / 4).g.pixels().convert("RGBA").tobytes()
-    system.write_text(system.read_text().replace("5772", "3300"))
-    spectrum.draw(options(11 / 4))
-    assert Path(name).read_bytes() == light(system, "p2", "near-infrared", stops=11 / 4).g.pixels().convert("RGBA").tobytes(), "another star does not show"
     print(f"first {times[0]:.0f} ms, then {sorted(times[2:])[5]:.0f} ms")
 
 

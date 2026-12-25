@@ -1,3 +1,0 @@
-; What a person sees without any help.
-(mapping eye "Human eye"
-  (range (from 380 700) (to 380 700)))

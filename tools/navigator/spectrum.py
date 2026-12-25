@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Shows which part of the light at a body becomes which color on the screen.
+"""Draws which part of the light at a body becomes which color on the screen.
 
-Above lies the spectrum that a screen can show, below the light that arrives, and pins join the two. The curve of the
-star is Planck's. What the air takes away is known for Earth only, from the table in air.csv.
+    python3 spectrum.py --serve
+
+Above lies the spectrum that a screen can show, below the light that arrives, and pins join the two. Each line of standard
+input is a JSON object that says what to draw, as README.md tells, and each gets one line of JSON as its answer. The curve
+of the star is Planck's. What the air takes away is known for Earth only, from the table in air.csv.
 """
 import io
 import json
 import math
-import re
-from collections import namedtuple
+import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 LEFT, X0 = 24, 264
 NARROWEST = 960
 SCREEN, LIGHT = (400, 700), (300, 2500)  # nm
-EXPOSURES, STOPS = ("eye", "camera", "fixed"), 4
+EXPOSURES, STOPS = ("eye", "camera", "fixed"), 10  # the scale goes so far to both sides
 GAPS = ((310, "ozone"), (760, "oxygen"), (940, "water"), (1130, "water"), (1400, "water"), (1900, "water"))
 SHOWN = (610, 549, 465)  # what the three lights of a screen look like, red, green and blue
 NAMES = ("red", "green", "blue")
@@ -98,54 +101,29 @@ class Pin:
         return [self.first + (np.clip(nm, min(a, b), max(a, b)) - a) / (b - a) * (self.last - self.first) for nm in SHOWN]
 
 
-def nested(text):
-    """Lists in parentheses, as scenes have them. What follows ; on a line is a remark."""
-    out = [[]]
-    for remark, quoted, sign, bare in re.findall(r'(;.*)|("[^"\n]*")|([()])|([^\s()";]+)', text):
-        if sign == "(":
-            out.append([])
-        elif sign == ")":
-            if len(out) < 2:
-                raise ValueError("a ) too many")
-            out[-2].append(out.pop())
-        elif not remark:
-            out[-1].append(bare or quoted[1:-1])
-    if len(out) > 1:
-        raise ValueError("a ) is missing")
-    return out[0]
-
-
 class Mapping:
-    """(mapping NAME "Title" (band (at 850) (width 100) (falloff 20) (to 610)) (range (from 700 1000) (to 450 640))), all in nm."""
+    """Built from an object with a name, a title, and bands or ranges, as the line reads them from files."""
 
-    def __init__(self, parts):
+    def __init__(self, data):
         try:
-            word, self.id, *parts = parts
-            if word != "mapping":
-                raise ValueError("no mapping")
-            self.title = printable(parts.pop(0)) if parts and isinstance(parts[0], str) else self.id
+            self.id, self.title, self.note = data["name"], printable(data.get("title") or data["name"]), printable(data.get("note") or "")
             self.pins = []
-            for kind, *more in parts:
-                said = {name: [float(v) for v in values] for name, *values in more}
-                fall, to = said.get("falloff", [0])[0], said["to"]
-                if kind == "band":
-                    at, half = said["at"][0], max(.05, said["width"][0] / 2)
-                    self.pins.append(Pin(kind, at - half, at + half, fall, to[:1]))
-                elif kind == "range":
-                    (first, last), (a, b) = said["from"], to
-                    self.pins.append(Pin(kind, first, last, fall, [a, b]))
-                else:
-                    raise ValueError(f"{kind!r} is neither a band nor a range")
-            if not self.pins:
-                raise ValueError("it takes nothing")
+            for a in data.get("ranges") or []:
+                (first, last), (one, other) = a["from"], a["to"]
+                self.pins.append(Pin("range", float(first), float(last), float(a.get("falloff", 0)), [float(one), float(other)]))
+            for a in data.get("bands") or []:
+                at, half = float(a["at"]), max(.05, float(a["width"]) / 2)
+                self.pins.append(Pin("band", at - half, at + half, float(a.get("falloff", 0)), [float(a["to"])]))
         except KeyError as e:
-            raise ValueError(f"it has no {e}") from None
-        except (IndexError, TypeError, AttributeError):
-            raise ValueError("it cannot be read") from None
+            raise ValueError(f"the mapping {data.get('name', '')} has no {e}") from None
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"the mapping {data.get('name', '')}: {e}") from None
+        if not self.pins:
+            raise ValueError(f"the mapping {self.id} takes nothing")
 
     @property
     def short(self):
-        return self.id.replace("-", " ")
+        return printable(self.id.replace("-", " "))
 
     def price(self):
         """What it costs to draw, and at which wavelengths."""
@@ -154,52 +132,6 @@ class Mapping:
         if len(self.pins) == 1 and self.pins[0].kind == "range" and self.id != PLAIN:
             text += ": " + ", ".join(f"{nm:.0f} nm for {name}" for nm, name in zip(self.pins[0].bands(), NAMES))
         return text
-
-
-def texts(folder):
-    """The files of a folder that hold mappings, each with its name."""
-    return tuple((path.name, path.read_text(encoding="utf-8")) for path in sorted(Path(folder).iterdir()) if path.suffix in (".map", ".mapping"))
-
-
-def mappings(files):
-    """All mappings that can be read, the human eye first, and why the others cannot. A file can hold several."""
-    found, faults = {}, {}
-    for file, text in files:
-        try:
-            for parts in nested(text):
-                try:
-                    mapping = Mapping(parts)
-                    found.setdefault(mapping.id, mapping)
-                except ValueError as e:
-                    faults[parts[1] if len(parts) > 1 and isinstance(parts[1], str) else file] = f"{file}: {e}"
-        except ValueError as e:
-            faults[Path(file).stem] = f"{file}: {e}"
-    return sorted(found.values(), key=lambda m: m.id != PLAIN), faults
-
-
-Place = namedtuple("Place", "star kelvin body light air")  # air: "earth", "none", or "" if it is not known
-
-
-def place(path, at):
-    """The star of a system, and what is known about the light at one of its bodies."""
-    bodies = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            data = json.loads(line) if line.strip() else {}
-            if "id" in data:
-                bodies[data["id"]] = data
-    value = lambda body, what: (body.get(what) or {}).get("value")
-    star = next((b for b in bodies.values() if b.get("kind") == "star" and value(b, "temperature")), None)
-    if not star:
-        raise ValueError("no star with a temperature in the data")
-    body = bodies.get(at) if at else star
-    if not body:
-        raise ValueError(f"there is no body {at}")
-    around = bodies.get(body.get("parent"), {})
-    light = value(body, "light") or value(around, "light")
-    air = "earth" if body["id"] == "earth" else "none" if body is star or value(body, "air") == "lost" else ""
-    name = lambda b: printable(b.get("name", b["id"]))
-    return Place(name(star), value(star, "temperature"), "" if body is star else name(body), light, air)
 
 
 def area(x0, y0, x1, y1):
@@ -232,16 +164,41 @@ def hatching(nm, rows):
     return paints, lines
 
 
+WANTED = {"width": 1280, "body": None, "star": "star", "kelvin": 5772, "light": None, "air": None, "mapping": PLAIN, "exposure": "eye", "stops": 0, "drawn": PLAIN,
+          "mappings": [{"name": PLAIN, "title": "Human eye", "ranges": [{"from": [400, 700], "to": [400, 700]}]}]}
+
+
+def refuse(what, why):
+    raise ValueError(f"{what} {why}")
+
+
 class Light:
     """The figure, and what lies where in it."""
 
-    def __init__(self, where, files, chosen, drawn, width):
-        self.sun, self.kelvin, self.body, self.at_body, self.air = where
-        self.mappings, faults = mappings(files)
-        self.mapping = next((m for m in self.mappings if m.id == chosen), None)
+    def __init__(self, asked):
+        """asked: what a line says, over WANTED."""
+        unknown = set(asked) - set(WANTED)
+        if unknown:
+            raise ValueError(f"{', '.join(sorted(unknown))} is not known here")
+        asked = WANTED | asked
+        number = lambda what, least, most: float(asked[what]) if isinstance(asked[what], (int, float)) and least <= asked[what] <= most else refuse(what, f"goes from {least} to {most}")
+        self.kelvin = number("kelvin", 500, 100000)
+        self.sun = printable(asked["star"])
+        self.body, self.air = printable(asked["body"] or ""), asked["air"] or ""
+        self.at_body = asked["light"] if isinstance(asked["light"], (int, float)) else None
+        if self.air not in ("", "none", "earth"):
+            refuse("air", "is earth, none or null")
+        self.mappings, faults = [], {}
+        for m in asked["mappings"]:
+            try:
+                self.mappings.append(Mapping(m))
+            except ValueError as e:  # it takes no other along
+                faults[m.get("name")] = e
+        self.mapping = next((m for m in self.mappings if m.id == asked["mapping"]), None)
         if not self.mapping:
-            raise ValueError(faults.get(chosen, f"there is no mapping {chosen}"))
-        self.drawn = drawn  # the mapping that Ray draws now
+            raise faults.get(asked["mapping"]) or ValueError(f"mapping {asked['mapping']} is not in the list")
+        self.drawn = asked["drawn"]  # the mapping that Ray draws now
+        width = int(number("width", 1, 8000))
         self.places = []
         self.right = max(NARROWEST, width) - 24
         self.x1 = self.right - 6
@@ -255,9 +212,14 @@ class Light:
         y = self.table(y + 20)
         self.g.height = self.notes(y + 20)
         self.still = len(self.g.steps), len(self.places)
+        self.set(asked["exposure"], asked["stops"])
 
     def set(self, exposure, stops):
         """Draws the controls anew. While somebody drags along the stops, everything else stays as it is."""
+        if exposure not in EXPOSURES:
+            refuse("exposure", "is eye, camera or fixed")
+        if not isinstance(stops, (int, float)) or not -STOPS <= stops <= STOPS:
+            refuse("stops", f"goes from {-STOPS} to {STOPS}")
         self.exposure, self.stops = exposure, stops
         del self.g.steps[self.still[0]:], self.places[self.still[1]:]
         self.controls(330)
@@ -330,17 +292,18 @@ class Light:
         g.text(LEFT, y, "exposure", color="thin")
         self.choices(LEFT, y + 17, "exposure", [(name, name) for name in EXPOSURES], self.exposure, 18)
         g.text(LEFT, y + 48, "sensitivity, stops", color="thin")
-        step = 20
-        g.line(LEFT, y + 68, LEFT + 2 * STOPS * step, y + 68)
-        for k in range(-STOPS, STOPS + 1):
-            x, whole = LEFT + (k + STOPS) * step, k % STOPS == 0
-            g.line(x, y + (64 if whole else 66), x, y + 68)
+        wide = 160
+        at = lambda k: LEFT + (k + STOPS) * wide / (2 * STOPS)
+        g.line(LEFT, y + 68, LEFT + wide, y + 68)
+        for k in range(-STOPS, STOPS + 1, 2):
+            whole = k % STOPS == 0
+            g.line(at(k), y + (64 if whole else 66), at(k), y + 68)
             if whole:
-                g.text(x + (4 if k == -STOPS else 0), y + 83, f"{k:+d}" if k else "0", "middle", "thin")
-            self.spot("stops", x - step / 2, y + 52, x + step / 2, y + 88, k)
-        g.mark("square", LEFT + (min(STOPS, max(-STOPS, self.stops)) + STOPS) * step, y + 60, "accent")
+                g.text(at(k) + (4 if k == -STOPS else 0), y + 83, f"{k:+d}" if k else "0", "middle", "thin")
+        g.mark("square", at(self.stops), y + 60, "accent")
         if self.stops:
-            g.text(LEFT + 2 * STOPS * step + 14, y + 71, f"{self.stops:+.1f}".removesuffix(".0"))
+            g.text(LEFT + wide + 12, y + 71, f"{self.stops:+.1f}".removesuffix(".0"))
+        self.places.append({"what": "stops", "from": -STOPS, "to": STOPS} | area(LEFT, y + 52, LEFT + wide, y + 88))
 
     def spectra(self):
         g, nm, wide = self.g, self.nm, self.x1 - X0 + 1
@@ -482,7 +445,7 @@ class Light:
         air = {"earth": f"The air is that of Earth{'' if self.body.lower() in ('', 'earth') else ' and stands in for the air of ' + self.body}, the sun 42 degrees up, from the table ASTM G173-03.", "none": "", "": "What the air here takes away is not known, so only the light of the star is shown."}
         sees = "arrives" if self.air else "the star sends"
         y += 26
-        for text in (self.mapping.title + ".", air[self.air],
+        for text in (self.mapping.note or self.mapping.title + ".", air[self.air],
                      f"= follows from the others   Curves show power for each nm, against the peak of the star. The share counts what {sees} from 300 to 2,500 nm.",
                      "The colors of the spectrum are the nearest that a screen can show."):
             if text:
@@ -490,43 +453,55 @@ class Light:
         return y + 2
 
     def map(self):
-        return {"format": "ray.light", "version": 1, "width": self.g.width, "height": self.g.height, "mapping": self.mapping.id,
-                "exposure": self.exposure, "stops": self.stops, "places": self.places}
+        return {"width": self.g.width, "height": self.g.height, "places": self.places}
 
 
-# While somebody drags along the stops, everything else is as it was. The key is what the files say, so a change of theirs shows.
-light = lru_cache(4)(Light)
+@lru_cache(4)
+def light(asked):
+    return Light(json.loads(asked))
 
 
-def arguments():
-    parser = navigator.Parser(prog="spectrum.py", description=__doc__, allow_abbrev=False)
-    parser.add_argument("files", nargs=1, metavar="FILE", help="a system as tools/system prints it, one body on a line as JSON")
-    parser.add_argument("--at", metavar="BODY", help="where the light arrives, the star itself if left out")
-    parser.add_argument("--mapping", default=PLAIN, metavar="ID", help="the chosen one")
-    parser.add_argument("--mappings", default=HERE / "mappings", metavar="FOLDER", help="the files of the mappings, *.map or *.mapping")
-    parser.add_argument("--drawn", default=PLAIN, metavar="ID", help="the mapping that Ray draws. For another one the figure says so")
-    parser.add_argument("--exposure", choices=EXPOSURES, default="eye")
-    parser.add_argument("--stops", type=float, default=0, metavar="N", help="sensitivity, 0 if left out")
-    parser.add_argument("--draw", metavar="NAME", help="write NAME-dark.png and NAME-light.png")
-    parser.add_argument("--mode", choices=("dark", "light", "svg"), help="only one of the two, or the light one as NAME.svg")
-    parser.add_argument("--raw", metavar="FILE", help="write the dark picture as bare bytes, red, green, blue and 255 for each pixel. The map has its size")
-    parser.add_argument("--width", type=int, default=1280, metavar="PIXELS")
-    parser.add_argument("--map", metavar="FILE", help="what lies where in the picture, as JSON")
-    parser.add_argument("--serve", action="store_true", help="stay, and read these options from standard input, as navigator.py does")
-    return parser
+def draw(asked):
+    """Writes the files that a line names, the map last."""
+    files = {what: asked.pop(what, None) for what in ("raw", "draw", "map")}
+    mode = asked.pop("mode", "dark")
+    if mode not in ("dark", "light"):
+        refuse("mode", "is dark or light")
+    if not files["raw"] and not files["draw"] or files["raw"] and mode == "light":
+        raise ValueError("a line needs raw, for the dark picture alone, or draw")
+    moving = {what: asked.pop(what, WANTED[what]) for what in ("exposure", "stops")}
+    figure = light(json.dumps(asked, sort_keys=True)).set(**moving)
+    if files["raw"]:
+        navigator.put(files["raw"], lambda part: part.write_bytes(figure.g.pixels().convert("RGBA").tobytes()))
+    if files["draw"]:
+        navigator.save(figure.g, files["draw"], [mode])
+    if files["map"]:
+        navigator.put(files["map"], lambda part: part.write_text(json.dumps(figure.map()) + "\n", encoding="utf-8"))
+    return files["raw"] or files["draw"]
 
 
-def draw(options, _=None):
-    if not math.isfinite(options.stops):
-        raise ValueError("--stops takes a number")
-    figure = light(place(options.files[0], options.at), texts(options.mappings), options.mapping, options.drawn, options.width).set(options.exposure, options.stops)
-    if options.map:
-        navigator.put(options.map, lambda part: part.write_text(json.dumps(figure.map(), indent=1) + "\n", encoding="utf-8"))
-    if options.raw:
-        navigator.put(options.raw, lambda part: part.write_bytes(figure.g.pixels().convert("RGBA").tobytes()))
-    if options.draw:
-        navigator.save(figure.g, options.draw, [options.mode] if options.mode else ["dark", "light"])
+def serve():
+    """Draws one picture after another. What a line leaves out stays as it was. A mistake changes nothing and ends nothing."""
+    kept = {}
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            said = json.loads(line)
+            if not isinstance(said, dict):
+                raise ValueError("a line is an object")
+            asked = kept | said
+            answer = {"done": draw(dict(asked))}
+            kept = asked
+        except Exception as e:  # whatever it is, the next picture may work
+            answer = {"error": " ".join(str(e).split()) or type(e).__name__}
+        print(json.dumps(answer), flush=True)
 
 
 if __name__ == "__main__":
-    navigator.run(arguments(), draw, "spectrum")
+    if sys.argv[1:] != ["--serve"]:
+        sys.exit(__doc__)
+    try:
+        serve()
+    except BrokenPipeError:  # nobody listens any more
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
