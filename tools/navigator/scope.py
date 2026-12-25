@@ -24,7 +24,8 @@ KINDS = {
     "none": ("not stated", "#707070", "#8b939e"),
 }
 
-WIDTH, LEFT, RIGHT = 1280, 24, 1256
+LEFT = 24                    # the margin
+NARROWEST = 960
 ROOT, ROOT_RADIUS = 140, 96  # the middle of the root, and its largest radius
 COLUMNS = 264                # where the columns of the majors begin
 POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no circle has fewer pixels
@@ -166,7 +167,10 @@ def round_step(v):
 
 
 class Scope:
-    def __init__(self, system, at=None, plates=None, above=False):
+    def __init__(self, system, at=None, plates=None, above=False, width=1280):
+        if width < NARROWEST:
+            raise ValueError(f"the figure needs a width of {NARROWEST} pixels or more")
+        self.right = width - LEFT
         self.system, self.plates, self.guesses = system, Path(plates) if plates else None, []
         by_id = {b.id: b for b in system.bodies}
         if at is not None and at not in by_id:
@@ -178,8 +182,8 @@ class Scope:
         while self.chain[0].parent in by_id:
             self.chain.insert(0, by_id[self.chain[0].parent])
 
-        self.g, self.places = Figure(WIDTH, 800), []
-        self.column = min(330, (RIGHT - COLUMNS) / max(1, len(self.majors)))
+        self.g, self.places = Figure(width, 800), []
+        self.column = min(330, (self.right - COLUMNS) / max(1, len(self.majors)))
         self.xs = [COLUMNS + self.column * (i + .5) for i in range(len(self.majors))]
         self.columns = [(self.root, ROOT), *zip(self.majors, self.xs)]
         self.scale = ROOT_RADIUS / self.root.get("radius") ** POWER
@@ -222,7 +226,7 @@ class Scope:
                 g.line(x, 45, x + wide, 45, "accent")
             self.place("breadcrumb", x - 4, 24, x + wide + 4, 48, body=body.id)
             x += wide + 10
-        g.line(LEFT, 56, RIGHT, 56, "faint")
+        g.line(LEFT, 56, self.right, 56, "faint")
 
     def squares(self, top):
         """A square for the picture of each body in the line. One without a file stays empty."""
@@ -239,8 +243,8 @@ class Scope:
                 g.path(ring(x, y + side / 2, side * .42), "faint", (2, 4))
             frame = [(left - 1, y - 1), (left + side, y - 1), (left + side, y + side), (left - 1, y + side), (left - 1, y - 1)]
             g.path(frame, "ink" if guessed else "thin", (3, 5) if guessed else None)
-            more = {"guessed": guessed} if guessed else {}
-            self.place("plate", left - 1, y - 1, left + side + 1, y + side + 1, body=body.id, **more)
+            more = {"file": f"{body.id}.png", "drawn": bool(path and path.exists())} | ({"guessed": guessed} if guessed else {})
+            self.place("plate", left, y, left + side, y + side, body=body.id, **more)
         return y + side
 
     def lines(self, y):
@@ -286,7 +290,7 @@ class Scope:
         """A scale that is true but for its cuts, with a line from each place on it to the column of the body."""
         g, ruler = self.g, y + 34
         points = [0] + [b.get("distance") or 0 for b in self.majors]
-        self.gone = cuts(points[1:])
+        self.gone = cuts(points[1:], width=self.right - 10 - COLUMNS)
         far = points[-1] > 1.5e10
         unit = AU if far else 1e3
 
@@ -294,7 +298,7 @@ class Scope:
             return f"{digits(v / AU)} au" if far else f"{float(f'{v / 1e3:.3g}'):,.0f} km"
 
         rest = points[-1] - sum(points[i + 1] - points[i] for i in self.gone)
-        per_meter = (1246 - COLUMNS - TEAR * len(self.gone)) / rest
+        per_meter = (self.right - 10 - COLUMNS - TEAR * len(self.gone)) / rest
         title = f"distance in {'au' if far else 'km'}, true to scale" + (" but for the cuts" if self.gone else "")
         g.text(LEFT, y, title, color="thin", style="i")
 
@@ -337,7 +341,7 @@ class Scope:
 
     def table(self, y):
         g = self.g
-        g.line(LEFT, y + 4, RIGHT, y + 4)
+        g.line(LEFT, y + 4, self.right, y + 4)
         y += 18
         shown = ["class", "air", "water", "radius", "light", "day", "tilt"]
         if not any("water" in body.values for body, _ in self.columns):
@@ -350,7 +354,7 @@ class Scope:
             for body, x in self.columns:
                 said = body.says(what)
                 g.text(x, y, said, "middle", "thin" if said in ("-", "not stated") else "ink")
-        g.line(LEFT, y + 6, RIGHT, y + 6)
+        g.line(LEFT, y + 6, self.right, y + 6)
         return y + 33
 
     def legend(self, y):
@@ -413,4 +417,9 @@ class Scope:
 
     def map(self):
         """What lies where in the picture, for a window that wants to know what somebody clicked."""
-        return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": self.root.id, "places": self.places}
+        shown = {place["body"] for place in self.places if "body" in place}
+        bodies = [{"id": b.id, "name": b.name, "kind": b.kind, "parent": b.parent, "around": len(self.system.around(b))}
+                  for b in self.system.bodies if b.id in shown]
+        outward = self.chain[-2].id if len(self.chain) > 1 else None
+        return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": self.root.id, "outward": outward,
+                "bodies": bodies, "places": self.places}

@@ -31,10 +31,15 @@ def browser(figure, path):
 def save(figure, name, modes):
     """A picture appears whole or not at all, since a window may wait for it."""
     for mode in modes:
-        path = Path(f"{name}-{mode}.png")
-        part = path.with_name(f"{path.name}.{os.getpid()}.png")
+        path = Path(f"{name}.svg" if mode == "svg" else f"{name}-{mode}.png")
+        part = path.with_name(f"{path.name}.{os.getpid()}{path.suffix}")
         try:
-            figure.pixels().save(part) if mode == "dark" else browser(figure, part)
+            if mode == "svg":
+                part.write_text(figure.paper(), encoding="utf-8")
+            elif mode == "light":
+                browser(figure, part)
+            else:
+                figure.pixels().save(part)
             part.replace(path)
         finally:
             part.unlink(missing_ok=True)
@@ -45,7 +50,9 @@ def main():
     parser.add_argument("files", nargs="*", default=["-"], metavar="FILE",
                         help="a system, or - for standard input. Several stand below each other on one scale")
     parser.add_argument("--draw", metavar="NAME", help="write NAME-dark.png and NAME-light.png instead of a table")
-    parser.add_argument("--mode", choices=("dark", "light"), help="only one of the two. The dark one is faster and needs no browser")
+    parser.add_argument("--mode", choices=("dark", "light", "svg"),
+                        help="only one of the two, or the light one as NAME.svg. The dark one and the SVG are faster and need no browser")
+    parser.add_argument("--width", type=int, metavar="PIXELS", help="the width of the figure for one body, 1280 if left out. The height follows")
     parser.add_argument("--at", metavar="BODY", help="the body at the left, by its id")
     parser.add_argument("--plates", metavar="FOLDER", help="pictures of the bodies, as ID.png")
     parser.add_argument("--above", action="store_true", help="the pictures over the figure and not below it")
@@ -63,7 +70,7 @@ def main():
             raise ValueError("--map belongs to the figure with a body at the left")
         figure = wells.several(systems, options.on) if len(systems) > 1 else wells.one_row(systems[0], options.by == "orbit")
     else:
-        scope = Scope(systems[0], options.at, options.plates, options.above)
+        scope = Scope(systems[0], options.at, options.plates, options.above, options.width or 1280)
         figure = scope.g
         if options.map:
             Path(options.map).write_text(json.dumps(scope.map(), indent=1) + "\n", encoding="utf-8")

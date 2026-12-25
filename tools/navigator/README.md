@@ -28,7 +28,21 @@ The chosen body stands at the left, what circles it in a line to the right from 
 
 `--plates FOLDER` puts pictures into the row of squares, one file `ID.png` for each body. A body without a file keeps an empty square, so pictures may come one after another. A picture with a PNG text named `guessed` gets a broken frame, and the figure says what is guessed. `--above` puts the row over the figure.
 
-`--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked: rectangles in pixels with `what` (body, name, plate, breadcrumb or torn) and the id of the body. Later ones lie on top. A cut has `before`, the body behind it, and `cut`, its length in meters.
+`--width` sets the width of the figure, and the height follows. `--mode svg` writes the light one as an SVG.
+
+`--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked:
+
+```json
+{"format": "ray.map", "version": 1, "width": 1280, "height": 756, "at": "p4", "outward": "star",
+ "bodies": [{"id": "p4.m1", "name": "p4.m1", "kind": "moon", "parent": "p4", "around": 0}],
+ "places": [{"what": "plate", "body": "p4.m1", "file": "p4.m1.png", "drawn": false, "x": 364, "y": 354, "width": 130, "height": 130}]}
+```
+
+- **`at`** is the body at the left, and `outward` the one it circles, or null.
+- **`bodies`** has each body of the figure once, with the number of bodies `around` it.
+- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, name, plate, breadcrumb or torn.
+- **A plate** names its `file` also if it is not there yet, and `drawn` says whether the figure holds it. `guessed` has the words of a guess.
+- **A cut** (torn) has `before`, the body behind it, and `cut`, its length in meters.
 
 ## For tuning the generator
 

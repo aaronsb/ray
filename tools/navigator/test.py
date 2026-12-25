@@ -168,12 +168,13 @@ class OneFigure(unittest.TestCase):
             scope = Scope(kept(), plates=folder)
         plates = {p["body"]: p for p in scope.places if p["what"] == "plate"}
         green = np.argwhere((np.asarray(scope.g.pixels()) == (1, 200, 3)).all(-1))
-        self.assertEqual(len(green), (plates["p6"]["width"] - 2) ** 2)
+        self.assertEqual(len(green), plates["p6"]["width"] * plates["p6"]["height"])
+        self.assertEqual([p["file"] for p in plates.values() if p["drawn"]], ["p6.png", "p3.png"])
         self.assertEqual({id for id, p in plates.items() if "guessed" in p}, {"p3"})
         self.assertTrue(any(t.endswith("Guessed there: warmth from air, water.") for t in texts(scope.g)))
 
     def test_every_place_on_the_map_can_be_hit(self):
-        for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True)):
+        for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True), Scope(kept(), width=960), Scope(kept(), width=2560)):
             made, ids = scope.map(), {b.id for b in scope.system.bodies}
             for place in made["places"]:
                 x, y = place["x"] + place["width"] // 2, place["y"] + place["height"] // 2
@@ -182,6 +183,24 @@ class OneFigure(unittest.TestCase):
                 self.assertIn(place.get("body", place.get("before")), ids)
                 self.assertLessEqual(place["x"] + place["width"], made["width"])
                 self.assertLessEqual(place["y"] + place["height"], made["height"])
+
+    def test_the_map_says_what_circles_what(self):
+        made = Scope(kept(), "p4").map()
+        self.assertEqual((made["at"], made["outward"]), ("p4", "star"))
+        self.assertIsNone(Scope(kept()).map()["outward"])
+        self.assertEqual({b["id"]: (b["parent"], b["around"]) for b in made["bodies"]},
+                         {"star": (None, 10), "p4": ("star", 3), "p4.m1": ("p4", 0), "p4.m2": ("p4", 0), "p4.m3": ("p4", 0)})
+
+    def test_any_width(self):
+        for width in (960, 1280, 2560):
+            scope = Scope(kept(), width=width)
+            self.assertEqual(scope.g.pixels().width, width)
+            self.assertGreater(max(scope.xs), width - 180)
+            for text, x, anchor in [(s[3], s[1], s[4]) for s in scope.g.steps if s[0] == "text"]:
+                wide = Figure.wide(text)
+                self.assertLessEqual(x + wide * {"start": 1, "middle": .5, "end": 0}[anchor], width, text)
+        with self.assertRaisesRegex(ValueError, "960"):
+            Scope(kept(), width=500)
 
     def test_the_figure_knows_no_planets(self):
         code = (HERE / "scope.py").read_text().split('"""', 2)[2]
