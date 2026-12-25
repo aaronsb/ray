@@ -171,7 +171,7 @@ def soft_edge(directory):
     picture = capture(directory, hall("(at 800.3 601.2 -146.4) (target 800.3 600 -146.7)"), 200).convert("L")
     w, h = picture.size
     rows = [sorted(row) for row in (picture.crop((w // 4, y, 3 * w // 4, y + 1)).tobytes() for y in range(h))]
-    return sum(sum(v < row[len(row) // 2] - 30 for v in row) for row in rows), rows[0][w // 4], rows[-1][w // 4]
+    return sum(sum(v < row[len(row) // 2] - 16 for v in row) for row in rows), rows[0][w // 4], rows[-1][w // 4]
 
 
 def small_shadow(directory):
@@ -188,6 +188,8 @@ def test_soft_shadows_of_shapes(directory):
     dots, *ends = soft_edge(directory)
     middle, beside = small_shadow(directory)
     print(f"edge of light: {dots} dark dots, from {ends[0]} to {ends[1]}; shadow of a ball: {middle:.0f} beside {beside:.0f}")
+    assert abs(ends[0] - ends[1]) > 100, "the picture does not show the edge of the light"
+    assert dots < 100, "places in the soft edge count as dark for certain" # 465 with rays spread evenly
     assert beside > 200 and middle < .8 * beside, "what covers only the middle of the sun casts no shadow"
 
 
