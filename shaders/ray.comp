@@ -1250,6 +1250,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
     vec3 skyFrom, skyDir, skyLight, skyWeight = vec3(0.); // the ray that left the scene
     bool skySeen = false;
 #ifdef LAKES
+    float bedReach = 1.; // how far a ray in a lake looks for its bed
     bool below = false, mirrored = false; // the surface of a lake, and on the way back from it
     vec3 mirrorFrom = vec3(0.), mirrorDir = vec3(0.,1.,0.);
     float mirrorFar = 0.;
@@ -1333,8 +1334,12 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
         } else {
             float reach = bounce == 0 && cameraReach > 0. ? cameraReach : T_MAX;
 #ifdef LAKES
-            // Less than 1 % of any light comes back from below this.
-            if (below) reach = 5./max(.001,min(lakes[lakeMet].loss.r,min(lakes[lakeMet].loss.g,lakes[lakeMet].loss.b)));
+            // Less than 2 % of any light gets down there and back up. The loss
+            // counts the way down as in the shading of the bed below.
+            if (below) {
+                float down = max(0.,-dot(ray.direction,normalize(ray.origin+vec3(0.,airRadius,0.))));
+                reach = bedReach = 4./(max(.001,min(lakes[lakeMet].loss.r,min(lakes[lakeMet].loss.g,lakes[lakeMet].loss.b)))*(1.+1.15*down));
+            }
 #endif
 #if FEATURE_CSG
             // In a landscape a wall comes first. What lies behind it is
@@ -1620,7 +1625,7 @@ vec3 traceCameraPath(Ray ray, bool primaryMesh, bool primaryCSG, out bool glass,
             // scatters itself takes its place.
             Lake lake = lakes[lakeMet];
             float deep = max(0.,lake.glow.w-airHeight(hitPoint));
-            baseColor = mix(lake.glow.rgb,baseColor,exp(-lake.loss.rgb*(t+1.15*deep)));
+            baseColor = mix(lake.glow.rgb,baseColor,exp(-lake.loss.rgb*(t+1.15*deep))*(1.-smoothstep(.7,1.,t/bedReach)));
             if (lakeApart) lakeDeep = deep;
         } else if (bounce == 0) baseColor *= lakeWet(hitPoint,hitInstance);
         if (mirrored && mirrorFar == 0.) mirrorFar = t;
