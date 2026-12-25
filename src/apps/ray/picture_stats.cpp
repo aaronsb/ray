@@ -84,7 +84,7 @@ void RayRenderer::drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height
         VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         info.pushConstantRangeCount = 1, info.pPushConstantRanges = &range;
         if (m_devFuncs->vkCreatePipelineLayout(dev, &info, nullptr, &p.layout) != VK_SUCCESS) qFatal("Failed to create the pipeline layout of the figures");
-        p.pipeline = graphicsPipeline(m_window->defaultRenderPass(), p.layout, "present_vertex", "plate_color", false, nullptr, true);
+        p.pipeline = graphicsPipeline(m_window->defaultRenderPass(), p.layout, "present_vertex", "plate_color", Draws::OverWindow);
     }
     const int slot = m_window->currentFrame();
     if (p.written[slot] != p.version) {

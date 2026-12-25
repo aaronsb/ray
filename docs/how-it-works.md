@@ -34,7 +34,7 @@ Between two steps on the card stands a barrier. It makes sure that what the firs
 | `find` | Groups of splats that are out of view or hidden drop out | List of groups | Depth of this frame, and of the splats in the last one |
 | `light` | Each splat that is left gets its place, its size and its light | Splats, queue of sun rays | List of groups, map of shadows |
 | `sunrays` | The queued rays of all splats are sent together. On a land with lamps, the rays that pixels have queued go out earlier, between `camera` and `find`, and the time of `sunrays` is the sum of both | [Cache of sun rays](how-light-gathers.md#sunlight-on-a-splat) for the next frame | The queue of this frame |
-| `draw` | Splats are sorted by distance and drawn from far to near | Splat picture | Splats, depth |
+| `draw` | Splats are sorted by distance and drawn from far to near. The card drops those behind a traced surface before it shades them | Splat picture | Splats, depth |
 | `resolve` | The splat picture is laid over the traced one. Each pixel notes how far one can see into it. Once no splat is left in view, these depths are cleared | Picture, depth of splats | Both pictures |
 | `smooth` | Edges are smoothed. While the camera rests, pictures that are a part of a pixel apart add up | Final picture | The last smoothed picture |
 

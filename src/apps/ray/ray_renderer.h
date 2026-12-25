@@ -12,6 +12,7 @@
 #include <QtMath>
 #include <array>
 #include <QVector3D>
+#include <QTimer>
 #include <QVulkanWindow>
 #include <QElapsedTimer>
 #include <QString>
@@ -135,6 +136,8 @@ public:
     bool cachingShadows() const { return m_cacheShadows; }
     bool setSplatCount(uint32_t count);
     RayCamera& camera() { return m_camera; }
+    // The driver still compiles, so letting go of this renderer would wait for it.
+    bool preparing() const;
     float fps() const { return m_fps; }
     uint32_t frameIndex() const { return m_frameIndex; }
     void setAntialias(bool on) {
@@ -302,6 +305,22 @@ private:
     std::map<uint32_t, VkPipeline> m_passPipelines; // for landscapes, by pass
     std::vector<VkPipeline> m_shapePipelines;       // for the parts of a landscape that shapes change
     void bindPass(VkCommandBuffer cmd, uint32_t pass) const;
+    // A driver that has not seen these shaders may take minutes to compile them.
+    // They are made side by side on other threads, and the window says so.
+    // A job cannot be stopped, and the device has to outlive it.
+    struct MadePipeline {
+        std::future<VkPipeline> pipeline;
+        std::function<void(VkPipeline)> keep;
+    };
+    std::vector<MadePipeline> m_making;
+    std::vector<VkShaderModule> m_makingFrom;
+    QElapsedTimer m_makingSince;
+    void makePipeline(VkShaderModule module, VkPipelineLayout layout, std::vector<VkSpecializationMapEntry> entries,
+                      const void* constants, size_t size, std::function<void(VkPipeline)> keep);
+    bool pipelinesReady(int milliseconds); // to wait at most, or below zero to the end
+    void showNotice(const QString& text);
+    QTimer m_noticeAgain;
+    bool m_toldPreparing = false, m_toldGrowing = false;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
@@ -333,8 +352,13 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, bool splats, const VkSpecializationInfo* constants = nullptr, bool over = false);
-    bool blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout);
+    // Splats behind what was traced, in a pass with a depth buffer, are dropped.
+    // Wrong draws only these, into nothing, to count what must not be among them.
+    // Planted draws the others the same way, to show that the count finds something.
+    // OverWindow puts colors that are multiplied by their alpha on top.
+    enum class Draws { Window, OverWindow, Splats, TracedDepth, SplatsInFront, Wrong, Planted };
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
+    bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
     std::shared_ptr<MemoryPass> m_memoryPass;
@@ -390,6 +414,7 @@ private:
                       const std::function<bool(uint32_t, uint32_t)>& trace);
     void initSplatPass();
     void releaseSplatPassImages();
+    void dropSplatCaustics();
     struct SmoothPass;
     std::shared_ptr<SmoothPass> m_smooth;
     RayCamera m_restView;
@@ -693,7 +718,7 @@ private:
     void findEmissiveLights();  // Scan CSG roots for emissive materials
     void createImage(uint32_t width, uint32_t height, VkFormat format,
                      VkImageUsageFlags usage, VkImage& image, VkDeviceMemory& memory);
-    VkImageView createImageView(VkImage image, VkFormat format);
+    VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
     void transitionImageLayout(VkCommandBuffer cmdBuf, VkImage image,
                                VkImageLayout oldLayout, VkImageLayout newLayout,
                                VkAccessFlags srcAccess, VkAccessFlags dstAccess,

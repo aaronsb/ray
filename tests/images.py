@@ -1,5 +1,6 @@
 """Vulkan image checks for focus, reflections and diffuse bounce. Run from the project root with Pillow."""
 from pathlib import Path
+import json
 import math
 import re
 import subprocess
@@ -341,6 +342,37 @@ def test_rough_metal_under_projector(directory):
     assert light[0] > 80 and light[1] > .8 * light[0], "rough metal loses the light of the projector"
 
 
+def test_slow_shaders(directory):
+    # While the driver compiles, the window shows a line of text. Those frames
+    # must not count, and a command that comes early has to wait for the scene.
+    scene = directory / "slow.scene"
+    scene.write_text("""(physics off)
+    (camera (at 0 0 5) (target 0 0 0))
+    (sun (intensity 0) (ambient 1))
+    (background 0 0 0)
+    (material red (type diffuse) (rgb 0.8 0.1 0.1))
+    (shape (sphere (at 0 0 0) (r 1)) red)
+    """)
+    seen = []
+    for delay in ("0", "2500"):
+        image, early = (directory / f"{name}-{delay}.png" for name in ("slow", "early"))
+        run = subprocess.run(["./build/ray", "--debug", "--control-stdin", "--scene", str(scene), "--frames", "40", "--screenshot", str(image)],
+                             input=json.dumps(["save-image", str(early)]) + "\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=gpu.environment(RAY_SHADER_DELAY=delay), text=True, timeout=180)
+        gpu.check(run, image)
+        assert delay == "0" or ("Preparing the shaders" in run.stdout and "Shaders are ready" in run.stdout), run.stdout
+        assert "Frames: 40," in run.stdout or "Frames: 41," in run.stdout, run.stdout
+        assert early.exists(), "the command from before the first picture was lost"
+        for path in (image, early):
+            with Image.open(path) as frame:
+                seen.append(frame.convert("RGB"))
+    middle = [frame.getpixel((frame.width // 2, frame.height // 2))[0] for frame in seen]
+    assert min(middle) > 100, f"a picture does not show the scene, {middle}"
+    off = max(ImageStat.Stat(ImageChops.difference(seen[0], seen[2])).mean)
+    print("picture after slow shaders differs by", off)
+    assert off < .1, "waiting for the shaders changed the picture"
+
+
 def test_rotated_caustic(directory):
     # Quarter turns put a shape's sides along other world axes. The same
     # solid built without a rotation must cast the same light.
@@ -443,5 +475,6 @@ if __name__ == "__main__":
         test_projected_spectrum(Path(temp))
         test_edges_under_projector(Path(temp))
         test_rough_metal_under_projector(Path(temp))
+        test_slow_shaders(Path(temp))
         test_rotated_caustic(Path(temp))
         test_rotated_receiver(Path(temp))

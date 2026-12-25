@@ -1245,6 +1245,22 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(&session, &next);
     app.processEvents();
     CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    // A viewer that cannot close yet keeps its scene until it can. Of several
+    // wishes the last one counts.
+    bool compiling = true;
+    session.busy = [&] { return compiling; };
+    const auto pass = [&](int milliseconds) {
+        QTimer::singleShot(milliseconds, &app, [&] { app.exit(); });
+        app.exec();
+    };
+    CHECK(session.open("scenes/optics/lens-study.scene") && session.open("scenes/optics/glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    compiling = false;
+    pass(600);
+    CHECK(loads == 4 && session.path.endsWith("glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 4);
     // One scene after another by name, in one session. What does not fit one
     // scene, or does not load, leaves the open one as it is.
     for (const char* name : {"planet", "pendant", "Meadow"}) {
