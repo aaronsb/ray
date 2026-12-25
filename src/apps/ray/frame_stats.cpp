@@ -32,8 +32,10 @@ void RayRenderer::readStats(stats::Figures& to) {
         to.forest = m_land->shown[LiveLand::Forest].size();
         if (m_land->weather) to.sky = m_land->shown[LiveLand::Sky].size();
         to.waiting = m_land->waiting();
-        to.busy = m_land->working();
-        to.workers = m_land->workers();
+        to.busy = m_land->tiles().working();
+        to.workers = m_land->tiles().workers();
+        to.tiles = m_land->tiles().held();
+        to.tilesBudget = m_land->tiles().budget();
     }
     if (m_worldTree && m_lights.haze() > 0) {
         const auto lamps = m_worldTree->lampsLit;
