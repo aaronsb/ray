@@ -1,7 +1,7 @@
 """Vulkan check that nothing of the last view shows in the first frame after a turn.
 
 Run it from the project root with Pillow. A folder as argument keeps the pictures,
-and names after it choose among the moves.
+and names after it choose among the moves; "lens" is the change of the lens.
 Run it in two sizes: about 2280 x 1167, as people use it, and 960 x 540, where
 the moves among the crowns find the fault. In the large one they do not.
 """
@@ -31,6 +31,7 @@ WALK, FLY = 5 / 120, 270 / 120  # meters in one frame
 MOVES = {"up": (QUARTER, 0, 0, 0), "down": (-QUARTER, 0, 0, 0), "left": (QUARTER, -QUARTER, 0, 0), "right": (QUARTER, QUARTER, 0, 0),
          "up-walking": (QUARTER, 0, WALK, 0), "up-flying": (QUARTER, 0, FLY, 0), "flying": (0, 0, FLY, 0), "small": (1, 1, 0, 0),
          "among-beside": (0, 0, 0, -2 * FLY), "among-ahead": (0, 0, 2 * FLY, 0), "among-walking": (0, 0, WALK, 0)}  # 60 frames a second
+MOST = 4_000_000  # splats that fit in a frame, as LevelPass::capacity
 LOW = {"up", "left", "right", "up-walking", "up-flying"}  # these begin with a view down, the others level
 
 
@@ -149,9 +150,9 @@ def dark_sky(first, rest, last, seen):
     """Pixels of the sky that are darker by more than 40 in the first frame.
 
     First those in patches of 5 x 5 that are darker than in the last picture and
-    at rest, as the edge of a cloud on a coarser level is not, then those darker
-    than at rest where the last picture cannot tell, then all of the sky.
-    Clouds get sharper at rest, so some of their edges differ from it."""
+    than the darkest sky nearby at rest, then those darker than that where the
+    last picture cannot tell, then all of the sky. The edge of a cloud on a
+    coarser level lets the sky behind it through, so it is never darker than that."""
     def count(*masks):
         out = masks[0]
         for mask in masks[1:]:
@@ -159,7 +160,8 @@ def dark_sky(first, rest, last, seen):
         return out.histogram()[255]
     first, gray = first.convert("L"), rest.convert("L")
     sky = gray.filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v > 100))
-    than_rest, than_last = (ImageChops.subtract(image, first).point(lambda v: 255 * (v > 40)) for image in (gray, last))
+    nearby = ImageChops.lighter(gray, ImageChops.invert(sky)).filter(ImageFilter.MinFilter(31))
+    than_rest, than_last = (ImageChops.subtract(image, first).point(lambda v: 255 * (v > 40)) for image in (nearby, last))
     patches = ImageChops.multiply(ImageChops.multiply(than_rest, than_last), seen).filter(ImageFilter.MinFilter(5))
     return count(sky, patches), count(sky, ImageChops.invert(seen), than_rest), count(sky)
 
@@ -178,9 +180,46 @@ def test_first_frame(folder, moves=tuple(MOVES)):
             check(folder, scene, mine)
 
 
-def check(folder, source, moves):
+def too_many(viewer, start):
+    """The most splats that a frame asked for since a line of the log, if they do not all fit. The rest was missing."""
+    most = max((n for n, _ in viewer.levels(start)), default=0)
+    return most if most > MOST else 0
+
+
+def without_views(source):
+    """A scene without its viewpoints and without wind."""
     text = re.sub(r"\(viewpoint .*\n", "", source.read_text())
-    text = re.sub(r'include "(.*)"', lambda m: f'include "{source.with_name(m[1]).resolve()}"', text) + "(wind (speed 0) (azimuth 115))\n"
+    return re.sub(r'include "(.*)"', lambda m: f'include "{source.with_name(m[1]).resolve()}"', text) + "(wind (speed 0) (azimuth 115))\n"
+
+
+def test_lens(folder):
+    """With another lens nothing is known to be hidden, so all splats have to fit.
+
+    A long lens in the forest leaves most of them hidden, and then comes a wide one."""
+    scene = folder / "lens.scene"
+    scene.write_text(without_views(AMONG) + "".join(f"(viewpoint {name} {camera(AMONG, *LOOKS[AMONG], 0, 0)} (focal-length {lens}) (key {key}))\n"
+                                                    for name, lens, key in (("long", 60, "a"), ("wide", 24, "b"))))
+    viewer = Viewer(scene, folder / "first.png")
+    try:
+        viewer.wait(lambda: viewer.frames(0) > 10, 300)
+        viewer.send("exposure", 0, False)
+        _, start = viewer.first_after("long")
+        viewer.settle(start)
+        first, begin = viewer.first_after("wide")
+        first.save(folder / "lens-first.png")
+        viewer.settle(begin)
+        viewer.picture(folder / "lens-rest.png")
+        many = too_many(viewer, begin)
+        print(f"lens: splats of the frames after it {[n for n, _ in viewer.levels(begin)][:10]}", flush=True)
+    finally:
+        viewer.run.terminate()
+        viewer.run.wait(20)
+    assert not many, f"a change of the lens asked for {many} splats, and {MOST} fit"
+    assert not gpu.reports("".join(viewer.lines))
+
+
+def check(folder, source, moves):
+    text = without_views(source)
     # No two views are the same, or going from one to the other would be no change.
     views = {"level": (.5, 0, 0, 0), "low": (-QUARTER - .5, 0, 0, 0)} if source == HIGH else {"level": (*LOOKS[AMONG], 0, 0)}
     for name in moves:
@@ -214,7 +253,9 @@ def check(folder, source, moves):
                 print(f"{name}: {spots} pixels in dark spots", flush=True)
                 if spots > first.width * first.height / 50000:
                     bad.append(f"{name} leaves dark spots of {spots} pixels")
-            elif dark or new > sky / 200:
+            if many := too_many(viewer, begin):
+                bad.append(f"{name} asked for {many} splats, and {MOST} fit")
+            if place(name) == HIGH and (dark or new > sky / 200):
                 bad.append(f"{name} leaves {dark} and {new} dark pixels in the sky")
             assert sky > .02 * rest.width * rest.height or name == "down", f"{name} shows no sky"
     finally:
@@ -226,9 +267,11 @@ def check(folder, source, moves):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        test_first_frame(Path(sys.argv[1]), sys.argv[2:] or tuple(MOVES))
-    else:
-        with tempfile.TemporaryDirectory() as directory:
-            test_first_frame(Path(directory))
-    print("ok test_first_frame")
+    with tempfile.TemporaryDirectory() as directory:
+        folder, names = Path(sys.argv[1] if len(sys.argv) > 1 else directory), sys.argv[2:] or [*MOVES, "lens"]
+        if moves := [name for name in names if name != "lens"]:
+            test_first_frame(folder, moves)
+            print("ok test_first_frame")
+        if "lens" in names:
+            test_lens(folder)
+            print("ok test_lens")
