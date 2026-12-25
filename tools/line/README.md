@@ -25,6 +25,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `state BODY.PROPERTY VALUE` | state one value, and what depends on it follows |
 | `why BODY.PROPERTY` | where a value comes from |
 | `snapshot [BODY] [> FILE]` | the figure of a body as things are now, between the lines |
+| `picture [BODY]` | a body large, as it looks from space. `--plate` names the program that draws it, and it comes into the history when it is ready |
 | `seed NUMBER`, `load FILE`, `keep FILE` | another system, one from a file, or this one into a new file. The kept ones have short names: `load 1797`, `load 190`, and `load sun` for our own system |
 | `sort well`, `sort orbit` | the order of the table |
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
@@ -61,7 +62,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 ## Who holds what
 
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
-- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %. With `--plate PROGRAM` tools/plate draws the missing ones after each change, the body that Ray shows first.
+- The navigator holds nothing. It sends `at p4` for a click on "near" at p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %. With `--plate PROGRAM` tools/plate draws the missing ones after each change, the body that Ray shows first.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## What it remembers
@@ -122,6 +123,8 @@ Another system (`seed`, `load`) leaves Ray as it is, until `go` names a body of 
 
 ## The window
 
+**A click on a body in the figure keeps a card about it**, the same as in the orbits, with the places to go to. The path in the first line and the sign for the way up lead there at once, and while the line asks for a body, a click is the answer. Esc or a click beside the card closes it.
+
 A figure that does not fit can be pulled along with the mouse, or moved with the wheel turned sideways or with Shift.
 
 It opens with the figure above and the line below, and the border between them can be dragged. A right click offers what one can do with a body, and under "Panes":
@@ -143,7 +146,7 @@ The orbits pane ([orbits.h](orbits.h)) shows the system in space, with the axes 
 | Shift and drag | it moves in the plane of the picture |
 | Ctrl and drag | it moves along the plane of reference, x and z |
 | point at a body | a card says what one asks for first, with the signs of the figure: `*` for drawn, `=` for what follows |
-| click on it | the card stays and offers the places to go to: `near` sends `at p12`, and the moons come up on the way. The others are those that `go` knows. Esc or a click beside it closes the card |
+| click on it | the card stays and offers the places to go to: `near` sends `at p12`, and the moons come up on the way. `picture` draws the body large. The others are those that `go` knows. Esc or a click beside it closes the card |
 | Ctrl and click on a body | it zooms to the body with what circles it |
 | Shift and click, anywhere | it zooms out one step: to what circles the body where the view stands, then to what circles its parent, and so on until all shows |
 | right click | what one can do with the body |
@@ -175,7 +178,7 @@ A line that a pane sends begins with `@` and its name: `@light set exposure came
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
 ```json
-{"now":{"settings":{"mode":"dark"},"mappings":[],"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"plates":"","running":false,"loading":{},"shown":""}}
+{"now":{"settings":{"mode":"dark"},"mappings":[],"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"paints":false,"plates":"","running":false,"loading":{},"shown":""}}
 {"line":"at p4","from":"navigator"}
 {"changed":"at","to":"p4"}
 {"prompt":"state which body?","asks":"body","options":["star","p9"]}

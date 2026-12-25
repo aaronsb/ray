@@ -104,7 +104,6 @@ class OrbitsPane : public QWidget {
     double scaleFor(double reach, double pitch) const;
     int strip() const { return 14 + 48 * look.small; } // for the words at the top
     int foot() const { return 8 + 17 * look.small; }   // and for the line below
-    void card(QPainter& g, const Body& b, QPointF at, double size);
     double fit(const State& s, const QString& id, bool all = false) const; // the scale that shows a body with what circles it
     void visit(const QString& id, bool all = false);
     void stepOut();

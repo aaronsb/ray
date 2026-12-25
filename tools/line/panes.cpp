@@ -1,4 +1,5 @@
 #include "panes.h"
+#include "card.h"
 #include "entry.h"
 #include "past.h"
 #include "figure.h"
@@ -115,7 +116,12 @@ struct FigurePane::Page : QWidget {
     QPixmap picture, gray;
     bool resting = false;
     QJsonArray places;
-    std::function<void(const QString&)> chosen;
+    std::function<void(const QString&)> chosen; // go there at once
+    std::function<void(const QString&)> kept;   // a body that is clicked keeps its card
+    std::function<void(const QString& line)> goes;
+    std::function<card::Drawn(QPainter&, const QString&, const QRectF& at)> draws;
+    QString open; // the body with the card
+    card::Drawn card;
     std::function<void(const QString&, QPoint)> asked;
     // A long line of bodies is a strip that one can pull along.
     QJsonObject strip;
@@ -129,32 +135,63 @@ struct FigurePane::Page : QWidget {
     }
 
     Page() { setMouseTracking(true); }
-    void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, resting ? gray : picture); }
+    static QRectF area(const QJsonObject& o) { return {o["x"].toDouble(), o["y"].toDouble(), o["width"].toDouble(), o["height"].toDouble()}; }
+    void paintEvent(QPaintEvent*) override {
+        QPainter g(this);
+        g.drawPixmap(0, 0, resting ? gray : picture);
+        card = {};
+        for (const auto& v : places) {
+            const auto o = v.toObject();
+            if (open.isEmpty() || o["what"] != "body" || o["body"] != open) continue;
+            const auto at = area(o);
+            const double fine = picture.devicePixelRatio();
+            card = draws(g, open, {at.topLeft() / fine, at.size() / fine});
+            break;
+        }
+    }
+    void close() { open.clear(), update(); }
     // The smallest place that holds the point, a little wider than it is drawn.
-    QString body(QPointF p) const {
+    QJsonObject place(QPointF p) const {
         p *= picture.devicePixelRatio(); // the map counts the pixels of the picture
-        QString found;
+        QJsonObject found;
         double least = 0;
         for (const auto& v : places) {
             const auto o = v.toObject();
-            const QRectF at(o["x"].toDouble(), o["y"].toDouble(), o["width"].toDouble(), o["height"].toDouble());
-            const double area = at.width() * at.height();
-            if (o.contains("body") && at.adjusted(-5, -5, 5, 5).contains(p) && (found.isEmpty() || area < least)) found = o["body"].toString(), least = area;
+            const auto at = area(o);
+            const double wide = at.width() * at.height();
+            if (o.contains("body") && at.adjusted(-5, -5, 5, 5).contains(p) && (found.isEmpty() || wide < least)) found = o, least = wide;
         }
         return found;
     }
+    QString body(QPointF p) const { return card.box.contains(p) ? QString() : place(p)["body"].toString(); }
+    const card::Way* way(QPointF p) const {
+        for (const auto& w : card.ways)
+            if (w.box.contains(p)) return &w;
+        return nullptr;
+    }
     void mousePressEvent(QMouseEvent* e) override {
-        if (e->button() == Qt::LeftButton && onStrip(e->position())) held = e->globalPosition();
+        if (e->button() == Qt::LeftButton && onStrip(e->position()) && !card.box.contains(e->position())) held = e->globalPosition();
     }
     void mouseMoveEvent(QMouseEvent* e) override {
         const double far = held ? (held->x() - e->globalPosition().x()) * picture.devicePixelRatio() : 0;
         if (held && (pulling || std::abs(far) > 6)) return pulling = true, setCursor(Qt::ClosedHandCursor), pulled(far / column(), false);
+        if (card.box.contains(e->position())) return setCursor(way(e->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
         setCursor(body(e->position()).isEmpty() ? onStrip(e->position()) ? Qt::OpenHandCursor : Qt::ArrowCursor : Qt::PointingHandCursor);
     }
     void mouseReleaseEvent(QMouseEvent* e) override {
         const auto from = std::exchange(held, {});
         if (std::exchange(pulling, false)) return setCursor(Qt::OpenHandCursor), pulled((from->x() - e->globalPosition().x()) * picture.devicePixelRatio() / column(), true);
-        if (const auto id = body(e->position()); e->button() == Qt::LeftButton && !id.isEmpty()) chosen(id);
+        if (e->button() != Qt::LeftButton) return;
+        if (const auto* to = way(e->position())) {
+            const auto line = to->line; // the card goes with it
+            return close(), goes(line);
+        }
+        if (card.box.contains(e->position())) return;
+        const auto at = place(e->position());
+        const auto id = at["body"].toString(), what = at["what"].toString();
+        if (id.isEmpty()) return close();
+        // The path at the top and the sign for the way up lead there at once.
+        what == "breadcrumb" || what == "up" ? chosen(id) : kept(id);
     }
     void contextMenuEvent(QContextMenuEvent* e) override { asked(body(e->pos()), e->globalPos()); }
     bool event(QEvent* e) override {
@@ -173,6 +210,25 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     scroll->setWidget(page), scroll->setFrameShape(QFrame::NoFrame), scroll->setAlignment(Qt::AlignCenter), scroll->setFocusPolicy(Qt::NoFocus);
     setFocusProxy(scroll); // the arrows move it, if it is larger than the pane
     page->chosen = [this](const QString& id) { this->link.now["asks"].toString() == "body" ? this->link.send(id) : this->link.send("at " + id, "system"); };
+    page->kept = [this](const QString& id) {
+        if (this->link.now["asks"].toString() == "body") return page->chosen(id);
+        page->open = id, page->update();
+    };
+    page->goes = [this](const QString& line) { this->link.send(line, "system"); };
+    page->draws = [this](QPainter& g, const QString& id, const QRectF& at) {
+        for (const auto& b : this->link.now["bodies"].toArray()) {
+            if (b.toObject()["id"] != id) continue;
+            const auto room = QRectF(page->visibleRegion().boundingRect()).adjusted(8, 8, -8, -8);
+            const auto drawn = card::draw(g, this->look, QColor(page->resting ? this->look.thin : this->look.accent), b.toObject(), at.center(), std::min(at.width(), at.height()) / 2, room, card::waysOf(this->link, id));
+            if (this->link.tell) {
+                QJsonArray ways;
+                for (const auto& w : drawn.ways) ways.append(QJsonObject{{"way", w.name}, {"line", w.line}, {"x", w.box.center().x()}, {"y", w.box.center().y()}});
+                this->link.tell(QJsonDocument(QJsonObject{{"card", id}, {"ways", ways}}).toJson(QJsonDocument::Compact));
+            }
+            return drawn;
+        }
+        return card::Drawn{};
+    };
     page->pulled = [this](double columns, bool over) {
         if (!moving) moving = true, begun = page->strip["from"].toDouble();
         move(begun + columns, over);
@@ -196,6 +252,7 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
     });
     link.listeners.push_back([this](const QJsonObject& o) {
         const auto key = o["changed"].toString();
+        if (key == "at" || key == "seed") page->close();
         if (o.contains("now") || key == "at" || key == "bodies" || key == "passing" || key == "seed" || key == "about") written = false;
         if (o.contains("now") || key == "at" || key == "bodies" || key == "plates" || key == "passing" || key == "from" || key == "seed" || key == "about") QTimer::singleShot(0, this, [this] { draw(); });
     });
@@ -204,6 +261,11 @@ FigurePane::FigurePane(Link& link, const Look& look, const QString& program) : l
 FigurePane::~FigurePane() { figure::end(drawing); }
 
 void FigurePane::active(bool is) { page->resting = !is, page->update(); }
+
+void FigurePane::keyPressEvent(QKeyEvent* e) {
+    if (e->key() != Qt::Key_Escape || page->open.isEmpty()) return e->ignore();
+    page->close();
+}
 
 void FigurePane::move(double to, bool over) {
     const double most = std::max(0., page->strip["of"].toDouble() - page->strip["columns"].toDouble());
@@ -341,7 +403,7 @@ void LinePane::hear(const QJsonObject& o) {
     if (o.contains("entry")) past->entry(o["entry"].toObject()), inside = !o["entry"].toObject()["done"].toBool();
     for (const char* key : {"said", "refused"}) // the entry says it, unless no command did
         if (!inside && o.contains(key)) note(o[key].toString());
-    if (o.contains("picture")) put(o["of"].toString());
+    if (o.contains("picture")) o["plate"].toBool() ? paste(o["picture"].toString(), o["of"].toString()) : put(o["of"].toString());
     if (o.contains("completed")) entry->answer(o["of"].toString(), o["completed"].toString(), o["offers"].toVariant().toStringList());
 }
 
@@ -382,6 +444,19 @@ void LinePane::put(const QString& of) {
         if (link.tell) link.tell(QString("{\"snapshot\":\"%1\",\"width\":%2,\"room\":%3}").arg(of).arg(picture.width()).arg(room));
     });
     run->start("python3", figure::arguments(program, file + ".jsonl", link.now, of, look.mode, room, file));
+}
+
+// A body drawn large is there already, and only gets smaller here.
+void LinePane::paste(const QString& file, const QString& of) {
+    if (!pictures++ && grow) grow();
+    QImage picture(file);
+    if (picture.isNull()) return note("The picture of " + of + " cannot be read.");
+    const double fine = devicePixelRatioF() / letters::whole(devicePixelRatioF());
+    const QSize room(int(past->room() * fine), int(std::max(past->sight(), past->lines(8)) * fine));
+    if (picture.width() > room.width() || picture.height() > room.height()) picture = picture.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    picture.setDevicePixelRatio(fine);
+    past->picture(past->note(of), picture);
+    if (link.tell) link.tell(QString("{\"pasted\":\"%1\",\"width\":%2}").arg(of).arg(picture.width()));
 }
 
 // ---- The values

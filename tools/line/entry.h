@@ -14,7 +14,6 @@
 struct Entry : QLineEdit {
     QStringList* history = nullptr;
     qsizetype back = 0;
-    QString begun;        // what one was typing, before Up
     bool resting = false; // another pane gets the keys
     std::function<QColor()> cursor;
     std::function<void()> escape;
@@ -78,6 +77,7 @@ struct Entry : QLineEdit {
     }
 
   private:
+    QString begun;       // what one was typing, before Up
     QString of, whole;   // whole: the only thing that `of` can become
     bool wanted = false; // Tab waits for the answer
 };

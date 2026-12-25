@@ -114,7 +114,7 @@ def by_text():
 
     # What is wrong is refused with a reason, and changes nothing.
     for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "wants a number and a unit, such as 1.1 earth", "seed x": "whole number",
-                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
+                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "picture p4": "Nothing here can draw a body", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
         lines = script(wrong + "\n", code=1)
@@ -545,13 +545,13 @@ class Navigator:
                                     stdout=self.log, stderr=subprocess.DEVNULL, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
     def shows(self):
-        return [told for line in Path(self.log.name).read_text().splitlines() if "shows" in (told := json.loads(line))]
+        return [told for line in Path(self.log.name).read_text().split("\n")[:-1] if "shows" in (told := json.loads(line))]
 
     def panes(self):
-        return [told["panes"] for line in Path(self.log.name).read_text().splitlines() if "panes" in (told := json.loads(line))][-1:]
+        return [told["panes"] for line in Path(self.log.name).read_text().split("\n")[:-1] if "panes" in (told := json.loads(line))][-1:]
 
     def width(self, pane):
-        return [told[pane] for line in Path(self.log.name).read_text().splitlines() if "panes" in (told := json.loads(line))][-1]
+        return [told[pane] for line in Path(self.log.name).read_text().split("\n")[:-1] if "panes" in (told := json.loads(line))][-1]
 
     def follows(self, body, **more):
         return until(lambda: (last := self.shows()[-1:]) and last[0]["shows"] == body and all(last[0][k] == v for k, v in more.items()) and last[0], f"a window does not show {body} {more}: {self.shows()[-1:]}", 20)
@@ -621,11 +621,11 @@ def light(folder):
         whole.type("set panes Light Line")  # alone, or it lies behind the figure and draws nothing
         until(lambda: (kept := Path(REMEMBERED.name) / "navigator").exists() and "panes Light Line\n" in kept.read_text(), "the line does not keep the panes")
         one = Navigator(folder)
-        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "light" in (t := json.loads(line))]
+        told = lambda: [t for line in Path(one.log.name).read_text().split("\n")[:-1] if "light" in (t := json.loads(line))]
         shows = lambda why, **those: until(lambda: (last := told()[-1:]) and all(last[0]["light"].get(k) == v for k, v in those.items()) and last[0], f"the light does not {why}: {[t['light'] for t in told()[-1:]]}", 20)
         try:
             star = shows("begin at the star", star="star", body="", air="none", mapping="eye", exposure="eye", stops=0)
-            assert [t["active"] for line in Path(one.log.name).read_text().splitlines() if "active" in (t := json.loads(line))] == ["Line"], "the keys do not go to the line at first"
+            assert [t["active"] for line in Path(one.log.name).read_text().split("\n")[:-1] if "active" in (t := json.loads(line))] == ["Line"], "the keys do not go to the line at first"
             # As long as nobody has chosen a planet, it is the one that Ray shows.
             whole.type("go p12 coast")
             shows("take the body that Ray shows", star="star", body="p12", air=None)
@@ -644,13 +644,13 @@ def light(folder):
             assert {p["to"] for p in places if p["what"] == "exposure"} == {"eye", "camera", "fixed"} and [(p["from"], p["to"]) for p in places if p["what"] == "stops"] == [(-10, 10)], places
             # And what somebody clicks there stands in the history under the name of the pane.
             Visitor(folder / "s", "navigator").send("@light set exposure camera 2")
-            until(lambda: any("[>] light exposure camera, 2 stops" in json.loads(line).get("past", "") for line in Path(one.log.name).read_text().splitlines()), "the history does not say what the light pane did")
+            until(lambda: any("[>] light exposure camera, 2 stops" in json.loads(line).get("past", "") for line in Path(one.log.name).read_text().split("\n")[:-1]), "the history does not say what the light pane did")
             whole.type("set exposure camera -1.5")
             whole.type("set mode light")
             until(lambda: told()[-1]["mode"] == "light", "the light keeps its dark picture", 20)
             whole.type("set mode dark")
             until(lambda: told()[-1]["mode"] == "dark", "the light keeps its light picture", 20)
-            assert not [line for line in Path(one.log.name).read_text().splitlines() if "shows" in json.loads(line)], "a figure that nobody sees is drawn"
+            assert not [line for line in Path(one.log.name).read_text().split("\n")[:-1] if "shows" in json.loads(line)], "a figure that nobody sees is drawn"
         finally:
             one.close()
 
@@ -661,7 +661,7 @@ def orbits(folder):
         whole.type("set panes Orbits Line")  # alone, or it lies behind the figure and draws nothing
         until(lambda: (kept := Path(REMEMBERED.name) / "navigator").exists() and "panes Orbits Line\n" in kept.read_text(), "the line does not keep the panes")
         one = Navigator(folder)
-        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "orbits" in (t := json.loads(line))]
+        told = lambda: [t for line in Path(one.log.name).read_text().split("\n")[:-1] if "orbits" in (t := json.loads(line))]
         shows = lambda at, *bodies: until(lambda: (last := told()[-1:]) and last[0]["orbits"] == at and not last[0]["moving"] and {*bodies} <= {p.get("body") for p in last[0]["places"]}, f"the orbits do not show {at} with {bodies}", 20)
         try:
             shows("star", "p12", "p4")
@@ -681,6 +681,10 @@ def draws_what_is_missing(folder):
     drawer.write_text(f"""#!/usr/bin/env python3
 import json, sys
 mass = {{b["id"]: b["mass"]["value"] for b in map(json.loads, sys.stdin) if "mass" in b}}
+if sys.argv[1] != "--fill":  # one body large, as `picture` wants it
+    if sys.argv[1] == "p9": sys.exit("no light")
+    if sys.argv[1] == "p8": import time; time.sleep(60)
+    print("guessed: wind", file=sys.stderr), print(sys.argv[1:], mass[sys.argv[1]], end=""), sys.exit()
 with open("{folder}/drawn", "a") as f: print(*sys.argv[3:], file=f)
 for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str(mass.get(body))), print(body, flush=True)
 """)
@@ -695,6 +699,20 @@ for body in sys.argv[3:]: open(sys.argv[2] + "/" + body + ".png", "w").write(str
         until(lambda: (plates / "p12.png").exists() and (plates / "p12.png").read_text() == "3", "a changed body keeps its old picture")
         assert len(drawn()) == 2, "looking elsewhere draws anew"
         assert {"changed": "plates", "to": str(plates)} in one.heard(), "nobody hears that pictures have come"
+        # One body large comes when it is ready, and shows what is stated now.
+        one.send("picture p12"), one.send("picture"), one.send("picture m1"), one.send("picture p9"), one.send("picture p99")
+        large = lambda: {a["of"]: a for a in one.heard() if "picture" in a}
+        until(lambda: large().keys() == {"p12", "p4", "p4.m1"}, "no large picture")
+        assert Path(large()["p12"]["picture"]).read_text() == "['p12', '900'] 3" and large()["p12"]["text"] == "p12 guessed: wind", large()
+        refused = lambda: [a["refused"] for a in one.heard() if "refused" in a]
+        until(lambda: sorted(refused()) == ["The picture of p9 cannot be drawn. no light", "There is no body p99."], f"a picture that fails: {refused()}")
+        one.send("go p4 orbit")
+        until(lambda: refused()[-1:] == ["p4 is a giant. Ray draws only bodies with ground."], f"why Ray has no p4: {refused()}")
+        # The end does not wait for one that is being drawn, and calls it no fault.
+        one.send("picture p8")
+        until(lambda: any("picture of p8" in a.get("said", "") for a in one.heard()), "nothing says that a picture comes")
+        whole.type("quit"), whole.run.wait(5)
+        assert not any("p8" in text for text in refused()) and "p8 cannot" not in whole.read("log"), whole.read("log")[-300:]
 
 
 def loading(folder):
@@ -703,7 +721,7 @@ def loading(folder):
         one, other = Navigator(folder), Visitor(folder / "s", "other")
         heard = lambda: [a["to"] for a in other.heard() if a.get("changed") == "loading"]
         ends = lambda: [a for a in heard() if "done" in a]
-        strip = lambda: [t["strip"] for line in Path(one.log.name).read_text().splitlines() if "strip" in (t := json.loads(line))]
+        strip = lambda: [t["strip"] for line in Path(one.log.name).read_text().split("\n")[:-1] if "strip" in (t := json.loads(line))]
         said = lambda: sum(a.get("said") == "Ray shows p12." for a in other.heard())
         try:
             one.follows("star")

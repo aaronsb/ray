@@ -191,6 +191,26 @@ int main(int argc, char** argv) {
         return {};
     };
 
+    // A body drawn large takes some seconds, and nobody waits for it.
+    int paintings = 0;
+    std::vector<std::unique_ptr<QProcess>> painters; // they end with this program
+    if (options.isSet("plate")) line.paint = [&](const QJsonArray& bodies, const QString& of) -> QString {
+        const auto png = own.filePath(QString("picture-%1.png").arg(++paintings));
+        std::erase_if(painters, [](const auto& p) { return p->state() == QProcess::NotRunning; });
+        auto* run = painters.emplace_back(std::make_unique<QProcess>()).get();
+        run->setStandardOutputFile(png);
+        QObject::connect(run, &QProcess::finished, [&line, run, png, of](int code, QProcess::ExitStatus how) {
+            const auto words = QString::fromUtf8(run->readAllStandardError()).trimmed();
+            if (code || how != QProcess::NormalExit) line.tell({{"refused", "The picture of " + of + " cannot be drawn. " + words.section('\n', -1)}, {"from", "picture"}});
+            else line.tell({{"picture", png}, {"of", of}, {"plate", true}, {"text", (of + " " + words).trimmed()}});
+        });
+        run->start(options.value("plate"), {of, "900"});
+        if (!run->waitForStarted()) return "The picture cannot be drawn: " + run->errorString();
+        for (const auto& b : bodies) run->write(json(b.toObject()));
+        run->closeWriteChannel();
+        return {};
+    };
+
     // Everybody on the socket gets all of it now, and each change later.
     QLocalServer server;
     std::vector<QLocalSocket*> listeners;
@@ -366,6 +386,7 @@ int main(int argc, char** argv) {
     screen.draw();
     app.exec();
     for (auto& w : windows) end(*w);
+    for (auto& p : painters) p->blockSignals(true), p->kill(), p->waitForFinished(); // nobody hears of them any more
     ray.leave();
     write();
     return refused && !screen.typing ? 1 : 0;

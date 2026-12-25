@@ -51,7 +51,8 @@ void rest(QWidget* w, bool is);
 QPixmap rested(const QPixmap& picture, const QJsonArray& where, const Look& look);
 
 // The figure of the body that one looks at. Another program draws it and says
-// what lies where. A click is a word, or the answer if the line asks for a body.
+// what lies where. A click on a body keeps its card, with the places to go to,
+// or is the answer if the line asks for a body.
 class FigurePane : public QWidget {
   public:
     FigurePane(Link& link, const Look& look, const QString& program);
@@ -80,6 +81,7 @@ class FigurePane : public QWidget {
     QTimer settle;
     void move(double to, bool over);
     void wheelEvent(QWheelEvent*) override;
+    void keyPressEvent(QKeyEvent*) override; // Esc closes the card
     void take(const QString& error);
     void ask(const QPoint& at, const QString& id);
     void resizeEvent(QResizeEvent*) override { soon.start(); }
@@ -110,6 +112,7 @@ class LinePane : public QWidget {
     void ask();
     void offer(const QJsonArray& options);
     void put(const QString& body); // a snapshot
+    void paste(const QString& file, const QString& body); // a body drawn large
 };
 
 // All values of the body that one looks at. A click asks why.
