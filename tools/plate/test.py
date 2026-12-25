@@ -70,6 +70,9 @@ assert .05 < 1 - lying.width() / lying.height() < .09, "the axis has to lie"
 # Colors by warmth: blue far out, sand like Jupiter, dark blue without clouds.
 cold, hot = Picture(STAR, {**GIANT, "balance": 50}), Picture(STAR, {**GIANT, "balance": 500})
 warm = lambda p: p.mean(0, 0, .4)[0] / p.mean(0, 0, .4)[2]
+saturn, uranus = Picture(STAR, {**GIANT, "balance": 81}), Picture(STAR, {**GIANT, "class": "hulled", "balance": 58})
+sand = saturn.mean(0, 0, .4)[0] / saturn.mean(0, 0, .4)[1]
+assert sand > 1.13 and warm(uranus) < .95, "sand and pale blue, not green: %.3f %.2f" % (sand, warm(uranus))
 assert warm(cold) < .95 and warm(hot) < .95 and warm(giant) > 1.1, "%.2f %.2f %.2f" % (warm(cold), warm(hot), warm(giant))
 
 # Water stands blue on the ball, frozen it is white, and without any the ground is brown.
@@ -128,6 +131,8 @@ wet = {**CLIMATE, "ice": EARTH["ice"]}
 assert plain.said == "" and Picture(STAR, wet).said == "guessed: depth of the water\n" and Picture(STAR, {**wet, "sea": .7}).said == ""
 assert Picture(STAR, {**wet, "latitudes": None, "white": None, "cloud": None}).file == earth.file
 assert "climate" in Picture(STAR, {**wet, "settled": False}).said
+# The climate goes before a word that rests on the light alone.
+assert Picture(STAR, {**wet, "water": "frozen"}).file == Picture(STAR, wet).file
 # A sea covers the share that the data gives it.
 seas = [share(Picture(STAR, {**wet, "sea": s}), lambda c: c[2] > c[0]) for s in (0, .5, 1)]
 assert seas[0] < .02 and .25 < seas[1] < .75 and seas[2] > .95, seas

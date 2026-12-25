@@ -19,7 +19,7 @@ Without a name it draws the last body it reads. The background is transparent. T
 | `class`, `ice`, `iron` | Rock, ice with dust, a hull, or a giant, and how dark it is. Cold rock with more than 2 % of ice wears a crust of it |
 | `balance` | The clouds of giants and hulls, melted rock, frozen seas, frost |
 | `day`, `gravity`, `radius` | How flat the ball is, and how many bands a giant has |
-| `water` | Seas, ice, or neither where it boils away. Without this word the warmth decides |
+| `water` | Seas, ice, or neither where it boils away. Without this word the warmth decides, and with a climate its warmth goes before the word `frozen` |
 | `pressure`, `carbon-dioxide` | How much the blue edge shows. Above 10 bar and one half of carbon dioxide, clouds all around |
 | `methane` | Orange haze, made from it by sunlight, if there is more than about a tenth as much as of carbon dioxide |
 | `latitudes`, `white`, `cloud` | A climate: warmth from the south pole to the north, and the shares under ice and under cloud. The picture covers just these shares, ice in the coldest places and on heights |

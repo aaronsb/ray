@@ -226,9 +226,10 @@ struct Look {
 
     void gasColors() {
         // By what clouds at that warmth: ammonia, water, nothing, dust of rock
-        // (Sudarsky and others 2000). Below 75 K methane takes the red away.
+        // (Sudarsky and others 2000). Methane takes the red away where it
+        // is colder than on Saturn, with 81 K, as on Uranus with 58.
         const struct { double warm; V pale, dark; } row[] = {
-            {45, {.30, .52, .72}, {.20, .42, .68}}, {75, {.55, .72, .74}, {.44, .64, .70}}, {95, {.86, .76, .56}, {.70, .54, .33}}, {125, {.88, .80, .66}, {.56, .36, .20}},
+            {45, {.30, .52, .72}, {.20, .42, .68}}, {62, {.55, .72, .74}, {.44, .64, .70}}, {82, {.86, .76, .56}, {.70, .54, .33}}, {125, {.88, .80, .66}, {.56, .36, .20}},
             {170, {.86, .84, .78}, {.62, .50, .36}}, {260, {.90, .91, .92}, {.70, .74, .78}}, {400, {.30, .40, .58}, {.17, .26, .45}}, {800, {.20, .22, .30}, {.12, .13, .19}}, {1400, {.25, .20, .19}, {.14, .10, .10}}, {2000, {.42, .32, .26}, {.28, .19, .15}}};
         constexpr int count = sizeof row / sizeof *row;
         int k = 0;
@@ -261,7 +262,8 @@ struct Look {
             craters.push_back({odds.way("crater", k), wide, wide > .12 ? .14 : .27, odds("rays", k) < .035 && wide < .1 ? .5 : 0});
         }
         if (icy && !air) for (int k = 0; k < int(3 + 16 * odds("cracks") * (body.word("kind") == "moon" ? 1 : .5)); ++k) cracks.push_back(odds.way("crack", k));
-        // What water does on the ground the data may say. If not, the light and
+        // What water does on the ground the data may say, by the light alone. A
+        // climate knows more, so it goes before the word `frozen`. If not, the light and
         // the warmth of the air tell. Held as steam it covers no ground.
         state = body.word("water");
         if (state.empty() && warmth + fromAir > 373) state = "boils away";
@@ -380,7 +382,7 @@ struct Look {
         if (rock < level) {
             smooth = 1;
             const double shelf = ramp(.12, 0, level - rock); // paler where the ground is near
-            if (here > 271 && state != "frozen") return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
+            if (here > 271 && (known || state != "frozen")) return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
             // A sea that is frozen over: old ice, and long leads where it broke.
             const double lead = std::abs(noise(p * 2.6 + V{noise(p * 5, grain + 53), 0, noise(p * 5, grain + 54)} * .35, grain + 52));
             return ice * (.86 + .22 * rough(p * 5, 4, grain + 55)) * (1 - .38 * (1 - ramp(.006, .03, lead)));
