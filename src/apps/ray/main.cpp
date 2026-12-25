@@ -178,6 +178,7 @@ int main(int argc, char* argv[]) {
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (console) {
         console->run = [&](const QString& line) { return session.run(line); };
+        session.columns = stats::Terminal::width;
         console->waiting = [&] { return session.waiting(); };
         session.resumed = [&] { console->work(); };
         console->here = [&] {
@@ -271,6 +272,7 @@ int main(int argc, char* argv[]) {
                              &RayWindow::checkScreenshotReady, Qt::QueuedConnection);
         }
 
+        session.busy = [&window] { return window.renderer() && window.renderer()->preparing(); };
         session.here = [&window] { return window.renderer() ? window.renderer()->here() : commands::Here{}; };
         session.address = [&window] {
             auto* r = window.renderer();
@@ -350,7 +352,7 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             if (args[0] == "distance") {
-                renderer->camera().distance = args[1].toDouble();
+                renderer->camera().setDistance(args[1].toDouble());
                 renderer->markCameraMotion();
                 return true;
             }
@@ -377,10 +379,7 @@ int main(int argc, char* argv[]) {
                 return renderer->moveMesh(args[1].toInt(), args[2].toDouble(), args[3].toDouble(),
                                           args[4].toDouble());
             if (args[0] == "target") {
-                auto& camera = renderer->camera();
-                camera.targetX = args[1].toDouble();
-                camera.targetY = args[2].toDouble();
-                camera.targetZ = args[3].toDouble();
+                renderer->camera().setTarget(QVector3D(args[1].toDouble(), args[2].toDouble(), args[3].toDouble()));
                 renderer->markCameraMotion();
                 return true;
             }

@@ -62,7 +62,27 @@ void SceneSession::ready() {
     if (resumed) resumed();
 }
 
+// Closing a viewer waits for the driver to finish its shaders, with a window
+// that no longer answers. So a wish for another scene waits instead, the last
+// one if there are several.
+bool SceneSession::postpone(std::function<void()> wish) {
+    if (!window || !busy || !busy()) return false;
+    postponed = std::move(wish);
+    if (!later) {
+        later = new QTimer(this);
+        connect(later, &QTimer::timeout, this, [this] {
+            if (busy && busy()) return;
+            later->stop();
+            if (const auto wish = std::exchange(postponed, {})) wish();
+        });
+    }
+    later->start(100);
+    say(tr("The scene changes when the shaders are ready."));
+    return true;
+}
+
 bool SceneSession::open(QString file) {
+    if (postpone([this, file] { open(file); })) return true;
     if (!confirmDiscard())
         return false;
     QString text = untitledSource;
@@ -106,6 +126,7 @@ bool SceneSession::open(QString file) {
 }
 
 bool SceneSession::preview(const Values& overrides) {
+    if (postpone([this, overrides] { preview(overrides); })) return true;
     if (editor)
         refreshGraphs();
     return render(path, editor ? sources.front().document->toPlainText() : renderedSource, overrides, true);
@@ -269,6 +290,19 @@ bool SceneSession::command(const QJsonArray& args) {
     }
     if (op == "reload")
         return open(path) || refuse(tr("The scene could not be loaded and stays as it was."));
+    if (op == "scene") {
+        const QDir root(QStringLiteral(RAY_SCENE_DIR));
+        if (args.size() == 1) {
+            printf("%s", qPrintable(sceneList(root, path, columns ? columns() : 100)));
+            fflush(stdout);
+            if (!direct) statusBar()->showMessage(tr("The terminal lists the scenes"), 8000);
+            return true;
+        }
+        if (const auto now = here ? here() : commands::Here{}; now.exporting) return refuse(commands::noEffect(args, now));
+        const auto found = findScene(args[1].toString(), root, tr("Type scene for the list."));
+        if (found.file.isEmpty()) return refuse(found.problem);
+        return open(found.file) || refuse(tr("%1 did not open, and the scene stays as it was.").arg(found.file));
+    }
     if (op == "copy-address") {
         const auto text = address ? address() : QString();
         if (text.isEmpty()) return refuse(commands::noEffect(args, here ? here() : commands::Here{}));

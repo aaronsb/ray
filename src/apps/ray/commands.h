@@ -38,6 +38,7 @@ struct Argument {
     const char *label = nullptr, *help = nullptr; // where it has a control of its own
     bool lenient = false; // a script may send anything, and what is no number means the default
     QString (*wrong)(const QString&) = nullptr; // with a word that has a form of its own, or nothing
+    QStringList (*choices)() = nullptr;         // what Tab offers for a word
 };
 
 // A press runs the command. It can switch an argument over, move it by a step

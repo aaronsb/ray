@@ -97,9 +97,9 @@ void countWork(uint kind) {
 
 // Angular motion in pixels, including camera translation and rotation.
 // Only affects queue order. A valid settled diffuse measurement stays valid.
-vec2 projected(vec3 p, vec3 eye, vec3 target) {
+vec2 projected(vec3 p, vec3 eye, vec3 target, vec3 up) {
     vec3 f = normalize(target-eye);
-    vec3 r = normalize(cross(f,vec3(0.,1.,0.)));
+    vec3 r = normalize(cross(f,up));
     vec3 d = p-eye;
     return vec2(dot(d,r),dot(d,cross(r,f))) * float(pc.height) /
            max(.001, dot(d,f)*cam.prevCamPos.w);
@@ -116,8 +116,8 @@ bool requestPatch(uint id, uint tier, vec3 p, float span) {
         if (outdated(status) && pc.fieldFrame-(status >> 2) >= 32u) tier = 1u;
         else {
 #endif
-        vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz);
-        vec2 now = projected(p,pc.camPos,pc.camTarget);
+        vec2 before = projected(p,cam.prevCamPos.xyz,cam.prevCamTarget.xyz,cam.prevCamUp.xyz);
+        vec2 now = projected(p,pc.camPos,pc.camTarget,cam.camUp.xyz);
         float pixels = span * float(pc.height) / max(.001,length(p-pc.camPos)*cam.prevCamPos.w);
         float motion = min(1.,length(now-before)/8.);
         float uncertainty = gi.samples[id].error / (.006+.045*length(gi.samples[id].mean));

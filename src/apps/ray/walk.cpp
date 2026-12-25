@@ -10,7 +10,7 @@
 #include <map>
 
 // The first-person camera. The walker collides with the scene; this file
-// feeds it keys and time, and turns its position into Ray's orbit camera.
+// feeds it keys and time, and moves Ray's camera along with it.
 
 namespace {
 parametric::Vec3 eyeOf(const RayCamera& camera) {
@@ -21,10 +21,8 @@ parametric::Vec3 eyeOf(const RayCamera& camera) {
 } // namespace
 
 void RayRenderer::turn(float degrees) {
-    parametric::Vec3 eye;
-    m_camera.getPosition(eye.x, eye.y, eye.z);
-    m_camera.azimuth += degrees * 3.14159265f / 180;
-    lookFrom(eye);
+    m_camera.turn(degrees);
+    walkFromHere();
     markCameraMotion();
 }
 
@@ -42,15 +40,6 @@ bool RayRenderer::goTo(const Place& to, std::string* remark) {
     if (!m_walking) m_tracksPaused = true; // a path would pull the camera back
     m_window->requestUpdate();
     return true;
-}
-
-void RayRenderer::lookFrom(const parametric::Vec3& eye) {
-    // Keep the orbit distance, so that orbiting resumes around a point ahead.
-    const auto ahead = m_camera.forward() * m_camera.distance;
-    m_camera.targetX = eye.x + ahead.x();
-    m_camera.targetY = eye.y + ahead.y();
-    m_camera.targetZ = eye.z + ahead.z();
-    m_walkCamera = m_camera;
 }
 
 bool RayRenderer::setWalking(bool on) {
@@ -83,7 +72,7 @@ void RayRenderer::startWalker() {
     if (m_falls) m_falls->leave(*m_walker);
     if (m_land) m_flying = m_walker->startAbove(eye, m_land->height(eye.x, eye.z));
     else m_walker->start(eye);
-    m_walkCamera = m_camera;
+    walkFromHere();
 }
 
 void RayRenderer::buildWalker() {
@@ -134,10 +123,7 @@ void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
 
 void RayRenderer::advanceWalk(double seconds) {
     // A named view, Home or the inspector moved the camera. Go on from there.
-    const auto &now = m_camera, &last = m_walkCamera;
-    if (now.targetX != last.targetX || now.targetY != last.targetY || now.targetZ != last.targetZ ||
-        now.distance != last.distance || now.azimuth != last.azimuth || now.elevation != last.elevation)
-        m_walker->start(eyeOf(m_camera));
+    if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere();
     const auto before = m_walker->eye();
     moveWalkerScenery();
     if (m_land) {
@@ -150,22 +136,35 @@ void RayRenderer::advanceWalk(double seconds) {
         // The higher, the faster, or nobody would ever see the planet.
         m_walker->haste = std::clamp((m_walker->eye().y - ground) / 10, 1.f, 5e5f);
     }
-    m_walkBusy = m_walker->step(seconds, m_walkInput, m_camera.azimuth, m_camera.elevation);
+    const auto ways = m_camera.ways();
+    const auto way = [](const QVector3D& v) { return parametric::Vec3{v.x(), v.y(), v.z()}; };
+    m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)});
     measureWalk(before, seconds);
-    const auto eye = m_walker->eye(), shown = eyeOf(m_camera);
-    const float moved = std::max({std::abs(eye.x - shown.x), std::abs(eye.y - shown.y), std::abs(eye.z - shown.z)});
-    // Rounding in the orbit camera must not restart the refinement of a still view.
-    if (moved > 1e-5f * std::max(1.f, m_camera.distance)) {
-        lookFrom(eye);
+    const auto to = m_walker->eye();
+    const QVector3D eye(to.x, to.y, to.z);
+    const bool planet = m_camera.frame();
+    // On a planet the camera adds up the steps in doubles. The walker counts in
+    // floats, and thousands of kilometers up those are meters apart.
+    const auto by = eye - (planet ? m_walkEye : m_camera.position());
+    const float moved = std::max({std::abs(by.x()), std::abs(by.y()), std::abs(by.z())});
+    // Rounding must not restart the refinement of a still view.
+    if (moved > 1e-5f * std::max(1.f, m_camera.distance()) + (planet ? 2e-7f * eye.length() : 0)) {
+        if (planet) m_camera.move(by, 1 - std::exp(-std::min(seconds, .1) / .6)), m_walkEye = eye;
+        else m_camera.standAt(eye);
         markCameraMotion();
-    } else
-        m_walkCamera = m_camera;
+    }
+    m_walkCamera = m_camera;
 }
 
 void RayRenderer::turnHead(float dAzimuth, float dElevation) {
     if (exporting() || m_capturePending || m_bakeView) return;
-    m_camera.rotate(dAzimuth, dElevation);
-    lookFrom(m_walker->eye());
+    if (m_camera.frame()) m_camera.look(dAzimuth, dElevation);
+    else {
+        const auto eye = m_walker->eye();
+        m_camera.rotate(dAzimuth, dElevation);
+        m_camera.standAt({eye.x, eye.y, eye.z});
+    }
+    m_walkCamera = m_camera;
     markCameraMotion();
 }
 

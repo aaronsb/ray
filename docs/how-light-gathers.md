@@ -99,7 +99,7 @@ A new splat has sent no ray yet. It starts with an estimate. The first source is
 
 New rays follow the same idea. A splat without a ray queues one at once. One with a few rays does so in every eighth frame on average, and from 12 rays on in every 128th. When 15 rays are reached, the oldest lose weight, so a slow change still gets through. The [step `sunrays`](how-it-works.md#one-frame-from-start-to-end) sends up to 524,288 of these rays per frame.
 
-Beyond 250 m a splat sends no rays. The map is as good there, and it costs nothing more.
+Beyond 250 m a splat sends no rays and takes its share from the map, which costs nothing more. The map is coarser than rays. In a test on 24 December 2026, without the light of the sky, trees traced as triangles came out 9 to 28 % brighter in green on average with the map than with rays at every distance, depending on the view and the sun. Such trees go over to the map between 120 and 280 m.
 
 | In the second frame | After some seconds |
 | --- | --- |
@@ -123,7 +123,7 @@ On a smooth wall so few rays would show as speckles. So where a shape gets sun i
 
 On the left almost every cell sends its first rays. The bands show how pixels fall into the cells. On the right most have between 4 and 11 rays, in yellow. The trunks are gray, since the side in view is turned away from the sun and needs no ray.
 
-Further away maps take over step by step, between 120 and 280 m for the shadows of plants. A second map holds the height that the shadows of hills reach, in four grids of 256 × 256 cells, the widest of which spans about 200 km. Threads draw both anew when the camera has moved by 250 m or the sun by a third of a degree. A third map does the same for clouds. It reaches at least 50 km and lasts longer. [A planet](planet.md#light) describes what this looks like.
+Further away maps take over step by step, between 120 and 280 m for the shadows of plants. A second map holds the height that the shadows of hills reach, in four grids of 256 × 256 cells, the widest of which spans about 200 km. Threads draw both anew when the camera has moved by 250 m or the sun by a third of a degree. A third map holds how much cloud lies toward the sun, in one layer for heaps and storms and one for the sheets above. It reaches at least 50 km and lasts longer. [A planet](planet.md#light) describes what this looks like.
 
 The sky lights the land from all sides. A map of 512 × 512 cells tells how much leaf is above a point, and the light of the sky fades through it.
 

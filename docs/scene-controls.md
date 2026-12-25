@@ -13,7 +13,7 @@ Run these commands from the repository root.
 
 | Option | Effect |
 | --- | --- |
-| `name` | Open a scene in the standalone viewer: a file, or the name of one below `scenes`, such as `ray pendant`. |
+| `name` | Open a scene in the standalone viewer: a file, or the name of one below `scenes`, such as `ray pendant`. A part of the name will do if it fits only one. |
 | `-s`, `--scene file` | Open one root scene. Gumballs is the default. |
 | `--collection directory` | Start at the first playable scene. Use without `--scene`. |
 | `--dispenser` | Compatibility option. Gumballs is already the default. An explicit scene or collection still wins. |
@@ -49,7 +49,9 @@ Qt selects the platform at launch. A test process can set
 
 When Ray opens a window from a terminal, its messages scroll by as usual and a display stays below them. It has figures of the running program, renewed twice a second, the keys that work in this scene at this moment, and a prompt. A low terminal shows fewer groups of keys. `--stats log` prints one line of figures each time and never moves the cursor. `--stats off` shows no figures. Without a terminal, for example with the output in a file, nothing is shown unless you ask for it. The same holds for captures and with `--control-stdin`.
 
-Type a [command](#commands-and-keys) at the prompt, such as `exposure -1`, `walk on` or `save-image view.png`, and press Enter. The answer appears above the display, also when a command does nothing here. `help` lists the commands and `help exposure` explains one. Tab completes a name, Up and Down go through earlier lines, Ctrl+U clears the line. Ctrl+C ends Ray and Ctrl+Z stops it until `fg`. In the background Ray leaves the terminal alone and only prints its messages. With `--control-stdin` there is never a prompt.
+Type a [command](#commands-and-keys) at the prompt, such as `exposure -1`, `walk on` or `save-image view.png`, and press Enter. The answer appears above the display, also when a command does nothing here. `help` lists the commands and `help exposure` explains one. Tab completes the name of a command, and after `scene` that of a scene, Up and Down go through earlier lines, Ctrl+U clears the line. Ctrl+C ends Ray and Ctrl+Z stops it until `fg`. In the background Ray leaves the terminal alone and only prints its messages. With `--control-stdin` there is never a prompt.
+
+`scene` lists the scenes below `scenes` by folder, with the first line of each file and a `*` at the open one. `scene pendant` opens one in the same window. A whole name wins over a part of one. If a part fits several scenes, Ray names them and keeps the open one, as it does when a scene does not load.
 
 The display has the frame rate with the median and the slowest frame since the last figures, the mean time on the GPU in all and for each pass, splats, plants and meshes in the ray tree, tiles of a live landscape, lamps, memory, processor load and threads. A processor load of 100 % is one core. A scene without tiles or splats has no line for them. `at rest` means that the picture is finished and no frame was drawn.
 
@@ -249,6 +251,7 @@ Names of actions, bodies, emitters and viewpoints must exist in the scene.
 | `toss [THING]` | `["toss","lamp"]` | Throw a ball, a box, a teapot or a lamp along the view. While you walk or fly, it also gets your speed. THING is ball, box, teapot or lamp. Without it the first three follow each other. Works only on a land. |
 | `bodies` | `["bodies"]` | Write into the terminal how far away each dropped thing is, how fast it moves and how much simulated time has passed since its drop. Works only on a land. |
 | `throw` | `["throw"]` | Throw yourself up and ahead, to fall and land on foot. Starts walking if needed. Works only on a land. |
+| `scene [NAME]` | `["scene","pendant"]` | Open a scene by its name or a part of it, or list the scenes. A whole name wins over a part. The name of a file works too. Without a name, the terminal lists the scenes by folder and marks the open one. |
 | `set NAME VALUE` | `["set","radius",1.2]` | Set a variable of the scene, or a choice by its number from 0, and rebuild the scene. VALUE is a number. |
 | `reload` | `["reload"]` | Load the scene again from its files. |
 | `save-image FILE` | `["save-image","view.png"]` | Save the view as PNG. FILE is a file that ends in .png. |
@@ -295,7 +298,7 @@ Press **F7**, or use **View → Walk through the scene** or the checkbox in
 Developer controls. The view drops to the floor below the camera, and lamps
 and other tracks keep moving around you.
 
-On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight.
+On a land or a planet you start in flight when the camera is more than 30 m above the ground. Tap Space twice to end the flight. From about 100 km up the horizon lets go, and above 1,000 km you turn freely, as in space: the mouse and the keys follow the picture, also across the middle of the planet. On the way down the horizon levels itself again while you move.
 
 | Input | Result |
 | --- | --- |

@@ -431,18 +431,23 @@ bool Walker::startAbove(const Vec3& eye, float ground) {
 void Walker::jump() { impl->leap = true; }
 
 bool Walker::step(double seconds, const Input& in, float azimuth, float elevation) {
+    const Vec3 level{-std::sin(azimuth), 0, -std::cos(azimuth)};
+    return step(seconds, in, {level, {level.x * std::cos(elevation), -std::sin(elevation), level.z * std::cos(elevation)},
+                              {std::cos(azimuth), 0, -std::sin(azimuth)}, {0, 1, 0}});
+}
+
+bool Walker::step(double seconds, const Input& in, const Ways& ways) {
     auto& w = *impl;
-    const btVector3 ahead(-std::sin(azimuth), 0, -std::cos(azimuth)), side(std::cos(azimuth), 0, -std::sin(azimuth));
+    const auto way = [](const Vec3& v) { return btVector3(v.x, v.y, v.z); };
+    const btVector3 level = way(ways.level), ahead = way(ways.ahead), side = way(ways.side), over = way(ways.over);
     const btVector3 before = w.at;
     const float shown = w.shownY;
     w.bounce = bounce;
     w.spare += std::min(seconds, longest);
     while (w.spare >= tick) {
         w.spare -= tick;
-        btVector3 move = in.forward * ahead + in.right * side;
-        if (w.floats)
-            move = in.forward * (std::cos(elevation) * ahead - btVector3(0, std::sin(elevation), 0)) + in.right * side +
-                   btVector3(0, in.up, 0);
+        btVector3 move = in.forward * level + in.right * side;
+        if (w.floats) move = in.forward * ahead + in.right * side + in.up * over;
         if (move.length2() > 1) move.normalize();
         w.advance(move * (tick * pace * (w.floats ? haste : 1) * (in.run ? runSpeed : walkSpeed)), in.jump || w.leap);
         w.leap = false;

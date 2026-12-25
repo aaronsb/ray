@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
-bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
+bool RayRenderer::blendsTowardZero(VkPipelineLayout layout) {
     static int known = -1; // a card keeps its way
     if (known >= 0) return known;
     if (const auto told = qEnvironmentVariable("RAY_BLEND_ROUNDING"); !told.isEmpty()) { // to try the other way
@@ -27,6 +27,32 @@ bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
     }
     VkBuffer read;
     createBuffer(8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, read, readMemory);
+    VkAttachmentDescription targets[2]{};
+    VkAttachmentReference refs[2]{};
+    for (uint32_t i = 0; i < 2; ++i) {
+        targets[i].format = format;
+        targets[i].samples = VK_SAMPLE_COUNT_1_BIT;
+        targets[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        targets[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        targets[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        targets[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        targets[i].finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        refs[i] = {i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    }
+    VkSubpassDescription sub{};
+    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    sub.colorAttachmentCount = 2;
+    sub.pColorAttachments = refs;
+    const VkSubpassDependency copy{0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, 0};
+    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rp.attachmentCount = 2;
+    rp.pAttachments = targets;
+    rp.subpassCount = rp.dependencyCount = 1;
+    rp.pSubpasses = &sub;
+    rp.pDependencies = &copy;
+    VkRenderPass pass;
+    check(vk->vkCreateRenderPass(dev, &rp, nullptr, &pass));
     VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fb.renderPass = pass;
     fb.attachmentCount = 2;
@@ -34,7 +60,7 @@ bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
     fb.width = fb.height = fb.layers = 1;
     VkFramebuffer target;
     check(vk->vkCreateFramebuffer(dev, &fb, nullptr, &target));
-    const auto pipeline = graphicsPipeline(pass, layout, "present_vertex", "blend_probe_color", true);
+    const auto pipeline = graphicsPipeline(pass, layout, "present_vertex", "blend_probe_color", Draws::Splats);
 
     VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     allocate.commandPool = m_window->graphicsCommandPool();
@@ -62,15 +88,10 @@ bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     vk->vkCmdDraw(cmd, 3, 1, 0, 0);
     vk->vkCmdEndRenderPass(cmd);
-    // The pass ends by changing the layout for compute shaders, see SplatPass.
-    VkMemoryBarrier drawn{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    drawn.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    drawn.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &drawn, 0, nullptr, 0, nullptr);
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {1, 1, 1};
-    vk->vkCmdCopyImageToBuffer(cmd, image[0], VK_IMAGE_LAYOUT_GENERAL, read, 1, &region); // the pass ends in this layout
+    vk->vkCmdCopyImageToBuffer(cmd, image[0], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, read, 1, &region);
     VkMemoryBarrier copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     copied.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -96,6 +117,7 @@ bool RayRenderer::blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout) {
     vk->vkFreeCommandBuffers(dev, m_window->graphicsCommandPool(), 1, &cmd);
     vk->vkDestroyPipeline(dev, pipeline, nullptr);
     vk->vkDestroyFramebuffer(dev, target, nullptr);
+    vk->vkDestroyRenderPass(dev, pass, nullptr);
     vk->vkDestroyBuffer(dev, read, nullptr);
     vk->vkFreeMemory(dev, readMemory, nullptr);
     for (int i = 0; i < 2; ++i) {

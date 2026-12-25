@@ -44,7 +44,11 @@ class Walker {
     // Throws the walker, by a speed in the units of the scene a second.
     void push(const parametric::Vec3& velocity);
     // Advance and return whether the walker is still moving or could move on.
-    bool step(double seconds, const Input& input, float azimuth, float elevation);
+    // The keys go by these directions: ahead along the ground, ahead in
+    // flight, to the right, and up in flight.
+    struct Ways { parametric::Vec3 level, ahead, side, over; };
+    bool step(double seconds, const Input& input, const Ways& ways);
+    bool step(double seconds, const Input& input, float azimuth, float elevation); // the same with y up
     parametric::Vec3 eye() const;
     // The same place under another name, when the scene moves.
     void shift(const parametric::Vec3& eye);
