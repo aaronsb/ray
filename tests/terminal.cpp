@@ -315,6 +315,8 @@ int main(int argc, char** argv) {
         CHECK(p.sees("ran exposure 2"));
         p.type("spla\t\t");
         CHECK(p.sees("splat-count  splat-size  splat-geometry") && p.complete("> splat-"));
+        p.type("\x15scene meadow\t");
+        CHECK(p.complete("> scene cornell-meadow"));
         p.type("\x15help walk\n");
         CHECK(p.sees("Example: walk on") && p.complete("> type a command, or help"));
         p.type("goto 1,2,3\nwalk on\nwalk off\n"); // pasted, so what follows waits
