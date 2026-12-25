@@ -1,0 +1,153 @@
+// The application's window. It holds panes, and each is a view of the command
+// line: it sends lines of text and draws what it hears. Qt does the rest.
+#include "figure.h"
+#include "panes.h"
+#include <QAction>
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QDockWidget>
+#include <QMainWindow>
+#include <QMenu>
+#include <QScreen>
+#include <QSettings>
+#include <QStyleHints>
+#include <cstdio>
+#include <utility>
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    QCommandLineParser options;
+    options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"tell", "For tests: print what each pane shows."},
+                        {"letters", "Pixels per pixel of a letter, in the history and in the line.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
+    options.process(app);
+    Look look = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? Look{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"} : Look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
+    look.small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), look.large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
+    look.scale = app.primaryScreen()->devicePixelRatio();
+    app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
+                              "QTextEdit { color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
+                              "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }")
+                          .arg(look.page, look.ink, look.thin, look.faint, look.accent));
+
+    Link link;
+    if (options.isSet("tell")) link.tell = [](const QString& text) { printf("%s\n", qPrintable(text)), fflush(stdout); };
+    if (!link.open(options.value("socket"))) return fprintf(stderr, "No command line at %s: %s\n", qPrintable(options.value("socket")), qPrintable(link.socket.errorString())), 2;
+
+    QMainWindow window;
+    window.setWindowTitle("Navigator");
+    window.setDockNestingEnabled(true), window.setAnimated(false);
+    auto* drawing = new FigurePane(link, look, options.value("draw"));
+    auto* line = new LinePane(link, look, options.value("draw"));
+    auto* values = new ValuesPane(link, look);
+    std::vector<QDockWidget*> panes;
+    const auto pane = [&](const QString& name, QWidget* widget, Qt::DockWidgetArea area) {
+        auto* dock = new QDockWidget(name);
+        dock->setObjectName(name);
+        dock->setWidget(widget);
+        window.addDockWidget(area, dock);
+        panes.push_back(dock);
+        return dock;
+    };
+    auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
+    auto* below = pane("Line", line, Qt::BottomDockWidgetArea);
+    auto* side = pane("Values", values, Qt::TopDockWidgetArea);
+    below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    window.splitDockWidget(top, side, Qt::Horizontal);
+    side->hide();
+    // A pane has a bar only while one moves panes about.
+    bool bars = true;
+    const auto show = [&](bool on) {
+        if (bars == on) return;
+        bars = on;
+        for (auto* dock : panes) {
+            auto* old = dock->titleBarWidget();
+            dock->setTitleBarWidget(on ? nullptr : new QWidget);
+            delete old;
+        }
+    };
+    show(false);
+    // The narrowest figure has to fit.
+    window.resize(std::max(1280, int(figure::least * letters::whole(look.scale) / look.scale) + 40), 860);
+    window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
+    const auto first = window.saveState();
+
+    // The arrangement is remembered.
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "navigator", "window");
+    const bool known = window.restoreGeometry(settings.value("geometry").toByteArray()) && window.restoreState(settings.value("panes").toByteArray());
+    // As narrow as its values allow, until somebody drags the border.
+    QObject::connect(side->toggleViewAction(), &QAction::triggered, &window, [&](bool on) {
+        if (on && !side->isFloating()) QTimer::singleShot(50, &window, [&] { window.resizeDocks({top, side}, {window.width() - values->minimumSizeHint().width(), values->minimumSizeHint().width()}, Qt::Horizontal); });
+    });
+    if (options.isSet("values") && side->isHidden()) side->toggleViewAction()->trigger();
+    below->show(); // the line is the program, so it is always there
+    QTimer keep;
+    keep.setSingleShot(true), keep.setInterval(300);
+    keep.callOnTimeout(&window, [&] {
+        settings.setValue("geometry", window.saveGeometry()), settings.setValue("panes", window.saveState());
+        settings.sync();
+        QStringList open;
+        for (const auto* dock : panes)
+            if (!dock->isHidden()) open << dock->objectName();
+        if (link.tell) link.tell(QString("{\"panes\":\"%1\",\"figure\":%2,\"values\":%3}").arg(open.join(' ')).arg(top->width()).arg(side->width()));
+    });
+    struct Changes : QObject {
+        QTimer& keep;
+        explicit Changes(QTimer& k) : keep(k) {}
+        bool eventFilter(QObject*, QEvent* e) override {
+            if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::Hide) keep.start();
+            return false;
+        }
+    } changes(keep);
+    window.installEventFilter(&changes);
+    for (auto* dock : panes) dock->installEventFilter(&changes), QObject::connect(dock, &QDockWidget::dockLocationChanged, &keep, [&] { keep.start(); });
+
+    QByteArray together; // the arrangement before all panes went to the desktop
+    QSize size;
+    // A new size right after a menu can get lost, since the desktop answers the
+    // end of the menu with the old one. And the sizes in an arrangement count
+    // only in a window that is large enough. So one thing after the other.
+    const auto back = [&](const QByteArray& to) {
+        show(false);
+        window.restoreState(to);
+        if (std::exchange(together, {}).isEmpty() || window.isMaximized() || window.isFullScreen()) return;
+        QTimer::singleShot(200, &window, [&] { window.resize(size); });
+        QTimer::singleShot(400, &window, [&window, to] { window.restoreState(to); });
+    };
+    drawing->trouble = [&](const QString& why) { line->note(why); };
+    drawing->more = line->more = [&](QMenu& menu) {
+        auto* arrange = menu.addMenu("Panes");
+        for (auto* dock : panes)
+            if (dock != below) arrange->addAction(dock->toggleViewAction());
+        arrange->addSeparator();
+        auto* move = arrange->addAction("Move them about", [&](bool on) { show(on); });
+        move->setCheckable(true), move->setChecked(bars);
+        // Every pane on the desktop, and the line alone in this window. The
+        // panes keep their bars then, or one could not take hold of them.
+        auto* apart = arrange->addAction("All on the desktop", [&](bool on) {
+            if (on) {
+                together = window.saveState(), size = window.size();
+                show(true);
+                for (auto* dock : panes)
+                    if (dock != below && !dock->isHidden()) dock->setFloating(true);
+                QTimer::singleShot(200, &window, [&] { if (!together.isEmpty()) window.resize(window.width(), line->lowest() + 30); });
+            } else
+                back(QByteArray(together));
+        });
+        apart->setCheckable(true), apart->setChecked(!together.isEmpty());
+        arrange->addAction("As at first", [&] {
+            back(first);
+        });
+    };
+    // The first figure may ask for a larger window, as far as the screen goes.
+    bool sized = known;
+    drawing->drawn = [&](const QSize& size) {
+        if (std::exchange(sized, true) || window.isMaximized() || window.isFullScreen()) return;
+        const int wanted = size.height() + 1 + line->lowest();
+        window.resize(QSize(window.width(), std::max(window.height(), wanted)).boundedTo(window.screen()->availableSize() * .95));
+        window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
+    };
+    line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
+    window.show();
+    line->setFocus();
+    link.hear();
+    return app.exec();
+}

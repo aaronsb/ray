@@ -1,0 +1,108 @@
+#pragma once
+#include "filter.h"
+#include "ray.h"
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMap>
+#include <QStringList>
+#include <functional>
+#include <vector>
+
+// The command line over a generated system. It holds all there is to know: the
+// seed, what somebody stated, the body one looks at, the history. Everybody who
+// sends a line is equal, and everybody hears what changed. It opens no window
+// and starts no program, that is up to whoever owns it.
+class Line {
+  public:
+    struct Ran { int code = 0; QByteArray out, error; };
+    std::function<Ran(const QStringList&, const QByteArray&)> generate; // tools/system with these arguments and this input
+    Ray* ray = nullptr;                                 // without it, its words are refused
+    std::function<QString()> openNavigator;             // the same for another window
+    std::function<void(const QJsonObject&)> tell;       // one change
+    QString shown;                                      // the body that Ray shows, or will show first
+    // What Ray can show of a body, as a file for it that is new whenever something in it is.
+    struct Scene {
+        QString file, ground; // ground: is the same as long as somebody can stay where they stand
+        QStringList places, said;
+        QString refused; // why there is nothing to see
+    };
+    std::function<Scene(const QJsonArray& bodies, const QString& of)> scene;
+    std::function<QStringList(const QJsonArray& bodies, const QString& of)> places; // the same without a file: where one can go there, or nothing
+    // A folder with pictures of the bodies that have one now, as ID.png, or
+    // nothing. same: those that are as they were before anybody stated anything.
+    std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same)> pictures;
+    // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
+    std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
+
+    Line();
+    QString begin(const QString& system); // a seed or a file. Returns a reason, or nothing
+    // A line from somebody. True unless it was refused.
+    bool take(const QString& text, const QString& from);
+    void cancel(const QString& from); // the command that waits for an answer
+    QString prompt() const; // the question of the command that waits, with its options
+    // What Tab makes of a line, and the names that are possible if there are several.
+    std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
+    QJsonObject everything() const; // for somebody who has just come
+    void renew(); // more pictures of bodies are there
+
+  private:
+    struct State {
+        QString seed = "1", at, sort = "well"; // seed: or the name of a file
+        QByteArray file; // what stood in it
+        QMap<QString, QString> stated; // "p3.mass" and "2 jupiter"
+        bool operator==(const State&) const = default;
+    };
+    struct Body { QString id, parent, kind; QJsonObject data; };
+    struct Ask { QString question, kind; QStringList options; }; // kind: body, property, value, place, or nothing
+    struct Word {
+        QString name, usage, help;
+        // What is missing from the words so far, or a question that is empty.
+        std::function<Ask(const QStringList&)> missing;
+        std::function<QString(const QStringList&, QString& said)> run; // a reason, or nothing
+    };
+    std::vector<Word> words;
+    const Word* find(const QString& name) const;
+    State state;
+    std::vector<State> before;
+    // How everybody looks at it. It changes nothing, so undo leaves it alone.
+    Filter filter;
+    QStringList passing; // the bodies that the filter lets through
+    double from = 0;     // columns of the figure before the ones that show
+    QString look(const std::function<void()>& other, QString& said); // change it, and tell what is new
+    void letThrough();
+    QString table(const State& of, const QString& at) const;
+    QStringList allProperties() const;
+    std::vector<Body> bodies;
+    QJsonArray about;                      // lines of the data that speak of the whole system
+    QMap<QString, QMap<QString, QJsonObject>> first; // by seed: the bodies before anybody stated anything
+    QJsonObject worlds;                    // where Ray can go: the places by body
+    QString plates;
+    Scene world;   // of the body that Ray can show
+    QString place; // the last one that somebody went to
+    QStringList explained; // what was said about it
+    QStringList news;      // for people, once a command is done
+    void explain();        // what is new about it
+    void follow();         // Ray shows the world as it is now
+    void findPlates();
+    QMap<QString, QStringList> properties; // by kind
+    QStringList history, waiting; // waiting: the words of a command that lacks something
+    QString question, last;
+    Ask asked;
+
+    const Body* body(const QString& id) const;
+    QStringList ids() const;
+    QString change(const State& next, QString& said); // works it out, and keeps it if that went well
+    Ran make(const State& of, const QStringList& more = {}) const;
+    static QString read(State& to, const QString& file);
+    QStringList split(const QString& text) const;
+    QJsonArray data() const;
+    static QString text(const Body& of, const QString& property);
+    QString now(const QString& id, const QString& property) const;
+    // What one asks for first, where these bodies have another value than before.
+    QStringList differences(const std::vector<Body>& old, const QStringList& of, const QString& without = {}) const;
+    QStringList causes(const QString& id, const QString& property) const;
+    QJsonObject json() const;
+    void ask(const Ask& next);
+    bool finish(const QStringList& all, const QString& from);
+    QString help(const QStringList& about) const;
+};

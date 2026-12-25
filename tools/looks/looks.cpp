@@ -1,0 +1,74 @@
+#include "looks.h"
+#include <QFile>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+QJsonObject find(const QJsonArray& bodies, const QString& id) {
+    for (const auto& b : bodies) if (b.toObject()["id"] == id) return b.toObject();
+    return {};
+}
+QJsonValue value(const QJsonObject& body, const char* name) { return body[name].toObject()["value"]; }
+QString number(double x) { return QString::number(x, 'g', 4); }
+QString percent(double share) { return QString::number(100 * share, 'g', 2) + " %"; }
+
+constexpr double sunRadius = 109.1, sunKelvin = 5772; // radius in those of the Earth
+constexpr double dimmest = .02, brightest = 4, widest = 5; // what a picture can still show, by eye
+}
+
+// Red, green and blue at 612, 549 and 465 nm after Planck, each against the Sun.
+// `light` counts all wavelengths. A cool star sends more of it as infrared, so
+// less than that share can be seen.
+looks::Sun looks::sun(double kelvin, double light) {
+    const auto against = [&](double nm) {
+        const double c = 1.4388e7 / nm;
+        return std::expm1(c / sunKelvin) / std::expm1(c / kelvin) / std::pow(kelvin / sunKelvin, 4);
+    };
+    const double r = against(612), g = against(549), b = against(465), most = std::max({r, g, b});
+    return {r / most, g / most, b / most, light * most};
+}
+
+looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QString& scenes) {
+    const auto body = find(bodies, id);
+    if (body.isEmpty()) return {{}, {}, {}, "There is no " + id + "."};
+    const auto kind = body["kind"].toString(), cls = value(body, "class").toString();
+    if (kind != "planet" && kind != "moon") return {{}, {}, {}, id + " is a " + kind + ". Ray has no ground for it."};
+    if (cls == "giant" || cls == "hulled") return {{}, {}, {}, id + " has no ground to stand on, only gas."};
+
+    // A moon is as far from the star as its planet.
+    auto round = body;
+    while (round["kind"].toString() == "moon") round = find(bodies, round["parent"].toString());
+    const auto star = find(bodies, round["parent"].toString());
+    const double kelvin = value(star, "temperature").toDouble(), radius = value(star, "radius").toDouble();
+    const double far = value(round, "orbit").toDouble(), light = value(body, "light").toDouble();
+    if (!(kelvin > 0 && radius > 0 && far > 0 && light > 0)) return {{}, {}, {}, "Nothing says how much light reaches " + id + "."};
+
+    QFile file(scenes + "/planet/continents.scene");
+    if (!file.open(QIODevice::ReadOnly)) return {{}, {}, {}, "Cannot read " + file.fileName() + "."};
+    auto text = QString::fromUtf8(file.readAll());
+    text.replace("\"plants.inc\"", "\"" + scenes + "/planet/plants.inc\"");
+    // The sun of that scene is the Sun at the Earth, low and a little warm.
+    static const QRegularExpression form(R"(\(sun \(azimuth (\S+)\) \(elevation (\S+)\) \(color (\S+) (\S+) (\S+)\) \(intensity (\S+)\) \(ambient (\S+)\) \(radius (\S+)\) \(haze (\S+)\)\))");
+    const auto m = form.match(text);
+    if (!m.hasMatch()) return {{}, {}, {}, "The sun in continents.scene is written in another way than tools/looks knows."};
+    const auto today = [&](int i) { return m.captured(i).toDouble(); };
+
+    const auto seen = sun(kelvin, light);
+    const double strength = std::clamp(seen.strength, dimmest, brightest);
+    const double size = std::min(radius / sunRadius / far, widest / today(8));
+    text.replace(m.captured(0), "(sun (azimuth " + m.captured(1) + ") (elevation " + m.captured(2) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
+        + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + m.captured(7) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
+
+    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants and air."};
+    if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
+    if (strength < seen.strength) said << "The light is drawn weaker than it is, or the picture would be white.";
+    if (value(body, "air").toString() == "lost") said << id + " has no air. Its sky would be black.";
+    const auto water = value(body, "water").toString();
+    if (water == "frozen") said << "Its water is frozen. Ray cannot show the ice.";
+    else if (water.startsWith("boils")) said << "Its water boils away. Ray still shows a sea.";
+    else if (value(body, "sea").isDouble() && value(body, "sea").toDouble() <= 0) said << "It has no sea. Ray still shows one.";
+    else if (value(body, "sea").isDouble()) said << "Its sea covers " + percent(value(body, "sea").toDouble()) + " of the ground. In Ray it is 71 %.";
+    return {text, "continents", said, {}};
+}
