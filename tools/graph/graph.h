@@ -185,6 +185,8 @@ class Ask {
     static const Value* given(const Entry& of, const char* property);
     bool rootStates(const char* property) { return given(graph.root(), property) != nullptr; }
     void say(const std::string& what) { to.said = what; }
+    // Whether somebody wants this part of the table (Graph::parts), for a rule that a part knows better.
+    bool wants(const char* part) const { return graph.parts.count(part) > 0; }
     // One number from 0 to 1 for this entry and this property, always the same.
     double dice();
     std::vector<Entry*> children();

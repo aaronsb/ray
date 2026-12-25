@@ -4,6 +4,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <tuple>
 
 using namespace stars;
 using namespace checks;
@@ -335,8 +336,8 @@ static void sparse(uint64_t seed) {
 }
 
 // What the climate makes of our own system, and of any other.
-static void climates(const std::string& file) {
-    std::ifstream in(file);
+static void climates(const std::string& folder) {
+    std::ifstream in(folder + "sun.jsonl");
     const std::string text{std::istreambuf_iterator<char>(in), {}};
     Read read = fromLines(text);
     state(read, "earth.volcanoes=1"), state(read, "mars.volcanoes=0");
@@ -352,8 +353,22 @@ static void climates(const std::string& file) {
     check(asLines(sun).find("\"warmth\"") == std::string::npos, "the climate shows without being asked for");
     { Read r = fromLines(text); for (const char* s : {"earth.warmth=300", "earth.ice=0"}) state(r, s); Graph g(systems(), r.seed, r.statements);
       check(asLines(g).find("\"warmth\":{\"value\":300,\"unit\":\"K\",\"origin\":\"stated\"}") != std::string::npos && g.get(*g.find("earth"), "sea").number == 0, "a stated warmth is lost, or a sea without water"); }
+    {   // One kept planet in three states. Without the climate the word goes by the light, with it all rows agree.
+        std::ifstream kept(folder + "kept-190.jsonl");
+        const std::string was{std::istreambuf_iterator<char>(kept), {}};
+        for (const auto& [said, word, low, high] : {std::tuple{"", "may be liquid", 255., 268.}, {"star.mass=0.6 sun", "frozen", 205., 230.}, {"p12.orbit=1.2", "may be liquid", 200., 225.}}) {
+            Read r = fromLines(was);
+            if (*said) state(r, said);
+            Graph g(systems(), r.seed, r.statements, r.kept);
+            g.parts = {"climate"};
+            Entry& p = *g.find("p12");
+            check(g.get(p, "water").text == word && g.get(p, "warmth").number > low && g.get(p, "warmth").number < high, std::string("p12 is ") + g.get(p, "water").text + " after " + said);
+            check((g.get(p, "white").number > .9) == (std::string(word) == "frozen"), std::string("water and ice of p12 do not agree after ") + said);
+            check(why(g, "p12", "water").find("by the climate") != std::string::npos, "nobody says that the climate decides about water");
+        }
+    }
     long there = 0;
-    for (uint64_t seed : {1, 14, 17, 276, 312, 539}) {
+    for (uint64_t seed : {1, 14, 17, 276, 312, 539, 1120, 1338, 4074}) {
         Graph g(systems(), seed);
         g.parts = {"climate"};
         const std::string out = asLines(g);
@@ -365,6 +380,9 @@ static void climates(const std::string& file) {
         for (Entry* e : g.entries()) if (e->kind & (Planet | Moon) && g.get(*e, "warmth").is()) {
             const auto number = [&](const char* name) { return g.get(*e, name).number; };
             ++there;
+            const auto& hot = g.get(*e, "latitudes").list;
+            if (const std::string word = g.get(*e, "water").text; word == "frozen") check(*std::max_element(hot.begin(), hot.end()) < 273.16 || number("white") > .9 || number("climate-pressure") < .0062, e->id + " is frozen and warm, seed " + std::to_string(seed));
+            else if (word == "may be liquid") check(number("white") <= .9, e->id + " is wet and white, seed " + std::to_string(seed));
             check(number("warmth") > 0 && number("warmth") < 1500 && number("white") >= 0 && number("white") <= 1 && number("cloud") >= 0 && number("cloud") <= 1 && number("sea") >= 0 && number("sea") <= 1, e->id + " has an odd climate, seed " + std::to_string(seed));
         }
     }
@@ -398,7 +416,7 @@ int main(int count, char** given) try {
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
     keptFile(folder + "kept-190.jsonl");
-    ownSystem(folder + "sun.jsonl"), climates(folder + "sun.jsonl");
+    ownSystem(folder + "sun.jsonl"), climates(folder);
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     std::printf("  %.2f rings for each system, %.0f %% of them let 99 %% of the light through\n", double(found.rings) / double(found.systems), 100. * double(found.clear) / double(found.rings));
