@@ -167,7 +167,7 @@ class OneFigure(unittest.TestCase):
         scope = Scope(kept(), "p4")
         self.assertEqual([b.id for b in scope.majors], ["p4.m1", "p4.m3", "p4.m2"])
         self.assertEqual([p["body"] for p in scope.places if p["what"] == "breadcrumb"], ["star", "p4"])
-        self.assertIn("Nothing circles p12.", texts(Scope(kept(), "p12").g))
+        self.assertFalse([t for t in texts(Scope(kept(), "p12").g) if t.startswith("Nothing")])  # one sees that nothing circles it
         with self.assertRaisesRegex(ValueError, "p99"):
             Scope(kept(), "p99")
 

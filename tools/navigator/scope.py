@@ -433,8 +433,6 @@ class Scope:
         line = max(y + 92 + largest, y + 44 + radius) if self.majors else y + 34 + max(ROOT_RADIUS, radius)
         if self.majors:
             self.distances(y, line)
-        else:
-            g.text(COLUMNS, line, f"Nothing circles {self.root.name}.", color="thin")
 
         self.draw(self.root, ROOT, line)
         draw_turning(g, self.root, ROOT, line, self.size(self.root))
