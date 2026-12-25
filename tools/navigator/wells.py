@@ -30,8 +30,8 @@ def disc(radius):
     return max(2, 10 * (math.log10(radius / 1e3) - 2.4))
 
 
-def draw_body(g, body, x, y, radius):
-    g.path(ring(x, y, radius), fill={"star": "ink", "planet": "page"}.get(body.kind, "thin"))
+def draw_body(g, system, body, x, y, radius):
+    g.path(ring(x, y, radius), dash=(4, 4) if system.invented(body) else None, fill={"star": "ink", "planet": "page"}.get(body.kind, "thin"))
 
 
 def escape(body):
@@ -86,7 +86,7 @@ def one_row(system, orbit=False):
         x, y, radius = at[body.id], top + WELL * (math.log10(escape(body) / 1e3) - low), disc(body.get("radius"))
         half = column / 2 - 1
         g.path([(x + half * i / 24, top + (y - top) * (1 - math.sqrt(abs(i / 24)))) for i in range(-24, 25)], "thin")
-        draw_body(g, body, x, y, radius)
+        draw_body(g, system, body, x, y, radius)
         tilt = body.get("tilt")
         if tilt and tilt >= 1:
             s, c = math.sin(math.radians(tilt)), math.cos(math.radians(tilt))
@@ -116,7 +116,7 @@ def one_row(system, orbit=False):
     g.line(LEFT, y - 13, RIGHT, y - 13)
 
     y += 8
-    g.text(LEFT, y, "   ".join(explained(row)))
+    y = g.paragraph(LEFT, y, "   ".join(explained(row)), RIGHT - LEFT) - 15
     y += 48
     g.text(LEFT, y, "size, ten pixels more for each ten times", color="thin", style="i")
     x = 300
@@ -125,7 +125,10 @@ def one_row(system, orbit=False):
         g.path(ring(x, y - 4, radius))
         g.text(x + radius + 6, y, text)
         x += 2 * radius + g.wide(text) + 40
-    g.text(x + 10, y, "star full with rays, planet empty, moon gray; strokes at a circle: its tilted axis", color="thin", style="i")
+    kinds = "star full with rays, planet empty, moon gray; strokes at a circle: its tilted axis"
+    if any(map(system.invented, row)):
+        kinds += "; dashed: made up"
+    g.text(x + 10, y, kinds, color="thin", style="i")
     y += 40
     if rest:
         g.text(LEFT, y, f"{len(rest)} smaller bodies of the data are left out. The deepest of them is {rest[0].name}, "
@@ -235,7 +238,7 @@ def several(systems, on="escape", least=1e3):
         if news[i]:
             g.text(LEFT, y + 84, news[i])
         for body in filter(seen, system.by_well()):
-            draw_body(g, body, across(body.get(on) / unit), y + moons_below * (body.kind == "moon"), disc(body.get("radius")) / 2)
+            draw_body(g, system, body, across(body.get(on) / unit), y + moons_below * (body.kind == "moon"), disc(body.get("radius")) / 2)
         for moon in (False, True):  # names above the planets and below the moons, each with a line to its own circle
             row = sorted((b for b in system.bodies if seen(b) and (b.kind == "moon") == moon), key=lambda b: -b.get(on))
             way, base = (1, y + moons_below) if moon else (-1, y)
