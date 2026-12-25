@@ -62,14 +62,16 @@ the window opens with a line of text and a clock, drawn as filled rectangles
 because there is no shader yet. Those frames do not count for `--frames`,
 and commands wait for the first picture of the scene.
 
-| From the start to the first picture, RTX 4060 Ti | One after the other | Side by side | Known shaders |
+| From the start to the first picture | One after the other | Side by side | Known shaders |
 | --- | ---: | ---: | ---: |
-| [Cornell box](../scenes/showcase/cornell.scene) | 48 s | 53 s | 0.3 s |
-| [Gem Spectrum](../scenes/optics/gem-spectrum.scene) | 98 s | 68 s | 0.3 s |
-| [Planet](../scenes/planet/planet.scene) | 121 s | 117 s | 14 s |
-| [Box in the meadow](../scenes/planet/cornell-meadow.scene) | 129 s | 96 s | 13 s |
+| [Cornell box](../scenes/showcase/cornell.scene), RX 7900 XTX with RADV | 31 s | 20 s | 0.2 s |
+| [Planet](../scenes/planet/planet.scene), the same card | 70 s | 47 s | 7 to 13 s |
+| Cornell box, RTX 4060 Ti | 48 s | 53 s | 0.3 s |
+| [Gem Spectrum](../scenes/optics/gem-spectrum.scene), the same card | 98 s | 68 s | 0.3 s |
+| Planet, the same card | 121 s | 117 s | 14 to 18 s |
+| [Box in the meadow](../scenes/planet/cornell-meadow.scene), the same card | 129 s | 96 s | 13 s |
 
-These are single runs beside other work on an i9-9900K. Ray keeps no store
+These are single runs beside other work. Ray keeps no store
 of its own. The driver's store has a limit, and shaders that fall out of it
 are compiled again. Mesa takes `MESA_SHADER_CACHE_MAX_SIZE`, NVIDIA
 `__GL_SHADER_DISK_CACHE_SIZE` in bytes.
