@@ -178,6 +178,7 @@ int main(int argc, char* argv[]) {
     SceneSession session(parser.isSet("inspect"), parser.isSet("control-stdin"), direct);
     if (console) {
         console->run = [&](const QString& line) { return session.run(line); };
+        session.columns = stats::Terminal::width;
         console->waiting = [&] { return session.waiting(); };
         session.resumed = [&] { console->work(); };
         console->here = [&] {
