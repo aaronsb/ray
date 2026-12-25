@@ -16,6 +16,11 @@ void check(Graph& g, Entry& b, std::vector<std::string>& out) {
         if (b.stated.count(named::foundPull) != b.stated.count(named::foundPeriod)) out.push_back(std::string("a list is complete down to a pull and up to a period, so ") + named::foundPull + " and " + named::foundPeriod + " count only together");
         if (number(b, "age") > number(b, "life")) out.push_back("the star is older than the time it burns hydrogen, and the generator knows no later life");
     }
+    if (b.kind == Ring) {
+        if (number(b, "outer") <= number(b, "inner")) out.push_back(b.id + " ends before it begins");
+        if (number(b, "inner") < number(*b.parent, "radius") * 6371) out.push_back(b.id + " begins inside of " + b.parent->id);
+        return;
+    }
     if (number(b, "mass") <= 0 || number(b, "radius") <= 0) out.push_back(b.id + " has no mass or no size");
     if (b.kind == Star) return;
     Entry& p = *b.parent;
@@ -31,16 +36,15 @@ void check(Graph& g, Entry& b, std::vector<std::string>& out) {
     if (b.kind == Moon && number(b, "orbit") > .5 * number(p, "hill")) out.push_back(b.id + " is so far out that the star takes it away");
 }
 
-// Columns: a property of all, or one that a star has no use for.
+// A column of one property. Kinds that do not have it leave it empty.
 Column plain(const char* name, const char* unit, double times = 1, bool left = false) { return {name, unit, left, [=](Graph& g, Entry& b) { return cell(g, b, name, times); }}; }
-Column world(const char* name, const char* unit, bool left = false) { return {name, unit, left, [=](Graph& g, Entry& b) { return b.kind == Star ? "" : cell(g, b, name); }}; }
 
 Module make() {
     Module m;
     m.program = "system";
     m.version = 3;
     m.root = "star";
-    m.kinds = {{Star, "star", {{Planet, "candidates", "p"}}}, {Planet, "planet", {{Moon, "candidates", "m"}}}, {Moon, "moon"}};
+    m.kinds = {{Star, "star", {{Planet, "candidates", "p"}}}, {Planet, "planet", {{Moon, "candidates", "m"}, {Ring, "ring-places", "r"}}}, {Moon, "moon"}, {Ring, "ring"}};
     m.rules = rules();
     m.units = {{"", "earth", "sun", 332946}, {"", "earth", "jupiter", 317.8}, {"", "earth", "moon", .0123}, {"", "earth", "kg", 1 / 5.9722e24}, // masses, but for a radius:
                {"radius", "earth", "km", 1 / 6371.}, {"radius", "earth", "sun", 109.076}, {"radius", "earth", "jupiter", 10.97},
@@ -48,15 +52,15 @@ Module make() {
     m.there = "room", m.order = "orbit";
     // Whoever states what it weighs or where it goes wants it to be there.
     // Another color or another tilt pushes nobody away.
-    m.placing = {"room", "mass", named::leastMass, "orbit", "period", "eccentricity"};
+    m.placing = {"room", "mass", named::leastMass, "orbit", "period", "eccentricity", "inner", "outer"};
     m.check = check;
     m.columns = {{"body", "", true, [](Graph&, Entry& b) { return b.id; }}, plain("class", "", 1, true), plain("mass", "Earths"), plain("radius", "km", 6371), plain("gravity", "m/s2"), plain("escape", "km/s"),
-                 {"orbit", "au, km", false, [](Graph& g, Entry& b) { return b.kind == Star ? "" : cell(g, b, "orbit", b.kind == Moon ? auInKm : 1) + (b.kind == Moon ? " km" : " au"); }},
-                 world("period", "days"), world("day", "hours"), world("tilt", "deg"), world("light", "Earth=1"),
+                 {"orbit", "au, km", false, [](Graph& g, Entry& b) { return b.kind == Star ? "" : cell(g, b, "orbit", b.kind == Planet ? 1 : auInKm) + (b.kind == Planet ? " au" : " km"); }},
+                 plain("period", "days"), plain("day", "hours"), plain("tilt", "deg"), plain("light", "Earth=1"),
                  {"balance", "K", false, [](Graph& g, Entry& b) { return cell(g, b, b.kind == Star ? "temperature" : "balance"); }},
-                 {"air", "", true, [](Graph& g, Entry& b) { return b.kind == Star ? "" : g.get(b, "air").text; }},
-                 {"bar", "", false, [](Graph& g, Entry& b) { return b.kind == Star || !g.get(b, "pressure").is() ? "" : cell(g, b, "pressure"); }},
-                 {"water", "", true, [](Graph& g, Entry& b) { return b.kind == Star ? "" : g.get(b, "water").text; }},
+                 {"air", "", true, [](Graph& g, Entry& b) { return b.kind & (Star | Ring) ? "" : g.get(b, "air").text; }},
+                 {"bar", "", false, [](Graph& g, Entry& b) { return b.kind & (Star | Ring) || !g.get(b, "pressure").is() ? "" : cell(g, b, "pressure"); }},
+                 {"water", "", true, [](Graph& g, Entry& b) { return b.kind & (Star | Ring) ? "" : g.get(b, "water").text; }},
                  {"moons", "", false, [](Graph& g, Entry& b) { return b.kind == Planet ? cell(g, b, "moons") : ""; }}};
     m.title = [](Graph& g) {
         const auto s = [&](const char* name) { return three(g.get(g.root(), name).number); };

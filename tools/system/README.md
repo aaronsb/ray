@@ -1,6 +1,6 @@
 # A star system from one seed
 
-`system` works out a star, its planets and their moons from one number, and prints them as data. It is the first module of [tools/graph](../graph/README.md), and a trial of worlds as graphs, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
+`system` works out a star, its planets, their moons and rings from one number, and prints them as data. It is the first module of [tools/graph](../graph/README.md), and a trial of worlds as graphs, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
 
 ```sh
 cmake -S tools/system -B build-system && cmake --build build-system
@@ -17,7 +17,7 @@ ctest --test-dir build-system
 
 ## The data
 
-One body stands on each line, as JSON: the star, then each planet from the inside out, each with its moons behind it.
+One body stands on each line, as JSON: the star, then each planet from the inside out, each with its ring and moons behind it.
 
 ```json
 {"id":"p3","kind":"planet","parent":"star","mass":{"value":1.2,"unit":"earth","origin":"drawn"},"radius":{"value":1.05,"unit":"earth","origin":"follows"}}
@@ -53,6 +53,24 @@ What is known about a real system is stated, and the generator draws the rest. S
 - **`albedo` and `balance` stay the guess** without a climate, since air and water are worked out from them first. The light that the climate sends back is `climate-albedo`.
 - **Most bodies with air get no climate yet,** and the reason stands under `none`. Of 527 planets in 1,500 systems where water may be liquid, 337 always turn one side to their star and 159 have more than 2 bar.
 
+## Rings
+
+A ring is countless pieces, from dust to blocks of ice, kept as one entry. No dice say whether a planet has one:
+
+- **Where:** close to a planet its tides pull a loose heap apart, so no moon can form there (Roche). That limit is the outer edge, and it follows from the density of the planet and of the matter.
+- **Who:** a ring is worn away within some hundred million years, so moons have to feed it. A planet with a hull of hydrogen and at least one moon has a ring. Others have none: the blow that made their one moon left nothing near.
+- **From what:** the ring is made of what its innermost moon is made of. The more moons, the heavier it is.
+- **Drawn** are the inner edge, the mass and the largest pieces, all free choices. `lets-through` and `smallest` follow. Most rings are so thin that hardly anything shows: 73 % let 99 % of the light through.
+
+| Outer edge | Worked out | Seen |
+| --- | ---: | ---: |
+| Jupiter | 129,900 km | 128,940, main ring |
+| Saturn | 119,300 km | 136,780, ring A |
+| Uranus | 58,700 km | 51,149, Epsilon |
+| Neptune | 58,400 km | 62,933, Adams |
+
+No number was tuned to these four, but they were known when the rule was chosen. The seen edges are from the NASA fact sheets, for [Jupiter](https://nssdc.gsfc.nasa.gov/planetary/factsheet/jupringfact.html), [Saturn](https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html), [Uranus](https://nssdc.gsfc.nasa.gov/planetary/factsheet/uranringfact.html) and [Neptune](https://nssdc.gsfc.nasa.gov/planetary/factsheet/nepringfact.html). The thin outer rings of dust, such as Saturn's E ring, are left out. So are bands within a ring, and belts around a star.
+
 ## How it works
 
 - [stars.cpp](stars.cpp) says what a star system brings along: its kinds, units and columns, and what may contradict itself. [tools/graph](../graph/README.md) does the rest and knows no star.
@@ -70,7 +88,7 @@ What is known about a real system is stated, and the generator draws the rest. S
 - Weather, plates and life.
 - Air has a pressure and three gases: carbon dioxide, methane, and nitrogen for all the rest.
 - Double stars, stars past their main life, and stars that brighten with age.
-- Rings, moons that were caught, and resonances.
+- Moons that were caught, and resonances between them.
 - Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, its inner edge, the pressure and mix of the air, the first day, what a body sends back of the light, the shares of ice, the relief of the ground, and all about volcanoes.
 - The radius of a planet with a hull of hydrogen may be off by a tenth, and the time until one side faces the star by a factor of ten.
 

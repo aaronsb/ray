@@ -266,6 +266,16 @@ Value roomIn(Ask& a) {
     if (a("period") > a.root(named::foundPeriod) || pullOn(a) < a.root(named::foundPull)) return fits;
     return Value::nothing("it would have been found");
 }
+// ---- Rings
+// So close to a planet its tides pull a loose heap apart, so matter stays a ring there
+// and becomes no moon (Roche). In radii of the planet, for matter of this density.
+double rocheLimit(double planet, double matter) { return 2.44 * std::cbrt(planet / matter); }
+double ringMatter(Ask& a) { return 1 / (a("ice") / .92 + (1 - a("ice")) / 3); } // g/cm3
+// Of pieces from smallest to largest, with as many of each size as size^-3, the one size
+// that would stand in the light as much as all of them.
+double pieceOf(Ask& a) { return (a("largest") - a("smallest")) / std::log(a("largest") / a("smallest")); }
+double ringLoad(Ask& a) { return a("mass") * earthMass / (pi * (std::pow(a("outer") * 1000, 2) - std::pow(a("inner") * 1000, 2))); } // kg for each square meter
+
 // ---- Air
 // Bar over ice, from the triple point and the heat that turns ice into vapor (NIST).
 double overIce(double kelvin, double triple, double bar, double heat) { return bar * std::exp(-heat / 8.314 * (1 / std::max(kelvin, 5.) - 1 / triple)); }
@@ -341,6 +351,8 @@ std::vector<Rule> rules() {
         {"candidates", "", Planet, "odds: 3 to 8 moons may have begun around one with a hull of hydrogen, one around every third other", [](Ask& a) {
             const double u = a.dice(); return a("hydrogen") > 0 ? 3 + std::floor(6 * u) : u < 1. / 3 ? 1. : 0.; }},
 
+        {"ring-places", "", Planet, "one, inside the limit where tides pull a moon apart, around a hull of hydrogen. Around others one blow made one moon, which swept its surroundings up", [](Ask& a) { return a("hydrogen") > 0 ? 1. : 0.; }},
+
         {named::leastMass, "earth", Planet, "stated: its mass times the sine of view, as the pull on the star gives it", [](Ask&) { return Value::nothing("nobody measured it"); }, onlyIfStated(named::leastMass)},
         {named::transits, "", Planet, "stated: yes, if it passes before its star", [](Ask&) { return Value::nothing("nobody said"); }, onlyIfStated(named::transits)},
         {named::view, "degree", Planet, "from its mass and least-mass, 90 if it transits, else that of the star", [](Ask& a) { const double own = ownView(a.self()); return own >= 0 ? own : a.root(named::view); }, watched},
@@ -380,6 +392,35 @@ std::vector<Rule> rules() {
             return m < 95.2 ? between(50, 7.2, 95.2, 9.14) : m < 317.8 ? between(95.2, 9.14, 317.8, 10.97) : 10.97 * std::pow(m / 317.8, -.04); }},
         {named::fits, "", world, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and enough matter left in the rings within reach", roomFor, [](System&, Body&) { return false; }},
         {"room", "", world, "whoever fits, but for a planet that a complete list of this star would hold", roomIn},
+
+        // ---- A ring: countless pieces, kept as one thing. No dice say whether there is one
+        {"room", "", Ring, "it is worn away within some hundred million years, so moons have to feed it with what is knocked off them. And its limit has to lie outside of the planet", [](Ask& a) -> Value {
+            if (a.pinned()) return "yes";
+            if (a.up("moons") < 1) return Value::nothing("no moon feeds it");
+            return rocheLimit(a.up("density"), ringMatter(a)) < 1.1 ? Value::nothing("the planet is too thin") : Value("yes"); }},
+        {"ice", "", Ring, "that of the innermost moon, which feeds it", [](Ask& a) {
+            const Body* nearest = nullptr;
+            for (const Body* m : a.beside(Moon)) if (a.valueOf(*m, "room").is() && (!nearest || a.of(*m, "orbit") < a.of(*nearest, "orbit"))) nearest = m;
+            return nearest ? a.of(*nearest, "ice") : 0.; }},
+        {"outer", "km", Ring, "from the middle of the planet to where tides pull a loose heap of this matter apart (Roche): 2.44 radii by the third root of both densities", [](Ask& a) {
+            return a.up("radius") * earthRadius / 1000 * std::max(1.1, rocheLimit(a.up("density"), ringMatter(a))); }},
+        {"inner", "km", Ring, "odds: where it thins out, evenly from .1 to .6 of the way from the planet to its outer edge. A free choice", [](Ask& a) {
+            const double ground = a.up("radius") * earthRadius / 1000; return ground + (.1 + .5 * a.dice()) * std::max(0., a("outer") - ground); }},
+        {"orbit", "au", Ring, "its middle", [](Ask& a) { return (a("inner") + a("outer")) / 2 * 1000 / au; }},
+        {"mass", "earth", Ring, "odds: the more moons feed it, the heavier. For three moons 1e-11 of its planet, a factor of 300 up or down, a free choice: Saturn's has about 3e-8, and the dust that is seen at Jupiter 1e-16. "
+                                 "The heavier, the faster it spreads out and rains down (Salmon and others 2010), so none has more than 5e-8, a free choice as well", [](Ask& a) {
+            return a.up("mass") * std::min(5e-8, 1e-11 * std::max(1., a.up("moons")) / 3 * std::pow(300, bell(a.dice()))); }},
+        {"smallest", "m", Ring, "of its pieces: a millionth, dust, where they seldom meet, up to a hundredth where they are crowded and the dust sticks to them. A guess", [](Ask& a) {
+            return std::pow(10, -6 + 4 * smooth(-1, 2, std::log10(ringLoad(a)))); }},
+        {"largest", "m", Ring, "odds: evenly in its logarithm from .5 to 10. A free choice", [](Ask& a) { return logEven(a.dice(), .5, 10); }},
+        {"lets-through", "", Ring, "the share of light that falls through it from straight above, from its mass, its width and its pieces", [](Ask& a) {
+            return std::exp(-3 * ringLoad(a) / (4000 * ringMatter(a) * pieceOf(a))); }},
+        {"gaps", "km", Ring, "where a piece goes round twice or three times while a moon does once, which clears a gap", [](Ask& a) -> Value {
+            std::vector<double> out;
+            for (const Body* m : a.beside(Moon)) if (a.valueOf(*m, "room").is()) for (const double turns : {2., 3.})
+                if (const double at = a.of(*m, "orbit") * au / 1000 / std::pow(turns, 2. / 3); at > a("inner") && at < a("outer")) out.push_back(at);
+            std::sort(out.begin(), out.end());
+            return out.empty() ? Value::nothing("no moon pulls there in step") : Value(out); }},
 
         // ---- What follows from mass, radius and place
         {"density", "g/cm3", any, "from mass and radius", [](Ask& a) { return 5.5134 * a("mass") / std::pow(a("radius"), 3); }},
@@ -463,6 +504,7 @@ std::vector<Rule> rules() {
         // ---- A word for it, read off at the end
         {"class", "", Star, "from temperature (limits after Pecaut and Mamajek 2013)", [](Ask& a) {
             const double t = a("temperature"); return t >= 30000 ? "O" : t >= 10000 ? "B" : t >= 7500 ? "A" : t >= 6000 ? "F" : t >= 5200 ? "G" : t >= 3900 ? "K" : "M"; }},
+        {"class", "", Ring, "from what it is made of", [](Ask& a) { return a("ice") > .1 ? "ice and rock" : "rock"; }},
         {"class", "", world, "from what it is made of", [](Ask& a) {
             if (a("mass") >= 50) return "giant";
             if (a("hydrogen") > 0) return "hulled";

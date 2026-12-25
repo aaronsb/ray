@@ -172,6 +172,7 @@ class Ask {
     double up(const char* property) { return number(parent(), parent().id + ".", property); }
     double root(const char* property) { return number(graph.root(), graph.root().id + ".", property); }
     double of(const Entry& of, const char* property) { Entry& other = const_cast<Entry&>(of); return number(other, other.id + ".", property); }
+    const Value& valueOf(const Entry& of, const char* property) { return value(const_cast<Entry&>(of), of.id + ".", property); }
     const Value& value(const char* property) { return value(entry, "", property); }
     const Value& upValue(const char* property) { return value(parent(), parent().id + ".", property); }
     const Value& rootValue(const char* property) { return value(graph.root(), graph.root().id + ".", property); }
@@ -187,6 +188,7 @@ class Ask {
     // One number from 0 to 1 for this entry and this property, always the same.
     double dice();
     std::vector<Entry*> children();
+    std::vector<Entry*> beside(Kinds of); // the others of these kinds that grow out of the same parent
     int count(Kinds of); // of the children that are there
     // Entries of one kind beside each other are settled one after the other: stated ones before all
     // others, then by weight, the heaviest first. These went before and found a place.

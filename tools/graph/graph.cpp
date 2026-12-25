@@ -226,6 +226,11 @@ std::vector<Entry*> Ask::children() {
     for (const auto& e : graph.children(entry)) out.push_back(e.get());
     return out;
 }
+std::vector<Entry*> Ask::beside(Kinds of) {
+    std::vector<Entry*> out;
+    for (const auto& e : graph.children(parent())) if (e.get() != &entry && e->kind & of) out.push_back(e.get());
+    return out;
+}
 const Value* Ask::given(const Entry& of, const char* property) {
     for (const auto* from : {&of.stated, &of.given}) if (const auto it = from->find(property); it != from->end() && it->second.is()) return &it->second;
     return nullptr;
