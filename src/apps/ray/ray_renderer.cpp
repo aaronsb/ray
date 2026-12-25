@@ -671,6 +671,7 @@ bool RayRenderer::nextBakeView() {
     ++m_bakeView;
     m_bakeStart = m_totalFrames;
     m_camera = m_bakeOrigin.sweep(m_bakeView, m_bakeViews);
+    jumped();
     if (m_floor.enabled) m_camera.stayAbove(m_floor.y, m_bakeOrigin);
     markCameraMotion();
     return true;
@@ -4174,7 +4175,7 @@ bool RayRenderer::physicsCommand(const QJsonArray& args) {
         ok = m_physics->move(args[1].toInt(), args[2].toDouble(), args[3].toDouble(), args[4].toDouble());
     else
         ok = m_physics->command(op, args.size() > 1 ? args[1].toString().toStdString() : "");
-    if (ok && (op == "restart" || op == "reset")) m_trackTime = 0;
+    if (ok && (op == "restart" || op == "reset")) m_trackTime = 0, jumped();
     if (op == "reset")
         resetPhysicsCamera();
     if (ok)
