@@ -77,6 +77,7 @@ vec2 aroundPlace(vec3 dir, vec3 up) {
 }
 
 // Three numbers in one word, with one exponent for all.
+#ifndef LIGHT_PACKED
 uint packLight(vec3 c) {
     c = clamp(c,vec3(0.),vec3(65408.));
     float most = max(c.r,max(c.g,c.b)), e = clamp(floor(log2(max(most,1.e-9)))+1.,-15.,16.);
@@ -86,6 +87,7 @@ uint packLight(vec3 c) {
     return m.r | m.g<<9 | m.b<<18 | uint(e+15.)<<27;
 }
 vec3 unpackLight(uint bits) { return vec3(bits & 511u,(bits>>9) & 511u,(bits>>18) & 511u)*exp2(float(bits>>27)-24.); }
+#endif
 
 // The share of light that a surface mirrors, met at an angle with this cosine.
 float lakeFresnel(float c, float ior) {
