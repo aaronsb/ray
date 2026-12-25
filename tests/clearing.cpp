@@ -91,13 +91,14 @@ int testLoader() {
     }
     for (const char* wrong : {"(clear)", "(clear (margin 1))", "(clear (box 1 2 3))", "(clear (box 1 2 3 4 5))", "(clear (box 3 2 1 4))", "(clear (box 1 4 3 4))", "(clear box 1 2 3 4)", "(clear 1 2 3 4)",
                               "(clear (box 1 2 3 4) (margin))", "(clear (box 1 2 3 4) (margin -1))", "(clear (box 1 2 3 4) (margin 1 2))", "(clear (box 1 2 3 4) (margin 1) (margin 1))",
-                              "(clear (box 1 2 3 4) (box 1 2 3 4))", "(clear (box 1 2 3 4) (r 5))", "(clear (box a 2 3 4))", "(clear (at 1 2) (r 5))"}) {
+                              "(clear (box 1 2 3 4) (box 1 2 3 4))", "(clear (box 1 2 3 4) (r 5))", "(clear (at 1 2) (r 5))"}) {
         SceneData data;
         const auto why = read(covers + "(planet (seed 1)) " + wrong, data);
         if (why.find("clear") == std::string::npos) return fprintf(stderr, "Not refused, or not clearly: %s: %s\n", wrong, why.c_str()), 1;
     }
     SceneData data;
     CHECK(read("(clear (box 1 2 3 4))", data) == "clear needs a land or a planet");
+    CHECK(read("(planet (seed 1))\n(clear (box a 2 3 4))", data) == "Line 2: expected a number, not a");
     CHECK(read("(planet (seed 1)) (clear (box 3 2 1 4))", data).find("(clear (box x0 z0 x1 z1) (margin m))") != std::string::npos);
     return 0;
 }
