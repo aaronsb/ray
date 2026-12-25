@@ -123,7 +123,7 @@ Before the blocks, a stone behind the camera took the valley from 14 to 26 ms, a
 
 <!-- /times -->
 
-With one shader, the second view also draws fewer splats, because the budget at rest stops growing once a frame takes 15 ms. The gain is therefore larger than it looks.
+With one shader, the second view also draws fewer splats, because the budget at rest stopped growing at 15 ms a frame then. It is 28 ms today. The gain is therefore larger than it looks.
 
 ## Memory, and a short way into it
 
