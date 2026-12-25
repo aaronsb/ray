@@ -130,12 +130,16 @@ int stepFor(double radius) {
         if (radius * s * degree >= 34) return s;
     return 30;
 }
-std::vector<std::vector<QPointF>> grid(int step) {
+std::vector<std::vector<QPointF>> parallels(int step) {
     std::vector<std::vector<QPointF>> out;
     for (int north = -90 + step; north < 90; north += step) {
         out.emplace_back();
         for (int e = -180; e <= 180; e += 3) out.back().push_back({double(e), double(north)});
     }
+    return out;
+}
+std::vector<std::vector<QPointF>> grid(int step, bool bands) { // bands take the place of the circles of latitude
+    auto out = bands ? std::vector<std::vector<QPointF>>() : parallels(step);
     for (int east = -180; east < 180; east += step) {
         out.emplace_back();
         // Near the poles only each 90 degrees go on, or they run together.
@@ -240,13 +244,9 @@ void Globe::draw(QPainter& g, const Colors& c, QPointF middle, double radius, do
     g.setBrush(Qt::NoBrush);
     if (bands) {
         g.setPen(QPen(mixed(c.page, c.body, .85), line));
-        for (int n = -75; n <= 75; n += 15) {
-            std::vector<QPointF> circle;
-            for (int e = -180; e <= 180; e += 3) circle.push_back({double(e), double(n)});
-            path(circle);
-        }
+        for (const auto& l : parallels(15)) path(l);
     }
-    const auto lines = grid(stepFor(radius));
+    const auto lines = grid(stepFor(radius), bands);
     g.setPen(QPen(mixed(c.page, c.thin, bands ? .35 : .45), line));
     for (const auto& l : lines) path(l);
     g.setPen(QPen(mixed(tint(c, nullptr), QColor("#58b4ff"), .9), line));
@@ -307,7 +307,11 @@ void Globe::map(QPainter& g, const Colors& c, const QRectF& in, double line, boo
     };
     g.setBrush(Qt::NoBrush);
     g.setPen(QPen(mixed(c.page, c.thin, .45), line));
-    for (const auto& l : grid(30)) path(l);
+    for (const auto& l : grid(30, bands)) path(l);
+    if (bands) {
+        g.setPen(QPen(mixed(c.page, c.body, .85), line));
+        for (const auto& l : parallels(15)) path(l);
+    }
     g.setPen(QPen(mixed(tint(c, nullptr), QColor("#58b4ff"), .9), line));
     for (const auto& l : surface.snow) path(l.points);
     g.setPen(QPen(c.thin, line));
