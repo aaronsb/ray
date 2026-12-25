@@ -136,6 +136,7 @@ std::array<float, 3> RayRenderer::WorldTree::fillCanopy(const std::vector<Placed
     std::vector<std::vector<std::array<float, 4>>> sheets(parts);
     std::vector<std::future<void>> work;
     for (size_t part = 0; part < parts; ++part) work.push_back(std::async(std::launch::async, [&, part] {
+    nameThread("ray canopy");
     auto& cells = sheets[part];
     cells.assign(n * n, {});
     for (size_t k = list.size() * part / parts; k < list.size() * (part + 1) / parts; ++k) {
@@ -306,6 +307,7 @@ void RayRenderer::WorldTree::fillShade(const std::vector<Placed>& standing, cons
     const int strips = std::clamp(int(std::thread::hardware_concurrency()), 1, 32);
     for (int strip = 0; strip < strips && head.on; ++strip)
         work.push_back(std::async(std::launch::async, [&, strip] {
+            nameThread("ray shade");
             const int first = side * strip / strips, last = side * (strip + 1) / strips;
             auto draw = [&](const SplatLevels::Splat& p, const QVector3D& lu, const QVector3D& lv, const QVector3D& ls, float bu, float bv, float bs, float scale2) {
                 const QVector3D at(p.at[0], p.at[1], p.at[2]);
@@ -457,7 +459,7 @@ void RayRenderer::createWorldTree() {
     t.createShade();
     t.createLamps();
     createBuffer(WorldTree::sunBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                     (m_stats ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, // for figures, which can be wanted later
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.sun, t.sunMemory);
     if (m_land) {
         t.instances.resize(t.count);

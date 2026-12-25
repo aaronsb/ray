@@ -61,8 +61,9 @@ struct PageLayout {
         const auto& r = *std::prev(std::upper_bound(runs.begin(), runs.end(), record, [](uint32_t at, auto& r) { return at < r.first; }));
         return r.slot + record - r.first;
     }
-    // Writes the tile into its pages and says where the pieces of each level lie,
-    // in their order and joined where pages are neighbors.
+    // Writes the tile into its pages, which begin at the places `at`, and says where
+    // the pieces of each level lie, in their order and joined where pages are
+    // neighbors.
     std::vector<std::vector<LevelAsset::Part>> place(const SplatLevels& s, const std::vector<uint32_t>& at, SplatLevels::Splat* to) const {
         const auto placed = [&](uint32_t slot) { return at[slot / size] + slot % size; };
         std::vector<std::vector<LevelAsset::Part>> parts(s.levels.size());
@@ -85,84 +86,4 @@ struct PageLayout {
         }
         return parts;
     }
-};
-
-// Which pages are free, and which tiles have to go when more are wanted.
-class TilePages {
-  public:
-    // A tile that no frame has asked for in this many is out of use, and its
-    // pages are free at once. The GPU reads them only through the list of what is
-    // in view, which each frame writes anew, and a tile in that list was asked
-    // for in that frame. Before a frame is recorded, Qt waits for the one that
-    // had its place, at most 3 before it. So the last one that can still read is
-    // 2 back, however slow the GPU is, and 3 frames are to spare.
-    static constexpr uint64_t flight = 5;
-    static constexpr size_t enough = 1500000 / PageLayout::size; // kept free ahead of time
-    using Pages = std::vector<uint32_t>;                         // where each page begins in the buffer
-    struct Guest { // a tile, as far as its pages go
-        Pages pages;        // that it has
-        size_t needs = 0;   // that it takes
-        bool ready = false; // to be drawn
-        uint64_t used = 0;  // the last frame that asked for it
-        uint64_t lacks = 0; // since when it has found no room
-        bool refused = false;
-        bool top = false;   // it has no coarser one that could stand in for it
-    };
-
-    void reset(uint32_t first, uint32_t count) {
-        free.clear();
-        for (uint32_t k = count / PageLayout::size; k--;) free.push_back(first + k * PageLayout::size);
-    }
-    // Gives a tile its pages, all or none.
-    bool take(Guest& t, uint64_t now) {
-        if (free.size() < t.needs) return t.lacks = t.lacks ? t.lacks : now, false;
-        t.pages.assign(free.rbegin(), free.rbegin() + std::ptrdiff_t(t.needs));
-        free.resize(free.size() - t.needs);
-        t.lacks = 0, t.refused = false;
-        return true;
-    }
-    // Takes them back from one that is out of use.
-    void give(Guest& t) {
-        if (t.pages.empty()) return;
-        free.insert(free.end(), t.pages.rbegin(), t.pages.rend());
-        t.pages.clear();
-        t.ready = false;
-    }
-    size_t room() const { return free.size(); }
-    // One that found no room is not asked for again before there is plenty, or
-    // it would come and go. None is kept out while detail has more to give.
-    bool barred(const Guest& t) const { return t.refused && least && room() < enough / 2; }
-
-    // Once a frame: drops tiles so that those in `wanted` find room and some
-    // stays free. The ones out of use for longest go first, and none in use. If
-    // that is not enough, detail has to fall. Once it has nothing to give, the
-    // largest of `wanted` are refused, so that the fewest are. Says whether
-    // detail should fall (-1), stay (0) or may rise (1). Between the first and
-    // the last lies more than one step, so that it comes to rest.
-    int clear(const std::vector<Guest*>& tiles, std::vector<Guest*> wanted, uint64_t now, bool nothingToGive) {
-        least = nothingToGive;
-        size_t need = 0;
-        for (const auto* t : wanted) need += t->needs;
-        if (room() < need + enough) {
-            std::vector<Guest*> idle;
-            for (auto* t : tiles)
-                if (!t->pages.empty() && t->used + flight < now) idle.push_back(t);
-            std::sort(idle.begin(), idle.end(), [](auto* a, auto* b) { return a->used < b->used; });
-            for (auto* t : idle) {
-                if (room() >= need + enough) break;
-                give(*t);
-            }
-        }
-        std::sort(wanted.begin(), wanted.end(), [](auto* a, auto* b) { return a->needs > b->needs; });
-        const int way = room() < need + enough / 4 ? -1 : room() < need + enough ? 0 : 1;
-        for (auto* t : wanted) {
-            if (!least || room() >= need) break;
-            if (!t->top) t->refused = true, need -= t->needs;
-        }
-        return way;
-    }
-
-  private:
-    Pages free;
-    bool least = false; // detail had nothing to give in the last frame
 };

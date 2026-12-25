@@ -6,6 +6,9 @@
 // more land for it, which costs less than drawing on until the land closes too.
 #include "closed.glsl"
 layout(input_attachment_index=0,binding=0) uniform subpassInput picture;
+layout(push_constant) uniform Sun { vec4 sun; }; // as view.plane in splat_resolve.comp
 void main() {
-    if (subpassLoad(picture).a > openAt) discard;
+    // Even a thousandth of the sun is bright, so all clouds in front of its disc count.
+    vec2 away = gl_FragCoord.xy-sun.xy;
+    if (subpassLoad(picture).a > openAt || dot(away,away) < sun.z) discard;
 }

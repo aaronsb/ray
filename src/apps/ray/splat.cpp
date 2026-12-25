@@ -168,6 +168,7 @@ struct RayRenderer::SplatPass {
     const bool logBatches = qEnvironmentVariableIsSet("RAY_LOG_BATCHES");
     VkBuffer sizes{}; // holds the number of splats at byte 16 if a shader counts them
     View view{};
+    QVector4D sun; // where its disc is in the picture, in pixels, and how far it reaches, squared
     RayCamera previous{};
     bool dirty = true, geometry = false;
 
@@ -433,7 +434,8 @@ struct RayRenderer::SplatPass {
             desc.pBindings = &picture;
             check(vk->vkCreateDescriptorSetLayout(device, &desc, nullptr, &batched.bindings));
             pl.pSetLayouts = &batched.bindings;
-            pl.pushConstantRangeCount = 0;
+            const VkPushConstantRange disc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(QVector4D)};
+            pl.pPushConstantRanges = &disc;
             check(vk->vkCreatePipelineLayout(device, &pl, nullptr, &batched.layout));
             const VkBool32 both[]{towardZero, VK_TRUE};
             const VkSpecializationMapEntry entries[]{{1, 0, sizeof(VkBool32)}, {2, sizeof(VkBool32), sizeof(VkBool32)}};
@@ -683,7 +685,7 @@ struct RayRenderer::LevelPass {
         uint32_t instance, first, start, alone;
         float margin;
     };
-    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = 24000000;
+    static constexpr uint32_t capacity = 4000000, depthPixels = 3840 * 2160, depthBlocks = 480 * 270, runs = 1000000, tileSplats = LiveLand::tileSplats;
     RayRenderer &r;
     SplatPass view; // buffers, sorting and drawing
     SplatPass::Buffer splats, picks, seen, groups;
@@ -1093,6 +1095,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
             if (marking) {
                 vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.batched.mark);
                 vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.batched.layout, 0, 1, &p.batched.set, 0, nullptr);
+                vk->vkCmdPushConstants(cmd, p.batched.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p.sun), &p.sun);
                 vk->vkCmdDraw(cmd, 3, 1, 0, 0);
             }
             wait(); // the next batch must not write what the marks still read
@@ -2167,6 +2170,18 @@ void RayRenderer::sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats
     mark(cmd, "sunrays");
 }
 
+// For looking at one step: the pass after which recordLevels() ends.
+static int lastLevelPass() {
+    static const int last = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
+    return last;
+}
+
+// Splats have to lie over the picture. With an aperture above 0 the words that
+// tell pass 7 of the sun belong to the lens, and a view of the insides shows no light.
+bool RayRenderer::drawsSun() const {
+    return m_levelPass && m_levelPass->count && lastLevelPass() == 99 && m_render.aperture == 0 && showing() == Show::Picture;
+}
+
 // Camera rays stop where the splats of the last frame closed a pixel. With no
 // splats in view, no pass writes these depths again, and the last splats would
 // stay in the picture as dark shapes.
@@ -2193,7 +2208,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
         if (!m_worldTree->lampCount) sendRays(cmd, pc, true); // which also drops old results
         return;
     }
-    static const int stopAfter = qEnvironmentVariable("RAY_LEVEL_STOP", "99").toInt();
+    const int stopAfter = lastLevelPass();
     if (stopAfter == 0) return;
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     constexpr auto read = VK_ACCESS_SHADER_READ_BIT, write = VK_ACCESS_SHADER_WRITE_BIT;
@@ -2229,9 +2244,12 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     const QVector3D eye(pc.camPosX, pc.camPosY, pc.camPosZ), forward = m_camera.forward();
     const auto right = m_camera.right();
     const float focal = pc.height / m_camera.filmScale, step = (eye - v.eye).length();
-    // A jump can be short, as from one viewpoint in a forest to the next. No
-    // flight gets that much quicker from one frame to the next.
-    if (step > 50 || step > 2 + 3 * p.lastStep || focal != v.focal || std::min(QVector3D::dotProduct(forward, v.forward), QVector3D::dotProduct(right, v.right)) < .9f)
+    // A jump is a step much longer than the one before. No length would tell it:
+    // viewpoints in a forest are 30 m apart, and a flight high up makes more than
+    // 50 m a frame.
+    // Turning by 3 degrees a frame, batches differed from one draw by up to 4 of 255
+    // over 16 x 16 pixels, at outlines. By 8 degrees it was up to 39.
+    if (step > 2 + 3 * p.lastStep || focal != v.focal || std::min(QVector3D::dotProduct(forward, v.forward), QVector3D::dotProduct(right, v.right)) < .9976f) // 4 degrees
         p.view.batched.stale = true;
     p.lastStep = step;
     v.eye = eye;
@@ -2241,14 +2259,28 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.forward = forward;
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
+    p.view.sun = {};
+    if (drawsSun()) {
+        QVector3D sun;
+        m_lights.sun.getDirection(sun[0], sun[1], sun[2]);
+        if (const float ahead = QVector3D::dotProduct(sun, v.forward); ahead > .05f) {
+            const QVector2D at(QVector3D::dotProduct(sun, v.right), QVector3D::dotProduct(sun, v.down));
+            // Toward the side of the picture the disc gets longer. Some more for the
+            // part of a pixel that a view at rest moves by.
+            const float reach = 1.2f * v.focal * std::tan(qDegreesToRadians(m_lights.sunAngularRadius())) / (ahead * ahead) + 4;
+            p.view.sun = {.5f * v.width + v.focal * at.x() / ahead, .5f * v.height + v.focal * at.y() / ahead, reach * reach, 0};
+        }
+    }
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
     vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.layout, 0, 1, &p.view.set, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.view.resolve);
     v.pass = 7 | (p.view.nearToFar ? 256 : 0) | (p.view.batched.pass ? 512 : 0); // 512: `last` is there and takes the colors
+    v.plane = p.view.sun; // this pass has no other use for the plane, and the sorting of the next frame wants none
     vk->vkCmdPushConstants(cmd, p.view.layout, stages, 0, sizeof(v), &v);
     vk->vkCmdDispatch(cmd, (pc.width + 15) / 16, (pc.height + 15) / 16, 1);
+    v.plane = {};
     p.closes = true;
     mark(cmd, "resolve");
 }

@@ -19,12 +19,12 @@ def render(directory, focus, aperture, samples):
     return capture(directory, scene, 24)
 
 
-def capture(directory, scene, frames, *, indirect=False, coverage=False, dispersion=None, probe=None):
+def capture(directory, scene, frames, *, indirect=False, coverage=False, dispersion=None, probe=None, **switches):
     source = directory / "focus.scene"
     image = directory / "focus.png"
     image.unlink(missing_ok=True)
     source.write_text(scene)
-    env = gpu.environment()
+    env = gpu.environment(**switches)
     if probe is not None:
         env["RAY_RADIANCE_PROBE"] = str(probe)
     if indirect:

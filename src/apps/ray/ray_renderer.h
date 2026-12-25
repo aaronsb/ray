@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "focus.h"
+#include "frame_log.h"
 #include "physics.h"
 #include "place.h"
 #include "pointer_hold.h"
@@ -205,7 +206,7 @@ public:
     bool hasTracks() const { return bool(m_scene); }
     bool controlTracks(bool restart) {
         if (!m_scene) return false;
-        if (restart) m_trackTime = 0;
+        if (restart) m_trackTime = 0, jumped();
         m_tracksPaused = restart ? false : !m_tracksPaused;
         if (m_tracksPaused) {
             printf("Tracks paused at %.4f\n", m_trackTime);
@@ -221,6 +222,7 @@ public:
         m_trackTime = seconds;
         m_tracksPaused = false;
         m_seeking = true;
+        jumped();
         m_window->requestUpdate();
         return true;
     }
@@ -228,6 +230,9 @@ public:
     // Figures for a terminal, see frame_stats.cpp
     void countFrames();
     void readStats(stats::Figures& to); // since the last time
+    // The same on the picture, see picture_stats.cpp
+    bool showStats(bool on);
+    bool statsShown() const { return bool(m_statsPlate); }
 
     // First-person camera, see walk.cpp
     bool walking() const { return m_walking; }
@@ -354,7 +359,8 @@ private:
     // Planted draws the others the same way, to show that the count finds something.
     // NearToFar turns the order round. Begin comes before it, a TracedDepth that also
     // fills the pictures, and Marks closes pixels between its batches.
-    enum class Draws { Window, Splats, TracedDepth, SplatsInFront, Wrong, Planted, NearToFar, Begin, Marks };
+    // OverWindow puts colors that are multiplied by their alpha on top.
+    enum class Draws { Window, OverWindow, Splats, TracedDepth, SplatsInFront, Wrong, Planted, NearToFar, Begin, Marks };
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
     bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
@@ -502,12 +508,22 @@ private:
     static constexpr int TIMESTAMP_RING = 3;
     VkQueryPool m_timestampPools[TIMESTAMP_RING] = {};
     bool m_timestampWritten[TIMESTAMP_RING] = {};
-    // With RAY_LOG_FRAMES or --stats, the GPU time of each part of a frame.
+    // With RAY_LOG_FRAMES or figures, the GPU time of each part of a frame.
     static constexpr uint32_t mostMarks = 24;
     VkQueryPool m_markPools[TIMESTAMP_RING] = {};
     std::vector<const char*> m_marks[TIMESTAMP_RING];
     void mark(VkCommandBuffer cmd, const char* ended);
+    bool m_marking = false; // this frame
+    void createMarkPools();
     std::shared_ptr<stats::Frames> m_stats; // empty unless somebody wants figures
+    bool m_statsForTerminal = false;
+    void jumped(); // the camera is somewhere else now, which is no flight
+    void describe(stats::Figures& to); // all that is no matter of frames
+    struct StatsPlate;
+    std::shared_ptr<StatsPlate> m_statsPlate; // empty unless they are on the picture
+    void refreshStats();
+    void drawStats(VkCommandBuffer cmd, uint32_t width, uint32_t height);
+    void releaseStatsPlate();
     // The rays that a frame asked for, in m_feedback behind the counts of all frames.
     VkDeviceSize raysAsked(int frame) const { return (4 * QVulkanWindow::MAX_CONCURRENT_FRAME_COUNT + 2 * frame) * sizeof(uint32_t); }
     void noteFrame(double ms);
@@ -603,6 +619,7 @@ private:
     bool manyInstances() const { return m_land || (!m_physics && !m_causticsActive && m_meshInstances.size() >= 32 && qEnvironmentVariable("RAY_WORLD_TREE") != "0"); }
     bool m_treeDirty = false;
     QString m_frameNotes; // for RAY_LOG_FRAMES
+    FrameLog m_frameLog;
     struct LiveLand; // see live_land.h
     std::shared_ptr<LiveLand> m_land;
     bool m_landChanged = false, m_landStarted = false;
@@ -640,6 +657,7 @@ private:
     void settleLevels(); // go on drawing until a change has blended in
     bool lampsSettling() const; // or their light is still on its way
     QString levelStatus() const;
+    bool drawsSun() const; // pass 7 of splat_resolve.comp does, and the camera shader leaves it out
     void reopenView(VkCommandBuffer cmd);
     void recordLevels(VkCommandBuffer cmd, RayPushConstants pc);
     void sendRays(VkCommandBuffer cmd, RayPushConstants pc, bool splats);
@@ -742,6 +760,7 @@ public:
     }
     void setSpinOnStart(bool on) { m_spinOnStart = on; }
     void countFrames() { m_countFrames = true; }
+    void showStats(bool on) { m_showStats = on; }
     void setOrbitOnStart(bool on) { m_orbitOnStart = on; }
     void setRefinementBudget(qint64 ms) { m_budgetMs = ms; }
     void setExposure(float stops, bool adapts) { m_exposure = stops, m_eyeAdapts = adapts; }
@@ -758,6 +777,7 @@ signals:
     void shadowCacheChanged(bool on);
     void liveSplatsChanged(bool on, int count, float size);
     void exposureChanged(float stops, bool adapts);
+    void statsChanged(bool shown);
     void contactsChanged(size_t tiles, size_t capacity, size_t faces, size_t evictions);
     void orbitChanged(float x, float y, float z, float distance, float degreesPerSecond);
     void placeChanged(); // on a planet
@@ -800,7 +820,7 @@ private:
 
     qint64 m_budgetMs = 0;
     bool m_spinOnStart = false;
-    bool m_countFrames = false;
+    bool m_countFrames = false, m_showStats = false;
     bool m_orbitOnStart = false;
     float m_exposure = 0;
     bool m_eyeAdapts = true;

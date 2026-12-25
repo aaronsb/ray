@@ -3,6 +3,7 @@
 #include "splat.glsl"
 #include "primary.glsl"
 #include "show.glsl"
+#include "display_curve.glsl"
 #include "spatial_hash.glsl"
 layout(local_size_x=16, local_size_y=16) in;
 layout(rgba8,binding=3) uniform image2D displayImage;
@@ -110,19 +111,37 @@ void main() {
     if((view.pass&255u)==7u) {
         vec4 over=gathered(imageLoad(splat,pixel)), under=imageLoad(displayImage,pixel);
         const bool nearToFar=(view.pass&256u)!=0u, keeps=(view.pass&512u)!=0u;
+        // The plane says where the sun is in the picture and how far it reaches,
+        // so that no other pixel has to look up its light.
+        const vec2 away=vec2(pixel)+.5-view.plane.xy;
+        const bool sunny=dot(away,away)<view.plane.z && primary[j+3u]!=0u;
         if(nearToFar) {
             over.rgb=max(vec3(0.),over.rgb+lastColor(imageLoad(last,pixel).rgb));
             // What a mark has left out looks more like the splats before it than like the ground behind.
-            if(over.a>=1.-openAt) over/=over.a;
+            // No mark leaves out anything in front of the sun, which shines through any cover.
+            if(over.a>=1.-openAt && !sunny) over/=over.a;
         }
         // The mean and not the sum, so that the next sum is as far below 0 as light still passes.
         // Cards that keep to one draw have no such image: this binding is then the picture itself.
         if(keeps) imageStore(last,pixel,vec4(over.rgb/max(.001,over.a),1.));
-        vec4 seen=gathered(imageLoad(geometry,pixel));
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
         if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
-        imageStore(displayImage,pixel,vec4(over.rgb+(1.-over.a)*under.rgb,1.));
+        vec4 seen=gathered(imageLoad(geometry,pixel)); // here clouds do not count
+        vec3 rgb=over.rgb+(1.-over.a)*under.rgb;
+        if(sunny) {
+            // The sky under the splats came without the sun. Add its true light
+            // to the light from before the curve, and press it again before
+            // leaves take their part of the pixel. A gap of a tenth then is a
+            // tenth as bright, and does not glitter.
+            vec3 light=pow(rgb,vec3(2.2));
+            float glow=max(1.e-6,max(light.r,max(light.g,light.b)));
+            vec3 sun=light*freePeak(glow)/glow+discShare(1.-over.a,uintBitsToFloat(primary[j+1u]),seen.a)*unpackLight(primary[j+3u]);
+            float peak=max(sun.r,max(sun.g,sun.b));
+            for(int k=0;k<3;++k) sun[k]=discChannel(light[k],glow,sun[k],peak);
+            rgb=pow(mix(light,sun,discOpen(seen.a)),vec3(1./2.2));
+        }
+        imageStore(displayImage,pixel,vec4(rgb,1.));
         if(show==showDepth) {
             uint blocks=480u*270u;
             float open=levelDepth[uint(levelDepth.length())-blocks+uint(pixel.y/8)*((view.width+7u)/8u)+uint(pixel.x/8)];
