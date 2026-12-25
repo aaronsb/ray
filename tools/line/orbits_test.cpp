@@ -35,6 +35,8 @@ int main(int argc, char** argv) {
     check(ahead > 0, "seen from above, bodies go around against the clock");
     Path rises{1, 0, .3, 1.1, 0, 0};
     check(near(rises.at(0)[0], std::cos(1.1)) && near(rises.at(0)[1], 0) && near(rises.at(0)[2], -std::sin(1.1)) && rises.at(.1)[1] > 0, "the line where it rises");
+    const auto upright = axisOf(path, 0), leans = axisOf(path, .5);
+    check(near(dot(upright, path.at(1)), 0) && near(dot(upright, path.at(2.5)), 0) && upright[1] > 0 && near(dot(upright, leans), std::cos(.5)) && near(dot(leans, leans), 1), "the axis stands upright on the orbit, and leans by the tilt");
     Path a, b;
     invent(a, "p4"), invent(b, "p4");
     check(a.node == b.node && a.place == b.place, "a name gives the same place each time");
@@ -100,7 +102,7 @@ int main(int argc, char** argv) {
         QMouseEvent e(type, at, pane.mapToGlobal(at), move ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, keys);
         QApplication::sendEvent(&pane, &e);
     };
-    const auto click = [&](QPointF at) { mouse(QEvent::MouseButtonPress, at), mouse(QEvent::MouseButtonRelease, at); };
+    const auto click = [&](QPointF at, Qt::KeyboardModifiers keys = {}) { mouse(QEvent::MouseButtonPress, at, keys), mouse(QEvent::MouseButtonRelease, at, keys); };
     const auto drag = [&](QPointF by, Qt::KeyboardModifiers keys = {}) {
         const QPointF at(620, 400);
         mouse(QEvent::MouseButtonPress, at, keys);
@@ -165,6 +167,17 @@ int main(int argc, char** argv) {
     }
     click(place("body", "p12")), wait(10), click({620, 40}), wait(10);
     check(told["held"] == "", "a click beside it does not close the card");
+    // Zooming goes in with Ctrl, and out with Shift, by the parents. The line hears nothing.
+    sent.clear(), click(place("body", "p4"), Qt::ControlModifier), wait(800), keep("in");
+    check(told["stands"] == "p4" && told["orbits"] == "star" && near(place("body", "p4").x(), 620, 1) && place("body", "p4.m1").x() > 0, "Ctrl and a click do not fit p4 with its moons");
+    click(place("body", "p4.m1"), Qt::ControlModifier), wait(800);
+    check(told["stands"] == "p4.m1", "nor a moon");
+    click({900, 500}, Qt::ShiftModifier), wait(800);
+    check(told["stands"] == "p4" && near(place("body", "p4").x(), 620, 1), "Shift and a click do not go out to the planet");
+    click(place("body", "p4"), Qt::ShiftModifier), wait(800);
+    check(told["stands"] == "star" && near(place("body", "star").x(), 620, 1), "nor to the star");
+    click(place("body", "p12"), Qt::ControlModifier), wait(800), click(place("path", "star")), wait(800);
+    check(told["stands"] == "star" && sent.isEmpty() && told["held"] == "", "the way back does not lead back, or it is a word of the line: " + sent.join(", "));
     sent = {"at star"};
 
     // Hands.
@@ -197,13 +210,15 @@ int main(int argc, char** argv) {
     check(near(told["true"].toDouble(), 1), "no true scale");
     say("at", "star"), wait(800), keep("true");
     check(told["cell"].toString().endsWith(" au") && told["scale"].toDouble() > 2 * told["extents"].toDouble(), "the view does not open on the main group: cell " + told["cell"].toString());
+    click({900, 500}, Qt::ShiftModifier), wait(800);
+    check(near(told["scale"].toDouble() / told["extents"].toDouble(), 1, 1e-6) && place("body", "p8").x() > 0, "the last step out does not show all");
     say("at", "p4"), wait(800), keep("true p4");
     check(told["cell"].toString().endsWith(" km"), "cells around a planet are in km: " + told["cell"].toString());
     say("at", "star"), wait(800);
     click(place("word", "perspective")), click(place("word", "even scale")), wait(400);
     check(near(told["depth"].toDouble(), 1) && near(told["true"].toDouble(), 0), "two clicks one after the other");
     keep("perspective");
-    say("passing", QJsonArray{"p12", "p6"}), look = bright, pane.update(), wait(20), keep("light");
+    say("passing", QJsonArray{"p12", "p6"}), look = bright, pane.active(false), wait(20), keep("light"), pane.active(true);
     check(told["mode"] == "light", "the light page");
     say("bodies", QJsonArray{bodies[0]}), wait(20);
     check(place("body", "p12").x() < 0 && place("body", "star").x() > 0, "bodies that are gone still show");

@@ -35,8 +35,16 @@ void invent(Path& path, const QString& id) {
     };
     path.node = dice(), path.nearest = dice();
     const double mean = dice(); // evenly in time, so more often far out
-    path.place = mean;
+    path.place = mean, path.axis = dice();
     for (int k = 0; k < 30; ++k) path.place -= (path.place - path.eccentricity * std::sin(path.place) - mean) / (1 - path.eccentricity * std::cos(path.place));
+}
+
+Vec axisOf(const Path& path, double tilt) {
+    // Upright on the orbit, and from there down by the tilt toward a direction in its plane.
+    const Vec up{std::sin(path.lean) * std::sin(path.node), std::cos(path.lean), std::sin(path.lean) * std::cos(path.node)};
+    Path flat = path;
+    flat.eccentricity = 0, flat.size = 1;
+    return up * std::cos(tilt) + flat.at(path.axis) * std::sin(tilt);
 }
 
 Vec View::toward() const { return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)}; }
@@ -112,7 +120,23 @@ void slanted(QPainter& g, double r, int way, int step) {
             g.drawLine(QPointF(c / 2. - h, way * (c / 2. + h)), QPointF(c / 2. + h, way * (c / 2. - h)));
         }
 }
-void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bool pale, const Look& look) {
+// A circle around an axis, `up` along it from the middle: the half before the middle, or the one behind.
+void circle(QPainter& g, const Vec& axis, const View& view, double radius, double up, int side) {
+    const Vec other = std::abs(axis[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0};
+    const auto across = [](const Vec& a, const Vec& b) { return Vec{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+    auto u = across(axis, other);
+    u = u * (1 / std::sqrt(dot(u, u)));
+    const auto v = across(axis, u);
+    std::optional<QPointF> before;
+    for (int k = 0; k <= 48; ++k) {
+        const auto p = axis * up + u * (radius * std::cos(k * pi / 24)) + v * (radius * std::sin(k * pi / 24));
+        const QPointF next(dot(p, view.right()), -dot(p, view.up()));
+        const bool shows = dot(p, view.toward()) * side >= -1e-6;
+        if (shows && before) g.drawLine(*before, next);
+        before = shows ? std::optional(next) : std::nullopt;
+    }
+}
+void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bool pale, const Look& look, const Vec& axis, const View& view) {
     const bool light = look.mode == "light";
     const auto color = pale ? QColor(look.faint) : colorOf(kind, light);
     g.save();
@@ -125,9 +149,8 @@ void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bo
         if (kind == "rock" || kind == "air") slanted(g, r - 1, 1, gap);
         if (kind == "ice") slanted(g, r - 1, 1, gap + 2), slanted(g, r - 1, -1, gap + 2);
         if (kind == "hull") g.drawEllipse(QPointF(0, 0), r * .6, r * .6), slanted(g, r * .6 - 1, 1, gap);
-        if (kind == "giant")
-            for (int v = -int(r) / gap * gap; v < r; v += gap)
-                if (const double half = (r - 1) * (r - 1) - v * v; half > 1) g.drawLine(QPointF(-std::sqrt(half), v), QPointF(std::sqrt(half), v));
+        if (kind == "giant") // bands, along the equator
+            for (const double north : {-.72, -.36, 0., .36, .72}) circle(g, axis, view, r * std::sqrt(1 - north * north), r * north, 1);
         if (air) g.drawEllipse(QPointF(0, 0), r + 3, r + 3);
         if (kind == "star") {
             for (int v = -int(r) / 6 * 6; v < r; v += 6)
@@ -171,7 +194,7 @@ void OrbitsPane::read() {
     QHash<QString, std::vector<size_t>> around;
     for (const auto& v : link.now["bodies"].toArray()) {
         const auto o = v.toObject();
-        Body b{o["id"].toString(), o["parent"].toString(), kindOf(o), 1, 0, 0, 0, o, {}, false};
+        Body b{o["id"].toString(), o["parent"].toString(), kindOf(o), 1, 0, 0, 0, o, {}, value(o, "tilt", 0) * pi / 180, false};
         if (o["kind"] == "ring" || (b.kind == "none" && o["class"].toObject()["value"].isNull())) continue; // or it has no room
         b.radius = value(o, "radius", 1), b.air = o["air"].toObject()["value"] == "can stay";
         b.path.eccentricity = std::clamp(value(o, "eccentricity", 0), 0., .99), b.path.lean = value(o, "inclination", 0) * pi / 180;
@@ -253,9 +276,9 @@ double OrbitsPane::scaleFor(double reach, double pitch) const {
     const double high = std::max(.3, std::abs(std::sin(pitch)));
     return .5 * std::max(100., std::min(width() - 40., (height() - 50) / high)) / (reach > 0 ? reach : 1);
 }
-double OrbitsPane::fit(const State& s) const {
-    double reach = 1.2 * reachOf(at, s.mix, false); // a fifth beyond, for what points out of the system
-    if (reach <= 0 && index.contains(at)) reach = .55 * sizeOf(bodies[index[at]], s.mix); // nothing circles it, so its neighborhood
+double OrbitsPane::fit(const State& s, const QString& id, bool all) const {
+    double reach = 1.2 * reachOf(id, s.mix, all); // a fifth beyond, for what points out of the system
+    if (reach <= 0 && index.contains(id)) reach = .55 * sizeOf(bodies[index[id]], s.mix); // nothing circles it, so its neighborhood
     return std::max(scaleFor(reach, s.view.pitch), extents(s));
 }
 double OrbitsPane::extents(const State& s) const {
@@ -270,17 +293,33 @@ void OrbitsPane::follow() {
     const auto next = link.now["at"].toString();
     if (std::exchange(fresh, false)) {
         moving.stop();
-        at = next, now.away = {}, now.view.scale = fit(now), fitted = true;
+        at = stand = next, now.away = {}, now.view.scale = fit(now, stand), fitted = true;
         return update();
     }
-    if (next == at) return update();
+    if (!index.contains(stand)) stand = next;
+    if (std::exchange(at, next) == next) return update();
+    visit(at);
+}
+
+// The view goes to a body, and shows what circles it: the main group, or all.
+void OrbitsPane::visit(const QString& id, bool all) {
     // The same place, told from the body where the view will stand.
-    const auto was = placeOf(at, now.mix) + now.away;
-    at = next, now.away = was - placeOf(at, now.mix);
-    auto there = now;
-    if (moving.isActive()) there.mix = to.mix, there.view.yaw = to.view.yaw, there.view.pitch = to.view.pitch, there.view.depth = to.view.depth;
-    there.away = {}, there.view.scale = fit(there), fitted = true;
+    const auto was = placeOf(stand, now.mix) + now.away;
+    auto there = moving.isActive() ? to : now;
+    stand = id, now.away = was - placeOf(stand, now.mix);
+    there.away = {}, there.view.scale = fit(there, stand, all), fitted = !all;
     glide(there, 700);
+}
+
+// One step further out: what circles the body where the view stands, then what
+// circles its parent, and so on. It asks for parents only, and not what they are.
+void OrbitsPane::stepOut() {
+    const auto& goal = moving.isActive() ? to : now;
+    QString last;
+    for (QString id = stand; index.contains(id); last = id, id = bodies[index[id]].parent)
+        for (const bool all : {false, true})
+            if (fit(goal, id, all) < .97 * goal.view.scale) return visit(id, all);
+    if (!last.isEmpty()) visit(last, true); // there is nothing beyond, but it may have been moved
 }
 
 void OrbitsPane::glide(const State& there, int milliseconds) {
@@ -310,21 +349,21 @@ void OrbitsPane::act(const QString& word) {
     else
         for (const auto& side : sides)
             if (word == side.name) there.view.yaw = side.yaw, there.view.pitch = side.pitch;
-    if (fitted) there.view.scale = fit(there);
+    if (fitted) there.view.scale = fit(there, stand);
     glide(there, 300);
 }
 
 void OrbitsPane::paintEvent(QPaintEvent*) {
     QPainter g(this);
     const bool light = look.mode == "light";
-    const QColor page(look.page), ink(look.ink), thin(look.thin), faint(look.faint), accent(look.accent), quiet = mixed(faint, page, .5);
+    const QColor page(look.page), ink(look.ink), thin(look.thin), faint(look.faint), accent(awake ? look.accent : look.thin), quiet = mixed(faint, page, .5);
     g.fillRect(rect(), page);
     g.setRenderHint(QPainter::Antialiasing, light); // the dark figure is made of whole pixels
     g.setFont(letters::font(look.small, look.scale));
     const QFontMetrics letter(g.font());
     spots.clear();
     auto& view = now.view;
-    view.width = width(), view.height = height(), view.target = placeOf(at, now.mix) + now.away;
+    view.width = width(), view.height = height(), view.target = placeOf(stand, now.mix) + now.away;
 
     // A line in space, broken where it goes behind the eye.
     const auto trace = [&](int pieces, const std::function<Vec(double)>& where, const std::function<QColor(const Vec&)>& color, bool dashed = false) {
@@ -340,15 +379,15 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     };
 
     // The plane of reference of what one looks at, in steps of 1, 2 or 5.
-    const auto scope = index.contains(at) ? bodies[index[at]] : Body{};
-    const bool center = std::any_of(bodies.begin(), bodies.end(), [&](const Body& b) { return b.parent == at; });
-    const double level = placeOf(center ? at : scope.parent, now.mix)[1];
+    const auto scope = index.contains(stand) ? bodies[index[stand]] : Body{};
+    const bool center = std::any_of(bodies.begin(), bodies.end(), [&](const Body& b) { return b.parent == stand; });
+    const double level = placeOf(center ? stand : scope.parent, now.mix)[1];
     // Its cells are round in au, or in km around a planet, as long as the scale is the true one.
     const bool planet = center ? !scope.parent.isEmpty() : index.contains(scope.parent) && !bodies[index[scope.parent]].parent.isEmpty();
     const double unit = planet ? 1 / (most * kilometers) : 1 / most; // a length of one km or au
     const double rough = 1.2 * std::max(width(), height()) / view.scale / 12 / unit, ten = std::pow(10, std::floor(std::log10(rough)));
     const double real = ten * (rough / ten < 2 ? 2 : rough / ten < 5 ? 5 : 10), cell = real * unit;
-    const QString around = center ? at : scope.parent;
+    const QString around = center ? stand : scope.parent;
     const double x0 = std::round(view.target[0] / cell) * cell, z0 = std::round(view.target[2] / cell) * cell;
     for (int k = -20; k <= 20; ++k)
         for (const bool along : {true, false})
@@ -413,7 +452,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     // The one below the pointer comes to the front, so that another cannot hide it.
     std::stable_partition(all.begin(), all.end(), [&](const Shown& s) { return s.body->id != under && s.body->id != held; });
     for (const auto& s : all) {
-        marker(g, s.at, s.size, s.body->kind, s.body->air, pale(s.body->id), look);
+        marker(g, s.at, s.size, s.body->kind, s.body->air, pale(s.body->id), look, axisOf(s.body->path, s.body->tilt), view);
         spots.push_back({s.body->id, {}, {}, s.at, s.size, {}});
     }
     // Names, those nearer to the eye first. One without room is left out.
@@ -446,8 +485,8 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     }
     // From the moons of a planet, the way to its star, outside of the last orbit.
     if (center && !scope.parent.isEmpty()) {
-        const auto here = placeOf(at, now.mix), way = placeOf(scope.parent, now.mix) - here;
-        const double reach_ = reachOf(at, now.mix, true), length = std::sqrt(dot(way, way));
+        const auto here = placeOf(stand, now.mix), way = placeOf(scope.parent, now.mix) - here;
+        const double reach_ = reachOf(stand, now.mix, true), length = std::sqrt(dot(way, way));
         const auto a = view.project(here + way * (1.06 * reach_ / length)), b = view.project(here + way * (1.17 * reach_ / length));
         if (a && b && length > 0) {
             const QPointF along = *b - *a, unit_ = along / std::max(1., std::hypot(along.x(), along.y())), aside(-unit_.y(), unit_.x());
@@ -488,7 +527,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
         right -= letter.horizontalAdvance(word);
         write(right, 24, word, {}, word, on), right -= QString(word) == "even scale" ? 32 : 16;
     }
-    g.setPen(thin), g.drawText(QPointF(24, height() - 16), "Made up: where each body stands, and which way its orbit leans and points.");
+    g.setPen(thin), g.drawText(QPointF(24, height() - 16), "Made up: where each body stands, and which way its orbit and its axis lean.");
     const auto measure = now.mix > .99 ? "cell " + rounded(real) + (planet ? " km" : " au") : QString();
     g.drawText(QPointF(width() - 110 - letter.horizontalAdvance(measure), height() - 16), measure);
     // The axes, as they lie in the picture.
@@ -517,7 +556,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     if (!link.tell) return;
     QJsonArray places;
     for (const auto& s : spots) places << (s.box.isNull() ? QJsonObject{{"body", s.id}, {"x", s.middle.x()}, {"y", s.middle.y()}} : QJsonObject{{s.word.isEmpty() ? "path" : "word", s.word.isEmpty() ? s.id : s.word}, {"x", s.box.center().x()}, {"y", s.box.center().y()}});
-    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", rings}, {"cell", measure}, {"extents", extents(now)}, {"places", places}}).toJson(QJsonDocument::Compact);
+    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", rings}, {"cell", measure}, {"extents", extents(now)}, {"places", places}}).toJson(QJsonDocument::Compact);
     if (std::exchange(told, QString::fromUtf8(text)) != QString::fromUtf8(text)) link.tell(told);
 }
 
@@ -602,7 +641,7 @@ void OrbitsPane::mouseMoveEvent(QMouseEvent* e) {
     if (!dragging) dragging = true, moving.stop(), setCursor(Qt::ClosedHandCursor);
     const auto by = e->position() - *last;
     last = e->position();
-    const auto stood = now.view.target = placeOf(at, now.mix) + now.away;
+    const auto stood = now.view.target = placeOf(stand, now.mix) + now.away;
     if (e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier)) fitted = false;
     if (e->modifiers() & Qt::ShiftModifier) now.view.slide(by.x(), by.y());
     else if (e->modifiers() & Qt::ControlModifier) now.view.push(by.x(), by.y());
@@ -615,6 +654,11 @@ void OrbitsPane::mouseReleaseEvent(QMouseEvent* e) {
     setCursor(Qt::ArrowCursor);
     if (std::exchange(dragging, false)) return;
     const auto* spot = hit(e->position());
+    if (e->modifiers() & Qt::ShiftModifier) return held.clear(), stepOut();
+    if (e->modifiers() & Qt::ControlModifier) {
+        if (spot && spot->box.isNull()) held.clear(), visit(QString(spot->id));
+        return;
+    }
     if (!spot) return held.clear(), update();
     const auto one = *spot; // sending may draw anew
     if (one.box.isNull()) {
@@ -622,7 +666,9 @@ void OrbitsPane::mouseReleaseEvent(QMouseEvent* e) {
         held = under = one.id;
         return update();
     }
-    if (!one.line.isEmpty()) held.clear(), update(), send(one.line);
+    // The line says nothing if it is there already, but the view may be somewhere else.
+    if (one.line == "at " + at || (one.word.isEmpty() && one.id == at)) held.clear(), visit(at);
+    else if (!one.line.isEmpty()) held.clear(), update(), send(one.line);
     else if (!one.word.isEmpty()) act(one.word);
     else if (!one.id.isEmpty()) send("at " + one.id);
 }
@@ -630,7 +676,7 @@ void OrbitsPane::wheelEvent(QWheelEvent* e) {
     const double notches = e->angleDelta().y() / 120.;
     if (!notches) return e->ignore();
     moving.stop();
-    const auto stood = now.view.target = placeOf(at, now.mix) + now.away;
+    const auto stood = now.view.target = placeOf(stand, now.mix) + now.away;
     fitted = false;
     if (notches > 0) now.view.zoom(std::pow(1.2, notches), e->position());
     else {
@@ -648,7 +694,7 @@ void OrbitsPane::leaveEvent(QEvent*) {
 void OrbitsPane::resizeEvent(QResizeEvent* e) {
     if (fresh || e->oldSize().height() <= 0) return;
     if (moving.isActive()) now = to, moving.stop();
-    if (fitted) now.view.scale = fit(now);
+    if (fitted) now.view.scale = fit(now, stand);
 }
 void OrbitsPane::contextMenuEvent(QContextMenuEvent* e) {
     QMenu menu(this);
