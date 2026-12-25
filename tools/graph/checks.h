@@ -193,6 +193,34 @@ inline void circle(const Module& module) {
     check(found, "a circle of properties is not noticed");
 }
 
+// The names fit together, and each add-on asks others for just what its contract says.
+inline std::set<std::string> beyondContract(const Module& module, const std::vector<uint64_t>& seeds) {
+    std::set<std::string> used, out;
+    for (const uint64_t seed : seeds) {
+        Graph g(module, seed);
+        everything(g);
+        for (Entry* e : g.entries(true)) for (const auto& [name, known] : e->known) {
+            const std::string by = module.rule(e->kind, name)->by;
+            if (by.empty()) continue;
+            for (const std::string& a : known.asked) {
+                const bool own = a.find('.') == std::string::npos;
+                const Entry* of = own ? e : g.find(idOf(a));
+                const std::string property = own ? a : propertyOf(a);
+                if (module.rule(of->kind, property)->by == by) continue;
+                bool said = false;
+                for (const Need& n : module.contracts.at(by)) if (n.property == property && n.kinds & of->kind) said = true, used.insert(by + " " + property);
+                if (!said) out.insert(by + " asks for " + property + " of " + module.kind(of->kind).name + ", which its contract does not say");
+            }
+        }
+    }
+    for (const auto& [by, needs] : module.contracts) for (const Need& n : needs) if (!used.count(by + " " + n.property)) out.insert(by + " says that it needs " + n.property + ", and never asks for it");
+    return out;
+}
+inline void contracts(const Module& module, const std::vector<uint64_t>& seeds) {
+    for (const auto& f : module.faults()) check(false, f);
+    for (const auto& f : beyondContract(module, seeds)) check(false, f);
+}
+
 // All of it, for one seed.
 inline void any(const Module& module, uint64_t seed, const std::vector<std::string>& stated, const std::string& fits = {}, const std::set<std::string>& shares = {}) {
     anyOrder(module, seed), newProperty(module, seed), newKind(module, seed), oneCause(module, seed, fits, shares), outAndIn(module, seed, stated), anyRoot(module, seed);

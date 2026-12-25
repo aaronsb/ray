@@ -10,7 +10,7 @@ cmake -S tools/climate -B build-climate && cmake --build build-climate && ctest 
 ./build-climate/climate distance=1.15 volcanoes=1   # green again: carbon dioxide gathers until it is warm enough
 ```
 
-[rows.cpp](rows.cpp) adds it to the star systems of [tools/system](../system/README.md), as rows that are worked out when somebody asks. The header itself knows nothing of them.
+[rows.cpp](rows.cpp) adds it to the star systems of [tools/system](../system/README.md), as rows that are worked out when somebody asks. `system --contract` prints which properties it needs and gives. The header itself knows nothing of them.
 
 One header without libraries, C++17. It rolls no dice and keeps no memory, so the answers do not depend on the order of asking.
 

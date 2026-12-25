@@ -33,6 +33,24 @@ int main() try {
         }
     }
     const auto refuses = [](const std::string& word, const std::function<void()>& what) { try { what(); check(false, "taken without a word: " + word); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); } };
+    // An add-on that knows the family only by names, and what is said of one that does not fit.
+    const auto town = [](std::vector<Need> needs, const char* gives, const char* asks) {
+        Module m = family();
+        m.join({"town", std::move(needs), {{gives, "", ~0u, "from the year", [asks](Ask& a) { return a(asks) < 1800 ? "farm" : "town"; }}}});
+        return m;
+    };
+    const Module fits = town({{"born", "year", 3}}, "home", "born");
+    contracts(fits, {1, 2, 3}), any(fits, 3, {"c1.lived=yes", "c1.home=boat"}, "lived");
+    const auto says = [](const Module& m, const std::string& word) {
+        const auto faults = m.faults();
+        check(faults.size() == 1 && faults[0].find(word) != std::string::npos, "expected \"" + word + "\" and got " + std::to_string(faults.size()) + " faults, " + (faults.empty() ? "" : faults[0]));
+    };
+    says(town({{"birth", "year", 3}}, "home", "born"), "needs birth of founder,child"), says(town({{"born", "month", 3}}, "home", "born"), "in month, and it comes in year"), says(town({}, "eyes", "born"), "two rules, by family and by town");
+    { Module m = family(); m.there = "alive"; says(m, "child has no alive"); }
+    { Module m = family(); m.rules.push_back({"died", "month", 1u << 5, "", [](Ask&) { return 1.; }}); says(m, "died comes in year and in month"); }
+    { Module m = family(); m.placing.push_back("brith"); says(m, "nothing has brith"); }
+    { Module m = town({}, "home", "born"); check(beyondContract(m, {1}).size() == 2, "a question outside of the contract passes"); }
+    { Module m = town({{"born", "year", 3}, {"died", "year", 3}}, "home", "born"); check(beyondContract(m, {1}).size() == 1, "a need that nobody asks for passes"); }
     refuses("state that first", [] { Read r; state(family(), r, "anna.c1.born=1790"); });
     refuses("nobody knows that", [] { fromLines(family(), "{\"id\":\"x\",\"parent\":\"y\"}"); });
     refuses("grows out of itself", [] { fromLines(family(), "{\"id\":\"x\",\"parent\":\"y\"}\n{\"id\":\"y\",\"parent\":\"x\"}"); });

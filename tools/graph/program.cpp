@@ -27,15 +27,20 @@ static std::string usageOf(const Module& m) {
   --why ID.NAME     where one value comes from
   --all             also candidates that found no room, and why
   --rules           the table of all properties
+  --contract        what each add-on needs from the others, and what it gives
 )" + (parts.empty() ? "" : "  --with PART       also what takes longer:" + parts + "\n");
 }
 
 int run(const Module& module, int count, char** given) try {
+    if (const auto faults = module.faults(); !faults.empty()) {
+        for (const auto& f : faults) std::fprintf(stderr, "%s does not fit together: %s\n", module.program.c_str(), f.c_str());
+        return 3;
+    }
     Read read;
     std::vector<std::string> said, asked;
     std::string at;
     std::set<std::string> parts;
-    bool table = false, ordered = false, all = false, rules = false, keep = false;
+    bool table = false, ordered = false, all = false, rules = false, contract = false, keep = false;
     for (int k = 1; k < count; ++k) {
         const std::string a = given[k];
         const auto next = [&] { if (++k == count) throw std::runtime_error(a + " needs something after it"); return std::string(given[k]); };
@@ -53,15 +58,22 @@ int run(const Module& module, int count, char** given) try {
         else if (a == "--" + module.order) ordered = true;
         else if (a == "--all") all = true;
         else if (a == "--rules") rules = true;
+        else if (a == "--contract") contract = true;
         else if (a == "--help" || a == "-h") return std::fputs(usageOf(module).c_str(), stdout), 0;
         else if (!a.empty() && a.find_first_not_of("0123456789") == std::string::npos) read.seed = std::strtoull(a.c_str(), nullptr, 10);
         else return std::fprintf(stderr, "%s is not known.\n\n%s", a.c_str(), usageOf(module).c_str()), 2;
     }
+    const auto kindsOf = [&](Kinds kinds) { std::string who; for (const Kind& kind : module.kinds) if (kinds & kind.bit) who += (who.empty() ? "" : ",") + kind.name; return who; };
+    if (contract) {
+        for (const auto& [name, needs] : module.contracts) {
+            for (const Need& n : needs) std::printf("%s\tneeds\t%s\t%s\t%s\n", name.c_str(), n.property.c_str(), kindsOf(n.kinds).c_str(), n.unit.c_str());
+            for (const Rule& r : module.rules) if (r.by == name) std::printf("%s\tgives\t%s\t%s\t%s\n", name.c_str(), r.name.c_str(), kindsOf(r.kinds).c_str(), r.unit.c_str());
+        }
+        return 0;
+    }
     if (rules) {
         for (const auto& r : module.rules) {
-            std::string who;
-            for (const Kind& kind : module.kinds) if (r.kinds & kind.bit) who += (who.empty() ? "" : ",") + kind.name;
-            std::printf("%s\t%s\t%s\t%s\n", r.name.c_str(), who.c_str(), r.unit.c_str(), r.from.c_str());
+            std::printf("%s\t%s\t%s\t%s\n", r.name.c_str(), kindsOf(r.kinds).c_str(), r.unit.c_str(), r.from.c_str());
         }
         return 0;
     }

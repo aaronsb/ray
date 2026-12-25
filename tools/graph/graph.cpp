@@ -41,6 +41,49 @@ const Rule* Module::rule(Kinds kind, const std::string& name) const {
     return nullptr;
 }
 
+static std::string named(const Module& module, Kinds kinds) {
+    std::string out;
+    for (const Kind& k : module.kinds) if (k.bit & kinds) out += (out.empty() ? "" : ",") + k.name;
+    return out;
+}
+static std::string unitCalled(const std::string& unit) { return unit.empty() ? "no unit" : unit; }
+
+std::vector<std::string> Module::faults() const {
+    std::vector<std::string> out;
+    std::map<std::string, const Rule*> first;
+    for (const Rule& r : rules) {
+        if (const auto [it, fresh] = first.emplace(r.name, &r); !fresh && it->second->unit != r.unit) out.push_back(r.name + " comes in " + unitCalled(it->second->unit) + " and in " + unitCalled(r.unit));
+        for (const Rule& o : rules) if (&o < &r && o.name == r.name && o.kinds & r.kinds) out.push_back(r.name + " of " + named(*this, o.kinds & r.kinds) + " has two rules" + (o.by == r.by ? "" : ", by " + (o.by.empty() ? program : o.by) + " and by " + (r.by.empty() ? program : r.by)));
+        if (!r.work) out.push_back(r.name + " has no formula");
+    }
+    const auto has = [&](Kinds kind, const std::string& name, const char* use) { if (!rule(kind, name)) out.push_back(named(*this, kind) + " has no " + (name.empty() ? std::string("property") : name) + ", " + use); };
+    if (kinds.empty()) out.push_back(program + " has no kinds");
+    for (const Kind& k : kinds) for (const Growth& g : k.growths) {
+        has(k.bit, g.count, "which counts what grows out of it");
+        if (named(*this, g.kind).empty()) out.push_back("what grows out of " + k.name + " is of no kind");
+        else has(g.kind, there, "which says whether it is there"), has(g.kind, order, "which sorts");
+    }
+    for (const auto& name : placing) if (!first.count(name)) out.push_back("nothing has " + name + ", which is said to place an entry");
+    if (!rank.empty() && !first.count(rank)) out.push_back("nothing has " + rank + ", by which the table goes");
+    for (const auto& [who, needs] : contracts) for (const Need& n : needs) {
+        Kinds missing = 0;
+        for (const Kind& k : kinds) if (k.bit & n.kinds) {
+            const Rule* r = rule(k.bit, n.property);
+            if (!r) missing |= k.bit;
+            else if (r->unit != n.unit) out.push_back(who + " needs " + n.property + " in " + unitCalled(n.unit) + ", and it comes in " + unitCalled(r->unit));
+        }
+        if (missing) out.push_back(who + " needs " + n.property + " of " + named(*this, missing) + ", and nobody gives it");
+    }
+    std::vector<std::string> once; // several kinds may show the same fault
+    for (auto& f : out) if (std::find(once.begin(), once.end(), f) == once.end()) once.push_back(std::move(f));
+    return once;
+}
+void Module::join(Addon addon) {
+    if (addon.name.empty() || !contracts.emplace(addon.name, std::move(addon.needs)).second) throw std::runtime_error("an add-on needs a name of its own: " + addon.name);
+    for (Rule& r : addon.rules) r.by = addon.name, rules.push_back(std::move(r));
+    for (Column& c : addon.columns) columns.push_back(std::move(c));
+}
+
 // ---- Ids
 std::string Ids::child(const Module& module, const std::string& parent, const Growth& growth, int number) { return (parent == module.root ? "" : parent + ".") + growth.letter + std::to_string(number); }
 const Growth* Ids::grown(const std::string& id, const std::string& parent) const {

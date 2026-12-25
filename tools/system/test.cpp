@@ -388,7 +388,7 @@ int main(int count, char** given) try {
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
     for (long k = 1; k <= std::max(1l, many / 20); ++k) any(bare, uint64_t(k), {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}, "fits", {"ice", "iron"}),
         plainSeed(uint64_t(k)), farSide(uint64_t(k)), completeList(uint64_t(k)), sparse(uint64_t(k));
-    circle(systems()), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
+    circle(systems()), contracts(systems(), {1, 14, 17, 190, 276}), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
     { Read r; state(r, "star.found-pull=1"); System s(1, r.statements); check(s.conflicts().size() == 1, "half of a completeness passes without a word"); }
     // A neighbor that is pushed away may let another one in, and so on inward. That is rare.

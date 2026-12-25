@@ -64,6 +64,7 @@ struct Rule {
     std::function<Value(Ask&)> work;
     std::function<bool(Graph&, Entry&)> shown = {}; // rows that most entries have no use for. Without it a row is always printed
     std::string part = {};             // rows that take long, printed only if somebody wants this part (Graph::parts)
+    std::string by = {};               // the add-on that brought it, or empty
 };
 // What grows out of an entry: a kind, the property that says how many may begin, and
 // their ids: letter and number, after the id of the parent.
@@ -75,6 +76,16 @@ struct Kind {
 };
 struct Unit { std::string property, to, from; double times; }; // property: empty if it holds for all
 struct Column { std::string head, unit; bool left; std::function<std::string(Graph&, Entry&)> cell; std::string part = {}; };
+
+// The contract of an add-on: a property that others have to give, in this unit, for each
+// of these kinds. Names are all that modules know of each other.
+struct Need { std::string property, unit; Kinds kinds; };
+struct Addon {
+    std::string name;
+    std::vector<Need> needs;
+    std::vector<Rule> rules;
+    std::vector<Column> columns = {};
+};
 
 // All that a subject brings along. The names in it are its own.
 struct Module {
@@ -94,9 +105,13 @@ struct Module {
     std::string rank;                  // the table goes by this property, the largest first
     std::string ranked, ordered;       // both orders in words
     std::string example, examples;     // of a stated value, and more of them
+    std::map<std::string, std::vector<Need>> contracts = {}; // of the add-ons that joined
 
     const Kind& kind(Kinds bit) const;
     const Rule* rule(Kinds kind, const std::string& name) const; // or null
+    void join(Addon addon);            // whether its contract holds is up to faults()
+    // What does not fit together by the names alone. A program looks at it when it starts.
+    std::vector<std::string> faults() const;
 };
 
 struct Entry {

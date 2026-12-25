@@ -29,6 +29,14 @@ A formula gets an `Ask` and asks for what it needs: `a("mass")` of its own entry
 
 `find("c1.c2")` works out only the way there and what the rules ask for. Printing works out all of it.
 
+## Add-ons and their contract
+
+A module may be made of parts that know nothing of each other but names. An add-on is a `graph::Addon`: its name, its rules, and its **needs**, which are the properties that others have to give, each with its unit and its kinds. `module.join(addon)` takes it in.
+
+`module.faults()` names all that does not fit: a need that nobody gives or that comes in another unit, two rules for one name, a name with two units, a kind that cannot be counted, sorted or found missing. A program looks at it before anything else and ends with these words. `--contract` prints what each add-on needs and gives.
+
+A formula is C++, so nobody can see from outside what it will ask. The test does: `checks::contracts(module, seeds)` works everything out and reports a question that the contract does not name, and a need that is never asked.
+
 ## The form
 
 One entry stands on each line as JSON, each with what grew out of it behind it.
@@ -46,6 +54,6 @@ One entry stands on each line as JSON, each with what grew out of it behind it.
 
 ## Tests
 
-[checks.h](checks.h) holds what has to be true for any module: any order of asking, a new property, one changed cause, out and in again, kept, any entry as the root. The test of a module calls it with a few stated values of its own.
+[checks.h](checks.h) holds what has to be true for any module: any order of asking, a new property, a new kind, one changed cause, out and in again, kept, any entry as the root. The test of a module calls it with a few stated values of its own.
 
 [form.cpp](form.cpp) is the only file that knows how the data is written and read.

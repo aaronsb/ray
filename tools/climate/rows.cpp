@@ -43,7 +43,11 @@ template <size_t n> std::vector<double> list(const std::array<double, n>& a) { r
 
 void addClimate(Module& to, Kinds kinds) {
     using climate::Climate;
-    const auto add = [&](const char* name, const char* unit, const char* origin, std::function<Value(Ask&)> work) { to.rules.push_back({name, unit, kinds, origin, std::move(work), {}, "climate"}); };
+    Addon a;
+    a.name = "climate";
+    a.needs = {{"light", "earth", kinds}, {"eccentricity", "", kinds}, {"period", "day", kinds}, {"tilt", "degree", kinds}, {"day", "hour", kinds}, {"sun-day", "hour", kinds}, {"gravity", "m/s2", kinds}, {"pressure", "bar", kinds},
+               {"nitrogen", "", kinds}, {"carbon-dioxide", "", kinds}, {"methane", "", kinds}, {"air-weight", "g/mol", kinds}, {"sea", "", kinds}, {"sea-of", "", kinds}, {"volcanoes", "", kinds}};
+    const auto add = [&](const char* name, const char* unit, const char* origin, std::function<Value(Ask&)> work) { a.rules.push_back({name, unit, kinds, origin, std::move(work), {}, "climate"}); };
     add("start", "", "odds: warm or white, evenly, a free choice. For the same light and air both may last. Where carbon dioxide follows the warmth it does not matter", [](Ask& a) { return a.dice() < .5 ? "warm" : "white"; });
     add("settled", "", "do the years repeat: light by latitude and season in balance with warmth, ice and air (tools/climate)", workedOut);
     add("warmth", "K", "of the ground at the height of the sea, the mean of ball and year", from([](const Climate& c) { return c.warmth; }));
@@ -55,6 +59,7 @@ void addClimate(Module& to, Kinds kinds) {
     add("climate-albedo", "", "the light sent back, with this ice and cloud. The row albedo is what is guessed without a climate", from([](const Climate& c) { return c.albedo; }));
     add("climate-carbon-dioxide", "bar", "where sea, land and volcanoes are there it follows the warmth, and the row carbon-dioxide is only where it began (Walker, Hays and Kasting 1981)", from([](const Climate& c) { return c.carbonDioxide; }));
     add("climate-pressure", "bar", "of the air with that carbon dioxide", from([](const Climate& c) { return c.pressure; }));
-    const auto column = [&](const char* name, const char* unit) { to.columns.push_back({name, unit, false, [=](Graph& g, Entry& e) { return e.kind & kinds && g.get(e, name).is() ? cell(g, e, name) : ""; }, "climate"}); };
+    const auto column = [&](const char* name, const char* unit) { a.columns.push_back({name, unit, false, [=](Graph& g, Entry& e) { return e.kind & kinds && g.get(e, name).is() ? cell(g, e, name) : ""; }, "climate"}); };
     column("warmth", "K"), column("white", ""), column("cloud", "");
+    to.join(std::move(a));
 }
