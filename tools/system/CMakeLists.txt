@@ -1,0 +1,18 @@
+# A program of its own, apart from Ray's build:
+#   cmake -S tools/system -B build-system && cmake --build build-system && ctest --test-dir build-system
+cmake_minimum_required(VERSION 3.16)
+project(system CXX)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(graph STATIC graph.cpp rules.cpp form.cpp)
+target_compile_options(graph PUBLIC -Wall -Wextra)
+add_executable(system main.cpp)
+target_link_libraries(system graph)
+add_executable(system_test test.cpp)
+target_link_libraries(system_test graph)
+enable_testing()
+add_test(NAME system COMMAND system_test 10000 ${CMAKE_CURRENT_SOURCE_DIR}/sun.jsonl)

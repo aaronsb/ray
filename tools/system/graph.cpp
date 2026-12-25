@@ -72,8 +72,11 @@ const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
     for (const auto& s : statements) {
         if (s.parent != body.id) continue;
         auto it = std::find_if(body.around.begin(), body.around.end(), [&](const auto& b) { return b->id == s.id; });
-        if (it == body.around.end()) add(s.id), it = body.around.end() - 1;
-        (*it)->stated = s.values, (*it)->pinned = true;
+        if (it == body.around.end()) add(s.id), it = body.around.end() - 1, (*it)->pinned = true;
+        (*it)->stated = s.values;
+        // Whoever states what it weighs or where it goes wants it to be there.
+        // Another color or another tilt pushes nobody away.
+        for (const char* being : {"room", "mass", "orbit", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
     }
     body.made = true;
     return body.around;
@@ -83,7 +86,7 @@ std::vector<Body*> System::bodies(bool all) {
     std::vector<Body*> out{root.get()};
     const auto shown = [&](Body& of) {
         std::vector<Body*> list;
-        for (const auto& b : around(of)) if (all || get(*b, "room").is() || b->stated.count("room")) list.push_back(b.get());
+        for (const auto& b : around(of)) if (all || get(*b, "room").is() || !b->stated.empty()) list.push_back(b.get());
         std::sort(list.begin(), list.end(), [&](Body* a, Body* b) {
             const double x = get(*a, "orbit").number, y = get(*b, "orbit").number;
             return x != y ? x < y : a->id < b->id;
@@ -151,7 +154,11 @@ std::vector<std::string> System::conflicts() {
     if (number(s, "age") > number(s, "life")) out.push_back("the star is older than it can get");
     for (Body* b : bodies()) {
         if (number(*b, "mass") <= 0 || number(*b, "radius") <= 0) out.push_back(b->id + " has no mass or no size");
-        if (b->kind == Star || !get(*b, "room").is()) continue;
+        if (b->kind == Star) continue;
+        if (const Value& room = get(*b, "room"); !room.is()) {
+            if (room.origin != Origin::Stated) out.push_back(b->id + " is not there (" + room.none + "), so what is stated about it shows nowhere");
+            continue;
+        }
         Body& p = *b->parent;
         if (number(*b, "mass") >= number(p, "mass")) out.push_back(b->id + " outweighs " + p.id);
         const double solid = number(*b, "ice") + number(*b, "iron") + number(*b, "rock");

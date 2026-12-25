@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <stdexcept>
 
 namespace graph {
@@ -136,6 +137,7 @@ std::string asLines(System& system, bool all) {
 Read fromLines(const std::string& text) {
     Read out;
     size_t from = 0;
+    std::set<std::string> seen;
     for (int line = 1; from < text.size(); ++line) {
         const size_t to = std::min(text.find('\n', from), text.size());
         const std::string one = text.substr(from, to - from);
@@ -149,7 +151,7 @@ Read fromLines(const std::string& text) {
             Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}};
             const Kind is = s.id == "star" ? Star : s.parent == "star" ? Planet : Moon;
             if (kind && kind->text != nameOf(is)) throw std::runtime_error(s.id + " goes around " + s.parent + ", so it is a " + nameOf(is) + " and no " + kind->text);
-            for (const auto& o : out.statements) if (o.id == s.id) throw std::runtime_error(s.id + " stands twice");
+            if (!seen.insert(s.id).second) throw std::runtime_error(s.id + " stands twice");
             for (const auto& [name, v] : j.members) {
                 property = name;
                 if (name == "id" || name == "parent" || name == "kind") continue;
@@ -202,7 +204,8 @@ std::string three(double x) { // three digits that count
 } // namespace
 
 std::string asTable(System& system, bool byWell) {
-    std::vector<Body*> list = system.bodies();
+    std::vector<Body*> list;
+    for (Body* b : system.bodies()) if (b->kind == Star || system.get(*b, "room").is()) list.push_back(b);
     if (byWell) std::stable_sort(list.begin(), list.end(), [&](Body* a, Body* b) { return system.get(*a, "escape").number > system.get(*b, "escape").number; });
     std::vector<std::vector<std::string>> rows{{"body", "class", "mass", "radius", "gravity", "escape", "orbit", "period", "day", "tilt", "light", "balance", "air", "moons"},
                                                {"", "", "Earths", "km", "m/s2", "km/s", "au, km", "days", "hours", "deg", "Earth=1", "K", "", ""}};

@@ -55,7 +55,7 @@ struct Body {
     Kind kind = Star;
     Body* parent = nullptr;
     uint64_t seed = 0;
-    bool pinned = false;               // somebody stated it, so it never gives way
+    bool pinned = false;               // somebody put it there, so it never gives way
     std::map<std::string, Value> stated;
     std::vector<std::unique_ptr<Body>> around; // what goes around it, made when first asked for
     bool made = false;

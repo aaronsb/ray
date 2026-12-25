@@ -182,7 +182,7 @@ std::vector<Rule> rules() {
             return a("light") > .431 * std::pow(a("escape") / 5.03, 4) ? "lost" : a("balance") < 30 ? "frozen" : "can stay"; }},
 
         // ---- Who is there at all
-        {"candidates", "", Star, "odds: 6 to 16 places where a planet may have begun", [](Ask& a) { return 6 + std::floor(11 * a.dice()); }},
+        {"candidates", "", Star, "odds: 0 to 16 places where a planet may have begun. A free choice", [](Ask& a) { return std::floor(17 * a.dice()); }},
         {"candidates", "", Planet, "odds: 3 to 8 moons may have begun around one with a hull of hydrogen, one around every third other", [](Ask& a) {
             const double u = a.dice(); return a("hydrogen") > 0 ? 3 + std::floor(6 * u) : u < 1. / 3 ? 1. : 0.; }},
         {"room", "", Planet, "the heaviest is settled first. Others need 6 mutual Hill radii to each heavier one, and matter that is left in the disk", [](Ask& a) -> Value {
@@ -210,8 +210,8 @@ std::vector<Rule> rules() {
         {"moons", "", Planet, "how many have room", [](Ask& a) { return double(a.count()); }},
 
         // ---- A word for it, read off at the end
-        {"class", "", Star, "from temperature (Morgan and Keenan)", [](Ask& a) {
-            const double t = a("temperature"); return t >= 30000 ? "O" : t >= 10000 ? "B" : t >= 7500 ? "A" : t >= 6000 ? "F" : t >= 5200 ? "G" : t >= 3700 ? "K" : "M"; }},
+        {"class", "", Star, "from temperature (limits after Pecaut and Mamajek 2013)", [](Ask& a) {
+            const double t = a("temperature"); return t >= 30000 ? "O" : t >= 10000 ? "B" : t >= 7500 ? "A" : t >= 6000 ? "F" : t >= 5200 ? "G" : t >= 3900 ? "K" : "M"; }},
         {"class", "", world, "from what it is made of", [](Ask& a) {
             if (a.kind() == Planet && giant(a)) return "giant";
             if (a.kind() == Planet && a("hydrogen") > 0) return "hulled";
