@@ -107,6 +107,8 @@ It opens with the figure above and the line below, and the border between them c
 
 **system** and **light** at the top are two panes that lie behind each other. The light pane shows how the light of the star becomes a picture, at the body one looks at, with the mappings and the exposure of [the settings](#what-it-remembers) to click on. A click sends `set mapping vegetation`, `set exposure camera 0` or `set exposure eye -1.5`, and dragging along the stops sends one line at the end. [spectrum.py](../navigator/README.md) draws it, only while somebody sees it. Ray hears of the exposure alone and goes on drawing what the eye sees, and the pane says so when another mapping is chosen.
 
+**While Ray loads,** a strip above the history says so and counts the seconds, since Ray's own window says nothing then. It goes soon after Ray shows the scene, refuses it or ends. Several changes in a row are one load. The line tells it as `{"changed":"loading","to":{"of":"p12","for":0}}`, and at the end with `"done"` in place of `"for"`: `"shows"`, `"refused"`, or how Ray ended.
+
 Qt's docks do this, and the arrangement is remembered. Each pane is a view that sends lines ([panes.h](panes.h)). Ray's picture stays a window of its own, since Ray is a program of its own.
 
 ## How much shows

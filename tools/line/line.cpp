@@ -469,7 +469,7 @@ QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["running"] = ray && ray->running(), o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
+    o["running"] = ray && ray->running(), o["loading"] = ray ? ray->loading() : QJsonObject(), o["plates"] = plates, o["settings"] = remembered(), o["entries"] = entries.all(), o["mappings"] = mappings.json();
     return {{"now", o}};
 }
 
