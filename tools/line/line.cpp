@@ -48,17 +48,18 @@ Line::Line() {
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
          [this, which](const QStringList& w) {
              if (const auto first = which(w); !first.question.isEmpty()) return first;
-             return w.size() < 3 && w[1] == shown && !world.places.isEmpty() ? Ask{"go where on " + w[1] + "?", "place", world.places} : Ask{};
+             const auto there = worlds[w[1]].toVariant().toStringList();
+             return w.size() < 3 && !there.isEmpty() ? Ask{"go where on " + w[1] + "?", "place", there} : Ask{};
          },
          [this](const QStringList& w, QString& said) -> QString {
              if (!body(w[1])) return "There is no body " + w[1] + ".";
-             if (shown.isEmpty()) return "Ray shows none of these bodies.";
-             if (w[1] != shown) return "Ray shows only " + shown + " so far.";
-             if (!ray) return "Ray is not here.";
-             if (!world.refused.isEmpty()) return world.refused;
-             const auto to = pick(w.value(2), world.places);
-             if (to.isEmpty()) return "There is no place " + w.value(2) + " on " + shown + ". There are " + world.places.join(", ") + ".";
-             place = to, explain();
+             if (!ray || !scene) return "Ray is not here.";
+             const auto next = scene(data(), w[1]);
+             if (!next.refused.isEmpty()) return next.refused;
+             const auto to = pick(w.value(2), next.places);
+             if (to.isEmpty()) return "There is no place " + w.value(2) + " on " + w[1] + ". There are " + next.places.join(", ") + ".";
+             shown = w[1], world = next, place = to;
+             explain();
              if (ray->shows(world.file)) return ray->go(place);
              if (ray->running()) news << "Ray loads the scene, some ten seconds.";
              ray->show(world.file, place, false);
@@ -263,9 +264,18 @@ QString Line::change(const State& wanted, QString& said) {
     const auto was = json();
     if (!(next == state)) before.push_back(state);
     if (next.at != state.at || next.seed != state.seed) from = 0;
+    // The same name is another body in another system. Ray goes on showing the old one.
+    if (next.seed != state.seed && !bodies.empty()) {
+        if (ray && ray->shows(world.file)) news << "Ray still shows " + shown + " of the system before.";
+        shown.clear(), world = {};
+    }
     state = next, bodies = std::move(made), about = speaks;
-    if (first.isEmpty())
-        for (const auto& b : bodies) first[b.id] = b.data;
+    if (state.stated.isEmpty() && !first.contains(state.seed))
+        for (const auto& b : bodies) first[state.seed][b.id] = b.data;
+    worlds = {};
+    if (places)
+        for (const auto all = data(); const auto& b : bodies)
+            if (const auto there = places(all, b.id); !there.isEmpty()) worlds[b.id] = QJsonArray::fromStringList(there);
     findPlates();
     letThrough();
     said = table(state, state.at);
@@ -351,8 +361,8 @@ QStringList Line::allProperties() const {
 void Line::findPlates() {
     QStringList same;
     for (const auto& b : bodies)
-        if (first.value(b.id) == b.data) same << b.id;
-    if (pictures) plates = pictures(same);
+        if (first[state.seed].value(b.id) == b.data) same << b.id;
+    if (pictures) plates = pictures(state.seed, data(), same);
 }
 void Line::renew() {
     findPlates();
@@ -384,13 +394,12 @@ QStringList Line::causes(const QString& id, const QString& property) const {
 QJsonObject Line::json() const {
     QJsonObject stated;
     for (auto it = state.stated.begin(); it != state.stated.end(); ++it) stated[it.key()] = it.value();
-    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"places", QJsonArray::fromStringList(world.places)}};
+    return {{"seed", state.seed}, {"at", state.at}, {"sort", state.sort}, {"stated", stated}, {"about", about}, {"bodies", data()}, {"filter", filter.text()}, {"passing", filter.empty() ? QJsonValue() : QJsonArray::fromStringList(passing)}, {"from", from}, {"worlds", worlds}};
 }
 QJsonObject Line::everything() const {
     auto o = json();
     o["history"] = QJsonArray::fromStringList(history);
     o["prompt"] = question, o["asks"] = asked.kind, o["options"] = QJsonArray::fromStringList(asked.options);
-    o["shown"] = shown;
     o["running"] = ray && ray->running(), o["plates"] = plates;
     return {{"now", o}};
 }

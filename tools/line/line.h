@@ -19,7 +19,7 @@ class Line {
     Ray* ray = nullptr;                                 // without it, its words are refused
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
-    QString shown;                                      // the body for which the scene in Ray stands in
+    QString shown;                                      // the body that Ray shows, or will show first
     // What Ray can show of a body, as a file for it that is new whenever something in it is.
     struct Scene {
         QString file, ground; // ground: is the same as long as somebody can stay where they stand
@@ -27,8 +27,10 @@ class Line {
         QString refused; // why there is nothing to see
     };
     std::function<Scene(const QJsonArray& bodies, const QString& of)> scene;
-    // A folder with pictures of these bodies, as ID.png, or nothing.
-    std::function<QString(const QStringList&)> pictures;
+    std::function<QStringList(const QJsonArray& bodies, const QString& of)> places; // the same without a file: where one can go there, or nothing
+    // A folder with pictures of the bodies that have one now, as ID.png, or
+    // nothing. same: those that are as they were before anybody stated anything.
+    std::function<QString(const QString& seed, const QJsonArray& bodies, const QStringList& same)> pictures;
     // Draws the figure of a body from all that is known now. A reason, or nothing and the file.
     std::function<QString(const QJsonObject& now, const QString& of, QString& png)> snapshot;
 
@@ -72,7 +74,8 @@ class Line {
     QStringList allProperties() const;
     std::vector<Body> bodies;
     QJsonArray about;                      // lines of the data that speak of the whole system
-    QMap<QString, QJsonObject> first;      // the bodies as they were at the beginning
+    QMap<QString, QMap<QString, QJsonObject>> first; // by seed: the bodies before anybody stated anything
+    QJsonObject worlds;                    // where Ray can go: the places by body
     QString plates;
     Scene world;   // of the body that Ray can show
     QString place; // the last one that somebody went to

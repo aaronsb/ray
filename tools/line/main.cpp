@@ -15,10 +15,12 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <cmath>
 #include <csignal>
 #include <memory>
 #include <unistd.h>
@@ -27,6 +29,18 @@ namespace {
 QByteArray json(const QJsonObject& o) { return QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n"; }
 int wake[2]; // a signal arrives as a byte, since a handler may do little else
 void stop(int) { [[maybe_unused]] const auto n = write(wake[1], "", 1); }
+
+// Whether a picture of the one fits the other. What only one of them has does not count.
+bool alike(const QJsonObject& now, const QJsonObject& then) {
+    if (then.isEmpty()) return false;
+    for (const char* name : {"class", "mass", "light", "water", "white", "temperature"}) {
+        if (!now[name].isObject() || !then[name].isObject()) continue;
+        const auto a = now[name].toObject().value("value"), b = then[name].toObject().value("value");
+        const double wide = std::max(.01 * std::abs(b.toDouble()), QString(name) == "white" ? .005 : 1e-12);
+        if (a.isDouble() && b.isDouble() ? std::abs(a.toDouble() - b.toDouble()) > wide : a != b) return false;
+    }
+    return true;
+}
 
 } // namespace
 
@@ -40,8 +54,8 @@ int main(int argc, char** argv) {
     options.addOptions({{"generator", "The program that makes a system (tools/system).", "file", beside + "system"},
                         {"navigator", "Open the navigator's window at once."},
                         {"scene", "Open Ray with this scene at once.", "name"},
-                        {"shown", "The body that Ray can show, with its own planet standing in for it.", "id"},
-                        {"plates", "A folder with pictures of the bodies, as ID.png.", "folder"},
+                        {"shown", "The body that Ray will show first. What changes there is told from the beginning.", "id"},
+                        {"plates", "A folder with pictures of the bodies, as ID.png, or with one such folder for each system, named by its number.", "folder"},
                         {"socket", "Where other programs can connect.", "file"},
                         {"json", "Print the lines that go to the socket, and not those for people."},
                         {"draw", "The program that draws the figure.", "file", QStringLiteral(LINE_ROOT "/tools/navigator/navigator.py")},
@@ -68,28 +82,55 @@ int main(int argc, char** argv) {
 
     QTemporaryDir own; // figures, and what belongs to them
     QDir(own.path()).mkdir("plates");
-    // The pictures are those of the system at the beginning. A body that is no
-    // longer as it was has none.
     const auto pictures = options.isSet("plates") ? QDir(options.value("plates")).absolutePath() : QString();
-    line.pictures = [&](const QStringList& bodies) {
+    // Either one folder, or below it one or more for a system: 190 and 190-dim
+    // for one with that number in its name.
+    const auto foldersOf = [&](const QString& seed) {
+        QStringList all;
+        const auto number = QRegularExpression("\\d+").match(QFileInfo(seed).completeBaseName()).captured();
+        if (!number.isEmpty())
+            for (const auto& name : QDir(pictures).entryList({number, number + "-*"}, QDir::Dirs, QDir::Name)) all << pictures + "/" + name;
+        return all.isEmpty() ? QStringList{pictures} : all;
+    };
+    // A folder says in its system.jsonl how the bodies were that it shows. A
+    // picture fits a body that is like that now, to 1 %. Without such a file it
+    // fits the bodies of which nobody has stated anything.
+    line.pictures = [&](const QString& seed, const QJsonArray& bodies, const QStringList& same) {
         if (pictures.isEmpty()) return QString();
         const QDir to(own.filePath("plates"));
         for (const auto& old : to.entryList(QDir::Files | QDir::System)) QFile::remove(to.filePath(old));
-        for (const auto& id : bodies)
-            if (const QFileInfo file(pictures + "/" + id + ".png"); !id.contains('/') && file.isFile()) QFile::link(file.filePath(), to.filePath(id + ".png"));
+        for (const auto& from : foldersOf(seed)) {
+            QMap<QString, QJsonObject> shown;
+            QFile file(from + "/system.jsonl");
+            const bool says = file.open(QIODevice::ReadOnly);
+            while (says && !file.atEnd())
+                if (const auto o = QJsonDocument::fromJson(file.readLine()).object(); o.contains("id")) shown[o["id"].toString()] = o;
+            for (const auto& b : bodies) {
+                const auto now = b.toObject();
+                const auto id = now["id"].toString();
+                const QFileInfo picture(from + "/" + id + ".png");
+                if (id.contains('/') || !picture.isFile() || (says ? !alike(now, shown.value(id)) : !same.contains(id))) continue;
+                QFile::link(picture.filePath(), to.filePath(id + ".png")); // the first one stays
+            }
+        }
         return to.path();
     };
     // tools/looks says what a body looks like, in the words of a scene file.
+    line.places = [](const QJsonArray& bodies, const QString& of) {
+        const auto made = looks::scene(bodies, of, Ray::scenes());
+        return made.refused.isEmpty() ? Ray::places(made.text) : QStringList();
+    };
     int scenes = 0;
-    QString written, file;
+    QHash<QString, QString> written; // the file with this text
     line.scene = [&](const QJsonArray& bodies, const QString& of) -> Line::Scene {
         const auto made = looks::scene(bodies, of, Ray::scenes());
         if (!made.refused.isEmpty()) return {{}, {}, {}, {}, made.refused};
-        if (made.text != written) {
+        auto& file = written[made.text];
+        if (file.isEmpty()) {
             const QDir to(own.filePath(QString("scene-%1").arg(++scenes)));
             QFile next(to.filePath(of + ".scene"));
             if (!to.mkpath(".") || !next.open(QIODevice::WriteOnly) || next.write(made.text.toUtf8()) < 0 || !next.flush()) return {{}, {}, {}, {}, next.fileName() + ": " + next.errorString()};
-            written = made.text, file = next.fileName();
+            file = next.fileName();
         }
         return {file, made.ground, Ray::places(made.text), made.said, {}};
     };
@@ -153,7 +194,10 @@ int main(int argc, char** argv) {
     QTimer soon;
     soon.setSingleShot(true), soon.setInterval(150);
     soon.callOnTimeout([&] { line.renew(); });
-    if (!pictures.isEmpty()) arrivals.addPath(pictures);
+    if (!pictures.isEmpty()) {
+        arrivals.addPath(pictures);
+        for (const auto& one : QDir(pictures).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) arrivals.addPath(pictures + "/" + one);
+    }
     QObject::connect(&arrivals, &QFileSystemWatcher::directoryChanged, &soon, [&] { soon.start(); });
 
     const auto folder = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);

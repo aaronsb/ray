@@ -104,7 +104,7 @@ def by_text():
 
     # What is wrong is refused with a reason, and changes nothing.
     for wrong, reason in {"at p99": "no body p99", "state p12.nothing 3": "has no nothing", "state p99.mass 3": "no body p99", "state p12.mass much": "", "seed x": "whole number",
-                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go p12 coast": "none of these", "undo": "nothing to take back",
+                          "nonsense": "no word nonsense", "turn 90": "Ray is not here", "load no-such-file": "No such file", "go star coast": "", "undo": "nothing to take back",
                           "ray nonsense": "Ray has no word", "ray turn 90": "Ray is not here", "snapshot p99": "no body p99", "snapshot > a.txt": ".png",
                           "filter nothing=3": "No body has nothing", "filter mass>much": "needs a number", "filter =3": "no condition", "pan far": "no number"}.items():
         lines = script(wrong + "\n", code=1)
@@ -225,7 +225,7 @@ def with_windows(folder):
         until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
         until(lambda: "continents.scene" in whole.read("ray.args") and str(folder / "s") in whole.read("window.args"), "wrong arguments")
         click = Visitor(folder / "s", "navigator")
-        assert until(lambda: click.heard(), "silence")[0]["now"]["places"] == ["coast", "orbit", "home"]
+        assert until(lambda: click.heard(), "silence")[0]["now"]["worlds"]["p12"] == ["coast", "orbit", "home"]
         click.send("go p12")
         until(lambda: click.heard()[-1].get("options") == ["coast", "orbit", "home"], "go does not ask for the place")
         click.send("coast")
@@ -259,9 +259,18 @@ def with_windows(folder):
         whole.type("ray turn 70")
         until(lambda: '["turn",70]\n' in whole.read("ray.in"), "Ray cannot be asked by name")
         click.send("go p4 coast")
-        until(lambda: any("only p12" in a.get("refused", "") for a in click.heard()), "one can go to a body that Ray does not show")
+        until(lambda: any(a.get("refused") for a in click.heard()), "one can go to a giant")
         whole.type("screenshot")
         until(lambda: any(a.get("refused") == "for the test" for a in click.heard()), "what Ray refuses is not heard")
+
+        # The same name is another body in another system, and Ray does not follow there by itself.
+        loads = len(scene())
+        click.send(f"load {ROOT}/tools/system/kept-1797.jsonl"), click.send("state star.mass 0.7 sun")
+        until(lambda: any("still shows p12 of the system before" in a.get("said", "") for a in click.heard()), "nothing says that Ray shows another system")
+        click.send("go p4 orbit")
+        until(lambda: len(scene()) == loads + 1 and scene()[-1].endswith("/p4.scene"), "one cannot go to a body of the other system")
+        until(lambda: any(a.get("said") == "Ray shows p4." for a in click.heard()), "the scene of p4 does not come")
+        for _ in range(3): click.send("undo")
 
         # Ray ends. The rest stays, and the next command starts Ray again.
         os.kill(whole.pids("ray")[0], signal.SIGKILL)

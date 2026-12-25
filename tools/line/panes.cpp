@@ -55,11 +55,8 @@ void Link::menu(QMenu& menu, const QString& id) {
     const auto no = [&](const QString& text) { menu.addAction(text)->setEnabled(false); };
     if (!history.isEmpty()) word(&menu, "Repeat: " + history.last(), "");
     menu.addSection(id);
-    const auto shown = now["shown"].toString();
-    const auto places = now["places"].toArray();
-    if (shown.isEmpty()) no("Go there: Ray shows none of these bodies");
-    else if (id != shown) no("Go there: Ray shows only " + shown + " so far");
-    else if (places.isEmpty()) no("Go there: there is nothing to see");
+    const auto places = now["worlds"].toObject()[id].toArray();
+    if (places.isEmpty()) no("Go there: Ray cannot show it");
     else {
         auto* there = menu.addMenu("Go there");
         for (const auto& p : places) word(there, p.toString() == "home" ? "where the scene starts" : p.toString(), "go " + id + " " + p.toString());

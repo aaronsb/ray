@@ -28,7 +28,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `filter [CONDITION ...]` | let the bodies step back that do not meet all of them. Alone, it takes the filter away |
 | `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
-| `go BODY PLACE` | send Ray to a place on the body for which it stands in |
+| `go BODY PLACE` | send Ray to a place on a body with ground |
 | `navigator` | open a window. There can be several |
 | `ray COMMAND` | a command of Ray |
 | `help [WORD]`, `quit` | |
@@ -46,14 +46,16 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 ## Who holds what
 
 - `ray_line` holds the seed or file, what was stated, the body one looks at, the order and the history. It runs the generator for each change.
-- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body of the system at the beginning. They may arrive later. A body that has changed since shows none.
+- The navigator holds nothing. It sends `at p4` for a click on p4, and draws what it then hears. So two windows show the same, and one that opens later stands where the others do. `tools/navigator` draws the figure, and `--plates FOLDER` names pictures for its squares, one `ID.png` for each body. They may arrive later. The folder can hold one folder for each system, named by its number, and more of them for the same system in another state: `190` and `190-mass-0.6`. Each has a `system.jsonl` that says how the bodies were, and a picture shows as long as its body is like that, to 1 %.
 - If a window or Ray ends, the rest stays, and the next command for Ray starts it again. If `ray_line` ends, its windows go with it.
 
 ## What Ray shows
 
-`--shown p12` names the one body that Ray can show, with its own planet standing in for it. [tools/looks](../looks) turns the bodies into a scene file and says in words what Ray cannot show. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs.
+[tools/looks](../looks) turns a body with ground into a scene file for Ray, whose own planet stands in for it, and says in words what Ray cannot show. `go p12 coast` starts Ray with that file, or opens it in the Ray that runs. `--shown p12` names the body whose values are told after a change before anybody went to one.
 
 After each change of the system the scene is made again. If it is another one and Ray shows p12, Ray loads it, which takes about ten seconds. If only the light and the air changed, the line asks Ray for the address of its camera first (`copy-address`) and sends the camera back there (`goto`), so somebody stays where they stand, but has to press F7 again to walk. If the ground changed too, the camera goes to the last named place. Several changes while Ray loads are one.
+
+Another system (`seed`, `load`) leaves Ray as it is, until `go` names a body of it.
 
 ## The window
 
@@ -72,7 +74,7 @@ Qt's docks do this, and the arrangement is remembered. Each pane is a view that 
 `--socket FILE` says where others can connect. Without it, the file lies in the user's runtime folder, and only that user can open it. In go lines of text, the first of which may be `hello NAME`. Out comes one JSON object on a line for each change:
 
 ```json
-{"now":{"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"shown":"","places":[],"plates":"","running":false}}
+{"now":{"seed":"190","at":"star","sort":"well","filter":"","passing":null,"from":0,"stated":{},"about":[],"bodies":[],"history":[],"prompt":"","asks":"","options":[],"worlds":{"p12":["coast","orbit","home"]},"plates":"","running":false}}
 {"line":"at p4","from":"navigator"}
 {"changed":"at","to":"p4"}
 {"prompt":"state which body?","asks":"body","options":["star","p9"]}
@@ -93,5 +95,5 @@ A line that begins with a tab asks what Tab would make of the rest. Only who ask
 
 ## What it does not do yet
 
-- `go` jumps. Ray shows only its own planet, which stands in for the body that `--shown` names.
+- `go` jumps. Ray shows only its own planet, which stands in for every body with ground.
 - There is no standpoint map of a generated body.
