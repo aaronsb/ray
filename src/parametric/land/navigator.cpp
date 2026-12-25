@@ -1,8 +1,8 @@
 // The standpoint classification at a place, as a panel. It speaks of matter
 // alone: what falls, which lines of its phases it crosses, and what holds the
-// place at its warmth (ADR-024). Koeppen's classes divide it further where water
-// falls and can be liquid. Warmth and rain come from climate.cpp, the balance,
-// the air and the heat from standpoint.cpp.
+// place at its warmth, which the values of a body answer for any body. Koeppen's
+// classes divide it further where water falls and can be liquid. Warmth and rain
+// come from climate.cpp, the balance, the air and the heat from standpoint.cpp.
 #include "climate.h"
 #include "globe.h"
 #include "panel.h"

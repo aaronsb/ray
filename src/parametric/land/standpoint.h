@@ -6,8 +6,9 @@
 namespace parametric {
 
 // What it is like to stand at a place on any body, or to float there at one
-// level of a giant: the questions of ADR-024, answered from the values of the
-// body alone. Koeppen's classes, in climate.h, divide places where water rains.
+// level of a giant: what falls there, how far and by which clock the warmth
+// swings, and where the heat comes from, answered from the values of the body
+// alone. Koeppen's classes, in climate.h, divide places where water rains.
 
 struct Substance {
     std::string name;

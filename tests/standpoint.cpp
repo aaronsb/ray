@@ -1,5 +1,9 @@
-// The questions of ADR-024, tried on thirteen bodies from their values alone.
-// Sources of the values are in docs/generated-world.md.
+// Thirteen bodies, sorted by their values alone: what falls there, how far and
+// by which clock the warmth swings, and where the heat comes from.
+// Light, day, year, tilt and air are mostly from NASA's planetary fact sheets
+// (nssdc.gsfc.nasa.gov/planetary/factsheet). What a ground sends back and stores,
+// and the vapors and heats of substances, are round numbers. The checks compare
+// the result with what was measured.
 #include "land/standpoint.h"
 #include <algorithm>
 #include <cmath>
