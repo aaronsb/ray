@@ -71,6 +71,15 @@ assert warm(cold) < .95 and warm(hot) < .95 and warm(giant) > 1.1, "%.2f %.2f %.
 dry, frozen = Picture(STAR, {**EARTH, "ice": 0}), Picture(STAR, {**EARTH, "balance": 190})
 assert warm(earth) < warm(dry) - .25 and warm(dry) > 1.1, "%.2f %.2f" % (warm(earth), warm(dry))
 assert .95 < warm(frozen) < 1.15 and sum(frozen.mean(0, 0, .4)[:3]) > sum(earth.mean(0, 0, .4)[:3])
+# Where water boils there is none, whether the data says so or the warmth does.
+for boils in ({"water": "boils away"}, {"balance": 499}):
+    p = Picture(STAR, {**EARTH, **boils})
+    assert warm(p) > 1.1 and p.said == "guessed: no clouds\n", "seas where water boils: %.2f" % warm(p)
+# The word of the data goes before the guess.
+said = Picture(STAR, {**EARTH, "water": "frozen"})
+assert warm(said) > warm(earth) + .1 and "warmth" not in said.said, "%.2f %.2f" % (warm(said), warm(earth))
+assert Picture(STAR, {**EARTH, "water": "may be liquid"}).file == earth.file
+
 # Ice lies at the poles, but at the equator if the axis lies in the plane of the orbit.
 # Ice is told by its color, since the ball is darker toward its edge anyway.
 hue = lambda p, x, y: (lambda c: c[0] / c[2])(p.mean(x, y, .04))
@@ -86,7 +95,7 @@ star = Picture(STAR, name="star")
 assert sum(star.mean(0, 0)[:3]) > sum(star.mean(.82, 0, .02)[:3]) + 60 and star.mean(.82, 0, .02)[0] > star.mean(.82, 0, .02)[2] + 15
 
 # What is guessed is said, beside the picture and in it.
-assert earth.said == "guessed: warmth from air, water\n" and earth.text == "guessed\0warmth from air, water"
+assert earth.said == "guessed: warmth from air, depth of the water, no clouds\n" and earth.text == "guessed\0" + earth.said[9:-1]
 assert bare.said == bare.text == star.said == ""
 
 # What cannot be drawn ends with a reason and no picture.

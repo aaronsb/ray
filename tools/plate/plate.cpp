@@ -122,12 +122,16 @@ static double yearly(double height, double tilt) {
     return 4 * sum / seasons;
 }
 
+// Air holds back some warmth. How much is not known without its mix, so this
+// stands for all, as on Earth.
+constexpr double fromAir = 33;
+
 struct Crater { V at; double wide, deep, bright; };
 struct Look {
     const Body& body;
     Odds odds;
     uint64_t grain;
-    std::string made;
+    std::string made, state; // state: what the data says of water
     double warmth, tilt, flat = 0, age, water = 0, level = -9, bands = 0;
     bool air, hot, icy; // icy: ice lies outside
     std::vector<Crater> craters;
@@ -157,7 +161,8 @@ struct Look {
     // count, only what decides about the whole look.
     std::string guessed() const {
         if (bands > 0) return "wind";
-        return !air ? "" : icy ? "frost" : "warmth from air, water";
+        if (!air || icy) return air ? "frost" : "";
+        return std::string(state == "boils away" ? "" : state == "frozen" ? "depth of the water, " : "warmth from air, depth of the water, ") + "no clouds";
     }
 
     void gasColors() {
@@ -197,9 +202,13 @@ struct Look {
             craters.push_back({odds.way("crater", k), wide, wide > .12 ? .14 : .27, odds("rays", k) < .035 && wide < .1 ? .5 : 0});
         }
         if (icy && !air) for (int k = 0; k < int(3 + 16 * odds("cracks") * (body.word("kind") == "moon" ? 1 : .5)); ++k) cracks.push_back(odds.way("crack", k));
+        // What water does on the ground the data may say. If not, the light and
+        // the warmth of the air tell. Held as steam it covers no ground.
+        state = body.word("water");
+        if (state.empty() && warmth + fromAir > 373) state = "boils away";
         // Water as deep as its share of the body makes it, in the lowest places.
         // No data says how much of it lies outside, so all of it does here.
-        if (!icy && air) {
+        if (!icy && air && state != "boils away") {
             water = body.number("ice", 0) * body.number("mass", 1) * 5.97e24 / (4 * M_PI * std::pow(body.number("radius", 1) * 6.371e6, 2) * 1000); // meters
             std::vector<double> heights;
             for (int k = 0; k < 3000; ++k) heights.push_back(land(odds.way("sound", k)));
@@ -275,13 +284,12 @@ struct Look {
         const V ice{.72, .75, .78};
         // Frost of the air itself, where the year is darkest.
         if (icy) return mix(c, ice * 1.1, .75 * (1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
-        // Air holds back some warmth. How much is not known without its mix, so
-        // 33 K stand here, as on Earth. Air also carries warmth to the poles.
-        const double here = (warmth + 33) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50), rock = land(p);
+        // Air carries warmth to the poles.
+        const double here = (warmth + fromAir) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50), rock = land(p);
         if (rock < level) {
             smooth = 1;
             const double shelf = ramp(.12, 0, level - rock); // paler where the ground is near
-            if (here > 271) return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
+            if (here > 271 && state != "frozen") return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
             // A sea that is frozen over: old ice, and long leads where it broke.
             const double lead = std::abs(noise(p * 2.6 + V{noise(p * 5, grain + 53), 0, noise(p * 5, grain + 54)} * .35, grain + 52));
             return ice * (.86 + .22 * rough(p * 5, 4, grain + 55)) * (1 - .38 * (1 - ramp(.006, .03, lead)));
