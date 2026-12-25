@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -307,6 +308,60 @@ def cover(picture, lens):
     return light
 
 
+def toward_sun(view):
+    """How much of the pattern below the sun runs along lines through it, and how much is left over."""
+    gray = view.convert("L")
+    small = gray.reduce(4)
+    sky = list(gray.crop((0, 0, gray.width, gray.height // 5)).getdata())  # above the glow of the horizon
+    y, x = divmod(sky.index(max(sky)), gray.width)
+    x, y = x / 4, y / 4
+    turns = [math.radians(85 + 40 * k / 60) for k in range(61)]
+    lines = []
+    for turn in turns:
+        places = [small.height * (.45 + .4 * k / 59) for k in range(60)]
+        lines.append([small.getpixel((int(x + r * math.cos(turn)), int(y + r * math.sin(turn)))) for r in places])
+    # The haze changes slowly with the distance and to the sides. Shafts are what differs from that.
+    across = [k / 30 - 1 for k in range(61)]
+    middle = sum(x * x for x in across) / 61
+    for k in range(60):
+        column = [line[k] for line in lines]
+        for shape in ([1] * 61, across, [x * x - middle for x in across]):
+            part = sum(a * b for a, b in zip(column, shape)) / sum(b * b for b in shape)
+            column = [a - part * b for a, b in zip(column, shape)]
+        for line, value in zip(lines, column):
+            line[k] = value
+    means = [sum(line) / 60 for line in lines]
+    along = (sum(m * m for m in means) / 61) ** .5
+    rest = (sum((v - m) ** 2 for line, m in zip(lines, means) for v in line) / 3660) ** .5
+    return along, rest
+
+
+def test_shafts(directory):
+    # The shadows of clouds in the haze run toward the sun. With one look at
+    # the clouds every few kilometers they were puffs that moved with the eye.
+    scene = directory / "shafts.scene"
+    scene.write_text('(include "%s")\n(wind (speed 0) (azimuth 115))\n' % Path("scenes/planet/continents.scene").resolve())
+    with Viewer(scene, "--stats", "log", RAY_LOG_LAND="1") as viewer:
+        viewer.send("goto", "1-plates@8.7606979,41.6627844,4873.18,314.47,-10.71")
+        time.sleep(3)
+        # Ray draws the map of cloud shadows again within 8 seconds as long as the
+        # last one was begun with tiles missing. After 20 quiet ones it is complete.
+        seen, quiet, end = 0, time.monotonic(), time.monotonic() + 300
+        while time.monotonic() < quiet + 20:
+            assert time.monotonic() < end, "the clouds and their shadows are not there"
+            time.sleep(.5)
+            text = viewer.output()
+            maps, missing = text.count("land maps "), re.findall(r"^stats .* waiting (\d+)", text, re.M)
+            if maps != seen or not missing or missing[-1] != "0":
+                seen, quiet = maps, time.monotonic()
+        assert seen, "Ray says nothing about its maps"
+        view = viewer.image(directory / "shafts.png")
+    along, rest = toward_sun(view)
+    print("shafts below the sun: %.2f along lines through it, %.2f left over" % (along, rest))
+    assert along > .8, "the haze shows no shadows of clouds"
+    assert along > 1.3 * rest, "the shadows in the haze do not run toward the sun"
+
+
 def test_cover_at_edge(directory):
     # A turn of the camera must not thin out a tree. The same tree stands in
     # the middle of the picture and far to the side, at the same distance
@@ -361,5 +416,6 @@ if __name__ == "__main__":
         for test in (test_shared_picture, test_emerald, test_night, test_far_out,
                      test_high_clouds_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud,
-                     test_sun_in_haze, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
+                     test_sun_in_haze, test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes,
+                     test_traced_depth):
             test(Path(temp))
