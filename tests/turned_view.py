@@ -86,16 +86,14 @@ class Viewer:
         return sum(line.startswith("frame ") for line in self.lines[start:])
 
     def settle(self, start):
-        """Until the forest is complete and the last frames since a line of the log ask for the same groups, or no more come."""
-        seen, since = 0, time.monotonic()
+        """Until no more frames are drawn since a line of the log.
+
+        Ray goes on drawing while tiles, their maps of light or levels change. The
+        first figures after a jump may still tell of the time before it."""
         def rests():
-            nonlocal seen, since
-            groups = [g for _, g in self.levels(start)]
-            if len(groups) != seen:
-                seen, since = len(groups), time.monotonic()
-            time.sleep(.02)
-            figures = sum(line.startswith("stats ") for line in self.lines[start:]) > 1  # the first may come before the view asks for its tiles
-            return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3) and figures and gpu.land_complete("".join(self.lines))
+            time.sleep(.1)
+            figures = [line for line in self.lines[start:] if line.startswith("stats ")][1:]
+            return len(figures) > 1 and all(" fps 0.0 " in line for line in figures[-2:]) and gpu.land_complete("".join(self.lines))
         self.wait(rests, 300)
 
     def save(self, path):
