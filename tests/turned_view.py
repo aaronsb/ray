@@ -54,7 +54,7 @@ class Viewer:
         self.first = first
         ours, its = pty.openpty()
         self.lines = []
-        self.run = subprocess.Popen(["./build/ray", "--view", "--control-stdin", "--stats", "off", "--scene", str(scene)],
+        self.run = subprocess.Popen(["./build/ray", "--view", "--control-stdin", "--stats", "log", "--scene", str(scene)],
                                     env=gpu.environment(RAY_LOG_LEVELS="1", RAY_LOG_FRAMES="1", RAY_SAVE_FIRST=str(first)), stdin=subprocess.PIPE, stdout=its, stderr=its, text=True)
         os.close(its)
         threading.Thread(target=self.read, args=(ours,), daemon=True).start()
@@ -86,9 +86,7 @@ class Viewer:
         return sum(line.startswith("frame ") for line in self.lines[start:])
 
     def settle(self, start):
-        """Until the last frames since a line of the log ask for the same groups, or no more come.
-
-        Tiles may still be on their way before."""
+        """Until the forest is complete and the last frames since a line of the log ask for the same groups, or no more come."""
         seen, since = 0, time.monotonic()
         def rests():
             nonlocal seen, since
@@ -96,8 +94,9 @@ class Viewer:
             if len(groups) != seen:
                 seen, since = len(groups), time.monotonic()
             time.sleep(.02)
-            return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3)
-        self.wait(rests, 200)
+            figures = any(line.startswith("stats ") for line in self.lines[start:])
+            return seen > 60 and (len(set(groups[-40:])) == 1 or time.monotonic() - since > 3) and figures and gpu.land_complete("".join(self.lines))
+        self.wait(rests, 300)
 
     def save(self, path):
         path.unlink(missing_ok=True)
@@ -146,6 +145,11 @@ def turned(before, old, new):
     return moved[0], moved[1].point(lambda v: 255 * (v == 255))
 
 
+def in_sky(rest):
+    """Where the sky or a cloud is at rest, not too close to anything else."""
+    return rest.convert("L").filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v > 100))
+
+
 def dark_sky(first, rest, last, seen):
     """Pixels of the sky that are darker by more than 40 in the first frame.
 
@@ -159,7 +163,7 @@ def dark_sky(first, rest, last, seen):
             out = ImageChops.multiply(out, mask)
         return out.histogram()[255]
     first, gray = first.convert("L"), rest.convert("L")
-    sky = gray.filter(ImageFilter.MinFilter(9)).point(lambda v: 255 * (v > 100))
+    sky = in_sky(rest)
     nearby = ImageChops.lighter(gray, ImageChops.invert(sky)).filter(ImageFilter.MinFilter(31))
     than_rest, than_last = (ImageChops.subtract(image, first).point(lambda v: 255 * (v > 40)) for image in (nearby, last))
     patches = ImageChops.multiply(ImageChops.multiply(than_rest, than_last), seen).filter(ImageFilter.MinFilter(5))
@@ -167,13 +171,15 @@ def dark_sky(first, rest, last, seen):
 
 
 def dark_spots(first, rest):
-    """Pixels darker by more than 20, over 7 x 7 of them, than all within 9 x 9 at rest.
+    """Pixels between crowns that are darker by more than 20, over 7 x 7 of them, than all within 9 x 9 at rest.
 
     The mean takes out single leaves. Coarser splats mix what is side by side, so
-    they are never darker than the darkest nearby, as a hole is. Among crowns there
-    is no telling what the last picture knew about a place."""
+    they are never darker than the darkest nearby, as a hole is. Small clouds do
+    change their shape with their level, so the sky is left to dark_sky(). Among
+    crowns there is no telling what the last picture knew about a place."""
     a, b = (image.convert("L").filter(ImageFilter.BoxBlur(3)) for image in (first, rest))
-    return ImageChops.subtract(b.filter(ImageFilter.MinFilter(9)), a).point(lambda v: 255 * (v > 20)).histogram()[255]
+    dark = ImageChops.subtract(b.filter(ImageFilter.MinFilter(9)), a).point(lambda v: 255 * (v > 20))
+    return ImageChops.multiply(dark, ImageChops.invert(in_sky(rest))).histogram()[255]
 
 
 def test_first_frame(folder, moves=tuple(MOVES)):
@@ -253,8 +259,8 @@ def check(folder, source, moves):
             if place(name) == AMONG:
                 spots = dark_spots(first, rest)
                 print(f"{name}: {spots} pixels in dark spots", flush=True)
-                if spots > first.width * first.height / 50000:
-                    bad.append(f"{name} leaves dark spots of {spots} pixels")
+                if max(spots, new) > first.width * first.height / 50000:
+                    bad.append(f"{name} leaves dark spots of {spots} pixels, and {new} in the sky")
             if many := too_many(viewer, begin):
                 bad.append(f"{name} asked for {many} splats, and {MOST} fit")
             if place(name) == HIGH and (dark or new > sky / 200):
