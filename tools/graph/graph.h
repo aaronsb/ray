@@ -74,6 +74,8 @@ struct Kind {
     std::vector<Growth> growths = {};  // a name of one's own, without a kind, is of the first
 };
 struct Unit { std::string property, to, from; double times; }; // property: empty if it holds for all
+// What somebody may state: from least to most, and with open neither of the two.
+struct Range { double least = -HUGE_VAL, most = HUGE_VAL; bool open = false; };
 struct Column { std::string head, unit; bool left; std::function<std::string(Graph&, Entry&)> cell; std::string part = {}; };
 
 // All that a subject brings along. The names in it are its own.
@@ -84,6 +86,7 @@ struct Module {
     std::vector<Kind> kinds;
     std::vector<Rule> rules;
     std::vector<Unit> units;           // what a person may write, beside the units of the table
+    std::map<std::string, Range> ranges = {}; // of stated numbers. A property without one takes any
     std::string there;                 // the property that says whether an entry is there, or why not
     std::string order;                 // the property that sorts what grows out of one entry
     std::vector<std::string> placing;  // whoever states one of these wants the entry to be there

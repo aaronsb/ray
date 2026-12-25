@@ -90,6 +90,13 @@ struct Press {
     explicit operator bool() const { return command; }
 };
 Press pressed(const QKeySequence& key, const Here& here);
+// In the window of the picture, alone or with Shift. Keys with Ctrl or Alt
+// belong to the session and to the menus. Shift is held to run, so on foot a key
+// that has no meaning of its own with it counts as the plain one.
+Press pressedInView(QKeyCombination key, const Here& here);
+// Whether a press there means a plain key that the scene itself has given a
+// meaning, by the same rule.
+bool meansPlain(QKeyCombination key, Qt::Key plain, const Here& here);
 // The command of a key press, from the arguments that hold now. Empty if there are too few.
 QJsonArray pressArguments(const Press& press, const QJsonArray& now);
 QList<QKeySequence> shortcuts(const char* name); // Enter is on the keyboard twice

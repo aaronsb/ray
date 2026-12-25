@@ -24,6 +24,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QWindow>
 #include <utility>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
@@ -137,7 +138,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     scene->overrides = overrides;
     if (drafts)
         addDrafts(*scene);
-    const auto base = file.isEmpty() ? QDir::currentPath() : QFileInfo(file).absolutePath();
+    const auto base = !file.isEmpty() ? QFileInfo(file).absolutePath() : untitledFolder.isEmpty() ? QDir::currentPath() : untitledFolder;
     std::string reason;
     if (!SceneLoader::loadString(source.toStdString(), *scene, (base + "/").toStdString(), &reason))
         return error(tr("Scene error — %1").arg(QString::fromStdString(reason)));
@@ -177,6 +178,7 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
     values = std::move(nextValues);
     renderedSource = source;
     showInspector(info);
+    if (auto* fresh = direct ? qobject_cast<QWindow*>(next.get()) : nullptr) appear(*fresh);
     window = std::move(next);
     if (!direct) {
         auto* widget = qobject_cast<QWidget*>(window.get());
@@ -188,6 +190,18 @@ bool SceneSession::render(const QString& file, const QString& source, const Valu
         statusBar()->showMessage(tr("Preview updated"), 2500);
     }
     return true;
+}
+
+// Each scene of a bare window has a window of its own. It takes over the size
+// of the one before, and whether that is maximized or fills the screen. The
+// place on the screen is not included: Wayland does not let a program set it.
+void SceneSession::appear(QWindow& fresh) {
+    const auto* before = qobject_cast<QWindow*>(window.get());
+    const auto states = before ? before->windowStates() & ~Qt::WindowStates(Qt::WindowMinimized) : Qt::WindowNoState;
+    if (!windowed.isEmpty()) fresh.resize(windowed);
+    if (states == Qt::WindowNoState) return fresh.show();
+    fresh.setWindowStates(states);
+    fresh.setVisible(true); // show() would reset them
 }
 
 void SceneSession::browse(int offset) {
@@ -221,12 +235,19 @@ void SceneSession::browse(int offset) {
     open(dir.absoluteFilePath(files[(current + offset + files.size()) % files.size()]));
 }
 
-bool SceneSession::eventFilter(QObject*, QEvent* event) {
+bool SceneSession::eventFilter(QObject* object, QEvent* event) {
+    // When the desktop maximizes the window, its size changes before its state.
+    // So look once both are there.
+    if (direct && window && object == window.get() && (event->type() == QEvent::Resize || event->type() == QEvent::WindowStateChange))
+        QTimer::singleShot(0, object, [this, object] {
+            const auto* now = qobject_cast<QWindow*>(object);
+            if (now && object == window.get() && now->windowStates() == Qt::WindowNoState) windowed = now->size();
+        });
     if (event->type() != QEvent::KeyPress || QApplication::activeModalWidget())
         return false;
     auto* key = static_cast<QKeyEvent*>(event);
     // Workspace actions own their shortcuts. A standalone viewer has no menu bar.
-    if (!direct)
+    if (!direct || guest)
         return false;
     const auto press = commands::pressed(QKeySequence(key->keyCombination()), {});
     const QString name = press ? press.command->name : "";
@@ -253,7 +274,15 @@ bool SceneSession::refuse(const QString& why) {
     return false;
 }
 
+bool SceneSession::press(const QJsonArray& args) {
+    remark.clear();
+    const bool done = command(args);
+    if (!done && !remark.isEmpty()) say(remark);
+    return done;
+}
+
 void SceneSession::say(const QString& text) {
+    if (told) return told(text);
     printf("%s\n", qPrintable(text));
     fflush(stdout);
     if (!direct) statusBar()->showMessage(text, 8000);
@@ -286,7 +315,9 @@ bool SceneSession::command(const QJsonArray& args) {
     if (op == "scene") {
         const QDir root(QStringLiteral(RAY_SCENE_DIR));
         if (args.size() == 1) {
-            printf("%s", qPrintable(sceneList(root, path, columns ? columns() : 100)));
+            const auto list = sceneList(root, path, columns ? columns() : 100);
+            if (told) return told(list), true;
+            printf("%s", qPrintable(list));
             fflush(stdout);
             if (!direct) statusBar()->showMessage(tr("The terminal lists the scenes"), 8000);
             return true;
@@ -926,8 +957,8 @@ void SceneSession::addExposureControls(QVBoxLayout* layout) {
     updateExposure(exposureStops, eyesAdapt);
 }
 
-void SceneSession::updateExposure(float stops, bool adapts) {
-    exposureStops = stops, eyesAdapt = adapts;
+void SceneSession::updateExposure(float stops, bool adapts, std::optional<bool> centered) {
+    exposureStops = stops, eyesAdapt = adapts, meterCentered = centered.value_or(meterCentered);
     if (!panel) return;
     if (auto* box = panel->findChild<QCheckBox*>("eye-adapts")) box->setChecked(adapts);
     if (auto* value = panel->findChild<QDoubleSpinBox*>("exposure")) {
