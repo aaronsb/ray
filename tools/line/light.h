@@ -12,6 +12,7 @@ class LightPane : public QWidget {
     ~LightPane() override;
     std::function<void(QMenu&)> more;
     std::function<void(const QString&)> trouble;
+    std::function<void(const QSize&)> drawn; // the size of a new figure
     void draw();
     void front(bool is); // Qt calls a pane behind another one visible, too
 
