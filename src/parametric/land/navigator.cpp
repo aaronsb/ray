@@ -91,15 +91,15 @@ Panel navigatorAt(const PanelPlace& place) {
     const char *climate = "climate.cpp", *standpoint = "standpoint.cpp";
     Panel out{balance + (frozen ? " that never melts" : crosses ? " that freezes and melts by year" : " that never freezes"), {}, {}, phasesOf(year, here.warmth, dew, air), {}};
     // The needs of plants are in these classes, so they stand below the class of the matter.
-    if (const auto kind = here.kind(); kind != Koppen::None) out.rows.push_back({"Köppen and Geiger", std::string(nameOf(kind)) + ", " + wordsOf(kind), climate});
+    if (const auto kind = here.kind(); kind != Koppen::None) out.rows.push_back({"Köppen", std::string(nameOf(kind)) + ", " + wordsOf(kind), climate});
     out.rows.insert(out.rows.end(), {
-        {"What falls", number("%.0f mm of water a year", here.rain) + (frozen ? "" : wet ? ", more than the light can lift" : ", less than the light could lift"), "climate.cpp, balance standpoint.cpp"},
+        {"What falls", number("%.0f mm of water a year", here.rain) + (frozen ? "" : wet ? ", more than the light can lift" : ", less than the light could lift"), "climate.cpp, standpoint.cpp"},
         {"Lines it crosses", crosses ? "0 °C twice a year" : "none, by the means of the months", climate},
         {"Swing", number("%.0f degrees, ", *warm - *cold) + number("%.0f to ", *cold) + number("%.0f °C", *warm), climate},
         {"Air", stand.keeps > 1 ? "evens out the day, since it keeps its warmth for " + number("%.0f days", stand.keeps) : "does not even out the day", standpoint},
         {"Heat", stand.heat == Standpoint::Heat::Star ? "from the star" : stand.heat == Standpoint::Heat::Below ? "from below" : "from the star and from below", standpoint},
-        {"Dew point", number("%.0f degrees below the warmth. Air that rises is full ", dew) + number("about %.0f m up", std::round(dew * 12.5) * 10), climate},
-        {"Forest", "by height and slope, up to about 1,350 m. It does not ask the climate", "planet.cpp"},
+        {"Dew point", number("%.0f degrees below the warmth. Rising air is full ", dew) + number("about %.0f m up", std::round(dew * 12.5) * 10), climate},
+        {"Forest", "by height and slope, not by climate", "planet.cpp"},
         {"Ground", number("%.0f m above the zero level", ground), "planet.cpp"}});
     out.note = "For the ground below the camera.";
     return out;

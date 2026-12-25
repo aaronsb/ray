@@ -28,7 +28,7 @@ int main() {
         return std::string();
     };
     check(start.title == "Dry, with rain of water that freezes and melts by year", "the class of the start speaks of matter alone");
-    check(valueOf(start, "Köppen and Geiger") == "BSk, cold steppe", "and that of the plants, below it, is a cold steppe, since the planet has no sea");
+    check(valueOf(start, "Köppen") == "BSk, cold steppe", "and that of the plants, below it, is a cold steppe, since the planet has no sea");
     check(valueOf(start, "Lines it crosses") == "0 °C twice a year", "it freezes in winter");
 
     // The panel says what the climate says, and draws it.
@@ -40,7 +40,7 @@ int main() {
         const auto here = Climate(world).at(up, world.height(up, 2));
         const auto year = here.year().warmth;
         const auto [cold, warm] = std::minmax_element(year.begin(), year.end());
-        check(valueOf(panel, "Köppen and Geiger").rfind(std::string(nameOf(here.kind())) + ", ", 0) == 0, "Köppen's class is that of the climate");
+        check(valueOf(panel, "Köppen").rfind(std::string(nameOf(here.kind())) + ", ", 0) == 0, "Köppen's class is that of the climate");
         check((panel.title.find("never melts") != std::string::npos) == (*warm < 0) && (panel.title.find("never freezes") != std::string::npos) == (*cold > 0), "the class names the lines that the months cross");
         if (!panel.chart) { check(false, "there is a chart"); continue; }
         const auto& c = *panel.chart;

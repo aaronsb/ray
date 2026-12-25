@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <future>
@@ -65,13 +66,20 @@ class ChartView : public QWidget {
         };
         p.setPen(ink);
         for (const auto& a : c.areas) middle(at(a.label), text(a.name));
+        // Beside the point or above it, wherever the name fits and meets no other.
+        std::vector<QRectF> taken;
         for (const auto& m : c.marks) {
-            p.setPen(Qt::NoPen), p.setBrush(QColor(QRgb(m.color))), p.drawEllipse(at(m.at), 5, 5);
-            p.setBrush(Qt::NoBrush), p.setPen(QColor(QRgb(m.color)));
             const QPointF q = at(m.at);
-            const double w = fontMetrics().horizontalAdvance(text(m.name));
-            if (q.y() > in.center().y() && q.x() + w + 14 < in.right()) p.drawText(q + QPointF(10, line / 3.), text(m.name));
-            else middle(q + QPointF(0, -10), text(m.name));
+            const QString name = text(m.name);
+            const double w = fontMetrics().horizontalAdvance(name), h = line;
+            const QRectF right(q.x() + 10, q.y() - h / 2, w, h), left(q.x() - 10 - w, q.y() - h / 2, w, h), above(q.x() - w / 2, q.y() - 8 - h, w, h), below(q.x() - 12, q.y() + 8, w, h);
+            const bool low = q.y() > in.center().y();
+            QRectF spot = low ? below : above;
+            for (const auto& r : low ? std::array{right, below, left, above} : std::array{above, below, right, left})
+                if (in.contains(r) && std::none_of(taken.begin(), taken.end(), [&](const QRectF& t) { return t.intersects(r); })) { spot = r; break; }
+            taken.push_back(spot);
+            p.setPen(Qt::NoPen), p.setBrush(QColor(QRgb(m.color))), p.drawEllipse(q, 5, 5);
+            p.setBrush(Qt::NoBrush), p.setPen(QColor(QRgb(m.color))), p.drawText(spot, Qt::AlignCenter | Qt::TextDontClip, name);
         }
         p.setClipping(false);
         p.setPen(frame), p.drawRect(in);
@@ -139,15 +147,12 @@ class PanelView : public QWidget {
         while (auto* item = rows.takeAt(0)) delete item->widget(), delete item;
         for (int k = 0; k < int(panel.rows.size()); ++k) {
             const auto& r = panel.rows[size_t(k)];
-            auto *name = new QLabel(text(r.name)), *value = new QLabel(text(r.value)), *from = new QLabel(text(r.from));
-            QFont bold = font(), small = font();
-            bold.setBold(true), value->setFont(bold), small.setPointSizeF(.8 * small.pointSizeF()), from->setFont(small);
-            from->setForegroundRole(QPalette::PlaceholderText);
+            auto *name = new QLabel(text(r.name)), *value = new QLabel("<b>" + text(r.value).toHtmlEscaped() + "</b> <small>" + text(r.from).toHtmlEscaped() + "</small>");
+            value->setTextFormat(Qt::RichText), value->setTextInteractionFlags(Qt::TextSelectableByMouse);
             int column = 0;
-            for (auto* l : {name, value, from}) l->setWordWrap(true), l->setAlignment(Qt::AlignTop), rows.addWidget(l, k, column++);
-            value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            for (auto* l : {name, value}) l->setWordWrap(true), l->setAlignment(Qt::AlignTop), rows.addWidget(l, k, column++);
         }
-        rows.setColumnStretch(0, 2), rows.setColumnStretch(1, 5), rows.setColumnStretch(2, 2);
+        rows.setColumnStretch(0, 1), rows.setColumnStretch(1, 4);
         chart.chart = panel.chart, chart.setVisible(bool(panel.chart)), chart.update();
     }
 };
@@ -159,7 +164,7 @@ void addPanels(QMainWindow* window, QMenu* menu, std::function<QString()> addres
         auto* dock = new QDockWidget(text(source.name), window);
         dock->setObjectName(text(source.id) + "Dock");
         auto* scroll = new QScrollArea;
-        scroll->setWidgetResizable(true), scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true), scroll->setFrameShape(QFrame::NoFrame), scroll->setMinimumWidth(360);
         scroll->setWidget(new PanelView(source, address));
         dock->setWidget(scroll);
         window->addDockWidget(Qt::RightDockWidgetArea, dock);
