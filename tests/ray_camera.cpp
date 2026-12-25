@@ -52,6 +52,9 @@ View levelled(const Vec& up, double heading, double down) {
     const Vec ahead = sum({}, -std::cos(heading), f.axis[2]), level = sum(ahead, std::sin(heading), f.axis[0]); // north, then east
     return {sum(sum({}, std::cos(down), level), -std::sin(down), up), cross(level, up)};
 }
+Vec narrowed(const QVector3D& v) { return {v.x(), v.y(), v.z()}; }
+// The same direction in the axes of a frame that stands there.
+Vec levelledIn(double heading, double down) { return {std::cos(down) * std::sin(heading), -std::sin(down), -std::cos(down) * std::cos(heading)}; }
 } // namespace
 
 int main() {
@@ -203,10 +206,32 @@ int main() {
             return near;
         };
         const auto out = apart({11.23e6, 3.84e6, 13.27e6}, {-.5571, -.5065, -.6583}, "From 22,000 km");
-        check(std::abs(out.right().y()) < 1e-3f, "far out the y of the scene is up");
+        check(std::abs(out.right().y()) < 1e-3f, "where there is no horizon the y of the scene is up");
         const auto coast = apart({-809065.24, -225594.89, -1472798.11}, {.518, -.1165, -.8468}, "At a coast");
         check(std::abs(dot(coast.worldUp(), cross(unit(coast.world()), coast.worldForward()))) < 1e-4, "near the ground the horizon is level");
         apart({0, 900, 0}, {.001, -1, .0005}, "Straight down at the start");
+        // Every other view is level, however steep and wherever it stands, and a
+        // small turn of the target does not spin it.
+        const auto lean = [](const RayCamera& c) {
+            const Vec look = c.worldForward();
+            return between(cross(look, c.worldUp()), cross(look, unit(c.world())));
+        };
+        const auto orbit = from({-2011458.15, 4738855.78, 1350844.81}, {242.66, -878.77, -408.8}, 1000); // of scenes/planet/continents.scene
+        printf("The viewpoint orbit leans by %.2g degrees\n", lean(orbit) / degree);
+        check(lean(orbit) < .01 * degree, "the viewpoint far out is level");
+        double most = 0, spun = 0;
+        for (const double height : {500., 3e5, 5e6})
+            for (const Vec& over : places())
+                for (const double down : {75., 80., 85., 88.})
+                    for (int turn = 0; turn < 12; ++turn) {
+                        const auto here = LandFrame::above(over);
+                        const Vec at = narrowed(start.toScene(sum(here.at, height, here.axis[1])));
+                        RayCamera pair[2];
+                        for (int k : {0, 1}) pair[k] = from(at, narrowed(start.fromScene(here, narrow(levelledIn(turn * M_PI / 6 + .1 + k * .002, down * degree)))), 1000);
+                        most = std::max(most, lean(pair[0])), spun = std::max(spun, between(pair[0].worldUp(), pair[1].worldUp()));
+                    }
+        printf("Steep views all over the ball lean by up to %.2g degrees, and .11 degrees more to the side turn them by up to %.2g\n", most / degree, spun / degree);
+        check(most < .5 * degree && spun < 2 * degree, "steep views are level, and do not spin");
     }
 
     // A camera that rests keeps every bit, also when the scene follows it.
