@@ -223,6 +223,65 @@ def by_socket(folder):
         until(lambda: {"changed": "at", "to": "star"} in late.heard(), "one who leaves takes the others along")
 
 
+def ended(lines):
+    """The entries for people, once their commands are done, each as it was last."""
+    return list({e["id"]: e for e in all_of(lines, "entry") if e["done"]}.values())
+
+
+def entries(folder):
+    # Beside the whole answer, which a script needs, stand a summary and the values as data.
+    lines = script("state star.mass 0.6 sun\nundo\nstate p12.mass\n2\nat p4\nnonsense\nhelp\nstate p5.mass 3000\n", "--shown", "p12", code=1)
+    less, back, own, look, wrong, words, push = ended(lines)
+    assert less["summary"] == "star G to K, p12 light 0.99 to 0.13, water frozen" and less["by"] == "" and less["command"] == "state star.mass 0.6 sun", less["summary"]
+    assert "star.class: G -> K" in "\n".join(all_of(lines, "said")), "a script does not get the whole answer any more"
+    table = less["details"]
+    rows = table["rows"]
+    assert table["columns"] == ["body", "value", "before", "after"] and ["star", "class", "G", "K"] in rows[:table["first"]] and ["p12", "water", "may be liquid", "frozen"] in rows[:table["first"]]
+    assert {r[0] for r in rows[:table["first"]]} == {"star", "p12"} and len({tuple(r[:2]) for r in rows}) == len(rows) > 100
+    # What the summary leaves out: all but the class, the light, the water, and the mass that was stated.
+    assert less["more"] == len(rows) - 4 and table["bodies"] == len({r[0] for r in rows[table["first"]:]})
+    first, second = changed(lines, "bodies")[:2]
+    here = lambda bodies, id, name: next(b for b in bodies if b["id"] == id)[name]["value"]
+    assert all(here(first, id, name) != here(second, id, name) for id, name, *_ in rows), "a value is told that did not change"
+    assert back["summary"] == "star K to G, p12 light 0.13 to 0.99, water may be liquid", back["summary"]
+    assert own["command"] == "state p12.mass 2" and "refused" not in own, own
+    assert look["summary"] == "looks at p4, with 3 around it" and "view" not in look and "\nbody" in look["details"]["text"]
+    assert "no word nonsense" in wrong["refused"] and "summary" not in wrong
+    assert words["open"] and "state BODY.PROPERTY VALUE" in words["details"]["text"]
+    assert "p5" in push["summary"], push["summary"]
+    lines = script("state star.mass 0.6 sun\nshow 1\nshow\nshow 99\n", code=1)
+    assert "may be liquid" in ended(lines)[1]["details"]["text"]
+    assert all_of(lines, "said")[-1].count("\n") > 100 and "no answer 99" in all_of(lines, "refused")[-1]
+
+    with Whole(folder) as whole:
+        pane, other = Visitor(folder / "s", "navigator"), Visitor(folder / "s", "other")
+        until(lambda: pane.heard(), "nothing to begin with")
+        # What a hand drags is one entry that changes, from what was there before the hand came.
+        for k in range(1, 6):
+            pane.send(f"@light set exposure camera -{k}")
+        until(lambda: any(e["command"] == "set exposure camera -5" for e in ended(other.heard())), "a pane's setting does not arrive")
+        drag, = ended(other.heard())
+        assert drag["by"] == "light" and drag["summary"] == "exposure camera, -5 stops" and drag["details"]["rows"] == [["exposure", "as at first", "camera -5"]], drag
+        assert drag["details"]["commands"] == ["set exposure camera -5"]
+        assert {"line": "set exposure camera -5", "from": "navigator"} in other.heard(), "the mark of the pane stays in the command"
+        # A moved view does not come between two settings. Another pane, or somebody who types, does.
+        pane.send("@system pan 3"), pane.send("@system pan 4"), pane.send("@light set mapping vegetation")
+        until(lambda: len(ended(other.heard())) == 2 and "mapping" in ended(other.heard())[0]["summary"], "two settings of one pane are not one entry")
+        drag, view = ended(other.heard())
+        assert drag["summary"] == "exposure camera, -5 stops, mapping vegetation" and view["view"] and view["summary"].startswith("strip moved to p") and view["command"] == "pan 4", (drag, view)
+        whole.type("set exposure eye")
+        until(lambda: len(ended(other.heard())) == 3, "typing does not begin another entry")
+        pane.send("@light set exposure fixed")
+        until(lambda: len(ended(other.heard())) == 4, "a pane goes on with an entry although somebody typed meanwhile")
+        assert ended(other.heard())[3]["details"]["rows"] == [["exposure", "eye", "fixed"]]
+        # An empty line repeats what somebody typed, and not what a pane did.
+        whole.type("")
+        until(lambda: len(ended(other.heard())) == 5 and ended(other.heard())[4]["command"] == "set exposure eye", "an empty line repeats what a pane did")
+        late = Visitor(folder / "s", "late")
+        now = until(lambda: late.heard(), "nothing for somebody who comes late")[0]["now"]
+        assert [e["id"] for e in now["entries"]] == [1, 2, 3, 4, 5] and now["entries"] == ended(other.heard()), "who comes late sees other entries"
+
+
 def with_windows(folder):
     with Whole(folder, "--navigator", "--scene", "continents") as whole:
         until(lambda: whole.pids("ray") and whole.pids("window"), "the two did not start")
@@ -417,6 +476,15 @@ def in_a_terminal(pictures):
     shows(b"p4.m1", "Tab shows no names")
     os.write(screen, b"1\r")
     shows(b"> at p4.m1\r\n", "the line is not run")
+    # An answer is short here, and says how one gets all of it.
+    os.write(screen, b"state star.mass 0.6 sun\r")
+    shows(b"star G to K", "no summary")
+    shows(b"more   show 3", "it does not say how to see the rest")
+    assert b"-> K" not in seen, "the whole answer stands there as well"
+    os.write(screen, b"show 3\r")
+    shows(b"luminosity", "show does not show the values")
+    os.write(screen, b"undo\r")
+    shows(b"star K to G", "undo has no summary")
     os.write(screen, b"state\r")
     shows(b"state which body?", "no question")
     os.write(screen, b"\x1b")
@@ -430,7 +498,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, with_windows, two_navigators, killed):
+    for part in (by_socket, entries, with_windows, two_navigators, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")

@@ -17,12 +17,15 @@ add_subdirectory(${LOOKS} looks)
 
 # These three files are Ray's. README.md says what else ties this folder to it.
 set(SHARED ${ROOT}/src/apps/ray/commands.cpp ${ROOT}/src/apps/ray/terminal.cpp ${ROOT}/src/apps/ray/stats.cpp)
-add_executable(ray_line main.cpp line.cpp filter.cpp mapping.cpp settings.cpp ray.cpp screen.cpp ${SHARED})
+add_executable(ray_line main.cpp line.cpp entries.cpp filter.cpp mapping.cpp settings.cpp ray.cpp screen.cpp ${SHARED})
 target_compile_definitions(ray_line PRIVATE LINE_ROOT="${ROOT}" RAY_SCENE_DIR="${ROOT}/scenes")
 target_link_libraries(ray_line PRIVATE looks Qt6::Gui Qt6::Network)
-add_executable(ray_navigator window.cpp panes.cpp)
+add_executable(ray_navigator window.cpp panes.cpp past.cpp)
 target_link_libraries(ray_navigator PRIVATE Qt6::Widgets Qt6::Network)
 add_dependencies(ray_line system ray_navigator)
+add_executable(past_test past_test.cpp past.cpp)
+target_link_libraries(past_test PRIVATE Qt6::Widgets Qt6::Network)
+add_test(NAME past COMMAND past_test)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
