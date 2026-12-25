@@ -18,7 +18,7 @@ layout(push_constant) uniform View {
     vec3 x; uint pass;
     vec3 y; float gain;
     vec3 z; uint meshes;
-    vec4 plane; // light from all around, and by how much of its spread a puff is lit before its middle
+    vec4 plane; // light from all around, by how much of its spread a puff is lit before its middle, and what is the same for all puffs: 1 reach and depth, 2 color
 } view;
 
 // What the light and the air need of ray.comp.
@@ -83,7 +83,9 @@ void main() {
         vec2 at = (gl_FragCoord.xy-.5*vec2(view.width,view.height))/view.focal;
         vec3 ahead = view.forward+at.x*view.right+at.y*view.down, dir = normalize(ahead);
         uint kind = uint(c.z+.5);
+        if (view.plane.z > 0.) c.xy = vec2(0.,1.);
         c = displayRGB(throughAir(cloudLight(view.eye+lit.x*ahead,dir,c.x,kind >= 16u ? 0. : 1.,c.y,kind & 15u),dir,lit.y));
+        if (view.plane.z > 1.) c = vec3(.75);
     }
     rgb = vec4(a*c,covers);
     float unit = surface.y < -1.5 ? 1./2048. : 1.;

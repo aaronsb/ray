@@ -48,6 +48,8 @@ constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT
 // Trial: 0 lights a cloud once for each puff, above 0 at each pixel, so many
 // spreads before the middle of the puff.
 const float cloudFront = qEnvironmentVariable("RAY_CLOUD_LIGHT").toFloat();
+// 1 gives all puffs the same reach and depth in that light, 2 the same color.
+const float cloudEven = qEnvironmentVariable("RAY_CLOUD_EVEN").toFloat();
 
 // packPrimaryNormal in primary.glsl
 void check(VkResult result) {
@@ -2051,7 +2053,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.forward = m_camera.forward();
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
-    v.plane = {pc.skyAmbient, cloudFront, 0, 0};
+    v.plane = {pc.skyAmbient, cloudFront, cloudEven, 0};
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);

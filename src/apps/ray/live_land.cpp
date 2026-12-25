@@ -126,8 +126,13 @@ RayRenderer::LiveLand::LiveLand(RayRenderer& renderer, int64_t seed, const std::
             cloudMiddles.push_back((lo + hi) / 2);
             SplatLevels built;
             built.build(pieces, packNormal);
+            // Trial: with RAY_CLOUD_PUFFS=1000 the shadow map takes finer clouds.
+            static const uint32_t most = qEnvironmentVariable("RAY_CLOUD_PUFFS", "200").toUInt();
+            fprintf(stderr, "cloud %zu levels:", cloudSketches.size());
+            for (const auto& level : built.levels) fprintf(stderr, " %u", level.count);
+            fprintf(stderr, "\n");
             for (const auto& level : built.levels)
-                if (level.count <= 200) {
+                if (level.count <= most) {
                     cloudSketches.emplace_back(built.splats.begin() + level.first, built.splats.begin() + level.first + level.count);
                     break;
                 }
