@@ -61,7 +61,7 @@ def lose(viewer, file):
 def test_lost_card(folder):
     """With bodies on the land, whose shaders are ready."""
     file = folder / "lost"
-    with Viewer(meadow(folder), ["--stats", "log"], RAY_TEST_RELEASE=str(file), RAY_LOG_DEVICE="1") as viewer:
+    with Viewer(meadow(folder), "--stats", "log", RAY_TEST_RELEASE=str(file), RAY_LOG_DEVICE="1") as viewer:
         shaders(viewer)
         empty = settled(viewer, folder / "empty.png")
         for _ in range(3):

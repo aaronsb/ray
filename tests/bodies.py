@@ -250,7 +250,7 @@ def test_throw(viewer, folder):
 
 
 def run(scene, folder, tests):
-    with Viewer(scene, ["--stats", "log"]) as viewer:
+    with Viewer(scene, "--stats", "log") as viewer:
         try:
             shaders(viewer)
             for test in tests:

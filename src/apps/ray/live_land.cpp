@@ -983,7 +983,8 @@ void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, co
     // A sun straight above casts next to no shadow, to any side.
     const double flat_ = std::hypot(double(sx), double(sz)), level = std::max(1e-3, flat_), dx = flat_ < 1e-3 ? 1 : sx / level, dz = flat_ < 1e-3 ? 0 : sz / level, fall = sy / level;
     const double x = std::floor(around.x() / 768) * 768, z = std::floor(around.z() / 768) * 768; // whole cells of the widest grid
-    to[0] = float(x), to[1] = float(z), to[2] = float(finest), to[3] = 1;
+    to[0] = float(x), to[1] = float(z), to[2] = float(finest);
+    float highest = 1; // more than 0 says that there is such a map
     std::vector<std::vector<float>> height(grids, std::vector<float>(size_t(n) * n, -1e6f)), shadow(grids);
     std::vector<std::future<void>> work;
     for (int grid = 0; grid < grids; ++grid)
@@ -1059,8 +1060,9 @@ void RayRenderer::LiveLand::fillHills(const std::vector<const Node*>& ground, co
                 s[size_t(j) * n + i] = float(std::max(-1e6, top - step * fall));
             }
         }
-        for (size_t k = 0; k < s.size(); ++k) to[4 + 4 * (size_t(grid) * n * n + k)] = s[k];
+        for (size_t k = 0; k < s.size(); ++k) to[4 + 4 * (size_t(grid) * n * n + k)] = s[k], highest = std::max(highest, s[k]);
     }
+    to[3] = highest;
 }
 
 // All clouds in view, as few Gaussians each.
