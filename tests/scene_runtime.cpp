@@ -23,6 +23,7 @@
 #include <QTextBlock>
 #include <QTreeWidget>
 #include <QToolButton>
+#include <clocale>
 #include <cstdio>
 
 #define CHECK(expr)                                                                                          \
@@ -104,49 +105,49 @@ int main(int argc, char** argv) {
     for (float out : {0.f, 900.f, 7e3f, 4e5f, 2.2e7f, 4e8f})
         for (int k = 0; k < 48; ++k) {
             RayCamera far;
-            far.distance = 6.4f;
-            far.azimuth = .7f * k, far.elevation = 1.4f * std::sin(2.1f * k);
-            far.targetX = out * std::cos(1.3f * k), far.targetY = out * std::sin(.9f * k), far.targetZ = out * std::sin(1.3f * k);
+            const QVector3D target(out * std::cos(1.3f * k), out * std::sin(.9f * k), out * std::sin(1.3f * k));
+            far.circle(target, 6.4f, .7f * k, 1.4f * std::sin(2.1f * k));
             QVector3D eye;
             far.getPosition(eye[0], eye[1], eye[2]);
             CHECK(((far.aim() - eye).normalized() - far.forward()).length() < 2e-4f);
-            CHECK(out > 900 || far.aim() == QVector3D(far.targetX, far.targetY, far.targetZ));
+            CHECK(out > 900 || far.aim() == target);
         }
 
     RayCamera camera;
-    camera.azimuth = 0;
+    camera.circle({0, 1, 0}, 18, 0, .5f);
     camera.pan(3, -4);
-    CHECK(camera.targetX > 0 && camera.targetZ < 0 && camera.targetY == 1);
+    CHECK(camera.target().x() > 0 && camera.target().z() < 0 && camera.target().y() == 1);
     const auto ground = camera;
     camera.pan(3, -4, true);
-    CHECK(camera.targetX == ground.targetX && camera.targetZ == ground.targetZ && camera.targetY > 1);
+    CHECK(camera.target().x() == ground.target().x() && camera.target().z() == ground.target().z() && camera.target().y() > 1);
     camera.pan(-3, 8, true);
-    CHECK(camera.targetY < 1);
-    auto y = camera.targetY;
+    CHECK(camera.target().y() < 1);
+    auto y = camera.target().y();
     camera.screenPan(0, 12, 600);
-    CHECK(camera.targetY > y);
+    CHECK(camera.target().y() > y);
     const auto start = camera;
     float eyeX, eyeY, eyeZ;
     camera.orbit(90);
     camera.getPosition(eyeX, eyeY, eyeZ);
-    CHECK(std::abs(eyeZ - start.targetZ) < 1e-5 && eyeX > start.targetX);
+    CHECK(std::abs(eyeZ - start.target().z()) < 1e-5 && eyeX > start.target().x());
     for (int step = 0; step < 720; ++step) {
         camera.orbit(-.5f);
         float x, y, z;
         camera.getPosition(x, y, z);
-        CHECK(y == eyeY && std::abs(std::hypot(x-start.targetX, y-start.targetY, z-start.targetZ)
-                                    - start.distance) < 1e-5);
+        CHECK(y == eyeY && std::abs(std::hypot(x-start.target().x(), y-start.target().y(), z-start.target().z())
+                                    - start.distance()) < 1e-5);
     }
     camera.orbit(-90);
-    CHECK(std::abs(camera.azimuth - start.azimuth) < 1e-4);
-    camera.elevation = 1.54f;
+    CHECK((camera.forward() - start.forward()).length() < 1e-4);
+    camera.circle({0, 1, 0}, 18, .4f, 1.54f);
+    const float down = camera.forward().y();
     camera.orbit(1);
-    CHECK(camera.elevation == 1.54f);
+    CHECK(camera.forward().y() == down);
     {
         RayCamera view;
-        view.azimuth = view.elevation = 0;
+        view.circle({0, 1, 0}, 18, 0, 0);
         CHECK(view.sweep(0,24) == view);
-        CHECK(view.sweep(1,24).elevation > 0 && view.sweep(1,24).distance > view.distance);
+        CHECK(view.sweep(1,24).forward().y() < 0 && view.sweep(1,24).distance() > view.distance());
         CHECK(QVector3D::dotProduct(view.forward(),view.sweep(12,24).forward()) < -.999f);
         SplatHit hits[16];
         for (auto& hit : hits) hit = {4,0,1,0}; // +Z
@@ -928,6 +929,69 @@ int main(int argc, char** argv) {
         }
         std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
         CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        // Numbers as people write them, and a message that finds what is no number.
+        {
+            const auto rises = [](const std::string& elevation, std::string* why) {
+                parametric::SceneData scene;
+                why->clear();
+                const bool good = parametric::SceneLoader::loadString("; numbers\n(sun (azimuth 218)\n (elevation " + elevation + "))", scene, "", why);
+                return good ? parametric::SExpParser(elevation).parse().asNumber() : -1e9;
+            };
+            const auto numbers = [&]() -> int {
+                for (const auto& [text, value] : {std::pair{"0.5", .5}, {".5", .5}, {"-.5", -.5}, {"+.5", .5}, {"-0.5", -.5}, {"+12", 12.}, {"7.", 7.}}) {
+                    CHECK(rises(text, &why) == value);
+                    CHECK(why.empty());
+                }
+                CHECK(parametric::Mesh::mapFile("-o .5 -s 0.5 1.5 1 my stone.png") == "my stone.png");
+                return 0;
+            };
+            CHECK(numbers() == 0);
+            // Qt takes over the language of the system, and some write 0,5.
+            const std::string before = std::setlocale(LC_ALL, nullptr);
+            if (std::setlocale(LC_ALL, "de_DE.utf8") || std::setlocale(LC_ALL, "fr_FR.utf8")) CHECK(numbers() == 0);
+            else std::puts("No German or French locale here, so nobody checks that numbers keep their point there");
+            std::setlocale(LC_ALL, before.c_str());
+            for (const auto& [text, expected] : {std::pair{"low", "Line 3: expected a number, not \"low\""}, {"\"0.5\"", "Line 3: expected a number, not \"0.5\""},
+                                                 {"-.", "Line 3: expected a number, not \"-.\""}, {"1.2.3", "Line 3: \"1.2.3\" is no number"},
+                                                 {".5e1", "Line 3: \".5e1\" is no number"}, {"1e-3", "Line 3: \"1e-3\" is no number"}, {"5deg", "Line 3: \"5deg\" is no number"},
+                                                 {"+5x", "Line 3: \"+5x\" is no number"}, {"5-3", "Line 3: \"5-3\" is no number"}, {"0,5", "Line 3: \"0,5\" is no number"}}) {
+                CHECK(rises(text, &why) == -1e9);
+                if (why != expected) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
+                CHECK(why == expected);
+            }
+            // The same for forms that check their parts themselves.
+            const auto folder = garden.path().toStdString();
+            std::ofstream(folder + "/broken.inc") << "\n\n(let up 1.2.3)\n";
+            std::ofstream(folder + "/word.inc") << "\n\n(let up low)\n";
+            std::ofstream(folder + "/kinds.inc") << "\n\n\n\n(choice kind low high)\n";
+            for (const auto& [text, expected] : {std::pair<std::string, std::string>{"\n(camera (at low 1 2) (target 0 0 0))", "Line 2: expected a number, not \"low\""},
+                                                 {"\n(let up low)", "Line 2: expected a number, not \"low\""},
+                                                 {"\n(let up\n (+ 1 low))", "Line 3: expected a number, not \"low\""},
+                                                 {"\n(material 5 (type diffuse))", "Line 2: expected a name, not \"5\""},
+                                                 {"\n(sun (5 3))", "Line 2: expected a name, not \"5\""},
+                                                 {"(include \"" + folder + "/broken.inc\")", "broken.inc, line 3: \"1.2.3\" is no number"},
+                                                 {"(include \"" + folder + "/word.inc\")", "word.inc, line 3: expected a number, not \"low\""},
+                                                 {"(include \"" + folder + "/kinds.inc\")\n\n(sun (elevation $kind))", "Line 3: expected a number, not \"low\""}}) {
+                parametric::SceneData scene;
+                why.clear();
+                CHECK(!parametric::SceneLoader::loadString(text, scene, "", &why));
+                if (why != expected) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text.c_str());
+                CHECK(why == expected);
+            }
+            // The reader names what lacks a part.
+            why.clear();
+            try {
+                parametric::SExpParser("(elevation)").parse()[1].asNumber();
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            CHECK(why == "Line 1: something is missing at the end of (elevation)");
+            // Signs that stand alone still add and subtract.
+            for (const char* sum : {"(+ 1 .5)", "(- 2 .5)", "(+ +1 (- -.5))"}) {
+                parametric::SceneData scene;
+                CHECK(parametric::SceneLoader::loadString(std::string("(let up ") + sum + ")\n(sun (elevation $up))", scene, "", &why));
+            }
+        }
         // A second planet adds what the first left open, and nothing twice.
         {
             const std::string stuff = "(substance ash (scatter 0.1 0.1 0.1) (absorb 0.2 0.2 0.2))", cloudy = around + " " + stuff + " (planet (weather storm) (cover 0.4) (substance ash))";
@@ -1245,6 +1309,46 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(&session, &next);
     app.processEvents();
     CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    // A viewer that cannot close yet keeps its scene until it can. Of several
+    // wishes the last one counts.
+    bool compiling = true;
+    session.busy = [&] { return compiling; };
+    const auto pass = [&](int milliseconds) {
+        QTimer::singleShot(milliseconds, &app, [&] { app.exit(); });
+        app.exec();
+    };
+    CHECK(session.open("scenes/optics/lens-study.scene") && session.open("scenes/optics/glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 3 && session.path.endsWith("lighting.scene"));
+    compiling = false;
+    pass(600);
+    CHECK(loads == 4 && session.path.endsWith("glass-sphere.scene"));
+    pass(300);
+    CHECK(loads == 4);
+    // One scene after another by name, in one session. What does not fit one
+    // scene, or does not load, leaves the open one as it is.
+    for (const char* name : {"planet", "pendant", "Meadow"}) {
+        const int before = loads;
+        const QPointer<QWidget> old = viewer;
+        CHECK(session.command({"scene", name}) && loads == before + 1 && !old && viewer);
+    }
+    CHECK(session.path.endsWith("planet/cornell-meadow.scene"));
+    {
+        const int before = loads;
+        CHECK(session.run("scene weather").startsWith("weather could be weather-") && session.run("scene pendnat").contains("Did you mean pendant"));
+        CHECK(session.run("scene qqqqqqqqqq").endsWith("Type scene for the list."));
+        CHECK(session.run("scene").isEmpty() && session.command({"scene"}) && !session.command({"scene", 7}));
+        session.here = [] { commands::Here h; h.exporting = true; return h; };
+        CHECK(session.run("scene pendant").contains("cancel-export"));
+        session.here = nullptr;
+        QTemporaryDir folder;
+        const auto broken = folder.filePath("broken.scene");
+        QFile file(broken);
+        CHECK(file.open(QIODevice::WriteOnly) && file.write("(nothing\n") > 0);
+        file.close();
+        CHECK(session.run("scene " + broken).contains("did not open"));
+        CHECK(loads == before && session.path.endsWith("planet/cornell-meadow.scene"));
+    }
     CHECK(session.open("scenes/physics/gumballs.scene"));
     auto* project = session.findChild<QTreeWidget*>("projectTree");
     auto* shade = session.findChild<QToolButton*>("projectToggle");

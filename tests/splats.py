@@ -136,6 +136,43 @@ def test_sweep(folder):
     print(f"Sweep retained {sky} sky and {count-sky} surface records.")
 
 
+def test_projector(folder):
+    # Gaussians must hold the light of a projector on walls and in rough metal.
+    scene = folder / "projector.scene"
+    scene.write_text("""(physics on (gravity 0 0 0) (caustics off))
+(bounds (box (min -2 -2 -2) (max 2 2 2)))
+(camera (at 0 0.6 4.5) (target 0 0 0))
+(var lamp-radius 0.012 0.005 0.15)
+(material lamp (type emissive) (rgb 1 1 1) (emissive (/ 28 (* (pi) $lamp-radius $lamp-radius))))
+(shape (sphere (at -1.35 1.7 0.85) (r $lamp-radius)) lamp)
+(projector (source lamp) (pitch 14) (aperture 1.05 0.8) (pattern solid))
+(sun (intensity 0) (ambient 0.025))
+(background 0.025 0.03 0.045)
+(material white (type diffuse) (rgb 0.8 0.8 0.8))
+(material steel (type metal) (rgb 0.95 0.95 0.95) (roughness 0.15))
+(shape (box (at 0 -2.05 0) (half 2.1 0.05 2.1)) white)
+(shape (box (at 0 0 -2.05) (half 2 2 0.05)) white)
+(shape (sphere (at 0.2 -1.2 -0.2) (r 0.8)) steel)
+""")
+    render(scene, folder / "traced.png")
+    render(scene, folder / "projector.ply")
+    reload = folder / "reload.scene"
+    reload.write_text('(splat-set "projector.ply")\n')
+    render(reload, folder / "reload.png")
+    light = {}
+    for name in ("traced", "reload"):
+        with Image.open(folder / f"{name}.png") as image:
+            w, h = image.size
+            # The coordinates are those of an 800 x 600 view.
+            for part, box in (("wall", (200, 350, 290, 460)), ("floor in the metal", (370, 540, 490, 580))):
+                x0, y0, x1, y1 = (round(w/2 + (k-400)*h/600) if i % 2 == 0 else round(k*h/600) for i, k in enumerate(box))
+                light[part, name] = ImageStat.Stat(image.convert("L").crop((x0, y0, x1, y1))).mean[0]
+    print("light of a projector, traced and as Gaussians:",
+          ", ".join(f"{part} {light[part, 'traced']:.0f} and {light[part, 'reload']:.0f}" for part in ("wall", "floor in the metal")))
+    for part in ("wall", "floor in the metal"):
+        assert light[part, "traced"] > 80 and abs(light[part, "reload"] - light[part, "traced"]) < 20, f"{part}: the export loses the light of the projector"
+
+
 def test_thin_layers(folder):
     # Many thin layers over each other, as in clouds. Without the random share
     # of splat_share.glsl a card that rounds toward zero is off by 3 to 9 of 255,
@@ -177,3 +214,4 @@ if __name__ == "__main__":
         test_round_trip(Path(folder))
         test_camera_hint(Path(folder))
         test_sweep(Path(folder))
+        test_projector(Path(folder))

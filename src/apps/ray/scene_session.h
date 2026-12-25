@@ -37,6 +37,7 @@ class SceneSession : public QMainWindow {
     std::function<Window(std::unique_ptr<Scene>)> createWindow;
     Handler dispatch;
     std::function<commands::Here()> here; // what the viewer has now
+    std::function<bool()> busy; // whether the viewer cannot close now without a long wait
     std::function<QString()> address; // of the camera on a planet, or nothing
     // From dispatch: why a command did nothing, when it knows better than the
     // table, or what to know about one that worked.
@@ -52,6 +53,7 @@ class SceneSession : public QMainWindow {
     QString run(const QString& line);
     void ready();
     void arrived(); // where goto has sent the camera
+    std::function<int()> columns; // of the terminal, for lists
     int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that
     bool waiting() const; // for that, or for a scene to show
     std::function<void()> resumed; // the wait is over
@@ -62,6 +64,8 @@ class SceneSession : public QMainWindow {
     void updateShadowCache(bool on);
     void updateLiveSplats(bool on, int count, float size);
     void updateExposure(float stops, bool adapts);
+    void updateStats(bool shown); // on the picture
+    bool statsShown() const { return statsOnPicture; }
     float exposure() const { return exposureStops; }
     bool adapts() const { return eyesAdapt; }
     void updateContacts(size_t tiles, size_t capacity, size_t faces, size_t evictions);
@@ -96,6 +100,7 @@ class SceneSession : public QMainWindow {
     void addPlace(QVBoxLayout* layout);
     float exposureStops = 0;
     bool eyesAdapt = true;
+    bool statsOnPicture = false;
     bool followingLens = false; // the fields show what a command has set, and send nothing
     bool splatsShown = false;
     bool cachedShadows = qEnvironmentVariable("RAY_SHADOW_CACHE") != "0";
@@ -156,5 +161,8 @@ class SceneSession : public QMainWindow {
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
     QTimer* arrival = nullptr; // runs while others wait for the end of a goto
+    QTimer* later = nullptr;   // runs while a wish for another scene waits
+    std::function<void()> postponed;
+    bool postpone(std::function<void()> wish);
     QByteArray pending;
 };

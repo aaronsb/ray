@@ -4,6 +4,7 @@
 //   commands_test docs/scene-controls.md --write   puts the tables in
 #include "../src/apps/ray/commands.h"
 #include "../src/apps/ray/scene_files.h"
+#include <QTemporaryDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -251,6 +252,9 @@ int main(int argc, char** argv) {
         CHECK(tooltip("exposure", 0).endsWith(" Keys [ and ]."));
     }
 
+    CHECK((press("F2", {}, {false}) == QJsonArray{"stats", true}) && (press("F2", {}, {true}) == QJsonArray{"stats", false}));
+    CHECK(typedAs("stats", {"stats"}) && typedAs("stats off", {"stats", false}) && refusedWith("stats maybe", "on or off"));
+
     // Typed lines.
     CHECK(typedAs("exposure -1", {"exposure", -1}) && typedAs("  exposure +1.5   off ", {"exposure", 1.5, false}));
     CHECK(typedAs("walk on", {"walk", true}) && typedAs("walk FALSE", {"walk", false}) && typedAs("fly", {"fly"}));
@@ -271,6 +275,14 @@ int main(int argc, char** argv) {
     CHECK(complete("expos").first == "exposure " && complete("spl").first == "splat-" && complete("spl").second.empty());
     CHECK(complete("help expos").first == "help exposure" && complete("hel").first == "help " && complete("walk o").first == "walk o" && complete("zz").first == "zz");
 
+    // of the names of scenes, from their start or else from any part
+    CHECK(complete("scen").first == "scene " && complete("scene pendant-").first == "scene pendant-tour" && complete("scene pendant-").second.empty());
+    CHECK(complete("scene pendant").first == "scene pendant" && complete("scene pendant").second == (std::vector<std::string>{"pendant", "pendant-tour"}));
+    CHECK(complete("scene meadow").first == "scene cornell-meadow" && complete("scene zzz").first == "scene zzz" && complete("scene pendant x").first == "scene pendant x");
+    CHECK(complete("scene -drop").first == "scene -drop" && complete("scene -drop").second == (std::vector<std::string>{"dragon-drop", "gem-drop"}));
+    CHECK(complete("scene ").second.size() > 40 && complete("help scen").first == "help scene");
+    CHECK(typedAs("scene", {"scene"}) && typedAs("scene lake", {"scene", "lake"}) && refusedWith("scene \"\"", "NAME must be a name") && refusedWith("scene a b", "no more than 1 value"));
+
     // Why something had no effect
     {
         Here h;
@@ -284,7 +296,8 @@ int main(int argc, char** argv) {
     {
         std::vector<QString> asked;
         const auto run = [&](const QString& line) { return asked.push_back(line), line == "bad" ? QString("No.") : QString(); };
-        CHECK(help("help", 200).split('\n').size() < 14); // a line for each group
+        CHECK(help("help", 200).split('\n').size() < 16); // a line for each group
+        CHECK(help("help", 80).startsWith("scene lists the scenes") && help("help scene", 80).startsWith("scene [NAME]\n") && help("help open", 80).contains("scene NAME opens one"));
         CHECK(answer("  ", 80, run).isEmpty() && answer("help", 80, run).contains("exposure") && asked.empty());
         CHECK(answer("help exposure", 80, run).contains("STOPS is a number from -10 to 10.") && answer("help exposre", 80, run).contains("Did you mean exposure?"));
         CHECK(answer("help exposure", 80, run).contains("Key F10: automatic exposure.\n") && asked.empty());
@@ -341,8 +354,26 @@ int main(int argc, char** argv) {
         CHECK(findScene(pendant, root).file == pendant);
         const auto wrong = findScene("pendnat", root), none = findScene("qqqqqqqqqq", root);
         CHECK(wrong.file.isEmpty() && wrong.problem.contains("Did you mean pendant") && none.file.isEmpty() && none.problem.contains("cornell"));
-        CHECK(findScene("gumbal", root).problem.contains("gumballs or gumballs-outdoors"));
+        // A whole name wins over a part, and a part does when it fits one scene.
+        CHECK(findScene("qqqqqqqqqq", root, "See there.").problem.endsWith(". See there."));
+        CHECK(findScene("gumbal", root).problem.startsWith("gumbal could be gumballs or gumballs-outdoors.") && findScene("gumballs", root).file == root.absoluteFilePath("physics/gumballs.scene"));
+        CHECK(findScene("Meadow", root).file == root.absoluteFilePath("planet/cornell-meadow.scene") && findScene("", root).file.isEmpty());
         CHECK(findScene("teapot-patches", root).file.isEmpty()); // only data
+        const auto list = sceneList(root, pendant, 80);
+        CHECK(list.contains("\nplanet\n") && list.contains("\n* pendant                  A slow swing for inspecting") && list.count("\n* ") == 1 && !list.contains("Open: ") && !list.contains("teapot-patches"));
+        for (const auto& line : list.split('\n')) CHECK(line.size() <= 80 && !line.endsWith(' '));
+        CHECK(list.contains("\n  collision\n")); // its file begins without a comment
+        CHECK(sceneList(root, "/elsewhere/mine.scene", 80).endsWith("\nOpen: /elsewhere/mine.scene\n"));
+        QTemporaryDir folder;
+        for (const char* name : {"a", "b"}) CHECK(QDir(folder.path()).mkdir(name));
+        for (const char* name : {"a/same", "b/same", "a/sameness", "a/other"}) {
+            QFile file(folder.filePath(QString(name) + ".scene"));
+            CHECK(file.open(QIODevice::WriteOnly) && file.write("; It.\n") > 0);
+        }
+        const QDir twice(folder.path());
+        CHECK(sceneNames(twice) == (QStringList{"other", "a/same", "b/same", "sameness"}));
+        CHECK(findScene("same", twice).problem.contains("Use one of a/same.scene, b/same.scene") && findScene("b/same", twice).file.endsWith("b/same.scene"));
+        CHECK(findScene("sam", twice).problem.startsWith("sam could be a/same or b/same or sameness."));
     }
 
     CHECK(argc > 1);

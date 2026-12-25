@@ -121,14 +121,13 @@ struct PhysicsScene {
     }
 
     static std::string symbol(const SExp& v) {
-        if (!v.isSymbol() || v.asSymbol().empty())
-            throw std::runtime_error("Expected a name");
+        if (v.asSymbol().empty()) throw Misplaced(v.line, "expected a name, not an empty one");
         return v.asSymbol();
     }
     static double number(const SExp& v, double lo, double hi, const std::string& key) {
-        if (!v.isNumber() || !std::isfinite(v.asNumber()) || v.asNumber() < lo || v.asNumber() > hi)
-            throw std::runtime_error("Invalid numeric value for " + key);
-        return v.asNumber();
+        const double n = v.asNumber();
+        if (!std::isfinite(n) || n < lo || n > hi) throw std::runtime_error("Invalid numeric value for " + key);
+        return n;
     }
     static void arity(const SExp& p, size_t args) {
         if (p.size() != args + 1)

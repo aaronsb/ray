@@ -42,6 +42,7 @@ def write_room(folder):
 
 class Viewer:
     """Ray in its own window, driven by the commands of the editor."""
+    expected = set()  # validation errors that a test cannot avoid
 
     def __init__(self, scene, **more):
         self.log = open(scene.with_suffix(".log"), "w+")
@@ -114,7 +115,8 @@ class Viewer:
         self.stop()
         if kind is None:
             assert alive, "Ray stopped early:\n" + text
-            assert not gpu.reports(text), gpu.reports(text)
+            found = set(gpu.reports(text)) - self.expected
+            assert not found, found
 
 
 def difference(a, b):
@@ -262,6 +264,46 @@ def test_bodies_dropped_after_placing(folder):
     print(f"Bodies dropped after placing stay visible, {error:.2f} from the traced picture.")
 
 
+def test_leaves_without_sun(folder):
+    """Merged leaves get as much sky light as single ones, also in a scene that has no sun."""
+    random.seed(4)
+    corners = []
+    for _ in range(4000):  # leaves that face any way, smaller than a pixel
+        at = [random.gauss(0, 8) for _ in range(3)]
+        corners += [[k + random.gauss(0, .25) for k in at] for _ in range(3)]
+    (folder / "leaves.obj").write_text("".join("v %.4f %.4f %.4f\n" % tuple(v) for v in corners) +
+                                       "".join(f"f {k} {k + 1} {k + 2}\n" for k in range(1, len(corners), 3)))
+    # Levels need 32 meshes. All but one stand behind the camera.
+    copies = "".join(f"(instance leaves (at {40*k - 620} 0 900) leaf)\n" for k in range(31))
+    colors = {}
+    for ground in (0, .8):
+        scene = folder / f"leaves-{ground}.scene"
+        scene.write_text(f"""(physics off)
+(sun (intensity 0) (ambient 1)) (background {ground} {ground} {ground})
+(render (caustics off) (focal-length 12)) (camera (at 0 0 0) (target 0 0 -10))
+(material leaf (type diffuse) (rgb 0.5 0.5 0.5))
+(obj-mesh leaves "leaves.obj") (instance leaves (at 0 0 -75) leaf)
+{copies}""")
+        with Viewer(scene) as viewer:
+            traced = viewer.image(folder / "leaves-traced.png")
+            viewer.send("splat-levels", True)
+            viewer.wait(lambda: "Splat levels:" in viewer.output())
+            viewer.send("level-pixels", 1, .6)
+            time.sleep(2)  # on a busy machine, commands take a moment to show
+            levels = viewer.image(folder / "leaves-levels.png")
+            viewer.send("splat-levels", False)
+            viewer.send("show-splats", True)
+            viewer.wait(lambda: "Live splats:" in viewer.output(), 120)
+            time.sleep(2)
+            live = viewer.image(folder / "leaves-live.png")
+        assert difference(traced, levels) > .05 and difference(levels, live) > .05, "The leaves were not drawn in three ways"
+        colors[ground] = [ImageStat.Stat(shot).mean[1] for shot in (levels, live)]
+        empty = traced.getpixel((2, 2))[1]
+    # Of a bright background the leaves hide the share that they cover. Before
+    # a black one they show their color on that share alone.
+    levels, live = (dark / (1 - (bright - dark) / empty) for dark, bright in zip(*colors.values()))
+    assert .9 * live < levels < 1.1 * live, f"Merged leaves have a color of {levels:.0f}, single ones {live:.0f}"
+    print(f"Leaves without a sun: {levels:.0f} merged, {live:.0f} as live splats.")
 def test_background_between_splats(folder):
     # Splats must dim the background by what they cover, both as live splats of
     # the meshes and as levels of a land. The same tree stands before a black and
@@ -338,11 +380,61 @@ def test_reload(folder):
     print("A scene loads again three times in its own window.")
 
 
+def test_stats_on_the_window_alone(folder):
+    """The figures stand in the upper right corner of the window, and in no file."""
+    scene = folder / "stats.scene"
+    # The sphere keeps to the left, since its light settles for a while.
+    scene.write_text("""(physics off)
+(camera (at 0 1 3) (target 0 0 0)) (background 0.6 0.7 0.8)
+(sun (azimuth 40) (elevation 50) (intensity 1) (ambient 0.3))
+(material white (type diffuse) (rgb 0.7 0.7 0.7))
+(shape (sphere (at -0.9 0 0) (r 0.4)) white)
+""")
+    window = folder / "window.png"
+
+    def corner(path):
+        with Image.open(path) as shot:
+            return shot.convert("RGB").crop((shot.width - 189, 0, shot.width, shot.height))
+
+    with Viewer(scene, RAY_GRAB_WINDOW=str(window)) as viewer:
+        # QVulkanWindow::grab() takes memory for its copy of the window that does not fit.
+        viewer.expected = {"VUID-vkAllocateMemory-deviceCoherentMemory-02790", "VUID-vkBindImageMemory-memory-01047"}
+
+        def pair(name, there, *commands):
+            """The corner of a saved picture, once the window has the figures or has none."""
+            for command in commands:
+                viewer.send(*command)
+            path = folder / f"{name}.png"
+            box = None
+            for _ in range(40):  # they come up to a quarter of a second after the command, or later on a busy computer
+                time.sleep(.5)
+                window.unlink(missing_ok=True)
+                viewer.send("save-image", str(path))
+                viewer.wait(window.exists)
+                time.sleep(.2)
+                saved, shown = corner(path), corner(window)
+                # Green alone, since Qt's grab of the window can have red and blue swapped.
+                box = ImageChops.difference(saved, shown).getchannel("G").point(lambda v: 255 * (v > 24)).getbbox()
+                if bool(box) == there:
+                    return saved, box
+            raise AssertionError(f"{name}: the window differs from the picture in {box}")
+
+        plain, _ = pair("plain", False)
+        for name, commands in {"on": [("stats", True)], "loaded again": [("reload",)], "toggled": [("stats",), ("stats",)]}.items():
+            saved, box = pair(name, True, *commands)
+            assert box[:2] == (12, 12) and box[2] == 177 and box[3] > 40, (name, box)
+            assert max(high for _, high in ImageChops.difference(saved, plain).getextrema()) < 8, f"{name}: figures in a saved picture"
+        pair("off", False, ("stats", False))
+    print("The figures are on the window and in no saved picture.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_live_splats(Path(folder))
         test_bounce_light_catches_up(Path(folder))
         test_moving_mesh_keeps_bounce_light(Path(folder))
         test_bodies_dropped_after_placing(Path(folder))
+        test_leaves_without_sun(Path(folder))
         test_background_between_splats(Path(folder))
         test_reload(Path(folder))
+        test_stats_on_the_window_alone(Path(folder))
