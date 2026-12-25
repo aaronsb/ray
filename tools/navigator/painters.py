@@ -8,6 +8,7 @@ import io
 import math
 import re
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -61,6 +62,13 @@ class Figure:
     def path(self, points, color="ink", dash=None, fill=None):
         self.steps.append(("path", list(points), color, dash, fill))
 
+    @contextmanager
+    def only(self, left, right):
+        """What is drawn inside of this stays between two upright lines."""
+        self.steps.append(("only", round(left), round(right)))
+        yield
+        self.steps.append(("only", None, None))
+
     def line(self, x0, y0, x1, y1, color="ink", dash=None):
         self.path([(x0, y0), (x1, y1)], color, dash)
 
@@ -95,8 +103,12 @@ class Figure:
         page = LIGHT["page"]
         out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" width="{self.width}" height="{self.height}" '
                f'font-family="Libertinus Serif,serif"><rect width="{self.width}" height="{self.height}" fill="{page}"/>']
-        for kind, *step in self.steps:
-            if kind == "path":
+        for number, (kind, *step) in enumerate(self.steps):
+            if kind == "only":
+                left, right = step
+                out.append("</g>" if left is None else f'<clipPath id="only{number}"><rect x="{left}" y="0" width="{right - left}" height="{self.height}"/></clipPath>'
+                           f'<g clip-path="url(#only{number})">')
+            elif kind == "path":
                 points, color, dash, fill = step
                 dashes = f' stroke-dasharray="{" ".join(map(str, dash))}"' if dash else ""
                 out.append(f'<path d="M{" L".join(f"{x:.2f} {y:.2f}" for x, y in points)}" fill="{LIGHT[fill] if fill else "none"}" '
@@ -122,7 +134,14 @@ class Figure:
         colors = {name: tuple(int(value[i:i + 2], 16) for i in (1, 3, 5)) for name, value in DARK.items()}
         canvas = np.zeros((self.height, self.width, 3), np.uint8)
         canvas[:] = colors["page"]
+        before = None
         for kind, *step in self.steps:
+            if kind == "only":
+                if step[0] is None:
+                    canvas[:, :span[0]], canvas[:, span[1]:] = before[:, :span[0]], before[:, span[1]:]
+                else:
+                    before, span = canvas.copy(), step
+                continue
             {"path": self._path, "text": self._text, "mark": self._mark, "image": self._image}[kind](canvas, colors, *step)
         return Image.fromarray(canvas)
 

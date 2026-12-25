@@ -220,6 +220,11 @@ class System:
         for ring in self.rings:
             if ring.parent not in ids:
                 raise ValueError(f"the ring {ring.id} lies around {ring.parent}, which is not there")
+        self.inside = {}  # what circles each body
+        for b in self.bodies:
+            self.inside.setdefault(b.parent, []).append(b)
+        for around in self.inside.values():
+            around.sort(key=lambda b: (b.get("distance") or 0, b.id))
         self.seed = self.about.get("seed")
         title = f"Seed {self.seed}" if self.seed is not None and name in ("", f"seed-{self.seed}") else name
         self.title = printable(self.about.get("title", title + (f", kept {self.about['kept']}" if "kept" in self.about else "")))
@@ -245,7 +250,7 @@ class System:
 
     def around(self, body):
         """What circles a body, from the inside out."""
-        return sorted((b for b in self.bodies if b.parent == body.id), key=lambda b: (b.get("distance") or 0, b.id))
+        return self.inside.get(body.id, [])
 
     def rings_of(self, body):
         """The rings of a body, from the inside out."""

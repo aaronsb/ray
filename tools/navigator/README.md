@@ -33,20 +33,30 @@ A ring is a line of the data like any body, with `kind` "ring", the `parent` it 
 
 `--plates FOLDER` puts pictures into the row of squares, one file `ID.png` for each body. A body without a file keeps an empty square, so pictures may come one after another. A picture with a PNG text named `guessed` gets a broken square frame, and the figure says what is guessed. `--above` puts the row over the figure.
 
+## A long strip
+
+A body can have a hundred others around it. No column gets narrower than 82 pixels, and if they do not all fit, the figure shows a part of a longer strip. The body at the left stays, and everything else moves as one: scale, bodies, pictures and table. Torn edges show where the strip goes on, and how many bodies lie there. `--from 3.5` begins in the middle of the fourth column. The scale holds the part in view, while sizes and heights follow from the whole strip, so nothing jumps while somebody pans. Only what shows is drawn.
+
+A filter hands over a file with one id on a line. `--hide FILE` leaves these bodies out, and the figure says how many. `--back FILE` lets them step back: they stay in their places, but pale.
+
+## For a window
+
 `--width` sets the width of the figure, and the height follows. `--mode svg` writes the light one as an SVG.
 
 `--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked:
 
 ```json
-{"format": "ray.map", "version": 1, "width": 1280, "height": 756, "at": "p4", "outward": "star",
+{"format": "ray.map", "version": 1, "width": 1280, "height": 756, "at": "p4", "outward": "star", "strip": null, "hidden": 0,
  "bodies": [{"id": "p4.m1", "name": "p4.m1", "kind": "moon", "parent": "p4", "around": 0}],
  "places": [{"what": "plate", "body": "p4.m1", "file": "p4.m1.png", "drawn": false, "x": 364, "y": 354, "width": 130, "height": 130}]}
 ```
 
 - **`at`** is the body at the left, and `outward` the one it circles, or null.
 - **`bodies`** has each body of the figure once, with the number of bodies `around` it.
-- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, ring, name, plate, breadcrumb or torn. A ring has a rectangle at each of its two ends.
+- **`places`** has rectangles in pixels from the upper left corner. Later ones lie on top. `what` is body, ring, name, plate, breadcrumb, torn or edge. A ring has a rectangle at each of its two ends.
 - **A plate** names its `file` also if it is not there yet, and `drawn` says whether the figure holds it. `guessed` has the words of a guess.
+- **`strip`** is null if all bodies fit. Otherwise it says which column the figure begins `from`, how many `columns` are in view `of` how many, how many pixels a `column` takes, and between which `left` and `right` they move. A drag by d pixels leads to `from` - d / `column`. At a torn edge stands a place named edge with its `side` and the `count` of bodies beyond.
+- **`hidden`** counts the bodies left out, and those that step back have `back`.
 - **A cut** (torn) has `before`, the body behind it, and `cut`, its length in meters.
 
 ## For tuning the generator

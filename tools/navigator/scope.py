@@ -4,6 +4,7 @@ circles those in columns below. Below that, a square for a picture of each.
 The figure knows a root, majors and minors, and nothing of stars or planets.
 """
 import math
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
@@ -29,6 +30,7 @@ NARROWEST = 960
 ROOT, ROOT_RADIUS = 140, 96  # the middle of the root, and its largest radius
 COLUMNS = 264                # where the columns of the majors begin
 POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no circle has fewer pixels
+NARROW = 82                  # a column gets no narrower. What does not fit then lies on a strip that goes on
 TEAR = 64                    # pixels for a cut in the scale
 INVENTED = (4, 4)            # the outline of a body that is made up, as technical drawings show what is assumed
 MOST_MINORS = 8
@@ -219,7 +221,13 @@ def round_step(v):
 
 
 class Scope:
-    def __init__(self, system, at=None, plates=None, above=False, width=1280):
+    """The figure. Bodies in `hide` are left out, and those in `back` step back: they stay in their places, but pale.
+
+    If the majors do not all fit, the figure shows a part of a longer strip, from the place `start` on, which counts
+    in columns. Sizes and heights follow from the whole strip, so that nothing jumps while somebody pans.
+    """
+
+    def __init__(self, system, at=None, plates=None, above=False, width=1280, start=0, hide=(), back=()):
         if width < NARROWEST:
             raise ValueError(f"the figure needs a width of {NARROWEST} pixels or more")
         self.right = width - LEFT
@@ -231,8 +239,12 @@ class Scope:
         if at is not None and at not in by_id:
             raise ValueError(f"no body {at}. There are {', '.join(by_id)}")
         self.root = by_id[at] if at else system.roots()[0]
-        self.majors = system.around(self.root)
-        self.minors = {b.id: system.around(b) for b in self.majors}
+        found = [self.root, *system.around(self.root)]
+        self.majors = [b for b in found[1:] if b.id not in hide]
+        self.minors = {b.id: [m for m in system.around(b) if m.id not in hide] for b in self.majors}
+        inside = [m for b in found[1:] for m in system.around(b)]
+        self.hidden = len(found) - 1 + len(inside) - len(self.majors) - sum(map(len, self.minors.values()))
+        self.back = back
         self.chain = [self.root]
         while self.chain[0].parent in by_id:
             self.chain.insert(0, by_id[self.chain[0].parent])
@@ -242,11 +254,14 @@ class Scope:
             for ring in system.rings_of(body):
                 (self.rings[body.id] if ring.reach(body)[1] <= WIDEST else self.far).append(ring)
 
-        self.g, self.places = Figure(width, 800), []
-        self.column = min(330, (self.right - COLUMNS) / max(1, len(self.majors)))
-        self.xs = [COLUMNS + self.column * (i + .5) for i in range(len(self.majors))]
-        self.columns = [(self.root, ROOT), *zip(self.majors, self.xs)]
-        self.scale = min(ROOT_RADIUS, (ROOT - LEFT) / self.reach(self.root)[0]) / self.root.get("radius") ** POWER
+        self.g, self.places, self.moves = Figure(width, 800), [], False
+        self.column = max(NARROW, min(330, (self.right - COLUMNS) / max(1, len(self.majors))))
+        self.count = min(len(self.majors), (self.right - COLUMNS) / self.column)  # of the columns in view
+        self.start = min(max(0, start), len(self.majors) - self.count)
+        self.is_strip = self.count < len(self.majors)
+        self.xs = [COLUMNS + self.column * (i + .5 - self.start) for i in range(len(self.majors))]
+        self.seen = [(body, x) for body, x in zip(self.majors, self.xs) if COLUMNS - self.column / 2 < x < self.right + self.column / 2]
+        self.scale = min(ROOT_RADIUS, (COLUMNS - ROOT - 20) / self.reach(self.root)[0]) / self.root.get("radius") ** POWER
         if self.majors:
             largest = max(b.get("radius") for b in self.majors)
             self.scale = min(self.scale, (min(self.column, 130) / 2 - 13) / largest ** POWER)
@@ -266,7 +281,37 @@ class Scope:
         y = self.lines(y) + 10
         if not above:
             y = self.squares(y) + 6
-        self.g.height = int(self.legend(self.table(y)) + 16)
+        y = self.table(y)
+        if self.is_strip:
+            self.edges(74, y - 27)
+        self.g.height = int(self.legend(y) + 16)
+
+    @contextmanager
+    def window(self):
+        """The part of the figure in which the strip moves."""
+        if not self.is_strip:
+            yield
+            return
+        self.moves = True
+        with self.g.only(COLUMNS - 8, self.right):
+            yield
+        self.moves = False
+
+    def columns(self):
+        """Each body in view with the middle of its column, the root first and the others inside the window."""
+        yield self.root, ROOT
+        with self.window():
+            yield from self.seen
+
+    def edges(self, top, bottom):
+        """Torn edges where the strip goes on, with the number of bodies that lie there."""
+        for x, count, side in ((COLUMNS - 8, sum(x < COLUMNS for x in self.xs), "before"), (self.right - 1, sum(x > self.right for x in self.xs), "behind")):
+            if side == "before" and self.start <= 0 or side == "behind" and self.start + self.count >= len(self.majors):
+                continue
+            pieces = round((bottom - top) / 14)
+            self.g.path([(x + u, top + (bottom - top) * (14 * i + v) / (14 * pieces)) for i in range(pieces)
+                         for u, v in ((0, 0), (4, 3), (-3, 7), (3, 11))] + [(x, bottom)], "ink")
+            self.place("edge", x - 6, top, min(x + 6, self.g.width), bottom, side=side, count=count)
 
     def size(self, body):
         return max(SMALLEST, self.scale * body.get("radius") ** POWER)
@@ -277,6 +322,10 @@ class Scope:
     def draw(self, body, x, y):
         """A body with its rings, half of each behind it and half before it."""
         radius, rings, invented = self.size(body), self.rings[body.id], self.system.invented(body)
+        if body.id in self.back:
+            self.g.path(painters.ring(x, y, radius), "faint")
+            self.place_body(body, x, y)
+            return
         for ring in rings:
             draw_ring(self.g, ring, body, x, y, radius, False, invented and ring.made_up)
         draw_body(self.g, body, x, y, radius, invented)
@@ -292,6 +341,10 @@ class Scope:
 
     def place(self, what, x0, y0, x1, y1, **more):
         """Notes what one can click, in whole pixels. What comes later lies on top."""
+        if self.moves:
+            x0, x1 = max(x0, COLUMNS - 1), min(x1, self.right - 8)  # an edge can be clicked, too
+            if x1 - x0 < 4:
+                return
         x, y = max(0, math.floor(x0)), max(0, math.floor(y0))
         self.places.append({"what": what, **more, "x": x, "y": y, "width": math.ceil(x1) - x, "height": math.ceil(y1) - y})
 
@@ -319,9 +372,9 @@ class Scope:
     def squares(self, top):
         """A square for the picture of each body in the line. One without a file stays empty."""
         g, y, side = self.g, round(top), int(min(self.column - 8, 130))
-        for body, x in self.columns:
+        for body, x in self.columns():
             left, guessed = round(x - side / 2), ""
-            path = self.plates / f"{body.id}.png" if self.plates else None
+            path = self.plates / f"{body.id}.png" if self.plates and body.id not in self.back else None
             if path and path.exists():
                 g.image(left, y, side, side, path)
                 with Image.open(path) as picture:
@@ -350,51 +403,79 @@ class Scope:
         draw_turning(g, self.root, ROOT, line, self.size(self.root))
         g.text(ROOT, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
         lowest = line + max(radius, 60) + 34
-        for body, x in zip(self.majors, self.xs):
-            minors = self.minors[body.id]
-            shown, spots, below = minors[:MOST_MINORS], [], line + largest + 14
-            for minor in shown:
+        spots = {}
+        for body in self.majors:
+            spots[body.id], below = [], line + largest + 14
+            for minor in self.minors[body.id][:MOST_MINORS]:
                 high = self.size(minor) * self.reach(minor)[1]
-                spots.append(below + high + 12)
-                below = spots[-1] + high
-            if shown:
-                g.line(x, line + self.size(body), x, spots[-1], "thin")
-            self.draw(body, x, line)
-            draw_turning(g, body, x, line, self.size(body))
-            for minor, spot in zip(shown, spots):
-                size, name = self.size(minor) * self.reach(minor)[0], minor.name.rsplit(".", 1)[-1]
-                self.draw(minor, x, spot)
-                self.place("name", x + size + 5, spot - 8, x + size + 9 + g.wide(name), spot + 8, body=minor.id)
-                g.text(x + size + 7, spot + 4, name)
-            if len(minors) > len(shown):
-                g.text(x, below + 16, f"+{len(minors) - len(shown)} more", "middle", "thin")
-                below += 14
-            lowest = max(lowest, below + 16)
+                spots[body.id].append(below + high + 12)
+                below = spots[body.id][-1] + high
+            lowest = max(lowest, below + (30 if len(self.minors[body.id]) > MOST_MINORS else 16))
+        with self.window():
+            for body, x in self.seen:
+                self.major(body, x, line, spots[body.id])
         return lowest
 
+    def major(self, body, x, line, spots):
+        """A body of the line with those below it."""
+        g, minors = self.g, self.minors[body.id]
+        if spots:
+            g.line(x, line + self.size(body), x, spots[-1], "faint" if body.id in self.back else "thin")
+        self.draw(body, x, line)
+        if body.id not in self.back:
+            draw_turning(g, body, x, line, self.size(body))
+        for minor, spot in zip(minors, spots):
+            size, name = self.size(minor) * self.reach(minor)[0], minor.name.rsplit(".", 1)[-1]
+            self.draw(minor, x, spot)
+            self.place("name", x + size + 5, spot - 8, x + size + 9 + g.wide(name), spot + 8, body=minor.id)
+            g.text(x + size + 7, spot + 4, name, color="faint" if minor.id in self.back else "ink")
+        if len(minors) > len(spots):
+            below = spots[-1] + self.size(minors[len(spots) - 1]) * self.reach(minors[len(spots) - 1])[1]
+            g.text(x, below + 16, f"+{len(minors) - len(spots)} more", "middle", "thin")
+
     def distances(self, y, line):
-        """A scale that is true but for its cuts, with a line from each place on it to the column of the body."""
+        """A scale that is true but for its cuts, with a line from each place on it to the column of the body.
+
+        It holds the part of the strip in view. At an edge between two bodies it ends between their distances.
+        """
         g, ruler = self.g, y + 34
-        points = [0] + [b.get("distance") or 0 for b in self.majors]
-        self.gone = cuts(points[1:], width=self.right - 10 - COLUMNS)
-        far = points[-1] > 1.5e10
+        everywhere = [0] + [b.get("distance") or 0 for b in self.majors]
+
+        def at(column):
+            """The distance at a place on the strip. A body stands in the middle of its column."""
+            i = min(int(column + .5), len(everywhere) - 1)
+            share = column / .5 if i == 0 else column + .5 - i
+            return everywhere[i] + share * (everywhere[min(i + 1, len(everywhere) - 1)] - everywhere[i])
+
+        inside = [i for i in range(len(self.majors)) if self.start < i + .5 < self.start + self.count]
+        points, bodies, places = [at(self.start)] + [everywhere[i + 1] for i in inside], [self.majors[i] for i in inside], [self.xs[i] for i in inside]
+        if at(self.start + self.count) > points[-1]:
+            points.append(at(self.start + self.count))
+        self.gone = cuts([p - points[0] for p in points[1:]], width=self.right - 10 - COLUMNS)
+        far = everywhere[-1] > 1.5e10
         unit = AU if far else 1e3
 
         def length(v):
             return f"{digits(v / AU)} au" if far else f"{float(f'{v / 1e3:.3g}'):,.0f} km"
 
-        rest = points[-1] - sum(points[i + 1] - points[i] for i in self.gone)
+        rest = points[-1] - points[0] - sum(points[i + 1] - points[i] for i in self.gone) or 1
         per_meter = (self.right - 10 - COLUMNS - TEAR * len(self.gone)) / rest
-        title = f"distance in {'au' if far else 'km'}, true to scale" + (" but for the cuts" if self.gone else "")
+        title = f"distance in {'au' if far else 'km'}, true " + ("but for the cuts" if self.gone else "to scale")
         g.text(LEFT, y, title, color="thin", style="i")
+        before, behind = sum(x < COLUMNS for x in self.xs), sum(x > self.right for x in self.xs)
+        if self.is_strip and before:
+            g.text(LEFT, y + 17, f"{before:,} before", color="ink")
+        if self.is_strip and behind:
+            g.text(self.right - 12, y, f"{behind:,} more", "end", "ink")
 
         edges = [COLUMNS]
-        for i in range(len(self.majors)):
+        for i in range(len(points) - 1):
             edges.append(edges[-1] + (TEAR if i in self.gone else (points[i + 1] - points[i]) * per_meter))
         tears = [edges[i] + TEAR / 2 for i in self.gone]
         step = round_step(rest / 6 / unit) * unit
-        for i, body in enumerate(self.majors):
+        for i in range(len(points) - 1):
             a, b, start, end = edges[i], edges[i + 1], points[i], points[i + 1]
+            body = bodies[i] if i < len(bodies) else self.majors[inside[-1] + 1]
             if i in self.gone:
                 middle = a + TEAR / 2
                 torn(g, middle, ruler - 7, ruler + 7)
@@ -410,43 +491,50 @@ class Scope:
                 g.line(x, ruler - 5, x, ruler)
                 if all(abs(x - tear) > 66 for tear in tears):
                     g.text(x, ruler - 9, f"{t * step / unit:,.10g}", "middle", "thin")
-        for body, spot, x in zip(self.majors, edges[1:], self.xs):
-            half = g.wide(body.name) / 2 + 3
+        for body, spot, x in zip(bodies, edges[1:], places):
+            pale = body.id in self.back
             g.mark("dot", spot, ruler)
-            g.line(spot, ruler + 3, x, ruler + 30, "thin")
-            g.text(x, ruler + 42, body.name, "middle", style="b")
-            self.place("name", x - half, ruler + 29, x + half, ruler + 47, body=body.id)
+            g.line(spot, ruler + 3, x, ruler + 30, "faint" if pale else "thin")
+        with self.window():
+            for body, x in self.seen:
+                half = g.wide(body.name) / 2 + 3
+                g.text(x, ruler + 42, body.name, "middle", "faint" if body.id in self.back else "ink", "b")
+                self.place("name", x - half, ruler + 29, x + half, ruler + 47, body=body.id)
 
-        g.line(ROOT, line, self.xs[-1], line, "thin")
+        g.line(ROOT, line, min(self.right, self.xs[-1]), line, "thin")
         for i in self.gone:
-            before = self.xs[i - 1] if i else ROOT + ROOT_RADIUS + 8
-            after = self.xs[i] if i else self.xs[0] - self.column / 2
+            if i == len(bodies) or i == 0 and self.start > 0:
+                continue  # one of its ends lies beyond the edge
+            before = places[i - 1] if i else ROOT + ROOT_RADIUS + 8
+            after = places[i] if i else places[0] - self.column / 2
             middle = (before + after) / 2
             torn(g, middle, line - 14, line + 14)
-            self.place("torn", middle - 8, line - 16, middle + 8, line + 16, before=self.majors[i].id, cut=points[i + 1] - points[i])
+            self.place("torn", middle - 8, line - 16, middle + 8, line + 16, before=bodies[i].id, cut=points[i + 1] - points[i])
 
     def table(self, y):
         g = self.g
         g.line(LEFT, y + 4, self.right, y + 4)
         y += 18
         self.shown = ["class", "air", "water", "radius", "light", "day", "tilt"]
-        if not any("water" in body.values for body, _ in self.columns):
+        if not any("water" in body.values for body in (self.root, *self.majors)):
             self.shown.remove("water")
-        for body, x in self.columns:
-            g.text(x, y, body.name, "middle", style="b")
+
+        def write(said, x, body, plain):
+            g.text(x, y, said, "middle", "faint" if body.id in self.back else "thin" if plain else "ink")
+
+        for body, x in self.columns():
+            g.text(x, y, body.name, "middle", "faint" if body.id in self.back else "ink", "b")
         for what in self.shown:
             y += 17
             g.text(LEFT, y, label(what), color="thin", style="i")
-            for body, x in self.columns:
-                said = body.says(what)
-                g.text(x, y, said, "middle", "thin" if said in ("-", "not stated") else "ink")
-        if any(self.rings[body.id] for body, _ in self.columns):
+            for body, x in self.columns():
+                write(body.says(what), x, body, body.says(what) in ("-", "not stated"))
+        if any(self.rings[body.id] for body in (self.root, *self.majors)):
             y += 17
             g.text(LEFT, y, "ring, radii", color="thin", style="i")
-            for body, x in self.columns:
+            for body, x in self.columns():
                 rings = self.rings[body.id]
-                said = across(rings, body) if rings else "-"
-                g.text(x, y, said, "middle", "ink" if rings else "thin")
+                write(across(rings, body) if rings else "-", x, body, not rings)
         g.line(LEFT, y + 6, self.right, y + 6)
         return y + 33
 
@@ -488,7 +576,7 @@ class Scope:
             for size in (8, 14):
                 g.path([(x + 14 + size * math.cos(i * math.pi / 20), y - 3 + OPEN * size * math.sin(i * math.pi / 20)) for i in range(41)])
             x = explain(38, "ring above the equator")
-        if any(map(self.system.invented, (*self.majors, *minors))):
+        if any(map(self.system.invented, [b for b in (*self.majors, *minors) if b.made_up][:1])):
             x, y = room(24, "not known, made up")
             g.path(ring(x + 8, y - 3, 8), dash=INVENTED)
             x = explain(24, "not known, made up")
@@ -512,13 +600,18 @@ class Scope:
                 lowest = max(lowest, 2 * radius - 20)
 
         y += 22 + lowest
-        y = g.paragraph(LEFT, y, "   ".join(explained([body for body, _ in self.columns], self.shown)), self.right - LEFT, "thin") - 15
+        y = g.paragraph(LEFT, y, "   ".join(explained([self.root, *self.majors], self.shown)), self.right - LEFT, "thin") - 15
         if not self.plates:
             y += 18
             g.text(LEFT, y, "The empty squares wait for their pictures.", color="thin")
         if self.far:
             named = ", ".join(f"{ring.name}, {ring.span()}" for ring in self.far)
             y = g.paragraph(LEFT, y + 18, f"Too wide to draw at this size: {named}.", self.right - LEFT, "thin") - 15
+        if self.hidden:
+            y += 18
+            g.text(LEFT, y, f"{self.hidden:,} hidden, since they do not match.")
+        if self.is_strip and self.plates and not self.guesses:
+            y += 18  # so that the height stays while one pans
         if self.guesses:
             y += 18
             g.text(LEFT, y, f"A picture in a broken square frame shows more than the data say. Guessed there: {', '.join(self.guesses)}.", color="thin")
@@ -531,8 +624,9 @@ class Scope:
     def map(self):
         """What lies where in the picture, for a window that wants to know what somebody clicked."""
         shown = {place["body"] for place in self.places if "body" in place}
-        bodies = [{"id": b.id, "name": b.name, "kind": b.kind, "parent": b.parent, "around": len(self.system.around(b))}
+        bodies = [{"id": b.id, "name": b.name, "kind": b.kind, "parent": b.parent, "around": len(self.system.around(b))} | ({"back": True} if b.id in self.back else {})
                   for b in (*self.system.bodies, *self.system.rings) if b.id in shown]
         outward = self.root.id if self.ring else self.chain[-2].id if len(self.chain) > 1 else None
+        strip = {"from": self.start, "columns": self.count, "of": len(self.majors), "column": self.column, "left": COLUMNS, "right": self.right}
         return {"format": "ray.map", "version": 1, "width": self.g.width, "height": self.g.height, "at": (self.ring or self.root).id, "outward": outward,
-                "bodies": bodies, "places": self.places}
+                "strip": strip if self.is_strip else None, "hidden": self.hidden, "bodies": bodies, "places": self.places}

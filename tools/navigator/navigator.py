@@ -45,6 +45,10 @@ def save(figure, name, modes):
             part.unlink(missing_ok=True)
 
 
+def ids(path):
+    return set(Path(path).read_text(encoding="utf-8").splitlines()) if path else set()
+
+
 def main():
     parser = argparse.ArgumentParser(prog="navigator.py", description=__doc__)
     parser.add_argument("files", nargs="*", default=["-"], metavar="FILE",
@@ -56,6 +60,10 @@ def main():
     parser.add_argument("--at", metavar="BODY", help="the body at the left, by its id")
     parser.add_argument("--plates", metavar="FOLDER", help="pictures of the bodies, as ID.png")
     parser.add_argument("--above", action="store_true", help="the pictures over the figure and not below it")
+    parser.add_argument("--from", type=float, default=0, dest="start", metavar="N",
+                        help="where the figure begins if not all bodies fit, in columns. 3.5 is the middle of the fourth")
+    parser.add_argument("--hide", metavar="FILE", help="leave out the bodies whose ids stand in this file, one on a line, and say how many")
+    parser.add_argument("--back", metavar="FILE", help="let these bodies step back: they stay in their places, but pale")
     parser.add_argument("--map", metavar="FILE", help="what lies where in the picture, as JSON")
     parser.add_argument("--by", choices=("well", "orbit"), help="all bodies in one row, by gravity well or by orbit, with all values")
     parser.add_argument("--on", choices=wells.AXES, default="escape", help="what several systems are compared by")
@@ -70,7 +78,7 @@ def main():
             raise ValueError("--map belongs to the figure with a body at the left")
         figure = wells.several(systems, options.on) if len(systems) > 1 else wells.one_row(systems[0], options.by == "orbit")
     else:
-        scope = Scope(systems[0], options.at, options.plates, options.above, options.width or 1280)
+        scope = Scope(systems[0], options.at, options.plates, options.above, options.width or 1280, options.start, ids(options.hide), ids(options.back))
         figure = scope.g
         if options.map:
             Path(options.map).write_text(json.dumps(scope.map(), indent=1) + "\n", encoding="utf-8")
