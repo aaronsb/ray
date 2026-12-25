@@ -277,6 +277,18 @@ double margin(Ask& a) { return .431 * std::pow(a("escape") / 5.03, 4) / a("light
 // 5 times slower than the speed to escape. 0 from 3 times on.
 double stays(Ask& a, double weight) { return smooth(3, 5, a("escape") * 1000 / std::sqrt(3 * 8.314 * 3 * a("balance") / (weight / 1000))); }
 Value airless(Ask& a) { return Value::nothing(a("hydrogen") > 0 ? "there is no ground" : a.value("air").text == "frozen" ? "it lies frozen on the ground" : "there is no air"); }
+// The share of the ground under a sea of this mean depth, in km. Heights of the ground
+// spread as a bell curve, here so wide that 2.7 km of water cover .71 of the Earth. High
+// mountains sink in as gravity grows, so the width goes with 1 / gravity.
+double underSea(double depth, double gravity) {
+    const double wide = 3.65 * 9.82 / gravity, full = depth / wide;
+    double low = -8, high = 8;
+    for (int k = 0; k < 50; ++k) {
+        const double z = (low + high) / 2, share = .5 * std::erfc(-z / std::sqrt(2.));
+        (z * share + std::exp(-z * z / 2) / std::sqrt(2 * pi) < full ? low : high) = z;
+    }
+    return .5 * std::erfc(-high / std::sqrt(2.));
+}
 bool hasAir(Ask& a) { return a.value("air").text == "can stay"; }
 
 // The year of the planet, also for its moons: light comes from the star.
@@ -430,6 +442,21 @@ std::vector<Rule> rules() {
         {"air-height", "km", world, "in which it thins out to 1/e, at the warmth in balance", [](Ask& a) -> Value {
             if (!hasAir(a)) return airless(a);
             return 8.314 * a("balance") / (a("air-weight") / 1000 * a("gravity")) / 1000; }},
+        {"sea-of", "", world, "what would be liquid on the ground, by the warmth in balance: water above 150 K, ammonia down to 120, methane below", [](Ask& a) -> Value {
+            if (!hasAir(a)) return airless(a);
+            return a("balance") > 150 ? "water" : a("balance") > 120 ? "ammonia" : "methane"; }},
+        {"sea", "", world, "share of the ground under a sea, open or under ice: from its water, which is the row ice, and the relief of the ground. None of the water is taken to be in the rock. 0 without air, "
+                           "under .006 bar or where the light boils it away", [](Ask& a) -> Value {
+            if (a("hydrogen") > 0) return Value::nothing("there is no ground");
+            if (!hasAir(a) || a("pressure") < .00612 || a.value("water").text == "boils away") return 0.;
+            if (a.value("sea-of").text != "water") return Value::nothing("how much " + a.value("sea-of").text + " there is, nobody knows");
+            const double depth = a("ice") * a("mass") * earthMass / (4 * pi * std::pow(a("radius") * earthRadius, 2)) / 1e6; // km of water
+            const double share = underSea(depth, a("gravity")); return share < .001 ? 0. : share; }},
+        {"volcanoes", "", world, "odds: the gas that comes out of the ground, the Earth gives 1. Heat from inside fades with 2.9 billion years for an Earth, and faster in small bodies, by the area of the ground. "
+                                 "It grows with gravity, for a body has more inside below each piece of its ground. A factor of 2 up or down. Without the heat of tides, so not for Io. All of it is a guess", [](Ask& a) -> Value {
+            if (a("hydrogen") > 0) return Value::nothing("there is no ground");
+            const double fades = 2.9 * a("radius") * a("radius"), give = a("gravity") / 9.82 * std::exp(4.57 / 2.9 - a.root("age") / fades) * std::pow(2, bell(a.dice()));
+            return give < .001 ? 0. : give; }},
         {"planets", "", Star, "how many have room", [](Ask& a) { return double(a.count()); }},
         {"moons", "", Planet, "how many have room", [](Ask& a) { return double(a.count()); }},
 

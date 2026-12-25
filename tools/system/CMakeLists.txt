@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(system CXX)
 add_subdirectory(../graph graph)
-add_library(stars STATIC stars.cpp rules.cpp)
+add_library(stars STATIC stars.cpp rules.cpp ../climate/rows.cpp)
 target_link_libraries(stars graph)
 add_executable(system main.cpp)
 target_link_libraries(system stars)

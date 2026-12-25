@@ -10,6 +10,6 @@ namespace named {
 constexpr const char *leastMass = "least-mass", *view = "view", *transits = "transits", *foundPull = "found-pull", *foundPeriod = "found-period", *fits = "fits";
 }
 std::vector<graph::Rule> rules(); // rules.cpp
-const graph::Module& systems();    // stars.cpp
+const graph::Module& systems();    // stars.cpp, with the climate of tools/climate
 
 } // namespace stars

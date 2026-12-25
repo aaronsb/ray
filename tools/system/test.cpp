@@ -8,13 +8,19 @@
 using namespace stars;
 using namespace checks;
 using Body = Entry;
+// The climate takes long, so all but its own test go without.
+static const Module bare = [] {
+    Module m = systems();
+    m.rules.erase(std::remove_if(m.rules.begin(), m.rules.end(), [](const Rule& r) { return !r.part.empty(); }), m.rules.end());
+    return m;
+}();
 struct System : Graph {
-    explicit System(uint64_t seed, std::vector<Statement> statements = {}, std::string kept = {}) : Graph(systems(), seed, std::move(statements), std::move(kept)) {}
+    explicit System(uint64_t seed, std::vector<Statement> statements = {}, std::string kept = {}) : Graph(bare, seed, std::move(statements), std::move(kept)) {}
 };
 static Read fromLines(const std::string& text) { return graph::fromLines(systems(), text); }
 static void state(Read& to, const std::string& said) { graph::state(systems(), to, said); }
 static std::string keeping(const std::string& date) { return graph::keeping(systems(), date); }
-static const std::vector<Rule>& table = systems().rules;
+static const std::vector<Rule>& table = bare.rules;
 
 // A planet far out gets 30 Earths. It may empty the rings around it and push its
 // neighbors away, but close to the star nothing moves, to the last digit.
@@ -306,6 +312,43 @@ static void sparse(uint64_t seed) {
     check(asLines(again) == out, "a system with a gap changes when it goes out and in again");
 }
 
+// What the climate makes of our own system, and of any other.
+static void climates(const std::string& file) {
+    std::ifstream in(file);
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    Read read = fromLines(text);
+    state(read, "earth.volcanoes=1"), state(read, "mars.volcanoes=0");
+    Graph sun(systems(), read.seed, read.statements);
+    const auto of = [&](const char* id, const char* name) -> const Value& { return sun.get(*sun.find(id), name); };
+    const double warm = of("earth", "warmth").number, sea = of("earth", "sea").number, mars = of("mars", "warmth").number;
+    std::printf("our own system: the Earth %.1f C with %.2f under the sea, Mars %.0f K\n", warm - 273.15, sea, mars);
+    check(warm > 273.15 + 13 && warm < 273.15 + 17, "the Earth is too warm or too cold");
+    check(sea > .66 && sea < .76, "the sea of the Earth is too large or too small"); // .71, and its width was chosen so
+    check(mars > 205 && mars < 215 && of("mars", "sea").number == 0, "Mars is not as measured");
+    check(of("earth", "latitudes").list.size() == 19 && of("earth", "latitudes").list[9] > of("earth", "latitudes").list[0] + 20, "the poles of the Earth are not colder");
+    for (const char* id : {"venus", "titan", "jupiter"}) check(!of(id, "warmth").is() && !of(id, "warmth").none.empty() && !of(id, "latitudes").is(), std::string("a climate for ") + id + ", which the model does not hold for");
+    check(asLines(sun).find("\"warmth\"") == std::string::npos, "the climate shows without being asked for");
+    { Read r = fromLines(text); for (const char* s : {"earth.warmth=300", "earth.ice=0"}) state(r, s); Graph g(systems(), r.seed, r.statements);
+      check(asLines(g).find("\"warmth\":{\"value\":300,\"unit\":\"K\",\"origin\":\"stated\"}") != std::string::npos && g.get(*g.find("earth"), "sea").number == 0, "a stated warmth is lost, or a sea without water"); }
+    long there = 0;
+    for (uint64_t seed : {1, 14, 17, 276, 312, 539}) {
+        Graph g(systems(), seed);
+        g.parts = {"climate"};
+        const std::string out = asLines(g);
+        check(out.find("nan") == std::string::npos && out.find("inf") == std::string::npos, "a climate that is no number, seed " + std::to_string(seed));
+        const Read back = fromLines(out);
+        Graph again(systems(), back.seed, back.statements);
+        again.parts = g.parts;
+        check(back.statements.empty() && asLines(again) == out, "a climate changes when it goes out and in again, seed " + std::to_string(seed));
+        for (Entry* e : g.entries()) if (e->kind != Star && g.get(*e, "warmth").is()) {
+            const auto number = [&](const char* name) { return g.get(*e, name).number; };
+            ++there;
+            check(number("warmth") > 0 && number("warmth") < 1500 && number("white") >= 0 && number("white") <= 1 && number("cloud") >= 0 && number("cloud") <= 1 && number("sea") >= 0 && number("sea") <= 1, e->id + " has an odd climate, seed " + std::to_string(seed));
+        }
+    }
+    check(there > 5, "hardly any body has a climate");
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -321,7 +364,7 @@ static void refuses() {
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) any(systems(), uint64_t(k), {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}, "fits", {"ice", "iron"}),
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) any(bare, uint64_t(k), {"p2.mass=2 jupiter", "p1.room=none", "home.orbit=1", "home.mass=1", "p2.m3.mass=.01", "p3.albedo=.5", "p4.tilt=10", "star.age=.2"}, "fits", {"ice", "iron"}),
         plainSeed(uint64_t(k)), farSide(uint64_t(k)), completeList(uint64_t(k)), sparse(uint64_t(k));
     circle(systems()), refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
@@ -333,7 +376,7 @@ int main(int count, char** given) try {
     std::printf("a planet of 30 Earths far out: something moved 30 times closer in %ld of %ld systems\n", farMoved, farTried);
     const std::string folder = count > 2 ? std::string(given[2]) + "/" : "";
     keptFile(folder + "kept-190.jsonl");
-    ownSystem(folder + "sun.jsonl");
+    ownSystem(folder + "sun.jsonl"), climates(folder + "sun.jsonl");
     const auto share = [&](long n) { return 100. * double(n) / double(found.systems); };
     std::printf("%ld systems: %.1f planets and %.1f moons each. No planet %.1f %%, a giant %.1f %%, moons %.1f %%\n", found.systems, double(found.planets) / double(found.systems), double(found.moons) / double(found.systems), share(found.bare), share(found.giants), share(found.withMoons));
     for (const auto& [name, n] : found.classes) std::printf("  %-14s %5.1f %% of the planets\n", name.c_str(), 100. * double(n) / double(found.planets));
