@@ -27,6 +27,7 @@ struct Path {
 // What the data do not say: node, nearest, place and axis, from the name alone.
 void invent(Path& path, const QString& id);
 Vec axisOf(const Path& path, double tilt); // of the body's own turning, one long
+std::vector<Vec> around(const Vec& axis, double radius, double up); // a circle of latitude, or a ring, from the middle of the body
 
 struct View {
     double yaw = 0, pitch = 0; // of the eye around the target
@@ -36,6 +37,7 @@ struct View {
     double width = 1, height = 1;
     Vec right() const, up() const, toward() const;
     std::optional<QPointF> project(const Vec& p) const; // nothing for what lies behind the eye
+    View from(const Vec& p) const;                      // how the eye sees a small thing at this place
     void spin(double x, double y);                 // by a move of the mouse in pixels, as all of these
     void zoom(double by, QPointF at);              // what lies at this point of the picture stays there
     void slide(double x, double y);                // in the plane of the picture
@@ -75,6 +77,8 @@ class OrbitsPane : public QWidget {
     bool seen = false, fresh = true; // fresh: another system, or none so far
     std::vector<Body> bodies;
     QHash<QString, size_t> index;
+    struct Ring { double from, to; QString kind; }; // in radii of the Earth
+    QHash<QString, std::vector<Ring>> rings;        // by the body they lie around
     double most = 1; // au for a length of 1 in the true scale
     QHash<QString, std::vector<std::pair<double, double>>> steps; // au and the even size, for what circles a body
     // The view stands at a body, and `away` from it once somebody has moved it.

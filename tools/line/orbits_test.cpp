@@ -70,6 +70,26 @@ int main(int argc, char** argv) {
     view = {0, 0, {}, 100, 1, 400, 300};
     check(seen({1, 0, 1}).x() > 100 && seen({1, 0, -1}).x() < 100 && !view.project({0, 0, 50}), "what is nearer is larger, and nothing shows behind the eye");
 
+    // A band is a circle in space: a ring around the pole from above, a line from the side, and an arc in between.
+    const auto spread = [&](const Vec& axis, const View& eye) { // half of the width and of the height of the band at the equator, along its axis in the picture
+        double wide = 0, high = 0;
+        for (const auto& p : around(axis, 1, 0)) wide = std::max(wide, std::abs(dot(p, eye.right()))), high = std::max(high, std::abs(dot(p, eye.up())));
+        return QPointF(wide, high);
+    };
+    View eye;
+    const auto side = spread({0, 1, 0}, eye);
+    eye.pitch = pi / 2;
+    const auto above = spread({0, 1, 0}, eye);
+    eye.pitch = std::asin(.3);
+    const auto between = spread({0, 1, 0}, eye);
+    check(near(side.x(), 1) && near(side.y(), 0) && near(above.x(), 1) && near(above.y(), 1) && near(between.x(), 1) && near(between.y(), .3), "the bands do not curve with the view");
+    for (const auto& p : around(leans, .8, .6)) check(near(dot(p, p), 1) && near(dot(p, leans), .6), "a band does not lie on the ball");
+    // With perspective, one looks at a body beside the middle from the side: the way to the eye is its own.
+    View wide{0, 0, {}, 100, 1, 400, 300};
+    const double eyes = 300 / 100. / (2 * std::tan(pi / 9));
+    const auto beside = wide.from({1, 0, 0}).toward();
+    check(near(beside[0] / beside[2], -1 / eyes) && near(wide.from({}).toward()[2], 1), "perspective does not turn the bands");
+
     // The pane.
     QFile file(QString::fromLocal8Bit(argc > 1 ? argv[1] : ""));
     if (!file.open(QIODevice::ReadOnly)) return printf("no system at %s\n", argc > 1 ? argv[1] : "the first argument"), 2;

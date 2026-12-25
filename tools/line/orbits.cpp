@@ -51,6 +51,25 @@ Vec View::toward() const { return {std::sin(yaw) * std::cos(pitch), std::sin(pit
 Vec View::right() const { return {std::cos(yaw), 0, -std::sin(yaw)}; }
 Vec View::up() const { return {-std::sin(pitch) * std::sin(yaw), std::cos(pitch), -std::sin(pitch) * std::cos(yaw)}; }
 
+std::vector<Vec> around(const Vec& axis, double radius, double up) {
+    const auto across = [](const Vec& a, const Vec& b) { return Vec{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+    auto u = across(axis, std::abs(axis[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0});
+    u = u * (1 / std::sqrt(dot(u, u)));
+    const auto v = across(axis, u);
+    std::vector<Vec> all;
+    for (int k = 0; k <= 48; ++k) all.push_back(axis * up + u * (radius * std::cos(k * pi / 24)) + v * (radius * std::sin(k * pi / 24)));
+    return all;
+}
+
+// With perspective the eye looks at a body beside the middle from another side.
+View View::from(const Vec& p) const {
+    if (depth <= 0) return *this;
+    const auto way = toward() * (height / scale / (2 * std::tan(pi / 9)) / depth) - (p - target);
+    View one = *this;
+    one.yaw = std::atan2(way[0], way[2]), one.pitch = std::asin(way[1] / std::sqrt(dot(way, way)));
+    return one;
+}
+
 std::optional<QPointF> View::project(const Vec& p) const {
     const auto q = p - target;
     // The eye sees 40 degrees from top to bottom.
@@ -120,23 +139,17 @@ void slanted(QPainter& g, double r, int way, int step) {
             g.drawLine(QPointF(c / 2. - h, way * (c / 2. + h)), QPointF(c / 2. + h, way * (c / 2. - h)));
         }
 }
-// A circle around an axis, `up` along it from the middle: the half before the middle, or the one behind.
-void circle(QPainter& g, const Vec& axis, const View& view, double radius, double up, int side) {
-    const Vec other = std::abs(axis[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0};
-    const auto across = [](const Vec& a, const Vec& b) { return Vec{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
-    auto u = across(axis, other);
-    u = u * (1 / std::sqrt(dot(u, u)));
-    const auto v = across(axis, u);
+// A band or a ring around an axis, `up` along it from the middle, as the eye sees it.
+void circle(QPainter& g, const Vec& axis, const View& eye, double radius, double up, int side) {
     std::optional<QPointF> before;
-    for (int k = 0; k <= 48; ++k) {
-        const auto p = axis * up + u * (radius * std::cos(k * pi / 24)) + v * (radius * std::sin(k * pi / 24));
-        const QPointF next(dot(p, view.right()), -dot(p, view.up()));
-        const bool shows = dot(p, view.toward()) * side >= -1e-6;
+    for (const auto& p : around(axis, radius, up)) {
+        const QPointF next(dot(p, eye.right()), -dot(p, eye.up()));
+        const bool shows = dot(p, eye.toward()) * side >= -1e-6;
         if (shows && before) g.drawLine(*before, next);
         before = shows ? std::optional(next) : std::nullopt;
     }
 }
-void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bool pale, const Look& look, const Vec& axis, const View& view) {
+void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bool pale, const Look& look, const Vec& axis, const View& eye) {
     const bool light = look.mode == "light";
     const auto color = pale ? QColor(look.faint) : colorOf(kind, light);
     g.save();
@@ -150,7 +163,7 @@ void marker(QPainter& g, QPointF at, double r, const QString& kind, bool air, bo
         if (kind == "ice") slanted(g, r - 1, 1, gap + 2), slanted(g, r - 1, -1, gap + 2);
         if (kind == "hull") g.drawEllipse(QPointF(0, 0), r * .6, r * .6), slanted(g, r * .6 - 1, 1, gap);
         if (kind == "giant") // bands, along the equator
-            for (const double north : {-.72, -.36, 0., .36, .72}) circle(g, axis, view, r * std::sqrt(1 - north * north), r * north, 1);
+            for (const double north : r > 12 ? std::vector{-.72, -.36, 0., .36, .72} : std::vector{-.6, 0., .6}) circle(g, axis, eye, r * std::sqrt(1 - north * north), r * north, 1);
         if (air) g.drawEllipse(QPointF(0, 0), r + 3, r + 3);
         if (kind == "star") {
             for (int v = -int(r) / 6 * 6; v < r; v += 6)
@@ -190,12 +203,17 @@ void OrbitsPane::front(bool is) {
 }
 
 void OrbitsPane::read() {
-    bodies.clear(), index.clear(), steps.clear();
+    bodies.clear(), index.clear(), steps.clear(), rings.clear();
     QHash<QString, std::vector<size_t>> around;
     for (const auto& v : link.now["bodies"].toArray()) {
         const auto o = v.toObject();
+        if (o["kind"] == "ring") {
+            const auto from = value(o, "inner", 0), to = value(o, "outer", 0);
+            if (from > 0 && to > from) rings[o["parent"].toString()].push_back({from / 6371, to / 6371, kindOf(o)});
+            continue;
+        }
         Body b{o["id"].toString(), o["parent"].toString(), kindOf(o), 1, 0, 0, 0, o, {}, value(o, "tilt", 0) * pi / 180, false};
-        if (o["kind"] == "ring" || (b.kind == "none" && o["class"].toObject()["value"].isNull())) continue; // or it has no room
+        if (b.kind == "none" && o["class"].toObject()["value"].isNull()) continue; // or it has no room
         b.radius = value(o, "radius", 1), b.air = o["air"].toObject()["value"] == "can stay";
         b.path.eccentricity = std::clamp(value(o, "eccentricity", 0), 0., .99), b.path.lean = value(o, "inclination", 0) * pi / 180;
         b.truly = b.au = value(o, "orbit", 0);
@@ -395,7 +413,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     // In the even scale distances are bent, so rings say how far it is.
     struct Label { QPointF at; QString text; };
     std::vector<Label> labels;
-    QJsonObject rings;
+    QJsonObject marked;
     if (const auto all = steps.value(around); now.mix < .99 && !all.empty()) {
         const double one = planet ? 1 / kilometers : 1, from = .6 * all.front().first / one, up = 1.25 * all.back().first / one;
         std::vector<double> marks;
@@ -413,7 +431,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
             // Its name stands where the ring is near to the viewer, to the right.
             const Vec side = view.right() * .8 + Vec{std::sin(view.yaw), 0, std::cos(view.yaw)} * .6;
             if (const auto spot = view.project(middle + side * r); spot && std::abs(std::sin(view.pitch)) > .15) labels.push_back({*spot, rounded(d) + (planet ? " km" : " au")});
-            rings[rounded(d)] = r;
+            marked[rounded(d)] = r;
         }
     }
 
@@ -452,7 +470,20 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     // The one below the pointer comes to the front, so that another cannot hide it.
     std::stable_partition(all.begin(), all.end(), [&](const Shown& s) { return s.body->id != under && s.body->id != held; });
     for (const auto& s : all) {
-        marker(g, s.at, s.size, s.body->kind, s.body->air, pale(s.body->id), look, axisOf(s.body->path, s.body->tilt), view);
+        // A ring lies above the equator: half of it behind the body, and half before it.
+        const auto axis = axisOf(s.body->path, s.body->tilt);
+        const auto ring = [&](int side) {
+            for (const auto& one : rings.value(s.body->id)) {
+                g.save(), g.translate(QPointF(std::round(s.at.x()), std::round(s.at.y())));
+                g.setPen(pale(s.body->id) ? faint : colorOf(one.kind, light));
+                if (one.to < 4 * s.body->radius) // one that reaches further is not drawn, as in the figure
+                    for (const double edge : {one.from, one.to}) circle(g, axis, view.from(s.place), s.size * edge / s.body->radius, 0, side);
+                g.restore();
+            }
+        };
+        ring(-1);
+        marker(g, s.at, s.size, s.body->kind, s.body->air, pale(s.body->id), look, axis, view.from(s.place));
+        ring(1);
         spots.push_back({s.body->id, {}, {}, s.at, s.size, {}});
     }
     // Names, those nearer to the eye first. One without room is left out.
@@ -461,7 +492,10 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     for (const auto& s : all) {
         const auto name = s.body->parent.isEmpty() || !s.body->id.startsWith(s.body->parent + ".") ? s.body->id : s.body->id.mid(s.body->parent.size() + 1);
         if (s.body->id == held || (held.isEmpty() && s.body->id == under)) continue; // its card says it
-        const double gap = s.size + (s.body->kind == "star" ? 10 : 6);
+        double gap = s.size + (s.body->kind == "star" ? 10 : 6);
+        for (const auto& one : rings.value(s.body->id)) // the name stands beside the ring, as far as that reaches to the side
+            if (one.to < 4 * s.body->radius)
+                for (const auto& p : orbits::around(axisOf(s.body->path, s.body->tilt), s.size * one.to / s.body->radius, 0)) gap = std::max(gap, dot(p, view.right()) + 5);
         // To the right of it, or to another side if somebody is there. In a crowd it is left out, and the pointer says it.
         QRectF box(s.at.x() + gap, s.at.y() - letter.height() / 2., letter.horizontalAdvance(name), letter.height());
         const auto full = [&] {
@@ -556,7 +590,7 @@ void OrbitsPane::paintEvent(QPaintEvent*) {
     if (!link.tell) return;
     QJsonArray places;
     for (const auto& s : spots) places << (s.box.isNull() ? QJsonObject{{"body", s.id}, {"x", s.middle.x()}, {"y", s.middle.y()}} : QJsonObject{{s.word.isEmpty() ? "path" : "word", s.word.isEmpty() ? s.id : s.word}, {"x", s.box.center().x()}, {"y", s.box.center().y()}});
-    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", rings}, {"cell", measure}, {"extents", extents(now)}, {"places", places}}).toJson(QJsonDocument::Compact);
+    const auto text = QJsonDocument(QJsonObject{{"orbits", at}, {"stands", stand}, {"moving", moving.isActive()}, {"yaw", view.yaw}, {"pitch", view.pitch}, {"depth", view.depth}, {"scale", view.scale}, {"true", now.mix}, {"mode", look.mode}, {"held", held}, {"under", under}, {"rings", marked}, {"cell", measure}, {"extents", extents(now)}, {"places", places}}).toJson(QJsonDocument::Compact);
     if (std::exchange(told, QString::fromUtf8(text)) != QString::fromUtf8(text)) link.tell(told);
 }
 
