@@ -12,50 +12,14 @@
 #include <cmath>
 
 namespace orbits {
-constexpr double pi = 3.14159265358979323846;
-
 const std::array<Side, 7> sides{{{"front", 0, 0}, {"back", pi, 0}, {"left", -pi / 2, 0}, {"right", pi / 2, 0}, {"top", 0, pi / 2}, {"bottom", 0, -pi / 2}, {"slanted", -pi / 6, pi / 6}}};
-
-Vec Path::at(double turn) const {
-    const double far = size * (std::cos(turn) - eccentricity), aside = size * std::sqrt(1 - eccentricity * eccentricity) * std::sin(turn);
-    // In the plane of the orbit, from the line where it rises.
-    const double c = std::cos(nearest), s = std::sin(nearest), u = c * far - s * aside, v = s * far + c * aside;
-    // Leaned around that line, and turned. North is up, so ahead is -z.
-    const double x = std::cos(node) * u - std::sin(node) * v * std::cos(lean), y = std::sin(node) * u + std::cos(node) * v * std::cos(lean);
-    return {x, v * std::sin(lean), -y};
-}
-
-void invent(Path& path, const QString& id) {
-    quint64 h = 14695981039346656037ull;
-    for (const char c : id.toUtf8()) h = (h ^ quint8(c)) * 1099511628211ull;
-    const auto dice = [&] { // splitmix64
-        quint64 z = h += 0x9e3779b97f4a7c15ull;
-        z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9ull, z = (z ^ z >> 27) * 0x94d049bb133111ebull;
-        return 2 * pi * double((z ^ z >> 31) >> 11) / 9007199254740992.;
-    };
-    path.node = dice(), path.nearest = dice();
-    const double mean = dice(); // evenly in time, so more often far out
-    path.place = mean, path.axis = dice();
-    for (int k = 0; k < 30; ++k) path.place -= (path.place - path.eccentricity * std::sin(path.place) - mean) / (1 - path.eccentricity * std::cos(path.place));
-}
-
-Vec axisOf(const Path& path, double tilt) {
-    // Upright on the orbit, and from there down by the tilt toward a direction in its plane.
-    const Vec up{std::sin(path.lean) * std::sin(path.node), std::cos(path.lean), std::sin(path.lean) * std::cos(path.node)};
-    Path flat = path;
-    flat.eccentricity = 0, flat.size = 1;
-    return up * std::cos(tilt) + flat.at(path.axis) * std::sin(tilt);
-}
 
 Vec View::toward() const { return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)}; }
 Vec View::right() const { return {std::cos(yaw), 0, -std::sin(yaw)}; }
 Vec View::up() const { return {-std::sin(pitch) * std::sin(yaw), std::cos(pitch), -std::sin(pitch) * std::cos(yaw)}; }
 
 std::vector<Vec> around(const Vec& axis, double radius, double up, int pieces) {
-    const auto across = [](const Vec& a, const Vec& b) { return Vec{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
-    auto u = across(axis, std::abs(axis[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0});
-    u = u * (1 / std::sqrt(dot(u, u)));
-    const auto v = across(axis, u);
+    const auto u = unit(cross(axis, std::abs(axis[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0})), v = cross(axis, u);
     std::vector<Vec> all;
     for (int k = 0; k <= pieces; ++k) all.push_back(axis * up + u * (radius * std::cos(2 * pi * k / pieces)) + v * (radius * std::sin(2 * pi * k / pieces)));
     return all;
@@ -209,7 +173,7 @@ void OrbitsPane::read() {
         b.path.eccentricity = std::clamp(value(o, "eccentricity", 0), 0., .99), b.path.lean = value(o, "inclination", 0) * pi / 180;
         b.truly = b.au = value(o, "orbit", 0);
         if (!b.parent.isEmpty() && b.truly <= 0) continue;
-        invent(b.path, b.id);
+        invent(b.path, b.id.toStdString());
         if (!b.parent.isEmpty()) around[b.parent].push_back(bodies.size());
         index[b.id] = bodies.size(), bodies.push_back(b);
     }
