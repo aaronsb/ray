@@ -297,7 +297,7 @@ Every scene with a `land` or a `planet` has balls, boxes and teapots to drop, an
 ```
 
 - **B** throws a ball along the view at 14 m/s, then a box at 9 m/s and then a teapot at 11 m/s, and so on. While you walk or fly, each also gets your speed, up to 1,000 m/s. `toss box` in the terminal chooses one.
-- **Shift+B** throws a lamp of 60,000 lm. It lights ground, trees and things on its way, and goes on where it comes to rest. Shift also makes you run or fly faster, so B throws a lamp then too.
+- **Shift+B** throws a lamp of 60,000 lm. It lights ground, trees and things on its way, and goes on where it comes to rest. Shift also makes you run or fly faster, so B throws a lamp then too. Keys that have no meaning of their own with Shift, such as T, work as without it while you walk or fly.
 - `drop ball` puts a ball 3 m in front of the camera, moving along the view at 6 m/s, and a `box`, a `teapot` or a `lamp` at 2 m/s. `drop nothing` removes all of them.
 - `bodies` lists them in the terminal, with their distance from the camera, their speed and the simulated time since the drop.
 - **T** throws you ahead at 12 m/s and up at 9 m/s, and you land on foot. The command is `throw`.

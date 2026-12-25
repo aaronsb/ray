@@ -80,6 +80,7 @@ bool RayRenderer::setWalking(bool on) {
 // Begin at the camera, with nothing left of an earlier walk or fall.
 void RayRenderer::startWalker() {
     const auto eye = eyeOf(m_camera);
+    if (m_falls) m_falls->leave(*m_walker);
     if (m_land) m_flying = m_walker->startAbove(eye, m_land->height(eye.x, eye.z));
     else m_walker->start(eye);
     m_walkCamera = m_camera;
@@ -143,7 +144,7 @@ void RayRenderer::advanceWalk(double seconds) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
         // Close to the ground, it and the trunks are solid. Until they are
         // made, and from high up, a floor at the height of the ground will do.
-        const bool solid = above < 100 && m_falls->surround(*m_walker, m_walker->eye(), above < 10 ? 6 : 20);
+        const bool solid = m_falls->surround(*m_walker, above);
         m_walker->setFloor(solid ? ground - 1 : ground);
         m_walker->bounce = std::max(0.f, m_falls->bounce);
         // The higher, the faster, or nobody would ever see the planet.

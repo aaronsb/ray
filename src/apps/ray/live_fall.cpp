@@ -227,25 +227,10 @@ void RayRenderer::LiveFall::lamps(uint32_t time, std::vector<lamp_tree::Lamp>& o
     }
 }
 
-bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reach) {
+bool RayRenderer::LiveFall::surround(Walker& walker, float above) {
     const auto& land = *r.m_land;
     if (!solids) solids = std::make_shared<LandSolids>(land.land, land.planet);
-    if (walks != &walker) ground.clear(), walks = &walker;
-    if (walkedFor != land.frame.at)
-        for (const auto& [key, piece] : ground) walker.moveGround(key, toScene(piece->origin, {}));
-    walkedFor = land.frame.at;
-    std::vector<Solids::Key> keys;
-    solids->near(land.frame.toWorld({eye.x, eye.y, eye.z}), reach, .5, keys);
-    bool all = true;
-    for (const auto key : keys) {
-        if (ground.count(key)) continue;
-        if (const auto piece = solids->piece(key, false, 0)) walker.addGround(key, *piece, toScene(piece->origin, {})), ground.emplace(key, piece);
-        else all = false;
-    }
-    for (auto it = ground.begin(); it != ground.end();)
-        if (std::find(keys.begin(), keys.end(), it->first) == keys.end()) walker.removeGround(it->first), it = ground.erase(it);
-        else ++it;
-    return all;
+    return around.follow(walker, *solids, land.frame, above);
 }
 
 // The light of lamps on a land goes through its haze. The loader refuses lamps
