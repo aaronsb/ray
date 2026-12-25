@@ -63,7 +63,7 @@ Panel navigatorAt(const PanelPlace& place) {
     int64_t seed = 0;
     const char *first = place.body.data(), *last = first + place.body.size();
     if (const auto read = std::from_chars(first, last, seed); place.body.empty() || read.ec != std::errc() || read.ptr != last)
-        return {"", "", {}, {}, place.body.empty() ? "This scene has no planet." : "Only planets that name nothing but a seed can be classified so far. This one is " + place.body + "."};
+        return {"", "", {}, {}, place.body.empty() ? "The camera is not at a place on a planet." : "Only planets that name nothing but a seed can be classified so far. This one is " + place.body + "."};
     constexpr double degree = M_PI / 180;
     const Climate::World world = Climate::planet(seed);
     const auto up = globe::direction(place.latitude * degree, place.longitude * degree);

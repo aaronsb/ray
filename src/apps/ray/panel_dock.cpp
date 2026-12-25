@@ -1,4 +1,5 @@
 #include "panel_dock.h"
+#include "frame_log.h"
 #include "place.h"
 #include "../../parametric/land/panel.h"
 #include <QAction>
@@ -51,7 +52,7 @@ bool drawable(const Panel::Chart& c) {
     const auto good = [](const Panel::Point& p) { return std::isfinite(p.first) && std::isfinite(p.second) && std::abs(p.first) < 1e12 && std::abs(p.second) < 1e12; };
     size_t points = 0;
     const auto all = [&](const std::vector<Panel::Point>& line) { return points += line.size(), points <= 200000 && std::all_of(line.begin(), line.end(), good); };
-    return good(c.low) && good(c.high) && c.high.first - c.low.first > 1e-9 && c.high.second - c.low.second > 1e-9 && c.marks.size() <= 1000 &&
+    return good(c.low) && good(c.high) && c.high.first - c.low.first > 1e-9 && c.high.second - c.low.second > 1e-9 && c.marks.size() <= 1000 && c.areas.size() + c.lines.size() <= 200 &&
            std::all_of(c.areas.begin(), c.areas.end(), [&](const auto& a) { return good(a.label) && all(a.edge); }) &&
            std::all_of(c.lines.begin(), c.lines.end(), [&](const auto& l) { return all(l.points); }) && std::all_of(c.marks.begin(), c.marks.end(), [&](const auto& m) { return good(m.at); });
 }
@@ -181,6 +182,7 @@ class PanelView : public QWidget {
     ChartView chart;
     QTimer ask;
     struct Question { QString address, chosen; bool operator==(const Question& o) const { return address == o.address && chosen == o.chosen; } };
+    QString shown; // the address of what is on show
     std::optional<Question> asked; // what the panel on its way or on show is about
     // An answer on its way. Whoever lets go of it never sees it, so one that
     // comes late cannot take the place of what one looks at by then.
@@ -192,8 +194,9 @@ class PanelView : public QWidget {
     };
     std::shared_ptr<Answer> coming;
     // An answer for a place just left on the same planet is still welcome. One
-    // for another planet, or for something else that was chosen, is not.
-    static bool alike(const Question& a, const Question& b) { return a.chosen == b.chosen && a.address.section('@', 0, 0) == b.address.section('@', 0, 0); }
+    // for another planet, or for something else that was chosen, is not. No
+    // address means no place right now, as during an export, and says nothing.
+    static bool alike(const Question& a, const Question& now) { return a.chosen == now.chosen && (now.address.isEmpty() || a.address.section('@', 0, 0) == now.address.section('@', 0, 0)); }
     Question now() const { return {address ? address() : QString(), chosen ? chosen(text(source.id)) : QString()}; }
 
     void drop() {
@@ -210,12 +213,15 @@ class PanelView : public QWidget {
     void look() {
         const Question about = now();
         fetch(about);
-        if (coming || asked == about) return;
+        const bool away = about.address.isEmpty();
+        where.setText(!away ? shown : shown.isEmpty() ? "No place to show right now." : "No place right now. The last one was " + shown);
+        if (away || coming || asked == about) return;
         asked = about, coming = std::make_shared<Answer>(), coming->about = about;
         parametric::PanelPlace place;
         if (const auto at = Place::read(about.address.toStdString())) place = {at->body, at->latitude, at->longitude, at->height};
         place.chosen = about.chosen.toStdString(), place.dropped = coming->dropped;
         threads->start([answer = coming, &source = source, place] {
+            [[maybe_unused]] static thread_local const bool named = (nameThread("ray panels"), true);
             if (!place.wanted()) return; // one that waited for a thread in vain
             Panel panel;
             try {
@@ -232,9 +238,9 @@ class PanelView : public QWidget {
     }
     void show(const Panel& panel, const QString& about) {
         title.setText(text(panel.title)), title.setVisible(!panel.title.empty()), words.setText(text(panel.words)), words.setVisible(!panel.words.empty());
-        where.setText(about);
+        shown = about, where.setText(about);
         const bool drawn = !panel.chart || drawable(*panel.chart);
-        note.setText(text(panel.note) + (drawn ? QString() : QString("\nThe chart holds numbers that cannot be drawn.")));
+        note.setText(text(panel.note) + (drawn ? QString() : QString("\nThe chart holds numbers that cannot be drawn, or too many parts.")));
         const size_t shown = std::min(panel.rows.size(), mostRows), left = panel.rows.size() - shown, all = shown + (left ? 1 : 0); // and a line for those left out
         // A label lays the whole panel out anew when its text changes, and does nothing when it stays.
         while (labels.size() > all) {

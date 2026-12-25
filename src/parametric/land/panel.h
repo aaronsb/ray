@@ -39,12 +39,15 @@ struct PanelPlace {
     double latitude = 0, longitude = 0, height = 0;
     std::string chosen = {};
     std::shared_ptr<const std::atomic<bool>> dropped = {};
-    // Whoever works for longer asks now and then whether anybody still waits.
+    // Whoever works for longer has to ask now and then whether anybody still
+    // waits. Nobody can stop a thread from outside, so closing Ray waits for
+    // one that does not ask, and two of them hold up all other panels.
     bool wanted() const { return !dropped || !*dropped; }
 };
 
-// The panels that modules bring. `at` may take some milliseconds. It keeps
-// nothing, so any thread may call it.
+// The panels that modules bring. `at` is asked only while the camera is at a
+// place, and may take some milliseconds. It keeps nothing, so any thread may
+// call it.
 struct PanelSource {
     std::string id, name;
     std::function<Panel(const PanelPlace&)> at;

@@ -22,6 +22,7 @@ static int failures = 0;
 static void check(bool ok, const char* what) {
     if (!ok) ++failures, printf("FAILED: %s\n", what);
 }
+static std::atomic<bool> nowhere = false; // whether anybody asked about no place
 static std::atomic<int> questions = 0, waiting = 0, atWork = 0, most = 0;
 static std::atomic<bool> hold = false; // the answer about tufts takes until somebody lets go
 struct Working {
@@ -30,6 +31,7 @@ struct Working {
 };
 static Panel cloudAt(const PanelPlace& place) {
     ++questions;
+    if (place.body.empty()) nowhere = true;
     const Working working;
     if (!place.chosen.empty()) { // two clouds at one place, told apart by what is chosen
         if (place.chosen == "slow") while (place.wanted()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -56,6 +58,13 @@ static Panel cloudAt(const PanelPlace& place) {
         panel.title = place.body;
         if (place.body == "rows") panel.rows.assign(size_t(place.height), {"name", "value", "from"});
         else panel.words.assign(size_t(place.height), 'a'), panel.rows = {{panel.words, panel.words, panel.words}};
+        return panel;
+    }
+    if (place.body == "areas" || place.body == "lines") { // each small enough by itself
+        Panel panel;
+        panel.title = place.body, panel.chart = Panel::Chart{"x", "y", {0, 0}, {1, 1}, {}, {}, {}};
+        if (place.body == "areas") panel.chart->areas.assign(size_t(place.height), {"", {.5, .5}, 0, {{0, 0}, {1, 0}, {1, 1}}});
+        else panel.chart->lines.assign(size_t(place.height), {"", 0, {{0, 0}, {1, 1}}});
         return panel;
     }
     if (place.body == "tuft") {
@@ -159,6 +168,20 @@ int main(int argc, char** argv) {
     const auto begun = std::chrono::steady_clock::now();
     wait(700), dock->grab();
     check(std::chrono::steady_clock::now() - begun < std::chrono::seconds(8), "an axis up to 2e10 does not hold up the window");
+    // An export, or a viewer that has no place yet: no address for a while.
+    where = "wing@5,6,7,0,0";
+    check(until([&] { return title->text() == "wing" && says("wing@5,6,7,0,0"); }), "a place shows with its address");
+    where.clear(), questions = 0;
+    check(says("No place right now. The last one was wing@5,6,7,0,0"), "without an address the dock says so");
+    wait(600);
+    check(questions == 0 && !nowhere && title->text() == "wing", "asks nothing, and keeps the last answer");
+    where = "wing@5,6,7,0,0";
+    check(until([&] { for (auto* l : dock->findChildren<QLabel*>()) if (l->text() == where) return true; return false; }), "and comes back to the same place");
+    hold = true, where = "tuft@0,0,0,0,0";
+    check(until([] { return waiting > 0; }), "an answer is on its way when the address goes");
+    where.clear(), wait(300), hold = false;
+    check(until([&] { return title->text() == "tuft"; }), "and still shows");
+
     // More rows and letters than anybody reads.
     const auto quick = [&](const char* at, auto so, const char* what) {
         const auto begun = std::chrono::steady_clock::now();
@@ -175,6 +198,10 @@ int main(int argc, char** argv) {
     quick("rows@0,0,201,0,0", [&] { return last("1 more row is left out"); }, "one row too many is one line");
     quick("rows@0,0,200,0,0", [&] { return none() && labels() == 4 + 2 * 200; }, "200 rows show, and nothing is left out");
     quick("letters@0,0,20000000,0,0", [&] { return title->text() == "letters"; }, "a text of twenty million letters does not hold up the window");
+    const auto refused = [&] { for (auto* l : dock->findChildren<QLabel*>()) if (l->text().contains("cannot be drawn")) return true; return false; };
+    quick("areas@0,0,60000,0,0", [&] { return says("cannot be drawn"); }, "60,000 small areas do not hold up the window");
+    quick("lines@0,0,201,0,0", [&] { return title->text() == "lines" && says("cannot be drawn"); }, "201 lines are one too many");
+    quick("lines@0,0,200,0,0", [&] { return title->text() == "lines" && !refused(); }, "200 are not");
     quick("rows@0,0,3,0,0", [&] { return none() && labels() == 4 + 2 * 3; }, "a short table comes back whole");
     dock->hide();
     wait(100);
