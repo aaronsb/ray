@@ -108,7 +108,8 @@ int main(int argc, char** argv) {
     // While the line asks for a body, a click is the answer.
     escape(), heard.clear();
     link.now["asks"] = "body", click(p4);
-    check(until([&] { return !heard.isEmpty(); }) && heard[0] == "p4" && card.isEmpty(), "a click does not answer: " + heard.join(", "));
+    const bool answers = until([&] { return heard.contains("p4"); }); // the line of an earlier click may come first
+    check(answers && card.isEmpty(), "a click does not answer: " + heard.join(", "));
     if (!bad) printf("A click into the figure keeps a card, and its words lead on.\n");
     return bad ? 1 : 0;
 }
