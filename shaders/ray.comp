@@ -1972,6 +1972,7 @@ void sampleLight(uint i) {
         // meet in a line of light and dark.
         vec3 rgb = displayRGB(throughAir(cloudLight(seen,-facingViewer,thick,isHeap(material) ? 0. : 1.,own,rowOf(material)),-facingViewer,length(placed.p-pc.camPos)));
         if (show != 0u && showHue.x >= 0.) rgb = shown(showHue,rgb);
+        if ((pc.fieldFlags & 8388608u) != 0u) rgb = vec3(thick,own,float(rowOf(material))+(isHeap(material) ? 16. : 0.)); // cloud_color.frag lights it
         storeLevel(slot,placed,rgb,1.); // soft, so it hides nothing for later frames
         return;
     }

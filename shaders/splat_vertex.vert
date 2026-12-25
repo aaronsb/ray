@@ -10,6 +10,7 @@ layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
 layout(location=0) out vec2 uv;
 layout(location=1) flat out vec4 color;
 layout(location=2) flat out vec3 surface;
+layout(location=3) flat out vec2 lit; // for cloud_color.frag
 
 vec3 radiance(uint id, vec3 dir) {
     float x=dir.x, y=dir.y, z=dir.z;
@@ -30,6 +31,7 @@ vec3 radiance(uint id, vec3 dir) {
 }
 
 void main() {
+    lit = vec2(0.);
     uint id = indices[view.count+gl_InstanceIndex];
     vec4 p = center[id];
     vec3 d = p.xyz-view.eye;
@@ -79,6 +81,15 @@ void main() {
         color=vec4(unpackHalf2x16(rgb.x),last.x,p.w);
         // Below -1.5 pixels compare depths, below -2.5 it is a cloud.
         surface=vec3(levels ? z : min(z,60000.),levels ? -2.-last.y : 0.,view.width);
+        if (levels && last.y > .5 && view.plane.y > 0.) {
+            // Before its middle, the same for the whole puff. A flat piece that lies
+            // aslant is less deep to the eye.
+            float far = length(d);
+            vec3 toward = -d/far, high = normalize(p.xyz+vec3(0.,6371000.,0.));
+            float out_ = sqrt(max(0.,dot(toward,cov*toward)));
+            if (last.x < 15.5) out_ = min(out_,sqrt(max(0.,dot(high,cov*high)))/max(.02,abs(dot(toward,high))));
+            lit = vec2(max(.1,z+view.plane.y*out_*dot(toward,view.forward)),far);
+        }
         return;
     }
     color=vec4(radiance(id,normalize(mat3(view.x,view.y,view.z)*d)),p.w);

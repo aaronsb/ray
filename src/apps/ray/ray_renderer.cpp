@@ -747,6 +747,8 @@ void RayRenderer::startNextFrame() {
         }
     }
     if (advance && windy() && m_lastFrameTime) m_windTime += std::min(.1, (now - m_lastFrameTime) * 1e-9);
+    static const double calm = qEnvironmentVariable("RAY_WIND_STOP", "1e30").toDouble(); // trial: the same sky in every picture
+    if (m_windTime > calm) m_windTime = calm;
     if (advance && m_walking) advanceWalk(m_lastFrameTime ? (now - m_lastFrameTime) * 1e-9 : 1. / 60);
     const auto around = m_camera.target();
     const std::array orbit{around.x(), around.y(), around.z(), m_camera.distance(), m_orbitSpeed};
@@ -1464,6 +1466,9 @@ void RayRenderer::createComputePipeline() {
     bindings.push_back({36, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(1u, uint32_t(m_pictures.size())), VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     bindings.push_back({37, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
 
+    if (qEnvironmentVariableIsSet("RAY_CLOUD_LIGHT"))
+        for (auto& b : bindings)
+            if (b.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) b.stageFlags |= VK_SHADER_STAGE_FRAGMENT_BIT;
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutInfo.bindingCount = m_field.room ? 16 : bindings.size();
@@ -2738,6 +2743,8 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (previousPose != m_field.pose) pc.fieldFlags |= 64u;
     if (m_interleaveSun) pc.fieldFlags |= 512u;
     if (m_levelPass) pc.fieldFlags |= 524288u;
+    static const bool cloudPixels = qEnvironmentVariable("RAY_CLOUD_LIGHT").toFloat() > 0;
+    if (cloudPixels) pc.fieldFlags |= 8388608u;
     if (m_land) {
         // Rays cached before a tile came late count as 4 at most. Their age
         // is known in steps of 128 frames, see sunSlot in field/landscape.glsl.

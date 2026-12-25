@@ -57,6 +57,7 @@ set(SHADERS
     splat_sort.comp
     splat_vertex.vert
     splat_color.frag
+    cloud_color.frag
     splat_resolve.comp
     smooth.comp
     room.comp

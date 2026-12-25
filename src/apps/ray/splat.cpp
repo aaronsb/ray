@@ -44,7 +44,10 @@ struct View {
 static_assert(sizeof(View) == 128);
 constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr uint32_t histogramBytes = (4 + 65536) * 4;
-constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+// Trial: 0 lights a cloud once for each puff, above 0 at each pixel, so many
+// spreads before the middle of the puff.
+const float cloudFront = qEnvironmentVariable("RAY_CLOUD_LIGHT").toFloat();
 
 // packPrimaryNormal in primary.glsl
 void check(VkResult result) {
@@ -316,7 +319,9 @@ struct RayRenderer::SplatPass {
         VkPushConstantRange range{stages, 0, sizeof(View)};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = pl.pushConstantRangeCount = 1;
-        pl.pSetLayouts = &bindings;
+        const VkDescriptorSetLayout both[] = {bindings, r.m_descriptorSetLayout};
+        if (cloudFront > 0) pl.setLayoutCount = 2;
+        pl.pSetLayouts = both;
         pl.pPushConstantRanges = &range;
         check(vk->vkCreatePipelineLayout(device, &pl, nullptr, &layout));
 
@@ -365,7 +370,7 @@ struct RayRenderer::SplatPass {
         const VkBool32 towardZero = r.blendsTowardZero(layout); // see splat_share.glsl
         const VkSpecializationMapEntry roundingEntry{1, 0, sizeof towardZero};
         const VkSpecializationInfo rounding{1, &roundingEntry, sizeof towardZero, &towardZero};
-        project = r.graphicsPipeline(pass, layout, "splat_vertex", "splat_color", hasDepth ? Draws::SplatsInFront : Draws::Splats, &rounding);
+        project = r.graphicsPipeline(pass, layout, "splat_vertex", cloudFront > 0 ? "cloud_color" : "splat_color", hasDepth ? Draws::SplatsInFront : Draws::Splats, &rounding);
         if (hasDepth) traced = r.graphicsPipeline(pass, layout, "traced_depth_vertex", "traced_depth_color", Draws::TracedDepth);
         if (hasDepth && qEnvironmentVariableIsSet("RAY_COUNT_WRONG")) {
             wrong = r.graphicsPipeline(pass, layout, "splat_vertex", "splat_color", qEnvironmentVariable("RAY_COUNT_WRONG") == "planted" ? Draws::Planted : Draws::Wrong, &rounding);
@@ -918,6 +923,7 @@ void RayRenderer::rasterSplats(VkCommandBuffer cmd, SplatPass &p, VkFramebuffer 
         vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.traced);
         vk->vkCmdDraw(cmd, 3, 1, 0, 0);
     }
+    if (cloudFront > 0) vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 1, 1, &m_descriptorSet, 0, nullptr);
     vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.project);
     vk->vkCmdDrawIndirect(cmd, p.order.handle, 0, 1, sizeof(VkDrawIndirectCommand));
     if (p.wrong) p.countWrong(cmd);
@@ -2045,6 +2051,7 @@ void RayRenderer::recordLevels(VkCommandBuffer cmd, RayPushConstants pc) {
     v.forward = m_camera.forward();
     v.gain = 1;
     v.meshes = UINT32_MAX; // compact LevelDraw records and depth comparison
+    v.plane = {pc.skyAmbient, cloudFront, 0, 0};
     rasterSplats(cmd, p.view, p.view.framebuffer);
     mark(cmd, "draw");
     barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | compute, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | write, compute, read | write);
