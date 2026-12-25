@@ -2284,7 +2284,7 @@ void main() {
                 lens[id].rg = floatBitsToUint(firstDepth*dot(chief.direction,forward));
 #ifndef ROOM_FIELD
                 // Pass 7 of splat_resolve.comp lays the sun behind the clouds.
-                if ((pc.fieldFlags & 1048576u) != 0u) {
+                if ((pc.fieldFlags & 4194304u) != 0u) {
                     lens[id].work = packLight(exposed(discSeen));
                     if (lens[id].work != 0u) lens[id].blueRadius = floatBitsToUint(discDepth);
                 }

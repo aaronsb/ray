@@ -250,7 +250,7 @@ vec3 airSeen(vec3 dir) {
             discDepth = cloud.known*cloud.above;
         }
         // Where splats follow, pass 7 of splat_resolve.comp adds the sun.
-        return airLight(dir,1.e9)+(thisPass == 0u && (pc.fieldFlags & 1048576u) != 0u ? vec3(0.) : disc);
+        return airLight(dir,1.e9)+(thisPass == 0u && (pc.fieldFlags & 4194304u) != 0u ? vec3(0.) : disc);
     }
     float far = h*(2.*airRadius+h)/(fall+sqrt(inside));
     vec3 sun, color, p = pc.camPos+far*dir;

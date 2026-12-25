@@ -38,10 +38,10 @@ float discOpen(float solid) { return solid < .97 ? 1.-solid/.97 : 0.; }
 // counts where the Gaussians see cloud too, from a depth of 1 on and fully at 3.
 // The light that droplets scatter drowns the true disc at a depth of 10 to 12.
 // A small dark cumulus here is only about 10 deep, though, and the eye finds a
-// circle in it at once, so the disc fades from a depth of 5 on and ends at 9.
+// circle in it at once, so the disc fades from a depth of 6 on and ends at 10.
 float discShare(float through, float depth, float solid) {
     float cloud = through/(solid < .97 ? 1.-solid : .03);
     float seen = -log(cloud > 1.e-9 ? cloud : 1.e-9), trust = seen < 1. ? 0. : seen > 3. ? 1. : .5*(seen-1.);
-    float all = seen+(depth > seen ? trust*(depth-seen) : 0.), end = all < 5. ? 0. : all > 9. ? 1. : .25*(all-5.);
+    float all = seen+(depth > seen ? trust*(depth-seen) : 0.), end = all < 6. ? 0. : all > 10. ? 1. : .25*(all-6.);
     return discBehind*exp(-all)*(1.-end*end*(3.-2.*end));
 }
