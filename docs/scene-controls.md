@@ -87,6 +87,12 @@ Down to select, Tab to complete, Enter to run, and Esc to cancel. Choosing
 a field opens the dock and focuses that field. Type `@` to search files.
 The line also takes [commands](#commands-and-keys) as the terminal does.
 
+**View → Navigator** opens a dock that says what kind of place the camera is
+over on a planet: what falls there, which lines between ice, water and vapor
+the year crosses, and its climate after Köppen. It follows the camera.
+
+[![The navigator dock with the class of the place, a table and a chart of the phases of water](media/navigator-light.png)](media/navigator-light.png)
+
 **View → Explorer** contains three independent sections. Click a section
 header to collapse it and give the others more room.
 
