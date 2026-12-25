@@ -10,7 +10,7 @@ import time
 from live_splats import Viewer
 
 SCENES = sorted(p for p in Path("scenes").glob("*/*.scene") if p.parts[1] not in ("assets", "lib"))
-# These draw into the window, whose format the desktop chooses, so each first start builds its own.
+# It copies the picture into the window, whose format the desktop chooses, and takes a few milliseconds.
 WINDOW = {"present_vertex present_color 0"}
 
 
@@ -100,7 +100,7 @@ def test_no_scene_builds(folder, cache, prepared):
     assert len(parts) >= len(SCENES), f"{len(parts)} kinds of scenes in the log"
     built, unknown = {}, {}
     for scene, part in zip(SCENES, parts):
-        if names := re.findall(r"^Pipeline (.*): built", part, re.M):
+        if names := set(re.findall(r"^Pipeline (.*): built", part, re.M)) - WINDOW:
             built[str(scene)] = names
         if names := asked_for(part) - prepared - WINDOW:
             unknown[str(scene)] = names
