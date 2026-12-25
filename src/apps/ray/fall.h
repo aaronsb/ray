@@ -40,10 +40,10 @@ class Solids {
 class Fall {
   public:
     using Vec = Solids::Vec;
-    enum class Kind : uint8_t { Ball, Box, Teapot };
-    static constexpr size_t capacity = 128;
+    enum class Kind : uint8_t { Ball, Box, Teapot, Lamp };
+    static constexpr size_t capacity = 128, mostLamps = 16; // of them. The oldest lamp makes room for the next
     static constexpr double rolls = .06; // how much its weight holds back a ball that rolls on soft ground
-    static constexpr double ball = .25, box = .3, teapot = .4; // radius, half of an edge, and from the middle to the furthest point
+    static constexpr double ball = .25, box = .3, teapot = .4, lamp = .12; // radius, half of an edge, from the middle to the furthest point, and radius
 
     // `corners` are of the teapot, whose middle is at 0.
     explicit Fall(std::shared_ptr<const Solids> solids, std::vector<std::array<float, 3>> corners = {});
@@ -71,6 +71,7 @@ class Fall {
         Vec velocity;
         bool rests;
         double age;           // simulated seconds since it was dropped
+        uint64_t born;        // no other body ever has this number
     };
     size_t count() const;
     Body body(size_t number) const; // between two steps, for the time that has passed

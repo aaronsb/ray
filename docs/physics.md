@@ -296,7 +296,9 @@ Every scene with a `land` or a `planet` has balls, boxes and teapots to drop, an
 ./build/ray --view --scene scenes/planet/mountainside.scene
 ```
 
-- **B** throws a ball from 3 m in front of the camera along the view at 6 m/s, then a box and then a teapot at 2 m/s, and so on. `drop ball` in the terminal chooses one, and `drop nothing` removes all of them.
+- **B** throws a ball along the view at 14 m/s, then a box at 9 m/s and then a teapot at 11 m/s, and so on. While you walk or fly, each also gets your speed, up to 1,000 m/s. `toss box` in the terminal chooses one.
+- **Shift+B** throws a lamp of 60,000 lm. It lights ground, trees and things on its way, and goes on where it comes to rest. Shift also makes you run or fly faster, so B throws a lamp then too.
+- `drop ball` puts a ball 3 m in front of the camera, moving along the view at 6 m/s, and a `box`, a `teapot` or a `lamp` at 2 m/s. `drop nothing` removes all of them.
 - `bodies` lists them in the terminal, with their distance from the camera, their speed and the simulated time since the drop.
 - **T** throws you ahead at 12 m/s and up at 9 m/s, and you land on foot. The command is `throw`.
 - **F7** walks. Off a steep edge you fall as fast as any body. Trunks stop you.
@@ -314,8 +316,9 @@ These bodies have nothing to do with the `physics` form above, which does not wo
 | Ball | 0.25 m radius | 8 kg |
 | Box | 0.6 m edge | 25 kg |
 | Teapot | 0.4 m from its middle to the furthest point | 6 kg |
+| Lamp | 0.12 m radius | 1 kg |
 
-There is room for 128 bodies. The next one replaces the furthest body that rests out of view, or the oldest if there is none.
+There is room for 128 bodies. The next one replaces the furthest body that rests out of view, or the oldest if there is none. Of these, 16 can be lamps, and a further lamp replaces the oldest lamp.
 
 ### How it works
 
@@ -336,6 +339,7 @@ The light on a land comes from [cached rays](planet.md). Falling bodies are left
 ### Limits
 
 - Bodies do not hit meshes and solids that the scene brings itself, nor the walker.
+- A thrown lamp needs a sun with `haze`, as other [lamps](scene-format.md) do. The ground below it gives none of its light back, and it casts no shadow of its own.
 - Trunks are solid, branches and leaves are not.
 - The surface of a [sea](landforms.md) is solid too. Nothing floats or sinks.
 - The light field of solids and meshes that a scene brings itself does not know of bodies, so no shadow of them shows in its indirect light.

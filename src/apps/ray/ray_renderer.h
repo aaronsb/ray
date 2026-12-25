@@ -236,6 +236,7 @@ public:
     // On a land: puts a ball, a box or a teapot in front of the camera, or
     // takes them all away with `nothing`.
     bool drop(const std::string& what);
+    bool toss(const std::string& what); // throws one along the view
     std::string bodies() const; // where they are, for the terminal
     bool throwWalker();
 
@@ -269,6 +270,7 @@ private:
     void startWalker();
     void moveWalkerScenery();
     void advanceWalk(double seconds);
+    void measureWalk(const parametric::Vec3& before, double seconds);
     EvenTime m_walkTime;
     float m_mouseEase = 0;                // seconds, as Walker::ease; 0 turns the view at once
     float m_turnLeft = 0, m_turnDown = 0; // what the mouse still asks for
@@ -582,6 +584,7 @@ private:
     struct LiveFall; // see live_fall.h
     std::shared_ptr<LiveFall> m_falls; // on a land
     int m_dropped = 0;
+    QVector3D m_walkSpeed; // of the walker, in units of the scene a second
     bool m_landChanged = false, m_landStarted = false;
     bool m_frameMoved = false; // the scene has moved along with the camera, not the camera in it
     void uploadLights(VkCommandBuffer cmd);

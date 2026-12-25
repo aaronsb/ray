@@ -1,6 +1,7 @@
 #pragma once
 #include "live_land.h"
 #include "land_solids.h"
+#include "lamp_tree.h"
 #include <map>
 
 // Falling bodies on a land, in the picture. Fall simulates them. This reads
@@ -8,8 +9,11 @@
 // costs memory for three small meshes, and no time.
 struct RayRenderer::LiveFall {
     LiveFall(RayRenderer& renderer, float bounce);
-    // Puts a thing in front of the camera: ball, box or teapot.
-    bool drop(const std::string& what);
+    // Puts a thing in front of the camera: ball, box, teapot or lamp. Thrown,
+    // it is faster and also gets the speed of the camera, in the scene.
+    bool drop(const std::string& what, const QVector3D* carried = nullptr);
+    // The lamps among them, as they stand in the scene, for frame `time`.
+    void lamps(uint32_t time, std::vector<lamp_tree::Lamp>& out);
     void clear();
     std::string tell() const; // what there is, one line for each body
     void advance(double seconds);
@@ -33,6 +37,7 @@ struct RayRenderer::LiveFall {
     std::vector<char> rests; // and stand where they stood in the last frame
     Vec placedFor{};         // the frame of the scene then
     uint32_t shown = 0;      // that the shaders know of
+    std::vector<uint32_t> moved; // the frame plus 1 in which each last moved, for lamps
     std::map<Solids::Key, std::shared_ptr<const Solids::Piece>> ground; // of the walker
     const Walker* walks = nullptr;
     Vec walkedFor{};

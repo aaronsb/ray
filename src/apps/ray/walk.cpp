@@ -46,7 +46,7 @@ bool RayRenderer::setWalking(bool on) {
     // An export holds the camera. Leaving would move it as much as entering.
     if (exporting() || m_capturePending || m_bakeView || (on && m_field.room)) return false;
     m_walking = on;
-    m_walkInput = {};
+    m_walkInput = {}, m_walkSpeed = {};
     if (on) {
         setOrbitSpeed(0);
         if (!m_walker) buildWalker();
@@ -120,12 +120,22 @@ void RayRenderer::moveWalkerScenery() {
     });
 }
 
+// The mean over about .05 s, since steps and pictures do not match.
+void RayRenderer::measureWalk(const parametric::Vec3& before, double seconds) {
+    if (seconds <= 0) return;
+    const auto now = m_walker->eye();
+    const QVector3D speed = QVector3D(now.x - before.x, now.y - before.y, now.z - before.z) / float(seconds);
+    m_walkSpeed += (speed - m_walkSpeed) * (1 - std::exp(-float(seconds) / .05f));
+    if (m_walkSpeed.length() < 1e-3f) m_walkSpeed = {};
+}
+
 void RayRenderer::advanceWalk(double seconds) {
     seconds = m_walkTime.next(seconds);
     // A named view, Home or the inspector moved the camera. Go on from there.
     if (!m_camera.stands(m_walkCamera)) m_walker->start(eyeOf(m_camera)), walkFromHere(), m_turnLeft = m_turnDown = 0;
     const bool turns = m_turnLeft || m_turnDown;
     if (turns) turnOn(m_mouseEase > 0 ? 1 - std::exp(-float(std::min(seconds, .1)) / m_mouseEase) : 1), markCameraMotion();
+    const auto before = m_walker->eye();
     moveWalkerScenery();
     if (m_land) {
         const float ground = m_land->height(m_walker->eye().x, m_walker->eye().z), above = m_walker->eye().y - ground;
@@ -145,6 +155,7 @@ void RayRenderer::advanceWalk(double seconds) {
     m_walkBusy = m_walker->step(seconds, m_walkInput, {way(ways.level), way(ways.ahead), way(ways.side), way(ways.over)});
     m_walkBusy |= turns;
     const auto to = m_walker->eye();
+    measureWalk(before, seconds);
     const QVector3D eye(to.x, to.y, to.z);
     const bool planet = m_camera.frame();
     // On a planet the camera adds up the steps in doubles. The walker counts in

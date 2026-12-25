@@ -393,6 +393,23 @@ int main() {
         printf("%d of 60 bodies still move after 25 s\n", awake);
         check(awake == 0, "a pile comes to rest");
     }
+    // Lamps have a limit of their own, and the oldest one goes.
+    {
+        auto flat = std::make_shared<Ramp>();
+        flat->rise = 0;
+        Fall f(flat);
+        f.wait = true;
+        f.drop(Kind::Ball, {0, 5, 0});
+        for (size_t i = 0; i < Fall::mostLamps + 3; ++i) f.drop(Kind::Lamp, {2. + double(i), 5, 0});
+        size_t lamps = 0, first = 0;
+        for (size_t i = 0; i < f.count(); ++i) lamps += f.body(i).kind == Kind::Lamp, first += f.body(i).at[0] < 5;
+        check(lamps == Fall::mostLamps && f.count() == lamps + 1 && first == 1, "of too many lamps the oldest go, and nothing else");
+        run(f, 8);
+        bool rest = true;
+        for (size_t i = 0; i < f.count(); ++i)
+            if (const auto b = f.body(i); b.kind == Kind::Lamp) rest &= b.rests && std::abs(b.at[1] - flat->height(b.at[0]) - Fall::lamp) < .006;
+        check(rest, "lamps come to rest on the ground");
+    }
     // What the shaders look through.
     {
         const auto fits = [](const BodyGroups& g, const std::vector<std::array<float, 3>>& at, float radius) {

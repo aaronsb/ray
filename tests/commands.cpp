@@ -187,9 +187,10 @@ int main(int argc, char** argv) {
     }
 
     // Things to drop have names, or follow each other.
-    for (const char* thing : {"ball", "box", "teapot", "nothing"}) CHECK(refusal({"drop", thing}).isEmpty());
+    for (const char* thing : {"ball", "box", "teapot", "lamp", "nothing"}) CHECK(refusal({"drop", thing}).isEmpty());
+    for (const char* thing : {"ball", "box", "teapot", "lamp"}) CHECK(refusal({"toss", thing}).isEmpty());
     CHECK(typedAs("drop", {"drop"}) && typedAs("drop box", {"drop", "box"}) && typedAs("throw", {"throw"}));
-    CHECK(refusedWith("drop moon", "ball, box, teapot or nothing") && refusedWith("drop ball box", "no more than 1 value") && refusedWith("throw ball", "takes no values"));
+    CHECK(refusedWith("drop moon", "ball, box, teapot, lamp or nothing") && refusedWith("toss nothing", "ball, box, teapot or lamp") && typedAs("toss", {"toss"}) && refusedWith("drop ball box", "no more than 1 value") && refusedWith("throw ball", "takes no values"));
     CHECK(noEffect({"drop"}, {}) == "drop works only on a land." && noEffect({"throw"}, {}) == "throw works only on a land." && noEffect({"bodies"}, {}) == "bodies works only on a land.");
 
     // Only Developer controls could set the lens before.
@@ -235,7 +236,7 @@ int main(int argc, char** argv) {
         Here walking, room, park, bench, dispenser, land, ball;
         ball.land = ball.landscape = ball.planet = true;
         CHECK(press("F3", ball) == QJsonArray{"copy-address"} && press("F3", plain).isEmpty() && press("F3", land).isEmpty());
-        CHECK(press("B", ball) == QJsonArray{"drop"} && press("T", ball) == QJsonArray{"throw"} && press("B", plain).isEmpty() && press("T", dispenser).isEmpty());
+        CHECK(press("B", ball) == QJsonArray{"toss"} && press("Shift+B", ball) == QJsonArray({"toss", "lamp"}) && press("T", ball) == QJsonArray{"throw"} && press("B", plain).isEmpty() && press("T", dispenser).isEmpty());
         walking.walking = true, room.room = true, dispenser.physics = true, land.landscape = true;
         park.capture = park.physics = true, bench = park, bench.surface = bench.addedCaustics = true;
         CHECK((press("F7", plain, {false}) == QJsonArray{"walk", true}) && (press("F7", walking, {true}) == QJsonArray{"walk", false}));

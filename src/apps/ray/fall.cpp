@@ -162,8 +162,10 @@ struct Fall::Impl {
     // they count from the first body, or on a planet all would seem to overlap.
     Vec base{};
 
-    std::array<JPH::ShapeRefC, 3> shapes;
-    std::array<double, 3> mass{8, 25, 6}, bouncy{1, .7, .5}, across{ball, box, .2};
+    std::array<JPH::ShapeRefC, 4> shapes;
+    std::array<double, 4> mass{8, 25, 6, 1}, bouncy{1, .7, .5, 1}, across{ball, box, .2, lamp};
+    // Of those that are round, or 0.
+    static double radius(Kind kind) { return kind == Kind::Ball ? ball : kind == Kind::Lamp ? lamp : 0; }
     struct Item {
         Kind kind;
         JPH::Body* body = nullptr;
@@ -222,6 +224,7 @@ struct Fall::Impl {
                 }
         const auto pot = JPH::ConvexHullShapeSettings(hull, .01f).Create();
         shapes[2] = pot.IsValid() ? pot.Get() : shapes[1];
+        shapes[3] = new JPH::SphereShape(float(lamp));
     }
     ~Impl() { clear(); }
     JPH::BodyInterface& bodies() { return world.GetBodyInterfaceNoLock(); }
@@ -402,9 +405,10 @@ struct Fall::Impl {
             auto& i = items[k];
             if (!i.body->IsActive()) i.before = i.body->GetPosition(), i.turned = i.body->GetRotation();
             const float n = support[k].Length();
-            if (i.kind != Kind::Ball || n == 0 || i.hangs) continue;
-            const double push = pushed(i).Dot(support[k] / n), fast = i.body->GetAngularVelocity().Length(), inertia = .4 * mass[0] * ball * ball;
-            if (push > 0 && fast > 0) i.body->SetAngularVelocity(i.body->GetAngularVelocity() * float(1 - std::min(1., rolls * ball * push / (inertia * fast))));
+            const double round = radius(i.kind);
+            if (round == 0 || n == 0 || i.hangs) continue;
+            const double push = pushed(i).Dot(support[k] / n), fast = i.body->GetAngularVelocity().Length(), inertia = .4 * mass[size_t(i.kind)] * round * round;
+            if (push > 0 && fast > 0) i.body->SetAngularVelocity(i.body->GetAngularVelocity() * float(1 - std::min(1., rolls * round * push / (inertia * fast))));
         }
         if (!fresh) return;
         // In an order that does not depend on threads.
@@ -432,7 +436,12 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     auto& f = *impl;
     size_t number = f.items.size();
     if (!number) f.base = at;
-    if (number == capacity) number = f.yields(), f.leave(f.items[number]);
+    if (kind == Kind::Lamp && size_t(std::count_if(f.items.begin(), f.items.end(), [](const auto& i) { return i.kind == Kind::Lamp; })) >= mostLamps) {
+        number = f.items.size();
+        for (size_t k = 0; k < f.items.size(); ++k)
+            if (f.items[k].kind == Kind::Lamp && (number == f.items.size() || f.items[k].born < f.items[number].born)) number = k;
+        f.leave(f.items[number]);
+    } else if (number == capacity) number = f.yields(), f.leave(f.items[number]);
     else f.items.emplace_back();
     auto& i = f.items[number];
     i.kind = kind, i.born = ++f.drops, i.since = f.now;
@@ -442,7 +451,8 @@ size_t Fall::drop(Kind kind, const Vec& at, const Vec& velocity, const Vec& spin
     JPH::BodyCreationSettings s(f.shapes[size_t(kind)], f.in(at), turn, JPH::EMotionType::Dynamic, moving);
     s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia, s.mMassPropertiesOverride.mMass = float(f.mass[size_t(kind)]);
     s.mFriction = .8f, s.mRestitution = float(f.bouncy[size_t(kind)]);
-    s.mLinearDamping = kind == Kind::Ball ? 0 : .01f, s.mAngularDamping = kind == Kind::Ball ? 0 : .05f;
+    const bool round = f.radius(kind) > 0;
+    s.mLinearDamping = round ? 0 : .01f, s.mAngularDamping = round ? 0 : .05f;
     s.mMaxLinearVelocity = 5000, s.mMaxAngularVelocity = 2000;
     s.mMotionQuality = JPH::EMotionQuality::LinearCast;
     s.mEnhancedInternalEdgeRemoval = true;
@@ -471,7 +481,7 @@ Fall::Body Fall::body(size_t number) const {
     const auto at = i.before + (i.body->GetPosition() - i.before) * part;
     const auto q = i.turned.SLERP(i.body->GetRotation(), part);
     const auto v = i.hangs ? i.kept : i.body->GetLinearVelocity();
-    return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive(), double(impl->now - i.since) * tick};
+    return {i.kind, impl->out(at), Quat{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}, {v.GetX(), v.GetY(), v.GetZ()}, !i.hangs && !i.body->IsActive(), double(impl->now - i.since) * tick, i.born};
 }
 
 std::vector<Fall::Touch> Fall::touches() {

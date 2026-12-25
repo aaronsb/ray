@@ -9,8 +9,11 @@ using namespace parametric;
 using namespace land_math;
 
 namespace {
-constexpr const char* names[] = {"ball", "box", "teapot"};
-constexpr double thrown[] = {6, 2, 2}; // m/s, along the view
+constexpr const char* names[] = {"ball", "box", "teapot", "lamp"};
+constexpr double dropped[] = {6, 2, 2, 2}, thrown[] = {14, 9, 11, 14}; // m/s, along the view
+constexpr double fastest = 1000; // of the camera, that a thing takes with it. Ground for more is not made in time
+// A lamp as bright as a floodlight, or nobody would see its light by day.
+constexpr float lumens = 60000, lampColor[] = {1, .84f, .62f};
 void face(Mesh& m, std::initializer_list<Vec3> corners, uint32_t material) {
     const auto base = uint32_t(m.vertices.size());
     for (const auto& p : corners) m.vertices.push_back({p, {}, 0, 0});
@@ -98,7 +101,7 @@ Transform RayRenderer::LiveFall::toScene(const Vec& at, const Quat& turn) const 
     return {p.x(), p.y(), p.z(), 1, (r.m_land->frame.turn * turn).normalized()};
 }
 
-bool RayRenderer::LiveFall::drop(const std::string& what) {
+bool RayRenderer::LiveFall::drop(const std::string& what, const QVector3D* carried) {
     const auto kind = std::find(std::begin(names), std::end(names), what);
     if (kind == std::end(names)) return false;
     const auto& land = *r.m_land;
@@ -109,7 +112,7 @@ bool RayRenderer::LiveFall::drop(const std::string& what) {
     }
     Vec3 eye;
     r.m_camera.getPosition(eye.x, eye.y, eye.z);
-    auto at = QVector3D(eye.x, eye.y, eye.z) + 3 * r.m_camera.forward();
+    auto at = QVector3D(eye.x, eye.y, eye.z) + (carried ? 1.2f : 3) * r.m_camera.forward();
     at.setY(std::max(at.y(), land.height(at.x(), at.z()) + .6f));
     const Vec from = land.frame.toWorld({eye.x, eye.y, eye.z}), to = land.frame.toWorld({eye.x + r.m_camera.forward().x(), eye.y + r.m_camera.forward().y(), eye.z + r.m_camera.forward().z()});
     // How wide the view is, from its middle to a corner.
@@ -123,9 +126,15 @@ bool RayRenderer::LiveFall::drop(const std::string& what) {
     };
     // A body that gives way is gone at once, and does not fade.
     if (fall->count() == Fall::capacity) r.markCameraMotion();
-    const double speed = thrown[kind - names];
-    const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), {speed * (to[0] - from[0]), speed * (to[1] - from[1]), speed * (to[2] - from[2])});
-    rests.resize(fall->count());
+    const double speed = (carried ? thrown : dropped)[kind - names];
+    Vec v{speed * (to[0] - from[0]), speed * (to[1] - from[1]), speed * (to[2] - from[2])};
+    if (carried && !carried->isNull()) {
+        const float share = std::min(1.f, float(fastest) / carried->length());
+        const Vec there = land.frame.toWorld({eye.x + share * carried->x(), eye.y + share * carried->y(), eye.z + share * carried->z()});
+        for (int k = 0; k < 3; ++k) v[k] += there[k] - from[k];
+    }
+    const size_t n = fall->drop(Fall::Kind(kind - names), land.frame.toWorld(at), v);
+    rests.resize(fall->count()), moved.resize(fall->count());
     rests[n] = false;
     r.m_window->requestUpdate();
     return true;
@@ -150,7 +159,7 @@ std::string RayRenderer::LiveFall::tell() const {
 
 void RayRenderer::LiveFall::clear() {
     if (fall) fall->clear();
-    rests.clear();
+    rests.clear(), moved.clear();
     r.m_treeDirty = true;
     r.markCameraMotion();
     r.settleLevels();
@@ -186,19 +195,39 @@ void RayRenderer::LiveFall::place(VkCommandBuffer cmd) {
         if (rests[i] && b.rests && !elsewhere) continue;
         rests[i] = b.rests;
         auto& rec = r.m_meshInstances[first + i];
-        rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false, rec.awake = !b.rests;
+        // A lamp is a disk of light, see lampsInView. As a mesh it would hide that.
+        if (b.kind == Fall::Kind::Lamp) rec.xform = {}, rec.xform.py = -1e6f, rec.ground = true, rec.awake = false;
+        else rec.xform = toScene(b.at, b.turn), rec.meshId = meshes[size_t(b.kind)], rec.ground = false, rec.awake = !b.rests;
         low = std::min(low, i), high = i;
     }
     if (low == UINT32_MAX) return;
     std::vector<std::array<float, 3>> at;
+    std::vector<uint32_t> number;
     for (uint32_t i = 0; i < count(); ++i) {
+        if (r.m_meshInstances[first + i].xform.py == -1e6f) continue;
+        number.push_back(i);
         const auto& t = r.m_meshInstances[first + i].xform;
         at.push_back({t.px, t.py, t.pz});
     }
     static_assert(BodyGroups::bodies == Fall::capacity);
-    tell({at, first, float(std::sqrt(3) * Fall::box)});
+    tell({at, first, float(std::sqrt(3) * Fall::box), number});
     r.moveInstances(cmd, first + low, high - low + 1);
     r.m_treeDirty = true;
+}
+
+void RayRenderer::LiveFall::lamps(uint32_t time, std::vector<lamp_tree::Lamp>& out) {
+    for (uint32_t i = 0; i < count(); ++i) {
+        const auto b = fall->body(i);
+        if (b.kind != Fall::Kind::Lamp) continue;
+        // Frames count anew when the light field starts anew.
+        moved[i] = b.rests ? std::min(moved[i], time) : time;
+        const auto p = r.m_land->frame.toScene(b.at);
+        const float power = lumens * lamp_tree::lux / (4 * lamp_tree::pi) / lamp_tree::bright({lampColor[0], lampColor[1], lampColor[2]});
+        lamp_tree::Lamp l{};
+        l.at = {p.x(), p.y(), p.z()}, l.radius = float(Fall::lamp), l.light = {power * lampColor[0], power * lampColor[1], power * lampColor[2]};
+        l.own = lamp_tree::ownOf(lamp_tree::Kind::Lamp, (size_t(1) << 24) + b.born), l.peak = lamp_tree::peakOf(0), l.moved = moved[i];
+        out.push_back(l);
+    }
 }
 
 bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reach) {
@@ -225,7 +254,12 @@ bool RayRenderer::LiveFall::surround(Walker& walker, const Vec3& eye, float reac
 bool RayRenderer::drop(const std::string& what) {
     if (!m_falls || exporting()) return false;
     if (what == "nothing") return m_falls->clear(), true;
-    return m_falls->drop(what.empty() ? names[m_dropped++ % std::size(names)] : what);
+    return m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what);
+}
+
+bool RayRenderer::toss(const std::string& what) {
+    if (!m_falls || exporting()) return false;
+    return m_falls->drop(what.empty() ? names[m_dropped++ % 3] : what, &m_walkSpeed);
 }
 
 std::string RayRenderer::bodies() const { return m_falls ? m_falls->tell() : std::string(); }
