@@ -134,6 +134,20 @@ def test_goto_on_foot(folder):
     print("A walker that goto takes 400 m up stays there.")
 
 
+def test_no_camera_line(folder):
+    # The camera that Ray starts with when a scene names none has its place on
+    # the planet too, close to the point where the scene starts.
+    scene = folder / "bare.scene"
+    scene.write_text(f'(include "{Path("scenes/planet/world.inc").resolve()}")\n')
+    with Viewer(scene) as viewer:
+        picture = folder / "bare.png"
+        found = here(viewer, picture)
+        for name, a, b, most in zip(FIELDS, found, VALLEY, (.05, .05, 2000), strict=False):
+            assert abs(a - b) < most, f"{name} is {a}, far from the start of the scene"
+        low = VALLEY[:2] + (900,) + VALLEY[3:]
+        viewer.send("goto", address(low))
+        check(here(viewer, picture), low, "The first frame there without a camera line")
+    print("A planet scene without a camera line starts at its start.")
 def splats(viewer):
     """How many groups of splats the last title asks for, and how many splats were drawn."""
     seen = len(viewer.output())
@@ -172,4 +186,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test_goto(Path(folder))
         test_goto_on_foot(Path(folder))
+        test_no_camera_line(Path(folder))
         test_empty_space(Path(folder))

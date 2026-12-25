@@ -99,7 +99,7 @@ bool placeLevel(uint index, uint instance, float margin, out PlacedLevel s) {
     s.cov = turn*mat3(a.shape[0],a.shape[1],a.shape[2],a.shape[1],a.shape[3],a.shape[4],a.shape[2],a.shape[4],a.shape[5])*transpose(turn);
     vec3 d = s.p-pc.camPos, forward = normalize(pc.camTarget-pc.camPos);
     if (dot(d,s.n) > 0.) s.n = -s.n;
-    vec3 right = normalize(cross(forward,vec3(0.,1.,0.))), down = cross(forward,right);
+    vec3 right = normalize(cross(forward,cam.camUp.xyz)), down = cross(forward,right);
     float z = dot(d,forward), focal = float(pc.height)/cam.prevCamPos.w;
     float depth = sqrt(s.cov[0][0]+s.cov[1][1]+s.cov[2][2]);
     if (z < .1) return false;
