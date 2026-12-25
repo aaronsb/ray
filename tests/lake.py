@@ -52,7 +52,7 @@ def test_distant_forest(directory):
     image = capture(directory, lake(0, "(camera (at 1500 141.3 -2520) (target 1530 139 -2760))"), 90).convert("L")
     pixel, horizon = 30 / 24 * image.height, image.height * (.5 - 2.3 / 241.9 * 30 / 24)
     for low, high in ((.016, .036), (.036, .064), (.064, .096)):
-        band = lambda a, b: ImageStat.Stat(image.crop([round(.25 * image.width), round(horizon + a * pixel), round(.33 * image.width), round(horizon + b * pixel)])).mean[0]
+        band = lambda a, b: ImageStat.Stat(image.crop([round(image.width / 2 - .37 * pixel), round(horizon + a * pixel), round(image.width / 2 - .25 * pixel), round(horizon + b * pixel)])).mean[0]
         above, below = band(-high, -low), band(low, high)
         print("forest and clouds %.0f, their image %.0f" % (above, below))
         # Within 5 % here. With the share of the splats turned around it is 11 to 14 %.
