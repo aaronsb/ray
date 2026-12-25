@@ -1,0 +1,256 @@
+// The orbits, first as geometry, and then with clicks as somebody would make
+// them, without a display. A folder as second argument gets pictures.
+#include "orbits.h"
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <cmath>
+#include <cstdio>
+using namespace orbits;
+
+int main(int argc, char** argv) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    int bad = 0;
+    const auto check = [&](bool good, const QString& what) { good ? void() : void((++bad, printf("wrong: %s\n", qPrintable(what)))); };
+    const auto near = [](double a, double b, double within = 1e-9) { return std::abs(a - b) <= within; };
+    const double pi = std::acos(-1.);
+
+    // An ellipse has the same sum of distances to both of its foci everywhere, and the parent is one of them.
+    Path path{2, .4, .3, 1.1, .7, 0};
+    const auto close = path.at(0), far = path.at(pi);
+    check(near(std::sqrt(dot(close, close)), 2 * .6) && near(std::sqrt(dot(far, far)), 2 * 1.4), "the nearest and the farthest point");
+    const auto other = close + far; // the second focus, since both are on one line with the first
+    double high = 0, ahead = 0;
+    for (int k = 0; k < 360; ++k) {
+        const auto p = path.at(k * pi / 180), q = p - other, next = path.at((k + 1) * pi / 180);
+        check(near(std::sqrt(dot(p, p)) + std::sqrt(dot(q, q)), 4), "the parent is not in the focus");
+        high = std::max(high, std::asin(p[1] / std::sqrt(dot(p, p)))), ahead += p[2] * next[0] - p[0] * next[2];
+    }
+    check(near(high, .3, 1e-4), "the lean of the orbit");
+    check(ahead > 0, "seen from above, bodies go around against the clock");
+    Path rises{1, 0, .3, 1.1, 0, 0};
+    check(near(rises.at(0)[0], std::cos(1.1)) && near(rises.at(0)[1], 0) && near(rises.at(0)[2], -std::sin(1.1)) && rises.at(.1)[1] > 0, "the line where it rises");
+    const auto upright = axisOf(path, 0), leans = axisOf(path, .5);
+    check(near(dot(upright, path.at(1)), 0) && near(dot(upright, path.at(2.5)), 0) && upright[1] > 0 && near(dot(upright, leans), std::cos(.5)) && near(dot(leans, leans), 1), "the axis stands upright on the orbit, and leans by the tilt");
+    Path a, b;
+    invent(a, "p4"), invent(b, "p4");
+    check(a.node == b.node && a.place == b.place, "a name gives the same place each time");
+    invent(b, "p5");
+    check(a.node != b.node && a.nearest != b.nearest, "two names give two places");
+
+    View view;
+    view.width = 400, view.height = 300;
+    const auto seen = [&](Vec p) { const auto at = view.project(p); return at ? *at - QPointF(200, 150) : QPointF(1e9, 1e9); };
+    const auto shows = [&](const char* name, Vec right, Vec up) {
+        for (const auto& side : sides)
+            if (!qstrcmp(side.name, name)) view.yaw = side.yaw, view.pitch = side.pitch;
+        const auto x = seen(right), y = seen(up);
+        check(near(x.x(), 100) && near(x.y(), 0) && near(y.x(), 0) && near(y.y(), -100), QString("the view from ") + name);
+    };
+    shows("front", {1, 0, 0}, {0, 1, 0}), shows("back", {-1, 0, 0}, {0, 1, 0}), shows("right", {0, 0, -1}, {0, 1, 0});
+    shows("left", {0, 0, 1}, {0, 1, 0}), shows("bottom", {1, 0, 0}, {0, 0, 1}), shows("top", {1, 0, 0}, {0, 0, -1});
+    // Whatever one does with the mouse, what was below it stays below it.
+    for (const double depth : {0., 1.}) {
+        view = {.4, .5, {.1, .2, .3}, 100, depth, 400, 300};
+        const auto held = view.target + view.right() * .5 + view.up() * .3;
+        const auto before = *view.project(held);
+        view.zoom(3, before);
+        check(near(view.project(held)->x(), before.x(), 1e-6) && near(view.project(held)->y(), before.y(), 1e-6), "the wheel zooms toward the pointer");
+        view.zoom(1. / 3, before), view.slide(12, -7);
+        check(near(view.project(held)->x(), before.x() + 12, 1e-6) && near(view.project(held)->y(), before.y() - 7, 1e-6), "the picture follows a hand that slides it");
+        const double level = view.target[1];
+        view.push(5, 9);
+        check(near(view.target[1], level), "the other plane is the one of reference");
+    }
+    view = {0, 0, {}, 100, 1, 400, 300};
+    check(seen({1, 0, 1}).x() > 100 && seen({1, 0, -1}).x() < 100 && !view.project({0, 0, 50}), "what is nearer is larger, and nothing shows behind the eye");
+
+    // A band is a circle in space: a ring around the pole from above, a line from the side, and an arc in between.
+    const auto spread = [&](const Vec& axis, const View& eye) { // half of the width and of the height of the band at the equator, along its axis in the picture
+        double wide = 0, high = 0;
+        for (const auto& p : around(axis, 1, 0)) wide = std::max(wide, std::abs(dot(p, eye.right()))), high = std::max(high, std::abs(dot(p, eye.up())));
+        return QPointF(wide, high);
+    };
+    View eye;
+    const auto side = spread({0, 1, 0}, eye);
+    eye.pitch = pi / 2;
+    const auto above = spread({0, 1, 0}, eye);
+    eye.pitch = std::asin(.3);
+    const auto between = spread({0, 1, 0}, eye);
+    check(near(side.x(), 1) && near(side.y(), 0) && near(above.x(), 1) && near(above.y(), 1) && near(between.x(), 1) && near(between.y(), .3), "the bands do not curve with the view");
+    for (const auto& p : around(leans, .8, .6)) check(near(dot(p, p), 1) && near(dot(p, leans), .6), "a band does not lie on the ball");
+    // With perspective, one looks at a body beside the middle from the side: the way to the eye is its own.
+    View wide{0, 0, {}, 100, 1, 400, 300};
+    const double eyes = 300 / 100. / (2 * std::tan(pi / 9));
+    const auto beside = wide.from({1, 0, 0}).toward();
+    check(near(beside[0] / beside[2], -1 / eyes) && near(wide.from({}).toward()[2], 1), "perspective does not turn the bands");
+
+    // The pane.
+    QFile file(QString::fromLocal8Bit(argc > 1 ? argv[1] : ""));
+    if (!file.open(QIODevice::ReadOnly)) return printf("no system at %s\n", argc > 1 ? argv[1] : "the first argument"), 2;
+    QJsonArray bodies;
+    for (const auto& line : file.readAll().split('\n'))
+        if (const auto o = QJsonDocument::fromJson(line).object(); o.contains("id")) bodies << o;
+    const Look dark{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"}, bright{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"};
+    Look look = dark;
+    Link link;
+    QJsonObject told;
+    link.tell = [&](const QString& text) { told = QJsonDocument::fromJson(text.toUtf8()).object(); };
+    OrbitsPane pane(link, look);
+    QStringList sent;
+    pane.send = [&](const QString& text) { sent << text; };
+    pane.resize(1240, 620), pane.show();
+    const auto wait = [&](int ms) { for (QElapsedTimer t = [] { QElapsedTimer t; t.start(); return t; }(); t.elapsed() < ms;) app.processEvents(QEventLoop::AllEvents, 10); pane.repaint(); };
+    const auto say = [&](const char* key, const QJsonValue& to) { link.now[key] = to; for (const auto& l : link.listeners) l({{"changed", key}, {"to", to}}); };
+    link.now = {{"at", "star"}, {"bodies", bodies}, {"worlds", QJsonObject{{"p12", QJsonArray{"coast", "orbit", "home"}}}}};
+    for (const auto& l : link.listeners) l({{"now", link.now}});
+    wait(50);
+    check(told.isEmpty() || told["places"].toArray().size() < 20, "it draws the system while it lies behind another pane");
+    pane.front(true), wait(50);
+    const auto place = [&](const char* kind, const QString& name) {
+        for (const auto& p : told["places"].toArray())
+            if (p.toObject()[kind] == name) return QPointF(p.toObject()["x"].toDouble(), p.toObject()["y"].toDouble());
+        return QPointF(-1, -1);
+    };
+    const auto mouse = [&](QEvent::Type type, QPointF at, Qt::KeyboardModifiers keys = {}) {
+        const bool move = type == QEvent::MouseMove;
+        QMouseEvent e(type, at, pane.mapToGlobal(at), move ? Qt::NoButton : Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, keys);
+        QApplication::sendEvent(&pane, &e);
+    };
+    const auto click = [&](QPointF at, Qt::KeyboardModifiers keys = {}) { mouse(QEvent::MouseButtonPress, at, keys), mouse(QEvent::MouseButtonRelease, at, keys); };
+    const auto drag = [&](QPointF by, Qt::KeyboardModifiers keys = {}) {
+        const QPointF at(620, 400);
+        mouse(QEvent::MouseButtonPress, at, keys);
+        for (int k = 1; k <= 10; ++k) mouse(QEvent::MouseMove, at + by * k / 10, keys);
+        mouse(QEvent::MouseButtonRelease, at + by, keys), wait(20);
+    };
+    const auto keep = [&](const QString& name) { if (argc > 2) pane.grab().save(QString::fromLocal8Bit(argv[2]) + "/" + name + ".png"); };
+
+    keep("first");
+    const auto escape = [&] {
+        QKeyEvent e(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(&pane, &e), pane.repaint();
+    };
+    check(place("body", "p12").x() > 0 && place("body", "p4.m1").x() < 0, "planets show, and moons not yet");
+    // Under all six views a click on a body means that body, or one that covers it.
+    int hits = 0;
+    for (const auto& side : sides) {
+        click(place("word", side.name)), wait(400), keep(side.name);
+        check(near(told["yaw"].toDouble(), side.yaw, 1e-6) && near(told["pitch"].toDouble(), side.pitch, 1e-6), QString("a click on ") + side.name);
+        for (const auto& p : told["places"].toArray()) {
+            const auto id = p.toObject()["body"].toString();
+            if (id.isEmpty()) continue;
+            const auto at = place("body", id);
+            sent.clear(), click(at), pane.repaint();
+            const auto got = told["held"].toString();
+            const auto off = place("body", got) - at;
+            check(sent.isEmpty() && std::hypot(off.x(), off.y()) < 1, QString("a click on %1 from the %2 means %3").arg(id, side.name, got));
+            hits += got == id;
+            escape();
+            check(told["held"] == "", "Esc does not close the card");
+        }
+    }
+    check(hits > 70, QString("only %1 of 77 bodies can be hit").arg(hits));
+
+    // There, and what circles it comes up.
+    const auto start = place("body", "p4");
+    mouse(QEvent::MouseMove, start + QPointF(6, 5)), wait(200), keep("hover");
+    check(told["under"] == "p4" && told["held"] == "", "the pointer does not find p4");
+    sent.clear(), click(start), wait(20), keep("card");
+    check(place("word", "near").x() > 0 && place("word", "orbit").x() < 0 && place("word", "surface").x() < 0, "a giant that Ray cannot show has only one place");
+    click(place("word", "near")), say("at", "p4"), wait(350), keep("on the way");
+    // It comes straight to the middle, and does not run out of the picture first.
+    const auto half = place("body", "p4") - QPointF(620, 310), whole = start - QPointF(620, 310);
+    check(told["moving"].toBool() && std::hypot(half.x(), half.y()) < .9 * std::hypot(whole.x(), whole.y()) && near(half.x() * whole.y(), half.y() * whole.x(), 100), "the way to p4 is not straight");
+    wait(500);
+    const auto middle = place("body", "p4");
+    check(sent == QStringList{"at p4"} && near(middle.x(), 620, 1) && near(middle.y(), 310, 1), "the view does not go to p4");
+    check(place("body", "p4.m1").x() > 0 && place("body", "p4.m2").x() > 0, "the moons do not come up");
+    check(told["under"] == "" && told["held"] == "", "a card stays where nobody points any more");
+    keep("p4");
+    QElapsedTimer drawing;
+    drawing.start();
+    for (int k = 0; k < 20; ++k) pane.repaint();
+    check(drawing.elapsed() < 20 * 50, QString("a picture takes %1 ms").arg(drawing.elapsed() / 20.));
+    if (argc > 2) printf("%.1f ms for a picture at p4\n", double(drawing.elapsed()) / 20);
+    sent.clear(), click(place("path", "star"));
+    check(sent == QStringList{"at star"}, "the way up");
+    say("at", "star"), wait(800);
+    for (const auto& [name, line] : {std::pair{"orbit", "go p12 orbit"}, {"surface", "go p12 coast"}}) {
+        sent.clear(), click(place("body", "p12")), wait(20), keep("card of p12"), click(place("word", name));
+        check(sent == QStringList{line}, QString("the way to the %1 says %2").arg(name, sent.join(", ")));
+    }
+    click(place("body", "p12")), wait(10), click({620, 40}), wait(10);
+    check(told["held"] == "", "a click beside it does not close the card");
+    // Zooming goes in with Ctrl, and out with Shift, by the parents. The line hears nothing.
+    sent.clear(), click(place("body", "p4"), Qt::ControlModifier), wait(800), keep("in");
+    check(told["stands"] == "p4" && told["orbits"] == "star" && near(place("body", "p4").x(), 620, 1) && place("body", "p4.m1").x() > 0, "Ctrl and a click do not fit p4 with its moons");
+    click(place("body", "p4.m1"), Qt::ControlModifier), wait(800);
+    check(told["stands"] == "p4.m1", "nor a moon");
+    click({900, 500}, Qt::ShiftModifier), wait(800);
+    check(told["stands"] == "p4" && near(place("body", "p4").x(), 620, 1), "Shift and a click do not go out to the planet");
+    click(place("body", "p4"), Qt::ShiftModifier), wait(800);
+    check(told["stands"] == "star" && near(place("body", "star").x(), 620, 1), "nor to the star");
+    click(place("body", "p12"), Qt::ControlModifier), wait(800), click(place("path", "star")), wait(800);
+    check(told["stands"] == "star" && sent.isEmpty() && told["held"] == "", "the way back does not lead back, or it is a word of the line: " + sent.join(", "));
+    sent = {"at star"};
+
+    // Hands.
+    const double yaw = told["yaw"].toDouble();
+    drag({100, 0});
+    check(!near(told["yaw"].toDouble(), yaw, .1), "dragging does not spin it");
+    const auto stood = place("body", "star");
+    drag({60, 30}, Qt::ShiftModifier);
+    const auto moved = place("body", "star") - stood;
+    check(near(moved.x(), 60, .5) && near(moved.y(), 30, .5), "Shift does not slide it");
+    drag({40, -30}, Qt::ControlModifier);
+    const auto pushed = place("body", "star") - stood - moved;
+    check(near(pushed.x(), 40, .5) && pushed.y() < -5 && pushed.y() > -30, "Ctrl does not push it along the plane");
+    const auto p12 = place("body", "p12");
+    QWheelEvent wheel(p12, pane.mapToGlobal(p12), {}, {0, 240}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    const double before = told["scale"].toDouble();
+    QApplication::sendEvent(&pane, &wheel), wait(20);
+    check(told["scale"].toDouble() > 1.4 * before, "the wheel does not zoom");
+    // Back until all shows, and no further, with the star in the middle.
+    QWheelEvent back(p12, pane.mapToGlobal(p12), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    for (int k = 0; k < 40; ++k) QApplication::sendEvent(&pane, &back);
+    wait(20), keep("extents");
+    check(near(told["scale"].toDouble(), told["extents"].toDouble(), 1e-6) && near(place("body", "star").x(), 620, .5) && near(place("body", "star").y(), 310, .5), "the wheel does not end where all shows");
+    check(sent.size() == 1, "a moved view is a word of the line: " + sent.join(", "));
+
+    // Other people change things.
+    say("at", "p12"), wait(800);
+    check(near(place("body", "p12").x(), 620, 1), "it does not follow the line");
+    click(place("word", "true scale")), wait(400);
+    check(near(told["true"].toDouble(), 1), "no true scale");
+    say("at", "star"), wait(800), keep("true");
+    check(told["cell"].toString().endsWith(" au") && told["scale"].toDouble() > 2 * told["extents"].toDouble(), "the view does not open on the main group: cell " + told["cell"].toString());
+    click({900, 500}, Qt::ShiftModifier), wait(800);
+    check(near(told["scale"].toDouble() / told["extents"].toDouble(), 1, 1e-6) && place("body", "p8").x() > 0, "the last step out does not show all");
+    say("at", "p4"), wait(800), keep("true p4");
+    check(told["cell"].toString().endsWith(" km"), "cells around a planet are in km: " + told["cell"].toString());
+    say("at", "star"), wait(800);
+    click(place("word", "perspective")), click(place("word", "even scale")), wait(400);
+    check(near(told["depth"].toDouble(), 1) && near(told["true"].toDouble(), 0), "two clicks one after the other");
+    keep("perspective");
+    say("passing", QJsonArray{"p12", "p6"}), look = bright, pane.active(false), wait(20), keep("light"), pane.active(true);
+    check(told["mode"] == "light", "the light page");
+    say("bodies", QJsonArray{bodies[0]}), wait(20);
+    check(place("body", "p12").x() < 0 && place("body", "star").x() > 0, "bodies that are gone still show");
+    // The ring at 1 au is the orbit of 1 au, in both scales and between them.
+    auto one = bodies[1].toObject(), two = one, star = bodies[0].toObject();
+    const auto put = [](QJsonObject& b, const char* name, double v) { b[name] = QJsonObject{{"value", v}, {"unit", "au"}, {"origin", "stated"}}; };
+    for (auto* b : {&one, &two}) put(*b, "eccentricity", 0), put(*b, "inclination", 0);
+    one["id"] = "one", two["id"] = "two", put(one, "orbit", 1), put(two, "orbit", 7);
+    look = dark, say("at", "star"), say("bodies", QJsonArray{star, one, two}), say("passing", {}), click(place("word", "top")), click(place("word", "ortho")), wait(400);
+    const auto away = place("body", "one") - place("body", "star");
+    check(near(std::hypot(away.x(), away.y()), told["rings"].toObject()["1"].toDouble() * told["scale"].toDouble(), .01), "the ring at 1 au lies elsewhere than an orbit of 1 au");
+    keep("rings");
+    if (!bad) printf("The orbits are ellipses around their parents, and hands and clicks do what they should.\n");
+    return bad > 0;
+}
