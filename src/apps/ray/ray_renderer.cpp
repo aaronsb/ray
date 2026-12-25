@@ -3036,7 +3036,8 @@ void RayRenderer::createPresentPipeline() {
 
 VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertexName, const QString& colorName,
                                          Draws draws, const VkSpecializationInfo* constants) {
-    const bool splats = draws != Draws::Window && draws != Draws::OverWindow && draws != Draws::TracedDepth;
+    const bool marks = draws == Draws::Marks, traced = draws == Draws::TracedDepth || draws == Draws::Begin, window = draws == Draws::Window || draws == Draws::OverWindow;
+    const bool splats = !window && !traced && !marks;
     const auto dir = QCoreApplication::applicationDirPath() + "/shaders/";
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& stage : stages) {
@@ -3070,11 +3071,11 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depth.depthTestEnable = draws == Draws::TracedDepth || draws == Draws::SplatsInFront || draws == Draws::Wrong || draws == Draws::Planted;
-    depth.depthWriteEnable = draws == Draws::TracedDepth;
-    depth.depthCompareOp = draws == Draws::TracedDepth ? VK_COMPARE_OP_ALWAYS : draws == Draws::Wrong ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL;
+    depth.depthTestEnable = !window && draws != Draws::Splats;
+    depth.depthWriteEnable = traced || marks;
+    depth.depthCompareOp = traced || marks ? VK_COMPARE_OP_ALWAYS : draws == Draws::Wrong ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL;
     VkPipelineColorBlendAttachmentState attachment{};
-    attachment.colorWriteMask = draws == Draws::TracedDepth || draws == Draws::Wrong || draws == Draws::Planted ? 0 : 0xf;
+    attachment.colorWriteMask = draws == Draws::TracedDepth || draws == Draws::Wrong || draws == Draws::Planted || marks ? 0 : 0xf;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     if (splats) {
@@ -3084,6 +3085,11 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
         attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        if (draws == Draws::NearToFar) {
+            // Each splat adds what those in front let pass.
+            attachment.srcColorBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
+            attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        }
     }
     if (draws == Draws::OverWindow) { // the same for the color, and the window stays opaque
         attachment.blendEnable = VK_TRUE;
@@ -3093,7 +3099,7 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
         attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     }
     const VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
-    blend.attachmentCount = draws == Draws::Window || draws == Draws::OverWindow ? 1 : 2;
+    blend.attachmentCount = window ? 1 : 2;
     blend.pAttachments = attachments;
 
     VkGraphicsPipelineCreateInfo info{};
@@ -3105,7 +3111,7 @@ VkPipeline RayRenderer::graphicsPipeline(VkRenderPass pass, VkPipelineLayout lay
     info.pViewportState = &viewport;
     info.pRasterizationState = &raster;
     info.pMultisampleState = &samples;
-    info.pDepthStencilState = &depth;
+    info.pDepthStencilState = &depth; // which a pass without a depth buffer leaves aside
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = layout;

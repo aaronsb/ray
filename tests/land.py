@@ -263,15 +263,18 @@ def test_glass_in_the_open(directory):
 def test_sun_behind_cloud(directory):
     # A cloud lets a few in a thousand of the light by near its edge. The sun is
     # bright enough for that. It was pressed to white first, and lost there.
+    # Farther in, a pixel lets less than 1/500 by, which batches take for closed,
+    # but not in front of the sun.
     source = Path("scenes/planet/weather-fair.scene")
     scene = source.read_text().replace('"world.inc"', '"%s"' % source.with_name("world.inc").resolve())
     turn, up = (math.radians(float(k)) for k in re.search(r"azimuth ([\d.]+)\) \(elevation ([\d.]+)", scene).groups())
     sun = math.cos(up) * math.sin(turn), math.sin(up), math.cos(up) * math.cos(turn)
     scene += "(render (focal-length 200))\n(wind (speed 0) (azimuth 115))\n"
     seen = []
-    for name, eye in (("open sky", (1500, 890, 900)), ("behind the edge", (1500, 850, 900)), ("deep in the cloud", (1500, 600, 900))):
+    for name, height, batches in (("open sky", 890, 0), ("behind the edge", 850, 0), ("deep in the cloud", 600, 0), ("farther in, one draw", 830, 1), ("farther in, 16 batches", 830, 16)):
+        eye = 1500, height, 900
         target = "%.2f %.2f %.2f" % tuple(e + 1000 * k for e, k in zip(eye, sun))
-        picture = capture(directory, re.sub(r"\(camera .*\)", "(camera (at %g %g %g) (target %s))" % (*eye, target), scene), 60)
+        picture = capture(directory, re.sub(r"\(camera .*\)", "(camera (at %g %g %g) (target %s))" % (*eye, target), scene), 60, RAY_SPLAT_BATCHES=str(batches))
         middle, side = (picture.width // 2, picture.height // 2), picture.height // 10
         disc = picture.getpixel(middle)[1]
         beside = [picture.getpixel((middle[0] + k * side, middle[1]))[1] for k in (-1, 1)]
@@ -280,6 +283,7 @@ def test_sun_behind_cloud(directory):
     assert seen[0] > 15, "the sun is missing from the sky"
     assert seen[1] > 25, "a thin cloud swallows the sun"
     assert abs(seen[2]) < 4, "the sun shows through a thick cloud"
+    assert seen[3] > 25 and abs(seen[4] - seen[3]) < 4, "batches close pixels in front of the sun"
 
 
 def test_sun_in_haze(directory):
@@ -331,6 +335,40 @@ def test_traced_depth(directory):
             assert wrong == frames, "The count does not find splats that show"
         else:
             assert wrong == 0, "The depth buffer drops splats that show"
+
+
+def test_batches(directory):
+    # Clouds drawn from near to far, without what lies behind closed pixels, must
+    # look like the one draw from far to near: in a storm, over snow so bright that
+    # the colors reach 1, and where many thin sheets lie in a night sky. The eye
+    # would hide a difference in brightness, so the exposure is fixed.
+    world = MEADOW.with_name("world.inc").resolve()
+    for name, stops, sun in (("weather-storm", 0, None), ("noon", 3, None), ("weather-wisps", 4, -9)):
+        text = MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"') + "(wind (speed 0) (azimuth 115))\n"
+        scene = directory / f"{name}.scene"
+        scene.write_text(re.sub(r"\(elevation [-\d.]+\)", f"(elevation {sun})", text) if sun else text)
+        pictures, shaded, took = {}, {}, {}
+        for batches in ("1", "16"):
+            with Viewer(scene, RAY_SPLAT_BATCHES=batches, RAY_LOG_BATCHES="1", RAY_LOG_TITLE="1") as viewer:
+                if "rounds half floats to the nearest" in viewer.output():
+                    return print("This card keeps to the one draw, see createPipelines in splat.cpp.")
+                viewer.send("exposure", stops, False)
+                time.sleep(10)  # the light in the clouds takes that long to settle within .02 of 255
+                pictures[batches] = viewer.image(directory / f"{name}-{batches}.png")
+                viewer.wait(lambda: "\nbatches " in viewer.output(), 10)
+                counts = [line.split()[1:] for line in viewer.output().splitlines() if line.startswith("batches ")][-1]
+                took[batches] = float(re.findall(r"([\d.]+) ms GPU", viewer.output())[-1])  # only to be read, the computer may be busy
+            assert len(counts) == int(batches), f"{name} is drawn in {len(counts)} batches instead of {batches}"
+            shaded[batches] = sum(map(float, counts))  # in layers over the picture
+        # Light on the land still settles, a little differently in each run. It
+        # changes some pixels in both directions, but not the mean of all, nor most.
+        one, many = (ImageStat.Stat(pictures[batches]).mean for batches in ("1", "16"))
+        brighter = sum(many) / 3 - sum(one) / 3
+        usual = max(ImageStat.Stat(ImageChops.difference(pictures["1"], pictures["16"])).median)
+        print(f"{name}: one draw shades {shaded['1']:.0f} layers in frames of {took['1']:.1f} ms, 16 batches {shaded['16']:.0f} in {took['16']:.1f} ms. The second picture is {brighter:+.2f} of 255 brighter, and half of its pixels differ by {usual} at most.")
+        assert abs(brighter) < .3 and usual <= 1, "Batches change the picture"
+        if name == "weather-storm":
+            assert shaded["16"] < .7 * shaded["1"], "The marks drop little"
 
 
 def cover(picture, lens):
@@ -450,5 +488,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud, test_sun_in_haze,
-                     test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
+                     test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth, test_batches):
             test(Path(temp))

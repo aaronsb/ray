@@ -34,7 +34,7 @@ Between two steps on the card stands a barrier. It makes sure that what the firs
 | `find` | Groups of splats that are out of view or hidden drop out | List of groups | Depth of this frame, and of the splats in the last one |
 | `light` | Each splat that is left gets its place, its size and its light | Splats, queue of sun rays | List of groups, map of shadows |
 | `sunrays` | The queued rays of all splats are sent together. On a land with lamps, the rays that pixels have queued go out earlier, between `camera` and `find`, and the time of `sunrays` is the sum of both | [Cache of sun rays](how-light-gathers.md#sunlight-on-a-splat) for the next frame | The queue of this frame |
-| `draw` | Splats are sorted by distance and drawn from far to near. The card drops those behind a traced surface before it shades them | Splat picture | Splats, depth |
+| `draw` | Splats are sorted by distance and drawn from far to near, or [from near to far](#splats-from-near-to-far) where many are hidden. The card drops those behind a traced surface before it shades them | Splat picture | Splats, depth |
 | `resolve` | The splat picture is laid over the traced one. Each pixel notes how far one can see into it. Once no splat is left in view, these depths are cleared | Picture, depth of splats | Both pictures |
 | `smooth` | Edges are smoothed. While the camera rests, pictures that are a part of a pixel apart add up | Final picture | The last smoothed picture |
 
@@ -47,6 +47,14 @@ A triangle that covers the screen then shows the final picture. A room goes a sh
 | `edges` | At rest, up to 32,768 pixels per frame get one more ray, where the picture has edges. With an open lens, this step blurs what is out of focus |
 
 A few counts are read back: how much light work was queued, for patches, rough metal, edges and shadow cells, and how many splats and groups of splats were in view. The processor gets them a frame or more later. It uses the counts of splats to choose their width and the others to decide whether a still picture needs more frames. When nothing is left to improve, Ray stops drawing.
+
+### Splats from near to far
+
+In a storm more than 200 splats can lie over one pixel, and only the first ones show. Where that is so, Ray draws the splats of a land from near to far, in 16 batches. Between two batches it marks the pixels that let less than 0.2 % of the light pass, and the card then drops what lies behind them before it shades it. Pixels in front of the sun's disc stay open, since even a thousandth of its light is bright. The marks cost time as well, about as much as two dozen layers. So Ray counts the shaded pixels of both ways now and then, and draws batches only where they save more than that. On a Radeon RX 7900 XTX the drawing of a storm took 3.4 ms in place of 5.8, and that of a storm front 3.3 in place of 4.1. [splat_batches.h](../src/apps/ray/splat_batches.h) holds the rule. `RAY_SPLAT_BATCHES=1` keeps to the single draw, and `RAY_SPLAT_BATCHES=16` always draws batches. Only cards that round half floats toward zero do this. Ray asks for that with a single pixel when it starts. A Radeon RX 7900 XTX gains by the batches. A GeForce RTX 4060 Ti rounds to the nearest and was slower with them, so such cards keep to the single draw.
+
+From near to far, each splat adds less than the one before. A half float loses such a small amount beside a large sum, and thin sheets of cloud came out up to 7 of 255 too dark. So the sum does not begin at 0. It begins as far below 0 as the color of the last frame is above it, and goes to 0 as the pixel closes. The steps of a half float then shrink as fast as what is added. In the end the color of the last frame is added again. Where the last frame differs, as at an edge in motion, the sum is less exact for that frame: by up to 4 of 255 at outlines while the view turns by 3 degrees a frame. After a jump, with another lens and from 4 degrees a frame on, the frame is drawn in one go. [blend_order.cpp](../tests/blend_order.cpp) calculates both ways.
+
+Two ways to draw can only be compared at a fixed exposure, `exposure 0 off`. The automatic exposure follows the finished picture and hides a difference in brightness.
 
 ### When a frame is late
 

@@ -11,6 +11,9 @@ layout(rgba16f,binding=4) readonly uniform image2D splat;
 layout(rgba16f,binding=5) readonly uniform image2D geometry;
 layout(std430,binding=6) readonly buffer PhotonField { uvec4 metadata[10]; uvec4 flux[]; };
 layout(rgba16f,binding=14) readonly uniform image2D reflected;
+layout(rgba8,binding=15) uniform image2D last;
+#include "last_color.glsl"
+#include "closed.glsl"
 layout(std430,binding=7) buffer LevelDepth { float levelDepth[]; };
 layout(std430,binding=13) buffer Hits { float header[5]; uint primary[]; };
 layout(binding=8) uniform accelerationStructureEXT tlas;
@@ -105,17 +108,28 @@ void main() {
         primary[j+3u]=floatBitsToUint(60000.);
         return;
     }
-    if(view.pass==7u) {
+    if((view.pass&255u)==7u) {
         vec4 over=gathered(imageLoad(splat,pixel)), under=imageLoad(displayImage,pixel);
+        const bool nearToFar=(view.pass&256u)!=0u, keeps=(view.pass&512u)!=0u;
+        // The plane says where the sun is in the picture and how far it reaches,
+        // so that no other pixel has to look up its light.
+        const vec2 away=vec2(pixel)+.5-view.plane.xy;
+        const bool sunny=dot(away,away)<view.plane.z && primary[j+3u]!=0u;
+        if(nearToFar) {
+            over.rgb=max(vec3(0.),over.rgb+lastColor(imageLoad(last,pixel).rgb));
+            // What a mark has left out looks more like the splats before it than like the ground behind.
+            // No mark leaves out anything in front of the sun, which shines through any cover.
+            if(over.a>=1.-openAt && !sunny) over/=over.a;
+        }
+        // The mean and not the sum, so that the next sum is as far below 0 as light still passes.
+        // Cards that keep to one draw have no such image: this binding is then the picture itself.
+        if(keeps) imageStore(last,pixel,vec4(over.rgb/max(.001,over.a),1.));
         uint at=uint(pixel.y)*view.width+uint(pixel.x);
         // The alpha tells which shader drew the block below these splats.
         if(show==showBlocks) over.rgb=showRamp[clamp(int(4.*under.a+.5)-1,0,2)+int(under.a>.3)]*(.3*over.a+.7*dot(over.rgb,vec3(.299,.587,.114)));
         vec4 seen=gathered(imageLoad(geometry,pixel)); // here clouds do not count
         vec3 rgb=over.rgb+(1.-over.a)*under.rgb;
-        // The plane says where the sun is in the picture and how far it reaches,
-        // so that no other pixel has to look up its light.
-        vec2 away=vec2(pixel)+.5-view.plane.xy;
-        if(dot(away,away)<view.plane.z && primary[j+3u]!=0u) {
+        if(sunny) {
             // The sky under the splats came without the sun. Add its true light
             // to the light from before the curve, and press it again before
             // leaves take their part of the pixel. A gap of a tenth then is a
@@ -138,7 +152,10 @@ void main() {
         // would come and go. Hence the far end of the depths and not their
         // mean, and some slack for a pixel that was closed before.
         if(at<uint(levelDepth.length())-480u*270u) {
-            float mean=seen.x/max(seen.a,.001), spread=sqrt(max(0.,seen.y/max(seen.a,.001)-mean*mean));
+            // From near to far the sums lose a little with every layer. The third
+            // one adds up the same cover, so it has lost the same share.
+            float whole=max(.001,nearToFar ? seen.z/float(view.width) : seen.a);
+            float mean=seen.x/whole, spread=sqrt(max(0.,seen.y/whole-mean*mean));
             levelDepth[at]=seen.a>(levelDepth[at]>0. ? .94 : .97) ? 2048.*(mean+2.5*spread) : 0.;
         }
         return;

@@ -57,6 +57,8 @@ set(SHADERS
     splat_sort.comp
     splat_vertex.vert
     splat_color.frag
+    splat_mark_vertex.vert
+    splat_mark_color.frag
     splat_resolve.comp
     smooth.comp
     room.comp
@@ -325,6 +327,11 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(splat_batches_test tests/splat_batches.cpp)
+    add_test(NAME splat_batches COMMAND splat_batches_test)
+    add_executable(blend_order_test tests/blend_order.cpp)
+    target_link_libraries(blend_order_test PRIVATE Qt6::Core)
+    add_test(NAME blend_order COMMAND blend_order_test)
     add_executable(traced_depth_test tests/traced_depth.cpp)
     add_test(NAME traced_depth COMMAND traced_depth_test)
     add_executable(texture_test tests/texture.cpp)

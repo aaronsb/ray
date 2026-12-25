@@ -357,8 +357,10 @@ private:
     // Splats behind what was traced, in a pass with a depth buffer, are dropped.
     // Wrong draws only these, into nothing, to count what must not be among them.
     // Planted draws the others the same way, to show that the count finds something.
+    // NearToFar turns the order round. Begin comes before it, a TracedDepth that also
+    // fills the pictures, and Marks closes pixels between its batches.
     // OverWindow puts colors that are multiplied by their alpha on top.
-    enum class Draws { Window, OverWindow, Splats, TracedDepth, SplatsInFront, Wrong, Planted };
+    enum class Draws { Window, OverWindow, Splats, TracedDepth, SplatsInFront, Wrong, Planted, NearToFar, Begin, Marks };
     VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
     bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
