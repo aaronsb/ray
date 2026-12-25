@@ -3982,9 +3982,10 @@ bool RayRenderer::fieldCommand(const QString& name, bool on) {
 bool RayRenderer::fieldKey(QKeyCombination key) {
     const auto& run = static_cast<RayWindow*>(m_window)->command;
     if (!run) return false;
+    const auto now = here();
     for (const auto& [name, preset] : m_viewpoints)
-        if (key == QKeyCombination(Qt::Key(Qt::Key_A + preset.key - 'a'))) return run({"viewpoint", QString::fromStdString(name)});
-    const auto press = commands::pressedInView(key, here());
+        if (commands::meansPlain(key, Qt::Key(Qt::Key_A + preset.key - 'a'), now)) return run({"viewpoint", QString::fromStdString(name)});
+    const auto press = commands::pressedInView(key, now);
     if (!press) return false;
     const auto args = commands::pressArguments(press, setting(press.command->name));
     return !args.isEmpty() && run(args);
