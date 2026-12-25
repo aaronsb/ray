@@ -71,6 +71,7 @@ class FigurePane : public QWidget {
     void take(const QString& error);
     void ask(const QPoint& at, const QString& id);
     void resizeEvent(QResizeEvent*) override { soon.start(); }
+    void showEvent(QShowEvent*) override { soon.start(); } // behind another pane it draws nothing
 };
 
 // The line, as the terminal has it: the history of everybody, the question of

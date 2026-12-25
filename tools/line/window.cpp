@@ -1,31 +1,37 @@
 // The application's window. It holds panes, and each is a view of the command
 // line: it sends lines of text and draws what it hears. Qt does the rest.
 #include "figure.h"
+#include "light.h"
 #include "panes.h"
 #include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDockWidget>
+#include <QFileInfo>
 #include <QMainWindow>
 #include <QMenu>
 #include <QScreen>
 #include <QSettings>
 #include <QStyleHints>
+#include <QTabBar>
 #include <cstdio>
 #include <utility>
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QCommandLineParser options;
-    options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"tell", "For tests: print what each pane shows."},
+    options.addOptions({{"socket", "The command line.", "file"}, {"draw", "The program that draws the figure.", "file"}, {"light", "The one that draws the light. Without it, spectrum.py beside the other.", "file"}, {"tell", "For tests: print what each pane shows."},
                         {"letters", "Pixels per pixel of a letter, in the history and in the line.", "small,large", "1,2"}, {"values", "Open the pane with the values too."}});
     options.process(app);
     Look look = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? Look{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"} : Look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
     look.small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), look.large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
     look.scale = app.primaryScreen()->devicePixelRatio();
-    app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
+    app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LightPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
                               "QTextEdit { color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
-                              "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }")
+                              "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
+                              // The names of panes that lie behind each other, as the figure underlines the body one looks at.
+                              "QTabBar { background: %1; qproperty-drawBase: 0 } QTabBar::tab { background: %1; color: %3; border: 0; border-bottom: 1px solid %1; margin: 6px 0 2px 24px; padding: 2px 0 }"
+                              "QTabBar::tab:selected { color: %2; border-bottom-color: %5 } QTabBar::tab:hover { color: %2 }")
                           .arg(look.page, look.ink, look.thin, look.faint, look.accent));
 
     Link link;
@@ -36,6 +42,8 @@ int main(int argc, char** argv) {
     window.setWindowTitle("Navigator");
     window.setDockNestingEnabled(true), window.setAnimated(false);
     auto* drawing = new FigurePane(link, look, options.value("draw"));
+    const QString beside = QFileInfo(options.value("draw")).path() + "/spectrum.py";
+    auto* light = new LightPane(link, look, options.isSet("light") ? options.value("light") : beside);
     auto* line = new LinePane(link, look, options.value("draw"));
     auto* values = new ValuesPane(link, look);
     std::vector<QDockWidget*> panes;
@@ -48,11 +56,20 @@ int main(int argc, char** argv) {
         return dock;
     };
     auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
+    auto* second = pane("Light", light, Qt::TopDockWidgetArea);
     auto* below = pane("Line", line, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     window.splitDockWidget(top, side, Qt::Horizontal);
     side->hide();
+    // System and light lie behind each other, with their names above them.
+    window.setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
+    window.tabifyDockWidget(top, second);
+    top->setWindowTitle("system"), second->setWindowTitle("light");
+    top->raise();
+    const auto names = [&] {
+        for (auto* bar : window.findChildren<QTabBar*>()) bar->setFont(letters::font(look.small, look.scale)), bar->setExpanding(false), bar->setFocusPolicy(Qt::NoFocus);
+    };
     // A pane has a bar only while one moves panes about.
     bool bars = true;
     const auto show = [&](bool on) {
@@ -112,8 +129,8 @@ int main(int argc, char** argv) {
         QTimer::singleShot(200, &window, [&] { window.resize(size); });
         QTimer::singleShot(400, &window, [&window, to] { window.restoreState(to); });
     };
-    drawing->trouble = [&](const QString& why) { line->note(why); };
-    drawing->more = line->more = [&](QMenu& menu) {
+    drawing->trouble = light->trouble = [&](const QString& why) { line->note(why); };
+    drawing->more = light->more = line->more = [&](QMenu& menu) {
         auto* arrange = menu.addMenu("Panes");
         for (auto* dock : panes)
             if (dock != below) arrange->addAction(dock->toggleViewAction());
@@ -147,6 +164,7 @@ int main(int argc, char** argv) {
     };
     line->grow = [&] { window.resizeDocks({top, below}, {window.height() / 2, window.height() / 2}, Qt::Vertical); };
     window.show();
+    names();
     line->setFocus();
     link.hear();
     return app.exec();
