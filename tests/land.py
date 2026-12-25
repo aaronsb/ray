@@ -13,7 +13,7 @@ from PIL import Image, ImageChops, ImageStat
 
 from images import capture
 import gpu
-from live_splats import Viewer
+from live_splats import Viewer, difference
 from places import planet
 
 MEADOW = Path("scenes/planet/cornell-meadow.scene")
@@ -333,6 +333,34 @@ def test_traced_depth(directory):
             assert wrong == 0, "The depth buffer drops splats that show"
 
 
+def test_trees_come_late(directory):
+    # The view rests on bare ground for 40 frames, and the sun lights it. Rays
+    # from that time must not count once the trees are there. In still air Ray
+    # stops drawing, so what is wrong then stays wrong.
+    scene = directory / "late.scene"
+    scene.write_text(MEADOW.with_name("forest.scene").read_text()
+                     .replace('"world.inc"', f'"{MEADOW.with_name("world.inc").resolve()}"') + "\n(wind (speed 0) (azimuth 115))\n")
+    floors = []
+    for more in ({"RAY_TREES_LATE": "40", "RAY_LAND_WAIT": "0"}, {"RAY_LAND_WAIT": "250000"}):
+        with Viewer(scene, RAY_LOG_LAND="1", **more) as viewer:
+            last, same = None, 0
+            for _ in range(240):
+                shot = viewer.save(directory / "late.png")
+                same = same + 1 if last is not None and difference(last, shot) < .02 else 0
+                last = shot
+                if same == 8:
+                    break
+                time.sleep(1)
+            assert same == 8, "the picture did not come to rest"
+            late = viewer.output().count("tiles came late")
+        assert bool(late) == (not floors), f"tiles came late in {late} frames"
+        w, h = last.size
+        floors.append(last.crop((int(.6 * w), int(.76 * h), int(.775 * w), int(.88 * h))))
+    off = difference(*floors)
+    print(f"forest floor where trees came late: {off:.1f} of 255 off")
+    assert off < 2, "the floor remembers the sun from before the trees came"
+
+
 def cover(picture, lens):
     """The light in a picture, by how much of the view each pixel sees."""
     focal, light = picture.height * lens / 24, 0
@@ -450,5 +478,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
                      test_cloud_before_glass, test_glass_in_the_open, test_sun_behind_cloud, test_sun_in_haze,
-                     test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth):
+                     test_shafts, test_cover_at_edge, test_soft_shadows_of_shapes, test_traced_depth, test_trees_come_late):
             test(Path(temp))

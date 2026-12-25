@@ -149,11 +149,12 @@ float sunShareNow(vec3 p, vec3 sun) {
 // rays. A word holds 20 bits of the key, the time of its last use in steps of
 // 128 frames, how many rays there were and how many met nothing.
 //
-// moved is the frame in which a lamp last moved plus 1, or 0. Rays from
-// before that count as 4 at most, so new ones soon outweigh them.
+// moved is the frame in which a lamp last moved plus 1, or 0. late is how many
+// steps of 128 frames ago trees came late, plus 1, or 0. Rays from before that
+// count as 4 at most, so new ones soon outweigh them.
 uint sunTime() { return pc.fieldFrame >> 7 & 15u; }
 bool moves(uint moved) { return moved != 0u && pc.fieldFrame+1u-moved < 16u; }
-uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
+uint sunSlot(uint key, vec3 sun, uint late, uint moved, out uint tag, out uvec2 rays) {
     key = pcgHash(key ^ pcgHash(floatBitsToUint(sun.x) ^ pcgHash(floatBitsToUint(sun.y))));
     tag = pcgHash(key ^ 0x9e3779b9u) >> 12;
     uint first = key & (sunSlots-4u), best = first, most = 0u, now = sunTime();
@@ -165,7 +166,6 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
             // Ground or trees came late, and rays from before went past them,
             // or a lamp has moved. Such rays count as 4 at most, so new ones
             // soon outweigh them.
-            uint late = pc.fieldFlags >> 24 & 15u;
             bool old = (late != 0u && age+1u >= late) || (moved != 0u && (moves(moved) || age != 0u && age >= (pc.fieldFrame >> 7)-(moved-1u >> 7)));
             // Random rounding needs a new number in every frame, which rand()
             // does not give, or the same share would come out forever.
@@ -181,6 +181,7 @@ uint sunSlot(uint key, vec3 sun, uint moved, out uint tag, out uvec2 rays) {
     }
     return best;
 }
+uint sunSlot(uint key, vec3 light, uint moved, out uint tag, out uvec2 rays) { return sunSlot(key,light,pc.fieldFlags >> 24 & 15u,moved,tag,rays); }
 uint sunSlot(uint key, vec3 sun, out uint tag, out uvec2 rays) { return sunSlot(key,sun,0u,tag,rays); }
 void storeSun(uint slot, uint tag, uvec2 rays, bool blocked) {
     // The old ones count for less. Random rounding lets a share reach 0 and 1.
@@ -251,9 +252,15 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
         mapped = mapped < 0. ? 1. : mapped;
         if (sure) return mapped*hills;
     }
+    // Bare ground has about 4 rays for a place when its trees come late, all of
+    // them lit, and at rest Ray stops drawing before new ones outweigh those. So
+    // on ground and shapes the key also holds how often trees came late, and a
+    // place starts again without them. Trees keep them, as splats do.
+    uint times = uint(cam.camUp.w), late = 0u;
     // Told apart by where the instance stands. Its number may go to another.
     if ((surface & 0x80000000u) != 0u) {
         MeshInstance inst = meshInstances[surface & 0x7fffffffu];
+        if ((inst.flags & 16u) != 0u) times = 0u, late = pc.fieldFlags >> 24 & 15u;
         surface = pcgHash(floatBitsToUint(inst.l2w0.w) ^ pcgHash(floatBitsToUint(inst.l2w2.w)));
     }
     if (bare) surface = pcgHash(~surface);
@@ -272,8 +279,8 @@ float cellSun(vec3 p, vec3 n, vec3 sun, uint surface) {
     }
     uint tag, broadTag;
     uvec2 rays, broad;
-    uint slot = sunSlot(cellKey(p,n,surface,level),sun,tag,rays);
-    uint broadSlot = sunSlot(cellKey(p,n,surface,broadLevel),sun,broadTag,broad);
+    uint slot = sunSlot(cellKey(p,n,surface,level)+0x9e3779b9u*times,sun,late,0u,tag,rays);
+    uint broadSlot = sunSlot(cellKey(p,n,surface,broadLevel)+0x9e3779b9u*times,sun,late,0u,broadTag,broad);
     uint chance = pcgHash((gl_WorkGroupID.x ^ gl_WorkGroupID.y*4099u) ^ pcgHash(pc.fieldFrame));
     // Where the wide cell knows enough, the rest can come a little later.
     bool sends = (chance & (rays.x >= 12u ? 63u : rays.x >= 4u ? 7u : broad.x >= 8u ? 3u : 0u)) == 0u;

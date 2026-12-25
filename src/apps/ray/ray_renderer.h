@@ -650,6 +650,8 @@ private:
     Focus focus() const;
     bool shapesReflect() const; // so that things outside the view show in them
     uint32_t m_lateFrame = 0;
+    uint32_t m_forgot = 0, m_forgotFrame = 0; // how often places on the ground forgot their rays, and when
+    bool m_forgets = false;                   // they will as soon as they may again
     void pickLevels();
     bool levelsSettling() const;
     void settleLevels(); // go on drawing until a change has blended in
