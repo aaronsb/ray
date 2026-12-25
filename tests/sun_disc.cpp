@@ -51,8 +51,8 @@ int main() {
         }
         printf("\n");
         check(stands(6) > 25, "a depth of 6 leaves a clear disc", stands(6));
-        check(stands(8) > 5, "a depth of 8 leaves some of it", stands(8));
-        check(stands(13) < 1, "a depth of 13 leaves nothing", stands(13));
+        check(stands(7) > 5, "a depth of 7 leaves some of it", stands(7));
+        check(stands(9.5f) < 1 && stands(4, 9.5f) < 1, "a dark cumulus hides the sun", std::max(stands(9.5f), stands(4, 9.5f)));
         check(stands(4.6f, 30) < 1, "a storm hides the sun, however few splats draw it", stands(4.6f, 30));
     }
     check(std::abs(discShare(.01f, 2, 0) / discBehind - .01f) < 1e-4f, "splats draw the edge", discShare(.01f, 2, 0));

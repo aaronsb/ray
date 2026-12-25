@@ -11,9 +11,8 @@ float freePeak(float shown) {
 }
 
 // The disc of the sun, which pass 7 of splat_resolve.comp lays over the sky and
-// behind the clouds. airDisk() gives it 20. The true disc is about 100,000 times
-// as bright as a cloud in the sun, but the light that droplets scatter forward
-// drowns it at a depth of 10 to 12, and with 50 times 20 it ends there.
+// behind the clouds. airDisk() gives it 20, and this makes it bright enough to
+// show through thin cloud. See discShare() for where it ends.
 const float discBehind = 50.;
 // One channel of the disc for the display. `light` is the picture without the
 // sun and `glow` its brightest channel, `sun` and `peak` are the same with the
@@ -37,8 +36,12 @@ float discOpen(float solid) { return solid < .97 ? 1.-solid/.97 : 0.; }
 // thick cloud does. `depth` is that of the map of cloud shadows, which is right
 // there. Its cells are wider than a gap between clouds, though, so it only
 // counts where the Gaussians see cloud too, from a depth of 1 on and fully at 3.
+// The light that droplets scatter drowns the true disc at a depth of 10 to 12.
+// A small dark cumulus here is only about 10 deep, though, and the eye finds a
+// circle in it at once, so the disc fades from a depth of 5 on and ends at 9.
 float discShare(float through, float depth, float solid) {
     float cloud = through/(solid < .97 ? 1.-solid : .03);
     float seen = -log(cloud > 1.e-9 ? cloud : 1.e-9), trust = seen < 1. ? 0. : seen > 3. ? 1. : .5*(seen-1.);
-    return discBehind*exp(-seen-(depth > seen ? trust*(depth-seen) : 0.));
+    float all = seen+(depth > seen ? trust*(depth-seen) : 0.), end = all < 5. ? 0. : all > 9. ? 1. : .25*(all-5.);
+    return discBehind*exp(-all)*(1.-end*end*(3.-2.*end));
 }
