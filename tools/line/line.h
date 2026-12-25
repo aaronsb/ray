@@ -50,6 +50,7 @@ class Line {
     std::pair<std::string, std::vector<std::string>> complete(const std::string& text) const;
     QJsonObject everything() const; // for somebody who has just come
     void renew(); // more pictures of bodies are there
+    QJsonObject remembered() const; // the settings
     void remember(const QStringList& remarks); // the settings have been read, and this was wrong with them
 
   private:
@@ -88,7 +89,6 @@ class Line {
     QString place; // the last one that somebody went to
     Mappings mappings;
     void findMappings();
-    QJsonObject remembered() const;
     QStringList explained; // what was said about it
     QStringList news;      // for people, once a command is done
     void explain();        // what is new about it

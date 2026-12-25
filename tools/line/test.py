@@ -20,14 +20,19 @@ KEPT = ROOT / "tools/system/kept-190.jsonl"
 REMEMBERED = tempfile.TemporaryDirectory()  # never the folder of whoever runs this
 os.environ["SPLATIVERSE_SETTINGS"] = REMEMBERED.name
 STAND_IN = """#!/usr/bin/env python3
-import os, sys, time
+import json, os, sys, time
 here = "{folder}/{name}"
 with open(here + ".pids", "a") as f: print(os.getpid(), file=f)
 with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
 for line in sys.stdin:
     with open(here + ".in", "a") as f: f.write(line)
     if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
-    if line.startswith('["exposure"') and os.path.exists("{folder}/a-room"): print("Rejected scene command: exposure works only on a planet.", flush=True)
+    if line.startswith('["exposure"'):  # the older Ray wants a number and true or false, a new one has three modes
+        words = json.loads(line)
+        if os.path.exists("{folder}/a-room"): print("Rejected scene command: exposure works only on a planet.", flush=True)
+        elif isinstance(words[1], str) and not (os.path.exists("{folder}/new") and isinstance(words[2], (int, float))): print("Rejected scene command: STOPS must be a number from -10 to 10.", flush=True)
+        elif len(words) > 2 and not isinstance(words[2], (bool, int, float)): print("Rejected scene command: ADAPTS must be on or off.", flush=True)
+        elif isinstance(words[1], str): print("The exposure is " + words[1] + ", " + str(words[2]) + " stops.", flush=True)
     if line == '["copy-address"]\\n': print("The address is terra@1,2,3,4,5", flush=True)
     if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more

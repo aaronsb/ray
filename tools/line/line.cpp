@@ -128,13 +128,9 @@ Line::Line() {
              if (tell) tell({{"changed", "settings"}, {"to", remembered()}});
              if (Settings::find(w[1])->quiet) return {};
              answer.setting = {w[1], was, is};
-             said = w[1] + ": " + (was.isEmpty() ? "as at first" : was) + " -> " + (is.isEmpty() ? "as at first" : is);
-             if (w[1] == "exposure") {
-                 if (const auto lacks = Ray::lacks("exposure", is); !lacks.isEmpty()) said += "\n" + lacks;
-                 if (ray) ray->tellAgain();
-             }
-             if (w[1] == "mapping")
-                 if (const auto lacks = Ray::lacks("mapping", is); !lacks.isEmpty()) said += "\n" + lacks;
+             said = Settings::text(w[1], is);
+             if (const auto lacks = Ray::lacks(w[1], is); !lacks.isEmpty()) said += "\n" + lacks;
+             if (w[1] == "exposure" && ray) ray->expose(true);
              return {};
          }},
         {"seed", "seed NUMBER", "Make another system. What was stated about the old one is gone, and undo brings it back.",

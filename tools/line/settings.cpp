@@ -46,6 +46,11 @@ const Settings::Known* Settings::find(const QString& name) {
     return it == all.end() ? nullptr : &*it;
 }
 
+QString Settings::text(const QString& name, const QString& value) {
+    const auto stops = name == "exposure" ? value.section(' ', 1) : QString();
+    return name.left(1).toUpper() + name.mid(1) + ": " + (value.isEmpty() ? "as at first" : value.section(' ', 0, 0)) + (stops.isEmpty() ? "" : ", " + stops + (std::abs(stops.toDouble()) == 1 ? " stop" : " stops"));
+}
+
 QString Settings::usual() {
     if (const auto own = qEnvironmentVariable("SPLATIVERSE_SETTINGS"); !own.isEmpty()) return own;
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/splativerse";

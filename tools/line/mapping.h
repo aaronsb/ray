@@ -6,6 +6,7 @@
 
 // Which light becomes which color of the screen. A file holds one mapping, or several:
 //   (mapping near-infrared "Near infrared, compressed"
+//     (note "The long end stays red.")
 //     (range (from 700 1000) (to 450 640)))
 //   (mapping h-alpha "Hydrogen alpha alone"
 //     (band (at 656.28) (width 1) (falloff 0) (to 610)))
@@ -13,7 +14,7 @@
 struct Mapping {
     struct Range { double from[2], to[2]; };
     struct Band { double at, width, falloff, to; }; // falloff: on both sides, beyond the width
-    QString name, title, file;
+    QString name, title, note, file; // note: a sentence for people, or empty
     bool own = false; // of the user, and not one that comes along
     std::vector<Range> ranges;
     std::vector<Band> bands;
