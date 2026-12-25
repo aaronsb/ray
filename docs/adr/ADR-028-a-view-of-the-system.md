@@ -5,7 +5,7 @@
 Status: Draft
 Date: 2026-12-25
 Deciders: @aaron
-Related: [ADR-019](ADR-019-places-in-nested-frames.md) (places in nested frames), [ADR-024](ADR-024-kinds-of-planets-and-stars.md) (classes and stars), [ADR-027](ADR-027-worlds-as-graphs-of-modules.md) (worlds as graphs), [ADR-029](ADR-029-pages-from-outside.md) (pages from outside)
+Related: [ADR-019](ADR-019-places-in-nested-frames.md) (places in nested frames), [ADR-024](ADR-024-kinds-of-planets-and-stars.md) (classes and stars), [ADR-027](ADR-027-worlds-as-graphs-of-modules.md) (one graph for scenes and worlds), [ADR-029](ADR-029-pages-from-outside.md) (pages from outside)
 Reversibility: easy, since nothing that is made reads it
 
 ## Context

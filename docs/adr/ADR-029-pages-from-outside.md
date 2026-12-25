@@ -46,7 +46,7 @@ Its file, and later the answer of a program, is somebody else's text. It shows t
 - **Opening a scene and going to a place in it is one step,** which happens whole or not at all. If the scene is refused, the camera stays. Without a scene, the page says why one cannot fly.
 - **Text is plain** in every title and label, and never read as HTML, which could load a picture from anywhere. Control characters become a visible sign, also in messages to the terminal.
 - **Pictures are PNG or JPEG by their content.** They lie below the page's own folder, also after links are followed. Ray reads each once, and draws the same bytes that it checked. The checksum stands in the same file as the path, so it finds a mix-up and no bad intention.
-- **Everything has a limit when the file is read:** 1 MB for the page, 32 blocks, 200 rows, 10,000 points, 2,000 characters in a text, 8 MB and 4,096 pixels a side for a picture, 100 views for the reach of a drawing, 9 ticks on an axis. Numbers are finite. These limits are a proposal, far above what the first pages need.
+- **Everything has a limit when the file is read:** 1 MB for the page, 32 blocks, 200 rows, 10,000 points, 2,000 characters in a text, 8 MB and 4,096 pixels a side for a picture, 100 views for the reach of a drawing, 9 ticks on an axis. Numbers are finite. The page as a whole has limits too, for its depth, its letters, the pixels of its pictures and the length of its lines. All of these are proposals.
 - **Scenes that a page brings along come later.** They need a visible yes from a person, with the scenes listed. The yes belongs to a checksum over the page and all that its scenes include, and Ray asks again when that changes.
 
 ### Who brings what
