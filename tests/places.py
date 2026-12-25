@@ -24,21 +24,15 @@ def told(viewer, *commands):
     viewer.run.stdin.flush()
 
 
-def read(viewer, path):
-    """The address in a picture that is on its way."""
-    viewer.wait(path.exists)
-    time.sleep(.3)
-    with Image.open(path) as shot:
-        shot.load()
-        body, numbers = shot.info["Place"].split("@")
-    assert body == "1", shot.info
+def shown(picture):
+    """The address in a picture."""
+    body, numbers = picture.info["Place"].split("@")
+    assert body == "1", picture.info
     return tuple(map(float, numbers.split(",")))
 
 
 def here(viewer, path):
-    path.unlink(missing_ok=True)
-    viewer.send("save-image", str(path))
-    return read(viewer, path)
+    return shown(viewer.save(path))
 
 
 def check(found, wanted, what):
@@ -72,7 +66,11 @@ def test_goto(folder):
         turned = start[:3] + (10,) + start[4:]
         picture.unlink()
         told(viewer, ("goto", address(start)), ("turn", 90), ("save-image", str(picture)))
-        check(read(viewer, picture), start, "A picture of the frame before a turn")
+        viewer.wait(picture.exists)
+        with Image.open(picture) as before:
+            before.load()
+            check(shown(before), start, "A picture of the frame before a turn")
+            assert "Outdated" in before.info, before.info
         time.sleep(.5)
         check(here(viewer, picture), turned, "A turn right after goto")
 

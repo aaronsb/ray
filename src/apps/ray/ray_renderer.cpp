@@ -13,6 +13,7 @@
 #include <QKeyEvent>
 #include <QCoreApplication>
 #include <QImage>
+#include <QSaveFile>
 #include <QScreen>
 #include <QTimer>
 #include <algorithm>
@@ -706,6 +707,7 @@ void RayRenderer::startNextFrame() {
     const auto recording = m_frameTimer.nsecsElapsed();
     recordComputeCommands(cmdBuf);
     m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
+    m_outdated = false;
 
     m_frameIndex++;
     m_totalFrames++;
@@ -3759,11 +3761,16 @@ bool RayRenderer::saveScreenshot(const QString& filename) {
     m_devFuncs->vkDestroyBuffer(dev, stagingBuffer, nullptr);
     m_devFuncs->vkFreeMemory(dev, stagingMemory, nullptr);
 
+    if (ply) return exported;
     // The alpha of the picture may tell which shader drew a block. A file is opaque.
-    if (!ply) image = image.convertToFormat(QImage::Format_RGB888);
+    image = image.convertToFormat(QImage::Format_RGB888);
     // The camera may have moved on since the frame in the picture.
-    if (m_recordedPlace && !ply) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
-    return ply ? exported : image.save(filename);
+    if (m_recordedPlace) image.setText("Place", QString::fromStdString(m_recordedPlace->text()));
+    if (m_outdated) image.setText("Outdated", "A command has come since this frame.");
+    // Whoever waits for the file must not find half of it.
+    QSaveFile file(filename);
+    file.setDirectWriteFallback(true); // where only the file itself may be written
+    return file.open(QIODevice::WriteOnly) && image.save(&file, QFileInfo(filename).suffix().toLatin1()) && file.commit();
 }
 
 // RayWindow implementation
