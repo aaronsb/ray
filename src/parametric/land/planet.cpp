@@ -798,7 +798,12 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea, co
             const Vec d = at.up[k] - lake.middle;
             nearest = std::min(nearest, far[k] = std::sqrt(dot(d, d)) * Planet::radius / lake.radius);
         }
-        if (nearest > 3) continue;
+        // The noise below brings places nearer by up to 1.53 times. No shore may
+        // go further out than `reach` for that, so 2.6 of them are the end of all
+        // that a lake changes, for each tile and place alike.
+        constexpr double reach = Planet::Body::reach;
+        if (nearest > 2.6 * reach) continue;
+        const auto plain = far;
         for (const auto& [share, strength] : {std::pair{1.1, .10}, {.55, .06}, {.28, .035}}) {
             // Whole powers of 2 let bands meet on all tiles.
             const double wave = std::exp2(std::round(std::log2(share * lake.radius))), seen = shown(wave, cell);
@@ -807,7 +812,7 @@ Heights heightsOf(Sheet& at, const Regions& regions, double cell, double sea, co
             for (size_t k = 0; k < at.size(); ++k) far[k] *= 1 + seen * strength * clip(noise[k], -2, 2);
         }
         for (size_t k = 0; k < at.size(); ++k) {
-            const double x = far[k];
+            const double x = std::max(far[k], plain[k] / reach);
             if (x > 2.6) continue;
             double& y = out.y[k];
             // The rim holds the surface in, also where the land falls away.
