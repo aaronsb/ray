@@ -1730,6 +1730,7 @@ bool RayRenderer::showLevels(bool on) {
     if (!on) {
         m_levelPass->view.releaseImages();
         m_levelPass.reset();
+        m_mirror.reset(); // it reads those pictures
         std::fill(m_worldTree->asSplats.begin(), m_worldTree->asSplats.end(), 0);
         m_worldTree->left.clear();
         m_meshDirty = m_treeDirty = true;

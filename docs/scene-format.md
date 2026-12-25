@@ -398,7 +398,7 @@ has these properties, for red, green and blue where three numbers are given:
 | `scatter` | Light that particles in the liquid send another way, per meter |
 | `ahead` | The mean cosine of that way. 0.924 is that of average particles in the sea |
 | `deep` | The color of endless depth, if you want another than the one that follows from the three above |
-| `density`, `tension` | kg/m³ and N/m, for the waves. Those of water are the default |
+| `density`, `tension` | kg/m³, from 10 on, and N/m, for the waves. Those of water are the default. All lakes of a scene share one set of waves, made from the liquid of the first lake |
 
 ## Photon settings
 

@@ -82,10 +82,14 @@ struct Waves {
         // ripples at all, and the surface is a mirror.
         const double blows = std::clamp((std::hypot(windX, windZ) - .5) / 2, 0., 1.);
         const double scale = (.003 + 5.12e-3 * u) * blows * blows * (3 - 2 * blows) / all;
+        // In weak wind over a short way even the longest wave is shorter than
+        // that. Then all of them are in the rest and none is drawn.
+        const double from = std::max(first, end);
         for (int i = 0; i < 1000; ++i) {
-            const double k = std::exp(end + (i + .5) * (last - end) / 1000), part = scale * curvature(k) * (last - end) / 1000, d = spread(k);
+            const double k = std::exp(from + (i + .5) * (last - from) / 1000), part = scale * curvature(k) * (last - from) / 1000, d = spread(k);
             alongRest += part * (.5 + .25 * d), acrossRest += part * (.5 - .25 * d);
         }
+        if (first >= end) return;
         // Waves of one length come from several directions, or they would cross
         // in a lattice. Each third of the spread gives one of them.
         std::mt19937 random(seed);

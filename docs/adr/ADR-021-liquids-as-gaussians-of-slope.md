@@ -118,7 +118,7 @@ Grain is the mean difference between a pixel and the median of its 3 x 3 neighbo
 
 In still water no reference is needed: a flat surface has to show the picture above it, times the share that it mirrors at that angle. From the shore, on a planet without trees, distant mountains and low clouds in the water are between 1 % darker and 4 % brighter than that. This leaves out the first 20 rows of pixels below the far shore. The light from below, taken from another picture, makes the check good to a few percent.
 
-A reference of 1024 rays of chance for each pixel fails the same check: it is 0 to 44 % too bright, mostly 20 to 35 %. Small clouds in front of the mountains are missing from it, and the mountains are too pale. So its numbers for wind say little about the mirror. They are here because there are no others:
+A reference of 1024 rays of chance for each pixel fails the same check: it is 0 to 44 % too bright, mostly 20 to 35 %. Small clouds in front of the mountains are missing from it, and the mountains are too pale. The goal was to stay within 3 % of it, and in wind the mirror misses that. Since the reference is wrong itself, its numbers say little about the mirror. They are here because there are no others:
 
 | Wind of 9 m/s, without trees | Mirror against that reference | Left, middle and right third |
 | --- | ---: | ---: |
@@ -139,6 +139,7 @@ What a pixel mirrors was tested in two more ways. With the world painted by dire
 - A liquid that touches the glass of its cup shares one boundary with it. Whether the paths through glass can handle two transparent materials that touch is not tested.
 - Rooms and landscapes light their scenes in two different ways, and a liquid has to work in both.
 - How much slope a wind gives is measured for water on the Earth, on the open sea and from 1 m/s on (Cox and Munk 1954). For other liquids and airs it is a guess. How the waves fade below 2.5 m/s, until the surface is a mirror at 0.5 m/s, is chosen by eye. A measured curve would need the slopes of ripples on a sheltered lake against the wind right above it, from calm to about 3 m/s, together with the length of water the wind has blown over.
+- The way that the wind has blown over a liquid moves the slopes between long and short waves, but not their sum, which is always that of the open sea. By the spectrum itself the sum is smaller on a short way: 71 % of that on the open sea at 4.5 m/s over 900 m, as on the lake of the example, and 81 % at 9 m/s. So this lake mirrors a little too softly. The spectrum also stops changing below a few hundred meters. At 9 m/s a way of 1 m and one of 64 m give the same waves, which will matter for puddles and for water behind an obstacle.
 
 ## Experiments, in order
 

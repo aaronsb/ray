@@ -39,6 +39,10 @@ static double wetShare(const Planet& planet) {
     return double(wet) / count;
 }
 static Vec cross(const Vec& a, const Vec& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+static Vec unitOf(const Vec& v) {
+    const double n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return {v[0] / n, v[1] / n, v[2] / n};
+}
 // How far from the center of the ball a point of a tile lies.
 template <class Small> static double heightOf(const Small& at, const Vec& origin) { return std::hypot(at[0] + origin[0], at[1] + origin[1], at[2] + origin[2]); }
 static bool rock(Land::Cover c) { return c == Land::Rock0 || c == Land::Rock1; }
@@ -72,6 +76,52 @@ int main() {
         const auto w = two.water(bodies[0].middle, 2);
         check(w.wet() && w.level == bodies[0].level && std::abs(w.depth - 25) < 6 && w.shore > 250 && w.shore < 700, "the middle of a lake is wet and far from the shore");
         check(!two.water(Planet::start, 2, false).wet() && two.height(Planet::start, 2) == dry.height(Planet::start, 2), "the start is dry and the ground there is the same");
+        // Tiles beside a lake share the heights of their common edge, also where
+        // only one of them reaches into what the lake changes, and no water of a
+        // lake lies further out than its surface may be.
+        for (const auto& [x, z, r, depth] : {std::array{1520., -3000., 450., 25.}, {-4000., 900., 200., 5.}, {6000., 5000., 1500., 60.}}) {
+            parametric::PlanetSpec one;
+            one.lakes = {{x, z, r, depth, -1, "water"}};
+            const Planet with = planetOf(one);
+            const auto lake = with.bodies()[0];
+            constexpr int n = Planet::cells, side = n + 1;
+            const int level = r > 1000 ? 3 : r > 300 ? 1 : 0, wide = int(3.6 * r / Planet::Tile{0, level, 0, 0}.size()) + 1, across = 2 * wide + 1;
+            const auto middle = Planet::under(lake.middle, level);
+            std::vector<Planet::Ground> tiles(size_t(across) * across);
+            parallel(across * across, [&](int k) {
+                auto tile = middle;
+                tile.x += k % across - wide, tile.z += k / across - wide;
+                tiles[size_t(k)] = with.ground(tile);
+            });
+            double step = 0;
+            for (int j = 0; j < across; ++j)
+                for (int i = 0; i < across; ++i)
+                    for (int k = 0; k <= n; ++k) {
+                        const auto& a = tiles[size_t(j) * across + i].height;
+                        if (i + 1 < across) step = std::max<double>(step, std::abs(a[size_t(k) * side + n] - tiles[size_t(j) * across + i + 1].height[size_t(k) * side]));
+                        if (j + 1 < across) step = std::max<double>(step, std::abs(a[size_t(n) * side + k] - tiles[size_t(j + 1) * across + i].height[size_t(k)]));
+                    }
+            check(step == 0, "tiles beside a lake meet at their edges");
+        }
+        // Many lakes, each asked just outside of where its surface has to end.
+        {
+            std::atomic<int> beyond{0};
+            parallel(60, [&](int k) {
+                parametric::PlanetSpec one;
+                const double turn = k * 2.4, far = 1500 + 700. * k;
+                one.lakes = {{far * std::cos(turn), far * std::sin(turn), 60. + 23 * k, 10, -1, "water"}};
+                const Planet with = planetOf(one);
+                const auto lake = with.bodies()[0];
+                const Vec a = unitOf(cross(lake.middle, std::abs(lake.middle[1]) < .9 ? Vec{0, 1, 0} : Vec{1, 0, 0})), b = cross(lake.middle, a);
+                for (int i = 0; i < 128; ++i) {
+                    const double t = i * 2 * M_PI / 128, off = 1.305 * lake.radius / Planet::radius;
+                    Vec at;
+                    for (int c = 0; c < 3; ++c) at[c] = lake.middle[c] + (a[c] * std::cos(t) + b[c] * std::sin(t)) * off;
+                    if (with.water(unitOf(at), 2, false).depth > .01) ++beyond;
+                }
+            });
+            check(beyond == 0, "no water of a lake lies beyond its reach");
+        }
         spec.sea = .6, spec.seaOf = "oil", spec.lakes.resize(1);
         const auto both = planetOf(spec).bodies();
         check(both.size() == 2 && both[0].radius == 0 && both[0].level == level && both[0].liquid == "oil" && both[1].radius == 450, "the sea comes first");

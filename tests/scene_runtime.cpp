@@ -960,6 +960,13 @@ int main(int argc, char** argv) {
         CHECK(parametric::SceneLoader::loadString(pond + " (deep 0.1 0.2 0.3)) (lake (at 0 -900) (r 200) water)" + still, colored) && colored.liquids.at("water").endless()[1] == .2f);
         CHECK(!parametric::SceneLoader::loadString(pond + ") (lake (at 0 -900) (r 200) stone)" + still, dry));
         // A sea of something other than water needs its material before the planet.
+        CHECK(!parametric::SceneLoader::loadString(pond + " (density 1)) (lake (at 0 -900) (r 200) water)" + still, dry));
+        parametric::SceneData light;
+        CHECK(parametric::SceneLoader::loadString(pond + " (density 10) (tension 1)) (lake (at 0 -900) (r 200) water)" + still, light));
+        for (const double fetch : {40., 400., 900.}) {
+            const parametric::Waves w(9, 0, fetch, 9.81, light.liquids.at("water"));
+            CHECK(std::isfinite(w.alongRest + w.acrossRest) && std::all_of(w.list.begin(), w.list.end(), [](const auto& one) { return std::isfinite(one.slope); }));
+        }
         const std::string methane = "(material methane (type liquid) (ior 1.27) (absorb 0.1 0.1 0.1)) ";
         parametric::SceneData titan;
         CHECK(parametric::SceneLoader::loadString(covers + methane + "(planet (seed 1) (sea 0.5 methane))", titan) && titan.planetSpec.seaOf == "methane");
@@ -972,6 +979,19 @@ int main(int argc, char** argv) {
             return sum;
         };
         CHECK(slopes(0) == 0 && std::abs(slopes(5) / (.003 + 5.12e-3 * 5) - 1) < .05);
+        // Weak wind over a few meters makes no wave as long as the shortest one
+        // that is drawn. All slopes are then in the rest, and none is lost or
+        // no number.
+        for (const double wind : {.5, .51, .6, .75, .9, .96, .97, 1.})
+            for (const double fetch : {1., 8., 32.}) {
+                const parametric::Waves w(wind, 0, fetch, 9.81, {});
+                double sum = w.alongRest + w.acrossRest;
+                bool numbers = std::isfinite(sum) && w.alongRest >= 0 && w.acrossRest >= 0;
+                for (const auto& one : w.list) sum += .5 * one.slope * one.slope, numbers = numbers && std::isfinite(one.slope + one.kx + one.kz + one.speed + one.phase);
+                const double blows = (wind - .5) / 2, whole = (.003 + 5.12e-3 * wind) * blows * blows * (3 - 2 * blows);
+                CHECK(numbers && std::abs(sum - whole) <= .05 * whole);
+            }
+        CHECK(parametric::Waves(.75, 0, 1, 9.81, {}).list.empty() && parametric::Waves(.97, 0, 1, 9.81, {}).list.size() == 48);
         CHECK(!loads(base + still + " (land (seed 3))"));
         CHECK(!loads("(land (seed 3))" + still));
         CHECK(!loads("(track r (key 0 1) (key 2 3)) " + base + still + " (instance covers (at $r 2 3) file-materials)"));

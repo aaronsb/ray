@@ -73,8 +73,9 @@ struct PlanetSpec {
     // below 0 stands for a little under the lowest point of the rim.
     struct Lake { double x, z, radius, depth, level; std::string liquid; };
     std::vector<Lake> lakes; // not part of name(), so an address does not tell of them
-    // For addresses. Two planets that differ have different names, and a planet
-    // that sets nothing but its seed is called by that.
+    // For addresses. Two planets that differ, apart from their lakes, have
+    // different names, and a planet that sets nothing but its seed is called by
+    // that.
     std::string name() const {
         std::string out = std::to_string(seed);
         const auto number = [](double v) { // the same in every language of the system
