@@ -314,7 +314,8 @@ bool bounceSurface(vec3 origin, vec3 d, out vec3 p, out vec3 normal, out vec3 al
         p = origin+meshT*d;
         normal = meshN;
         albedo = vec3(m.r,m.g,m.b);
-        if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p);
+        // One of 32 rays over the hemisphere stands for a wide piece.
+        if (hasImage(m)) albedo *= imageColor(m.baseMap,instance,face,p,meshN,d,.2*meshT);
     } else if (onFloor) {
         p = origin+floorT*d;
         normal = floorN;
@@ -366,7 +367,7 @@ void remember(uint job, uint state, vec3 light) {
 }
 #endif
 
-// Pass 1 measures all light that has no memory, one patch per workgroup.
+// Pass 1 measures all light that has no memory, eight patches in a workgroup.
 // Pass 21 measures remembered lamps. Its states share the bounce rays, which
 // are the same for every lamp. Pass 23 finds the lamps that shadow cells see.
 // All light their points in a single place, because the compiler copies
@@ -398,11 +399,13 @@ void updateSurface() {
     } else
 #endif
     {
-        id = nextPatch(tier);
-        a = gi.pending[id];
-        Anchor old = gi.anchors[id];
+        id = nextPatch(groupPatches*gl_WorkGroupID.x + lane/lanes,tier);
+        lane %= lanes;
+        busy = id < patches;
+        uint slot = busy ? id : 0u;
+        a = gi.pending[slot];
+        Anchor old = gi.anchors[slot];
         reset = old.surface != a.surface || any(notEqual(a.point,old.point)) || any(notEqual(a.normal,old.normal));
-        busy = lane < lanes;
     }
     vec3 p, normal, albedo, light = vec3(0.), from, to;
     bool hit = false;
@@ -488,5 +491,5 @@ void updateSurface() {
         ++shadowCell[id].tests;
     }
 #endif
-    if (!remembering && !sighting && lane==0u) gi.anchors[id] = a;
+    if (!remembering && !sighting && lane==0u && id<patches) gi.anchors[id] = a;
 }

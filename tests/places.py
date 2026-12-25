@@ -1,6 +1,7 @@
 """GPU regression test for places on the planet: goto, the address in a picture, and arriving on foot."""
 import json
 from pathlib import Path
+import re
 import tempfile
 import time
 
@@ -24,21 +25,15 @@ def told(viewer, *commands):
     viewer.run.stdin.flush()
 
 
-def read(viewer, path):
-    """The address in a picture that is on its way."""
-    viewer.wait(path.exists)
-    time.sleep(.3)
-    with Image.open(path) as shot:
-        shot.load()
-        body, numbers = shot.info["Place"].split("@")
-    assert body == "1", shot.info
+def shown(picture):
+    """The address in a picture."""
+    body, numbers = picture.info["Place"].split("@")
+    assert body == "1", picture.info
     return tuple(map(float, numbers.split(",")))
 
 
 def here(viewer, path):
-    path.unlink(missing_ok=True)
-    viewer.send("save-image", str(path))
-    return read(viewer, path)
+    return shown(viewer.save(path))
 
 
 def check(found, wanted, what):
@@ -72,7 +67,11 @@ def test_goto(folder):
         turned = start[:3] + (10,) + start[4:]
         picture.unlink()
         told(viewer, ("goto", address(start)), ("turn", 90), ("save-image", str(picture)))
-        check(read(viewer, picture), start, "A picture of the frame before a turn")
+        viewer.wait(picture.exists)
+        with Image.open(picture) as before:
+            before.load()
+            check(shown(before), start, "A picture of the frame before a turn")
+            assert "Outdated" in before.info, before.info
         time.sleep(.5)
         check(here(viewer, picture), turned, "A turn right after goto")
 
@@ -122,8 +121,11 @@ def test_goto_on_foot(folder):
                 viewer.send("walk", False)
                 viewer.send("goto", address(low))
                 viewer.send("walk", True)
-                time.sleep(.6)
-                fallen = here(viewer, picture)
+                # One frame moves a walker by .1 s at most, so with few frames a
+                # fall takes longer. Wait for its height and not for a time.
+                end = time.monotonic() + 30
+                while (fallen := here(viewer, picture))[2] >= low[2] - .5 and time.monotonic() < end:
+                    time.sleep(.05)
                 assert ground[2] + .5 < fallen[2] < low[2] - .5, f"Not falling at {fallen[2]}"
             viewer.send("goto", address(high))
             for wait in (0, 1, 3):
@@ -146,6 +148,38 @@ def test_no_camera_line(folder):
         viewer.send("goto", address(low))
         check(here(viewer, picture), low, "The first frame there without a camera line")
     print("A planet scene without a camera line starts at its start.")
+def splats(viewer):
+    """How many groups of splats the last title asks for, and how many splats were drawn."""
+    seen = len(viewer.output())
+    viewer.send("orbit", .0001)  # draw on until the next title
+    viewer.wait(lambda: " trees as " in viewer.output()[seen:], 20)
+    viewer.send("orbit", 0)
+    return tuple(map(int, re.findall(r"(\d+) trees as (\d+) splats", viewer.output()[seen:])[-1]))
+
+
+def test_empty_space(folder):
+    """Splats that were in view must leave nothing behind in a view without any."""
+    ground, space = ((43.6907387, -10.0435876, 180000, 7.59, pitch) for pitch in (-35, 25))
+    path = folder / "space.png"
+    with Viewer(planet(folder, "orbit"), RAY_LOG_TITLE="1") as viewer:
+        # splats() moves the camera by up to a few meters, so the address is checked before it.
+        viewer.send("goto", address(ground))
+        check(here(viewer, path), ground, "Over the planet")
+        end = time.monotonic() + 60
+        while (drawn := splats(viewer))[1] < 50000:
+            assert time.monotonic() < end, f"The forests of the planet never came, {drawn}"
+        viewer.send("goto", address(space))
+        check(here(viewer, path), space, "Looking into space")
+        # What leaves the view goes over some frames, and a slow machine draws few of them in a second.
+        left, end = [splats(viewer)], time.monotonic() + 30
+        while left[-1][0]:
+            assert time.monotonic() < end, f"Splats are still in view in space, trees and splats one title after the other: {left}"
+            left.append(splats(viewer))
+        here(viewer, path)
+        with Image.open(path) as shot:
+            brightest = max(high for low, high in shot.convert("RGB").getextrema())
+    assert brightest < 4, f"Old splats show in empty space, up to {brightest} of 255"
+    print(f"Empty space stays black after a look at {drawn[1]} splats, {brightest} at most. Trees and splats on the way there: {left}.")
 
 
 if __name__ == "__main__":
@@ -153,3 +187,4 @@ if __name__ == "__main__":
         test_goto(Path(folder))
         test_goto_on_foot(Path(folder))
         test_no_camera_line(Path(folder))
+        test_empty_space(Path(folder))
