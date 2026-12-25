@@ -32,7 +32,7 @@ def capture(directory, scene, frames, *, indirect=False, coverage=False, dispers
     if coverage:
         env["RAY_FIELD_COVERAGE"] = "1"
     options = [] if dispersion is None else ["--dispersion", str(dispersion)]
-    run = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", str(frames),
+    run = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", str(frames),
                           "--screenshot", str(image), *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          env=env, text=True, timeout=180)
     gpu.check(run, image)
@@ -356,7 +356,7 @@ def test_slow_shaders(directory):
     seen = []
     for delay in ("0", "2500"):
         image, early = (directory / f"{name}-{delay}.png" for name in ("slow", "early"))
-        run = subprocess.run(["./build/ray", "--debug", "--control-stdin", "--scene", str(scene), "--frames", "40", "--screenshot", str(image)],
+        run = subprocess.run([gpu.RAY, "--debug", "--control-stdin", "--scene", str(scene), "--frames", "40", "--screenshot", str(image)],
                              input=json.dumps(["save-image", str(early)]) + "\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              env=gpu.environment(RAY_SHADER_DELAY=delay), text=True, timeout=180)
         gpu.check(run, image)
@@ -430,7 +430,7 @@ def test_rotated_receiver(directory):
         (instance teapot (at 0 1 0) (scale 0.35) (rotate -90 0 0) clear)
         (shape (box (at 0 0 0) {slab}) white)
         """)
-        run = subprocess.run(["./build/ray", "--debug", "--scene", str(source), "--frames", "24",
+        run = subprocess.run([gpu.RAY, "--debug", "--scene", str(source), "--frames", "24",
                               "--screenshot", str(image)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              env=env, text=True, timeout=180)
         gpu.check(run, image)

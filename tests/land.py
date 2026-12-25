@@ -320,7 +320,7 @@ def test_traced_depth(directory):
     for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
         scene = directory / f"{name}.scene"
         scene.write_text(views[name])
-        run = subprocess.run(["./build/ray", "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
+        run = subprocess.run([gpu.RAY, "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
                              env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG=count), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
         gpu.check(run, directory / f"{name}.png")
         found = re.findall(r"wrong drops in (\d+) of (\d+) frames", run.stdout)
