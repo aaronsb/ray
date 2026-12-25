@@ -1,15 +1,26 @@
-// What ozone takes from the light between two heights, against a sum in steps of
-// 10 meters. The functions are those that the shader compiles.
+// What ozone takes from the light straight up between two heights, against a sum
+// in steps of 10 meters. The functions are those that the shader compiles.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
 
 // What the shader has built in.
+struct vec3 { float x, y, z; };
+static vec3 operator+(vec3 a, vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+static float sqrt(float x) { return std::sqrt(x); }
+static float exp(float x) { return std::exp(x); }
+static float min(float a, float b) { return std::min(a, b); }
 static float max(float a, float b) { return std::max(a, b); }
 static float clamp(float x, float a, float b) { return std::clamp(x, a, b); }
-using std::abs;
-#include "../shaders/includes/ozone.glsl"
+static float abs(float x) { return std::fabs(x); }
+#include "../shaders/includes/air_way.glsl"
+
+// The mean on the way from one height to the other.
+static float ozoneBetween(float a, float b) {
+    const float radius = 6371000, far = std::fabs(b - a);
+    return airWay(a, b, b > a ? radius + b : -(radius + b), far, radius).z / far;
+}
 
 static double summed(double a, double b) {
     const double low = std::clamp(std::min(a, b), 0., 45000.), high = std::clamp(std::max(a, b), 0., 45000.), step = (high - low) / 4500;
