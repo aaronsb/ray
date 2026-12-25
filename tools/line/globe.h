@@ -42,22 +42,35 @@ struct Surface {
     std::vector<short> cells; // which region, by half degrees from the south pole up and from -180 on
 };
 
+// A ring above the equator, from one distance to another in radii of the body.
+struct Ring { QString id; double inner = 0, outer = 0; QColor color; };
+
 struct Colors { QColor page, ink, thin, faint, accent, body; };
 
 class Globe {
   public:
     View view;
     Surface surface;
-    bool bands = false; // a giant shows circles of latitude and no ground
+    std::vector<Ring> rings;
+    bool bands = false;  // a giant shows circles of latitude and no ground
+    bool air = false;    // a second line around it
+    bool turns = false;  // an arrow at the axis for the way the near side goes
+    bool locked = false; // always one side toward what it circles
     void draw(QPainter& g, const Colors& c, QPointF middle, double radius, double line, bool smooth);
+    QColor paint(const Colors& c, const Region& r) const { return tint(c, &r); } // of a region, for a legend
     void map(QPainter& g, const Colors& c, const QRectF& in, double line, bool smooth);
     // The place below a point, on either of the two.
     std::optional<QPointF> onBall(QPointF p, QPointF middle, double radius) const;
     std::optional<QPointF> onMap(QPointF p, const QRectF& in) const;
     std::optional<QPointF> pointed; // shows on both
+    // The ring below a point, if none of the ball lies before it, and how far out it is, in radii.
+    std::optional<std::pair<const Ring*, double>> onRing(QPointF p, QPointF middle, double radius) const;
 
   private:
     QColor tint(const Colors& c, const Region* r) const;
+    void half(QPainter& g, const Colors& c, QPointF middle, double radius, double line, bool front) const; // of the rings and of the axis
+    QImage atlas;    // the map without what moves on it, since it takes a while
+    QString made;    // for what
 };
 
 QString written(QPointF place); // 12.3 N, 45.6 W

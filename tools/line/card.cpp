@@ -34,7 +34,7 @@ std::vector<Way> waysOf(const Link& link, const QString& id) {
     return ways;
 }
 
-Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObject& body, QPointF at, double size, const QRectF& room, std::vector<Way> ways) {
+Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObject& body, QPointF at, double size, const QRectF& room, std::vector<Way> ways, const std::vector<std::pair<QString, QString>>& more) {
     g.setFont(letters::font(look.small, look.scale));
     const QFontMetrics letter(g.font());
     const auto u = [&](double figure) { return figure * letters::unit(look.small, look.scale); }; // all lengths follow the letters
@@ -46,6 +46,7 @@ Drawn draw(QPainter& g, const Look& look, const QColor& accent, const QJsonObjec
     row("radius", said(body, "radius", [](double earths) { return digits(std::round(earths * 6371)) + " km"; }));
     if (body["parent"].toString().isEmpty()) row("temperature", said(body, "temperature", [](double k) { return digits(k) + " K"; }));
     row("light, Earth 1", said(body, "light")), row("air", said(body, "air")), row("water", said(body, "water"));
+    rows.insert(rows.end(), more.begin(), more.end());
 
     const auto name = body["id"].toString();
     int left = 0, right = 0;

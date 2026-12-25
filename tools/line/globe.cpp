@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <utility>
 
 namespace globe {
 namespace {
@@ -156,9 +157,51 @@ std::optional<QPointF> Globe::onMap(QPointF p, const QRectF& in) const {
     return unflat({(p.x() - in.center().x()) / wide, (in.center().y() - p.y()) / wide});
 }
 
+std::optional<std::pair<const Ring*, double>> Globe::onRing(QPointF p, QPointF middle, double radius) const {
+    const double x = (p.x() - middle.x()) / radius, y = (middle.y() - p.y()) / radius;
+    const auto north = view.seen({0, 90});
+    if (std::abs(north[2]) < 1e-3) return {}; // from the side it is a line
+    const double z = -(north[0] * x + north[1] * y) / north[2], far = std::sqrt(x * x + y * y + z * z), flat = x * x + y * y;
+    if (flat < 1 && z < std::sqrt(1 - flat)) return {};
+    for (const auto& r : rings)
+        if (far >= r.inner && far <= r.outer) return std::pair{&r, far};
+    return {};
+}
+
+void Globe::half(QPainter& g, const Colors& c, QPointF middle, double radius, double line, bool front) const {
+    const auto to = [&](const std::array<double, 3>& p, double size) { return middle + QPointF(p[0], -p[1]) * size * radius; };
+    const auto north = view.seen({0, 90});
+    for (const double end : {1., -1.}) {
+        const double long_ = std::hypot(north[0], north[1]);
+        if ((north[2] * end >= 0) != front || long_ < .05) continue;
+        const QPointF up = QPointF(north[0], -north[1]) / long_ * end, along(-up.y(), up.x()), from = middle + up * radius * long_;
+        g.setPen(QPen(c.ink, line)), g.drawLine(from, from + up * (end > 0 ? 22 : 12) * line);
+        if (end < 0 || !turns) continue;
+        const QPointF at = from + up * 16 * line;
+        g.drawLine(at - along * 7 * line, at + along * 8 * line);
+        g.drawPolyline(QPolygonF{at + along * 5 * line + up * 3 * line, at + along * 8 * line, at + along * 5 * line - up * 3 * line});
+    }
+    for (const auto& r : rings) {
+        const auto arc = [&](double size) {
+            QPolygonF out;
+            for (int e = -90; e <= 90; e += 3) out << to(view.seen({view.at.x() + e + (front ? 0 : 180), 0}), size);
+            return out;
+        };
+        QPolygonF all = arc(r.outer), inside = arc(r.inner);
+        std::reverse(inside.begin(), inside.end());
+        g.setPen(Qt::NoPen), g.setBrush(mixed(c.page, r.color, c.page.lightness() < 128 ? .3 : .2)), g.drawPolygon(all + inside), g.setBrush(Qt::NoBrush);
+        const int parts = std::max(1, int((r.outer - r.inner) * radius / (6 * line)));
+        for (int k = 0; k <= parts; ++k) {
+            g.setPen(QPen(k % parts ? mixed(c.page, r.color, .6) : r.color, line));
+            g.drawPolyline(arc(r.inner + (r.outer - r.inner) * k / parts));
+        }
+    }
+}
+
 void Globe::draw(QPainter& g, const Colors& c, QPointF middle, double radius, double line, bool smooth) {
     g.save();
     g.setRenderHint(QPainter::Antialiasing, smooth);
+    half(g, c, middle, radius, line, false);
     const double fine = g.device()->devicePixelRatioF();
     const int side = int(std::ceil(2 * radius * fine));
     QImage ball(side, side, QImage::Format_ARGB32_Premultiplied);
@@ -213,6 +256,12 @@ void Globe::draw(QPainter& g, const Colors& c, QPointF middle, double radius, do
     g.setPen(QPen(c.ink, line));
     for (const auto& l : surface.coasts) path(l.points);
     g.setPen(QPen(c.body, line)), g.drawEllipse(middle, radius, radius);
+    if (air) g.drawEllipse(middle, radius + 4 * line, radius + 4 * line);
+    if (locked) {
+        const QPointF tip = middle - QPointF(radius + 12 * line, 0);
+        g.setPen(Qt::NoPen), g.setBrush(c.ink), g.drawPolygon(QPolygonF{tip, tip + QPointF(5, -5) * line, tip + QPointF(5, 5) * line}), g.setBrush(Qt::NoBrush);
+    }
+    half(g, c, middle, radius, line, true);
     if (pointed)
         if (const auto p = view.seen(*pointed); p[2] >= 0) {
             const auto at = middle + QPointF(p[0], -p[1]) * radius;
@@ -230,6 +279,8 @@ void Globe::map(QPainter& g, const Colors& c, const QRectF& in, double line, boo
     for (int n = -90; n <= 90; n += 2) edge << to(flat({179.9999, double(n)}));
     for (int n = 90; n >= -90; n -= 2) edge << to(flat({-179.9999, double(n)}));
     const double fine = g.device()->devicePixelRatioF();
+    const auto key = QString("%1 %2 %3 %4 %5 %6").arg(in.width()).arg(fine).arg(c.page.name(), c.body.name()).arg(quintptr(surface.cells.data())).arg(line);
+    if (std::exchange(made, key) != key) { // the colors below the lines
     QImage all(int(std::ceil(in.width() * fine)), int(std::ceil(in.width() * height * fine)), QImage::Format_ARGB32_Premultiplied);
     std::vector<QRgb> paints;
     for (const auto& r : surface.regions) paints.push_back(tint(c, &r).rgb());
@@ -241,8 +292,9 @@ void Globe::map(QPainter& g, const Colors& c, const QRectF& in, double line, boo
             row[x] = !p ? 0 : surface.cells.empty() ? plain : paints[size_t(surface.at(*p) - surface.regions.data())];
         }
     }
-    all.setDevicePixelRatio(fine);
-    g.drawImage(in.center() - QPointF(wide, wide * height), all);
+    all.setDevicePixelRatio(fine), atlas = all;
+    }
+    g.drawImage(in.center() - QPointF(wide, wide * height), atlas);
     const auto path = [&](const std::vector<QPointF>& points) {
         QPolygonF run;
         for (size_t k = 0; k < points.size(); ++k) {

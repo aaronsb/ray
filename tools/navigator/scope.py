@@ -29,6 +29,7 @@ KINDS = {
 LEFT = 24                    # the margin
 NARROWEST = 960
 ROOT, ROOT_RADIUS = 140, 96  # the middle of the root, and its largest radius
+ALONE = 150                  # its largest radius if nothing circles it and a window draws it as a ball that turns, with a map beside it
 COLUMNS = 264                # where the columns of the majors begin
 UP, DIAMOND = 20, 16         # the middle of the sign that leads up, and half its width
 POWER, SMALLEST = .4, 3      # sizes follow this power of the radius, and no circle has fewer pixels
@@ -36,6 +37,7 @@ NARROW = 82                  # a column gets no narrower. What does not fit then
 TEAR = 64                    # pixels for a cut in the scale
 INVENTED = (4, 4)            # the outline of a body that is made up, as technical drawings show what is assumed
 MOST_MINORS = 8
+LEGEND = 104                 # the height for what the window says about the map
 OPEN = .3                    # how far a ring is opened toward the viewer, as the share of its width
 WIDEST = 4                   # a ring that reaches further than so many radii is named and not drawn
 
@@ -262,9 +264,12 @@ class Scope:
 
     valued: something beside the figure shows the values, so a body that stands alone does without its table. Several
     keep theirs, since it compares them.
+
+    turning: a window draws the root itself, as a ball that turns, and its whole surface beside it as a map if nothing
+    circles it. The figure leaves room for them, and the map says where: the places `globe`, `atlas` and `legend`.
     """
 
-    def __init__(self, system, at=None, plates=None, above=False, width=1280, start=0, hide=(), back=(), valued=False):
+    def __init__(self, system, at=None, plates=None, above=False, width=1280, start=0, hide=(), back=(), valued=False, turning=False):
         if width < NARROWEST:
             raise ValueError(f"the figure needs a width of {NARROWEST} pixels or more")
         self.right = width - LEFT
@@ -304,7 +309,15 @@ class Scope:
             self.start = round(self.start * self.column) / self.column  # by whole pixels, as the painter sets them
         self.xs = [COLUMNS + self.column * (i + .5 - self.start) for i in range(len(self.majors))]
         self.seen = [(body, x) for body, x in zip(self.majors, self.xs) if COLUMNS - self.column / 2 < x < self.right + self.column / 2]
-        self.scale = min(ROOT_RADIUS, (COLUMNS - ROOT - 20) / self.reach(self.root)[0]) / self.root.get("radius") ** POWER
+        self.turning = turning and self.root.kind != "star"
+        self.alone = self.turning and not self.majors
+        self.middle = ROOT  # of the root
+        if self.alone:
+            size = min(ALONE, (self.right - UP) / 4 / self.reach(self.root)[0])
+            self.middle = round(UP + DIAMOND + 18 + size * self.reach(self.root)[0])
+            self.scale = size / self.root.get("radius") ** POWER
+        else:
+            self.scale = min(ROOT_RADIUS, (COLUMNS - ROOT - 20) / self.reach(self.root)[0]) / self.root.get("radius") ** POWER
         if self.majors:
             largest = max(b.get("radius") for b in self.majors)
             self.scale = min(self.scale, (min(self.column, 130) / 2 - 13) / largest ** POWER)
@@ -322,7 +335,10 @@ class Scope:
         if above:
             y = self.squares(y + 6) + 14
         y = self.lines(y) + 10
-        if not above:
+        if self.alone:  # the square stands beside the map, or below the map's words
+            self.squares(y - 10 - 34 - self.size(self.root) * max(1, self.reach(self.root)[1]) - 65, self.right - 66)
+            y += LEGEND - 14
+        elif not above:
             y = self.squares(y) + 6
         self.shown = [what for what in SHOWN if what != "water" or any(what in b.values for b in (self.root, *self.majors))]
         y = self.table(y) if self.majors or not valued else y + 20
@@ -343,7 +359,7 @@ class Scope:
 
     def columns(self):
         """Each body in view with the middle of its column, the root first and the others inside the window."""
-        yield self.root, ROOT
+        yield self.root, self.middle
         with self.window():
             yield from self.seen
 
@@ -413,10 +429,10 @@ class Scope:
             x += wide + 10
         g.line(LEFT, 56, self.right, 56, "faint")
 
-    def squares(self, top):
-        """A square for the picture of each body in the line. One without a file stays empty."""
+    def squares(self, top, only=None):
+        """A square for the picture of each body in the line. One without a file stays empty. only: where that of the root stands, if it is the only one."""
         g, y, side = self.g, round(top), int(min(self.column - 8, 130))
-        for body, x in self.columns():
+        for body, x in self.columns() if only is None else [(self.root, only)]:
             left, guessed = round(x - side / 2), ""
             path = self.plates / f"{body.id}.png" if self.plates and body.id not in self.back else None
             if path and path.exists():
@@ -442,9 +458,12 @@ class Scope:
             self.distances(y, line)
 
         self.way_up(line)
-        self.draw(self.root, ROOT, line)
-        draw_turning(g, self.root, ROOT, line, self.size(self.root))
-        g.text(ROOT, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
+        if self.turning:
+            self.ball(line)
+        else:
+            self.draw(self.root, self.middle, line)
+            draw_turning(g, self.root, self.middle, line, self.size(self.root))
+        g.text(self.middle, line + max(radius, 60) + 24, self.root.name, "middle", style="b")
         lowest = line + max(radius, 60) + 34
         spots = {}
         for body in self.majors:
@@ -459,13 +478,29 @@ class Scope:
                 self.major(body, x, line, spots[body.id])
         return lowest
 
+    def ball(self, line):
+        """Where a window draws the root as a ball that turns, and what it has to know for that."""
+        body, x, size, kind = self.root, self.middle, self.size(self.root), kind_of(self.root)
+        colors = lambda kind: {"light": painters.LIGHT[kind], "dark": painters.DARK[kind]}
+        rings = [{"body": ring.id, "inner": inner, "outer": outer, "color": colors(kind_of(ring)), "made up": self.system.invented(body) and ring.made_up}
+                 for ring in self.rings[body.id] for inner, outer in [ring.reach(body)]]
+        self.place("globe", x - size, line - size, x + size, line + size, of=body.id, kind=kind, color=colors(kind), tilt=body.get("tilt"),
+                   turns=bool(body.get("day")) and not locked(body), locked=locked(body), rings=rings)
+        self.place_body(body, x, line)
+        if self.alone:
+            left = x + size * self.reach(body)[0] + 40
+            wide = min(2 * ALONE / .486627, self.right - left - 154)
+            high = wide * .486627
+            self.place("atlas", left, line - high / 2, left + wide, line + high / 2, of=body.id)
+            self.place("legend", left, line + ALONE + 14, self.right, line + ALONE + 14 + LEGEND, of=body.id)
+
     def way_up(self, line):
         """A diamond left of the root for what it circles. A click on it leads there."""
         chain = self.chain + ([self.ring] if self.ring else [])
         if len(chain) < 2:
             return
         g, up, kind = self.g, chain[-2], kind_of(chain[-2])
-        g.line(UP + DIAMOND, line, ROOT - self.size(self.root), line, "thin")
+        g.line(UP + DIAMOND, line, self.middle - self.size(self.root), line, "thin")
         g.path([(UP - DIAMOND, line), (UP, line - DIAMOND), (UP + DIAMOND, line), (UP, line + DIAMOND), (UP - DIAMOND, line)], kind, fill=kind)
         wide = g.wide(up.name)
         g.text(max(4, UP - wide / 2), line + DIAMOND + 16, up.name)
