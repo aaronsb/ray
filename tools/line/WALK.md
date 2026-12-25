@@ -1,0 +1,80 @@
+# A walk of six steps
+
+You look at a star, change it, and then stand on one of its planets in the new light. `undo` takes back every change, and `help` lists all words.
+
+Type into the large line at the bottom of the window. A click does the same as a word, and stands in the history as that word.
+
+## 1. A star drawn from dice
+
+```sh
+./build-line/ray_line tools/system/kept-190.jsonl --navigator --shown p12
+```
+
+[README.md](README.md) says how to build it. Step 5 also needs Ray itself, built in `build`, since that build makes the plants. `--plates FOLDER` fills the row of squares with pictures of the planets.
+
+At the left stands a star, and beside it the ten planets that circle it, from the inside out. Below them are their moons, and a table. A `*` before a value means drawn: dice decided it. A `=` means that it follows from other values.
+
+*Why:* dice decide only what nothing else decides, such as how heavy the star is. This one was drawn from the seed 190 and then kept in a file, so you see the same one as everybody else.
+
+## 2. Look around
+
+Click on **p4**, the giant. It moves to the left, and its three moons take the line. To go back, click on **star** in the first line behind the title, or type `up`.
+
+Type `filter water`. The planets on which water plays no part turn pale, and four stay. `filter` alone brings all back.
+
+*Why:* every body gets the same figure, so there is only one to learn.
+
+## 3. Ask why
+
+Type `why p12.light`. The answer names the rule and what it asked: the brightness of the star, and how far away the planet is. Then type `why star.mass`. Here it ends, with the odds of the dice.
+
+*Why:* each value knows where it comes from, so you can follow it down to the dice.
+
+## 4. Change one cause
+
+Type `state star.mass 0.6 sun`. Until now it was .99 suns.
+
+The answer lists what followed, first at the star and then at p12: the star is of class K now, smaller and cooler. This is what became of p12:
+
+| | before | after |
+|---|---|---|
+| light, the Earth's is 1 | .99 | .13 |
+| warmth of the ground, mean of a year | -12 °C | -56 °C |
+| water | may be liquid | frozen |
+| share under snow or ice | .06 | .94 |
+
+p12 lies on its side, and before the change its summers thawed the water. Each row can be asked for: `why p12.warmth`, `why p12.water`, `why p12.white`.
+
+A picture shows a planet in one state only. After a change its square holds the picture of the new state if there is one, and is empty if not. Type `undo`, and all is as before.
+
+With masses in between, the climate can still get colder with more light, which is a known fault of the model.
+
+*Why:* you have replaced one roll of the dice, and nobody has touched the planet.
+
+## 5. Go there, and change the star again
+
+Type `go p12 coast`. Ray's window opens after some ten seconds, and you stand on a shore by day. Then type `state star.mass 0.6 sun` once more. Ray loads again, and you stand on the same shore in much weaker light. `undo` brings the old star back.
+
+.13 of the light still arrives, but the eye gets only about a tenth, since a cooler star sends more of it as infrared. The sun is also redder, and its disc two thirds as wide. On this shore clouds lie before it.
+
+To walk, click into Ray's window and press **F7**: W, A, S, D and the mouse. Two taps on the space bar start and end flight. Each time Ray loads, it needs F7 once more.
+
+*Why:* Ray gets the light from the same values that you have just read in the table. It knows nothing of stars and orbits.
+
+**What stands in for something else:** the light is that of p12, but the planet is not. Ray draws one of its own, with its own size, coasts, plants and air. Its sea covers 71 % of the ground, that of p12 only 11 %. After the change you should stand in snow beside a frozen sea, and you see grass and open water. The line names what differs each time.
+
+## 6. To orbit, and back
+
+Type `go p12 orbit`, and you see the same planet from space. `go p12 coast` leads down again.
+
+From up there the change of the star is hard to see, so make it at the coast.
+
+The navigator is still open beside it, and everything you did stands in its history as words. Those words are also a script: somebody else can type them and gets the same.
+
+*Why:* everything comes from the table and what you have stated, so both windows always show the same system.
+
+`quit` ends all of it.
+
+## If you want more
+
+`load tools/system/kept-1797.jsonl` brings another system. `at p16` shows a planet with a broad ring and five moons, and `go p4 coast` leads to a planet that is nearly all sea. `go` works for every body with ground.
