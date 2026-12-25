@@ -48,6 +48,7 @@ The form is that of `tools/system`, with more beside each value: `source`, `at` 
 - **Only what was measured is stated.** Most planets near us were found by their pull along our line of sight. That gives the mass times the sine of an angle, and it stands as `least-mass`, not as a mass. 942 planets have nothing better. The generator draws the angle.
 - **The angle** stands as `view` where the archive has it, 90 degrees for edge-on, and `transits` says that a planet passes before its star. Two masses of one planet would tell the angle as well, so both stand only if one paper gives them. Of 452 such planets that holds for 124.
 - **A limit** is `"value":null` with `least` or `most` beside it.
+- **The seed** of a star comes from its name, so that each has dice of its own for what nobody knows.
 - **How well somebody looked** for planets is not in the archive, so nothing is said about it.
 - **A guess of the archive is left out,** and the system says so under `left out`. It works out 3,037 masses from the radius, and many radii from the mass. The generator has its own relation for that.
 - **Not known** does not appear at all.

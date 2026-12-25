@@ -10,7 +10,7 @@ Two entries are the same star only if a name says so. Place and distance never
 join anything. They may only cast doubt on a name, and a star in doubt stays
 apart and is reported.
 """
-import argparse, csv, html, json, math, pathlib, re, sys
+import argparse, csv, hashlib, html, json, math, pathlib, re, sys
 
 GREEK = "alp bet gam del eps zet eta the iot kap lam mu nu xi omi pi rho sig tau ups phi chi psi ome".split()
 SPELLED = {"alf": "alp", "tet": "the", "ksi": "xi", "alpha": "alp", "beta": "bet", "gamma": "gam", "delta": "del", "epsilon": "eps", "zeta": "zet", "theta": "the", "iota": "iot",
@@ -164,7 +164,9 @@ def masses(p, archive):
 def write_system(host, join, about):
     rows, row = join.hosts[host], join.star.get(host)
     archive = about.get("planets", {}).get("name", "planets") + ", " + about.get("planets", {}).get("edition", "")
-    first, star = rows[0], {"id": "star"}
+    first = rows[0]
+    # Its own dice for what nobody knows, the same ones each time.
+    star = {"id": "star", "seed": int.from_bytes(hashlib.sha256(host.encode()).digest()[:4], "big")}
     for to, column, unit, convert in (("mass", "st_mass", "sun", float), ("radius", "st_rad", "sun", float), ("temperature", "st_teff", "K", float),
                                       ("luminosity", "st_lum", "sun", lambda x: 10 ** x), ("metals", "st_met", "dex", float), ("age", "st_age", "Gyr", float)):
         if v := value(first, column, unit, archive, convert): star[to] = v

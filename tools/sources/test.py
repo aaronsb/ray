@@ -84,7 +84,10 @@ assert seen["view"]["value"] == 87 and seen["view"]["error"] == [-2, 1] and seen
 
 if len(sys.argv) > 1:
     # Through the generator: what is known stays, and one angle holds for all planets.
-    def full(text, seed): return lines(subprocess.run([sys.argv[1], "-"], input=text.replace('{"id": "star"', '{"id": "star", "seed": %d' % seed), capture_output=True, text=True, check=True).stdout)
+    def full(text, seed=None):
+        bodies = [json.loads(l) for l in text.splitlines()]
+        if seed is not None: bodies[1]["seed"] = seed
+        return lines(subprocess.run([sys.argv[1], "-"], input="".join(json.dumps(b, ensure_ascii=False) + "\n" for b in bodies), capture_output=True, text=True, check=True).stdout)
     pull = {"pl_bmassprov": "Msini", "pl_bmasselim": 0, "pl_bmasse_reflink": PAPER}
     two = [planet("HD 201", "b", hd_name="HD 201", pl_orbper=5, pl_bmasse=1, **pull), planet("HD 201", "c", hd_name="HD 201", pl_orbper=50, pl_bmasse=3, **pull)]
     drawn, passing = (write_system("HD 201", Join(STARS, x), ABOUT) for x in (two, [{**two[0], "tran_flag": "1"}, two[1]]))
@@ -97,4 +100,7 @@ if len(sys.argv) > 1:
         assert stated["b"]["mass"]["value"] == 2.5 and stated["c"]["orbit"]["value"] == .15 and stated["c"]["mass"]["value"] >= 3.9999
         factors.append(b)
     assert max(factors) > 1.5 and len(set(factors)) == 40
+    # Two stars do not share their dice.
+    one, other = (full(write_system(h, Join(STARS, [planet(h, "b", pl_orbper=5, pl_bmasse=1, **pull)]), ABOUT)) for h in ("Alpha", "Omega"))
+    assert one["b"]["mass"]["value"] != other["b"]["mass"]["value"]
 print("names, values" + (" and the generator" if len(sys.argv) > 1 else "") + " as they should be")
