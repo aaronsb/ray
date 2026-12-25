@@ -911,7 +911,7 @@ void RayRenderer::scheduleProbes(VkCommandBuffer cmd) {
     m_devFuncs->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&ready);
     VkBufferImageCopy region{};
-    region.bufferOffset = 64 + sizeof(m_field.changes) + 4ull*(jobs.scratch+jobs.face*jobs.faceWords);
+    region.bufferOffset = cameraHeader + 4ull*(jobs.scratch+jobs.face*jobs.faceWords);
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
     region.imageExtent = {jobs.side,jobs.side,1};
     m_devFuncs->vkCmdCopyImageToBuffer(cmd,ready.image,ready.newLayout,m_cameraHistoryBuffer,1,&region);
@@ -1321,7 +1321,7 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
         m_writer->countOffset = header.size();
         header += "0000000000\n";
         // Keep the first camera with the bake, even for a multi-view file.
-        QVector3D target(m_camera.targetX, m_camera.targetY, m_camera.targetZ);
+        auto target = m_camera.target();
         if (source) target -= QVector3D(source->at.x, source->at.y, source->at.z);
         header += "comment ray_camera_v1";
         for (auto position : {eye, target}) {
@@ -1399,8 +1399,8 @@ bool RayRenderer::exportSplats(const QString &path, QSize size, void* staging, u
     // The complete sky is sampled once at the first pose. Put it before
     // the surfaces so later round trips can copy the same prefix intact.
     if (skyCount) {
-        const QVector3D target(m_camera.targetX, m_camera.targetY, m_camera.targetZ);
-        const float radius = std::clamp(512.f * m_camera.distance, 512.f, 12000.f);
+        const auto target = m_camera.target();
+        const float radius = std::clamp(512.f * m_camera.distance(), 512.f, 12000.f);
         const float sigma = radius * std::sqrt(4.f * float(M_PI) / skyCount);
         const float* sky = static_cast<const float*>(staging) + 4 * size.width() * size.height();
         for (uint32_t i = 0; i < skyCount; ++i) {

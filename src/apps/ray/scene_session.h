@@ -53,6 +53,7 @@ class SceneSession : public QMainWindow {
     QString run(const QString& line);
     void ready();
     void arrived(); // where goto has sent the camera
+    std::function<int()> columns; // of the terminal, for lists
     int patience = 5000; // milliseconds that commands from scripts and the prompt wait for that
     bool waiting() const; // for that, or for a scene to show
     std::function<void()> resumed; // the wait is over

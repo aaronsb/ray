@@ -298,6 +298,50 @@ def test_projected_spectrum(directory):
     assert min(split) > 2 and .05 < sum(change) < .6 * sum(split)
 
 
+def test_edges_under_projector(directory):
+    # Samples across an edge may give anything between its two sides, but nothing
+    # darker than both. They did when they missed the light of the projector.
+    scene = Path("scenes/optics/gem-spectrum.scene").read_text()
+    scene = scene.replace('"../lib/', '"' + str(Path("scenes/lib").resolve()) + '/')
+    centers = capture(directory, scene, 1).convert("L")  # one ray through the middle of each pixel
+
+    def darker(picture, reach):
+        darkest = centers.filter(ImageFilter.MinFilter(2 * reach + 1))
+        return sum(ImageChops.subtract(darkest, picture.convert("L")).histogram()[13:])
+
+    settled = darker(capture(directory, scene, 40), 1)
+    lens = darker(capture(directory, scene + "(render (aperture 0.01) (focus-distance 5))\n", 8), 4)
+    print("pixels darker than all around them, at rest and through a lens", settled, lens)
+    # Without that light it is about 7,000 of 480,000 at rest.
+    assert settled < 100, "smoothing darkens the edges"
+    assert lens < 100, "the lens darkens the edges"
+
+
+def test_rough_metal_under_projector(directory):
+    # Rough metal gathers its reflection over many frames. In that of a floor
+    # under a projector the light of the projector must stay.
+    scene = """
+    (physics on (gravity 0 0 0) (caustics off))
+    (bounds (box (min -2 -2 -2) (max 2 2 2)))
+    (camera (at 0 0.6 4.5) (target 0 0 0))
+    (var lamp-radius 0.012 0.005 0.15)
+    (material lamp (type emissive) (rgb 1 1 1) (emissive (/ 28 (* (pi) $lamp-radius $lamp-radius))))
+    (shape (sphere (at -1.35 1.7 0.85) (r $lamp-radius)) lamp)
+    (projector (source lamp) (pitch 14) (aperture 1.05 0.8) (pattern solid))
+    (sun (intensity 0) (ambient 0.025))
+    (background 0.025 0.03 0.045)
+    (material white (type diffuse) (rgb 0.8 0.8 0.8))
+    (material steel (type metal) (rgb 0.95 0.95 0.95) (roughness ROUGH))
+    (shape (box (at 0 -2.05 0) (half 2.1 0.05 2.1)) white)
+    (shape (box (at 0 0 -2.05) (half 2 2 0.05)) white)
+    (shape (sphere (at 0.2 -1.2 -0.2) (r 0.8)) steel)
+    """
+    light = [ImageStat.Stat(region(capture(directory, scene.replace("ROUGH", rough), 300), (370, 540, 490, 580)).convert("L")).mean[0]
+             for rough in ("0", "0.15")]
+    print("floor under a projector, in a mirror and in rough metal", light)
+    assert light[0] > 80 and light[1] > .8 * light[0], "rough metal loses the light of the projector"
+
+
 def test_slow_shaders(directory):
     # While the driver compiles, the window shows a line of text. Those frames
     # must not count, and a command that comes early has to wait for the scene.
@@ -429,6 +473,8 @@ if __name__ == "__main__":
         test_material_dispersion(Path(temp))
         test_light_lost_at_faces(Path(temp))
         test_projected_spectrum(Path(temp))
+        test_edges_under_projector(Path(temp))
+        test_rough_metal_under_projector(Path(temp))
         test_slow_shaders(Path(temp))
         test_rotated_caustic(Path(temp))
         test_rotated_receiver(Path(temp))
