@@ -54,6 +54,8 @@ int main(int argc, char** argv) {
     press(Qt::Key_Return, "\r");
     check(sent == "se", "Enter takes the gray rest too");
     press(Qt::Key_Up), check(entry.text() == "at p4", "the history does not come back");
+    press(Qt::Key_Down), check(entry.text() == "se", "what one was typing is lost");
+    press(Qt::Key_Up);
     press(Qt::Key_Escape), check(entry.text().isEmpty() && entry.rest().isEmpty(), "Escape leaves something behind");
     printf("%s\n", bad ? "failed" : "The line shows what comes next, and Tab takes it.");
     return bad != 0;

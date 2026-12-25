@@ -166,6 +166,7 @@ void LightPane::take(const QString& error) {
     page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
+    if (drawn) drawn(page->size());
     if (!link.tell) return;
     auto asked = question();
     asked.remove("mappings");

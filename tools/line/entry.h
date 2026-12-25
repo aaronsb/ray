@@ -35,9 +35,13 @@ struct Entry : QLineEdit {
     }
     QString rest() const { return whole.isEmpty() || text().isEmpty() || hasSelectedText() || cursorPosition() < text().size() ? QString() : whole.mid(text().size()); }
 
-    // Keys always go to the line, also after a click into the history.
+    // Keys always go to the line, also after a click into the history. Up and Down
+    // recall what was typed there, too, and Page Up and Page Down scroll.
     bool eventFilter(QObject*, QEvent* e) override {
-        if (e->type() != QEvent::KeyPress || static_cast<QKeyEvent*>(e)->text().isEmpty() || static_cast<QKeyEvent*>(e)->modifiers() & Qt::ControlModifier) return false;
+        if (e->type() != QEvent::KeyPress) return false;
+        const auto* key = static_cast<QKeyEvent*>(e);
+        const bool recalls = key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;
+        if ((key->text().isEmpty() && !recalls) || key->modifiers() & Qt::ControlModifier) return false;
         setFocus();
         return QApplication::sendEvent(this, e);
     }
@@ -52,8 +56,9 @@ struct Entry : QLineEdit {
             return ask(text());
         }
         if (e->key() != Qt::Key_Up && e->key() != Qt::Key_Down) return QLineEdit::keyPressEvent(e);
+        if (!back) begun = text(); // what one was typing comes back at the end
         back = std::clamp<qsizetype>(back + (e->key() == Qt::Key_Up ? 1 : -1), 0, history->size());
-        setText(back ? (*history)[history->size() - back] : QString());
+        setText(back ? (*history)[history->size() - back] : begun);
     }
     void paintEvent(QPaintEvent* e) override {
         QLineEdit::paintEvent(e);
@@ -66,6 +71,7 @@ struct Entry : QLineEdit {
     }
 
   private:
+    QString begun;
     QString of, whole;   // whole: the only thing that `of` can become
     bool wanted = false; // Tab waits for the answer
 };
