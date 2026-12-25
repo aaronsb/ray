@@ -32,6 +32,8 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `undo` | take back the last change |
 | `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
 | `list [WHAT]` | what is here: what circles the body, or `places`, `systems`, `settings`, `mappings`, `changes`, `scenes`, `history`, `commands`. With a body, what circles that one |
+| `tree [-a] [BODY]` | all that is below a body, indented by what circles what |
+| `grep TEXT` | the bodies with a text in their name, kind or class, or in what they have |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `navigator` | open a window. There can be several |
@@ -48,6 +50,8 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - **A stated value overrules its cause.** The answer names what it no longer follows from, and what else changed for this body and for the one that Ray shows.
 - **Names from Unix** stand for words of ours: `ls` for `list`, `cd` for `at` (alone, it goes to the star), `pwd` for `where`, `cat` for `values`, `man` for `help`, `history` for `list history`, `exit` for `quit`. The history shows what was typed, and a script gets the full word. `clear` and `find` are words of Ray. Ctrl+L empties the view of the history, and nothing else changes.
 - **A list can be clicked.** Each row of `list` stands for a command, such as `at p4` or `load 1797`. Its names are those that Tab offers for the same thing.
+- **A tree** gives a line to each star, planet, moon from 1,000 km in radius, and ring that takes a tenth of the light. Smaller ones are one line with their number, and a click there or `tree -a` spells them out. The large moons of the Sun begin at 1,350 km, and the next smaller one has 790.
+- **A search** such as `grep ice`, `grep ring` or `grep liquid` says where it found the text and hides nothing. It ignores the filter.
 - **A filter** has conditions such as `class=ice`, `mass>1` and `air`, in the usual unit of a value. A name alone means that a body has some of it. A word such as `ice` finds `ice and rock` too, unless a body has just that word. The table leaves out what the filter holds back.
 - **Filter and position belong to the view.** Everybody sees the same, and `undo` leaves them alone.
 - **A snapshot stays as it was.** `snapshot p4`, `state p4.mass 30`, `snapshot p4` leaves before and after below each other. The picture stands between the lines in a terminal that knows [kitty's graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), which the program asks for at its start. Elsewhere come a table and the path of the file. The files last as long as the program, unless `> FILE.png` keeps one.

@@ -140,6 +140,9 @@ class Line {
     QString list(const QString& of, QString& said);
     QString around(const QString& id, QString& said);
     QString allValues(const QString& id, QString& said);
+    QString tree(const QString& id, bool all, QString& said);
+    QString search(const QString& text, QString& said);
+    static bool major(const Body& body); // has a line of its own in a tree
     // Rows as the answer. A click on one sends the command of the same place in clicks.
     void rowsAre(const QString& summary, const QStringList& columns, const std::vector<QStringList>& rows, const QStringList& clicks, int first, QString& said);
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well

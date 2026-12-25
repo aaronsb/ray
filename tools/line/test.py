@@ -186,6 +186,35 @@ def names_from_unix():
     assert all_of(lines, "line")[-1] == "quit" and ended(lines)[2]["details"]["rows"] == [["list"], ["at p4"]], ended(lines)[2]
 
 
+def from_here_down():
+    """A tree of what circles what, and a search that hides nothing."""
+    def rows(text):
+        return [row for row in ended(script(text))[-1]["details"]["rows"]]
+
+    tree = [row[0] for row in rows("tree\n")]
+    assert tree[0] == "star" and tree[1:5] == ["   p9", "   p13", "      1 small moon", "   p5"] and tree[-5:] == ["   p4", "      m1", "      m2", "      1 small moon", "   p8"], tree
+    every = [row[0].strip() for row in rows("tree -a\n")]
+    assert len(every) == 16 and every[-5:] == ["p4", "m1", "m3", "m2", "p8"]
+    last = lambda text: ended(script(text))[-1]
+    assert last("tree\n")["summary"] == "16 bodies, 3 of them small and only counted"
+    assert last("tree\n")["details"]["clicks"][3] == "tree -a p13", "a click on small ones does not spell them out"
+    assert [r[0] for r in rows("at p4\ntree\n")] == ["p4", "   m1", "   m2", "   1 small moon"] and last("at p4\ntree -a m1\n")["command"] == "tree -a p4.m1"
+    assert "p8" in [r[0].strip() for r in rows("filter class=ice\ntree\n")] and "p12" not in [r[0].strip() for r in rows("filter class=ice\ntree\n")]
+    assert "takes -a" in all_of(script("tree -b\n", code=1), "refused")[0]
+    load = f"load {ROOT}/tools/system/kept-1797.jsonl\n"
+    big = [r[0].strip() for r in rows(load + "tree\n")]
+    assert "r1" in big and "3 small moons, 1 thin ring" in big and "5 small moons" in big, big
+
+    found = lambda text, before="": {r[0]: r[2] for r in rows(f"{before}grep {text}\n")}
+    assert found("LIQUID") == dict.fromkeys(("p12", "p6", "p3"), "water: may be liquid") and "p8" in found("water")
+    assert set(found("ice")) == {"p4.m1", "p4.m3", "p4.m2", "p8"} and found("can stay")["p12"] == "air: can stay"
+    assert found("p1")["p13.m1"] == "name" and all(where == "kind" for where in found("moon").values()) and "p12" in found("sea")
+    assert found("ring", load) == {"p16": "ring: p16.r1", "p16.r1": "kind", "p1": "ring: p1.r1", "p1.r1": "kind"}
+    assert found("liquid", "filter class=ice\n"), "the search holds back what the filter does"
+    assert last("grep ice\n")["details"]["clicks"][0] == "at p4.m1" and not any(changed(script("grep ice\n"), "passing"))
+    assert last("grep nothing\n")["summary"].startswith("Nothing here has") and [a["asks"] for a in script("grep\nice\n") if "asks" in a][:1] == [""]
+
+
 class Visitor:
     def __init__(self, path, name):
         self.link = socket.socket(socket.AF_UNIX)
@@ -788,6 +817,7 @@ def main():
     by_text()
     names_from_here()
     names_from_unix()
+    from_here_down()
     in_a_terminal(True)
     in_a_terminal(False)
     for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):

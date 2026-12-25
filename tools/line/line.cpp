@@ -59,6 +59,17 @@ Line::Line() {
         {"list", "list [WHAT]", "What is here: what circles the body. Or places, systems, settings, mappings, changes, scenes, history, commands. With a body, what circles that one.", none,
          [this](const QStringList& w, QString& said) { return list(w.value(1), said); },
          [this](const QStringList& w, const QString& start) { return w.size() > 1 ? QStringList() : start.isEmpty() ? listsHere() : listsHere() + idsFromHere(); }},
+        {"tree", "tree [-a] [BODY]", "All that is below a body, indented by what circles what. A moon from 1,000 km in radius and a ring that takes a tenth of the light have a line each, smaller ones are counted. -a gives each its line.", none,
+         [this](const QStringList& w, QString& said) -> QString {
+             auto rest = w.mid(1);
+             const bool all = rest.removeAll("-a") > 0;
+             if (rest.size() > 1 || (!rest.isEmpty() && rest[0].startsWith('-'))) return "tree takes -a and one body.";
+             return tree(rest.value(0, state.at), all, said);
+         },
+         [this](const QStringList& w, const QString& start) { return w.size() < 2 ? (start.startsWith('-') ? QStringList{"-a"} : idsFromHere()) : w.size() == 2 && w[1] == "-a" ? idsFromHere() : QStringList(); }},
+        {"grep", "grep TEXT", "Find bodies by a part of their name, kind or class, or by what they have: ice, moon, water, ring, liquid. It hides nothing, filter does that.",
+         [](const QStringList& w) { return w.size() < 2 ? Ask{"grep for what?", "", {}} : Ask{}; },
+         [this](const QStringList& w, QString& said) { return search(w.mid(1).join(' '), said); }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
          [this](const QStringList& w) {
              if (w.size() < 2) return Ask{"go to which body?", "body", reachable()}; // Tab offers the places here too
@@ -278,7 +289,7 @@ Line::Line() {
          },
          [this](const QStringList& w, const QString&) { return w.size() < 2 ? offered("commands") : QStringList(); }},
     };
-    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "list", "values"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
+    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "list", "values", "tree"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
 }
 
 QString Line::prompt() const { return question.isEmpty() ? question : question + choices(asked.options); }
@@ -599,12 +610,13 @@ bool Line::has(const QString& id, const QString& property) const { return body(i
 
 QString Line::whole(QStringList& all) const {
     const auto* word = all.size() > 1 ? find(all[0]) : nullptr;
-    if (!word || word->takes == Takes::Nothing || body(all[1])) return {};
-    const auto name = all[1];
+    const int k = word && all.size() > 2 && all[1] == "-a" ? 2 : 1; // tree -a BODY
+    if (!word || word->takes == Takes::Nothing || body(all[k])) return {};
+    const auto name = all[k];
     if (name == ".." && step(state.at, name).isEmpty()) return state.at + " circles nothing here.";
     const auto dot = name.lastIndexOf('.'), slash = name.lastIndexOf('/');
     if (word->takes == Takes::Body) {
-        if (const auto id = reach(name); !id.isEmpty()) all[1] = id;
+        if (const auto id = reach(name); !id.isEmpty()) all[k] = id;
         return {};
     }
     // "p4.m1.mass" means the same from everywhere, and what one is at comes after that.

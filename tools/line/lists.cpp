@@ -1,10 +1,12 @@
 // What `list` answers: rows that can be clicked. The names in the first column are
 // those that Tab offers where one of them is asked for, since both come from offered().
 #include "line.h"
+#include "known.h"
 #include <QFileInfo>
 #include <QLocale>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <utility>
 
 namespace {
@@ -85,6 +87,60 @@ QString Line::around(const QString& id, QString& said) {
     if (air) summary += QString(", %1 with air").arg(air);
     if (back && !says.isEmpty()) summary += ", " + QString::number(back) + " held back by the filter " + filter.text();
     rowsAre(summary, {"body", "kind", "distance", "air", "around it", "go there"}, rows, clicks, int(rows.size()), said);
+    return {};
+}
+
+// The large moons of the Sun begin at 1,350 km, and the next smaller one has 790. A ring
+// that takes less light than this is drawn by its edges alone (tools/navigator/scope.py).
+bool Line::major(const Body& b) {
+    const auto of = [&](const char* name) { return b.data[name].toObject()["value"].toDouble(); };
+    return b.kind == "moon" ? of("radius") * 6371 >= 1000 : b.kind == "ring" ? of("lets-through") < .9 : true;
+}
+
+QString Line::tree(const QString& id, bool whole, QString& said) {
+    if (!body(id)) return "There is no body " + id + ". There are " + ids().join(", ") + ".";
+    std::vector<QStringList> rows;
+    QStringList clicks;
+    int own = 0, counted = 0;
+    const auto passes = [&](const Body& b) { return filter.empty() || passing.contains(b.id); };
+    std::function<bool(const QString&)> below = [&](const QString& of) { return std::any_of(bodies.begin(), bodies.end(), [&](const auto& b) { return b.parent == of && (passes(b) || below(b.id)); }); };
+    std::function<void(const Body&, int)> add = [&](const Body& b, int deep) {
+        rows.push_back({QString(3 * deep, ' ') + (deep && b.id.startsWith(b.parent + ".") ? b.id.mid(b.parent.size() + 1) : b.id), what(b), distance(b.data)}), clicks << "at " + b.id, ++own;
+        QMap<QString, int> small;
+        for (const auto& c : bodies) {
+            if (c.parent != b.id || !(passes(c) || below(c.id))) continue;
+            if (whole || major(c)) add(c, deep + 1);
+            else ++small[c.kind], ++counted;
+        }
+        QStringList says;
+        for (auto it = small.begin(); it != small.end(); ++it) says << number(it.value(), (it.key() == "ring" ? "thin " : "small ") + it.key());
+        if (!says.isEmpty()) rows.push_back({QString(3 * deep + 3, ' ') + says.join(", "), "", ""}), clicks << "tree -a " + b.id;
+    };
+    add(*body(id), 0);
+    rowsAre((own + counted == 1 ? "Nothing circles " + id : number(own + counted, "body", "bodies") + (counted ? QString(", %1 of them small and only counted").arg(counted) : QString())) + (filter.empty() ? "" : ", with the filter " + filter.text()), {"body", "kind", "distance"}, rows, clicks, int(rows.size()), said);
+    return {};
+}
+
+// Names, then what a body is and has. Tags would be one more place to look.
+QString Line::search(const QString& text, QString& said) {
+    std::vector<QStringList> rows;
+    QStringList clicks;
+    const auto fits = [&](const QString& in) { return in.contains(text, Qt::CaseInsensitive); };
+    for (const auto& b : bodies) {
+        QStringList where;
+        if (fits(b.id)) where << "name";
+        if (fits(b.kind)) where << "kind";
+        // Every body has some mass and a trace of ice, so only what is said in words counts, and a sea.
+        for (const auto& name : knownFirst(b.data.keys())) {
+            const auto v = b.data[name].toObject()["value"];
+            const bool has = name.compare(text, Qt::CaseInsensitive) == 0 && Filter::some(v);
+            if (name == "sea" ? has : known.contains(name) && v.isString() && (has || fits(v.toString()))) where << name + ": " + shownValue(b.data, name);
+        }
+        for (const auto& c : bodies)
+            if (c.parent == b.id && c.kind == "ring" && fits("ring")) where << "ring: " + c.id;
+        if (!where.isEmpty()) rows.push_back({b.id, what(b), where.join(", ")}), clicks << "at " + b.id;
+    }
+    rowsAre(rows.empty() ? "Nothing here has \"" + text + "\" in its name, its kind or its values." : number(int(rows.size()), "body", "bodies") + " for \"" + text + "\"", {"body", "kind", "found in"}, rows, clicks, int(rows.size()), said);
     return {};
 }
 
