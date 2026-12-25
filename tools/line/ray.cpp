@@ -42,9 +42,21 @@ void Ray::leave() {
     if (process) end(*process);
 }
 
+// Ray reads commands only once its scene shows. So the first one is a word that
+// it does not know, and when it says so, the scene is there.
+static const QString question = "is-the-scene-there";
+void Ray::probe() {
+    ready = false;
+    process->write(QJsonDocument(QJsonArray{question}).toJson(QJsonDocument::Compact) + "\n");
+}
+
 // Ray prints a lot while it starts. An answer is what follows a command.
 void Ray::hear(const QString& text) {
     static const QString no = "Rejected scene command: ";
+    if (text.startsWith(no) && text.contains(question)) {
+        ready = true;
+        return said("Ray shows " + QFileInfo(scene).completeBaseName() + ".");
+    }
     if (text.startsWith(no)) return refused(text.mid(no.size()));
     printed(text);
     if (asked.isValid() && asked.elapsed() < 1000 && !text.isEmpty()) said(text);
@@ -57,6 +69,7 @@ void Ray::start() {
         changed("running", false);
     });
     process->start(program, {"--view", "--control-stdin", "--scene", scene});
+    probe();
     changed("running", true);
 }
 
@@ -79,8 +92,11 @@ QString Ray::run(const QString& typed) {
     if (scene.isEmpty()) return "Ray is not here. scene NAME starts it.";
     // It reads what waits for it once the scene shows.
     if (!running()) start();
-    else if (args[0] != "scene" || args.size() == 1) asked.start();
+    const bool other = args[0] == "scene" && args.size() > 1;
+    if (!ready) said("Ray is still loading, and does this once its scene shows.");
+    else if (!other) asked.start();
     process->write(QJsonDocument(args).toJson(QJsonDocument::Compact) + "\n");
+    if (other) probe();
     return {};
 }
 

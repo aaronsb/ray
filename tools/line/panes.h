@@ -21,6 +21,7 @@ class QTreeWidget;
 struct Look {
     QString mode, page, ink, thin, faint, accent;
     int small = 1, large = 2; // pixels for a pixel of a letter
+    double scale = 1;         // of the screen
 };
 
 // The connection to the command line, which is the program. All that the panes

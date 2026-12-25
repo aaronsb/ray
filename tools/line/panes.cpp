@@ -82,6 +82,7 @@ struct FigurePane::Page : QWidget {
     void paintEvent(QPaintEvent*) override { QPainter(this).drawPixmap(0, 0, picture); }
     // The smallest place that holds the point, a little wider than it is drawn.
     QString body(QPointF p) const {
+        p *= picture.devicePixelRatio(); // the map counts the pixels of the picture
         QString found;
         double least = 0;
         for (const auto& v : places) {
@@ -135,7 +136,7 @@ void FigurePane::draw() {
     if (drawing.state() != QProcess::NotRunning) return void(stale = true);
     stale = false;
     // An upright scroll bar takes room, and always has it.
-    const int width = scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width();
+    const int width = int((scroll->maximumViewportSize().width() - scroll->verticalScrollBar()->sizeHint().width()) * devicePixelRatioF() / letters::whole(devicePixelRatioF()));
     const auto data = folder.filePath("system.jsonl");
     if (const auto why = figure::write(data, link.now); !why.isEmpty()) return trouble(why);
     drawing.start("python3", figure::arguments(program, data, link.now["at"].toString(), look.mode, width, link.now["plates"].toString(), folder.filePath("figure"), folder.filePath("map")));
@@ -147,9 +148,10 @@ void FigurePane::take(int code) {
     QFile map(folder.filePath("map"));
     if (!map.open(QIODevice::ReadOnly) || !page->picture.load(folder.filePath("figure-" + look.mode + ".png"))) return trouble("The figure cannot be read.");
     page->places = QJsonDocument::fromJson(map.readAll()).object()["places"].toArray();
-    page->resize(page->picture.size());
+    page->picture.setDevicePixelRatio(devicePixelRatioF() / letters::whole(devicePixelRatioF()));
+    page->resize(page->picture.deviceIndependentSize().toSize());
     page->update();
-    if (drawn) drawn(page->picture.size());
+    if (drawn) drawn(page->size());
     if (!link.tell) return;
     const auto plates = std::count_if(page->places.begin(), page->places.end(), [](const auto& p) { return p.toObject()["drawn"].toBool(); });
     link.tell(QJsonDocument(QJsonObject{{"shows", link.now["at"]}, {"width", page->width()}, {"room", scroll->viewport()->width()}, {"places", page->places.size()}, {"plates", int(plates)}}).toJson(QJsonDocument::Compact));
@@ -181,11 +183,11 @@ struct LinePane::Entry : QLineEdit {
 LinePane::LinePane(Link& link, const Look& look, const QString& program)
     : link(link), look(look), program(program), past(new QTextEdit), prompt(new QLabel(">")), choices(new QLabel), entry(new Entry) {
     past->installEventFilter(entry);
-    past->setReadOnly(true), past->setFont(letters::font(look.small)), past->document()->setMaximumBlockCount(2000), past->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    past->setReadOnly(true), past->setFont(letters::font(look.small, look.scale)), past->document()->setMaximumBlockCount(2000), past->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     past->setMinimumHeight(2 * QFontMetrics(past->font()).lineSpacing());
-    choices->setFont(letters::font(look.small)), choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
+    choices->setFont(letters::font(look.small, look.scale)), choices->setTextFormat(Qt::RichText), choices->setWordWrap(true), choices->setFocusPolicy(Qt::NoFocus);
     choices->setTextInteractionFlags(Qt::LinksAccessibleByMouse), choices->setContentsMargins(4, 2, 4, 2), choices->hide();
-    prompt->setFont(letters::font(look.large)), entry->setFont(letters::font(look.large));
+    prompt->setFont(letters::font(look.large, look.scale)), entry->setFont(letters::font(look.large, look.scale));
     auto* bottom = new QHBoxLayout;
     bottom->setContentsMargins(4, 0, 4, 4), bottom->setSpacing(6), bottom->addWidget(prompt), bottom->addWidget(entry, 1);
     auto* all = new QVBoxLayout(this);
@@ -260,10 +262,13 @@ void LinePane::put(const QString& of) {
     QTextCursor place(past->document()); // more lines may come before it is drawn
     place.movePosition(QTextCursor::End);
     place.setKeepPositionOnInsert(true);
-    const int room = past->viewport()->width() - past->verticalScrollBar()->sizeHint().width() - int(2 * past->document()->documentMargin());
+    const double fine = devicePixelRatioF() / letters::whole(devicePixelRatioF()); // pixels of the picture for one of Qt's
+    const int room = int((past->viewport()->width() - past->verticalScrollBar()->sizeHint().width() - 2 * past->document()->documentMargin()) * fine);
     auto* run = new QProcess(this);
     connect(run, &QProcess::finished, this, [=, this](int) mutable {
-        const QImage picture(file + "-" + look.mode + ".png");
+        QImage picture(file + "-" + look.mode + ".png");
+        picture.setDevicePixelRatio(fine);
+        const int height = picture.deviceIndependentSize().toSize().height();
         run->deleteLater();
         if (picture.isNull()) return place.insertText("The snapshot cannot be drawn.");
         const QUrl name("snapshot:" + file);
@@ -272,7 +277,7 @@ void LinePane::put(const QString& of) {
         // Its end, or its beginning if it is taller than the pane.
         auto* bar = past->verticalScrollBar();
         bar->setValue(bar->maximum());
-        if (picture.height() > past->viewport()->height()) bar->setValue(bar->value() + past->cursorRect(place).bottom() - picture.height() - QFontMetrics(past->font()).lineSpacing());
+        if (height > past->viewport()->height()) bar->setValue(bar->value() + past->cursorRect(place).bottom() - height - QFontMetrics(past->font()).lineSpacing());
         if (link.tell) link.tell(QString("{\"snapshot\":\"%1\",\"width\":%2,\"room\":%3}").arg(of).arg(picture.width()).arg(room));
     });
     run->start("python3", figure::arguments(program, file + ".jsonl", of, look.mode, room, link.now["plates"].toString(), file));
@@ -281,8 +286,8 @@ void LinePane::put(const QString& of) {
 // ---- The values
 
 ValuesPane::ValuesPane(Link& link, const Look& look) : link(link), look(look), title(new QLabel), rows(new QTreeWidget) {
-    title->setFont(letters::font(look.large)), title->setContentsMargins(8, 8, 8, 4);
-    rows->setFont(letters::font(look.small)), rows->setColumnCount(3), rows->setHeaderHidden(true), rows->setRootIsDecorated(false), rows->setIndentation(0);
+    title->setFont(letters::font(look.large, look.scale)), title->setContentsMargins(8, 8, 8, 4);
+    rows->setFont(letters::font(look.small, look.scale)), rows->setColumnCount(3), rows->setHeaderHidden(true), rows->setRootIsDecorated(false), rows->setIndentation(0);
     rows->setFrameShape(QFrame::NoFrame), rows->setFocusPolicy(Qt::NoFocus), rows->setSelectionMode(QAbstractItemView::NoSelection), rows->setContextMenuPolicy(Qt::CustomContextMenu);
     rows->header()->setStretchLastSection(false), rows->header()->setSectionResizeMode(QHeaderView::ResizeToContents), rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* all = new QVBoxLayout(this);

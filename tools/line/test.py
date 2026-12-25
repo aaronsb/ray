@@ -25,6 +25,7 @@ with open(here + ".args", "w") as f: print(*sys.argv[1:], sep="\\n", file=f)
 for line in sys.stdin:
     with open(here + ".in", "a") as f: f.write(line)
     if line == '["screenshot"]\\n': print("Rejected scene command: for the test", file=sys.stderr, flush=True)
+    if line == '["is-the-scene-there"]\\n': time.sleep(.3); print("Rejected scene command: There is no command is-the-scene-there.", flush=True)
 while True: time.sleep(1)  # as Ray does when nobody can send commands any more
 """
 
@@ -209,6 +210,8 @@ def with_windows(folder):
         until(lambda: click.heard()[-1].get("options") == ["coast", "orbit", "home"], "go does not ask for the place")
         click.send("coast")
         until(lambda: '["viewpoint","coast"]\n' in whole.read("ray.in"), "a click does not reach Ray")
+        until(lambda: any(a.get("said") == "Ray shows continents." for a in click.heard()), "nobody hears that the scene is there")
+        assert not any("is-the-scene" in str(a) for a in click.heard() if "ray" not in a), "the question to Ray is heard"
         until(lambda: any("stands in for p12" in a.get("said", "") for a in click.heard()), "nothing says that this is not p12")
         whole.type("turn 90")
         until(lambda: '["turn",90]\n' in whole.read("ray.in"), "Ray's own words do not reach it")
@@ -224,6 +227,7 @@ def with_windows(folder):
         until(lambda: {"changed": "running", "to": False} in click.heard(), "nobody hears that Ray has ended")
         assert alive(whole.pids("window")[0]) and whole.run.poll() is None
         click.send("go p12 orbit")
+        until(lambda: any("still loading" in a.get("said", "") for a in click.heard()), "nothing says that Ray has to load first")
         until(lambda: len(whole.pids("ray")) == 2 and '["viewpoint","orbit"]\n' in whole.read("ray.in"), "Ray does not come back")
 
         # The window ends, and another one opens.

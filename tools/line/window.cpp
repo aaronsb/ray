@@ -1,5 +1,6 @@
 // The application's window. It holds panes, and each is a view of the command
 // line: it sends lines of text and draws what it hears. Qt does the rest.
+#include "figure.h"
 #include "panes.h"
 #include <QAction>
 #include <QApplication>
@@ -21,6 +22,7 @@ int main(int argc, char** argv) {
     options.process(app);
     Look look = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? Look{"light", "#ffffff", "#1a1a1a", "#707070", "#cdcdcd", "#b0341e"} : Look{"dark", "#07090d", "#d6d6cc", "#8b939e", "#3d4653", "#ff6b4a"};
     look.small = std::clamp(options.value("letters").section(',', 0, 0).toInt(), 1, 4), look.large = std::clamp(options.value("letters").section(',', 1).toInt(), 1, 4);
+    look.scale = app.primaryScreen()->devicePixelRatio();
     app.setStyleSheet(QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, QTextEdit, QTreeWidget, QLabel, FigurePane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
                               "QTextEdit { color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
                               "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }")
@@ -33,7 +35,7 @@ int main(int argc, char** argv) {
     QMainWindow window;
     window.setWindowTitle("Navigator");
     window.setDockNestingEnabled(true), window.setAnimated(false);
-    auto* figure = new FigurePane(link, look, options.value("draw"));
+    auto* drawing = new FigurePane(link, look, options.value("draw"));
     auto* line = new LinePane(link, look, options.value("draw"));
     auto* values = new ValuesPane(link, look);
     std::vector<QDockWidget*> panes;
@@ -45,7 +47,7 @@ int main(int argc, char** argv) {
         panes.push_back(dock);
         return dock;
     };
-    auto* top = pane("Figure", figure, Qt::TopDockWidgetArea);
+    auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
     auto* below = pane("Line", line, Qt::BottomDockWidgetArea);
     auto* side = pane("Values", values, Qt::TopDockWidgetArea);
     below->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
@@ -63,7 +65,8 @@ int main(int argc, char** argv) {
         }
     };
     show(false);
-    window.resize(1280, 860);
+    // The narrowest figure has to fit.
+    window.resize(std::max(1280, int(figure::least * letters::whole(look.scale) / look.scale) + 40), 860);
     window.resizeDocks({top, below}, {window.height() - line->lowest(), line->lowest()}, Qt::Vertical);
     const auto first = window.saveState();
 
@@ -109,8 +112,8 @@ int main(int argc, char** argv) {
         QTimer::singleShot(200, &window, [&] { window.resize(size); });
         QTimer::singleShot(400, &window, [&window, to] { window.restoreState(to); });
     };
-    figure->trouble = [&](const QString& why) { line->note(why); };
-    figure->more = line->more = [&](QMenu& menu) {
+    drawing->trouble = [&](const QString& why) { line->note(why); };
+    drawing->more = line->more = [&](QMenu& menu) {
         auto* arrange = menu.addMenu("Panes");
         for (auto* dock : panes)
             if (dock != below) arrange->addAction(dock->toggleViewAction());
@@ -136,7 +139,7 @@ int main(int argc, char** argv) {
     };
     // The first figure may ask for a larger window, as far as the screen goes.
     bool sized = known;
-    figure->drawn = [&](const QSize& size) {
+    drawing->drawn = [&](const QSize& size) {
         if (std::exchange(sized, true) || window.isMaximized() || window.isFullScreen()) return;
         const int wanted = size.height() + 1 + line->lowest();
         window.resize(QSize(window.width(), std::max(window.height(), wanted)).boundedTo(window.screen()->availableSize() * .95));

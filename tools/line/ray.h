@@ -41,6 +41,8 @@ class Ray {
     QString scene;
     QStringList names;
     std::unique_ptr<QProcess> process;
+    bool ready = false; // its scene shows, so it does what one asks
+    void probe();
     QElapsedTimer asked; // since the last command that can have an answer
     void hear(const QString& text);
     void start();
