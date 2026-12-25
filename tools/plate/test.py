@@ -79,7 +79,7 @@ assert .95 < warm(frozen) < 1.15 and sum(frozen.mean(0, 0, .4)[:3]) > sum(earth.
 # Where water boils there is none, whether the data says so or the warmth does.
 for boils in ({"water": "boils away"}, {"balance": 499}):
     p = Picture(STAR, {**EARTH, **boils})
-    assert warm(p) > 1.1 and p.said == "guessed: no clouds\n", "seas where water boils: %.2f" % warm(p)
+    assert warm(p) > 1.1 and p.said == "guessed: clouds\n", "seas where water boils: %.2f" % warm(p)
 # Under 90 bar of carbon dioxide lie clouds, and nothing below them shows. Thin air has a faint edge.
 veiled = Picture(STAR, {**EARTH, "water": "boils away", "pressure": 90, "carbon-dioxide": .96})
 assert veiled.said == "guessed: clouds\n" and min(veiled.mean(0, 0, .5)[:3]) > max(dry.mean(0, 0, .5)[:3]) - 20 and veiled.file != dry.file
@@ -112,7 +112,7 @@ star = Picture(STAR, name="star")
 assert sum(star.mean(0, 0)[:3]) > sum(star.mean(.82, 0, .02)[:3]) + 60 and star.mean(.82, 0, .02)[0] > star.mean(.82, 0, .02)[2] + 15
 
 # What is guessed is said, beside the picture and in it.
-assert earth.said == "guessed: warmth from air, depth of the water, no clouds\n" and earth.text == "guessed\0" + earth.said[9:-1]
+assert earth.said == "guessed: warmth from air, depth of the water, clouds\n" and earth.text == "guessed\0" + earth.said[9:-1]
 assert bare.said == bare.text == star.said == ""
 
 # What cannot be drawn ends with a reason and no picture.

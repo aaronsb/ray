@@ -180,7 +180,7 @@ struct Look {
         if (bands > 0) return "wind";
         if (!air || icy) return air ? "frost" : "";
         if (veiled) return "clouds";
-        return std::string(state == "boils away" ? "" : state == "frozen" ? "depth of the water, " : "warmth from air, depth of the water, ") + "no clouds";
+        return std::string(state == "boils away" ? "" : state == "frozen" ? "depth of the water, " : "warmth from air, depth of the water, ") + "clouds";
     }
 
     void gasColors() {

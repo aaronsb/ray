@@ -30,7 +30,7 @@ Everything else is odds from the seed of the star and the name of the body, so a
 
 ## What is guessed
 
-If a guess decides the look, the program says so in one line on its error output, such as `guessed: warmth from air, depth of the water, no clouds`. The picture carries the same words as PNG text under the name `guessed`, so a figure can mark it.
+If a guess decides the look, the program says so in one line on its error output, such as `guessed: warmth from air, depth of the water, clouds`. The picture carries the same words as PNG text under the name `guessed`, so a figure can mark it.
 
 - **Warmth from air.** `system` does not work out the mix of the air. Rock that can keep air gets 33 K on top, as on Earth. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
 - **Water.** The share of ice stands for all water, and all of it lies outside, in the lowest places.
