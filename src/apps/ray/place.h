@@ -16,9 +16,11 @@ struct Place {
     double height = 0;                            // meters above the ball, not above the ground
     double heading = 0, pitch = 0;                // degrees, clockwise from north, and up from the horizon
 
-    static Place of(std::string body, const Vec& world, const Vec& forward);
+    // Straight up and down has no heading, so there the top of the picture tells it.
+    static Place of(std::string body, const Vec& world, const Vec& forward, const Vec& top = {});
     Vec world() const;
     Vec forward() const;
+    Vec right() const; // of a level picture
     bool operator==(const Place& o) const {
         return body == o.body && latitude == o.latitude && longitude == o.longitude && height == o.height && heading == o.heading && pitch == o.pitch;
     }
@@ -40,7 +42,7 @@ struct Axes {
 };
 } // namespace place_math
 
-inline Place Place::of(std::string body, const Vec& at, const Vec& ahead) {
+inline Place Place::of(std::string body, const Vec& at, const Vec& ahead, const Vec& top) {
     using namespace place_math;
     using land_math::dot;
     Place p;
@@ -52,7 +54,8 @@ inline Place Place::of(std::string body, const Vec& at, const Vec& ahead) {
     const Axes axes(p);
     const double east = dot(ahead, axes.east), north = dot(ahead, axes.north), up = dot(ahead, axes.up), level = std::hypot(east, north);
     p.pitch = std::atan2(up, level) / degree;
-    if (level > 1e-9) p.heading = std::atan2(east, north) / degree;
+    const Vec& way = level > 1e-4 || dot(top, top) == 0 ? ahead : up < 0 ? top : Vec{-top[0], -top[1], -top[2]};
+    if (const double e = dot(way, axes.east), n = dot(way, axes.north); std::hypot(e, n) > 1e-9) p.heading = std::atan2(e, n) / degree;
     if (p.heading < 0) p.heading += 360;
     return p;
 }
@@ -69,6 +72,14 @@ inline Place::Vec Place::forward() const {
     const double level = std::cos(pitch * degree), up = std::sin(pitch * degree), e = level * std::sin(heading * degree), n = level * std::cos(heading * degree);
     Vec out;
     for (int k = 0; k < 3; ++k) out[k] = e * axes.east[k] + n * axes.north[k] + up * axes.up[k];
+    return out;
+}
+
+inline Place::Vec Place::right() const {
+    const place_math::Axes axes(*this);
+    const double c = std::cos(heading * place_math::degree), s = std::sin(heading * place_math::degree);
+    Vec out;
+    for (int k = 0; k < 3; ++k) out[k] = c * axes.east[k] - s * axes.north[k];
     return out;
 }
 

@@ -124,8 +124,10 @@ thin leaf pass on that share of the sunlight it would reflect. The image path is
 library and may contain spaces or backslashes. Ray ignores options such as
 `-s`. It samples the image at the `vt` coordinates with bilinear filtering
 and repeat wrapping, converts it to linear color and multiplies it by `Kd`.
-There are no mipmaps, so a distant fine pattern relies on antialiasing in
-the settled view. A missing image prints a warning and leaves `Kd`.
+Mip levels, smaller copies of the image, serve pixels that cover more than one texel, also in a mirror.
+A mask always uses the full image. The images are compressed on the
+graphics card, to a third of the size of plain texels.
+A missing image prints a warning and leaves `Kd`.
 Normals in the file are kept. Without them, Ray smooths across edges
 flatter than 40 degrees.
 Materials with a `Ke` glow ignore their images. A `map_d` mask cuts holes

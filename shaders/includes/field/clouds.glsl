@@ -31,6 +31,7 @@ const float underLid = .7;      // sunlight that spreads below a sheet
 const float lidLoss = .11, heapLoss = .12; // for each unit of depth, in the sheet and in the heap
 const vec2 fromAbove = vec2(9000.,16000.); // eye heights at which all clouds show their lit tops
 
+#include "cloud_between.glsl"
 vec3 airGain(vec3 p, vec3 sun);
 vec3 airDay(float mu);
 float airMu(vec3 p, vec3 sun);
@@ -41,6 +42,11 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // free: the first cell holds the cloud that a droplet has before it, the
 // second the share of the sun that reaches the land.
 float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
+
+float cloudsBetween(vec3 p) {
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
+}
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
 // of it is along the light. known fades to 0 toward the edge of the map, or a
