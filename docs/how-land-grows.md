@@ -28,7 +28,7 @@ In the first landscape, which was flat, a tile took 1 to 7 ms to make on one thr
 
 Finished tiles then wait for the frame to put them in place. It spends up to 3 ms on that. The splats of a tile [go straight onto the card](how-it-works.md#memory-and-a-short-way-into-it). Ground also needs a structure that rays can search, which the card builds in the same frame.
 
-**A tile stays until all four that replace it are there.** A fast camera sees coarse land for a moment and never a hole. A tile that is out of use keeps its place for 1,200 frames unless another needs it, so a look back costs nothing.
+**A tile stays until all four that replace it are there.** A fast camera sees coarse land for a moment and never a hole. A tile that is out of use keeps its place on the card until another needs it, and a copy in system memory for longer still, so a look back costs little or nothing. [Which tiles stay](architecture.md#which-tiles-stay) has the rules.
 
 A view needs hundreds of tiles of ground and up to 2,000 of forest at once, as [this table](how-it-works.md#how-much-is-in-a-frame) shows. A window opens with what is there after 0.6 seconds and refines the rest.
 
