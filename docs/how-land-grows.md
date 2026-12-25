@@ -52,7 +52,7 @@ All these distances are for a picture of 1,200 lines through a lens of 30 mm. Wh
 
 The processor goes through all trees in view and picks a level for each in every frame. The rule is the same for all: a splat may be so many pixels wide and no wider. The only question is how many.
 
-At best a splat is 0.6 pixels wide. If that makes too many, the width grows until they fit. The budget lies between 2 and 4 million, and the time on the card decides. A frame that takes less than 80 % of a refresh of the screen lets it grow bit by bit, and one above 92 % makes it shrink. While the camera stays in one place, the budget grows below 28 ms and shrinks only above 32. The clock of a card may fall by a third while Ray runs, and without the wide limits the same view would rest at different levels of detail. A turn on the spot keeps the budget that the view had at rest. Splats also wait with getting finer until 60 frames after a turn, because tiles come and go in it.
+At best a splat is 0.6 pixels wide. If that makes too many, the width grows until they fit. The budget lies between 2 and 4 million, and the time on the card decides. A frame that takes less than 80 % of a refresh of the screen lets it grow bit by bit, and one above 92 % makes it shrink. While the camera stays in one place, also while it turns, a frame may take 15 ms, so a turn keeps all detail. Splats also wait with getting finer until 60 frames after a turn, because tiles come and go in it.
 
 Each tree and cloud keeps its level until the width that suits it has changed by 15 %. Otherwise the focus, which moves along with the view, would switch some of them with every small turn.
 

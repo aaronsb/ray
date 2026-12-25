@@ -16,7 +16,7 @@ from live_splats import Viewer
 SCENE = Path("scenes/planet/continents.scene")
 DEGREES, SECONDS, STEPS = 6, .4, 48
 SWITCHES = 1500  # in all six turns: about 400 where things keep their level, over 4,000 where they do not
-FRAMES = 100  # that the turns have to show at least, of about 400, or 150 at 28 ms
+FRAMES = 200  # that the turns have to show at least, of about 400
 REFRESH = 1000 / 120  # ms, where the log does not name it
 
 
@@ -80,7 +80,7 @@ def test_small_turns_keep_detail(folder):
     print(f"at rest {splats} splats of {width} px, in turns {min(widths)} to {max(widths)} px, {before:.2f} ms at rest and {spent:.2f} in turns of {refresh:.2f}, {switched(text)} changes of level")
     # As in SplatRoom::step(), for an eye that stays in its place. A card that is
     # too slow at rest has given up detail before the turns, and is quick in them.
-    if max(before, spent) > 28:
+    if max(before, spent) > 15:
         print("not tested: this card has no time left in this view", flush=True)
         sys.exit(77)  # skipped, neither passed nor failed
     assert len(widths) >= FRAMES, f"only {len(widths)} frames came in the turns"
