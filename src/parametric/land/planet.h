@@ -2,6 +2,9 @@
 #include "clearing.h"
 #include "land.h"
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 #include "landforms.h"
 #include <algorithm>
 
@@ -100,6 +103,20 @@ class Planet {
     static constexpr double none = -1e9; // the level of water where there is none
     double seaLevel() const { return level; } // above the ball, or none
 
+    // A level surface of some liquid. A sea stands around the whole ball. A lake
+    // lies in a hollow, and the land around it is bent toward its rim, which
+    // nowhere lies below that surface.
+    struct Body {
+        Vec middle;         // the direction from the center of the ball, of length 1
+        double radius;      // meters, of the mean shore, and 0 for a sea
+        double depth;       // of the middle of a lake
+        double level;       // of the surface above the ball
+        std::string liquid; // the name of its material
+        static constexpr double most = 1.6;  // where the hollow has turned into the land, in radii
+        static constexpr double reach = 1.3; // no part of the surface lies further out
+    };
+    std::vector<Body> bodies() const; // the sea first, if there is one, then the lakes
+
     // The water at a place, in meters. Depth and shore are below 0 on land.
     struct Water {
         double level = none;           // of its surface above the ball
@@ -138,6 +155,10 @@ class Planet {
     Ground groundOf(const Tile& tile, bool trees, bool filled) const;
     std::shared_ptr<const Clearing> clearing;
     Clearing::Near clear(const Tile& tile) const;
+    std::string seaOf = "water";
+    std::vector<Body> lakes;
+    std::optional<Vec> began; // home() without its lakes, if it has any
+    friend Planet planetOf(const PlanetSpec& spec);
     struct Tree { uint32_t model; double x, z, scale, turn; }; // nominal, on the face
     std::vector<Tree> trees(const Tile& tile) const;
 };

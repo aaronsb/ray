@@ -24,7 +24,7 @@
 | `seed` of plates | Whole number from 0 to 1,000,000,000 | The seed of the planet |
 | `sea`, the share of the surface under water | 0 to 0.95 | 0.71 with `plates` and 0 with `noise` |
 
-The last word of `sea` names the liquid. It may be left out and then means water, and for now no other liquid is accepted.
+The last word of `sea` names the liquid. It may be left out and then means water. Another one needs a [material of the type `liquid`](scene-format.md#lakes) before the planet. For now a sea has the color of water, whatever it is made of.
 
 The 0.71 is the share of the Earth. For planets with plates it is a working assumption, set in `landformsKinds()` in [landforms.h](../src/parametric/land/landforms.h). A planet that sets only its seed keeps its ground, plants and clouds to the last bit.
 
