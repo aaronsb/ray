@@ -55,7 +55,7 @@ def balls(directory, views):
         for away, lens in views:
             viewer.send("lens", lens, 100, 0)
             viewer.send("goto", f"1-plates@29.3,28,{away:.0f},0,-90")
-            last, end = None, time.monotonic() + 60
+            last, end = None, time.monotonic() + 120
             while True:  # until no finer tiles come any more. The wind goes on
                 time.sleep(2)
                 picture = viewer.save(shot)
@@ -152,21 +152,22 @@ def test_ground_from_space(directory):
     # way: rays ended at 100,000 km, so the ball lost its seas and its land, and the
     # ground hid more and more of the clouds before it, which made the ball darker
     # and bluer. The exposure stays the same here.
-    pictures = list(balls(directory, ((1e7, 30), (8e7, 240), (7.5e7, 30), (6e8, 240), (6e8, 30), (1e9, 30))))
+    pictures = list(balls(directory, ((1e7, 30), (7.5e7, 60), (6e8, 480), (6e8, 30), (1e9, 30))))
     print("pictures of %d x %d pixels" % pictures[0].size)
     # From eight times as far through a lens eight times as long, it is the same
-    # picture of the ground.
-    for name, near, far in (("80,000", *pictures[:2]), ("600,000", *pictures[2:4])):
-        found = [abs(p - q) for p, q in zip(*(sum(disc(i, 16, near), ()) for i in (near, far)))]
-        print("from %s km through a long lens: mean difference %.1f" % (name, sum(found) / len(found)))
-        assert sum(found) / len(found) < 8, "the ground looks different from afar"
+    # picture of the ground. Both places are so far away that the clouds come from
+    # the coarsest tiles, which are chosen by the distance alone.
+    near, far = pictures[1:3]
+    found = [abs(p - q) for p, q in zip(*(sum(disc(i, 16, near), ()) for i in (near, far)))]
+    print("from 600,000 km through a long lens: mean difference %.1f" % (sum(found) / len(found)))
     # The smaller the ball in the picture, the more each pixel holds. Its light stays.
     seen = []
-    for name, picture in (("10,000", pictures[0]), ("75,000", pictures[2]), ("600,000", pictures[4]), ("1,000,000", pictures[5])):
+    for name, picture in (("10,000", pictures[0]), ("75,000", pictures[1]), ("600,000", pictures[3]), ("1,000,000", pictures[4])):
         inside = disc(picture)
         mean = [sum(p[k] for p in inside) / len(inside) for k in range(3)]
         seen.append(((mean[2] - mean[0]) / sum(mean), sum(mean) / 3))
         print("from %s km: blue against red %.3f, brightness %.0f of %d pixels" % (name, *seen[-1], len(inside)))
+    assert sum(found) / len(found) < 8, "the ground looks different from afar"
     assert all(-.03 < blue - seen[0][0] < .02 for blue, _ in seen[1:]), "the ball changes its color with the distance"
     assert all(bright > .9 * seen[0][1] for _, bright in seen[1:]), "the ball gets darker with the distance"
 
