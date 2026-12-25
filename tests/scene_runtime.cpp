@@ -22,6 +22,7 @@
 #include <QTabBar>
 #include <QTextBlock>
 #include <QTreeWidget>
+#include <QWindow>
 #include <QToolButton>
 #include <clocale>
 #include <cstdio>
@@ -1611,5 +1612,41 @@ int main(int argc, char** argv) {
     SceneSession direct(false, false, true);
     direct.createWindow = [](auto) { return std::make_unique<QObject>(); };
     CHECK(direct.open(file) && !direct.findChild<QPlainTextEdit*>());
+
+    // In a bare window each scene has a window of its own, which looks like the
+    // one before: its size, maximized and full screen.
+    SceneSession bare(false, false, true);
+    QPointer<QWindow> shown;
+    std::vector<int> widths; // that it has had since it was made
+    bare.createWindow = [&](auto) {
+        auto fresh = std::make_unique<QWindow>();
+        fresh->resize(800, 600);
+        shown = fresh.get();
+        widths.clear();
+        QObject::connect(shown, &QWindow::widthChanged, shown, [&](int width) { widths.push_back(width); });
+        return fresh;
+    };
+    const auto another = [&] {
+        const QPointer<QWindow> old = shown;
+        app.processEvents();
+        const bool opened = bare.open(file);
+        app.processEvents();
+        return opened && !old && shown;
+    };
+    CHECK(another() && shown->size() == QSize(800, 600) && shown->windowStates() == Qt::WindowNoState);
+    shown->resize(1000, 700);
+    CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
+    for (const auto state : {Qt::WindowMaximized, Qt::WindowFullScreen}) {
+        shown->setWindowStates(state);
+        // The first width is the one to go back to, also after two scenes.
+        for (int times = 0; times < 2; ++times)
+            CHECK(another() && shown->windowStates() == state && shown->width() != 1000 && !widths.empty() && widths[0] == 1000);
+        shown->showNormal();
+        shown->resize(1000, 700); // the offscreen display knows no size to go back to here
+        CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
+    }
+    shown->showMinimized();
+    CHECK(another() && shown->size() == QSize(1000, 700) && shown->windowStates() == Qt::WindowNoState);
+    CHECK(shown->isVisible());
     return 0;
 }

@@ -23,6 +23,7 @@ class QMenu;
 class QLabel;
 class QVBoxLayout;
 class QSocketNotifier;
+class QWindow;
 
 // A session owns the current window. Scene files, the inspector, and a parent
 // process share the same validated definitions and runtime command interface.
@@ -158,6 +159,8 @@ class SceneSession : public QMainWindow {
     bool inspect, accepting = false;
     Values values;
     Window window;
+    void appear(QWindow& fresh);
+    QSize windowed; // the last size of the bare window that was neither maximized nor full screen
     std::unique_ptr<QWidget> panel;
     QSocketNotifier* input = nullptr;
     QTimer* arrival = nullptr; // runs while others wait for the end of a goto
