@@ -6,6 +6,7 @@
 // ray for each block of 8 x 8 pixels, and for a map of the sky that mirrors see.
 #include "shafts.glsl"
 #include "airway.glsl"
+#include "../ozone.glsl"
 const float airRadius = 6371000., airTop = 100000.;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airWide = 256, airHigh = 64, airBounce = 32;
@@ -55,7 +56,7 @@ float airHeight(vec3 p) {
     float more = dot(p,p)+2.*airRadius*p.y;
     return more/(sqrt(airRadius*airRadius+more)+airRadius);
 }
-vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),max(0.,1.-abs(h-25000.)/15000.)); }
+vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),ozoneAt(h)); }
 
 vec3 airRead(uint start, ivec2 size, vec2 at) {
     at = clamp(at,vec2(0.),vec2(size)-1.001);
