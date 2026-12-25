@@ -78,6 +78,7 @@ struct Band {
 struct Result {
     std::vector<Band> bands;
     double mean = 0, albedo = 0, out = 0; int years = 0; bool settled = false;
+    double weathers = 0;                     // how fast rock that is bare and not frozen takes up carbon dioxide, without the part of the pressure
     double white = 0, cloud = 0;             // shares of the ball under snow or ice and under cloud, in the mean of the year
 };
 
@@ -130,7 +131,7 @@ public:
         std::vector<double> a(n), b(n), al(n), bl(n), as(n), bs(n), up(n), rhs(n), sent(n);
         int y = 0;
         for (; y < yearsMost; ++y) {
-            double sum = 0, back = 0, in = 0, out = 0, whiteAll = 0, cloudAll = 0;
+            double sum = 0, back = 0, in = 0, out = 0, whiteAll = 0, cloudAll = 0, rock = 0;
             for (int s = 0; s < m; ++s) {
                 for (int i = 0; i < n; ++i) {
                     Band& band = r.bands[i];
@@ -156,6 +157,7 @@ public:
                     a[i] = fl * al[i] + fs * as[i], b[i] = fl * bl[i] + fs * bs[i];
                     in += area[i] * S, back += area[i] * S * (fl * albedoL + fs * albedoS), out += area[i] * (fl * gl + fs * gs);
                     whiteAll += area[i] * (fl * covered + fs * floe), cloudAll += area[i] * (fl * cloudOver(land[i]) + fs * cloudOver(sea[i]));
+                    if (land[i] > 273.15) rock += area[i] * fl * (1 - covered) * std::exp((land[i] - 288) / 13.7); // Walker, Hays and Kasting 1981, equation 1
                     band.floe[s] = floe;
                 }
                 // The air between the bands, all at once: T - b L T = a, with L the difference of the flows over the edges
@@ -183,7 +185,7 @@ public:
                     sum += area[i] * ((1 - band.sea) * land[i] + band.sea * sea[i]) / m;
                 }
             }
-            r.mean = sum, r.albedo = back / in, r.out = out / m, r.white = whiteAll / m, r.cloud = cloudAll / m;
+            r.mean = sum, r.albedo = back / in, r.out = out / m, r.white = whiteAll / m, r.cloud = cloudAll / m, r.weathers = rock / m;
             calm = std::abs(sum - before) < .005 ? calm + 1 : 0, before = sum;
             if (calm >= 4) { r.settled = true; ++y; break; }
             // Thick air takes centuries. What comes in and what leaves tell how far it still has to go, so it is moved
@@ -271,36 +273,71 @@ struct Body {
     double nitrogen = 1, carbonDioxide = 4e-4, methane = 0, airWeight = 28.97; // shares of the molecules, and g/mol
     double sea = 0;                // share of the ground under a sea
     std::string falls = "water";   // what the sea is made of: water, ammonia or methane
-    bool warm = true;              // the state it started from. For the same light a planet can be green or white
+    double volcanoes = 0;          // carbon dioxide that they give, the Earth's give 1. Above 0 it follows the warmth, and carbonDioxide is only where it begins
+    bool warm = true;              // the state it started from. For the same air and light a planet can be green or white
 };
 struct Climate {
-    double warmth = 0;                 // of the ground at the height of the sea, mean of the ball and the year, K
-    std::array<double, 18> latitudes{};// the same for each 10 degrees, from the south pole to the north
-    double equator = 0, poles = 0;     // K
-    double white = 0, cloud = 0;       // shares of the ball under snow or ice, and under cloud
-    double albedo = 0;                 // what it sends back of the light
-    bool settled = false;              // the years repeat. If not, the search ended at its limit
-    std::string doubt;                 // why the numbers are a guess, or empty where the model was tried
+    static constexpr int places = 19, heights = 25; // each 10 degrees from the south pole to the north, and each 500 m from the height of the sea up
+    static constexpr double rise = 500;
+    std::string outside;           // why the model does not hold for this body, or empty. Then every number is NaN
+    std::string note;              // what to know about the numbers, or empty
+    double warmth = NAN;           // K, of the ground at the height of the sea, mean of the ball and the year
+    std::array<double, places> latitudes; // the same for each latitude
+    std::array<std::array<double, heights>, places> snow; // share of the year under snow or frost, for land of a latitude and height
+    std::array<double, places> snowLine;  // m, where snow of a year outlasts it. HUGE_VAL if that is above all heights here
+    double equator = NAN, poles = NAN;    // K
+    double white = NAN, cloud = NAN, albedo = NAN; // shares of the ball under snow or ice and under cloud, and of the light sent back
+    double carbonDioxide = NAN, pressure = NAN;    // bar, as given or as they came to be
+    std::string freezes;           // which substances lie frozen somewhere in the year: water, carbon dioxide, both or none
+    bool settled = false;          // the years repeat
+    Climate() { latitudes.fill(NAN), snowLine.fill(NAN); for (auto& s : snow) s.fill(NAN); }
 };
 inline Climate climateOf(const Body& body) {
-    constexpr int bands = 18, steps = 24, years = 400;
-    Causes c; c.light = 1361 * body.light, c.round = body.eccentricity, c.nearest = 0, c.tilt = body.tilt, c.day = body.day, c.year = body.period, c.gravity = body.gravity;
-    c.pressure = body.pressure * 1e5, c.molar = body.airWeight / 1000, c.carbon = body.carbonDioxide * c.pressure, c.start = body.warm ? 288 : 210;
-    const double n = body.nitrogen * 28.01, o = body.carbonDioxide * 44.01, h = body.methane * 16.04, all = n + o + h;
-    c.heat = all > 0 ? (n * 1040 + o * 790 + h * 2190) / all : 1005; // J/(kg K), each gas by its weight, near 250 K
-    c.falls = body.falls == "methane" ? methane : body.falls == "ammonia" ? ammonia : water;
-    if (c.falls.triple < 200) c.start = body.warm ? c.falls.triple + 15 : c.falls.triple - 30;
-    Climate out; c.sea = body.sea;
-    if (c.sea > 0 && c.pressure < c.falls.pressure) c.sea = 0, out.doubt = "no sea lies under so little air";
-    const Result r = Model(c, {}, bands, steps).run(years);
-    out.warmth = r.mean, out.white = r.white, out.cloud = r.cloud, out.albedo = r.albedo, out.settled = r.settled;
-    for (int i = 0; i < bands; ++i) { const Band& b = r.bands[i]; double sum = 0; for (int s = 0; s < steps; ++s) sum += (1 - b.sea) * b.land[s] + b.sea * b.water[s]; out.latitudes[i] = sum / steps; }
-    out.equator = (out.latitudes[8] + out.latitudes[9]) / 2, out.poles = (out.latitudes[0] + out.latitudes[17]) / 2;
-    if (body.faces) out.doubt = "one side faces the star, and the model spreads the light over all longitudes";
-    else if (body.pressure < .001) out.doubt = "without air days are far hotter than nights, and this is their mean";
-    else if (body.pressure > 2) out.doubt = "the air is denser than any the model was tried on";
-    else if (body.methane > .001 || c.falls.triple < 200) out.doubt = "the greenhouse of methane and of dense nitrogen is missing";
-    else if (body.sea > 0 && out.warmth > 330) out.doubt = "hotter than any sea the model was tried on";
+    constexpr int bands = 18, steps = 24, years = 400; constexpr double most = 1e5, least = .1; // Pa of carbon dioxide between which it may move
+    Climate out; const auto beyond = [&](const char* why) { out.outside = why; return out; };
+    if (body.pressure > 2) return beyond("denser air than the model was tried on");
+    if (body.methane > .001 || body.falls != "water") return beyond("the greenhouse of methane is not in the model");
+    if (body.faces) return beyond("one side always faces the star, and the model knows no longitudes");
+    double sea = body.sea; if (sea > 0 && body.pressure * 1e5 < water.pressure) sea = 0, out.note = "no sea lies under so little air";
+    const double given = body.carbonDioxide * body.pressure * 1e5, rest = body.pressure * 1e5 - given; // Pa
+    const auto causes = [&](double carbon, bool warm) {
+        Causes c; c.light = 1361 * body.light, c.round = body.eccentricity, c.nearest = 0, c.tilt = body.tilt, c.day = body.day, c.year = body.period, c.gravity = body.gravity, c.sea = sea, c.start = warm ? 288 : 210;
+        const double all = rest + carbon, more = all > 0 ? (carbon - given) / all : 0; // what came to the air as it was given
+        c.pressure = all, c.carbon = carbon, c.molar = (body.airWeight * (1 - more) + 44.01 * more) / 1000;
+        const double n = std::max(0., 1 - (all > 0 ? carbon / all : 0)) * 28.01, o = (all > 0 ? carbon / all : 0) * 44.01; c.heat = n + o > 0 ? (n * 1040 + o * 790) / (n + o) : 1005; // J/(kg K), each gas by its weight, near 250 K
+        return c;
+    };
+    double carbon = given; bool warm = body.warm, swings = false;
+    if (body.volcanoes > 0 && sea > 0 && sea < 1) {
+        // What volcanoes give, rock takes up again: faster where it is warm and wet, and not at all under ice. So a cold
+        // planet gathers carbon dioxide until it is warm enough. The Earth of today is where both are taken as even
+        constexpr double even = .3657; // Result::weathers of that Earth, by this coarse model
+        const auto takes = [&](double pa, bool start) { return Model(causes(pa, start), {}, bands, steps).run(years).weathers / even * std::pow(pa / 41, .3) / body.volcanoes; };
+        if (!warm && Model(causes(most, false), {}, bands, steps).run(years).white < .5) warm = true; // it thaws, and what follows is as if it had never been white
+        double low = std::log(least), high = std::log(most);
+        if (!warm || takes(most, true) < 1) carbon = most, out.note = "not warm enough even under one bar of carbon dioxide";
+        else if (takes(least, true) > 1) carbon = least, out.note = "too warm even with next to no carbon dioxide";
+        else {
+            for (int i = 0; i < 9; ++i) { const double middle = (low + high) / 2; (takes(std::exp(middle), true) < 1 ? low : high) = middle; }
+            carbon = std::exp(high), swings = takes(carbon, true) > 1.5;
+        }
+    }
+    const Causes c = causes(carbon, warm); Model model(c, {}, bands, steps); const Result r = model.run(years);
+    if (sea > 0 && r.mean > 330) return beyond("hotter than any sea the model was tried on");
+    if (c.pressure < 100 && out.note.empty()) out.note = "with so little air days are far hotter than nights, and this is their mean";
+    if (swings) out.note = "it swings between green and white, and this is the green state";
+    out.warmth = r.mean, out.white = r.white, out.cloud = r.cloud, out.albedo = r.albedo, out.settled = r.settled && !swings, out.carbonDioxide = c.carbon / 1e5, out.pressure = c.pressure / 1e5;
+    bool wet = false, dry = false;
+    for (const Band& b : r.bands) for (int s = 0; s < steps; ++s) wet |= b.snow[s] > 1 || (b.sea > 0 && b.floe[s] > .01), dry |= b.frost[s] > 1 && c.carbon < dioxide.pressure;
+    out.freezes = wet && dry ? "water, carbon dioxide" : wet ? "water" : dry ? "carbon dioxide" : "none";
+    for (int i = 0; i < Climate::places; ++i) { // each place lies on the edge of two bands
+        const Band &a = r.bands[std::max(0, i - 1)], &b = r.bands[std::min(bands - 1, i)]; Band here = a; double sum = 0;
+        for (int s = 0; s < steps; ++s) here.land[s] = (a.land[s] + b.land[s]) / 2, here.frost[s] = (a.frost[s] + b.frost[s]) / 2, sum += ((1 - a.sea) * a.land[s] + a.sea * a.water[s] + (1 - b.sea) * b.land[s] + b.sea * b.water[s]) / 2;
+        const auto column = model.heights(here, Climate::rise, Climate::heights);
+        for (int h = 0; h < Climate::heights; ++h) out.snow[i][h] = column[h].covered;
+        out.latitudes[i] = sum / steps, out.snowLine[i] = Model::line(column, Climate::rise); if (out.snowLine[i] > 1e8) out.snowLine[i] = HUGE_VAL;
+    }
+    out.equator = out.latitudes[9], out.poles = (out.latitudes[0] + out.latitudes[18]) / 2;
     return out;
 }
 

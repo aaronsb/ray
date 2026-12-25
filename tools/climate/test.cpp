@@ -50,18 +50,27 @@ int main() {
     line("poles against the equator with no tilt, K", l.poles - l.equator, -100, -20), line("with 60 degrees", s.poles - s.equator, -10, 60);
     Body fast = a, slow = a; fast.day = 12, slow.day = 100; const Climate f = climateOf(fast), w = climateOf(slow);
     line("a slow planet is more even than a fast one, K", (f.equator - f.poles) - (w.equator - w.poles), 5, 200);
-    int loose = 0, broken = 0; // a grid over what a generator may ask for
+    int loose = 0, broken = 0, beyond = 0; // a grid over what a generator may ask for
     for (double light : {.01, .2, .8, 1., 1.5, 6.}) for (double pressure : {0., .001, .1, 1., 10., 100.}) for (double tilt : {0., 30., 90.}) for (double sea : {0., .5, 1.}) for (double day : {5., 24., 2000.}) {
         Body x; x.light = light, x.pressure = pressure, x.tilt = tilt, x.sea = sea, x.day = day, x.eccentricity = .1; const Climate c = climateOf(x);
-        loose += !c.settled, broken += !(c.warmth > 10 && c.warmth < 2000 && c.white >= 0 && c.white <= 1 && c.albedo >= 0 && c.albedo <= 1);
+        if (!c.outside.empty()) { ++beyond, broken += !std::isnan(c.warmth); continue; }
+        loose += !c.settled, broken += !(c.warmth > 10 && c.warmth < 2000 && c.white >= 0 && c.white <= 1 && c.albedo >= 0 && c.albedo <= 1 && c.snow[9][24] >= 0);
     }
-    line("of 972 bodies without a sound number", broken, 0, 0), line("and not settled after 400 years, all say so", loose, 0, 48);
+    line("972 bodies: with a number that cannot be", broken, 0, 0), line("not settled after 400 years, and all say so", loose, 0, 48);
+    std::printf("  %d of them are outside of the range and have no numbers\n", beyond);
 
-    std::printf("Not held, and said so in README.md\n");
-    Body v; v.light = 1.911, v.day = 5832, v.period = 224.7, v.gravity = 8.87, v.pressure = 92, v.nitrogen = .035, v.carbonDioxide = .965, v.airWeight = 43.45;
-    Body t; t.light = .0109, t.tilt = 26.7, t.day = 382.7, t.period = 10759, t.gravity = 1.352, t.pressure = 1.467, t.nitrogen = .95, t.carbonDioxide = 0, t.methane = .05, t.airWeight = 27.4, t.sea = .02, t.falls = "methane";
-    std::printf("  Venus %.0f K, measured 737. Titan %.0f K, measured 94\n", climateOf(v).warmth, climateOf(t).warmth);
-    line("both are marked as a guess, 1 is yes", !climateOf(v).doubt.empty() && !climateOf(t).doubt.empty(), 1, 1);
+    std::printf("Carbon dioxide that follows the warmth. Nothing was tuned to it\n");
+    Body e; e.eccentricity = .0167, e.tilt = 23.44, e.sea = .71; Body v = e; v.volcanoes = 1; const Climate given = climateOf(e), follows = climateOf(v);
+    line("the Earth keeps its warmth, K apart", std::abs(follows.warmth - given.warmth), 0, .5);
+    const auto far = [&](double distance, double volcanoes, bool warm) { Body x = e; x.light = 1 / (distance * distance), x.volcanoes = volcanoes, x.warm = warm; return climateOf(x); };
+    line("at 1.15 of the distance, white as given, share", far(1.15, 0, true).white, .8, 1), line("and where it follows", far(1.15, 1, true).white, 0, .5);
+    line("a white start is forgotten there, K apart", std::abs(far(1.15, 1, false).warmth - far(1.15, 1, true).warmth), 0, .1);
+    line("nearer there is less of it, bar", far(.9, 1, true).carbonDioxide, 0, follows.carbonDioxide / 2);
+    line("without volcanoes to fill it up, a tenth: colder, K", follows.warmth - far(1, .1, true).warmth, 1, 40);
+
+    std::printf("Outside of the range\n");
+    Body venus; venus.light = 1.911, venus.pressure = 92, venus.nitrogen = .035, venus.carbonDioxide = .965, venus.airWeight = 43.45; Body titan; titan.light = .0109, titan.pressure = 1.467, titan.nitrogen = .95, titan.methane = .05, titan.carbonDioxide = 0, titan.sea = .02, titan.falls = "methane";
+    line("Venus and Titan give no number, 1 is yes", std::isnan(climateOf(venus).warmth) && std::isnan(climateOf(titan).warmth), 1, 1);
     double ms = 1e9; for (int i = 0; i < 5; ++i) { const auto from = std::chrono::steady_clock::now(); Model p(earth()); const Result y = p.run(); double sum = 0; for (const Band& x : y.bands) sum += p.heights(x, 200, 50)[20].covered; if (sum >= 0) ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count()); }
     std::printf("The Earth with its table of 45 latitudes and 50 heights: %.1f ms on one thread. The aim is under 20\n%s\n", ms, failed ? "FAILED" : "all limits hold");
     return failed != 0;
