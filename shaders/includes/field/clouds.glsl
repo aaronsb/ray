@@ -31,6 +31,7 @@ const float underLid = .7;      // sunlight that spreads below a sheet
 const float lidLoss = .11, heapLoss = .12; // for each unit of depth, in the sheet and in the heap
 const vec2 fromAbove = vec2(9000.,16000.); // eye heights at which all clouds show their lit tops
 
+#include "cloud_between.glsl"
 vec3 airGain(vec3 p, vec3 sun);
 vec3 airDay(float mu);
 float airMu(vec3 p, vec3 sun);
@@ -42,11 +43,9 @@ bool cloudy() { return cloudPlace.w > -1.e8; }
 // second the share of the sun that reaches the land.
 float cloudMean(int which) { return canopy[canopyCells*canopyCells+which].w; }
 
-// The fourth number of a cell holds the sheets above the heaps: their depth, height and
-// spread. The first two cells use it for something else.
-vec3 sheetIn(ivec2 q, float number) {
-    uint bits = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(number);
-    return bits == 0u ? vec3(0.) : vec3((exp2(float(bits >> 22)/64.)-1.)/8.,float(bits >> 12 & 1023u)*20.,max(20.,(exp2(float(bits & 4095u)/120.)-1.)*100.));
+float cloudsBetween(vec3 p) {
+    p.xz -= vec2(standColor[1].w,standColor[2].w); // the wind carries the map along
+    return cloudsBetween(airHeight(p),dot(p,cloudSun.xyz)+6371000.*cloudSun.y,highestCloud);
 }
 
 // Cloud between a place and the sun, how dense it is there, and how thick all
@@ -69,14 +68,15 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
         ivec2 o = ivec2(k & 1,k >> 1), q = c+o;
         vec4 cell = canopy[canopyCells*canopyCells+q.y*cloudCells+q.x];
         vec2 w = mix(1.-f,f,vec2(o));
-        vec3 sheet = sheetIn(q,cell.w); // depth, height and spread
-        if (sheet.x > 0.) {
-            float t = (height-sheet.y)/(max(.06,sun.y)*sheet.z);
-            float lid = w.x*w.y*sheet.x/(1.+exp(clamp(1.7*t,-40.,40.)));
+        uint sheet = eyeSet.w <= 0. || (q.y == 0 && q.x < 2) ? 0u : floatBitsToUint(cell.w);
+        if (sheet != 0u) {
+            float amount = (exp2(float(sheet >> 22)/64.)-1.)/8., high = float(sheet >> 12 & 1023u)*20., wide = max(20.,(exp2(float(sheet & 4095u)/120.)-1.)*100.);
+            float t = (height-high)/(max(.06,sun.y)*wide);
+            float lid = w.x*w.y*amount/(1.+exp(clamp(1.7*t,-40.,40.)));
             a.above += lid;
             a.lid += lid;
-            a.veil += w.x*w.y*sheet.x*exp(-min(40.,.5*t*t))/(2.5066*sheet.z);
-            a.whole += w.x*w.y*sheet.x;
+            a.veil += w.x*w.y*amount*exp(-min(40.,.5*t*t))/(2.5066*wide);
+            a.whole += w.x*w.y*amount;
         }
         if (cell.x <= 0.) continue;
         float t = (place-cell.y)/cell.z;
@@ -94,9 +94,11 @@ CloudAt cloudToward(vec3 p, vec3 sun) {
 // land also gets light that clouds pass on, see cloudShade().
 float sunThroughClouds(vec3 p, vec3 sun) {
     if (!cloudy()) return 1.;
+    float between = cloudsBetween(p);
+    if (between <= 0.) return 1.;
     CloudAt cloud = cloudToward(p,sun);
     // Clouds shade no air above them.
-    return mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-cloud.above),cloud.known);
+    return mix(mix(cloudMean(1),1.,clamp((airHeight(p)-cloudPlace.w)/cloudTop,0.,1.)),exp(-between*cloud.above),cloud.known);
 }
 
 // Light that has bounced for long inside a heap comes from all around, and the

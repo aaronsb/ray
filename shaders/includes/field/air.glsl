@@ -293,8 +293,9 @@ float sheetsAt(vec3 dir, float a, float b, vec3 sun) {
     if (eyeSet.w <= 0.) return 1.;
     float lit = 0.;
     for (int k=0; k<sheetPoints; ++k) {
-        CloudAt cloud = cloudToward(pc.camPos+mix(a,b,(float(k)+.5)/float(sheetPoints))*dir,sun);
-        lit += mix(1.,exp(-cloud.lid),cloud.known)/float(sheetPoints);
+        vec3 p = pc.camPos+mix(a,b,(float(k)+.5)/float(sheetPoints))*dir;
+        CloudAt cloud = cloudToward(p,sun);
+        lit += mix(1.,exp(-cloudsBetween(p)*cloud.lid),cloud.known)/float(sheetPoints);
     }
     return lit;
 }
