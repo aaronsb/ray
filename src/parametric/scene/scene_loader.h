@@ -461,6 +461,18 @@ public:
     }
 
     void processTopLevel(const SExp& source) {
+        try {
+            readTopLevel(source);
+        } catch (const Misplaced& e) {
+            // What a loop or a sum has made has no line of its own.
+            SExp at;
+            at.line = e.line ? e.line : source.line;
+            if (!at.line) throw;
+            refuse(at, e.what());
+        }
+    }
+
+    void readTopLevel(const SExp& source) {
         if (!source.isList() || source.size() == 0)
             throw std::runtime_error("Expected a scene form");
         const auto& cmd = source.head();

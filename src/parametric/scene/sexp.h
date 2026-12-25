@@ -7,14 +7,22 @@
 #include <vector>
 #include <variant>
 #include <stdexcept>
+#include <algorithm>
 #include <cctype>
 #include <sstream>
+#include <utility>
 
 namespace parametric {
 
 // S-expression: either an atom (symbol/number/string) or a list
 struct SExp;
 using SExpList = std::vector<SExp>;
+
+// Something else stands where a number, a name or a list has to be.
+struct Misplaced : std::runtime_error {
+    int line; // 0 if no file has it
+    Misplaced(int line, const std::string& what) : std::runtime_error(what), line(line) {}
+};
 
 struct SExp {
     std::variant<std::string, double, SExpList> value;
@@ -32,14 +40,18 @@ struct SExp {
     bool isList() const { return std::holds_alternative<SExpList>(value); }
 
     // Accessors (throw if wrong type)
-    const std::string& asSymbol() const { return std::get<std::string>(value); }
-    double asNumber() const { return std::get<double>(value); }
-    const SExpList& asList() const { return std::get<SExpList>(value); }
-    SExpList& asList() { return std::get<SExpList>(value); }
+    const std::string& asSymbol() const { return as<std::string>(*this, "a name"); }
+    double asNumber() const { return as<double>(*this, "a number"); }
+    const SExpList& asList() const { return as<SExpList>(*this, "a list in parentheses"); }
+    SExpList& asList() { return const_cast<SExpList&>(std::as_const(*this).asList()); }
 
     // List helpers
     size_t size() const { return isList() ? asList().size() : 0; }
-    const SExp& operator[](size_t i) const { return asList().at(i); }
+    const SExp& operator[](size_t i) const {
+        const auto& list = asList();
+        if (i >= list.size()) throw Misplaced(line, "something is missing at the end of " + shown());
+        return list[i];
+    }
 
     // Get first element as symbol (common pattern for (op args...))
     const std::string& head() const {
@@ -47,6 +59,24 @@ struct SExp {
             throw std::runtime_error("Expected (symbol ...)");
         }
         return asList()[0].asSymbol();
+    }
+
+    // As a person would name it in a message.
+    std::string shown() const {
+        if (isSymbol()) return std::get<std::string>(value);
+        if (isNumber()) {
+            std::ostringstream out;
+            out << std::get<double>(value);
+            return out.str();
+        }
+        const auto& list = std::get<SExpList>(value);
+        return list.empty() ? "()" : "(" + list[0].shown() + (list.size() > 1 ? " ...)" : ")");
+    }
+
+private:
+    template <class T> static const T& as(const SExp& e, const char* expected) {
+        if (const T* found = std::get_if<T>(&e.value)) return *found;
+        throw Misplaced(e.line, std::string("expected ") + expected + ", not " + e.shown());
     }
 };
 
@@ -83,10 +113,7 @@ public:
         if (c == '"') {
             return readString();
         }
-        if (isdigit(c) || (c == '-' && pos_ + 1 < input_.size() &&
-                           (isdigit(input_[pos_ + 1]) || input_[pos_ + 1] == '.'))) {
-            return readNumber();
-        }
+        if (startsNumber()) return readNumber();
         return readSymbol();
     }
 
@@ -109,6 +136,13 @@ public:
     }
 
 private:
+    // 5, .5, -5, -.5 and the same with a plus. Without a digit it is a name.
+    bool startsNumber() const {
+        size_t at = pos_ + (input_[pos_] == '-' || input_[pos_] == '+');
+        if (at < input_.size() && input_[at] == '.') ++at;
+        return at < input_.size() && isdigit(static_cast<unsigned char>(input_[at]));
+    }
+
     void skipWhitespaceAndComments() {
         while (pos_ < input_.size()) {
             char c = input_[pos_];
@@ -147,14 +181,17 @@ private:
 
     Token readNumber() {
         size_t start = pos_;
-        if (input_[pos_] == '-') pos_++;
+        if (input_[pos_] == '-' || input_[pos_] == '+') pos_++;
         while (pos_ < input_.size() && (isdigit(input_[pos_]) || input_[pos_] == '.')) {
             pos_++;
         }
         std::string text = input_.substr(start, pos_ - start);
         size_t used;
         double num = std::stod(text, &used);
-        if (used != text.size()) throw std::runtime_error("Invalid number " + text);
+        if (used != text.size()) {
+            const auto line = 1 + std::count(input_.begin(), input_.begin() + std::ptrdiff_t(start), '\n');
+            throw std::runtime_error("Line " + std::to_string(line) + ": " + text + " is no number");
+        }
         return {TokenType::Number, text, num};
     }
 

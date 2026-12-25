@@ -928,6 +928,38 @@ int main(int argc, char** argv) {
         }
         std::ofstream(garden.path().toStdString() + "/ball.inc") << "\n\n(planet (sea 0.5))\n";
         CHECK(described("(include \"" + garden.path().toStdString() + "/ball.inc\")", &why).seed == -1 && why.rfind("ball.inc, line 3: planet needs a seed", 0) == 0);
+        // Numbers as people write them, and a message that finds what is no number.
+        {
+            const auto rises = [](const std::string& elevation, std::string* why) {
+                parametric::SceneData scene;
+                why->clear();
+                const bool good = parametric::SceneLoader::loadString("; numbers\n(sun (azimuth 218)\n (elevation " + elevation + "))", scene, "", why);
+                return good ? parametric::SExpParser(elevation).parse().asNumber() : -1e9;
+            };
+            for (const auto& [text, value] : {std::pair{"0.5", .5}, {".5", .5}, {"-.5", -.5}, {"+.5", .5}, {"-0.5", -.5}, {"+12", 12.}, {"7.", 7.}}) {
+                CHECK(rises(text, &why) == value);
+                CHECK(why.empty());
+            }
+            for (const auto& [text, expected] : {std::pair{"low", "Line 3: expected a number, not low"}, {"\"0.5\"", "Line 3: expected a number, not 0.5"},
+                                                 {"-.", "Line 3: expected a number, not -."}, {"1.2.3", "Line 3: 1.2.3 is no number"}}) {
+                CHECK(rises(text, &why) == -1e9);
+                if (why != expected) std::fprintf(stderr, "Got \"%s\" for %s\n", why.c_str(), text);
+                CHECK(why == expected);
+            }
+            // The reader names what lacks a part.
+            why.clear();
+            try {
+                parametric::SExpParser("(elevation)").parse()[1].asNumber();
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            CHECK(why == "something is missing at the end of (elevation)");
+            // Signs that stand alone still add and subtract.
+            for (const char* sum : {"(+ 1 .5)", "(- 2 .5)", "(+ +1 (- -.5))"}) {
+                parametric::SceneData scene;
+                CHECK(parametric::SceneLoader::loadString(std::string("(let up ") + sum + ")\n(sun (elevation $up))", scene, "", &why));
+            }
+        }
         // A second planet adds what the first left open, and nothing twice.
         {
             const std::string stuff = "(substance ash (scatter 0.1 0.1 0.1) (absorb 0.2 0.2 0.2))", cloudy = around + " " + stuff + " (planet (weather storm) (cover 0.4) (substance ash))";
