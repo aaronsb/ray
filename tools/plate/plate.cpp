@@ -89,6 +89,7 @@ static Body read(const std::string& line) {
         if (at == before) break; // not what this can read
         if (depth == 1) body.words[key] = value;
         else if (key == "value") body.words[outer] = value;
+        else if (key == "unit") body.words[outer + " unit"] = value;
     }
     return body;
 }
@@ -187,9 +188,9 @@ struct Look {
         veiled = air && !icy && pressure > 10 && b.number("carbon-dioxide", 0) > .5;
         // Above clouds all around about a tenth of a bar is left, as over Venus.
         thick = air ? std::min(1.3, std::pow(std::max(0., veiled ? .1 : pressure), .25)) : 0;
-        // Where the model of the climate does not hold, `outside` says why and there
-        // are no numbers. The guess for a body without a climate stays.
-        known = air && !veiled && b.word("outside").empty() && b.list("latitudes").size() > 1;
+        // Where the model of the climate does not hold there are no numbers, and the
+        // guess for a body without a climate stays.
+        known = air && !veiled && b.list("latitudes").size() > 1;
         if (known) warm = b.list("latitudes"), white = b.number("white", 0), cloud = std::clamp(b.number("cloud", 0), 0., 1.);
         loose = known && (b.word("settled") == "false" || b.word("settled") == "no");
         lapse = .0065 * b.number("gravity", 9.8) / 9.8; // K per meter: grows with the pull
@@ -389,8 +390,79 @@ struct Look {
     }
 };
 
+// ---- A ring: countless pieces in the plane of the equator, kept as one thing.
+// Lengths are in radii of the planet at its equator.
+struct Ring {
+    struct Gap { double at, half, soft; };
+    double from, to, deep, sharp, dust; // dust: 0 for balls, 1 for dust
+    bool rock, drawn;                    // drawn: its bands and gaps are
+    Odds odds;
+    double place;
+    std::vector<Gap> gaps;
+
+    // `equator` in km. `moons` are their distances. Alone means that no other
+    // ring of this planet is in the data, so nothing is known of its gaps.
+    Ring(const Body& b, double equator, bool alone, const std::vector<double>& moons, uint64_t seed) : drawn(alone), odds{seed} {
+        for (const char c : b.word("id")) odds.seed = stir(odds.seed ^ uint8_t(c));
+        place = 1000 * odds("place");
+        from = b.number("inner", 0) / equator, to = b.number("outer", 0) / equator;
+        deep = -std::log(std::clamp(b.number("lets-through", .4), .001, 1.));
+        rock = b.word("class") == "rock";
+        // One size stands for all, the middle one by its power of ten.
+        const double size = std::sqrt(b.number("smallest", .1) * b.number("largest", 1));
+        dust = 1 - ramp(-5, -2, std::log10(std::max(1e-9, size)));
+        sharp = drawn ? .004 : .0005;
+        if (!drawn) return;
+        // A moon clears a gap where pieces go round twice in its time.
+        for (const double far : moons) {
+            const double at = far / equator * std::pow(.25, 1 / 3.);
+            if (at > from && at < to) gaps.push_back({at, .012 * (to - from), .3});
+        }
+        // Others are odds, as the paths of small moons in it would be.
+        for (int k = 0; k < int(1 + 4 * odds("gaps")); ++k)
+            gaps.push_back({from + (to - from) * (.1 + .85 * odds("gap", k)), (to - from) * .004 * std::pow(9, odds("gap.wide", k)), odds("gap.soft", k)});
+    }
+    // How deep it is at a radius, straight through. A ring thinner than a pixel is
+    // drawn as wide as one, or nobody would see it. `step` is how far the radius
+    // goes on from one look to the next: over that the thin ring is spread.
+    double at(double r, double pixel, double step) const {
+        if (to <= from) return 0;
+        const double wide = std::max(pixel, to - from), spread = std::max(wide, step);
+        if (to - from < 2 * pixel) return std::abs(r - (from + to) / 2) < spread / 2 ? deep * wide / spread : 0;
+        if (r < from || r > to) return 0;
+        // Many fine bands in a few broad ones.
+        const double x = (r - from) / (to - from);
+        double d = deep * std::exp(.8 * rough({r * 30, place, .5}, 3, 77) + (drawn ? 4 * rough({x * 5, place, 7.5}, 3, 78) : 0));
+        if (!drawn) return d;
+        // Each edge is sharp or fades, and so are those of the gaps.
+        d *= ramp(0, sharp + .25 * std::pow(odds("inner edge"), 3), x) * ramp(0, sharp + .12 * std::pow(odds("outer edge"), 3), 1 - x);
+        for (const Gap& g : gaps) d *= .04 + .96 * ramp(g.half * (1 - .5 * g.soft), g.half * (1 + 2 * g.soft) + 1e-4, std::abs(r - g.at));
+        return d;
+    }
+    // Balls of ice send light back to where it came from, dust sends most of it
+    // on (Henyey and Greenstein 1941). `turn` is the cosine of the way it turns.
+    double phase(double turn) const {
+        constexpr double g = .6;
+        return (1 - dust) * 1.75 * (1 - turn) / 2 + dust * .5 * (1 - g * g) / std::pow(1 + g * g - 2 * g * turn, 1.5);
+    }
+    // The light that a layer sends to the eye after one bounce (Chandrasekhar
+    // 1960), on the side of the star or through it.
+    static double sent(double deep, double sun, double eye, bool lit) {
+        sun = std::max(.01, sun), eye = std::max(.01, eye);
+        if (lit) return sun / (sun + eye) * (1 - std::exp(-deep * (1 / sun + 1 / eye)));
+        if (std::abs(sun - eye) < 1e-3) sun = eye + 2e-3;
+        return sun / (sun - eye) * (std::exp(-deep / sun) - std::exp(-deep / eye));
+    }
+    // Clean ice is white, that of Saturn a little brown, and more so in some bands
+    // than in others. Rock there is like soot.
+    V tint(double r) const {
+        const double clean = std::clamp(.55 + 1.5 * rough({r * 11, place, 3.5}, 5, 79), 0., 1.);
+        return rock ? V{.10, .095, .09} * (.7 + .6 * clean) : mix(V{.50, .42, .33}, V{.86, .80, .70}, clean);
+    }
+};
+
 // ---- PNG, not packed, so that no library is needed
-static void writePicture(const std::vector<unsigned char>& pixels, int size, const std::string& guessed) {
+static void writePicture(const std::vector<unsigned char>& pixels, int size, const std::string& guessed, const std::string& ball) {
     std::string out("\x89PNG\r\n\x1a\n", 8);
     std::array<uint32_t, 256> table;
     for (uint32_t n = 0; n < 256; ++n) {
@@ -407,6 +479,7 @@ static void writePicture(const std::vector<unsigned char>& pixels, int size, con
     };
     chunk("IHDR", big(uint32_t(size)) + big(uint32_t(size)) + std::string("\x08\x06\0\0\0", 5));
     if (!guessed.empty()) chunk("tEXt", std::string("guessed") + '\0' + guessed);
+    if (!ball.empty()) chunk("tEXt", std::string("ball") + '\0' + ball);
     std::string raw, packed("\x78\x01", 2);
     for (int y = 0; y < size; ++y) raw += '\0', raw.append(reinterpret_cast<const char*>(&pixels[size_t(y) * size * 4]), size_t(size) * 4);
     uint32_t a = 1, b = 0;
@@ -429,11 +502,13 @@ int main(int count, char** words) {
         return 2;
     }
     Body star, body;
+    std::vector<Body> others;
     bool found = false;
     for (std::string line; std::getline(std::cin, line);) {
         const Body b = read(line);
         if (b.word("kind") == "star") star = b;
-        if (!b.word("id").empty() && (wanted.empty() || b.word("id") == wanted)) body = b, found = true;
+        if (!b.word("parent").empty()) others.push_back(b);
+        if (b.word("kind") != "ring" && !b.word("id").empty() && (wanted.empty() || b.word("id") == wanted)) body = b, found = true;
     }
     if (!found) { std::fprintf(stderr, "plate: no body %s\n", wanted.empty() ? "in the data" : ("with the id " + wanted).c_str()); return 1; }
     const bool shines = body.word("kind") == "star";
@@ -458,7 +533,32 @@ int main(int count, char** words) {
     const auto back = [&](const V& p) { return right * p[0] + up * p[1] + toward * p[2]; };
 
     constexpr int each = 3;
-    constexpr double edge = .92; // of half the picture, for the ball at its equator
+    // The ball fills .92 of the picture at its equator. With a ring both have to
+    // fit, so the ball gets smaller, and the file says by how much.
+    double edge = .92;
+    std::vector<Ring> rings;
+    if (!shines) {
+        std::vector<const Body*> own;
+        std::vector<double> moons;
+        for (const Body& b : others) {
+            if (b.word("parent") != body.word("id")) continue;
+            if (b.word("kind") == "ring") own.push_back(&b);
+            else if (b.number("orbit", 0) > 0) moons.push_back(b.number("orbit", 0) * 149597870.7);
+        }
+        // The radius is that of a ball of the same volume. A flat one is wider.
+        const double equator = body.number("radius", 1) * 6371 / std::cbrt(1 - look.flat);
+        for (const Body* b : own) {
+            for (const char* side : {"inner", "outer"}) if (b->word(std::string(side) + " unit") != "km") {
+                std::fprintf(stderr, "plate: %s of %s has to be in km\n", side, b->word("id").c_str());
+                return 1;
+            }
+            rings.emplace_back(*b, equator, own.size() == 1, moons, seed);
+            const double far = rings.back().to, low = far * up[2];
+            edge = std::min(edge, .92 / std::max({1., std::hypot(far * right[0], low * right[1]), std::hypot(far * right[1], low * right[0])}));
+        }
+    }
+    const double pixel = 2 / (size * edge);
+    const double onto = dot(sun, up); // how steeply the light falls on the plane of the rings
     std::vector<V> seen(size_t(size) * size, V{});
     std::vector<double> cover(seen.size());
     double bright = 0, parts = 0;
@@ -469,9 +569,10 @@ int main(int count, char** words) {
         const V from = V{px, py, 0} + up * (k * (px * up[0] + py * up[1])), along = V{0, 0, 1} + up * (k * up[2]);
         const double a = dot(along, along), b = dot(from, along), c = dot(from, from) - 1, q = b * b - a * c;
         V light{};
-        double opaque = q > 0;
+        double opaque = q > 0, front = -1e9;
         if (q > 0) {
-            const V round = from + along * ((-b + std::sqrt(q)) / a), normal = unit(round + up * (k * dot(round, up))), p = turned(round);
+            front = (-b + std::sqrt(q)) / a;
+            const V round = from + along * front, normal = unit(round + up * (k * dot(round, up))), p = turned(round);
             if (shines) {
                 // Darker to the edge, blue more than red: one looks less deep there.
                 const double low = 1 - std::max(0., normal[2]);
@@ -515,9 +616,29 @@ int main(int count, char** words) {
             if (q > 0) light = light + blue * (.30 * haze * day * look.thick);
             else opaque = std::min(1., haze * day * look.thick), light = blue * (.6 * opaque);
         }
+        if (q > 0) for (const Ring& ring : rings) { // its shadow on the ball
+            const V p{px, py, front};
+            const double way = -dot(p, up) / onto;
+            const V hit = p + sun * way;
+            if (way > 0) light = light * std::exp(-ring.at(std::sqrt(dot(hit, hit)), pixel, pixel / each / std::max(.05, std::abs(onto))) / std::max(.01, std::abs(onto)));
+        }
+        if (q > 0) bright += dot(light, {.25, .65, .10}), ++parts;
+        for (const Ring& ring : rings) {
+            const V p{px, py, -(px * up[0] + py * up[1]) / up[2]};
+            const double r = std::sqrt(std::max(1e-9, dot(p, p))), step = std::hypot(px - p[2] * up[0] / up[2], py - p[2] * up[1] / up[2]) / r;
+            const double deep = ring.at(r, pixel, 1.5 * step * pixel / each);
+            if (deep <= 0) continue;
+            // The shadow of the ball on it: does the way to the star meet the ball?
+            const V o = p + up * (k * dot(p, up)), w = sun + up * (k * onto);
+            const double wo = dot(w, o), ww = dot(w, w);
+            const bool dark = wo < 0 && wo * wo - ww * (dot(o, o) - 1) > 0;
+            const double holds = 1 - std::exp(-deep / up[2]);
+            const V back = ring.tint(r) * glow * ((dark ? 0 : ring.phase(-sun[2]) * Ring::sent(deep, std::abs(onto), up[2], onto > 0)) + .012 * holds);
+            if (p[2] > front) light = back + light * (1 - holds), opaque = holds + opaque * (1 - holds);
+            else light = light + back * (1 - opaque), opaque = opaque + holds * (1 - opaque);
+        }
         const size_t at = size_t(y) * size + x;
         seen[at] = seen[at] + light, cover[at] += opaque;
-        if (q > 0) bright += dot(light, {.25, .65, .10}), ++parts;
     }
     // A dark body stays darker than a pale one, but both can be read.
     const double gain = shines ? 1 : 1.15 * std::pow(std::max(1e-6, bright / std::max(1., parts)) / .2, -.62);
@@ -530,7 +651,10 @@ int main(int count, char** words) {
         }
         pixels[4 * at + 3] = (unsigned char)std::lround(255 * std::clamp(cover[at] / (each * each), 0., 1.));
     }
-    const std::string guessed = shines ? "" : look.guessed();
+    std::string guessed = shines ? "" : look.guessed();
+    if (rings.size() == 1) guessed += (guessed.empty() ? "" : ", ") + std::string("bands of the ring");
     if (!guessed.empty()) std::fprintf(stderr, "guessed: %s\n", guessed.c_str());
-    writePicture(pixels, size, guessed);
+    char ball[16] = "";
+    if (!rings.empty()) std::snprintf(ball, sizeof ball, "%.3f", edge);
+    writePicture(pixels, size, guessed, ball);
 }

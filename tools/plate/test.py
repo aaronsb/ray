@@ -9,7 +9,7 @@ GIANT = {**EARTH, "class": "giant", "radius": 11, "mass": 318, "gravity": 25, "d
 
 def run(*bodies, name="a", size=96):
     # Half of the values as `system` prints them, half bare.
-    lines = [json.dumps({k: {"value": v, "origin": "stated"} if i % 2 and k not in ("id", "kind", "seed") else v for i, (k, v) in enumerate(b.items())}) for b in bodies]
+    lines = [json.dumps({k: {"value": v, "origin": "stated"} if i % 2 and k not in ("id", "kind", "seed") and not isinstance(v, dict) else v for i, (k, v) in enumerate(b.items())}) for b in bodies]
     return subprocess.run([sys.argv[1], name, str(size)], input="\n".join(lines).encode(), capture_output=True)
 
 
@@ -113,7 +113,7 @@ def share(p, test):  # of the middle of the disc, where the ground shows plainly
     return sum(map(test, spots)) / len(spots)
 pale = lambda c: .9 < c[0] / c[2] < 1.15
 POLES = [230 + 70 * (1 - abs(k - 9) / 9) for k in range(19)]
-CLIMATE = {**EARTH, "ice": 0, "warmth": 288, "latitudes": POLES, "white": 0, "cloud": 0, "settled": True, "outside": "", "note": "a mean of day and night"}
+CLIMATE = {**EARTH, "ice": 0, "warmth": 288, "latitudes": POLES, "white": 0, "cloud": 0, "settled": True, "note": "a mean of day and night"}
 plain, white, capped = (Picture(STAR, {**CLIMATE, "white": w}) for w in (0, 1, .15))
 assert share(plain, pale) < .05 and share(white, pale) > .95, "%.2f %.2f" % (share(plain, pale), share(white, pale))
 assert hue(capped, 0, .82) < 1.15 and hue(capped, 0, 0) > 1.25, "caps of ice: %.2f, middle %.2f" % (hue(capped, 0, .82), hue(capped, 0, 0))
@@ -126,8 +126,7 @@ assert .3 < half < .7 and full > .95, "cloud covers %.2f and %.2f" % (half, full
 # What the climate gives is no guess. Where it does not hold, the old guess stays, and says so.
 wet = {**CLIMATE, "ice": EARTH["ice"]}
 assert plain.said == "" and Picture(STAR, wet).said == "guessed: depth of the water\n" and Picture(STAR, {**wet, "sea": .7}).said == ""
-assert Picture(STAR, {**wet, "outside": "too dense", "white": 1, "cloud": 1}).file == earth.file
-assert Picture(STAR, {**EARTH, "outside": "too dense", "latitudes": None, "white": None, "cloud": None}).file == earth.file
+assert Picture(STAR, {**wet, "latitudes": None, "white": None, "cloud": None}).file == earth.file
 assert "climate" in Picture(STAR, {**wet, "settled": False}).said
 # A sea covers the share that the data gives it.
 seas = [share(Picture(STAR, {**wet, "sea": s}), lambda c: c[2] > c[0]) for s in (0, .5, 1)]
@@ -140,6 +139,43 @@ assert warm(orange) > 1.6 > 1.3 > warm(clear), "%.2f %.2f" % (warm(orange), warm
 assert "haze" in orange.said and "haze" not in clear.said
 side = lambda p: next(c for c in (p.rows[48][4 * x:4 * x + 4] for x in range(96)) if c[3] > 40)  # the first of the edge
 assert side(orange)[0] > side(orange)[2] and side(clear)[0] < side(clear)[2], "the edge has the color of the air"
+
+# A ring lies in the plane of the equator. The ball gets smaller, so that both
+# fit, and the file says how much.
+EQUATOR = 11 * 6371 / (1 - flat) ** (1 / 3)
+def ring(name, inner, outer, lets, **more):
+    return {"id": name, "kind": "ring", "parent": "a", "class": "ice and rock", "lets-through": lets, **more,
+            "inner": {"value": inner * EQUATOR, "unit": "km"}, "outer": {"value": outer * EQUATOR, "unit": "km"}}
+B, A = ring("b", 1.5, 1.8, .1), ring("c", 2, 2.3, .1)
+two = Picture(STAR, GIANT, B, A, size=192)
+place = .92 / 2.3  # one radius of the ball in the picture
+assert two.text[:5] == "ball\0" and abs(float(two.text[5:]) - place) < .01 and Picture(STAR, GIANT, B, A).said == giant.said
+ringed = lambda p, r: p.at(-r * place, 0)  # on its left arm, where no shadow falls
+assert ringed(two, 1.65)[3] > 250 and ringed(two, 2.15)[3] > 250 and ringed(two, 1.9)[3] < 5 and ringed(two, 1.25)[3] < 5, "two rings and the gap between"
+bright = lambda c: sum(c[:3])
+# The ball throws its shadow on the ring behind it, and the ring its own on the ball.
+behind = [bright(two.at(x * place, y * place)) for x in (-1.2, 1.2) for y in (.25,)]
+assert behind[0] > 2 * behind[1] > 0, "shadow of the ball on the ring: %s" % behind
+alone = Picture(STAR, GIANT, ring("b", 1.5, 1.8, 1), ring("c", 2, 2.3, 1), size=192)  # lets all light through
+assert ringed(alone, 1.65)[3] < 5 and bright(two.at(0, -.8 * place)) < .5 * bright(alone.at(0, -.8 * place)), "shadow of the ring on the ball"
+# With the other side to the star a dense ring is dark. Balls send light back, dust sends it on.
+turned = Picture(STAR, {**GIANT, "tilt": 150}, B, A, size=192)
+arm = float(turned.text[5:]) * 1.65
+assert bright(turned.at(-.866 * arm, -.5 * arm)) < .5 * bright(ringed(two, 1.65)), "the side without light"
+fine = Picture(STAR, GIANT, *({**r, "smallest": 1e-7, "largest": 1e-5} for r in (B, A)), size=192)
+assert bright(ringed(fine, 1.65)) < .5 * bright(ringed(two, 1.65)) and ringed(fine, 1.65)[3] > 250, "dust with the star behind the viewer"
+# A thin one shows all the same, and one of another planet does not.
+assert ringed(Picture(STAR, GIANT, ring("b", 1.65, 1.6501, .1), A, size=192), 1.65)[3] > 40
+assert run(STAR, GIANT, {**A, "parent": "b"}).stdout == giant.file
+# With a single ring in the data its bands are drawn, and that is said. A moon
+# clears a gap where the pieces go round twice in its time.
+one = lambda *more: Picture(STAR, GIANT, ring("b", 1.5, 2.3, .1), *more, size=192)
+moon = {"id": "m", "kind": "moon", "parent": "a", "orbit": 1.9 * 4 ** (1 / 3) * EQUATOR / 149597870.7}
+assert one().said == "guessed: wind, bands of the ring\n"
+least = lambda p: min(ringed(p, 1.9 + d / 100)[3] for d in range(-3, 4))
+assert least(one(moon)) < .7 * least(one()), "a gap by a moon: %d %d" % (least(one(moon)), least(one()))
+wrong = run(STAR, GIANT, {**A, "outer": {"value": 2, "unit": "au"}})
+assert wrong.returncode == 1 and b"has to be in km" in wrong.stderr and wrong.stdout == b""
 
 # Craters are rough where there is no air. Ice is paler than rock.
 bare, ice = Picture(STAR, {**EARTH, "air": "lost"}), Picture(STAR, {**EARTH, "air": "lost", "class": "ice and rock", "ice": .5, "balance": 100})

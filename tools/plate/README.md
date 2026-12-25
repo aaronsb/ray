@@ -29,13 +29,32 @@ Without a name it draws the last body it reads. The background is transparent. T
 | `age` of the star | The number of craters |
 | `color` of the star | The color of all light |
 
+## Rings
+
+A ring is a line of its own in the data: `kind` is `ring`, and `parent` names the planet.
+
+| Property | What it does |
+| --- | --- |
+| `inner`, `outer` | Its edges in km from the middle of the planet |
+| `lets-through` | The share of light that goes through when it falls straight on the ring. Seen at a slant it is denser |
+| `class` | `rock` is dark as soot, anything else is ice, a little brown |
+| `smallest`, `largest` | Its pieces in m. Balls send light back to the star, so they are bright here. Dust sends it on, so it is dark |
+
+It lies above the equator. The planet throws its shadow on the ring and the ring on the planet, and if the star shines on the far side, only the light that comes through shows.
+
+Ball and ring have to fit into the picture together, so the ball gets smaller. The file then carries the PNG text `ball` with the share of the width that the ball fills. A ring thinner than a pixel is drawn one pixel wide.
+
+With several rings in the data the gaps between them are known. With a single one, bands and gaps are drawn, some with sharp edges and some with soft ones, and one lies where the pieces go round twice while a known moon goes round once.
+
+## Odds
+
 Everything else is odds from the seed of the star and the name of the body, so a body always looks the same.
 
 ## What is guessed
 
 If a guess decides the look, the program says so in one line on its error output, such as `guessed: warmth from air, depth of the water, clouds`. The picture carries the same words as PNG text under the name `guessed`, so a figure can mark it.
 
-- **Warmth from air.** Without a climate in the data, rock that can keep air gets 33 K on top, as on Earth. The same holds where the climate says in `outside` why its model does not hold for the body. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
+- **Warmth from air.** Without a climate in the data, rock that can keep air gets 33 K on top, as on Earth. The same holds where the climate has no numbers, since its model does not hold for the body. That decides where a sea is frozen, unless `water` says that all of it is, or that it boils away.
 - **Climate.** With `settled` false the years of the climate do not repeat, and the picture shows the last one.
 - **Water.** Without `sea`, the share of ice stands for all water, and all of it lies outside, in the lowest places.
 - **Frost** of the air itself lies where the year is darkest, unless a climate says where.
@@ -43,4 +62,5 @@ If a guess decides the look, the program says so in one line on its error output
 - **Clouds** are drawn only by a climate, or around the whole ball: thick air of carbon dioxide lies under clouds, after the one case of Venus.
 - **Air.** The blue edge is wider than true, or nobody would see it.
 - **Life, weather, rings.** Nothing is known about them, so there is no green, no weather, and no ring.
+- **Bands of a ring** are drawn if the data have only its edges.
 - **Wind on giants** is drawn between 20 and 150 m/s.
