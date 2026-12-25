@@ -3,6 +3,7 @@
 // absorbs orange light near 25 km. air_tables.h makes two tables at the
 // start. Before each frame, pass 30 follows the light along one ray for each
 // block of 8 x 8 pixels, and for a map of the sky that mirrors see.
+#include "../ozone.glsl"
 const float airRadius = 6371000., airTop = 100000.;
 const vec3 airBlue = vec3(5.802e-6,13.558e-6,33.1e-6), airOzone = vec3(1.9e-6,1.6e-6,.17e-6); // over the red, green and blue of a screen
 const int airSteps = 16, airWide = 256, airHigh = 64, airBounce = 32;
@@ -42,7 +43,7 @@ float airHeight(vec3 p) {
     float more = dot(p,p)+2.*airRadius*p.y;
     return more/(sqrt(airRadius*airRadius+more)+airRadius);
 }
-vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),max(0.,1.-abs(h-25000.)/15000.)); }
+vec3 airLayers(float h) { return vec3(exp(-max(h,0.)/8000.),exp(-max(h,0.)/1200.),ozoneAt(h)); }
 
 vec3 airRead(uint start, ivec2 size, vec2 at) {
     at = clamp(at,vec2(0.),vec2(size)-1.001);
@@ -230,8 +231,7 @@ vec3 throughAir(vec3 color, vec3 dir, float far) {
     float a = airHeight(pc.camPos), b = airHeight(pc.camPos+far*dir), rise = b-a;
     vec2 size = vec2(8000.,1200.), start = exp(-max(vec2(a),0.)/size), end = exp(-max(vec2(b),0.)/size);
     vec2 mean = abs(rise) < 1. ? .5*(start+end) : clamp(size*(start-end)/rise,vec2(0.),vec2(1.));
-    float ozone = .25*(airLayers(a).z+2.*airLayers(.5*(a+b)).z+airLayers(b).z);
-    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozone))+airLight(dir,far);
+    return color*exp(-far*(airBlue*mean.x+canopyPlace.w*mean.y+airOzone*ozoneBetween(a,b)))+airLight(dir,far);
 }
 // The sun in the last airSeen(), and how much cloud the map has between it and
 // the camera, for discShare().
