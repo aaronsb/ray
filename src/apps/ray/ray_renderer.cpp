@@ -1561,7 +1561,7 @@ void RayRenderer::createComputePipeline() {
     if (m_land && m_land->sea) {
         // The rest of the scene keeps its shader. Only this pass is of the other one.
         DisplaySettings own = settings;
-        own.onlyPass = 35;
+        own.onlyPass = 36;
         own.bare = true;
         VkSpecializationInfo special = specialization;
         special.pData = &own;

@@ -2307,7 +2307,7 @@ void main() {
     if (thisPass == 24u) { mergeShadowCell(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 1u || thisPass == 21u || thisPass == 23u) { updateSurface(); return; }
 #ifdef LAKES
-    if (thisPass == 35u) { drawSea(ivec2(gl_GlobalInvocationID.xy)); return; }
+    if (thisPass == 36u) { drawSea(ivec2(gl_GlobalInvocationID.xy)); return; }
 #endif
     if (thisPass >= 15u && thisPass != 34u) { sampleLight(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
     if (thisPass == 14u) { requestAppearance(gl_WorkGroupID.x*256u + gl_LocalInvocationIndex); return; }
