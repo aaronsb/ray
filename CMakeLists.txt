@@ -63,6 +63,8 @@ set(SHADERS
     caustics.comp
     present_vertex.vert
     present_color.frag
+    traced_depth_vertex.vert
+    traced_depth_color.frag
     blend_probe_color.frag
 )
 
@@ -72,7 +74,7 @@ foreach(SHADER ${SHADERS})
     set(SHADER_SPV ${SHADER_BINARY_DIR}/${SHADER_NAME}.spv)
     # Collect all include files as dependencies
     file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${SHADER_SOURCE_DIR}/includes/*.glsl)
-    if(SHADER MATCHES "^splat_")
+    if(SHADER MATCHES "^(splat|traced_depth)_")
         list(APPEND SHADER_INCLUDES ${SHADER_SOURCE_DIR}/splat.glsl)
     endif()
     set(COMPILE COMMAND ${GLSLC} -O --target-env=vulkan1.2 -I${SHADER_SOURCE_DIR}/includes ${SHADER_SRC} -o ${SHADER_SPV})
@@ -308,6 +310,8 @@ if(BUILD_TESTING)
     add_executable(focus_test tests/focus.cpp)
     target_link_libraries(focus_test PRIVATE Qt6::Gui)
     add_test(NAME focus COMMAND focus_test)
+    add_executable(traced_depth_test tests/traced_depth.cpp)
+    add_test(NAME traced_depth COMMAND traced_depth_test)
     add_executable(texture_test tests/texture.cpp)
     target_link_libraries(texture_test PRIVATE Threads::Threads)
     add_test(NAME texture COMMAND texture_test)

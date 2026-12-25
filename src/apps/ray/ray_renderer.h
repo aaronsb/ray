@@ -349,8 +349,12 @@ private:
                                               qEnvironmentVariableIntValue("RAY_CAUSTIC_PASSES") : 128);
     VkPipeline m_presentPipeline = VK_NULL_HANDLE;
     void createPresentPipeline();
-    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, bool splats, const VkSpecializationInfo* constants = nullptr);
-    bool blendsTowardZero(VkRenderPass pass, VkPipelineLayout layout);
+    // Splats behind what was traced, in a pass with a depth buffer, are dropped.
+    // Wrong draws only these, into nothing, to count what must not be among them.
+    // Planted draws the others the same way, to show that the count finds something.
+    enum class Draws { Window, Splats, TracedDepth, SplatsInFront, Wrong, Planted };
+    VkPipeline graphicsPipeline(VkRenderPass pass, VkPipelineLayout layout, const QString& vertex, const QString& color, Draws draws, const VkSpecializationInfo* constants = nullptr);
+    bool blendsTowardZero(VkPipelineLayout layout);
     std::optional<parametric::SplatSet> m_splats;
     struct MemoryPass;
     std::shared_ptr<MemoryPass> m_memoryPass;
@@ -701,7 +705,7 @@ private:
     void findEmissiveLights();  // Scan CSG roots for emissive materials
     void createImage(uint32_t width, uint32_t height, VkFormat format,
                      VkImageUsageFlags usage, VkImage& image, VkDeviceMemory& memory);
-    VkImageView createImageView(VkImage image, VkFormat format);
+    VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
     void transitionImageLayout(VkCommandBuffer cmdBuf, VkImage image,
                                VkImageLayout oldLayout, VkImageLayout newLayout,
                                VkAccessFlags srcAccess, VkAccessFlags dstAccess,
