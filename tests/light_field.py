@@ -9,7 +9,8 @@ import time
 
 import gpu
 
-QUEUE = (8 + 4 * 192) * 4
+BUDGET = 768  # patches in a frame, eight in a workgroup
+QUEUE = (8 + 4 * BUDGET) * 4
 RECORD = struct.Struct("<3fIfIfI")
 GLOSS = struct.Struct("<3fI3ff3fI3fI")
 PATCHES = 262144
@@ -40,7 +41,9 @@ def capture(directory, scene, frames, *extra):
     drawn = int(re.search(r"^Frames: (\d+)", run.stdout, re.M)[1])
     data = dump.read_bytes()
     jobs, y, z, demand, *tiers = struct.unpack_from("<8I", data)
-    assert (jobs, y, z) == (min(192, demand), 1, 1) and demand == sum(tiers)
+    # The projection room gives each patch a workgroup of its own.
+    groups = min(192, demand) if scene == "showcase/radiance-field" else (min(BUDGET, demand) + 7) // 8
+    assert (jobs, y, z) == (groups, 1, 1) and demand == sum(tiers)
 
     if example:
         pending, *counts = struct.unpack_from("<4I", data, GLOSS_QUEUE)
@@ -144,7 +147,7 @@ def capture(directory, scene, frames, *extra):
     if start == QUEUE:
         assert max(r[5] for r in active) >= frames - 1, "field reset during motion"
     batches = sum(r[3] for r in active)
-    print(scene, len(active), "locations,", batches, "batches,", jobs, "pending jobs")
+    print(scene, len(active), "locations,", batches, "batches,", jobs, "pending groups")
     return batches, jobs
 
 
