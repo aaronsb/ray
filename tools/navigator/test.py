@@ -16,7 +16,7 @@ import painters
 import wells
 from bodies import System
 from painters import Figure
-from scope import KINDS, Scope, cuts, hatch, kind_of
+from scope import KINDS, Scope, cuts, draw_body, hatch, kind_of
 
 HERE = Path(__file__).resolve().parent
 KEPT = HERE.parent / "system/kept-190.jsonl"
@@ -170,6 +170,28 @@ class OneFigure(unittest.TestCase):
         self.assertIn("Nothing circles p12.", texts(Scope(kept(), "p12").g))
         with self.assertRaisesRegex(ValueError, "p99"):
             Scope(kept(), "p99")
+
+    def test_the_bands_of_a_giant_follow_its_equator(self):
+        def bands(tilt, radius=40):
+            g = Figure(100, 100)
+            draw_body(g, system(body("p", "planet", "s", tilt=tilt, **{"class": value("giant")})).bodies[0], 50, 50, radius)
+            lit = np.asarray(g.pixels()).max(-1) > 60
+            inside = np.hypot(*np.mgrid[-50:50, -50:50]) < radius - 3
+            return lit & inside
+
+        def starts(lit):  # how often a line begins along the middle
+            return (np.diff(lit.astype(int)) > 0).sum()
+
+        level, upright = bands(0), bands(90)
+        self.assertEqual((starts(level[:, 50]), starts(upright[50])), (5, 5))
+        self.assertEqual((starts(level[45]), starts(upright[:, 45])), (0, 0))
+        self.assertGreater((level != bands(30)).sum(), 200)
+        # The right end goes down with a tilt to the right, as the axis and the rings do.
+        slanted = bands(30)
+        self.assertTrue(slanted[50 + round(20 * math.tan(math.radians(30))) - 1:, 70][:3].any())
+        # Upside down looks like the right way up, and a small body has fewer bands.
+        self.assertTrue((bands(180) == level).all())
+        self.assertEqual(starts(bands(0, 10)[:, 50]), 3)
 
     def test_every_kind_has_a_hatching_of_its_own(self):
         drawn = {}

@@ -92,8 +92,10 @@ def strokes(g, x, y, n, way, step, color, inside, *shape):
         g.line(x + a, y + b, x + c, y + d, color)
 
 
-def hatch(g, x, y, radius, kind):
-    """Lines of whole pixels inside of a circle, so that both painters show the same."""
+def hatch(g, x, y, radius, kind, equator=0):
+    """Lines of whole pixels inside of a circle, so that both painters show the same.
+
+    The bands of a giant follow its equator, which leans by so many radians. The orbits tab has them at the same places."""
     x, y, n = round(x), round(y), int(radius)
     gap = 6 if radius > 12 else 4
     if radius < 5:
@@ -108,10 +110,11 @@ def hatch(g, x, y, radius, kind):
         slanted(1, gap + 2, radius - 1)
         slanted(-1, gap + 2, radius - 1)
     elif kind == "giant":
-        for v in range(-n, n + 1):
-            half = int(math.sqrt(max(0, (radius - 1) ** 2 - v * v)))
-            if v % gap == 0 and half:
-                g.line(x - half, y + v, x + half, y + v, kind)
+        c, s = math.cos(equator), math.sin(equator)
+        for share in (-.72, -.36, 0, .36, .72) if radius > 12 else (-.6, 0, .6):
+            up = share * radius
+            half = math.sqrt((radius - 1) ** 2 - up * up)
+            g.line(x + s * up - c * half, y - c * up - s * half, x + s * up + c * half, y - c * up + s * half, kind)
     elif kind == "hull":
         g.path(ring(x, y, round(radius * .6)), kind)
         slanted(1, gap, radius * .6 - 1)
@@ -138,7 +141,7 @@ def arrow_left(g, x, y):
 def draw_body(g, body, x, y, radius, invented=False):
     kind, dash = kind_of(body), INVENTED if invented else None
     g.path(ring(x, y, radius), kind, dash, kind + " tint")
-    hatch(g, x, y, radius, kind)
+    hatch(g, x, y, radius, kind, lean(body))
     if keeps_air(body) and radius >= 5:
         g.path(ring(x, y, radius + 3), kind, dash)
     if kind == "star":
