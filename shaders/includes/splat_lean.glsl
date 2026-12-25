@@ -18,4 +18,8 @@ vec3 splatLean(vec2 across, float xx, float xy, float yy, float deep) {
     if (d <= 0.) return vec3(0.);
     return vec3((yy*across.x-xy*across.y)/d,(xx*across.y-xy*across.x)/d,4.*sqrt(max(0.,deep)));
 }
+// How far the middle of a wide sheet lies below the sheet, since the ball bends down
+// on all sides of it. aside: its variance along the ground, both ways together. The
+// second term counts for pieces of more than 1,000 km, as a million kilometers out.
+float bentDown(float aside, float radius) { return aside/(2.*radius)*(1.+aside/(2.*radius*radius)); }
 float leaningDepth(float middle, vec3 lean, vec2 at) { return middle+clamp(lean.x*at.x+lean.y*at.y,-lean.z,lean.z); }

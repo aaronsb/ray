@@ -69,9 +69,10 @@ def balls(directory, views):
             yield picture
 
 
-def disc(picture, size=None):
-    """The pixels well inside of the ball, whose middle is that of the picture. With a size, as so many in a row."""
-    lit = picture.convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
+def disc(picture, size=None, like=None):
+    """The pixels well inside of the ball, whose middle is that of the picture. With a size, as so many in a row, and
+    cut out as from another picture."""
+    lit = (like or picture).convert("L").point(lambda v: 255 if v > 12 else 0).getbbox()
     side = min(lit[2] - lit[0], lit[3] - lit[1]) * .6 / 2
     x, y = picture.width / 2, picture.height / 2
     inside = picture.crop((round(x - side), round(y - side), max(round(x + side), round(x - side) + 1), max(round(y + side), round(y - side) + 1)))
@@ -152,10 +153,11 @@ def test_ground_from_space(directory):
     # ground hid more and more of the clouds before it, which made the ball darker
     # and bluer. The exposure stays the same here.
     pictures = list(balls(directory, ((1e7, 30), (8e7, 240), (7.5e7, 30), (6e8, 240), (6e8, 30), (1e9, 30))))
+    print("pictures of %d x %d pixels" % pictures[0].size)
     # From eight times as far through a lens eight times as long, it is the same
     # picture of the ground.
     for name, near, far in (("80,000", *pictures[:2]), ("600,000", *pictures[2:4])):
-        found = [abs(p - q) for p, q in zip(*(sum(disc(i, 16), ()) for i in (near, far)))]
+        found = [abs(p - q) for p, q in zip(*(sum(disc(i, 16, near), ()) for i in (near, far)))]
         print("from %s km through a long lens: mean difference %.1f" % (name, sum(found) / len(found)))
         assert sum(found) / len(found) < 8, "the ground looks different from afar"
     # The smaller the ball in the picture, the more each pixel holds. Its light stays.
