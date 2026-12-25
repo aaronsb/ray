@@ -31,6 +31,16 @@ def at_once(viewer, path):
         return np.asarray(shot.convert("RGB")).astype(int)
 
 
+def settled(viewer, path):
+    """A picture of a view that is complete. A tile that comes later starts the view anew, and its grass is grainy then."""
+    def complete():
+        figures = re.findall(r"^stats .* waiting (\d+) busy (\d+) ", viewer.output(), re.M)
+        return len(figures) > 8 and all(f == ("0", "0") for f in figures[-8:])  # for 4 s
+
+    viewer.wait(complete, 120)
+    return pixels(viewer, path)
+
+
 def bodies(viewer):
     """What Ray says of each body: how far away it is, how fast, how long since its drop, and whether it rests."""
     told = len(viewer.output())
@@ -88,8 +98,7 @@ def grow(mask, pixels, least=1):
 def test_rest_of_picture(viewer, folder):
     """A ball that rolls must leave alone what neither it nor its shadow touches."""
     picture = folder / "rest.png"
-    time.sleep(8)  # tiles, and the exposure
-    before = pixels(viewer, picture)
+    before = settled(viewer, folder / "rest-before.png")
     viewer.send("drop", "ball")
     # Behind a fast ball its outline must not stay. That is thin, and lies
     # apart from what the ball and its shadow cover.
@@ -163,8 +172,7 @@ def test_trail(viewer, folder):
 
 def test_shadow(viewer, folder):
     picture = folder / "shadow.png"
-    time.sleep(8)  # tiles, and the exposure
-    before = pixels(viewer, picture)
+    before = settled(viewer, folder / "shadow-before.png")
     viewer.send("drop", "box")
     until_rest(viewer)
     dark = shadow(at_once(viewer, picture), before)
@@ -212,7 +220,7 @@ def test_throw(viewer, folder):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
-        with Viewer(meadow(folder)) as viewer:
+        with Viewer(meadow(folder), ["--stats", "log"]) as viewer:
             try:
                 test_rest_of_picture(viewer, folder)
                 test_trail(viewer, folder)
