@@ -92,6 +92,7 @@ const Value& Graph::get(Entry& entry, const std::string& name) {
         Value v = rule.work(ask);
         if (const auto held = entry.limits.find(name); held != entry.limits.end() && k.dice >= 0 && v.is() && !v.isText) v = within(entry, k, rule, held->second), ask.remark = v.note;
         v.origin = k.dice >= 0 ? Origin::Drawn : Origin::Follows, v.number = settled(v.number), v.note = ask.remark;
+        for (double& x : v.list) x = settled(x);
         k.value = std::move(v);
     }
     k.state = 2;
@@ -195,7 +196,7 @@ const Value& Ask::value(Entry& of, const std::string& label, const char* propert
 }
 double Ask::number(Entry& of, const std::string& label, const char* property) {
     const Value& v = value(of, label, property);
-    if (v.isText) throw std::runtime_error(name + " wants a number from " + label + property);
+    if (v.isText || !v.list.empty()) throw std::runtime_error(name + " wants a number from " + label + property);
     return v.is() ? v.number : 0;
 }
 std::vector<Entry*> Ask::ahead(const char* weight, const char* fits) {

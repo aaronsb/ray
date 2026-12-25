@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,8 @@ const char* nameOf(Origin origin);
 struct Value {
     double number = 0;
     std::string text;     // for the few properties that are words
+    std::vector<double> list; // for several numbers at once. What is not finite is written as null
+    std::shared_ptr<const void> whole; // what a module hands on to its other rules, and never writes
     std::string none;     // why there is no such thing, or empty
     std::string note;     // where a relation was used outside of its range, or empty
     std::string beside;   // what else a file says about a stated value, such as its source, word for word
@@ -41,9 +44,10 @@ struct Value {
     Value(double x) : number(x) {}
     Value(const char* word) : text(word), isText(true) {}
     Value(std::string word) : text(std::move(word)), isText(true) {}
+    Value(std::vector<double> numbers) : list(std::move(numbers)) {}
     static Value nothing(std::string why) { Value v; v.none = std::move(why); return v; }
     bool is() const { return none.empty(); }
-    bool same(const Value& o) const { return number == o.number && text == o.text && none == o.none && note == o.note && origin == o.origin; }
+    bool same(const Value& o) const { return number == o.number && text == o.text && list == o.list && none == o.none && note == o.note && origin == o.origin; }
 };
 
 // What somebody knows about a value that nobody measured: at least, at most, or both.
@@ -59,6 +63,7 @@ struct Rule {
     std::string from;                  // the odds or the relation, with its source
     std::function<Value(Ask&)> work;
     std::function<bool(Graph&, Entry&)> shown = {}; // rows that most entries have no use for. Without it a row is always printed
+    std::string part = {};             // rows that take long, printed only if somebody wants this part (Graph::parts)
 };
 struct Kind {
     Kinds bit = 0;
@@ -67,7 +72,7 @@ struct Kind {
     std::string count = {}, letter = {};         // its property that says how many may begin, and their ids: letter and number, after the id of the parent
 };
 struct Unit { std::string property, to, from; double times; }; // property: empty if it holds for all
-struct Column { std::string head, unit; bool left; std::function<std::string(Graph&, Entry&)> cell; };
+struct Column { std::string head, unit; bool left; std::function<std::string(Graph&, Entry&)> cell; std::string part = {}; };
 
 // All that a subject brings along. The names in it are its own.
 struct Module {
@@ -134,6 +139,7 @@ class Graph {
     uint64_t seed;
     std::vector<Statement> statements;
     std::string kept;
+    std::set<std::string> parts;       // of the table that are printed beside the rest
     Entry& root() { return *top; }
     // Worked out once, and kept.
     const Value& get(Entry& entry, const std::string& name);
@@ -162,7 +168,7 @@ class Ask {
     double operator()(const char* property) { return number(entry, "", property); }
     double up(const char* property) { return number(parent(), parent().id + ".", property); }
     double root(const char* property) { return number(graph.root(), graph.root().id + ".", property); }
-    double of(Entry& other, const char* property) { return number(other, other.id + ".", property); }
+    double of(const Entry& of, const char* property) { Entry& other = const_cast<Entry&>(of); return number(other, other.id + ".", property); }
     const Value& value(const char* property) { return value(entry, "", property); }
     const Value& upValue(const char* property) { return value(parent(), parent().id + ".", property); }
     const Value& rootValue(const char* property) { return value(graph.root(), graph.root().id + ".", property); }

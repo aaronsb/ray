@@ -1,5 +1,6 @@
 // The command line of any module.
 #include "graph.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -11,6 +12,8 @@ namespace graph {
 
 static std::string usageOf(const Module& m) {
     const std::string order = "  --" + m.order, pad(order.size() < 19 ? 20 - order.size() : 1, ' ');
+    std::string parts;
+    for (const Rule& r : m.rules) if (!r.part.empty() && parts.find(" " + r.part) == std::string::npos) parts += " " + r.part;
     return m.program + R"( [SEED | -] [options]
   SEED              a whole number, 1 if left out
   -                 reads entries from standard input, one JSON object on a line.
@@ -24,13 +27,14 @@ static std::string usageOf(const Module& m) {
   --why ID.NAME     where one value comes from
   --all             also candidates that found no room, and why
   --rules           the table of all properties
-)";
+)" + (parts.empty() ? "" : "  --with PART       also what takes longer:" + parts + "\n");
 }
 
 int run(const Module& module, int count, char** given) try {
     Read read;
     std::vector<std::string> said, asked;
     std::string at;
+    std::set<std::string> parts;
     bool table = false, ordered = false, all = false, rules = false, keep = false;
     for (int k = 1; k < count; ++k) {
         const std::string a = given[k];
@@ -39,6 +43,11 @@ int run(const Module& module, int count, char** given) try {
         else if (a == "--set") said.push_back(next());
         else if (a == "--keep") keep = true;
         else if (a == "--at") at = next();
+        else if (a == "--with") {
+            const std::string part = next();
+            if (std::none_of(module.rules.begin(), module.rules.end(), [&](const Rule& r) { return !part.empty() && r.part == part; })) throw std::runtime_error("there is no part " + part);
+            parts.insert(part);
+        }
         else if (a == "--why") asked.push_back(next());
         else if (a == "--table") table = true;
         else if (a == "--" + module.order) ordered = true;
@@ -65,6 +74,7 @@ int run(const Module& module, int count, char** given) try {
         read.about = keeping(module, date) + read.about;
     }
     Graph graph(module, read.seed, read.statements, read.kept);
+    graph.parts = parts;
     for (const auto& a : asked) {
         const size_t dot = a.rfind('.');
         if (dot == std::string::npos) throw std::runtime_error(a + ": write it as " + module.example.substr(0, module.example.find('=')));

@@ -16,13 +16,14 @@ A module is one `graph::Module` ([graph.h](graph.h)), filled in C++:
 - **rules:** the table of properties. A row has a name, a unit, the kinds that have it, its odds or relation with the source, and a formula.
 - **there:** the property that says whether an entry is there, or why not. **order** sorts the entries that grow out of one.
 - **placing:** whoever states one of these properties wants the entry to be there, so it goes before all that is drawn.
+- **part:** a rule that takes long can name one. It is printed only with `--with PART`, and worked out whenever another rule asks.
 - **units** that a person may write, a **check** for what contradicts itself, and the **columns** of the table for people.
 
 `graph::run(module, count, given)` is the whole command line.
 
 ## How a formula asks
 
-A formula gets an `Ask` and asks for what it needs: `a("mass")` of its own entry, `a.up("mass")` of the parent, `a.root("age")` of the root, `a.of(other, "mass")` of any other. The answer is worked out then, once. Nobody writes down an order, and a circle is an error. `a.dice()` gives one number from 0 to 1 that depends only on the entry and the property, so a new property moves no old value. A value is drawn if its formula rolled dice, and follows if it did not.
+A formula gets an `Ask` and asks for what it needs: `a("mass")` of its own entry, `a.up("mass")` of the parent, `a.root("age")` of the root, `a.of(other, "mass")` of any other. The answer is worked out then, once. Nobody writes down an order, and a circle is an error. `a.dice()` gives one number from 0 to 1 that depends only on the entry and the property, so a new property moves no old value. A value is drawn if its formula rolled dice, and follows if it did not. It is a number, a word or a list of numbers.
 
 `a.ahead("mass", "fits")` lists the entries beside this one that were settled before it, stated ones first and then the heaviest, as far as they found a place. That is how some give way to others.
 

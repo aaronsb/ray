@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <set>
 #include <stdexcept>
-#include <tuple>
 
 namespace graph {
 namespace {
@@ -125,6 +124,15 @@ Value valueOf(const Module& module, const Rule& rule, const std::string& written
 
 } // namespace
 
+// A value that is there: a number, a word or a list.
+static std::string written(const Value& v, bool quotes) {
+    if (v.isText) return quotes ? quoted(v.text) : v.text;
+    if (v.list.empty()) return shortest(v.number);
+    std::string out;
+    for (const double x : v.list) out += (out.empty() ? "[" : ",") + (std::isfinite(x) ? shortest(x) : "null");
+    return out + "]";
+}
+
 // All entries, or one with its parent and all below it.
 static std::vector<Entry*> seenFrom(Graph& graph, const std::string& at, bool all) {
     std::vector<Entry*> list = graph.entries(all), out;
@@ -146,10 +154,11 @@ std::string asLines(Graph& graph, bool all, const std::string& at) {
         for (const Rule& r : graph.module.rules) {
             if (gone && r.name != graph.module.there && !e->stated.count(r.name) && !e->limits.count(r.name)) continue;
             if (!(r.kinds & e->kind) || (r.shown && !e->limits.count(r.name) && !r.shown(graph, *e))) continue;
+            if (!r.part.empty() && !graph.parts.count(r.part) && !e->stated.count(r.name) && !e->given.count(r.name) && !e->limits.count(r.name)) continue;
             const Value& v = graph.get(*e, r.name);
             out += "," + quoted(r.name) + ":{";
             if (!v.is()) out += "\"value\":null,\"none\":" + quoted(v.none);
-            else out += "\"value\":" + (v.isText ? quoted(v.text) : shortest(v.number));
+            else out += "\"value\":" + written(v, true);
             if (!r.unit.empty()) out += ",\"unit\":" + quoted(r.unit);
             if (!v.note.empty()) out += ",\"note\":" + quoted(v.note);
             out += std::string(",\"origin\":\"") + nameOf(v.origin) + '"' + v.beside;
@@ -283,7 +292,9 @@ std::string cell(Graph& graph, Entry& entry, const char* property, double times)
 }
 
 std::string asTable(Graph& graph, bool byRank, const std::string& at) {
-    const auto& [columns, rank] = std::tie(graph.module.columns, graph.module.rank);
+    const std::string& rank = graph.module.rank;
+    std::vector<Column> columns;
+    for (const Column& c : graph.module.columns) if (c.part.empty() || graph.parts.count(c.part)) columns.push_back(c);
     std::vector<Entry*> list;
     for (Entry* e : seenFrom(graph, at, false)) if (graph.there(*e)) list.push_back(e);
     if (byRank) std::stable_sort(list.begin(), list.end(), [&](Entry* a, Entry* b) { return graph.get(*a, rank).number > graph.get(*b, rank).number; });
@@ -310,7 +321,7 @@ std::string why(Graph& graph, const std::string& id, const std::string& property
     if (!e) throw std::runtime_error("there is no " + id);
     const Value& v = graph.get(*e, property);
     const Rule* rule = graph.module.rule(e->kind, property);
-    std::string out = id + "." + property + " = " + (!v.is() ? "none, " + v.none : v.isText ? v.text : shortest(v.number) + (rule->unit.empty() ? "" : " " + rule->unit)) + "  (" + nameOf(v.origin) + ")\n";
+    std::string out = id + "." + property + " = " + (!v.is() ? "none, " + v.none : written(v, false) + (v.isText || rule->unit.empty() ? "" : " " + rule->unit)) + "  (" + nameOf(v.origin) + ")\n";
     if (v.origin == Origin::Stated) return out + "  somebody stated it\n";
     if (e->given.count(property)) return out + "  drawn once and kept: " + graph.kept + "\n  " + rule->from + "\n";
     out += "  " + rule->from + "\n";
@@ -322,7 +333,7 @@ std::string why(Graph& graph, const std::string& id, const std::string& property
         const size_t dot = a.rfind('.');
         Entry* of = dot == std::string::npos ? e : graph.find(a.substr(0, dot));
         const Value& x = graph.get(*of, a.substr(dot == std::string::npos ? 0 : dot + 1));
-        out += "  asked " + a + " = " + (!x.is() ? "none, " + x.none : x.isText ? x.text : shortest(x.number)) + "\n";
+        out += "  asked " + a + " = " + (!x.is() ? "none, " + x.none : written(x, false)) + "\n";
     }
     return out;
 }
