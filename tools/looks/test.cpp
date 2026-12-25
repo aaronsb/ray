@@ -128,6 +128,8 @@ int main(int, char** argv) {
         check(high(sunOf(night.text), shore) < -16 + .01, "and well below the horizon at night");
         check(place(night.text, "night")[0] == shore, "the night is at the same coast");
         check(std::abs(high(sunOf(night.text), place(night.text, "orbit")[0]) - high(sun, place(day.text, "orbit")[0])) < .01, "the orbit has light at any hour");
+        const auto above = looks::scene(kept, id, scenes, {.sky = true, .place = "orbit"});
+        check(above.text == day.text && above.said.join(" ").contains(QString("stands %1 degrees high over the ground").arg(high(sun, place(day.text, "orbit")[0]), 0, 'f', 0)), "the words about the orbit are those of the orbit");
         check(!looks::scene(kept, id, scenes).text.contains("(distant "), "an older Ray gets no body that it does not know");
         const auto here = standsAt(id);
         double worst = 0, wrong = 0, mirrored = 0;

@@ -123,11 +123,13 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // The orbit is above another coast each time, so that the sun stands as high
     // there as it did in that scene, or as high as it gets.
     static const QRegularExpression orbit(R"(\(viewpoint orbit \(at (\S+) (\S+) (\S+)\) \(target (\S+) (\S+) (\S+)\) \(focal-length 30\) \(key o\)\))");
+    double over = 0; // how high the sun stands below the orbit
     if (const auto m = orbit.match(text); m.hasMatch()) {
         const auto at = [&](int i) { return places::Vec{m.captured(i).toDouble(), m.captured(i + 1).toDouble(), m.captured(i + 2).toDouble()}; };
         const auto eye = fromMiddle(at(1)), to = fromMiddle(at(4));
         const auto below = spotOf(eye);
         const double noon = sky::morning(*made, below, 31.1 * degree), is = std::atan2(now.sun[0], now.sun[2]), east = is - noon;
+        over = sky::seen(now.sun, spotOf(turned(eye, east))).height;
         text.replace(m.captured(0), viewpoint("orbit", turned(eye, east), places::unit(turned(places::operator-(to, eye), east)), 21.8 * degree, "o"));
     }
     if (wish.sky) {
@@ -158,7 +160,10 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     text.replace(m.captured(0), "(sun (azimuth " + plain(std::atan2(sun[0], sun[2]) / degree, 4) + ") (elevation " + plain(std::asin(std::clamp(sun[1], -1., 1.)) / degree, 4) + ") (color " + number(today(3) * seen.red) + " " + number(today(4) * seen.green)
         + " " + number(today(5) * seen.blue) + ") (intensity " + number(today(6) * strength) + ") (ambient " + m.captured(7) + ") (radius " + number(today(8) * size) + ") (haze " + m.captured(9) + "))");
 
-    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", "The place is our choice: a coast " + (dark ? QString("at night, at the hour with most to see in the sky.") : "in the morning, with the sun " + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
+    QStringList said{"Ray's own planet stands in for " + id + ", with its own size, coasts, plants, air and weather.", "The place is our choice: " + (dark ? "a coast at night, at the hour with most to see in the sky."
+        : wish.place == "orbit" ? "in orbit, where the sun stands " + plain(over / degree, 0) + " degrees high over the ground below."
+        : wish.place == "home" ? "a valley, at the hour when the sun stands low at the coast."
+        : "a coast in the morning, with the sun " + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
     said << (now.fixed ? "It always turns one side to " + now.about + "." + (dark ? " So its night is another place than its coast." : "") : "How far " + id + " has turned is made up, as in the orbits.");
     if (strength > seen.strength) said << "The light is drawn stronger than it is, or the picture would be black.";
     if (strength < seen.strength) said << "The light is drawn weaker than it is, or the picture would be white.";
