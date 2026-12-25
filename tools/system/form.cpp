@@ -49,7 +49,7 @@ double toUnit(const std::string& property, const std::string& from, const std::s
 struct Json {
     enum { Null, Number, Text, Object, Other } kind = Null;
     double number = 0;
-    std::string text;
+    std::string text, raw; // raw: as it stood in the file
     std::vector<std::pair<std::string, Json>> members;
     const Json* find(const std::string& name) const { for (const auto& [k, v] : members) if (k == name) return &v; return nullptr; }
 };
@@ -69,7 +69,21 @@ class Reader {
             if (*at != '\\') { out += *at; continue; }
             if (++at == end) break;
             if (*at == 'n') out += '\n'; else if (*at == 't') out += '\t';
-            else if (*at == 'u') { unsigned code = 0; if (end - at < 5 || std::from_chars(at + 1, at + 5, code, 16).ptr != at + 5 || code > 127) wrong("only plain letters can be read"); out += char(code), at += 4; }
+            else if (*at == 'u') {
+                const auto four = [&] { unsigned code = 0; if (end - at < 5 || std::from_chars(at + 1, at + 5, code, 16).ptr != at + 5) wrong("four digits are missing after \\u"); return at += 4, code; };
+                unsigned code = four();
+                if (code >= 0xD800 && code < 0xDC00) { // the first half of a letter that takes two
+                    if (end - at < 3 || at[1] != '\\' || at[2] != 'u') wrong("the second half of a letter is missing");
+                    at += 2;
+                    const unsigned low = four();
+                    if (low < 0xDC00 || low > 0xDFFF) wrong("the second half of a letter is missing");
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                } else if (code >= 0xDC00 && code < 0xE000) wrong("the first half of a letter is missing");
+                if (code < 0x80) out += char(code);
+                else if (code < 0x800) out += char(0xC0 | code >> 6), out += char(0x80 | (code & 63));
+                else if (code < 0x10000) out += char(0xE0 | code >> 12), out += char(0x80 | (code >> 6 & 63)), out += char(0x80 | (code & 63));
+                else out += char(0xF0 | code >> 18), out += char(0x80 | (code >> 12 & 63)), out += char(0x80 | (code >> 6 & 63)), out += char(0x80 | (code & 63));
+            }
             else out += *at;
         }
         if (at == end) wrong("a quote does not end");
@@ -92,7 +106,7 @@ class Reader {
         if (take('{')) {
             v.kind = Json::Object;
             if (take('}')) return v;
-            do { std::string name = word(); if (!take(':')) wrong("a colon is missing"); if (v.find(name)) wrong(name + " stands twice"); v.members.emplace_back(name, value(deep + 1)); } while (take(','));
+            do { std::string name = word(); if (!take(':')) wrong("a colon is missing"); if (v.find(name)) wrong(name + " stands twice"); space(); const char* begin = at; Json x = value(deep + 1); x.raw.assign(begin, at); v.members.emplace_back(name, std::move(x)); } while (take(','));
             if (!take('}')) wrong("a } is missing");
             return v;
         }
@@ -123,9 +137,20 @@ Value valueOf(const Rule& rule, const std::string& written) { // "2 jupiter", ".
 
 } // namespace
 
-std::string asLines(System& system, bool all) {
+// All bodies, or one with what it goes around and all below it.
+static std::vector<Body*> seenFrom(System& system, const std::string& at, bool all) {
+    std::vector<Body*> list = system.bodies(all), out;
+    if (at.empty() || at == "star") return list;
+    const auto it = std::find_if(list.begin(), list.end(), [&](Body* b) { return b->id == at; });
+    if (it == list.end()) throw std::runtime_error("there is no body " + at);
+    out.push_back((*it)->parent);
+    for (Body* b : list) if (b == *it || b->parent == *it) out.push_back(b);
+    return out;
+}
+
+std::string asLines(System& system, bool all, const std::string& at) {
     std::string out;
-    for (Body* b : system.bodies(all)) {
+    for (Body* b : seenFrom(system, at, all)) {
         out += "{\"id\":" + quoted(b->id) + ",\"kind\":\"" + nameOf(b->kind) + '"';
         if (b->parent) out += ",\"parent\":" + quoted(b->parent->id); else out += ",\"seed\":" + std::to_string(system.seed);
         for (const Rule& r : system.table()) {
@@ -136,7 +161,7 @@ std::string asLines(System& system, bool all) {
             else out += "\"value\":" + (v.isText ? quoted(v.text) : shortest(v.number));
             if (!r.unit.empty()) out += ",\"unit\":" + quoted(r.unit);
             if (!v.note.empty()) out += ",\"note\":" + quoted(v.note);
-            out += std::string(",\"origin\":\"") + nameOf(v.origin) + "\"}";
+            out += std::string(",\"origin\":\"") + nameOf(v.origin) + '"' + v.beside + "}";
         }
         out += "}\n";
     }
@@ -156,9 +181,18 @@ Read fromLines(const std::string& text) {
         try {
             const Json j = Reader(one).whole();
             const Json *id = j.find("id"), *parent = j.find("parent"), *kind = j.find("kind");
-            if (!id && (j.find("title") || j.find("sources"))) { out.about += one + "\n"; continue; }
+            if (!id && (j.find("title") || j.find("sources") || j.find("kept"))) { // about the file and no body
+                out.about += one + "\n";
+                if (const Json* when = j.find("kept")) {
+                    if (when->kind != Json::Text || when->text.empty()) throw std::runtime_error("kept needs a date, as in \"kept\":\"2026-12-25\"");
+                    if (!seen.empty()) throw std::runtime_error("kept has to stand before the first body");
+                    const Json* by = j.find("generator");
+                    out.kept = when->text + (by && by->kind == Json::Number ? ", by version " + shortest(by->number) : "");
+                }
+                continue;
+            }
             if (!id || id->kind != Json::Text || id->text.empty()) throw std::runtime_error("a body needs an id");
-            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}};
+            Statement s{id->text, parent ? parent->text : id->text == "star" ? "" : "star", {}, {}};
             const Kind is = s.id == "star" ? Star : s.parent == "star" ? Planet : Moon;
             if (kind && kind->text != nameOf(is)) throw std::runtime_error(s.id + " goes around " + s.parent + ", so it is a " + nameOf(is) + " and no " + kind->text);
             if (!seen.insert(s.id).second) throw std::runtime_error(s.id + " stands twice");
@@ -167,19 +201,25 @@ Read fromLines(const std::string& text) {
                 if (name == "id" || name == "parent" || name == "kind") continue;
                 if (name == "seed" && is == Star) { if (v.kind != Json::Number || v.number < 0 || v.number > 9e15 || v.number != std::floor(v.number)) throw std::runtime_error("a seed is a whole number"); out.seed = uint64_t(v.number); continue; }
                 const Rule* rule = ruleOf(is, name);
+                if (const Json* from = v.find("origin"); !rule && from && from->text == "follows") continue; // a later version may not have it
                 if (!rule) { out.remarks.push_back("line " + std::to_string(line) + ": " + s.id + "." + name + " is not known and left out"); continue; }
                 const Json* origin = v.find("origin");
-                if (origin && origin->text != "stated") continue; // worked out again
+                const bool drawn = origin && origin->text == "drawn" && !out.kept.empty();
+                if (origin && origin->text != "stated" && !drawn) continue; // worked out again
+                auto& values = drawn ? s.given : s.values;
                 const Json &x = v.kind == Json::Object ? (v.find("value") ? *v.find("value") : throw std::runtime_error("no value")) : v, *unit = v.find("unit"), *none = v.find("none");
-                if (x.kind == Json::Null) { if (none) s.values[name] = Value::nothing(none->text); } // null alone: not stated
-                else if (x.kind == Json::Text) s.values[name] = valueOf(*rule, x.text);
-                else if (x.kind == Json::Number) s.values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
+                if (x.kind == Json::Null) { if (none) values[name] = Value::nothing(none->text); } // null alone: not stated
+                else if (x.kind == Json::Text) values[name] = valueOf(*rule, x.text);
+                else if (x.kind == Json::Number) values[name] = x.number * (unit ? toUnit(name, unit->text, rule->unit) : 1);
                 else throw std::runtime_error("this is no value");
+                if (const auto it = values.find(name); it != values.end() && !drawn) for (const auto& [key, x] : v.members)
+                    if (key != "value" && key != "unit" && key != "origin" && key != "none" && key != "note") it->second.beside += "," + quoted(key) + ":" + x.raw;
+                if (const Json* note = drawn ? v.find("note") : nullptr) values[name].note = note->text;
             }
             property.clear();
             // A line of the generator with nothing stated is what the seed gives anyway.
             const bool own = s.id.size() > 1 && s.id[0] == 'p' && s.id.find_first_not_of("0123456789.m", 1) == std::string::npos;
-            if (!s.values.empty() || !(own || is == Star)) out.statements.push_back(std::move(s));
+            if (!s.values.empty() || !out.kept.empty() || !(own || is == Star)) out.statements.push_back(std::move(s));
         } catch (const std::exception& e) {
             throw std::runtime_error("line " + std::to_string(line) + (property.empty() ? "" : ", " + property) + ": " + e.what());
         }
@@ -187,14 +227,17 @@ Read fromLines(const std::string& text) {
     return out;
 }
 
+std::string keeping(const std::string& date) { return "{\"kept\":" + quoted(date) + ",\"generator\":" + std::to_string(version) + "}\n"; }
+
 void state(Read& to, const std::string& said) {
     const size_t is = said.find('='), dot = said.rfind('.', is);
     if (is == std::string::npos || dot == std::string::npos) throw std::runtime_error(said + ": write it as p3.mass=2");
     const std::string id = said.substr(0, dot), name = said.substr(dot + 1, is - dot - 1), value = said.substr(is + 1);
     auto it = std::find_if(to.statements.begin(), to.statements.end(), [&](const Statement& s) { return s.id == id; });
     if (it == to.statements.end()) {
+        if (!to.kept.empty()) throw std::runtime_error(said + ": the kept file has no body " + id);
         const size_t m = id.rfind(".m");
-        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}}), it = to.statements.end() - 1;
+        to.statements.push_back({id, id == "star" ? "" : m == std::string::npos ? "star" : id.substr(0, m), {}, {}}), it = to.statements.end() - 1;
     }
     const Rule* rule = ruleOf(id == "star" ? Star : it->parent == "star" ? Planet : Moon, name);
     if (!rule) throw std::runtime_error(said + ": there is no property " + name);
@@ -213,18 +256,18 @@ std::string three(double x) { // three digits that count
 }
 } // namespace
 
-std::string asTable(System& system, bool byWell) {
+std::string asTable(System& system, bool byWell, const std::string& at) {
     std::vector<Body*> list;
-    for (Body* b : system.bodies()) if (b->kind == Star || system.get(*b, "room").is()) list.push_back(b);
+    for (Body* b : seenFrom(system, at, false)) if (b->kind == Star || system.get(*b, "room").is()) list.push_back(b);
     if (byWell) std::stable_sort(list.begin(), list.end(), [&](Body* a, Body* b) { return system.get(*a, "escape").number > system.get(*b, "escape").number; });
-    std::vector<std::vector<std::string>> rows{{"body", "class", "mass", "radius", "gravity", "escape", "orbit", "period", "day", "tilt", "light", "balance", "air", "moons"},
-                                               {"", "", "Earths", "km", "m/s2", "km/s", "au, km", "days", "hours", "deg", "Earth=1", "K", "", ""}};
+    std::vector<std::vector<std::string>> rows{{"body", "class", "mass", "radius", "gravity", "escape", "orbit", "period", "day", "tilt", "light", "balance", "air", "bar", "water", "moons"},
+                                               {"", "", "Earths", "km", "m/s2", "km/s", "au, km", "days", "hours", "deg", "Earth=1", "K", "", "", "", ""}};
     for (Body* b : list) {
         const auto number = [&](const char* name, double times = 1) { const Value& v = system.get(*b, name); return v.is() ? three(v.number * times) + (v.origin == Origin::Stated ? "!" : "") : std::string("none"); };
         const auto text = [&](const char* name) { return system.get(*b, name).text; };
         std::vector<std::string> r{b->id, text("class"), number("mass"), three(system.get(*b, "radius").number * 6371) + (system.get(*b, "radius").origin == Origin::Stated ? "!" : ""), number("gravity"), number("escape")};
-        if (b->kind == Star) r.insert(r.end(), {"", "", "", "", "", number("temperature"), "", ""});
-        else r.insert(r.end(), {number("orbit", b->kind == Moon ? 1.495978707e8 : 1) + (b->kind == Moon ? " km" : " au"), number("period"), number("day"), number("tilt"), number("light"), number("balance"), text("air"), b->kind == Planet ? number("moons") : ""});
+        if (b->kind == Star) r.insert(r.end(), {"", "", "", "", "", number("temperature"), "", "", "", ""});
+        else r.insert(r.end(), {number("orbit", b->kind == Moon ? 1.495978707e8 : 1) + (b->kind == Moon ? " km" : " au"), number("period"), number("day"), number("tilt"), number("light"), number("balance"), text("air"), system.get(*b, "pressure").is() ? number("pressure") : "", text("water"), b->kind == Planet ? number("moons") : ""});
         rows.push_back(std::move(r));
     }
     std::vector<size_t> wide(rows[0].size());
@@ -235,7 +278,7 @@ std::string asTable(System& system, bool byWell) {
                       s("planets") + " planets from " + s("candidates") + " candidates, frost line at " + s("frost-line") + " au, solids for " + s("solids") + " Earths\n\n";
     for (const auto& r : rows) {
         std::string l;
-        for (size_t k = 0; k < r.size(); ++k) { const std::string pad(wide[k] - r[k].size(), ' '); l += (k ? "  " : "") + (k < 2 || k == 12 ? r[k] + pad : pad + r[k]); }
+        for (size_t k = 0; k < r.size(); ++k) { const std::string pad(wide[k] - r[k].size(), ' '); l += (k ? "  " : "") + (k < 2 || k == 12 || k == 14 ? r[k] + pad : pad + r[k]); }
         l.erase(l.find_last_not_of(' ') + 1);
         out += l + "\n";
     }
@@ -250,6 +293,7 @@ std::string why(System& system, const std::string& id, const std::string& proper
     for (const auto& r : system.table()) if (r.bodies & b->kind && r.name == property) rule = &r;
     std::string out = id + "." + property + " = " + (!v.is() ? "none, " + v.none : v.isText ? v.text : shortest(v.number) + (rule->unit.empty() ? "" : " " + rule->unit)) + "  (" + nameOf(v.origin) + ")\n";
     if (v.origin == Origin::Stated) return out + "  somebody stated it\n";
+    if (b->given.count(property)) return out + "  drawn once and kept: " + system.kept + "\n  " + rule->from + "\n";
     out += "  " + rule->from + "\n";
     if (!v.note.empty()) out += "  note: " + v.note + "\n";
     const auto& known = b->known.at(property);

@@ -38,7 +38,7 @@ System::System(uint64_t seed, std::vector<Statement> said, std::vector<Rule> tab
             if (rows[k].bodies & kind && !index[kind].emplace(rows[k].name, k).second) throw std::runtime_error("Two rules for " + rows[k].name);
     root = std::make_unique<Body>();
     root->id = "star", root->kind = Star, root->seed = keyed(seed, "star");
-    for (const auto& s : statements) if (s.id == "star") root->stated = s.values, root->pinned = true;
+    for (const auto& s : statements) if (s.id == "star") root->stated = s.values, root->given = s.given, root->pinned = true;
 }
 
 const Value& System::get(Body& body, const std::string& name) {
@@ -50,6 +50,8 @@ const Value& System::get(Body& body, const std::string& name) {
     k.state = 1;
     if (const auto it = body.stated.find(name); it != body.stated.end()) {
         k.value = it->second, k.value.origin = Origin::Stated;
+    } else if (const auto was = body.given.find(name); was != body.given.end()) {
+        k.value = was->second, k.value.origin = Origin::Drawn;
     } else {
         Ask ask(*this, body, k, name);
         Value v = rows[row->second].work(ask);
@@ -62,7 +64,7 @@ const Value& System::get(Body& body, const std::string& name) {
 
 const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
     if (body.made || body.kind == Moon) return body.around;
-    const int count = int(get(body, "candidates").number);
+    const int count = kept.empty() ? int(get(body, "candidates").number) : 0;
     const auto add = [&](const std::string& id) {
         auto b = std::make_unique<Body>();
         b->id = id, b->kind = body.kind == Star ? Planet : Moon, b->parent = &body, b->seed = keyed(body.seed, id);
@@ -73,10 +75,10 @@ const std::vector<std::unique_ptr<Body>>& System::around(Body& body) {
         if (s.parent != body.id) continue;
         auto it = std::find_if(body.around.begin(), body.around.end(), [&](const auto& b) { return b->id == s.id; });
         if (it == body.around.end()) add(s.id), it = body.around.end() - 1, (*it)->pinned = true;
-        (*it)->stated = s.values;
+        (*it)->stated = s.values, (*it)->given = s.given;
         // Whoever states what it weighs or where it goes wants it to be there.
         // Another color or another tilt pushes nobody away.
-        for (const char* being : {"room", "mass", "orbit", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
+        for (const char* being : {"room", "mass", "orbit", "period", "eccentricity"}) if (s.values.count(being)) (*it)->pinned = true;
     }
     body.made = true;
     return body.around;
@@ -95,7 +97,7 @@ std::vector<Body*> System::bodies(bool all) {
     };
     for (Body* p : shown(*root)) {
         out.push_back(p);
-        if (get(*p, "room").is()) for (Body* m : shown(*p)) out.push_back(m);
+        if (all || get(*p, "room").is()) for (Body* m : shown(*p)) out.push_back(m);
     }
     return out;
 }
@@ -159,6 +161,11 @@ std::vector<std::string> System::conflicts() {
             continue;
         }
         Body& p = *b->parent;
+        if (b->stated.count("orbit") && b->stated.count("period")) {
+            // Kepler, in years, au and masses of the Sun
+            const double year = std::sqrt(std::pow(number(*b, "orbit"), 3) * 332946 / (number(p, "mass") + number(*b, "mass"))) * 365.25;
+            if (std::abs(number(*b, "period") / year - 1) > .02) out.push_back("orbit and period of " + b->id + " do not fit the mass of " + p.id);
+        }
         if (number(*b, "mass") >= number(p, "mass")) out.push_back(b->id + " outweighs " + p.id);
         const double solid = number(*b, "ice") + number(*b, "iron") + number(*b, "rock");
         if (std::abs(solid - 1) > 1e-4) out.push_back("the solid parts of " + b->id + " do not add up to 1");

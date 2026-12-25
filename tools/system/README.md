@@ -13,7 +13,7 @@ cmake -S tools/system -B build-system && cmake --build build-system
 ctest --test-dir build-system
 ```
 
-`--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
+`--keep` marks the output as kept. `--at p4` prints one body, what it goes around, and all below it. `--rules` prints the table of all properties, `--all` adds the candidates that found no room and the reason, and `--orbit` sorts the table from the star outward.
 
 ## The data
 
@@ -27,8 +27,12 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 - **A name has one unit** for all bodies, so a file can be sorted. `"mass":"2 jupiter"` is turned into that unit when it is read.
 - **Read again,** only what is stated counts, and all else is worked out anew. A bare `"mass":2` is a stated value. A drawn number that was edited but still says `drawn` does not count.
 - **A body with an id of its own** joins the others. `"candidates":0` on a star or a planet keeps generated ones away. `"room":"none"` removes a body.
+- **What else stands beside a stated value,** such as `source`, `error` or `at`, comes out again word for word. The program does not use it.
+- **A stated `period`** gives the orbit, if that is not stated too.
+- **`null` with `none`** states that there is no such thing. An upper or lower limit is something else, and the program does not know limits yet.
 - **What is missing** in a line does not apply to such a body. `null` alone means that nobody stated it.
 - **A note** stands beside a value where its relation was used outside of the range it holds for.
+- **A kept file** has `{"kept":"2026-12-25","generator":3}` as its first line, or `kept` and `generator` beside a title. Its bodies stay as they are, none comes and none goes. A drawn value counts as given and still says `drawn`, and what follows is worked out by the relations of today. So a system that somebody likes survives a new version of the generator, and one value can be stated while the rest stays. [kept-190.jsonl](kept-190.jsonl) is one, written by version 1.
 - **A line with `title` or `sources`** and no `id` is passed on as it came.
 
 ## How it works
@@ -44,10 +48,11 @@ One body stands on each line, as JSON: the star, then each planet from the insid
 
 ## What it leaves out
 
-- Weather, the mix of the air, oceans, plates and life. The warmth is that in balance with the light, without what air keeps.
+- Weather, oceans, plates and life. The warmth is that in balance with the light, without what air keeps.
+- Air has a pressure and three gases: carbon dioxide, methane, and nitrogen for all the rest.
 - Double stars, stars past their main life, and stars that brighten with age.
 - Rings, moons that were caught, and resonances.
-- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, the edges of the disk, the first day, what a body sends back of the light, and the shares of ice.
+- Free choices, not known odds: the number of candidates, masses below 30 Earths, how matter lies in the disk and how much there is, its inner edge, the pressure and mix of the air, the first day, what a body sends back of the light, and the shares of ice.
 - The radius of a planet with a hull of hydrogen may be off by a tenth, and the time until one side faces the star by a factor of ten.
 
 ## Against what is seen
@@ -56,7 +61,7 @@ The test prints these for 10,000 stars.
 
 | | Here | Seen |
 | --- | ---: | --- |
-| Stars of class M, K, G, F, A, in 100 | 83, 11, 3.4, 1.9, .6 | 76, 12, 7.6, 3.0, .6, main sequence nearby ([LeDrew 2001](https://articles.adsabs.harvard.edu/pdf/2001JRASC..95...32L)) |
-| Planets of 1 to 4 Earth radii within 200 days, for each red dwarf | 1.1 | 2.5 ([Dressing and Charbonneau 2015](https://arxiv.org/abs/1501.01623)) |
+| Stars of class M, K, G, F, A, in 100 | 83, 12, 3.3, 1.9, .5 | 76, 12, 7.6, 3.0, .6, main sequence nearby ([LeDrew 2001](https://articles.adsabs.harvard.edu/pdf/2001JRASC..95...32L)) |
+| Planets of 1 to 4 Earth radii within 200 days, for each red dwarf | 1.0 | 2.5 ([Dressing and Charbonneau 2015](https://arxiv.org/abs/1501.01623)) |
 
 So there are too few stars like the Sun by half, and too few planets close to red dwarfs by more than half.

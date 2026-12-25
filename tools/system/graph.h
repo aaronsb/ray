@@ -30,6 +30,7 @@ struct Value {
     std::string text;     // for the few properties that are words
     std::string none;     // why there is no such thing, or empty
     std::string note;     // where a relation was used outside of its range, or empty
+    std::string beside;   // what else a file says about a stated value, such as its source, word for word
     Origin origin = Origin::Follows;
     bool isText = false;
     Value() = default;
@@ -50,6 +51,8 @@ struct Rule {
     std::function<Value(Ask&)> work;
 };
 std::vector<Rule> rules();             // rules.cpp
+// Goes up when odds or relations change, so that a seed gives another system.
+constexpr int version = 3;
 
 struct Body {
     std::string id;
@@ -58,6 +61,7 @@ struct Body {
     uint64_t seed = 0;
     bool pinned = false;               // somebody put it there, so it never gives way
     std::map<std::string, Value> stated;
+    std::map<std::string, Value> given; // drawn once, and kept in a file since
     std::vector<std::unique_ptr<Body>> around; // what goes around it, made when first asked for
     bool made = false;
     struct Known { Value value; int state = 0; double dice = -1; std::vector<std::string> asked; };
@@ -66,11 +70,16 @@ struct Body {
 
 // What somebody states about one body. An id that the seed does not make is a
 // body of its own.
-struct Statement { std::string id, parent; std::map<std::string, Value> values; };
+struct Statement { std::string id, parent; std::map<std::string, Value> values, given; };
 
 class System {
   public:
     System(uint64_t seed, std::vector<Statement> statements = {}, std::vector<Rule> table = rules());
+    // A kept system: its bodies are those of the file and no others, and what was
+    // drawn then counts as given. What follows is worked out by today's relations.
+    // kept says when and by which version, for people.
+    System(uint64_t seed, std::vector<Statement> statements, std::string kept) : System(seed, std::move(statements)) { this->kept = std::move(kept); }
+    std::string kept;
     const std::vector<Rule>& table() const { return rows; }
     Body& star() { return *root; }
     // Worked out once, and kept.
@@ -105,6 +114,8 @@ class Ask {
     Kind kind() const { return body.kind; }
     Kind upKind() const { return body.parent->kind; }
     bool pinned() const { return body.pinned; }
+    // Whether somebody gave this value of the body, so that others can follow from it.
+    bool stated(const char* property) const { return body.stated.count(property) || body.given.count(property); }
     // One number from 0 to 1 for this body and this property, always the same.
     double dice();
     // The heavier neighbors that have room, heaviest first. Stated ones come
@@ -129,11 +140,13 @@ uint64_t mixed(uint64_t x);
 uint64_t keyed(uint64_t seed, const std::string& name);
 
 // form.cpp: how it is written and read. All of it is in that file.
-std::string asLines(System& system, bool all = false);
-std::string asTable(System& system, bool byWell);
+std::string asLines(System& system, bool all = false, const std::string& at = {}); // at: one body, what it goes around, and all below it
+std::string asTable(System& system, bool byWell, const std::string& at = {});
 std::string why(System& system, const std::string& id, const std::string& property);
-struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<std::string> remarks; std::string about; }; // about: lines with a title or sources, as they came
+struct Read { uint64_t seed = 1; std::vector<Statement> statements; std::vector<std::string> remarks; std::string about, kept; };
+// about: lines without a body, such as a title, as they came. kept: see System
 Read fromLines(const std::string& text); // throws a runtime_error that names the line
 void state(Read& to, const std::string& assignment); // body.property=value
+std::string keeping(const std::string& date); // the first line of a kept file
 
 } // namespace graph
