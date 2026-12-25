@@ -92,6 +92,8 @@ The sum over facets leaves out waves that hide each other and light that is mirr
 
 ### The first lake
 
+**The times in this section are old.** They were taken with the corners and triangles of all meshes in video memory, which this version does not do. New ones follow. The figures for grain do not depend on it.
+
 Measured on an RX 7900 XTX at 1833 x 997, with the camera at rest. "Before" is the version in which each pixel sent one ray toward a facet drawn by chance.
 
 | View | Whole frame before | Now | Grain before | Now |
