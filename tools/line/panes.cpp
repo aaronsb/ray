@@ -262,6 +262,7 @@ LinePane::LinePane(Link& link, const Look& look, const QString& program)
 
     entry->history = &link.history;
     entry->escape = [this] { this->link.send("\x1b"); };
+    entry->tidy = [this] { past->clear(); };
     entry->ask = [this](const QString& text) { this->link.send("\t" + text); };
     entry->offer = [this](const QStringList& names) { offer(QJsonArray::fromStringList(names)); };
     connect(entry, &QLineEdit::returnPressed, this, [this] { this->link.send(entry->text()), entry->clear(), entry->back = 0; });

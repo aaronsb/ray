@@ -14,7 +14,6 @@ QString figures(double v) {
     if (size >= 1000 && size < 1e7) return QLocale(QLocale::English, QLocale::UnitedStates).toString(v, 'f', 0); // 690,948
     return QString::number(v, 'g', size < 1000 && size >= 1 ? 4 : 3);
 }
-// A value as a table shows it. A star is measured by the sun, and in km.
 QString shown(const QJsonObject& body, const QString& name) {
     const auto v = body[name].toObject();
     const QJsonValue value = v.value("value");
@@ -39,6 +38,8 @@ QString phrase(const QJsonObject& a, const QJsonObject& b, const QString& name) 
     return name + " " + (x.isDouble() ? shown(a, name) + " to " : QString()) + shown(b, name);
 }
 } // namespace
+
+QString shownValue(const QJsonObject& body, const QString& name) { return shown(body, name); }
 
 void Answer::read(const QString& said) {
     if (said.isEmpty() || !summary.isEmpty()) return;

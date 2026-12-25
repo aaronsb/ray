@@ -164,6 +164,28 @@ def names_from_here():
         assert "earth.mass" in (why := all_of(lines, "refused")[-1]) and " or " in why and len(changed(lines, "bodies")) == 1, why
 
 
+def names_from_unix():
+    """Each does what a word of ours does, and none hides a word of Ray's."""
+    lines = script("ls\nls -la\ncd p4\npwd\nls\ncd m1\ncat\ncd ..\ncd\ncd p4/m2\ncd /\ncat p12\nls p4/\nman cd\nman\n")
+    whole = ["list", "list", "at p4", "where", "list", "at p4.m1", "values", "at p4", "at star", "at p4.m2", "at star", "values p12", "list p4", "help cd", "help"]
+    assert all_of(lines, "line") == whole, all_of(lines, "line")
+    same = script("\n".join(whole) + "\n")
+    assert all_of(lines, "said") == all_of(same, "said"), "a name from Unix does something else than its word"
+    assert [e.get("typed", e["command"]) for e in ended(lines)][:4] == ["ls", "ls -la", "cd p4", "pwd"]
+    where = next(e["summary"] for e in ended(lines) if e["command"] == "where")
+    assert where == "/p4   p4, giant planet, kept-190.jsonl", where
+    values = next(e for e in ended(lines) if e["command"] == "values p12")["details"]
+    assert ["mass", "1.089 earth", "drawn"] in values["rows"] and values["clicks"][0].startswith("why p12."), values["rows"][:3]
+    words = next(e for e in ended(script("list commands\n")))["details"]["rows"]
+    also = {name.split()[0] for _, _, says in words if "Also: " in says for name in says.split("Also: ")[1].rstrip(".").split(", ")}
+    assert also == {"ls", "cd", "pwd", "cat", "man", "history", "exit"} and not also & {row[0] for row in words}, "a name hides a word"
+    assert not {"clear", "find"} & also, "Ray has these, and one of them takes away all bodies"
+    assert all(word in all_of(lines, "said")[-1] for word in ("Also: ls", "Also: cat"))
+    # The end, from wherever somebody asks for it, and the history before it.
+    lines = script("ls\nat p4\nhistory\nexit\n")
+    assert all_of(lines, "line")[-1] == "quit" and ended(lines)[2]["details"]["rows"] == [["list"], ["at p4"]], ended(lines)[2]
+
+
 class Visitor:
     def __init__(self, path, name):
         self.link = socket.socket(socket.AF_UNIX)
@@ -294,6 +316,8 @@ def completes(folder):
         until(lambda: {"changed": "at", "to": "p12"} in one.heard(), "nobody goes to p12")
         assert tab("go ")[1][:3] == ["coast", "orbit", "home"] and tab("go co") == ("go coast", [])
         one.send("at star")
+        assert tab("ls sys") == ("ls systems", []) and tab("cd p1")[1] == tab("at p1")[1] != []
+        assert tab("cat p12") == ("cat p12", []) and tab("man filt") == ("man filter", []) and tab("hist") == ("history", []) and tab("cd") == ("cd ", [])
         # An answer goes on with the word that waits.
         one.send("go")
         until(lambda: any(a.get("asks") == "body" and set(a["options"]) == set(worlds) for a in one.heard()), "go asks for bodies where one cannot go")
@@ -321,7 +345,7 @@ def lists(folder):
         def names(text):
             return [row[0] for row in answer(text)["details"]["rows"]]
 
-        assert tab("list ") == ["systems", "settings", "mappings", "scenes", "commands", "places", "changes"], "the lists that fit do not come first"
+        assert tab("list ") == ["systems", "settings", "mappings", "scenes", "commands", "places", "changes", "history"], "the lists that fit do not come first"
         around = answer("list")
         assert around["summary"] == "10 planets, 4 with air" and around["open"] and around["details"]["columns"][0] == "body", around
         rows = {row[0]: row for row in around["details"]["rows"]}
@@ -337,7 +361,7 @@ def lists(folder):
             assert names("list " + what) == tab(asks) != [], f"list {what} and Tab differ"
         assert answer("list changes")["details"]["rows"] == [["p12.mass", "2 earth"]] and "no list of nothing" in answer("list nothing")["refused"]
         # Each row does what it says.
-        for what in ("changes", "places", "mappings", "commands", "scenes", "systems"):
+        for what in ("changes", "places", "mappings", "commands", "history", "scenes", "systems"):
             click = answer("list " + what)["details"]["clicks"][-1]
             assert "refused" not in answer(click), click
 
@@ -478,7 +502,7 @@ def with_windows(folder):
         whole.type("navigator")
         until(lambda: len(whole.pids("window")) == 2, "no new window")
 
-        whole.run.send_signal(signal.SIGTERM)
+        click.send("exit")  # typed into a window, it ends all of it
         whole.run.wait(10)
         until(lambda: not any(alive(p) for p in whole.pids("ray") + whole.pids("window")), "something stays behind")
 
@@ -736,12 +760,18 @@ def in_a_terminal(pictures):
     shows(b"p4.m1", "Tab shows no names")
     os.write(screen, b"1\r")
     shows(b"> at p4.m1\r\n", "the line is not run")
+    os.write(screen, b"cd ..\r")
+    shows(b"> cd ..\r\n", "it does not show what was typed")
+    shows(b"p4 > ", "the prompt does not say where one is")
+    os.write(screen, b"\x0c")
+    shows(b"\x1b[H\x1b[2J", "Ctrl+L does not empty the terminal")
+    shows(b"p4 > ", "no prompt after that")
     # An answer is short here, and says how one gets all of it.
     os.write(screen, b"state star.mass 0.6 sun\r")
     shows(b"star G to K", "no summary")
-    shows(b"more   show 3", "it does not say how to see the rest")
+    shows(b"more   show 4", "it does not say how to see the rest")
     assert b"-> K" not in seen, "the whole answer stands there as well"
-    os.write(screen, b"show 3\r")
+    os.write(screen, b"show 4\r")
     shows(b"luminosity", "show does not show the values")
     os.write(screen, b"undo\r")
     shows(b"star K to G", "undo has no summary")
@@ -757,6 +787,7 @@ def in_a_terminal(pictures):
 def main():
     by_text()
     names_from_here()
+    names_from_unix()
     in_a_terminal(True)
     in_a_terminal(False)
     for part in (by_socket, completes, lists, entries, with_windows, two_navigators, loading, light, orbits, draws_what_is_missing, killed):

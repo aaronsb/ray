@@ -57,6 +57,14 @@ int main(int argc, char** argv) {
     press(Qt::Key_Down), check(entry.text() == "se", "what one was typing is lost");
     press(Qt::Key_Up);
     press(Qt::Key_Escape), check(entry.text().isEmpty() && entry.rest().isEmpty(), "Escape leaves something behind");
+    // Ctrl+L empties the view and leaves the line alone, also when a click has gone into the history.
+    int tidied = 0;
+    entry.tidy = [&] { ++tidied; };
+    type("at");
+    QKeyEvent clear(QEvent::KeyPress, Qt::Key_L, Qt::ControlModifier, "\f");
+    QApplication::sendEvent(&entry, &clear);
+    entry.eventFilter(nullptr, &clear);
+    check(tidied == 2 && entry.text() == "at", "Ctrl+L does not empty the view, or empties the line");
     printf("%s\n", bad ? "failed" : "The line shows what comes next, and Tab takes it.");
     return bad != 0;
 }

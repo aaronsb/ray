@@ -198,6 +198,7 @@ int main(int argc, char** argv) {
     QTimer rests;
     rests.setSingleShot(true), rests.setInterval(700);
     QJsonObject moving;
+    QString wrote;  // what somebody typed for the entry that begins, if it says something shorter
     QString inside; // the entry whose command speaks now: typed, or of a pane
     const auto print = [&](const QJsonObject& e) {
         const auto by = e["by"].toString();
@@ -226,13 +227,14 @@ int main(int argc, char** argv) {
         // At a terminal, entries stand for all that commands say. A script gets every answer whole.
         if (screen.typing && change.contains("entry")) {
             const auto e = change["entry"].toObject();
+            wrote = e["typed"].toString();
             inside = e["done"].toBool() ? QString() : e["by"].toString().isEmpty() ? "typed" : "pane";
             return answers(e);
         }
         if (screen.typing && (change.contains("said") || change.contains("refused")) && (!inside.isEmpty() || (amount() == "quiet" && !change.contains("refused")))) return;
         if (screen.typing && change.contains("line") && inside == "pane") return;
         if (change.contains("line") && (from != "terminal" || !screen.typing)) screen.say("> " + change["line"].toString() + (from == "terminal" ? QString() : "   (" + from + ")"));
-        else if (change.contains("line")) screen.say("> " + change["line"].toString());
+        else if (change.contains("line")) screen.say("> " + (wrote.isEmpty() ? change["line"].toString() : wrote));
         for (const char* key : {"said", "refused"})
             if (change.contains(key)) screen.say(change[key].toString());
         if (change.contains("picture")) {
@@ -262,6 +264,7 @@ int main(int argc, char** argv) {
     ray.loads = [&](const QJsonObject& how) { hear({{"changed", "loading"}, {"to", how}}), line.showing(); };
     ray.runs = [&](bool now) { hear({{"changed", "running"}, {"to", now}}), line.showing(); };
     line.watched = [&] { return std::any_of(listeners.begin(), listeners.end(), [](const auto* one) { return one->property("name") == "navigator"; }); };
+    line.quit = [&] { QTimer::singleShot(0, &app, &QCoreApplication::quit); }; // once everybody has heard of it
     line.openNavigator = [&]() -> QString {
         if (!server.isListening()) return "There is no socket for it: " + server.errorString();
         windows.push_back(child({}, [&](const QString& how) { hear({{"said", "The navigator " + how}, {"from", "navigator"}}), done(); }));
@@ -321,7 +324,6 @@ int main(int argc, char** argv) {
     QSocketNotifier keyboard(STDIN_FILENO, QSocketNotifier::Read);
     screen.prompt.complete = [&](const std::string& text) { return line.complete(text); };
     const auto one = [&](const QString& text) {
-        if (text.trimmed() == "quit") return app.quit();
         if (!text.trimmed().startsWith('#')) line.take(text, "terminal");
     };
     QObject::connect(&keyboard, &QSocketNotifier::activated, [&] {
@@ -334,6 +336,7 @@ int main(int argc, char** argv) {
         }
         if (screen.typing) {
             if (n == 1 && bytes[0] == 27) return line.cancel("terminal");
+            if (n == 1 && bytes[0] == 12) return printf("\x1b[H\x1b[2J"), screen.draw(); // Ctrl+L
             for (const auto& text : screen.prompt.type({bytes, size_t(n)})) one(QString::fromStdString(text));
             if (!screen.prompt.offers.empty()) {
                 QStringList names;

@@ -46,6 +46,9 @@ class Entries {
     int at = -1, count = 0;
 };
 
+// A value as a table shows it, with its unit. A star is measured by the sun, and in km.
+QString shownValue(const QJsonObject& body, const QString& name);
+
 // Which values of the bodies are others now, as an answer. first: the bodies that
 // matter most. stated: "star.mass" if somebody has just stated it.
 Answer compared(const QJsonArray& before, const QJsonArray& now, const QStringList& first, const QString& stated = {});

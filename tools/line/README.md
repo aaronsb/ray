@@ -31,11 +31,13 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 | `pan COLUMNS` | move along a figure that does not fit |
 | `undo` | take back the last change |
 | `show [NUMBER]` | all that an answer holds, by the number behind it, or the last one that has more to say |
-| `list [WHAT]` | what is here: what circles the body, or `places`, `systems`, `settings`, `mappings`, `changes`, `scenes`, `commands`. With a body, what circles that one |
+| `list [WHAT]` | what is here: what circles the body, or `places`, `systems`, `settings`, `mappings`, `changes`, `scenes`, `history`, `commands`. With a body, what circles that one |
 | `go BODY PLACE` | send Ray to a place on a body with ground |
 | `set [NAME VALUE]` | how the navigator looks and what it tells Ray, kept for the next time |
 | `navigator` | open a window. There can be several |
 | `ray COMMAND` | a command of Ray |
+| `where` | the body one looks at, with the way to it: `/p4/m1` |
+| `values [BODY]` | all values of a body, and where each comes from |
 | `help [WORD]`, `quit` | |
 
 - **A word that lacks something asks for it.** `state` asks for the body, the property and the value, and the first letters are enough for an answer. A click on a body answers as well. An empty line or Escape ends the question.
@@ -44,6 +46,7 @@ It needs Qt 6 with Network and Widgets. The navigator also needs what [its figur
 - **The history is a script.** Clicks and answers stand in it as whole commands.
 - **Ray's own commands** go through one door: `ray turn 90`. A word that is not one of the above also goes there by itself, such as `scene NAME`, which starts Ray. So neither side has to ask before it takes a new word.
 - **A stated value overrules its cause.** The answer names what it no longer follows from, and what else changed for this body and for the one that Ray shows.
+- **Names from Unix** stand for words of ours: `ls` for `list`, `cd` for `at` (alone, it goes to the star), `pwd` for `where`, `cat` for `values`, `man` for `help`, `history` for `list history`, `exit` for `quit`. The history shows what was typed, and a script gets the full word. `clear` and `find` are words of Ray. Ctrl+L empties the view of the history, and nothing else changes.
 - **A list can be clicked.** Each row of `list` stands for a command, such as `at p4` or `load 1797`. Its names are those that Tab offers for the same thing.
 - **A filter** has conditions such as `class=ice`, `mass>1` and `air`, in the usual unit of a value. A name alone means that a body has some of it. A word such as `ice` finds `ice and rock` too, unless a body has just that word. The table leaves out what the filter holds back.
 - **Filter and position belong to the view.** Everybody sees the same, and `undo` leaves them alone.

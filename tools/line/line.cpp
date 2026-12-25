@@ -56,7 +56,7 @@ Line::Line() {
              next.at = here->parent;
              return change(next, said);
          }},
-        {"list", "list [WHAT]", "What is here: what circles the body. Or places, systems, settings, mappings, changes, scenes, commands. With a body, what circles that one.", none,
+        {"list", "list [WHAT]", "What is here: what circles the body. Or places, systems, settings, mappings, changes, scenes, history, commands. With a body, what circles that one.", none,
          [this](const QStringList& w, QString& said) { return list(w.value(1), said); },
          [this](const QStringList& w, const QString& start) { return w.size() > 1 ? QStringList() : start.isEmpty() ? listsHere() : listsHere() + idsFromHere(); }},
         {"go", "go BODY PLACE", "Send Ray to a place on a body.",
@@ -242,6 +242,16 @@ Line::Line() {
              before.pop_back();
              return {};
          }},
+        {"where", "where", "The body that one looks at, from where short names go, with the way to it.", none,
+         [this](const QStringList&, QString& said) -> QString {
+             QString way;
+             for (const auto* b = body(state.at); b && !b->parent.isEmpty(); b = body(b->parent)) way = "/" + b->id.section('.', -1) + way;
+             said = (way.isEmpty() ? "/" : way) + "   " + state.at + ", " + what(*body(state.at)) + (state.file.isEmpty() ? ", seed " : ", ") + state.seed.section('/', -1);
+             return {};
+         }},
+        {"values", "values [BODY]", "All values of a body, and where each comes from.", none,
+         [this](const QStringList& w, QString& said) { return allValues(w.value(1, state.at), said); },
+         [this](const QStringList& w, const QString&) { return w.size() < 2 ? idsFromHere() : QStringList(); }},
         {"navigator", "navigator", "Open a window with the figure. There can be several.", none,
          [this](const QStringList&, QString&) { return openNavigator ? openNavigator() : "There is no display here."; }},
         {"ray", "ray COMMAND", "A command of Ray, whatever its word. A word that is not one of these goes there by itself.",
@@ -259,6 +269,8 @@ Line::Line() {
              answer.open = true;
              return said.isEmpty() ? w.size() > 1 ? "There is no answer " + w[1] + "." : "No answer has more to say." : QString();
          }},
+        {"quit", "quit", "End the program and its windows.", none,
+         [this](const QStringList&, QString&) { return quit ? quit(), QString() : "Nothing here can end."; }},
         {"help", "help [WORD]", "All words, or one of them. help ray lists those of Ray.", none,
          [this](const QStringList& w, QString& said) -> QString {
              said = help(w.mid(1));
@@ -266,7 +278,7 @@ Line::Line() {
          },
          [this](const QStringList& w, const QString&) { return w.size() < 2 ? offered("commands") : QStringList(); }},
     };
-    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "list"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
+    for (auto& w : words) w.takes = QStringList{"at", "snapshot", "list", "values"}.contains(w.name) ? Takes::Body : QStringList{"state", "why"}.contains(w.name) ? Takes::Value : w.name == "go" ? Takes::Place : Takes::Nothing;
 }
 
 QString Line::prompt() const { return question.isEmpty() ? question : question + choices(asked.options); }
@@ -542,6 +554,28 @@ QString Line::text(const Body& of, const QString& property) {
     return (v["value"].isString() ? v["value"].toString() : QString::number(v["value"].toDouble(), 'g', 4)) + (v.contains("unit") ? " " + v["unit"].toString() : QString()) + ", " + v["origin"].toString();
 }
 
+const std::vector<Line::Alias>& Line::aliases() {
+    static const std::vector<Alias> all{{"ls", "list", ""}, {"cd", "at", "/"}, {"pwd", "where", ""}, {"cat", "values", ""}, {"man", "help", ""}, {"history", "list history", ""}, {"exit", "quit", ""}};
+    return all;
+}
+void Line::unalias(QStringList& all) {
+    if (all.isEmpty()) return;
+    for (const auto& a : aliases())
+        if (a.name == all[0] && !Ray::knows(a.name)) {
+            auto rest = all.mid(1);
+            if (a.name == "ls") rest.removeIf([](const QString& w) { return w.startsWith('-'); }); // the hand types ls -l by itself
+            if (rest.isEmpty() && !a.alone.isEmpty()) rest << a.alone;
+            all = split(a.words) + rest;
+            return;
+        }
+}
+QString Line::helpOf(const Word& word) {
+    QStringList also;
+    for (const auto& a : aliases())
+        if (a.words.section(' ', 0, 0) == word.name) also << a.name + (a.words == word.name ? QString() : " for " + a.words);
+    return word.help + (also.isEmpty() ? QString() : " Also: " + also.join(", ") + ".");
+}
+
 QStringList Line::split(const QString& text) { return text.simplified().split(' ', Qt::SkipEmptyParts); }
 
 // ---- Names, from the body that one looks at
@@ -639,6 +673,7 @@ bool Line::take(const QString& line, const QString& from, const QString& pane) {
     if (!waiting.isEmpty()) {
         if (all.isEmpty()) return cancel(from), true;
         // A whole command ends the one that waits. Anything else is the answer.
+        if (!asked.options.contains(all[0])) unalias(all);
         if (!asked.options.contains(all[0]) && (find(all[0]) || Ray::knows(all[0]))) cancel(from);
         else {
             if (all.size() == 1 && !asked.options.isEmpty())
@@ -650,6 +685,7 @@ bool Line::take(const QString& line, const QString& from, const QString& pane) {
         if (last.isEmpty()) return true;
         text = last, all = split(last);
     }
+    unalias(all);
     const auto trouble = whole(all);
     if (const auto* word = find(all[0]); word && trouble.isEmpty())
         if (const auto next = word->missing(all); !next.question.isEmpty()) {
@@ -733,11 +769,13 @@ bool Line::finish(const QStringList& all, const QString& from, const QString& pa
 QString Line::help(const QStringList& about) const {
     if (about.isEmpty()) {
         QString text;
-        for (const auto& w : words) text += w.usage.leftJustified(28) + w.help + "\n";
+        for (const auto& w : words) text += w.usage.leftJustified(28) + helpOf(w) + "\n";
         return text + "\nA word that lacks something asks for it. An empty line repeats the last command, or ends one that asks. Tab completes.\nhelp ray lists the commands of Ray, which work here too.";
     }
     if (about[0] == "ray") return Ray::help();
-    if (const auto* w = find(about[0])) return w->usage + "\n" + w->help;
+    auto full = about;
+    unalias(full);
+    if (const auto* w = find(full[0])) return w->usage + "\n" + helpOf(*w);
     return Ray::knows(about[0]) ? Ray::help(about.join(' ')) : QString();
 }
 
@@ -747,6 +785,11 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
     const auto head = text.left(cut), start = text.mid(cut);
     // An answer goes on with the command that waits, unless a whole one begins.
     auto done = split(head);
+    if (done.size() == 1 && done[0] != "cd") unalias(done);
+    else if (!done.isEmpty()) { // cd alone goes to the star, and here somebody goes on
+        auto word = done.mid(0, 1);
+        unalias(word), done = word.mid(0, word[0] == "at" ? 1 : word.size()) + done.mid(1);
+    }
     if (!waiting.isEmpty() && (done.isEmpty() || !(find(done[0]) || Ray::knows(done[0])))) done = waiting + done;
     whole(done);
     const auto ofRay = [](const QString& what) {
@@ -777,6 +820,9 @@ std::pair<std::string, std::vector<std::string>> Line::complete(const std::strin
             while (!o.startsWith(common)) common.chop(1);
             like.push_back(o.toStdString());
         }
+    if (like.empty() && done.isEmpty() && !start.isEmpty())
+        for (const auto& a : aliases())
+            if (a.name.startsWith(start)) return {(a.name + (a.name == "cd" || a.name == "cat" || a.name == "man" ? " " : "")).toStdString(), {}};
     if (like.empty()) return {typed, {}};
     if (like.size() > 1) return {(head + common).toStdString(), like};
     // A space, if something has to come next, or can come after the word itself.

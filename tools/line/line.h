@@ -20,6 +20,7 @@ class Line {
     struct Ran { int code = 0; QByteArray out, error; };
     std::function<Ran(const QStringList&, const QByteArray&)> generate; // tools/system with these arguments and this input
     Ray* ray = nullptr;                                 // without it, its words are refused
+    std::function<void()> quit;                         // ends all
     std::function<QString()> openNavigator;             // the same for another window
     std::function<void(const QJsonObject&)> tell;       // one change
     Settings* settings = nullptr;                       // what lasts. Without it, set is refused
@@ -78,6 +79,12 @@ class Line {
         std::function<QStringList(const QStringList&, const QString& start)> more = {};
         Takes takes = Takes::Nothing;
     };
+    // Names that people know from a shell, each for words of ours. They are put in before
+    // anything else reads a line, and never hide a word of Ray's.
+    struct Alias { QString name, words, alone; }; // alone: what follows if nobody says more
+    static const std::vector<Alias>& aliases();
+    static void unalias(QStringList& all);
+    static QString helpOf(const Word& word);  // with its other names
     std::vector<Word> words;
     const Word* find(const QString& name) const;
     State state;
@@ -132,6 +139,7 @@ class Line {
     QStringList listsHere() const;        // those first that have something here
     QString list(const QString& of, QString& said);
     QString around(const QString& id, QString& said);
+    QString allValues(const QString& id, QString& said);
     // Rows as the answer. A click on one sends the command of the same place in clicks.
     void rowsAre(const QString& summary, const QStringList& columns, const std::vector<QStringList>& rows, const QStringList& clicks, int first, QString& said);
     QString change(const State& next, QString& said); // works it out, and keeps it if that went well

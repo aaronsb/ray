@@ -21,7 +21,7 @@ QString distance(const QJsonObject& body) {
 const std::vector<std::pair<QString, QString>>& Line::lists() {
     static const std::vector<std::pair<QString, QString>> all{
         {"places", "where one can go here"}, {"systems", "what load can take"}, {"settings", "with their values and choices"}, {"mappings", "which light becomes which color"},
-        {"changes", "what has been stated"}, {"scenes", "those of Ray"}, {"commands", "all words"}};
+        {"changes", "what has been stated"}, {"scenes", "those of Ray"}, {"history", "what was typed or clicked, as a script"}, {"commands", "all words"}};
     return all;
 }
 
@@ -30,6 +30,7 @@ QStringList Line::offered(const QString& what, const QString& at) const {
     if (what == "systems") return kept().keys();
     if (what == "mappings") return mappings.names();
     if (what == "changes") return state.stated.keys();
+    if (what == "history") return history;
     if (what == "scenes") return Ray::scenesHere();
     if (what == "commands") return names();
     QStringList all;
@@ -41,7 +42,7 @@ QStringList Line::offered(const QString& what, const QString& at) const {
 
 QStringList Line::listsHere() const {
     QStringList all, others;
-    for (const auto& [name, help] : lists()) (name == "places" || name == "changes" ? !offered(name, state.at).isEmpty() : true) ? all << name : others << name;
+    for (const auto& [name, help] : lists()) (name == "places" || name == "changes" || name == "history" ? !offered(name, state.at).isEmpty() : true) ? all << name : others << name;
     return all + others;
 }
 
@@ -55,7 +56,7 @@ void Line::rowsAre(const QString& summary, const QStringList& columns, const std
 }
 
 QString Line::what(const Body& b) const {
-    const auto is = b.data["class"].toObject()["value"].toString();
+    const auto is = b.data["class"].toObject()["value"].toString(); // of rock, ice and rock, or how hot a star is
     return b.kind == "star" ? "star of class " + is : b.kind == "ring" || is.isEmpty() ? b.kind : is + " " + b.kind;
 }
 
@@ -84,6 +85,23 @@ QString Line::around(const QString& id, QString& said) {
     if (air) summary += QString(", %1 with air").arg(air);
     if (back && !says.isEmpty()) summary += ", " + QString::number(back) + " held back by the filter " + filter.text();
     rowsAre(summary, {"body", "kind", "distance", "air", "around it", "go there"}, rows, clicks, int(rows.size()), said);
+    return {};
+}
+
+QString Line::allValues(const QString& id, QString& said) {
+    const auto* b = body(id);
+    if (!b) return "There is no body " + id + ". There are " + ids().join(", ") + ".";
+    std::vector<QStringList> rows;
+    QStringList clicks;
+    int stated = 0;
+    for (const auto& name : properties[b->kind]) {
+        const auto v = b->data[name].toObject();
+        if (v.isEmpty()) continue;
+        const auto origin = v["origin"].toString();
+        stated += origin == "stated";
+        rows.push_back({name, shownValue(b->data, name), origin}), clicks << "why " + id + "." + name;
+    }
+    rowsAre(number(int(rows.size()), "value") + " of " + id + (stated ? QString(", %1 stated").arg(stated) : QString()), {"value", "is", "where from"}, rows, clicks, int(rows.size()), said);
     return {};
 }
 
@@ -122,6 +140,11 @@ QString Line::list(const QString& of, QString& said) {
         for (const auto& n : names) row({n, state.stated[n]}, "why " + n);
         return done((names.isEmpty() ? QString("Nothing has been stated") : number(int(names.size()), "stated value")) + (before.empty() ? "." : ". undo takes back the last of " + number(int(before.size()), "step") + "."), {"value", "stated as"});
     }
+    if (of == "history") {
+        const auto older = names.mid(0, names.size() - 1); // without this one
+        for (const auto& n : older.mid(std::max<qsizetype>(0, older.size() - 100))) row({n}, n);
+        return done(number(int(rows.size()), "command"), {"command"});
+    }
     if (of == "scenes") {
         for (const auto& n : names) row({n}, "scene " + n);
         return done(number(int(names.size()), "scene") + " of Ray", {"scene"}, 12);
@@ -129,7 +152,7 @@ QString Line::list(const QString& of, QString& said) {
     if (of == "commands") {
         for (const auto& n : names) {
             const auto* w = find(n);
-            row({n, w ? w->usage.section(' ', 1) : "", w ? w->help : Ray::help(n).section('\n', 1).simplified().section(". ", 0, 0)}, "help " + n);
+            row({n, w ? w->usage.section(' ', 1) : "", w ? helpOf(*w) : Ray::help(n).section('\n', 1).simplified().section(". ", 0, 0)}, "help " + n);
         }
         return done(number(int(words.size()), "word") + ", and " + QString::number(names.size() - words.size()) + " of Ray", {"word", "takes", "what it does"}, int(words.size()));
     }
