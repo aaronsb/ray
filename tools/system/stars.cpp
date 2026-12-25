@@ -49,6 +49,12 @@ Module make() {
     m.units = {{"", "earth", "sun", 332946}, {"", "earth", "jupiter", 317.8}, {"", "earth", "moon", .0123}, {"", "earth", "kg", 1 / 5.9722e24}, // masses, but for a radius:
                {"radius", "earth", "km", 1 / 6371.}, {"radius", "earth", "sun", 109.076}, {"radius", "earth", "jupiter", 10.97},
                {"", "au", "km", 1 / auInKm}, {"", "day", "hour", 1 / 24.}, {"", "day", "year", 365.25}, {"", "hour", "day", 24}, {"", "hour", "minute", 1 / 60.}, {"", "Gyr", "Myr", 1e-3}};
+    const Range positive{0, HUGE_VAL, true}, some{0, HUGE_VAL}, share{0, 1}, half{0, 180}; // half: a turn, in degrees
+    for (const char* name : {"mass", named::leastMass, "radius", "density", "gravity", "escape", "orbit", "period", "day", "first-day", "sun-day", "lock-time", "luminosity", "temperature", "life", "inner", "outer", "smallest", "largest", "air-weight", "air-height", "warmth"}) m.ranges[name] = positive;
+    for (const char* name : {"age", "light", "balance", "pressure", "volcanoes", "disk", "solids", "gas", "moon-matter", "frost-line", "inner-edge", "outer-edge", "hill", "candidates", "ring-places", "planets", "moons", named::foundPull, named::foundPeriod, "climate-pressure", "climate-carbon-dioxide", "water-hot", "water-cold"}) m.ranges[name] = some;
+    for (const char* name : {"ice", "iron", "rock", "hydrogen", "albedo", "climate-albedo", "cold", "sea", "white", "cloud", "nitrogen", "carbon-dioxide", "methane", "lets-through"}) m.ranges[name] = share;
+    for (const char* name : {"tilt", "inclination", named::view}) m.ranges[name] = half;
+    m.ranges["eccentricity"] = {0, .999};
     m.there = "room", m.order = "orbit";
     // Whoever states what it weighs or where it goes wants it to be there.
     // Another color or another tilt pushes nobody away.

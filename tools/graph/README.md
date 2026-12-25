@@ -17,6 +17,7 @@ A module is one `graph::Module` ([graph.h](graph.h)), filled in C++:
 - **there:** the property that says whether an entry is there, or why not. **order** sorts the entries that grow out of one.
 - **placing:** whoever states one of these properties wants the entry to be there, so it goes before all that is drawn.
 - **part:** a rule that takes long can name one. It is printed only with `--with PART`, and worked out whenever another rule asks.
+- **ranges** of what a person may state, such as a mass above 0. What lies outside is refused with the range.
 - **units** that a person may write, a **check** for what contradicts itself, and the **columns** of the table for people.
 
 `graph::run(module, count, given)` is the whole command line.

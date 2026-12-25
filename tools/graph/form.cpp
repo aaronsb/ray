@@ -110,6 +110,20 @@ class Reader {
     }
 };
 
+// A stated value that can be, or a reason why it cannot.
+Value possible(const Module& module, const Rule& rule, Value v) {
+    if (!v.is()) return v;
+    if (v.isText) {
+        if (!rule.unit.empty()) throw std::runtime_error(rule.name + " wants a number, in " + rule.unit + ", and not " + v.text);
+        return v;
+    }
+    const auto it = module.ranges.find(rule.name);
+    const Range r = it == module.ranges.end() ? Range{} : it->second;
+    if (std::isfinite(v.number) && (r.open ? v.number > r.least && v.number < r.most : v.number >= r.least && v.number <= r.most)) return v;
+    const std::string low = r.open ? "more than " : "at least ", high = r.open ? "less than " : "at most ", unit = rule.unit.empty() ? "" : " " + rule.unit;
+    throw std::runtime_error(rule.name + " cannot be " + shortest(v.number) + unit + (!std::isfinite(v.number) ? "" : ": it has to be " + (std::isfinite(r.least) ? low + shortest(r.least) : "") +
+                             (std::isfinite(r.least) && std::isfinite(r.most) ? " and " : "") + (std::isfinite(r.most) ? high + shortest(r.most) : "")));
+}
 Value valueOf(const Module& module, const Rule& rule, const std::string& written) { // "2 jupiter", ".5", "lost"
     double x = 0;
     const char *a = written.data(), *b = a + written.size();
@@ -249,6 +263,7 @@ Read fromLines(const Module& module, const std::string& text) {
                 else if (x.kind == Json::Text) values[name] = valueOf(module, *rule, x.text);
                 else if (x.kind == Json::Number) values[name] = x.number * (unit ? toUnit(module, name, unit->text, rule->unit) : 1);
                 else throw std::runtime_error("this is no value");
+                if (const auto it = values.find(name); it != values.end() && !drawn) it->second = possible(module, *rule, std::move(it->second));
                 if (const auto it = values.find(name); it != values.end() && !drawn) for (const auto& [key, x] : v.members)
                     if (key != "value" && key != "unit" && key != "origin" && key != "none" && key != "note") it->second.beside += "," + quoted(key) + ":" + x.raw;
                 if (const Json* note = drawn ? v.find("note") : nullptr) values[name].note = note->text;
@@ -285,7 +300,7 @@ void state(const Module& module, Read& to, const std::string& said) {
     }
     const Rule* rule = module.rule(ids.kindOf(id), name);
     if (!rule) throw std::runtime_error(said + ": there is no property " + name);
-    it->values[name] = valueOf(module, *rule, value);
+    it->values[name] = possible(module, *rule, valueOf(module, *rule, value));
 }
 
 // ---- For people
