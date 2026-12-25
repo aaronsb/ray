@@ -15,9 +15,11 @@ class Settings {
         QStringList options; // of its first word, for Tab
         bool quiet = false;  // a window sets it by itself, so it is no command that somebody gave
         std::function<QString(const QStringList& words)> wrong; // a reason, or nothing
+        QString usual;       // what holds as long as nobody has set it
     };
     static const std::vector<Known>& known();
     static const Known* find(const QString& name);
+    static QString holds(const QString& name, const QString& value); // the value, or the usual one
     static QString text(const QString& name, const QString& value); // a short line for people
     // $SPLATIVERSE_SETTINGS, or splativerse in the user's folder for settings.
     static QString usual();

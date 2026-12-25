@@ -30,10 +30,10 @@ QString bytes(const QStringList& w) {
 
 const std::vector<Settings::Known>& Settings::known() {
     static const std::vector<Known> all{
-        {"mode", "mode dark | light | desktop", "The colors of the window. desktop follows the settings there.", {"dark", "light", "desktop"}, false, one({"dark", "light", "desktop"})},
-        {"lines", "lines quiet | summary | all", "How much the command line prints.", {"quiet", "summary", "all"}, false, one({"quiet", "summary", "all"})},
-        {"exposure", "exposure eye | camera | fixed [STOPS]", "How bright Ray's picture is, and what sets it. Each stop doubles or halves the light.", {"eye", "camera", "fixed"}, false, exposure},
-        {"mapping", "mapping NAME", "Which light becomes which color, a file in the folder mappings.", {}, false, name},
+        {"mode", "mode dark | light | desktop", "The colors of the window. desktop follows the settings there.", {"dark", "light", "desktop"}, false, one({"dark", "light", "desktop"}), "desktop"},
+        {"lines", "lines quiet | summary | all", "How much the command line prints.", {"quiet", "summary", "all"}, false, one({"quiet", "summary", "all"}), "summary"},
+        {"exposure", "exposure eye | camera | fixed [STOPS]", "How bright Ray's picture is, and what sets it. Each stop doubles or halves the light.", {"eye", "camera", "fixed"}, false, exposure, "eye"},
+        {"mapping", "mapping NAME", "Which light becomes which color, a file in the folder mappings.", {}, false, name, "eye"},
         {"panes", "panes NAME ...", "The panes that are open.", {}, true, [](const QStringList& w) { return w.isEmpty() ? QString("it takes the names of panes.") : QString(); }},
         {"arrangement", "arrangement", "Where the panes are, as the window says it. Without it they stand as at first.", {}, true, bytes},
         {"window", "window", "Where the window is, as the desktop says it.", {}, true, bytes},
@@ -46,9 +46,13 @@ const Settings::Known* Settings::find(const QString& name) {
     return it == all.end() ? nullptr : &*it;
 }
 
+QString Settings::holds(const QString& name, const QString& value) {
+    const auto* k = find(name);
+    return value.isEmpty() && k ? k->usual : value;
+}
 QString Settings::text(const QString& name, const QString& value) {
     const auto stops = name == "exposure" ? value.section(' ', 1) : QString();
-    return name.left(1).toUpper() + name.mid(1) + ": " + (value.isEmpty() ? "as at first" : value.section(' ', 0, 0)) + (stops.isEmpty() ? "" : ", " + stops + (std::abs(stops.toDouble()) == 1 ? " stop" : " stops"));
+    return name.left(1).toUpper() + name.mid(1) + ": " + holds(name, value).section(' ', 0, 0) + (stops.isEmpty() ? "" : ", " + stops + (std::abs(stops.toDouble()) == 1 ? " stop" : " stops"));
 }
 
 QString Settings::usual() {

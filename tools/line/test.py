@@ -388,6 +388,13 @@ def lists(folder):
         assert tab("list ")[0] == "places" and tab("list ")[4] == "changes" and tab("list se") == [] and tab("list p")[:2] == ["places", "p9"]
         for what, asks in {"places": "go p12 ", "systems": "load ", "settings": "set ", "mappings": "set mapping ", "scenes": "scene ", "commands": "help "}.items():
             assert names("list " + what) == tab(asks) != [], f"list {what} and Tab differ"
+        # A setting says what holds, also if nobody has chosen it.
+        assert [row[1] for row in answer("list settings")["details"]["rows"]] == ["desktop (default)", "summary (default)", "eye (default)", "eye (default)"]
+        answer("set mode dark")
+        assert answer("list settings")["details"]["rows"][0][1] == "dark" and answer("set mode none")["summary"] == "Mode: desktop"
+        one.send("set exposure")
+        until(lambda: any(a.get("prompt") == "set exposure, now eye. To what?" for a in one.heard()), "the question does not say what holds")
+        one.send("")
         assert answer("list changes")["details"]["rows"] == [["p12.mass", "2 earth"]] and "no list of nothing" in answer("list nothing")["refused"]
         # Each row does what it says.
         for what in ("changes", "places", "mappings", "commands", "history", "scenes", "systems"):
@@ -435,7 +442,7 @@ def entries(folder):
             pane.send(f"@light set exposure camera -{k}")
         until(lambda: any(e["command"] == "set exposure camera -5" for e in ended(other.heard())), "a pane's setting does not arrive")
         drag, = ended(other.heard())
-        assert drag["by"] == "light" and drag["summary"] == "exposure camera, -5 stops" and drag["details"]["rows"] == [["exposure", "as at first", "camera -5"]], drag
+        assert drag["by"] == "light" and drag["summary"] == "exposure camera, -5 stops" and drag["details"]["rows"] == [["exposure", "eye", "camera -5"]], drag
         assert drag["details"]["commands"] == ["set exposure camera -5"]
         assert {"line": "set exposure camera -5", "from": "navigator"} in other.heard(), "the mark of the pane stays in the command"
         # A moved view does not come between two settings. Another pane, or somebody who types, does.
