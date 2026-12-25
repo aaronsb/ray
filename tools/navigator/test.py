@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Tests of the navigator. They need Pillow and NumPy, and no browser."""
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, PngImagePlugin
+
+import painters
+import wells
+from bodies import System
+from painters import Figure
+from scope import KINDS, Scope, cuts, hatch, kind_of
+
+HERE = Path(__file__).resolve().parent
+KEPT = HERE.parent / "system/kept-190.jsonl"
+
+
+def value(v, unit=None, origin="follows", **more):
+    return {"value": v, **({"unit": unit} if unit else {}), "origin": origin, **more}
+
+
+def body(id, kind, parent=None, radius=1., escape=11., orbit=1., tilt=20., day=20., year=300., **more):
+    data = {"id": id, "kind": kind, "radius": value(radius, "earth"), "escape": value(escape, "km/s")}
+    if parent:
+        data |= {"parent": parent, "orbit": value(orbit, "au", "drawn"), "tilt": value(tilt, "degree", "drawn"),
+                 "day": value(day, "hour"), "period": value(year, "day")}
+    return data | more
+
+
+def system(*bodies, name="", **about):
+    return System([json.dumps(b) for b in (*([about] if about else []), *bodies)], name)
+
+
+def kept():
+    return System.read(KEPT)
+
+
+def small():
+    """One body with four around it, each of another kind."""
+    return system(body("s", "star", radius=100, escape=600, **{"class": value("G")}),
+                  body("a", "planet", "s", orbit=.5, day=24 * 100, year=100, tilt=0, **{"class": value("rock"), "air": value("lost")}),
+                  body("b", "planet", "s", orbit=1, **{"class": value("rock"), "air": value("can stay")}),
+                  body("c", "planet", "s", orbit=2, radius=3, **{"class": value("hulled"), "air": value("hydrogen")}),
+                  body("d", "planet", "s", orbit=30, radius=11, escape=60, tilt=120, **{"class": value("giant"), "air": value("hydrogen")}),
+                  body("d.m1", "moon", "d", orbit=.003, radius=.3, escape=2, **{"class": value("ice and rock"), "air": value("lost")}))
+
+
+def texts(figure):
+    return [step[3] for step in figure.steps if step[0] == "text"]
+
+
+class Reading(unittest.TestCase):
+    def test_origins_differ_in_signs_and_not_only_in_color(self):
+        b = system(body("a", "planet", "s", mass=value(1, "earth", "stated"), gravity=value(9.8, "m/s2"),
+                        light=None, water={"value": None, "none": "it has no air"}, balance=value(255, "K", note="beyond its range"))).bodies[0]
+        self.assertEqual([b.says(q) for q in ("mass", "gravity", "tilt", "light", "water", "warmth", "balance")],
+                         ["5.97e24", "=9.80", "*20", "not stated", "-", "-", "=255?"])
+
+    def test_wrong_lines_say_where_and_why(self):
+        for line, why in (('{"id":"a"}', "no 'kind'"), ('{"id":"a","kind":"planet","mass":{"value":1,"unit":"pound","origin":"drawn"}}', "pound"),
+                          ('{"id":"a","kind":"planet","mass":{"value":"big","unit":"earth","origin":"drawn"}}', "no number"),
+                          ('{"id":"a","kind":"planet","mass":{"value":1,"unit":"earth","origin":"guessed"}}', "guessed"), ("{", "line 1")):
+            with self.assertRaisesRegex(ValueError, why):
+                System([line])
+        with self.assertRaisesRegex(ValueError, "two bodies"):
+            system(body("a", "planet"), body("a", "planet"))
+
+    def test_a_file_can_neither_steer_the_terminal_nor_leave_the_folder_of_pictures(self):
+        given = system(body("a", "planet", name="A\x1b[2J\u202eB", **{"class": value("rock\x07")}), title="T\x1b]0;x\x07")
+        self.assertEqual((given.bodies[0].name, given.title), ("A\ufffd[2J\ufffdB", "T\ufffd]0;x\ufffd"))
+        self.assertTrue(all(line.isprintable() for line in wells.table(given).splitlines()))
+        for id in ("../a", "/etc/a", "", "a\nb", 7):
+            with self.assertRaisesRegex(ValueError, "no id"):
+                system(body(id, "planet"))
+
+    def test_titles(self):
+        star = body("star", "star", seed=7)
+        self.assertEqual(system(star).title, "Seed 7")
+        self.assertEqual(system(star, name="mine").title, "mine")
+        self.assertEqual(system(star, kept="2026-12-25").title, "Seed 7, kept 2026-12-25")
+        self.assertEqual(system(star, title="Home", kept="2026-12-25").title, "Home")
+
+
+class OneFigure(unittest.TestCase):
+    def test_majors_stand_from_the_inside_out_and_minors_below_them(self):
+        scope = Scope(kept())
+        spots = {p["body"]: p for p in scope.places if p["what"] == "body"}
+        majors = ["p9", "p13", "p5", "p1", "p2", "p12", "p6", "p3", "p4", "p8"]
+        self.assertEqual(sorted(majors, key=lambda b: spots[b]["x"] + spots[b]["width"] / 2), majors)
+        self.assertEqual(sorted(("p4.m1", "p4.m2", "p4.m3"), key=lambda b: spots[b]["y"]), ["p4.m1", "p4.m3", "p4.m2"])
+
+    def test_a_square_stands_below_each_body_of_the_line(self):
+        scope, middles = Scope(kept()), defaultdict(dict)
+        for p in scope.places:
+            if p["what"] in ("body", "plate"):
+                middles[p["what"]][p["body"]] = p["x"] + p["width"] / 2
+        self.assertEqual(len(middles["plate"]), 11)
+        for id, x in middles["plate"].items():
+            self.assertLess(abs(x - middles["body"][id]), 2)
+
+    def test_the_scale_is_true_between_its_cuts(self):
+        system = kept()
+        scope = Scope(system)
+        dots = [step[2] for step in scope.g.steps if step[0] == "mark" and step[1] == "dot"]
+        far = [b.get("distance") for b in scope.majors]
+        ratios = [(dots[i + 1] - dots[i]) / (far[i + 1] - far[i]) for i in range(7)]
+        self.assertLess(max(ratios) / min(ratios), 1.001)
+        self.assertIn("3.09 au", texts(scope.g))
+        self.assertIn("13.9 au", texts(scope.g))
+
+    def test_only_gaps_that_squeeze_the_rest_are_cut(self):
+        self.assertEqual(cuts([1, 2, 3, 4, 40]), [4])
+        self.assertEqual(cuts([1, 2, 3, 4]), [])
+        self.assertEqual(cuts([331, 408, 1196]), [])
+        self.assertEqual(cuts([5]), [])
+
+    def test_sizes_keep_the_relation_that_the_figure_states(self):
+        scope = Scope(kept())
+        big, little = (next(b for b in scope.majors if b.id == id) for id in ("p4", "p12"))
+        self.assertAlmostEqual(scope.size(big) / scope.size(little), (big.get("radius") / little.get("radius")) ** .4)
+        self.assertTrue(any("ten times as large is drawn 2.5 times as large" in t for t in texts(scope.g)))
+
+    def test_any_body_can_stand_at_the_left(self):
+        scope = Scope(kept(), "p4")
+        self.assertEqual([b.id for b in scope.majors], ["p4.m1", "p4.m3", "p4.m2"])
+        self.assertEqual([p["body"] for p in scope.places if p["what"] == "breadcrumb"], ["star", "p4"])
+        self.assertIn("Nothing circles p12.", texts(Scope(kept(), "p12").g))
+        with self.assertRaisesRegex(ValueError, "p99"):
+            Scope(kept(), "p99")
+
+    def test_every_kind_has_a_hatching_of_its_own(self):
+        drawn = {}
+        for kind in KINDS:
+            if kind not in ("air", "none"):  # rock that keeps air has the hatching of rock, and a ring
+                g = Figure(80, 80)
+                hatch(g, 40, 40, 20, kind)
+                drawn[kind] = np.asarray(g.pixels()).max(-1) > 60
+        kinds = list(drawn)
+        for i, a in enumerate(kinds):
+            for b in kinds[:i]:
+                self.assertGreater((drawn[a] != drawn[b]).sum(), 60, (a, b))
+        self.assertEqual([kind_of(b) for b in small().bodies], ["star", "rock", "air", "hull", "giant", "ice"])
+
+    def test_signs_for_turning(self):
+        def strokes(tilt, day):
+            scope = Scope(system(body("s", "star", radius=100), body("a", "planet", "s", tilt=tilt, day=day, year=100)))
+            x, y = scope.xs[0], next(p["y"] + p["height"] / 2 for p in scope.places if p["what"] == "body" and p["body"] == "a")
+            return [[(px - x, py - y) for px, py in step[1]] for step in scope.g.steps
+                    if step[0] == "path" and len(step[1]) == 2 and step[2] == "ink" and all(math.dist(p, (x, y)) < 45 for p in step[1])]
+        upright, over = strokes(0, 20), strokes(180, 20)
+        self.assertGreater(upright[2][1][0], upright[2][0][0])  # the near side moves to the right
+        self.assertLess(over[2][1][0], over[2][0][0])           # and to the left with the axis upside down
+        self.assertTrue(all(x < 0 for stroke in strokes(0, 2400) for x, _ in stroke))  # one sign, toward what it circles
+
+    def test_pictures_fill_their_squares_and_a_guess_shows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Image.new("RGBA", (64, 64), (1, 200, 3, 255)).save(f"{folder}/p6.png")
+            guess = PngImagePlugin.PngInfo()
+            guess.add_text("guessed", "warmth from air, water\x1b")
+            Image.new("RGBA", (64, 64), (0, 0, 0, 0)).save(f"{folder}/p3.png", pnginfo=guess)
+            scope = Scope(kept(), plates=folder)
+        plates = {p["body"]: p for p in scope.places if p["what"] == "plate"}
+        green = np.argwhere((np.asarray(scope.g.pixels()) == (1, 200, 3)).all(-1))
+        self.assertEqual(len(green), (plates["p6"]["width"] - 2) ** 2)
+        self.assertEqual({id for id, p in plates.items() if "guessed" in p}, {"p3"})
+        self.assertTrue(any(t.endswith("Guessed there: warmth from air, water.") for t in texts(scope.g)))
+
+    def test_every_place_on_the_map_can_be_hit(self):
+        for scope in (Scope(kept()), Scope(kept(), "p4"), Scope(small()), Scope(small(), above=True)):
+            made, ids = scope.map(), {b.id for b in scope.system.bodies}
+            for place in made["places"]:
+                x, y = place["x"] + place["width"] // 2, place["y"] + place["height"] // 2
+                on_top = [p for p in made["places"] if p["x"] <= x < p["x"] + p["width"] and p["y"] <= y < p["y"] + p["height"]][-1]
+                self.assertIs(on_top, place)
+                self.assertIn(place.get("body", place.get("before")), ids)
+                self.assertLessEqual(place["x"] + place["width"], made["width"])
+                self.assertLessEqual(place["y"] + place["height"], made["height"])
+
+    def test_the_figure_knows_no_planets(self):
+        code = (HERE / "scope.py").read_text().split('"""', 2)[2]
+        self.assertNotRegex(code, "planet|moon")
+
+
+class Wells(unittest.TestCase):
+    def test_from_the_deepest_to_the_smallest(self):
+        system = kept()
+        order = [b.id for b in system.by_well()]
+        self.assertEqual(order[:5], ["star", "p4", "p6", "p9", "p12"])
+        g = wells.one_row(system)
+        spots = {step[3]: step[1] for step in g.steps if step[0] == "text" and step[3] in order and step[6] == "b"}
+        self.assertEqual(sorted(spots, key=spots.get), order[:16])
+
+    def test_every_value_fits_its_column(self):
+        for system in (kept(), small()):
+            for b in system.bodies:
+                for what in b.values:
+                    self.assertLess(Figure.wide(b.says(what)), (wells.RIGHT - 126) / wells.MOST, (b.id, what))
+
+    def test_lines_between_rows_are_upright_where_nothing_changed(self):
+        def slants(*systems):
+            return [q[0] - p[0] for step in wells.several(systems).steps if step[0] == "path" and len(step[1]) == 2
+                    for p, q in [step[1]] if abs(q[1] - p[1]) == 140]
+        self.assertEqual(slants(small(), small()), [0] * 6)
+        heavier = small()
+        heavier.bodies[2].values["escape"].value *= 2
+        self.assertEqual(sum(abs(s) > 1 for s in slants(small(), heavier)), 1)
+        one, two = system(body("star", "star", seed=1), body("p1", "planet", "star")), system(body("star", "star", seed=2), body("p1", "planet", "star"))
+        self.assertEqual(slants(one, two), [])  # another seed has other bodies, though they have the same names
+
+    def test_what_came_and_went_is_named(self):
+        fewer = small()
+        del fewer.bodies[1]
+        said = texts(wells.several([small(), fewer]))
+        self.assertIn("gone since the row above: a.", said)
+
+    def test_names_do_not_lie_on_each_other(self):
+        widths = [40, 60, 30, 50]
+        places = wells.spread([100, 101, 102, 400], widths, 1256)
+        for i in range(3):
+            self.assertGreaterEqual(places[i + 1] - places[i], (widths[i] + widths[i + 1]) / 2 + 7.99)
+        self.assertAlmostEqual(places[3], 400)
+        self.assertLessEqual(wells.spread([1250, 1251], [60, 60], 1256)[1] + 30, 1256)
+
+
+class Program(unittest.TestCase):
+    def run_it(self, *arguments, text=None):
+        return subprocess.run([sys.executable, str(HERE / "navigator.py"), *arguments], input=text, capture_output=True, text=True, cwd="/")
+
+    def test_a_table_in_a_pipe(self):
+        done = self.run_it(text=KEPT.read_text())
+        self.assertEqual((done.returncode, len(done.stdout.splitlines())), (0, 16 + 3))
+        self.assertTrue(done.stdout.splitlines()[3].startswith("p4 "))
+        cut = subprocess.run(f"'{sys.executable}' '{HERE}/navigator.py' '{KEPT}' | head -2", shell=True, capture_output=True, text=True)
+        self.assertEqual(cut.stderr, "")
+
+    def test_a_picture_with_its_map(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = self.run_it(str(KEPT), "--at", "p4", "--mode", "dark", "--draw", f"{folder}/a", "--map", f"{folder}/a.json")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["a-dark.png", "a.json"])
+            made = json.loads(Path(folder, "a.json").read_text())
+            with Image.open(f"{folder}/a-dark.png") as picture:
+                self.assertEqual(picture.size, (made["width"], made["height"]))
+            self.assertEqual(made["at"], "p4")
+
+    def test_faults_are_one_line(self):
+        for arguments, text in ((["-"], '{"id":"a"}'), (["/no/such/file"], None), ([str(KEPT), "--at", "p99", "--draw", "/tmp/x"], None)):
+            done = self.run_it(*arguments, text=text)
+            self.assertEqual((done.returncode, len(done.stderr.splitlines())), (1, 1), done.stderr)
+
+
+class Painters(unittest.TestCase):
+    def test_text_stays_text(self):
+        g = Figure(100, 40)
+        g.text(5, 20, "<b>&\x1b")
+        self.assertIn("&lt;b>&amp;", g.paper())
+        self.assertEqual(painters.plain("σ ≤ 3°"), "? ? 3 deg")
+
+    def test_a_line_that_turns_slowly_has_one_pixel_in_each_column(self):
+        curve = [(10 + i, 50 + 5 * math.sin(i / 40)) for i in range(200)]
+        columns = [x for x, _ in painters.cells(curve)]
+        self.assertEqual(len(columns), len(set(columns)))
+
+
+if __name__ == "__main__":
+    unittest.main()

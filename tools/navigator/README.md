@@ -1,0 +1,55 @@
+# A navigator for star systems
+
+`navigator.py` shows the bodies that [`system`](../system/README.md) prints: a table in the terminal, or a figure in light and dark. It is a sketch in Python, apart from Ray: no window, no graphics card, and nothing in Ray uses it.
+
+![A star at the left, eleven planets in a line to the right with their moons in columns below them, and a row of pictures](../../docs/media/system-navigator.png)
+
+The pictures in the squares come from `tools/plate`, which stands on the branch `explore/system-plates` for now.
+
+```sh
+cmake -S tools/system -B build-system && cmake --build build-system
+./build-system/system 15046 | tools/navigator/navigator.py                              # a table
+./build-system/system 15046 | tools/navigator/navigator.py --draw a                     # a-dark.png and a-light.png
+./build-system/system 15046 | tools/navigator/navigator.py --at p13 --mode dark --draw b # a planet and its moons
+python3 tools/navigator/test.py
+```
+
+It needs Python with Pillow and NumPy, and `fc-match` to find a serif font. The light picture also needs `chromium`, and `--mode dark` works without it.
+
+## One figure for any scope
+
+The chosen body stands at the left, what circles it in a line to the right from the inside out, and what circles those in columns below. `--at` puts another body at the left and draws the same figure again. The way back up stands in the first line. [scope.py](scope.py) knows a root, majors and minors, and nothing of planets.
+
+- **Kinds** have a color and a hatching. Six colors do not stay apart for everybody, so the hatching and the word in the table carry the kind as well.
+- **Sizes** follow the radius to the power of .4, so ten times as large is drawn 2.5 times as large, in one figure for all bodies.
+- **Distances** stand on a scale above the bodies, and a line leads from each place on it down to the body in its column. The scale is true but for its cuts. The widest gap is cut out if it takes more than 40 % of the scale and squeezes others to less than 30 pixels, and torn edges show where, with the length that is missing.
+- **Signs** at a body: its axis with an arrow for the way the near side moves, or a small triangle if it always turns one side to what it circles, and a second ring if air can stay.
+- **Origin of a value:** a bare one is stated, `*` is drawn from the seed, `=` follows from others. `-` does not apply, and `?` says that a relation was used beyond its range.
+
+`--plates FOLDER` puts pictures into the row of squares, one file `ID.png` for each body. A body without a file keeps an empty square, so pictures may come one after another. A picture with a PNG text named `guessed` gets a broken frame, and the figure says what is guessed. `--above` puts the row over the figure.
+
+`--map FILE` writes what lies where in the picture, for a window that wants to know what somebody clicked: rectangles in pixels with `what` (body, name, plate, breadcrumb or torn) and the id of the body. Later ones lie on top. A cut has `before`, the body behind it, and `cut`, its length in meters.
+
+## For tuning the generator
+
+```sh
+system=./build-system/system; navigator=tools/navigator/navigator.py
+$system 14 > a.jsonl; $system 14 --set p3.mass=30 > b.jsonl
+$navigator a.jsonl b.jsonl --draw c              # below each other, by the speed to escape
+$navigator a.jsonl b.jsonl --on light --draw d   # or by another quantity
+$navigator a.jsonl --by well --draw e            # one row with all values
+```
+
+Between rows of one system a line joins each body with itself, and it stands upright where nothing changed. A line of text names what came and went. `--by well` puts all bodies in one row from the deepest gravity well to the smallest, and `--by orbit` in the order of their orbits. In both, the row holds the 16 bodies with the deepest wells and says how many are left out.
+
+## How it works
+
+- [bodies.py](bodies.py) reads the data and is the only file that knows its form. Text from a file is shown without control characters, and an id cannot lead out of the folder of pictures.
+- [painters.py](painters.py) has a figure as a list of steps with named colors, and two painters: an SVG with thin lines, and whole pixels with the font of [Ray's stats plate](../../src/apps/ray/picture_text.h).
+- [scope.py](scope.py) draws the figure for any scope, and [wells.py](wells.py) the rows.
+
+## What it does not do yet
+
+- There is no window. The figure is a picture, and the map says what was clicked.
+- Rings, a second star, and orbits that are not round are not drawn.
+- At most eight minors stand in a column, and the figure says how many more there are.
