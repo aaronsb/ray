@@ -130,12 +130,6 @@ static void early() {
     check(soon->ready && !later->ready && store.left(TileStore::Pages) == 99998 && store.balance(false) == 1, "early tiles count for no demand");
     frame({a, b, later}, 9), frame({a, b, later}, 9);
     check(later->ready && !soon->ready && store.wanted().size() == 3 && store.left(TileStore::Pages) == 99997, "one that the walk wants as well is a wanted one");
-    // a and b were wanted in frame 1 and there in frame 2. What was foreseen does not count.
-    const float before = store.delay();
-    check(before == 1, "the store knows how many frames a tile takes");
-    auto* c = add(5, 1);
-    frame({a, b, c}, 0), frame({a, b, c}, 0), frame({a, b, c}, 0), frame({a, b, c}, 9), frame({a, b, c}, 9);
-    check(c->ready && store.delay() > before && store.delay() < 2, "and follows it slowly");
 }
 
 // Early tiles leave half of the threads free, for tiles that a view needs.

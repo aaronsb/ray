@@ -208,7 +208,6 @@ bool TileStore::want(Tile& t, const Tile* parent) {
     t.round = round, t.used = now, t.shown = false;
     hurry |= t.early.load(std::memory_order_relaxed) && t.busy;
     t.early.store(false, std::memory_order_relaxed);
-    if (!t.since && !t.made) t.since = now;
     t.parent = parent ? parent->at : Residency::Handle{};
     t.ready = table->state(t.at) == Residency::State::Video;
     asked.push_back(&t);
@@ -219,7 +218,6 @@ bool TileStore::wantEarly(Tile& t) {
     if (t.round == round || barred(t)) return false;
     t.round = round, t.used = now, t.shown = false;
     t.early.store(true, std::memory_order_relaxed);
-    t.foreseen = true;
     t.parent = {};
     t.ready = table->state(t.at) == Residency::State::Video;
     early.push_back(&t);
@@ -289,8 +287,6 @@ TileStore::Tile& TileStore::send(const Residency::Order& o) {
         t.pages = p.pages;
     }
     t.slot = p.slot, t.ready = true, t.refused = false;
-    if (t.since && !t.foreseen) late += (float(now - t.since) - late) * (late > 0 ? 1 / 32.f : 1);
-    t.since = 0;
     return t;
 }
 
