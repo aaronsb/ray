@@ -428,6 +428,19 @@ static void limits(long many) {
     check(s.conflicts().size() == 1, "a radius that follows breaks its limit without a word");
 }
 
+// A period and nothing else, and a body that somebody took away.
+static void sparse(uint64_t seed) {
+    const Read r = fromLines("{\"id\":\"star\",\"seed\":" + std::to_string(seed) + ",\"mass\":\"1 sun\"}\n{\"id\":\"b\",\"period\":365.25}\n{\"id\":\"p1\",\"room\":\"none\",\"tilt\":5}\n");
+    System s(r.seed, r.statements);
+    check(std::abs(s.get(*s.find("b"), "orbit").number - 1) < .005 && s.get(*s.find("b"), "mass").origin == Origin::Drawn, "a stated period alone gives no orbit");
+    const std::string out = asLines(s);
+    const size_t at = out.find("{\"id\":\"p1\"");
+    check(at != std::string::npos && out.substr(at, out.find('\n', at) - at) == "{\"id\":\"p1\",\"kind\":\"planet\",\"parent\":\"star\",\"room\":{\"value\":null,\"none\":\"stated\",\"origin\":\"stated\"},\"tilt\":{\"value\":5,\"unit\":\"degree\",\"origin\":\"stated\"}}", "a body that was taken away leaves more than a short line");
+    const Read b = fromLines(out);
+    System again(b.seed, b.statements);
+    check(asLines(again) == out, "a system with a gap changes when it goes out and in again");
+}
+
 static void refuses() {
     const auto says = [](const std::string& text, const std::string& word) {
         try { fromLines(text); check(false, "this was read without a word: " + text); } catch (const std::exception& e) { check(std::string(e.what()).find(word) != std::string::npos, std::string("wrong words: ") + e.what()); }
@@ -444,7 +457,7 @@ static void refuses() {
 int main(int count, char** given) try {
     const long many = count > 1 ? std::atol(given[1]) : 10000;
     for (long k = 1; k <= many; ++k) keepsRules(uint64_t(k));
-    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k)), keepNow(uint64_t(k)), completeList(uint64_t(k));
+    for (long k = 1; k <= std::max(1l, many / 20); ++k) anyOrder(uint64_t(k)), newProperty(uint64_t(k)), oneCause(uint64_t(k)), outAndIn(uint64_t(k)), farSide(uint64_t(k)), anyRoot(uint64_t(k)), keepNow(uint64_t(k)), completeList(uint64_t(k)), sparse(uint64_t(k));
     refuses(), fromLists(), leastMasses(many), limits(std::max(1l, many / 10));
     check(gone > 0 && stayed > 0, "no planet gave way to a list, or all did");
     { Read r; state(r, "star.found-pull=1"); System s(1, r.statements); check(s.conflicts().size() == 1, "half of a completeness passes without a word"); }

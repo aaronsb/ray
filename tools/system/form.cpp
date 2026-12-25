@@ -153,7 +153,10 @@ std::string asLines(System& system, bool all, const std::string& at) {
     for (Body* b : seenFrom(system, at, all)) {
         out += "{\"id\":" + quoted(b->id) + ",\"kind\":\"" + nameOf(b->kind) + '"';
         if (b->parent) out += ",\"parent\":" + quoted(b->parent->id); else out += ",\"seed\":" + std::to_string(system.seed);
+        // Of a body that is not there, only what was stated: enough to read it again.
+        const bool gone = !all && b->parent && !system.get(*b, "room").is();
         for (const Rule& r : system.table()) {
+            if (gone && r.name != "room" && !b->stated.count(r.name) && !b->limits.count(r.name)) continue;
             if (!(r.bodies & b->kind) || (r.shown && !r.shown(system, *b))) continue;
             const Value& v = system.get(*b, r.name);
             out += "," + quoted(r.name) + ":{";
