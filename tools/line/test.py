@@ -255,6 +255,7 @@ def entries(folder):
     assert "no word nonsense" in wrong["refused"] and "summary" not in wrong
     assert words["open"] and "state BODY.PROPERTY VALUE" in words["details"]["text"]
     assert "p5" in push["summary"], push["summary"]
+    assert ended(script("state p12.mass 2\nundo\n"))[1]["summary"] == "p12 mass 2 earth to 1.089 earth"
     lines = script("state star.mass 0.6 sun\nshow 1\nshow\nshow 99\n", code=1)
     assert "may be liquid" in ended(lines)[1]["details"]["text"]
     assert all_of(lines, "said")[-1].count("\n") > 100 and "no answer 99" in all_of(lines, "refused")[-1]
