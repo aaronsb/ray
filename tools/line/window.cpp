@@ -3,6 +3,7 @@
 #include "figure.h"
 #include "light.h"
 #include "loading.h"
+#include "orbits.h"
 #include "panes.h"
 #include <QAction>
 #include <QApplication>
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
         look.small = was.small, look.large = was.large, look.scale = was.scale;
         const QPalette rest{QColor(look.page)}; // scroll bars and menus
         app.setPalette(rest);
-        const auto sheet = QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, Past, QTreeWidget, QLabel, FigurePane, LightPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
+        const auto sheet = QString("QMainWindow, QDockWidget, QScrollArea, QLineEdit, Past, QTreeWidget, QLabel, FigurePane, LightPane, OrbitsPane, LinePane, ValuesPane { background: %1; color: %2; border: 0 }"
                                   "QLineEdit { placeholder-text-color: %3 } QLabel { color: %5 } QMainWindow::separator { background: %4; width: 1px; height: 1px }"
                                   "QTreeWidget::item:hover { background: %4; color: %2 } QDockWidget::title { background: %4; padding: 3px }"
                                   // The names of panes that lie behind each other, as the figure underlines the body one looks at.
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
     auto* drawing = new FigurePane(link, look, options.value("draw"));
     const QString beside = QFileInfo(options.value("draw")).path() + "/spectrum.py";
     auto* light = new LightPane(link, look, options.isSet("light") ? options.value("light") : beside);
+    auto* space = new OrbitsPane(link, look);
     auto* line = new LinePane(link, look, options.value("draw"));
     auto* values = new ValuesPane(link, look);
     std::vector<QDockWidget*> panes;
@@ -93,6 +95,7 @@ int main(int argc, char** argv) {
     };
     auto* top = pane("Figure", drawing, Qt::TopDockWidgetArea);
     auto* second = pane("Light", light, Qt::TopDockWidgetArea);
+    auto* third = pane("Orbits", space, Qt::TopDockWidgetArea);
     auto* lower = new QWidget;
     auto* order = new QVBoxLayout(lower);
     order->setContentsMargins(0, 0, 0, 0), order->setSpacing(0);
@@ -108,10 +111,11 @@ int main(int argc, char** argv) {
     side->hide();
     // System and light lie behind each other, with their names above them.
     window.setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-    window.tabifyDockWidget(top, second);
-    top->setWindowTitle("system"), second->setWindowTitle("light");
+    window.tabifyDockWidget(top, second), window.tabifyDockWidget(second, third);
+    top->setWindowTitle("system"), second->setWindowTitle("light"), third->setWindowTitle("orbits");
     top->raise();
     QObject::connect(second, &QDockWidget::visibilityChanged, light, [light](bool is) { light->front(is); });
+    QObject::connect(third, &QDockWidget::visibilityChanged, space, [space](bool is) { space->front(is); });
     const auto names = [&] {
         for (auto* bar : window.findChildren<QTabBar*>()) bar->setExpanding(false), bar->setFocusPolicy(Qt::NoFocus);
     };
@@ -183,7 +187,7 @@ int main(int argc, char** argv) {
         QTimer::singleShot(400, &window, [&window, to] { window.restoreState(to); });
     };
     drawing->trouble = light->trouble = [&](const QString& why) { line->note(why); };
-    drawing->more = light->more = line->more = [&](QMenu& menu) {
+    drawing->more = light->more = space->more = line->more = [&](QMenu& menu) {
         auto* arrange = menu.addMenu("Panes");
         for (auto* dock : panes)
             if (dock != below) arrange->addAction(dock->toggleViewAction());
@@ -224,7 +228,7 @@ int main(int argc, char** argv) {
         const bool other = sizes(settings["size"].toString());
         if (!dress(settings["mode"].toString()) && !other) return;
         names(), line->resized(), values->resized(), strip();
-        drawing->draw(), light->draw();
+        drawing->draw(), light->draw(), space->update();
         if (!other) return;
         if (lower->height() < low()) window.resizeDocks({top, below}, {window.height() - low(), low()}, Qt::Vertical);
         if (link.tell) link.tell(QString("{\"size\":%1}").arg(letters::size));

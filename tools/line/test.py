@@ -412,14 +412,14 @@ def two_navigators(folder):
             one.close()
             whole.type("at p4.m1")
             two.follows("p4.m1")
-            until(lambda: two.panes() == ["Figure Light Line"], "a new window does not look as it should")
+            until(lambda: two.panes() == ["Figure Light Orbits Line"], "a new window does not look as it should")
             one = Navigator(folder, "--values")
             one.follows("p4.m1")
-            until(lambda: one.panes() == ["Figure Light Line Values"], "the values do not open")
+            until(lambda: one.panes() == ["Figure Light Orbits Line Values"], "the values do not open")
             until(lambda: one.width("figure") > one.width("values") > 100, "the values take the room of the figure")
             one.close()
             one = Navigator(folder)
-            until(lambda: one.panes() == ["Figure Light Line Values"], "the arrangement is not remembered")
+            until(lambda: one.panes() == ["Figure Light Orbits Line Values"], "the arrangement is not remembered")
             one.follows("p4.m1")
             assert one.shows()[0]["shows"] == "p4.m1", "a new window does not begin where the line stands"
             whole.type("snapshot p4")
@@ -510,6 +510,26 @@ def sizes(folder):
             until(lambda: told(one)[-1] == 1 and one.shows()[-1]["width"] < 1.5 * 960, "the size does not go back", 20)
         finally:
             one.close()
+
+
+def orbits(folder):
+    """The pane with the orbits goes where the line goes. orbits_test.cpp clicks into it."""
+    with Whole(folder) as whole:
+        whole.type("set panes Orbits Line")  # alone, or it lies behind the figure and draws nothing
+        until(lambda: (kept := Path(REMEMBERED.name) / "navigator").exists() and "panes Orbits Line\n" in kept.read_text(), "the line does not keep the panes")
+        one = Navigator(folder)
+        told = lambda: [t for line in Path(one.log.name).read_text().splitlines() if "orbits" in (t := json.loads(line))]
+        shows = lambda at, *bodies: until(lambda: (last := told()[-1:]) and last[0]["orbits"] == at and not last[0]["moving"] and {*bodies} <= {p.get("body") for p in last[0]["places"]}, f"the orbits do not show {at} with {bodies}", 20)
+        try:
+            shows("star", "p12", "p4")
+            whole.type("at p4")
+            shows("p4", "p4.m1")
+            whole.type(f"load {KEPT.with_name('kept-1797.jsonl')}")
+            shows("star", "p16")
+        finally:
+            one.close()
+        whole.type("set panes none"), whole.type("set arrangement none")
+        until(lambda: "panes" not in (Path(REMEMBERED.name) / "navigator").read_text(), "the line does not forget the panes")
 
 
 def draws_what_is_missing(folder):
@@ -649,7 +669,7 @@ def main():
     by_text()
     in_a_terminal(True)
     in_a_terminal(False)
-    for part in (by_socket, entries, with_windows, two_navigators, loading, light, sizes, draws_what_is_missing, killed):
+    for part in (by_socket, entries, with_windows, two_navigators, loading, light, orbits, sizes, draws_what_is_missing, killed):
         with tempfile.TemporaryDirectory() as folder:
             part(Path(folder))
     print("The command line works by text, over its socket, in a terminal and with windows that show what it says.")
