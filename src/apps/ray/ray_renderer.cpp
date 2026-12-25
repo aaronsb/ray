@@ -32,11 +32,6 @@ RayRenderer::RayRenderer(QVulkanWindow* window,
 {
 }
 
-static bool logsFrames() {
-    static const bool on = qEnvironmentVariableIsSet("RAY_LOG_FRAMES");
-    return on;
-}
-
 void RayRenderer::initResources() {
     m_devFuncs = m_window->vulkanInstance()->deviceFunctions(m_window->device());
     printf("Vulkan device: %s\n", m_window->physicalDeviceProperties()->deviceName);
@@ -241,7 +236,7 @@ void RayRenderer::initResources() {
         }
         m_timestampWritten[i] = false;
     }
-    if (m_stats || logsFrames()) createMarkPools();
+    if (m_stats || m_frameLog) createMarkPools();
     // With shaders that the driver knows, the first frame already shows the scene.
     pipelinesReady(500);
 }
@@ -707,6 +702,7 @@ void RayRenderer::startNextFrame() {
     }
     // The first frame of a land takes seconds of its own.
     if (m_land && !std::exchange(m_toldGrowing, true)) return showNotice(QCoreApplication::translate("RayWindow", "Growing the landscape."));
+    m_frameLog.step("scene");
     // Temporary repro hook: force repeated swapchain recreations mid-run
     if (getenv("RAY_TEST_RESIZE") && m_frameIndex > 0 && m_frameIndex % 20 == 0) {
         static const QSize sizes[] = {{1100, 800}, {1920, 1200}, {2400, 1500},
@@ -722,7 +718,6 @@ void RayRenderer::startNextFrame() {
     }
     // Calculate FPS
     qint64 now = m_frameTimer.nsecsElapsed();
-    const bool logFrames = logsFrames();
     const double interval = m_lastFrameTime ? (now - m_lastFrameTime) * 1e-6 : 0;
     // Keep live bodies, tracks and camera at their displayed pose during a menu export.
     const bool advance = !m_bakeView && m_exportPath.isEmpty();
@@ -823,6 +818,7 @@ void RayRenderer::startNextFrame() {
     }
     VkCommandBuffer cmdBuf = m_window->currentCommandBuffer();
     const auto recording = m_frameTimer.nsecsElapsed();
+    m_frameLog.step("begin");
     recordComputeCommands(cmdBuf);
     m_recordedPlace = place(); // only now, since recording can take the camera elsewhere
     m_outdated = false;
@@ -831,10 +827,13 @@ void RayRenderer::startNextFrame() {
     m_totalFrames++;
 
     const auto recorded = m_frameTimer.nsecsElapsed();
+    m_frameLog.step("submit");
     m_window->frameReady();
-    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU.
-    if (logFrames) printf("frame %.2f %.2f %.2f %.2f %.2f %s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
-                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes));
+    m_frameLog.step("between"); // until the next frame, in whose line it shows
+    // Milliseconds: from frame to frame, before recording, recording, submitting, and on the GPU,
+    // which is that of an earlier frame. Then the steps of frame_log.h.
+    if (m_frameLog) printf("frame %.2f %.2f %.2f %.2f %.2f %s%s\n", interval, (recording - now) * 1e-6, (recorded - recording) * 1e-6,
+                          (m_frameTimer.nsecsElapsed() - recorded) * 1e-6, m_gpuFrameMs, qPrintable(m_frameNotes), m_frameLog.take().c_str());
     m_frameNotes.clear();
     if (m_totalFrames == 1) emit static_cast<RayWindow*>(m_window)->firstFrame();
     if (m_capturePending && m_captureFrames && captureProgress() >= m_captureFrames) {
@@ -2641,7 +2640,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     }
 
     QString parts;
-    m_marking = m_markPools[slot] && (m_stats || logsFrames());
+    m_marking = m_markPools[slot] && (m_stats || m_frameLog);
     if (m_marking) {
         auto& marks = m_marks[slot];
         uint64_t at[mostMarks];
@@ -2670,8 +2669,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
         m_frameNotes = QString("land %1 ").arg(part.nsecsElapsed() * 1e-6, 0, 'f', 2);
         part.restart();
     }
+    m_frameLog.step("pick");
     if (m_levelPass) pickLevels();
     if (m_levelPass) reopenView(cmdBuf);
+    m_frameLog.step("tree");
     const auto picked = part.nsecsElapsed();
     if (m_worldTree && (m_meshDirty || m_treeDirty)) recordWorldTree(cmdBuf);
     if (m_worldTree) m_worldTree->recordLamps(cmdBuf);
@@ -2679,6 +2680,7 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     if (m_levelPass) m_frameNotes += QString("pick %1 tree %2").arg(picked * 1e-6, 0, 'f', 2).arg((part.nsecsElapsed() - picked) * 1e-6, 0, 'f', 2);
     m_treeDirty = false;
     m_frameNotes += parts;
+    m_frameLog.step("record");
     uploadMeshInstances(cmdBuf);
     auto& probes = m_field.probes;
     if (m_splatPass && !probes.table.empty()) {
@@ -3007,10 +3009,10 @@ void RayRenderer::recordComputeCommands(VkCommandBuffer cmdBuf) {
     m_devFuncs->vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
         m_pipelineLayout, 0, 1, &m_descriptorSet, 0, nullptr);
     m_devFuncs->vkCmdDraw(cmdBuf, 3, 1, 0, 0);
-    if (logsFrames()) mark(cmdBuf, "present");
+    if (m_frameLog) mark(cmdBuf, "present");
     if (m_statsPlate) {
         drawStats(cmdBuf, pc.width, pc.height);
-        if (logsFrames()) mark(cmdBuf, "plate");
+        if (m_frameLog) mark(cmdBuf, "plate");
     }
     m_devFuncs->vkCmdEndRenderPass(cmdBuf);
 }

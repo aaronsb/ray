@@ -26,7 +26,7 @@ Figures landscape() {
     f.ground = 412, f.forest = 388, f.sky = 96, f.waiting = 12, f.busy = 3, f.workers = 24;
     f.lamps = 38, f.litGround = 1204, f.pixelRays = 212004, f.splatRays = 600120, f.rayBudget = 524288;
     f.spot = Spot{43.6907387, -10.0435876, 500.06, 336.21};
-    f.vram = 3328599654, f.vramBudget = 16320875724, f.ram = 2576980377, f.cpu = 214.6, f.threads = 61;
+    f.vram = 3328599654, f.vramBudget = 16320875724, f.ram = 2576980377, f.tiles = 1181116006, f.tilesBudget = 8000000000, f.cpu = 214.6, f.threads = 61;
     return f;
 }
 // What a room without tiles and trees has.
@@ -55,7 +55,7 @@ int main() {
         std::string all;
         for (const auto& l : lines) all += l + "\n";
         for (const char* part : {"58.9 fps", "median 16.7 ms", "slowest 24.1 ms", "9.80 ms", "smooth 0.40", "1,234,567 drawn", "0.61 px wide", "lat 43.69074", "lon -10.04359", "height 500.1 m", "336.2 m above ground", "5,120 plants", "412 ground",
-                                 "12 waiting", "3 of 24 busy", "38 lamps", "1,204 pieces of lit ground", "212,004 for pixels", "524,288 fit in each", "VRAM 3.1 of 15.2 GiB", "RAM 2.4 GiB", "CPU 215 %", "61 threads"})
+                                 "12 waiting", "hold 1.1 of 7.5 GiB of RAM", "3 of 24 busy", "38 lamps", "1,204 pieces of lit ground", "212,004 for pixels", "524,288 fit in each", "VRAM 3.1 of 15.2 GiB", "RAM 2.4 GiB", "CPU 215 %", "61 threads"})
             CHECK(all.find(part) != std::string::npos);
     }
     // Where the camera is takes one line of a usual terminal, right below the frames.
@@ -79,7 +79,7 @@ int main() {
             std::strtod(value.c_str(), &end);
             CHECK(!*end);
         }
-        CHECK(found["splats"] == "1234567" && found["ray-budget"] == "524288" && found["vram-mib"] == "3174" && found["busy"] == "3");
+        CHECK(found["splats"] == "1234567" && found["ray-budget"] == "524288" && found["vram-mib"] == "3174" && found["tiles-mib"] == "1126" && found["tiles-budget-mib"] == "7629" && found["busy"] == "3");
         CHECK(found["latitude"] == "43.6907387" && found["longitude"] == "-10.0435876" && found["height-m"] == "500.06" && found["above-ground-m"] == "336.21");
         CHECK(logLine(small) == "stats time 0.0 fps 0.0 ram-mib 1024 cpu 1 threads 20");
     }
