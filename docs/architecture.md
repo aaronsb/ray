@@ -17,9 +17,10 @@ and times. This page is about the program around it and its buffers.
 | Parsing | [sexp.h](../src/parametric/scene/sexp.h), [scene_loader.h](../src/parametric/scene/scene_loader.h) | Parse S-expressions, resolve includes and names, evaluate expressions and construct `SceneData` |
 | Motion | [scene_track.h](../src/parametric/scene/scene_track.h), [physics.cpp](../src/apps/ray/physics.cpp) | Sample authored channels and advance the Bullet world |
 | Landscape | [land.h](../src/parametric/land/land.h) | Make ground, plants and distant forest of any tile from a seed |
-| Planet | [planet.h](../src/parametric/land/planet.h), [weather.h](../src/parametric/land/weather.h) | The same for a ball as big as the Earth, and its clouds |
+| Planet | [planet.h](../src/parametric/land/planet.h), [landforms.h](../src/parametric/land/landforms.h), [weather.h](../src/parametric/land/weather.h), [high_clouds.h](../src/parametric/land/high_clouds.h) | The same for a ball as big as the Earth, with continents and a sea, and its clouds and storms |
 | Climate | [climate.h](../src/parametric/land/climate.h), [world_map.h](../src/parametric/land/world_map.h) | Warmth and rain of a place by a simple rule, or from a file that another tool wrote. The viewer does not use it yet, and [worldmap](../tools/worldmap/README.md) draws it |
-| Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them on threads and bring them to the GPU |
+| Live landscape | [live_land.cpp](../src/apps/ray/live_land.cpp) | Choose tiles around the camera, make them and bring them to the GPU |
+| Tiles in memory | [tile_store.h](../src/apps/ray/tile_store.h), [residency.h](../src/apps/ray/residency.h) | Run the threads that make tiles, and decide which tiles stay in video and system memory |
 | Rendering | [ray_renderer.cpp](../src/apps/ray/ray_renderer.cpp) | Prepare geometry, own device resources, record commands and schedule further frames |
 | Commands | [commands.cpp](../src/apps/ray/commands.cpp) | One table of all commands and keys, for the checks, key presses, control labels, help and the [documentation](scene-controls.md#commands-and-keys) |
 | Figures | [stats.h](../src/apps/ray/stats.h), [frame_stats.cpp](../src/apps/ray/frame_stats.cpp) | Collect counts and times, and turn them into text |
@@ -54,6 +55,37 @@ allocations. The compiler reported a drop in Cornell scratch size from
 fell from 9.8 to 3.0 ms for Cornell and from 50.9 to 34.1 ms for the dragon.
 Resolution, scene topology and driver compilation all affect these numbers.
 
+A driver compiles a shader when it has not seen it with the same constants.
+Those depend on what is in the scene, so a new version needs that, and so
+does a scene of a new kind. The whole of `ray.comp` takes about a minute on
+one thread, and a planet adds six smaller variants. Ray asks for all
+pipelines of `ray.comp` and `caustics.comp` side by side on threads of their
+own. If they are not there within half a second, the window opens with a line
+of text and a clock, drawn as filled rectangles because there is no shader
+yet. Those frames do not count for `--frames`, and commands wait for the
+first picture of the scene.
+
+No driver stops halfway, and the device has to outlive the work. Another
+scene is therefore opened only when the shaders are ready. Quitting waits
+for them as well.
+
+On a cold start of the planet the process peaked at 5.4 GB of system memory,
+and at 4.9 GB when the driver knew the shaders.
+
+| From the start to the first picture | One after the other | Side by side | Known shaders |
+| --- | ---: | ---: | ---: |
+| [Cornell box](../scenes/showcase/cornell.scene), RX 7900 XTX with RADV | 31 s | 20 s | 0.2 s |
+| [Planet](../scenes/planet/planet.scene), the same card | 70 s | 47 s | 7 to 13 s |
+| Cornell box, RTX 4060 Ti | 48 s | 53 s | 0.3 s |
+| [Gem Spectrum](../scenes/optics/gem-spectrum.scene), the same card | 98 s | 68 s | 0.3 s |
+| Planet, the same card | 121 s | 117 s | 14 to 18 s |
+| [Box in the meadow](../scenes/planet/cornell-meadow.scene), the same card | 129 s | 96 s | 13 s |
+
+These are single runs beside other work. Ray keeps no store
+of its own. The driver's store has a limit, and shaders that fall out of it
+are compiled again. Mesa takes `MESA_SHADER_CACHE_MAX_SIZE`, NVIDIA
+`__GL_SHADER_DISK_CACHE_SIZE` in bytes.
+
 The [Gaussian rendering pipeline](splats/pipeline.md) accepts one optional
 3DGS PLY. The [splat pass](../src/apps/ray/splat.cpp) projects the capture
 and combines it with native hits using depth. Reflected views and scheduled
@@ -82,12 +114,25 @@ surfaces. The camera still evaluates the full CSG expression.
 
 A `land` or `planet` form in a scene turns on [LiveLand](../src/apps/ray/live_land.h). It takes tiles from a seed to the screen in these steps. The [planet page](planet.md) describes the result, and [How a land grows](how-land-grows.md) the reasons.
 
-1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest and clouds and splits what would look too coarse from the camera. It puts missing tiles on a list.
-2. **Make.** Threads take the tile that looks largest. `LiveLand::make` calls [planet.cpp](../src/parametric/land/planet.cpp), or [land.cpp](../src/parametric/land/land.cpp) for a flat `land`, to make the ground and plants. On a planet, [weather.cpp](../src/parametric/land/weather.cpp) gives the clouds. Then [splat_levels.h](../src/apps/ray/splat_levels.h) merges Gaussians into coarser levels.
-3. **Place.** `LiveLand::place` copies a few finished tiles per frame into fixed slots. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians.
+1. **Choose.** At the start of a frame, `LiveLand::update` walks quadtrees of ground, forest, clouds and high clouds and splits what would look too coarse from the camera. It asks [TileStore](../src/apps/ray/tile_store.h) for all tiles that the view needs, and the store puts missing ones on a list.
+2. **Make.** Threads take the tile that looks largest. `LiveLand::make` calls [planet.cpp](../src/parametric/land/planet.cpp), or [land.cpp](../src/parametric/land/land.cpp) for a flat `land`, to make the ground and plants. On a planet, [weather.cpp](../src/parametric/land/weather.cpp) gives the clouds, and [high_clouds.cpp](../src/parametric/land/high_clouds.cpp) the sheets and storms of a named weather. Then [splat_levels.h](../src/apps/ray/splat_levels.h) merges Gaussians into coarser levels.
+3. **Place.** At the start of the next frame, `TileStore::send` gives finished tiles a place, coarse ones first, for up to 3 ms. `LiveLand::place` copies them there. Each slot of ground has a bottom-level structure of its own, which the GPU builds again for a new tile. Trees and clouds close by are instances of models. Other tiles of forest and clouds go into one large buffer of Gaussians, in [pages](../src/apps/ray/tile_pages.h) of 256.
 4. **Draw maps.** `LiveLand::refreshMaps` has a thread draw the shadows of plants, hills and clouds and the leaves over the ground. When the camera has gone far, the origin of the scene moves together with new maps.
 5. **Pick.** `LevelPass::pick` in [splat.cpp](../src/apps/ray/splat.cpp) decides for each plant between triangles and a level of Gaussians, and [world_tree.cpp](../src/apps/ray/world_tree.cpp) builds one ray tree over the instances that rays need. [lamps.cpp](../src/apps/ray/lamps.cpp) writes the tree of lamps.
-6. **Render.** Pass 30 of [ray.comp](../shaders/ray.comp) lights the air, pass 33 finds [which shader draws which block](how-it-works.md#three-shaders-share-one-picture), and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, pass 34 restores the depth of dispersive glass, and the splat pass draws over the traced picture. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
+6. **Render.** Pass 30 of [ray.comp](../shaders/ray.comp) lights the air, pass 33 finds [which shader draws which block](how-it-works.md#three-shaders-share-one-picture), and the display pass traces ground and triangles. Passes 25 to 29 find, light and prepare the Gaussians in view, passes 31 and 32 send the shadow rays that were asked for, pass 34 restores the depth of dispersive glass, and the splat pass draws over the traced picture. For a land it first writes the traced depth into a depth buffer, so that the card drops hidden splats early, see [traced_depth.glsl](../shaders/includes/traced_depth.glsl). `RAY_COUNT_WRONG=1` counts frames in which that drops something that shows, and `RAY_COUNT_WRONG=planted` proves the count. The shaders are in [levels.glsl](../shaders/includes/field/levels.glsl), [landscape.glsl](../shaders/includes/field/landscape.glsl), [air.glsl](../shaders/includes/field/air.glsl), [clouds.glsl](../shaders/includes/field/clouds.glsl) and [lamps.glsl](../shaders/includes/field/lamps.glsl).
+
+### Which tiles stay
+
+[Residency](../src/apps/ray/residency.h) decides that, from keys and numbers alone. [TileStore](../src/apps/ray/tile_store.h) carries it out, and neither knows Qt or Vulkan.
+
+- **Nothing is dropped because time has passed.** When room is needed, tiles that the view does not need go first, those out of use for longest before the others.
+- **Places on the card come in five kinds:** slots for ground, for whole trees, for single clouds and for small plants, and pages of 256 Gaussians. A tile with pages also takes one of 4,096 anchors. A lack of one never drops another.
+- **What the view needs stays,** and so do the coarsest tiles, which stand in for all others. `RAY_TILE_TRADE=1.5` is a trial: when a kind has no room left, a tile in view gives way to one that looks 1.5 times as large, and the coarser one around it shows instead. It comes back only when the sizes have changed by the square of that. With too little room this gives finer ground and far fewer tiles of clouds, so it stays off until somebody has compared the clouds in flight.
+- **A place is used again** only when the card has finished the last frame that could read it.
+- **A tile that leaves the card** keeps its copy in system memory. It is made again only when that copy had to go too.
+- **System memory** for tiles is a quarter of what is free on the machine, 8 GB at most. Ray looks about once a second, or every three seconds while it draws no frames, and gives memory back when other programs need it. This is a limit for tiles out of use and not for the whole. Tiles that the view needs are always made and always stay, or a machine with little free memory would show coarser land, and a picture for a file would wait forever. On a planet they take about 1.7 GB when every place on the card is in use. `RAY_LAND_MEMORY` sets the limit in megabytes instead. `--stats` shows both figures.
+
+If the view needs more than fits, detail falls: coasts first, then the extra detail in the middle of the picture, then the reach of whole trees. When the middle has no extra detail left, the largest tiles that wait are refused, and the coarser one around them stays.
 
 A window that has just opened stops waiting after 0.6 seconds and shows the tiles it has. A run with `--screenshot` waits for all of them in its first frame, and not for tiles that a moving camera needs later.
 
@@ -146,6 +191,8 @@ header starts with an indirect dispatch command. Each pixel has a 16-byte
 record. With an open pupil the work words hold one mask per 32 horizontal
 pixels followed by the pixel queue. Each row therefore needs an extra
 record for every 32 pixels.
+
+Pictures on surfaces are sampled images in one array at binding 36, with the sampler at 37. The table at 18 tells which of them a material uses. [texture_blocks.h](../src/apps/ray/texture_blocks.h) makes the mip levels and compresses them while a scene loads, colors as BC7 and masks as BC4. A lookup passes the ellipse that the ray covers on the surface, so the sampler picks the right mip level and filters anisotropically on walls at a flat angle. The [texture test](../tests/texture.cpp) runs that part of the shader on the processor against many rays.
 
 For a complete pinhole view with dispersive glass, bit 8 of the display
 flags enables the color gather. The 80-byte material record supplies

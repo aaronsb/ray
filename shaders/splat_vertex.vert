@@ -3,6 +3,7 @@
 struct Splat { vec4 xx; vec2 yy; uint surfaceId; float confidence; uint sh[24]; };
 layout(std430,binding=1) readonly buffer Shapes { Splat shape[]; };
 #include "level_draw.glsl"
+#include "traced_depth.glsl"
 #include "flatten.glsl"
 layout(std430,binding=1) readonly buffer LevelDraws { LevelDraw levelDraw[]; };
 layout(std430,binding=7) readonly buffer Surface { vec4 faceCenter[]; };
@@ -69,7 +70,7 @@ void main() {
     float reach = min(p.w > 1. && live ? 4.2 : 3.34,sqrt(2.*log(max(1.,255.*peak)))+.01);
     uv = reach*(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*2.-1.);
     vec2 offset = mat2(axis,vec2(-axis.y,axis.x))*(size*uv);
-    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),0,1);
+    gl_Position=vec4(2.*(f.at*view.focal+offset)/vec2(view.width,view.height),levels ? splatDepth(floatBitsToUint(z)) : 0.,1);
     if (live) {
         uvec2 rgb;
         if (levels) rgb = levelDraw[id].rgb;

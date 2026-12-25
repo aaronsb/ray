@@ -5,12 +5,14 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 
 from PIL import Image, ImageChops
 
 from images import capture
+import gpu
 from live_splats import Viewer
 from places import planet
 
@@ -201,6 +203,30 @@ def test_cloud_before_glass(directory):
     assert found[-1] < 3, "glass that splits colors shows through a cloud"
 
 
+def test_traced_depth(directory):
+    # The depth buffer drops splats that the comparison in splat_color.frag would
+    # drop too, and no others: under trees, from orbit, in a storm with wide
+    # clouds, and where rays hit nothing.
+    world = MEADOW.with_name("world.inc").resolve()
+    views = {name: MEADOW.with_name(f"{name}.scene").read_text().replace('"world.inc"', f'"{world}"')
+             for name in ("forest", "orbit", "weather-storm")}
+    views["sky"] = re.sub(r"\(camera .*\)", "(camera (at 0 1200 40) (target -30 2200 -120))", views["forest"])
+    for name, count in [(name, "1") for name in views] + [("forest", "planted")]:
+        scene = directory / f"{name}.scene"
+        scene.write_text(views[name])
+        run = subprocess.run(["./build/ray", "--scene", str(scene), "--debug", "--frames", "180", "--screenshot", str(directory / f"{name}.png")],
+                             env=gpu.environment(QT_SCALE_FACTOR="0.6", RAY_COUNT_WRONG=count), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        gpu.check(run, directory / f"{name}.png")
+        found = re.findall(r"wrong drops in (\d+) of (\d+) frames", run.stdout)
+        assert found, "Nothing was counted"
+        wrong, frames = map(int, found[-1])
+        print(f"{name}{' with a planted fault' if count == 'planted' else ''}: wrong drops in {wrong} of {frames} frames")
+        if count == "planted":
+            assert wrong == frames, "The count does not find splats that show"
+        else:
+            assert wrong == 0, "The depth buffer drops splats that show"
+
+
 def cover(picture, lens):
     """The light in a picture, by how much of the view each pixel sees."""
     focal, light = picture.height * lens / 24, 0
@@ -263,5 +289,5 @@ def test_cover_at_edge(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         for test in (test_shared_picture, test_emerald, test_night, test_far_out, test_ground_from_space, test_mesh_under_roof,
-                     test_cloud_before_glass, test_cover_at_edge):
+                     test_cloud_before_glass, test_cover_at_edge, test_traced_depth):
             test(Path(temp))
