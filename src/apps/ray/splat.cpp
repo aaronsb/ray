@@ -794,7 +794,7 @@ struct RayRenderer::LevelPass {
         if (moved || (r.m_land && r.m_land->changed)) settling = blend; // the exposure takes a moment too
         if (jumped) share = std::max(share, .7f);
         const double refresh = 1000 / std::max(30., r.m_window->screen() ? double(r.m_window->screen()->refreshRate()) : 60.);
-        if (budget.step(r.m_gpuFrameMs, float(refresh), jumped, standing)) settling = std::max(settling, blend);
+        if (budget.step(r.m_gpuFrameMs, float(refresh), jumped, standing, sinceTurn)) settling = std::max(settling, blend);
         const float room = budget.now;
         // The GPU leaves out what is hidden and tells how much an earlier frame
         // drew. With that share, the CPU can tell what a width will bring, so
