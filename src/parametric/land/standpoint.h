@@ -32,7 +32,7 @@ struct Body {
     double pressure = 0;                // Pa
     double heat = 1000;                 // J/kg/K
     double warmth = 0, contrast = 0;    // K, the mean, and how much of it depends on latitude
-    double reaches = .5;                // the share of the light taken that gets down to the ground
+    double reaches = .5;                // the share of the light taken that is left at the ground to lift vapor, after what the ground radiates away
     double wind = 0, radius = 6371000;  // m/s and m, for a side that faces the star for good
     std::vector<Substance> substances;
 };
@@ -45,6 +45,7 @@ struct Standpoint {
     enum class Heat { Star, Both, Below } heat = Heat::Star;
     double coldest = 0, warmest = 0; // K, on that clock. By place: of the whole body
     double here = 0;                 // K, the mean
+    double light = 0;                // W/m2 taken from the star, the mean of a year
     double keeps = 0;                // how many days the air keeps its warmth, or for a locked side, how many crossings of the wind
     std::string words() const;       // such as "frost of water, strong by day, warmed by the star"
 };

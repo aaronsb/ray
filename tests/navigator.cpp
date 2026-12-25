@@ -29,7 +29,9 @@ int main() {
     };
     check(start.title == "Dry, with rain of water that freezes and melts by year", "the class of the start speaks of matter alone");
     check(valueOf(start, "Köppen") == "BSk, cold steppe", "and that of the plants, below it, is a cold steppe, since the planet has no sea");
-    check(valueOf(start, "Lines it crosses") == "0 °C twice a year", "it freezes in winter");
+    check(valueOf(start, "Lines it crosses") == "0 °C twice a year, by the means of the months", "it freezes in winter");
+    check(valueOf(start, "What falls") == "151 mm of water a year. The light could lift about 830", "and gets less rain than the light could lift");
+    check(navigator({"1", 3, 132, 900}).title == "Wet with water that never freezes", "in the wet tropics more falls than the light can lift");
 
     // The panel says what the climate says, and draws it.
     for (double lat = -88; lat <= 88; lat += 11) {

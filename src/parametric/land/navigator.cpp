@@ -75,7 +75,11 @@ Panel navigatorAt(const PanelPlace& place) {
 
     // The Earth, whose size and air every planet of ours has.
     Body body;
-    body.below = .087, body.tilt = 23.44, body.inertia = 0, body.air = 10300, body.pressure = air, body.heat = 1005, body.reaches = .45;
+    body.below = .087, body.tilt = 23.44, body.inertia = 0, body.air = 10300, body.pressure = air, body.heat = 1005;
+    // 70 W/m2 are left over land to lift water, after what the ground radiates
+    // away (Wild and others 2015), of the 236 that the Earth takes in. It is a
+    // mean of all land: a wet forest gets more, and a bright desert less.
+    body.reaches = .30;
     body.warmth = world.mean + kelvin, body.contrast = world.contrast;
     body.substances = {water};
     // The vapor is a mean of the whole body, that of the Earth, as in tests/standpoint.cpp. The rain is that of the place.
@@ -93,8 +97,8 @@ Panel navigatorAt(const PanelPlace& place) {
     // The needs of plants are in these classes, so they stand below the class of the matter.
     if (const auto kind = here.kind(); kind != Koppen::None) out.rows.push_back({"Köppen", std::string(nameOf(kind)) + ", " + wordsOf(kind), climate});
     out.rows.insert(out.rows.end(), {
-        {"What falls", number("%.0f mm of water a year", here.rain) + (frozen ? "" : wet ? ", more than the light can lift" : ", less than the light could lift"), "climate.cpp, standpoint.cpp"},
-        {"Lines it crosses", crosses ? "0 °C twice a year" : "none, by the means of the months", climate},
+        {"What falls", number("%.0f mm of water a year. The light could lift ", here.rain) + number("about %.0f", std::round(body.reaches * stand.light * 8766 * 3600 / water.boils / 10) * 10), "climate.cpp, standpoint.cpp"},
+        {"Lines it crosses", std::string(crosses ? "0 °C twice a year" : "none") + ", by the means of the months", climate},
         {"Swing", number("%.0f degrees, ", *warm - *cold) + number("%.0f to ", *cold) + number("%.0f °C", *warm), climate},
         {"Air", stand.keeps > 1 ? "evens out the day, since it keeps its warmth for " + number("%.0f days", stand.keeps) : "does not even out the day", standpoint},
         {"Heat", stand.heat == Standpoint::Heat::Star ? "from the star" : stand.heat == Standpoint::Heat::Below ? "from below" : "from the star and from below", standpoint},

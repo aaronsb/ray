@@ -97,6 +97,7 @@ Standpoint standAt(const Body& b, double latitude, double noon, bool shade) {
         }
         out.clock = byYear > byDay ? Standpoint::Clock::Year : Standpoint::Clock::Day;
     }
+    out.light = star;
     const double swing = out.warmest - out.coldest;
     out.size = swing < 10 ? Standpoint::Size::Even : swing > 50 ? Standpoint::Size::Strong : Standpoint::Size::Marked;
     out.heat = star > 3 * b.below ? Standpoint::Heat::Star : b.below > 3 * star ? Standpoint::Heat::Below : Standpoint::Heat::Both;
